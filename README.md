@@ -253,7 +253,9 @@ Open `http://<host>:8080`. A setup wizard asks a few questions, one per screen: 
 administrator account, where your files are (SSD or hard drive + SSD cache), which kinds of files you have and their
 folders, the Dump and the trash, an optional AI (an online service, your ChatGPT plan (experimental), or your own
 Ollama / LM Studio, which it can also help you create), and the optional metadata sources (ComicVine, ISBN lookups in the
-Polish National Library and Open Library, Google Books, audiobook covers; all of them off until you switch them on). Nothing is created and nothing runs in the background before you press Finish. Every answer
+Polish National Library and Open Library, Google Books, audiobook covers; all of them off until you switch them on), and at the
+end whether to show you around (a short in-app tour) and whether to add three small public-domain sample items (a comic,
+an e-book and a silent film that ship with the app; their sources are in `backend/app/samples/NOTICE.md`). Nothing is created and nothing runs in the background before you press Finish. Every answer
 is explained in [docs/setup.md](docs/setup.md) and can be changed later in the admin panel, except the language
 of the first screen as the *install language*: it names the folders the app writes into your library for your own
 notes and files (`My notes/` in English, `Moje/` in Polish) and sets the language of the tags the AI gives books, so it

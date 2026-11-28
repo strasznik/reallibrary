@@ -10,7 +10,7 @@ account, and while the setup is pending its status (`GET /api/setup/status`) ans
 network only (no port forwarding, no public reverse proxy), finish the wizard, then publish it if you want to.
 
 The wizard asks **one question per screen**. Longer explanations are behind **More**. The progress bar shows the
-section (Welcome, Account, Disks, Libraries, AI, Sources, Extras, Summary). Enter goes to the next screen; Back keeps every
+section (Welcome, Account, Disks, Libraries, AI, Sources, Extras, First steps, Summary). Enter goes to the next screen; Back keeps every
 answer. The answers are kept in the browser (`localStorage` key `rl-setup-draft`) while the wizard runs, never the
 keys or passwords, so a reload or another tab continues where you were. Nothing is saved on the server before
 **Finish**, except the administrator account (step 3), if used the ChatGPT sign-in, and a device key made on the
@@ -19,7 +19,9 @@ e-readers screen (it is shown once, so it is made at once).
 Code: `backend/app/api/setup.py` (routes), `backend/app/services/setup.py` (checks, memory, Ollama, Finish),
 `backend/app/setup_state.py` (pending or done), `frontend/src/pages/SetupWizard.tsx`, `frontend/src/setupFlow.ts`
 (which screens apply), `frontend/src/components/WebSearchService.tsx` (the SearXNG / Brave block, also in Admin),
-`backend/app/services/web_search_external.py` (the search services). Tests: `backend/tests/test_setup_wizard.py`,
+`backend/app/services/web_search_external.py` (the search services), `backend/app/services/samples.py` + `backend/app/samples/`
+(the sample items), `frontend/src/components/Tour.tsx` + `frontend/src/tour.ts` (the in-app tour). Tests:
+`backend/tests/test_setup_wizard.py`, `backend/tests/test_onboarding.py`, `frontend/scripts/test-tour.mjs`,
 `backend/tests/test_web_search_external.py`, `frontend/scripts/test-setup-flow.mjs`.
 
 ## The questions, in order
@@ -167,9 +169,29 @@ The provider is saved by Finish → `ai_providers` (one entry; native web search
     the image installs eng, pol, jpn) → `ocr_langs` (default `RC_OCR_LANGS`, else English plus the language of the
     welcome screen: `eng` or `eng+pol`; it follows a language change there until the user picks languages here).
 
+### First steps
+
+33. **Show you around after the setup?** Yes (the default) / No → Finish `tour`. Yes: the administrator's id is stored
+    (`_tour_pending`), `/auth/status` answers `tour_pending: true` for that account, and the app starts a short tour when
+    it opens (also after the move to HTTPS, which changes the address): Home, the libraries, search, an item's details
+    and the reader, the Dump (upload or drop files there, or copy them into the Dump folder, which the tour names; an
+    accept moves them into the right library), the admin panel, and the "?" button in the menu that starts it again
+    (also in My account). Finishing or skipping it (Esc) calls `POST /api/auth/tour/done`; a step whose element is
+    missing (no Dump for a user who is not an administrator, the closed menu on a phone: the menu button stands in) is
+    skipped. Later: the "?" button.
+34. **Add a few sample items?** (only if a ticked kind takes one: Comics, Books, Videos) No (the default) / Yes → Finish
+    `samples`. Three small public-domain files ship with the app in `backend/app/samples/` (about 5.5 MB; sources and
+    status in its `NOTICE.md`): *The Hole Book* (Peter Newell, 1908, PDF) → `<Comics>/Harper & Brothers/The Hole Book/`,
+    *The Time Machine* (H. G. Wells, Standard Ebooks EPUB) → `<Books>/H. G. Wells/The Time Machine/`, *Workers Leaving the
+    Lumière Factory* (1895, MP4) → `<Videos>/Film Pioneers/Early Cinema/1 - The Lumière Brothers/`. After the setup has
+    ended, each is copied into the first library of its kind (a kind without a library is skipped), never over an
+    existing file (the same bytes there count as present), and one `scan_paths` job reads the copies (also with
+    "Tonight"). A folder that cannot be written (a read-only mount) is logged at WARNING and shown by the wizard before
+    the app opens; the setup itself is done. No adds nothing.
+
 ### Summary
 
-33. **Ready?** every answer grouped by section, each with **Change** (jumps to that screen; "Back to the summary"
+35. **Ready?** every answer grouped by section, each with **Change** (jumps to that screen; "Back to the summary"
     returns). **Finish** sends everything to `POST /api/setup/finish`, then the app opens.
 
 Finish checks everything the admin panel checks before anything is made (the web search service, the HTTPS choice,
@@ -235,6 +257,7 @@ Below the Small minimum nothing is offered for creation; the screen offers inste
 | `send_smtp` | Extras → Send to Kindle | none | Admin → Settings → E-mail (Kindle) |
 | `auto_backup_days`, `backup_keep` | Extras → Backups | 7, 10 | Admin → Backups |
 | `ocr_langs` | Extras → OCR languages | `RC_OCR_LANGS`, else `eng` + the install language's code | Admin → Settings → Language and OCR |
+| `_tour_pending` | First steps → the tour | — | (internal; cleared when the tour ends) |
 | `_setup_done` | Finish | — | (internal) |
 
 Every setting is described in [settings.md](settings.md).
@@ -256,4 +279,4 @@ answer 409 once setup is done.
 | `POST /smtp/test` | `{smtp: {...}, to}`: a test e-mail through an SMTP server not saved yet |
 | `GET /ollama/status?url=` | Does Ollama answer, its version and models |
 | `POST /ollama/pull`, `GET /ollama/pull` | Download one of the three models; its progress (a download silent for 5 minutes ends as an error; another model while one downloads: 409) |
-| `POST /finish` | Everything above, checked and saved; ends the setup. Phase 2 fields (each optional, missing = not asked): `web_search`, `https`, `smtp`, `backups`, `ocr_langs`; the answer carries `https: {restarting, url}` for the own certificate |
+| `POST /finish` | Everything above, checked and saved; ends the setup. Phase 2 fields (each optional, missing = not asked): `web_search`, `https`, `smtp`, `backups`, `ocr_langs`, `samples` and `tour` (both false when missing); the answer carries `https: {restarting, url}` for the own certificate and `samples: {added, present, skipped, errors, job_id}` (null without samples) |
