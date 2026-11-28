@@ -30,8 +30,11 @@ export function usable(rect: Rect | null | undefined, vp: Viewport): boolean {
   return rect.left + rect.width > 0 && rect.left < vp.width;
 }
 
-/** the first usable target of a step: its name, or null (the middle of the screen, or skip: ``resolve``) */
+/** the first usable target of a step: its name, or null (the middle of the screen, or skip: ``resolve``). The other
+ *  candidates only stand in for the first one while it exists but cannot be seen (a link in the closed phone menu):
+ *  a first target that is not there at all (the Dump of a user who is not an administrator) skips the step. */
 export function pickTarget(step: TourStep, rectOf: (name: string) => Rect | null, vp: Viewport): string | null {
+  if (step.targets.length > 1 && rectOf(step.targets[0]) === null) return null;
   return step.targets.find((name) => usable(rectOf(name), vp)) ?? null;
 }
 

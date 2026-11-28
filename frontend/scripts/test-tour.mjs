@@ -57,6 +57,14 @@ assert.equal(pickTarget(steps[1], mobile, phone), "menu");
 assert.equal(pickTarget(steps[4], mobile, phone), "menu");
 assert.equal(pickTarget(steps[2], mobile, phone), "search");
 assert.deepEqual(resolve(steps, 5, 1, mobile, phone), { index: 5, target: "menu" });
+// a user who is not an administrator on a phone: no Dump link at all, so the menu button does not stand in for it
+const mobileUser = rects({
+  "nav-home": { left: -280, top: 100, width: 240, height: 36 }, "tour-help": { left: -100, top: 760, width: 32, height: 32 },
+  menu: { left: 8, top: 8, width: 40, height: 40 }, search: { left: 16, top: 70, width: 358, height: 40 },
+});
+assert.equal(pickTarget(steps[4], mobileUser, phone), null);
+assert.deepEqual(resolve(steps, 4, 1, mobileUser, phone), { index: 5, target: "menu" });
+assert.equal(position(steps, 5, mobileUser, phone).of, 5);
 // nothing usable and no middle fallback: skipped; none left at all: null (Back stays)
 assert.equal(resolve([{ id: "x", targets: ["nope"] }], 0, 1, rects({}), desktop), null);
 assert.equal(resolve(steps, -1, -1, all, desktop), null);
