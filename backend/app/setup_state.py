@@ -11,6 +11,9 @@ check it without a database read.
 from sqlalchemy import func, select
 
 SETTING = "_setup_done"
+# the administrator (user id) who chose the in-app tour at the wizard's Finish; cleared when the tour ends or is
+# skipped (``api/auth.py``). Only a Finish stores it: an install set up before never starts the tour by itself
+TOUR_PENDING = "_tour_pending"
 _pending = False
 
 

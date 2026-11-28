@@ -233,6 +233,8 @@ export interface AuthStatus {
   features?: Partial<Record<"ai" | "comicvine" | "subtitles", boolean>>;
   /** signed in: the app's plain-http address (the server knows the public http port; e-paper readers) */
   http_url?: string | null;
+  /** signed in: this user chose the in-app tour in the setup wizard and has not finished or skipped it yet */
+  tour_pending?: boolean;
 }
 
 /** A file over the upload limit, refused before a byte is sent: the message, or null when it fits. */

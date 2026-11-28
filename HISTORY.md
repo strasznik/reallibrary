@@ -9,6 +9,9 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- Setup wizard: two last questions. "Show you around after the setup?" starts a short in-app tour when the library opens (libraries, search, details and the reader, adding files through the Dump with its real folder, the admin panel); it can be started again any time from the "?" button in the menu or from My account. "Add a few sample items?" copies three small public-domain files that ship with the app (an old comic, an e-book and a silent film) into the libraries of their kind and reads them with a normal scan; "No" adds nothing, and a file already in place is never replaced. An install set up earlier gets neither.
+
 ## 1.0 (2026-11-28)
 
 ### Features

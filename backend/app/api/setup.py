@@ -15,6 +15,7 @@ from ..config import APP_VERSION
 from ..db import get_db
 from ..models import Library, User
 from ..security import current_user_optional, require_admin
+from ..services import samples as svc_samples
 from ..services import setup as svc
 from .admin import WebSearchTestIn
 from .auth import Credentials, create_account, user_dict
@@ -46,6 +47,8 @@ def setup_status(db: Session = Depends(get_db), user: User | None = Depends(curr
         "prefills": svc.prefills() if setup_state.pending() else None,
         "local_ai_configs": svc.LOCAL_AI_CONFIGS,
         "default_palette": settings_store.get_setting(db, "default_palette") or "paper",
+        # the wizard's last question: the sample items that ship with the app (services/samples.py)
+        "samples": svc_samples.catalogue(),
     }
 
 
@@ -169,6 +172,9 @@ class FinishIn(BaseModel):
     smtp: dict | None = None
     backups: dict | None = None  # {auto_backup_days, backup_keep}
     ocr_langs: str | None = None
+    # the last questions: copy the sample items into the new libraries; start the in-app tour after Finish
+    samples: bool = False
+    tour: bool = False
 
 
 HTTPS_CHOICES = ("off", "self_signed", "proxy")
@@ -272,6 +278,10 @@ def _finish(body: FinishIn, request: Request, db: Session, user: User, created: 
         # the shipped types of that language, stored now: a later version's shipped list never changes the types
         # of an install (its books carry these names); a restored or older database keeps its own list
         settings_store.set_setting(db, "book_types", settings_store.default_book_types(language))
+    if body.tour:
+        # the tour starts once this administrator opens the app (/auth/status), on any address (also after the
+        # move to HTTPS); tied to this Finish, so an install set up earlier never gets it
+        settings_store.set_setting(db, setup_state.TOUR_PENDING, user.id)
     setup_state.finish(db)
     # the disk last: folders (taken away again by setup_finish on any failure from here on) and the cache disks
     try:
@@ -290,8 +300,24 @@ def _finish(body: FinishIn, request: Request, db: Session, user: User, created: 
     forget_dirs()
     watcher.restart()
     job_id = jobs.enqueue("scan", by_owner=True) if body.scan_now else None
+    # after the end of the setup (the scan of the copies can be queued now); a disk problem is reported, not raised:
+    # the setup itself is done
+    samples = _install_samples(db) if body.samples else None
     https = _apply_https(body.https, request)
-    return {"done": True, "scan": "now" if body.scan_now else "tonight", "job_id": job_id, "https": https}
+    return {"done": True, "scan": "now" if body.scan_now else "tonight", "job_id": job_id, "https": https,
+            "samples": samples}
+
+
+def _install_samples(db: Session) -> dict:
+    """``samples.install``; an unexpected failure is logged and reported like a disk problem (the setup is done)."""
+    import logging
+
+    try:
+        return svc_samples.install(db)
+    except Exception as exc:  # noqa: BLE001 - the Finish succeeded; the wizard shows the reason
+        logging.getLogger(__name__).warning("Setup: the sample items could not be added (%s)", exc)
+        return {"added": [], "present": [], "skipped": [], "job_id": None,
+                "errors": [{"title": "", "kind": "", "folder": "", "error": str(exc)[:200]}]}
 
 
 def _checked_extras(body: FinishIn, db: Session, request: Request | None = None) -> dict:

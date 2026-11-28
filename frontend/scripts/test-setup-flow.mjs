@@ -1,7 +1,7 @@
 // checks src/setupFlow.ts (the setup wizard's questions). Run: node scripts/test-setup-flow.mjs
 import assert from "node:assert/strict";
 import {
-  asksWebSearch, changeBack, DRAFT_VERSION, emptyDraft, extrasOf, externalSearch, finishBody, nextScreen, ocrDefault, ocrForLanguage, pastAccount, problems, progress, providerOf,
+  asksWebSearch, changeBack, DRAFT_VERSION, emptyDraft, extrasOf, externalSearch, finishBody, nextScreen, ocrDefault, ocrForLanguage, offersSamples, pastAccount, problems, progress, providerOf,
   restoreDraft, screens, step, storable, withAnswer,
 } from "../src/setupFlow.ts";
 import { pl } from "../src/locales/pl.ts";
@@ -31,7 +31,7 @@ assert.deepEqual(ids({ ...d, aiType: "local", localMode: "have" }).filter((x) =>
 assert.deepEqual(ids({ ...d, aiType: "local", localMode: "create" }).filter((x) => x.startsWith("local_")),
   ["local_mode", "local_machine", "local_compose", "local_pull"]);
 // one screen per source, the summary last
-assert.deepEqual(ids(d).slice(-6), ["src_comicvine", "src_books", "src_google", "src_covers", "extras", "summary"]);
+assert.deepEqual(ids(d).slice(-8), ["src_comicvine", "src_books", "src_google", "src_covers", "extras", "tour", "samples", "summary"]);
 // navigation and progress
 const list = screens(d);
 assert.equal(step(list, "welcome", -1), "welcome");
@@ -70,7 +70,7 @@ assert.ok(created.indexOf("web_search") === created.indexOf("local_pull") + 1 &&
 assert.equal(progress(screens({ ...d, aiType: "local" }), "web_search").section, "ai");
 // Extras: one question, then one screen each, before the summary
 assert.ok(!ids(d).some((x) => x.startsWith("x_")));
-assert.deepEqual(ids({ ...d, extras: true }).slice(-7), ["extras", "x_https", "x_kindle", "x_readers", "x_backups", "x_ocr", "summary"]);
+assert.deepEqual(ids({ ...d, extras: true }).slice(-9), ["extras", "x_https", "x_kindle", "x_readers", "x_backups", "x_ocr", "tour", "samples", "summary"]);
 assert.equal(progress(screens({ ...d, extras: true }), "x_ocr").section, "extras");
 // defaults from the server
 const pre = emptyDraft({ ...prefills, cookie_secure: true, ocr_langs: "eng+pol+deu", ocr_available: ["eng", "jpn", "pol"], auto_backup_days: 3, backup_keep: 4 });
@@ -165,7 +165,7 @@ assert.ok(!ids(withAnswer(net, { kinds: ["comic", "book"] })).includes("polling"
 assert.deepEqual(withAnswer(net, { kinds: ["comic", "book"] }).network, {});
 assert.equal(step(screens(d), "polling", 1), "scan");
 assert.equal(step(screens(d), "polling", -1), "trash");
-assert.equal(step(screens(d), "x_kindle", 1), "summary");
+assert.equal(step(screens(d), "x_kindle", 1), "tour"); // the extras are not asked: on to the last questions
 assert.equal(step(screens(d), "web_connect", -1), "ai_type");
 assert.equal(finishBody({ ...d, polling: true }).watch.force_polling, false); // no network folder: no polling
 assert.equal(finishBody({ ...net, polling: true }).watch.force_polling, true);
@@ -237,4 +237,38 @@ for (const junk of ["x", 3, { from: 1, known: [] }, { from: "no-such-screen", kn
   assert.equal(restoreDraft({ ...storable(d), screen: "ai_type", change: junk }, emptyDraft(prefills), true).change, null);
 }
 assert.ok(!("change" in finishBody(inChange))); // never sent with Finish
+
+// --- the last questions: the tour and the sample items ------------------------------------------------------------
+// both before the summary, in a section of their own; the tour is asked always, the samples only when a chosen
+// kind takes one (comics, books, videos)
+assert.equal(progress(screens(d), "tour").section, "start");
+assert.equal(progress(screens(d), "samples").section, "start");
+const mangaOnly = { ...d, kinds: ["manga", "audiobook"] };
+assert.ok(!offersSamples(mangaOnly) && !ids(mangaOnly).includes("samples") && ids(mangaOnly).includes("tour"));
+assert.ok(offersSamples({ ...d, kinds: ["video"] }));
+// defaults: the tour yes, the samples no (no answer writes nothing)
+assert.equal(d.tour, true);
+assert.equal(d.samples, false);
+assert.equal(finishBody(d).samples, false);
+assert.equal(finishBody(d).tour, true);
+assert.equal(finishBody({ ...d, samples: true }).samples, true);
+assert.equal(finishBody({ ...mangaOnly, samples: true }).samples, false); // not asked: never sent as yes
+assert.equal(finishBody({ ...d, tour: false }).tour, false);
+// a reload keeps the answers (they are in the stored draft)
+const answered = { ...d, screen: "samples", tour: false, samples: true };
+const lastReload = restoreDraft(JSON.parse(JSON.stringify(storable(answered))), emptyDraft(prefills), true);
+assert.equal(lastReload.screen, "samples");
+assert.equal(lastReload.tour, false);
+assert.equal(lastReload.samples, true);
+// a draft stored before these questions existed gets the defaults
+const older = JSON.parse(JSON.stringify(storable(d)));
+delete older.tour;
+delete older.samples;
+const fromOlder = restoreDraft(older, emptyDraft(prefills), true);
+assert.equal(fromOlder.tour, true);
+assert.equal(fromOlder.samples, false);
+// "Change" on the kinds: a newly ticked video library walks its folder and the samples question is still known
+assert.deepEqual(walk({ ...mangaOnly, kinds: ["manga", "audiobook", "comic"], paths: { ...mangaOnly.paths, comic: "/library/Comics" } },
+  changeAt(mangaOnly, "kinds"), "kinds"), ["lib:comic", "samples", "summary"]);
+assert.ok(pl["First steps"] && pl["Add a few sample items?"] && pl["Show you around after the setup?"]);
 console.log("setup flow: ok");

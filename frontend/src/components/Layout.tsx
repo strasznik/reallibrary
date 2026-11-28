@@ -21,6 +21,7 @@ import {
   Map as MapIcon,
   FileWarning,
   BookMarked,
+  CircleHelp,
   ListChecks,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
@@ -42,6 +43,7 @@ import { t } from "../i18n";
 import { chunk } from "../chunkReload";
 import { opensPalette } from "../settingsPalette";
 import { noticeHidden, withHiddenList, withNoticeHidden, type NoticeId } from "../notices";
+import Tour, { startTour } from "./Tour";
 
 const SettingsPalette = lazy(() => chunk(import("./SettingsPalette")));
 
@@ -89,7 +91,7 @@ export default function Layout() {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") e.preventDefault(); // already open
         return;
       }
-      const dialogOpen = !!document.querySelector(".modal-backdrop, .zoom-backdrop");
+      const dialogOpen = !!document.querySelector(".modal-backdrop, .zoom-backdrop, .tour-layer");
       if (!opensPalette(e, e.target as HTMLElement | null, dialogOpen)) return;
       e.preventDefault();
       setOpen(false);
@@ -143,7 +145,7 @@ export default function Layout() {
   return (
     <div className={cx("shell", collapsed && "collapsed")}>
       <header className="topbar">
-        <button className="icon-btn" aria-label={t("Menu")} onClick={() => setOpen(true)}>
+        <button className="icon-btn" aria-label={t("Menu")} onClick={() => setOpen(true)} data-tour="menu">
           <Menu size={22} />
         </button>
         <NavLink to="/" className="brand">
@@ -176,12 +178,12 @@ export default function Layout() {
           </button>
         </div>
         <nav className="nav">
-          <NavLink to="/" end title={t("Home")}>
+          <NavLink to="/" end title={t("Home")} data-tour="nav-home">
             <House size={18} /> <span className="nav-text">{t("Home")}</span>
           </NavLink>
           <div className="nav-label">{t("Libraries")}</div>
-          {regular.map((lib) => (
-            <NavLink key={lib.id} to={`/library/${lib.id}`} title={lib.name}>
+          {regular.map((lib, i) => (
+            <NavLink key={lib.id} to={`/library/${lib.id}`} title={lib.name} data-tour={i === 0 ? "nav-library" : undefined}>
               <LibraryIcon kind={lib.kind} size={18} />
               <span className="grow nav-text">{lib.name}</span>
               <span className="nav-count">{lib.comic_count}</span>
@@ -215,7 +217,7 @@ export default function Layout() {
           {user.is_admin && (
             <>
               <div className="nav-label">{t("Organize")}</div>
-              <NavLink to="/dump" title="Dump">
+              <NavLink to="/dump" title="Dump" data-tour="nav-dump">
                 <Inbox size={18} />
                 <span className="grow nav-text">Dump</span>
                 {!!dumpCount?.count && <span className="badge-dot">{dumpCount.count}</span>}
@@ -241,7 +243,7 @@ export default function Layout() {
                   <span className="badge-dot warn">{badges.unreadable}</span>
                 </NavLink>
               )}
-              <NavLink to="/admin" title={t("Admin panel")}>
+              <NavLink to="/admin" title={t("Admin panel")} data-tour="nav-admin">
                 <Settings size={18} /> <span className="grow nav-text">{t("Admin panel")}</span>
                 <AdminBadge />
               </NavLink>
@@ -264,6 +266,9 @@ export default function Layout() {
               onClick={() => setLang(lang === "en" ? "pl" : "en")}
             >
               {lang.toUpperCase()}
+            </button>
+            <button className="icon-btn" title={t("Show the tour")} aria-label={t("Show the tour")} onClick={() => { setOpen(false); startTour(); }} data-tour="tour-help">
+              <CircleHelp size={18} />
             </button>
             <button className="icon-btn" title={t("Sign out")} aria-label={t("Sign out")} onClick={logout}>
               <LogOut size={18} />
@@ -288,6 +293,7 @@ export default function Layout() {
         <AppFooter />
       </main>
       <JobsDock />
+      <Tour libraries={libraries} />
       {palette && (
         <Suspense fallback={null}>
           <SettingsPalette onClose={() => setPalette(false)} />

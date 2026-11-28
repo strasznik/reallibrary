@@ -607,6 +607,8 @@ Entry and core:
   stops. Jobs, caches and the watcher assume one process.
 - `main.py` - bootstrap (schema, migrations, one-time start passes), the CSRF header guard (`X-Requested-With:
   RealLibrary`), SPA serving (the fallback answers 404 JSON for api/opds/kosync paths).
+- `services/samples.py` + `app/samples/` - the sample items the wizard's last question can copy into the new
+  libraries (public domain, `NOTICE.md`; copied, never downloaded; read by a `scan_paths` job).
 - `setup_state.py` + `api/setup.py` + `services/setup.py` - the first-run wizard ([setup.md](setup.md)). While setup is
   pending `jobs.enqueue` queues nothing and the scheduler skips its ticks. Finish checks every answer first, creates
   folders last (removed again on a refusal) and commits once.
@@ -870,6 +872,9 @@ Reading and devices:
 - Actions that need an optional service (an AI provider, a ComicVine key, Whisper for subtitles) use
   `components/useCapability.ts` (`capabilities.ts`: hidden for users, switched off with a setup hint for admins while
   `/auth/status` `features` says the service is not set up; nothing hidden when it is or when the server does not say).
+- The in-app tour: `components/Tour.tsx` (steps, texts) + `tour.ts` (which element, where the card goes;
+  `scripts/test-tour.mjs`). Steps point at `data-tour="..."` attributes on the real elements; keep them when moving
+  UI around. Started by the wizard's answer (`/auth/status` `tour_pending`), the "?" button and My account.
 - Pure logic lives in small modules (`seriesTable.ts`, `mergeSummary.ts`, `bookVersions.ts`, `videoCourse.ts`, ...)
   with a `scripts/test-<name>.mjs` next to them; follow that pattern for new logic.
 - Reader: the per-comic reset effect must stay declared before the init effect (effects run in order). Book pages are
