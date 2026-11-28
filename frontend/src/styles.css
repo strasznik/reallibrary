@@ -7964,7 +7964,8 @@ select {
   background: var(--accent);
   color: var(--accent-fg);
 }
-.setup-choice-text .block {
+.setup-choice-text .block,
+.setup-samples .block {
   display: block;
   margin-top: 2px;
 }

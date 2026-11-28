@@ -1023,7 +1023,7 @@ export default function SetupWizard() {
         <>
           <YesNo label={t("Add a few sample items?")} value={d.samples} onChange={(v) => set({ samples: v })} yes={t("Yes, add the samples")} no={t("No, add nothing")} />
           {items.length > 0 && (
-            <ul className="setup-notes small" data-testid="setup-samples">
+            <ul className="setup-notes setup-samples small" data-testid="setup-samples">
               {items.map((s) => (
                 <li key={s.title} className="break">
                   <span className="strong">{s.title}</span> <span className="muted">({s.creators}, {s.year}, {bytes(s.size)})</span>
