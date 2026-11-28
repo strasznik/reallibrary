@@ -55,6 +55,13 @@ def test_samples_ship_and_match_the_demo_manifest():
         assert not re.search(r"^\*?\.(pdf|epub|mp4)$", text, re.M), name
 
 
+def test_the_wizard_knows_the_sample_kinds():
+    """The wizard asks the samples question only for these kinds (frontend setupFlow.ts SAMPLE_KINDS)."""
+    flow = (ROOT / "frontend" / "src" / "setupFlow.ts").read_text()
+    listed = re.search(r"SAMPLE_KINDS: Kind\[\] = \[([^\]]*)\]", flow).group(1)
+    assert set(re.findall(r'"(\w+)"', listed)) == samples.kinds()
+
+
 def test_setup_status_lists_the_samples(tmp_path):
     out = run_fresh(tmp_path, 'result["status"] = client.get("/api/setup/status").json()')
     assert [s["title"] for s in out["status"]["samples"]] == [s.title for s in samples.SAMPLES]

@@ -13,7 +13,7 @@ import { useRun } from "../components/Toast";
 import { LANGS, setLang, t, tn, useLang } from "../i18n";
 import { ChatGPTConnect, useChatGPTCallbackLink } from "./admin/AiProviders";
 import {
-  aiKind, asksWebSearch, changeBack, emptyDraft, finishBody, KEY_KINDS, KINDS, LOCAL_DEFAULT_URL, nextScreen, OLLAMA_COMPOSE, ocrForLanguage, pastAccount, problems,
+  aiKind, asksWebSearch, changeBack, emptyDraft, finishBody, KEY_KINDS, KINDS, LOCAL_DEFAULT_URL, nextScreen, OLLAMA_COMPOSE, ocrForLanguage, offersSamples, pastAccount, problems,
   progress, restoreDraft, screens, SECTIONS, step, storable, volumeSnippet, withAnswer,
   type ApiKind, type ChangeFrom, type Draft, type Kind,
 } from "../setupFlow";
@@ -62,6 +62,25 @@ interface SetupStatus {
   version: string;
   prefills: Prefills | null;
   default_palette: string;
+  /** the sample items that ship with the app (services/samples.py): dest is relative to the library of its kind */
+  samples?: SampleItem[];
+}
+
+interface SampleItem {
+  kind: Kind;
+  title: string;
+  creators: string;
+  year: number;
+  dest: string;
+  size: number;
+}
+
+/** Finish's report of the sample items (api/setup.py, services/samples.py) */
+interface SamplesReport {
+  added: string[];
+  present: string[];
+  skipped: { title: string; kind: string; reason: string }[];
+  errors: { title: string; kind: string; folder: string; error: string }[];
 }
 
 interface PathInfo {
@@ -276,6 +295,8 @@ export default function SetupWizard() {
   const [restartUrl, setRestartUrl] = useState<string | null>(null);
   // HTTPS chosen but not switched on at Finish (no certificate, or used from the next start)
   const [httpsNote, setHttpsNote] = useState<{ url: string; error: string | null } | null>(null);
+  // sample items that could not be added (a read-only folder): shown before the app opens
+  const [samplesNote, setSamplesNote] = useState<SamplesReport["errors"] | null>(null);
   // the screen the wizard was on when the administrator's session was gone (back there after sign-in)
   const resume = useRef<string | null>(null);
   const card = useRef<HTMLFormElement>(null);
@@ -374,9 +395,11 @@ export default function SetupWizard() {
     setBusy(true);
     setError(null);
     let https: { restarting: boolean; url: string; error?: string | null } | null = null;
+    let sampleErrors: SamplesReport["errors"] = [];
     try {
-      const r = await api.post<{ https?: { restarting: boolean; url: string; error?: string | null } | null }>("/setup/finish", finishBody(draft));
+      const r = await api.post<{ https?: { restarting: boolean; url: string; error?: string | null } | null; samples?: SamplesReport | null }>("/setup/finish", finishBody(draft));
       https = r.https ?? null;
+      sampleErrors = r.samples?.errors ?? [];
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 409)) {
         setError(err instanceof ApiError ? serverText(err.message) : t("Something went wrong."));
@@ -385,6 +408,7 @@ export default function SetupWizard() {
       }
     }
     writeDraft(null);
+    if (sampleErrors.length) setSamplesNote(sampleErrors);
     if (https?.restarting) {
       // the app's own certificate: the app restarts on the HTTPS port; the browser follows in a few seconds
       setRestartUrl(https.url);
@@ -396,8 +420,25 @@ export default function SetupWizard() {
       setHttpsNote({ url: https.url, error: https.error ? serverText(https.error) : null });
       return;
     }
+    if (sampleErrors.length) return; // the note below first, then the app
     await done();
   };
+
+  const samplesAlert = samplesNote && samplesNote.length > 0 && (
+    <div className="alert alert-warn" data-testid="setup-samples-errors">
+      <p>{t("Some sample items could not be added (the folder cannot be written; details in the app's log):")}</p>
+      <ul>
+        {samplesNote.map((e, i) => (
+          <li key={i} className="break">
+            {e.title ? `${e.title}: ` : ""}
+            {e.folder ? `${e.folder} · ` : ""}
+            {e.error}
+          </li>
+        ))}
+      </ul>
+      <p>{t("Everything else is set up. The libraries work without them.")}</p>
+    </div>
+  );
 
   if (httpsNote)
     return (
@@ -410,6 +451,18 @@ export default function SetupWizard() {
             <p className="setup-lead">{t("The certificate is made. This app does not run under its own start script, so it cannot restart by itself: after the next start of the container it opens at {url}.", { url: httpsNote.url })}</p>
           )}
           <p className="setup-lead">{t("Everything else is set up.")}</p>
+          {samplesAlert}
+          <button type="button" className="btn btn-primary" onClick={() => void done()}>{t("Open the library")}</button>
+        </div>
+      </div>
+    );
+
+  if (samplesNote && !restartUrl)
+    return (
+      <div className="setup-page">
+        <div className="setup-card">
+          <h1>{t("Sample items not added")}</h1>
+          {samplesAlert}
           <button type="button" className="btn btn-primary" onClick={() => void done()}>{t("Open the library")}</button>
         </div>
       </div>
@@ -421,6 +474,7 @@ export default function SetupWizard() {
         <div className="setup-card">
           <h1>{t("Switching to HTTPS")}</h1>
           <p className="setup-lead">{t("The app restarts with its own certificate. In a few seconds it opens at {url}; the browser warns about the certificate once: accept it for this address.", { url: restartUrl })}</p>
+          {samplesAlert}
           <a className="btn btn-primary" href={restartUrl}>{t("Open {url}", { url: restartUrl })}</a>
         </div>
       </div>
@@ -687,6 +741,13 @@ export default function SetupWizard() {
     if (id === "x_readers") return readersScreen();
     if (id === "x_backups") return backupsScreen();
     if (id === "x_ocr") return ocrScreen();
+    if (id === "tour")
+      return {
+        title: t("Show you around after the setup?"),
+        text: t("A short tour of the app when it opens: your libraries, search, the reader, how to add files and where the settings are. You can start it again any time from the menu."),
+        body: <YesNo label={t("Show you around after the setup?")} value={d.tour} onChange={(v) => set({ tour: v })} yes={t("Yes, show me around")} no={t("No, thanks")} />,
+      };
+    if (id === "samples") return samplesScreen();
     if (id === "src_covers")
       return {
         title: t("Find covers for audiobooks online?"),
@@ -950,6 +1011,33 @@ export default function SetupWizard() {
     };
   }
 
+  function samplesScreen() {
+    const d = draft!;
+    // the items a chosen library takes, with where each one would go
+    const items = (status!.samples ?? []).filter((s) => d.kinds.includes(s.kind));
+    const where = (s: SampleItem) => `${(d.paths[s.kind] ?? "").replace(/\/+$/, "")}/${s.dest}`;
+    return {
+      title: t("Add a few sample items?"),
+      text: t("Free public-domain examples that come with the app, so you can try the library and the reader at once. They are copied into your libraries like any other file; nothing is downloaded, and you can trash them later."),
+      body: (
+        <>
+          <YesNo label={t("Add a few sample items?")} value={d.samples} onChange={(v) => set({ samples: v })} yes={t("Yes, add the samples")} no={t("No, add nothing")} />
+          {items.length > 0 && (
+            <ul className="setup-notes small" data-testid="setup-samples">
+              {items.map((s) => (
+                <li key={s.title} className="break">
+                  <span className="strong">{s.title}</span> <span className="muted">({s.creators}, {s.year}, {bytes(s.size)})</span>
+                  <span className="muted block">{where(s)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ),
+      more: <p>{t("Every sample is free in the United States and in the European Union. Their sources and why they are free are listed in the NOTICE file next to them in the app (backend/app/samples/NOTICE.md). A file already in that place is never replaced.")}</p>,
+    };
+  }
+
   function summaryScreen() {
     const d = draft!;
     const change = (screenId: string) => {
@@ -1006,6 +1094,13 @@ export default function SetupWizard() {
               [t("OCR languages"), d.ocrLangs.map((c) => t(OCR_NAMES[c] ?? c)).join(", "), "x_ocr"],
             ]
           : [[t("Extras"), t("Later"), "extras"]],
+      },
+      {
+        title: t("First steps"),
+        rows: [
+          [t("Tour of the app"), yes(d.tour), "tour"],
+          ...(offersSamples(d) ? ([[t("Sample items"), yes(d.samples), "samples"]] as [string, string, string][]) : []),
+        ],
       },
     ];
     return {

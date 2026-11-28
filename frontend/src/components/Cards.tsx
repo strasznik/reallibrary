@@ -292,7 +292,7 @@ function pageWidth(row: HTMLElement): number {
  * A horizontal row paged like a carousel: as many whole cards as fit the width, previous/next arrows that move
  * by one page, a "2 / 4" indicator, and swipe on touch (snapping to the first card of each page).
  */
-export function Shelf({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+export function Shelf({ title, children, action, tour }: { title: string; children: ReactNode; action?: ReactNode; tour?: string }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const count = Children.count(children);
   const [perPage, setPerPage] = useState(0); // 0 = not measured yet: CSS keeps the plain strip
@@ -344,7 +344,7 @@ export function Shelf({ title, children, action }: { title: string; children: Re
   };
 
   return (
-    <section className="shelf">
+    <section className="shelf" data-tour={tour}>
       <div className="shelf-head">
         <h2>{title}</h2>
         <div className="shelf-tools">

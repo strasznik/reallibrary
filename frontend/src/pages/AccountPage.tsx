@@ -9,6 +9,7 @@ import { LANGS, t, useLang } from "../i18n";
 import { PaletteTiles, ThemeSwitch } from "../components/PalettePicker";
 import { ownPalette, setOwnPalette, useLook } from "../theme";
 import { cx } from "../util";
+import { startTour } from "../components/Tour";
 
 export function PasswordForm() {
   const toast = useToast();
@@ -86,6 +87,13 @@ export default function AccountPage() {
             {t("Use the default colours")}
           </button>
         )}
+      </section>
+      <section className="panel">
+        <div className="panel-title">{t("Tour")}</div>
+        <p className="muted small">{t("A short walk through the app: libraries, search, the reader, adding files and the settings.")}</p>
+        <button type="button" className="btn btn-small" onClick={startTour}>
+          {t("Show the tour")}
+        </button>
       </section>
       <section className="panel">
         <div className="panel-title">{t("Change password")}</div>

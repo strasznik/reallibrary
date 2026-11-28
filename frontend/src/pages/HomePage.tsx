@@ -295,7 +295,7 @@ export default function HomePage() {
         </Shelf>
       )}
       {data.recently_added.length > 0 && (
-        <Shelf title={t("Recently added")}>
+        <Shelf title={t("Recently added")} tour="recent">
           {data.recently_added.map((c) => (
             <ComicCard key={c.id} comic={c} />
           ))}

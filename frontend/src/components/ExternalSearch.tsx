@@ -135,6 +135,7 @@ export function QuickSearch({ onLibrarySearch }: { onLibrarySearch: (q: string) 
   return (
     <form
       className="quick-search"
+      data-tour="search"
       onSubmit={(e) => {
         e.preventDefault();
         onLibrarySearch(q.trim());

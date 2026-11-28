@@ -51,6 +51,9 @@ export interface Draft {
   hadSecrets: SecretName[];
   /** "Change" on the summary in progress: kept with the draft, so "Back to the summary" survives a reload */
   change: ChangeFrom | null;
+  /** the last questions: start the in-app tour after Finish; copy the sample items into the new libraries */
+  tour: boolean;
+  samples: boolean;
 }
 
 export const SECRET_FIELDS = ["comicvineKey", "googleKey"] as const;
@@ -74,6 +77,12 @@ export const KEY_KINDS = ["openai", "anthropic", "openrouter", "foundry"];
 /** AI kinds without a web search of their own (services/web_search.KINDS on the server lists those with one) */
 export const NO_NATIVE_SEARCH = ["foundry", "local"];
 
+/** the library kinds the shipped sample items go to (backend services/samples.py; a backend test compares them) */
+export const SAMPLE_KINDS: Kind[] = ["comic", "book", "video"];
+
+/** the samples question applies: a chosen kind takes one of the sample items */
+export const offersSamples = (d: Draft) => d.kinds.some((k) => SAMPLE_KINDS.includes(k));
+
 // podcasts are an optional kind: offered like the others, never ticked by default (``emptyDraft``)
 export const KINDS: Kind[] = ["comic", "manga", "artbook", "book", "audiobook", "video", "magazine", "podcast"];
 
@@ -85,6 +94,7 @@ export const SECTIONS = [
   { id: "ai", label: "AI" },
   { id: "sources", label: "Sources" },
   { id: "extras", label: "Extras" },
+  { id: "start", label: "First steps" },
   { id: "summary", label: "Summary" },
 ] as const;
 
@@ -175,6 +185,8 @@ export function emptyDraft(prefills?: DraftPrefills): Draft {
     network: {},
     hadSecrets: [],
     change: null,
+    tour: true,
+    samples: false,
   };
 }
 
@@ -256,6 +268,8 @@ export function screens(d: Draft, network = networkLibrary(d)): Screen[] {
       { id: "x_backups", section: "extras" },
       { id: "x_ocr", section: "extras" },
     );
+  out.push({ id: "tour", section: "start" });
+  if (offersSamples(d)) out.push({ id: "samples", section: "start" });
   out.push({ id: "summary", section: "summary" });
   return out;
 }
@@ -266,7 +280,7 @@ export const SCREEN_ORDER: string[] = [
   "welcome", "palette", "account", "registration", "storage", "reader_disk", "thumbs_disk", "kinds",
   ...KINDS.map((k) => `lib:${k}`), "dump", "trash", "polling", "scan", "ai_type", "ai_provider", "local_mode", "ai_connect",
   "local_machine", "local_compose", "local_pull", "web_search", "web_connect", "src_comicvine", "src_books", "src_google",
-  "src_covers", "extras", "x_https", "x_kindle", "x_readers", "x_backups", "x_ocr", "summary",
+  "src_covers", "extras", "x_https", "x_kindle", "x_readers", "x_backups", "x_ocr", "tour", "samples", "summary",
 ];
 
 export const screenRank = (id: string) => SCREEN_ORDER.indexOf(id);
@@ -467,6 +481,9 @@ export function finishBody(d: Draft) {
     scan_now: d.scanNow,
     language: d.lang,
     palette: d.palette,
+    tour: d.tour,
+    // only when a chosen library takes a sample (the question is not asked otherwise)
+    samples: d.samples && offersSamples(d),
   };
 }
 
