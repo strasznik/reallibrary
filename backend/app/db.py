@@ -1,0 +1,98 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+import logging
+
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+from .config import get_config
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+_engine: Engine | None = None
+_SessionLocal: sessionmaker[Session] | None = None
+
+
+def _set_sqlite_pragmas(dbapi_conn, _record) -> None:
+    cur = dbapi_conn.cursor()
+    cur.execute("PRAGMA journal_mode=WAL")
+    cur.execute("PRAGMA synchronous=NORMAL")
+    cur.execute("PRAGMA foreign_keys=ON")
+    cur.execute("PRAGMA busy_timeout=30000")
+    cur.close()
+
+
+def _adopt_legacy_db(cfg) -> None:
+    """An install made as RealComics keeps its database: realcomics.db (with its -wal/-shm journals) is renamed
+    to reallibrary.db once, before the engine opens it. Nothing happens when the new file exists already."""
+    old, new = cfg.legacy_db_path, cfg.db_path
+    if new.exists() or not old.exists():
+        return
+    for suffix in ("", "-wal", "-shm"):
+        src = old.with_name(old.name + suffix)
+        if src.exists():
+            src.rename(new.with_name(new.name + suffix))
+    logging.getLogger("reallibrary").info("Database renamed: %s -> %s", old.name, new.name)
+
+
+def init_engine() -> Engine:
+    global _engine, _SessionLocal
+    cfg = get_config()
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    _adopt_legacy_db(cfg)
+    _engine = create_engine(
+        f"sqlite:///{cfg.db_path}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+        pool_pre_ping=True,
+    )
+    event.listen(_engine, "connect", _set_sqlite_pragmas)
+    _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
+    return _engine
+
+
+def get_engine() -> Engine:
+    if _engine is None:
+        return init_engine()
+    return _engine
+
+
+def create_schema() -> None:
+    from . import migrations, models  # noqa: F401  (register mappers)
+
+    Base.metadata.create_all(get_engine())
+    migrations.run(get_engine())
+
+
+def SessionLocal() -> Session:  # noqa: N802 - factory used like a class
+    if _SessionLocal is None:
+        init_engine()
+    assert _SessionLocal is not None
+    return _SessionLocal()
+
+
+@contextmanager
+def session_scope() -> Iterator[Session]:
+    """Session for background code: commits on success, rolls back on error."""
+    db = SessionLocal()
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def get_db() -> Iterator[Session]:
+    """FastAPI dependency."""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

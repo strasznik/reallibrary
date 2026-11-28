@@ -1,0 +1,207 @@
+"""0.79: universes of books (books may also belong to a universe, e.g. the Witcher universe or the Metro universe).
+
+A universe groups books across cycles and authors ("Uniwersum Metro 2033": Glukhovsky's Metro cycle, standalone
+novels by other authors, anthologies). It lives on the book series (``Series.universe``, the same column the comic
+series editor writes; a book series is a cycle, or the book's own title when it has none), so one value covers every
+book of a cycle. Comic universes are untouched: this module only reads and writes Books libraries' series.
+
+Who writes it:
+* the user: the series editor (as for comics), the Dump card's "Universe" (``OrganizeItem.universe``, "universe" in
+  ``edited_json``) on accept (``apply_dump``), and the admin bulk call (``set_for_series`` / Dump items);
+* the book AI (``ai_fill`` -> ``apply_ai``): only a PROPOSAL (``Series.universe_ai``), only for a series without a
+  universe, and only a known universe (``known``) or a new name given with high confidence (``NEW_MIN``).
+
+Names are written in the spelling the library already uses (``canonical``: folded comparison), so the filter can
+compare exactly. The "Universe" field suggests values: the edit fields list the library's
+universes first, then ``BUILT_IN`` (well-known book universes, one spelling each, Polish names where Polish
+editions use them); a typed name that folds to a built-in one takes the built-in spelling (``canonical``).
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..models import KIND_BOOK, Comic, Library, OrganizeItem, Series
+from .dump_search import fold
+
+MAX_LEN = 120
+# a universe the library does not know yet is proposed only with this confidence of the whole AI answer
+NEW_MIN = 0.9
+PROMPT_LIMIT = 200
+
+# well-known book universes offered after the library's own (``suggestions``). One spelling per universe,
+# the name Polish editions use where there is one ("Wiedźmin", "Śródziemie", "Diuna"), else the brand as printed on
+# the covers ("Star Wars", "Forgotten Realms"); no "Uniwersum" prefix, as the library writes "Metro 2033". Every
+# name folds (``fold``) to its own key: tests/test_universe_suggest.py checks it.
+BUILT_IN = (
+    "Assassin's Creed",
+    "BattleTech",
+    "Cosmere",
+    "Diablo",
+    "Diuna",
+    "Dragonlance",
+    "Forgotten Realms",
+    "Fundacja",
+    "Halo",
+    "Harry Potter",
+    "Koło Czasu",
+    "Malazańska Księga Poległych",
+    "Mass Effect",
+    "Metro 2033",
+    "Mity Cthulhu",
+    "Mroczna Wieża",
+    "Narnia",
+    "Obcy",
+    "Pieśń Lodu i Ognia",
+    "S.T.A.L.K.E.R.",
+    "Star Trek",
+    "Star Wars",
+    "StarCraft",
+    "Śródziemie",
+    "Świat Dysku",
+    "The Elder Scrolls",
+    "The Expanse",
+    "Warcraft",
+    "Warhammer",
+    "Warhammer 40,000",
+    "Wiedźmin",
+    "Ziemiomorze",
+)
+
+
+def clean(value) -> str | None:
+    """One line, at most MAX_LEN characters; None for an empty value."""
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())[:MAX_LEN].strip()
+    return text or None
+
+
+def _book_series(db: Session):
+    return select(Series).join(Library, Library.id == Series.library_id).where(
+        Library.kind == KIND_BOOK, Library.is_dump.is_(False))
+
+
+def known(db: Session, *, proposals: bool = True) -> list[str]:
+    """The universes of book series (most series first), then the AI's pending proposals (``proposals``), then the
+    ones typed on Dump cards: one spelling per folded name."""
+    out: dict[str, str] = {}
+    rows = db.execute(_book_series(db).with_only_columns(Series.universe, func.count())
+                      .where(Series.universe.is_not(None)).group_by(Series.universe)
+                      .order_by(func.count().desc(), Series.universe)).all()
+    names = [name for name, _ in rows]
+    if proposals:
+        names += list(db.scalars(_book_series(db).with_only_columns(Series.universe_ai)
+                                 .where(Series.universe_ai.is_not(None)).distinct()))
+    names += list(db.scalars(select(OrganizeItem.universe).where(OrganizeItem.universe.is_not(None),
+                                                               OrganizeItem.status != "applied").distinct()))
+    for name in names:
+        name = clean(name)
+        if name and fold(name) and fold(name) not in out:
+            out[fold(name)] = name
+    return list(out.values())
+
+
+def suggestions(db: Session) -> list[str]:
+    """What a book "Universe" field lists: the library's universes (``known``, its order), then the
+    built-in ones it does not use yet (by name); one entry per folded name."""
+    out = known(db)
+    seen = {fold(name) for name in out}
+    for name in sorted(BUILT_IN, key=fold):
+        if fold(name) not in seen:
+            seen.add(fold(name))
+            out.append(name)
+    return out
+
+
+def canonical(db: Session, value) -> str | None:
+    """The library's spelling of a universe ("uniwersum metro 2033" -> "Uniwersum Metro 2033"), else the built-in
+    one ("wiedzmin" -> "Wiedźmin"), else the value."""
+    name = clean(value)
+    if name is None:
+        return None
+    key = fold(name)
+    return next((k for k in known(db) if fold(k) == key), None) or next(
+        (k for k in BUILT_IN if fold(k) == key), name)
+
+
+def set_for_series(db: Session, series: Series, value) -> bool:
+    """The user's universe for a series ("" / None removes it); that choice settles the AI's proposal. True when
+    something changed."""
+    name = canonical(db, value)
+    changed = series.universe != name or series.universe_ai is not None
+    series.universe, series.universe_ai = name, None
+    return changed
+
+
+def apply_dump(db: Session, item: OrganizeItem, book: Comic, owner: bool) -> bool:
+    """On accept into Books: the Dump card's universe goes to the book's series. The user's ("universe" edited)
+    replaces another universe; one only followed from the frame fills an empty one only."""
+    name = canonical(db, item.universe)
+    series = db.get(Series, book.series_id) if book.series_id else None
+    if name is None or series is None:
+        return False
+    if series.universe and not owner:
+        return False
+    if series.universe == name:
+        return False
+    series.universe, series.universe_ai = name, None
+    return True
+
+
+def apply_ai(db: Session, book: Comic, data: dict) -> str | None:
+    """The book AI's ``universe`` as a proposal for the book's series: never when the series has a universe (the
+    user's or the Dump's), a known universe in its spelling when the answer is sure enough for the AI fill
+    (``ai_fill.MIN_CONFIDENCE``), a new one only with ``confidence`` >= NEW_MIN.
+    Returns the proposal written."""
+    name = clean(data.get("universe")) if isinstance(data, dict) else None
+    series = db.get(Series, book.series_id) if book.series_id else None
+    if name is None or series is None or series.universe:
+        return None
+    library = db.get(Library, series.library_id)
+    if library is None or library.kind != KIND_BOOK or library.is_dump:
+        return None
+    from .ai_fill import MIN_CONFIDENCE
+
+    try:
+        confidence = float(data.get("confidence") or 0)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    match = next((k for k in known(db) if fold(k) == fold(name)), None)
+    if confidence < (MIN_CONFIDENCE if match is not None else NEW_MIN):
+        return None
+    match = match or next((k for k in BUILT_IN if fold(k) == fold(name)), name)  # a new one: the built-in spelling
+    if series.universe_ai == match:
+        return None
+    series.universe_ai = match
+    return match
+
+
+def for_prompt(book: Comic) -> list[str]:
+    """The universes the AI chooses from (read through the book's session; [] without one)."""
+    from sqlalchemy.orm import object_session
+
+    db = object_session(book)
+    return known(db)[:PROMPT_LIMIT] if db is not None else []
+
+
+def listing(db: Session) -> list[dict]:
+    """The universes of the Books libraries with their number of series and books (the library filter), by name."""
+    series = list(db.scalars(_book_series(db).where(Series.universe.is_not(None))))
+    books = dict(db.execute(select(Comic.series_id, func.count()).where(
+        Comic.series_id.in_([s.id for s in series]), Comic.book_id.is_(None), Comic.trashed.is_(False),
+        Comic.missing.is_(False), Comic.file_role != "attachment").group_by(Comic.series_id)).all()) if series else {}
+    out: dict[str, dict] = {}
+    for s in series:
+        row = out.setdefault(s.universe, {"name": s.universe, "series": 0, "books": 0})
+        row["series"] += 1
+        row["books"] += books.get(s.id, 0)
+    return sorted(out.values(), key=lambda r: fold(r["name"]))
+
+
+def proposals(db: Session) -> list[dict]:
+    """The AI's pending proposals (series without a universe), for the admin's list."""
+    rows = db.scalars(_book_series(db).where(Series.universe_ai.is_not(None), Series.universe.is_(None))
+                      .order_by(Series.universe_ai, Series.name))
+    return [{"series_id": s.id, "series": s.name, "universe_ai": s.universe_ai} for s in rows]

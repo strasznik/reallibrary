@@ -1,0 +1,1866 @@
+{
+ "version": 1,
+ "checked": "2026-11-28",
+ "rule": "Every work is free in the United States (published before 1931) and in the European Union (every author, illustrator, translator and film director died in 1955 or earlier), or its maker gave it to the public domain (CC0). No legal advice.",
+ "items": [
+  {
+   "kind": "comic",
+   "title": "Max and Maurice: A Juvenile History in Seven Tricks",
+   "creators": [
+    {
+     "name": "Wilhelm Busch",
+     "died": 1908,
+     "role": "author and artist"
+    },
+    {
+     "name": "Charles Timothy Brooks",
+     "died": 1883,
+     "role": "translator"
+    }
+   ],
+   "published": 1871,
+   "source_url": "https://archive.org/download/maxmauricejuveni00busc/maxmauricejuveni00busc.pdf",
+   "page_url": "https://archive.org/details/maxmauricejuveni00busc",
+   "status": {
+    "us": "Published in 1871, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "Every creator died more than 70 years ago (Wilhelm Busch in 1908, Charles Timothy Brooks in 1883). Scan of the original edition: New York Public Library copy (a printing of about 1898 of the 1871 translation)."
+   },
+   "sha256": "be3b9801ed8d1b78aff17120dca1ac408535a52efe7ad23fd5c3847acc067f06",
+   "size": 5538777,
+   "dest": "Comics/Little, Brown/Max and Maurice/Max and Maurice (1871).pdf"
+  },
+  {
+   "kind": "comic",
+   "title": "Plish and Plum",
+   "creators": [
+    {
+     "name": "Wilhelm Busch",
+     "died": 1908,
+     "role": "author and artist"
+    },
+    {
+     "name": "Charles Timothy Brooks",
+     "died": 1883,
+     "role": "translator"
+    }
+   ],
+   "published": 1883,
+   "source_url": "https://archive.org/download/plishplum00busc_0/plishplum00busc_0.pdf",
+   "page_url": "https://archive.org/details/plishplum00busc_0",
+   "status": {
+    "us": "Published in 1883, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "Every creator died more than 70 years ago (Wilhelm Busch in 1908, Charles Timothy Brooks in 1883). Scan of the original edition: Library of Congress copy."
+   },
+   "sha256": "668d3ca232bac5ac9d9acc2a33bc5f4fad3bd518411538946ad106d8831295ec",
+   "size": 6535488,
+   "dest": "Comics/Roberts Brothers/Plish and Plum/Plish and Plum (1883).pdf"
+  },
+  {
+   "kind": "comic",
+   "title": "Stuff and Nonsense",
+   "creators": [
+    {
+     "name": "A. B. Frost",
+     "died": 1928,
+     "role": "author and artist"
+    }
+   ],
+   "published": 1884,
+   "source_url": "https://archive.org/download/stuffnonsense00frosrich/stuffnonsense00frosrich.pdf",
+   "page_url": "https://archive.org/details/stuffnonsense00frosrich",
+   "status": {
+    "us": "Published in 1884, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "Every creator died more than 70 years ago (A. B. Frost in 1928). Scan of the original edition: University of California Libraries copy."
+   },
+   "sha256": "7d483ef3e86a1ce13b2844dd90b0fa622b0390b92f915b357cfba6bfb052bd52",
+   "size": 12328144,
+   "dest": "Comics/Charles Scribner's Sons/Stuff and Nonsense/Stuff and Nonsense (1884).pdf"
+  },
+  {
+   "kind": "comic",
+   "title": "Carlo",
+   "creators": [
+    {
+     "name": "A. B. Frost",
+     "died": 1928,
+     "role": "author and artist"
+    }
+   ],
+   "published": 1913,
+   "source_url": "https://archive.org/download/carlo00fros/carlo00fros.pdf",
+   "page_url": "https://archive.org/details/carlo00fros",
+   "status": {
+    "us": "Published in 1913, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "Every creator died more than 70 years ago (A. B. Frost in 1928). Scan of the original edition: Library of Congress copy."
+   },
+   "sha256": "f3039478eb959869b3c2b07e2b92ef197c94d0ce5f60aeee7c65581a181161f3",
+   "size": 9380488,
+   "dest": "Comics/Doubleday, Page/Carlo/Carlo (1913).pdf"
+  },
+  {
+   "kind": "comic",
+   "title": "The Hole Book",
+   "creators": [
+    {
+     "name": "Peter Newell",
+     "died": 1924,
+     "role": "author and artist"
+    }
+   ],
+   "published": 1908,
+   "source_url": "https://archive.org/download/holebook00newe/holebook00newe.pdf",
+   "page_url": "https://archive.org/details/holebook00newe",
+   "status": {
+    "us": "Published in 1908, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "Every creator died more than 70 years ago (Peter Newell in 1924). Scan of the original edition: New York Public Library copy."
+   },
+   "sha256": "6f2516ef9c572a8367c33084e9a042f938077cecb7ffb4ede613ba6f78c04242",
+   "size": 3057184,
+   "dest": "Comics/Harper & Brothers/The Hole Book/The Hole Book (1908).pdf"
+  },
+  {
+   "kind": "comic",
+   "title": "The Rocket Book",
+   "creators": [
+    {
+     "name": "Peter Newell",
+     "died": 1924,
+     "role": "author and artist"
+    }
+   ],
+   "published": 1912,
+   "source_url": "https://archive.org/download/rocketbook00newe/rocketbook00newe.pdf",
+   "page_url": "https://archive.org/details/rocketbook00newe",
+   "status": {
+    "us": "Published in 1912, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "Every creator died more than 70 years ago (Peter Newell in 1924). Scan of the original edition: Smithsonian Libraries copy."
+   },
+   "sha256": "aef2ba3c6323f0009a9596102ac5fe5ca7c95812182385d9783fc96989955107",
+   "size": 7099711,
+   "dest": "Dump/The Rocket Book (1912).pdf"
+  },
+  {
+   "kind": "comic",
+   "title": "The Yellow Kid, part 1: Hogan's Alley in the New York World, 1895",
+   "creators": [
+    {
+     "name": "Richard F. Outcault",
+     "died": 1928,
+     "role": "artist"
+    }
+   ],
+   "published": 1895,
+   "page_url": "https://cartoons.osu.edu/digital_albums/yellowkid/1895/1895.htm",
+   "status": {
+    "us": "Newspaper pages of 1895, more than 95 years old: their United States copyright term has ended.",
+    "eu": "Richard F. Outcault died in 1928, more than 70 years ago. Scans of the original newspaper tear sheets (San Francisco Academy of Comic Art Collection, The Ohio State University Billy Ireland Cartoon Library & Museum)."
+   },
+   "recipe": "cbz",
+   "built_from": [
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1579.jpg",
+     "sha256": "6f48fa385b780110dbc46774a74024900073bb0e87b4164ed484e0b7e53d226f",
+     "size": 8864016,
+     "date": "1895-05-19",
+     "caption": "A New Restaurant in Casey's Alley",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1581.jpg",
+     "sha256": "3bb92cd650fa7b8d5a2db9cc2775c219c1703575765a5143a8d7b4128c27fed9",
+     "size": 7203778,
+     "date": "1895-07-07",
+     "caption": "The Day After \"The Glorious Fourth\" Down Hogan's Alley",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1582.jpg",
+     "sha256": "011e2b0076914e2afb497ad49170563cd4c45c6d4e8925d95f3e00b3a1d0d71f",
+     "size": 7484513,
+     "date": "1895-09-22",
+     "caption": "The Great Cup Race on Reilly's Pond",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1583.jpg",
+     "sha256": "6025e53d782d9ce4a8e02998b8cee6833d90854c60f4f7e8699b71ac7ddca5bb",
+     "size": 7552011,
+     "date": "1895-11-10",
+     "caption": "The Great Social Event of The Year in Shantytown",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/d_1584.jpg",
+     "sha256": "1b391849263fc6fb6f91cf57a4f6edfd4fcf9eded7d220e42d9959e77ead255b",
+     "size": 8583385,
+     "date": "1895-11-17",
+     "caption": "The Horse Show as Reproduced at Shantytown",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1586.jpg",
+     "sha256": "b7f0478db937ba05f578584d0b719960ff90dcaf3a2495444cb4b674a8564e9c",
+     "size": 8765957,
+     "date": "1895-12-15",
+     "caption": "Merry Xmas Morning in Hogan's Alley",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1587.jpg",
+     "sha256": "b38ba924ddf16b6c64de8a543d1c52d8dc4279dd52dc309a58fb1867fa12c42c",
+     "size": 3072239,
+     "date": "1895-12-22",
+     "caption": "The Great Football Match Down in Hogan's Alley",
+     "paper": "New York World"
+    }
+   ],
+   "sha256": "c705bea301de2c0eeb5bfa748586c15fb26a3fab24e49a47668cbde03be735e8",
+   "size": 51526551,
+   "dest": "Comics/Newspaper Strips/The Yellow Kid/The Yellow Kid 001 (1895).cbz"
+  },
+  {
+   "kind": "comic",
+   "title": "The Yellow Kid, part 2: Hogan's Alley in the New York World, January to April 1896",
+   "creators": [
+    {
+     "name": "Richard F. Outcault",
+     "died": 1928,
+     "role": "artist"
+    }
+   ],
+   "published": 1896,
+   "page_url": "https://cartoons.osu.edu/digital_albums/yellowkid/1896/1896.htm",
+   "status": {
+    "us": "Newspaper pages of 1896, more than 95 years old: their United States copyright term has ended.",
+    "eu": "Richard F. Outcault died in 1928, more than 70 years ago. Scans of the original newspaper tear sheets (San Francisco Academy of Comic Art Collection, The Ohio State University Billy Ireland Cartoon Library & Museum)."
+   },
+   "recipe": "cbz",
+   "built_from": [
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1588.jpg",
+     "sha256": "b4bfdd283b256079fffa6d1dadb67dc448fb790c81e07538fa35c56a82e1afee",
+     "size": 8081279,
+     "date": "1896-01-05",
+     "caption": "Golf-The Great Society Sport as Played in Hogan's Alley",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1589.jpg",
+     "sha256": "1f18917c41523a4b77df0b7b3d764661cd34620feb5dbd4566c0167cc4f9de86",
+     "size": 7743157,
+     "date": "1896-02-16",
+     "caption": "The Great Dog Show in M'Googan Avenue",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1590.jpg",
+     "sha256": "ee232b5d13278e2e28e8d7919bb3f15c6bbb3f01d7a9d5635738f6ab8d6d8fbb",
+     "size": 7881559,
+     "date": "1896-03-15",
+     "caption": "The War Scare in Hogan's Alley",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1591.jpg",
+     "sha256": "de24af2fbc0e4859cc71e857ac0e6da2c9ad62382c4a61a96780e7ffad72f04a",
+     "size": 6606669,
+     "date": "1896-03-22",
+     "caption": "Easter in Hogan's Alley",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_6671.jpg",
+     "sha256": "4a44915e99959f6ad443ef14ae6487cd7f5c31aa6a5e73bc80e4a185c4d46d4e",
+     "size": 6183332,
+     "date": "1896-04-26",
+     "caption": "The Racing Season Open's in Hogan's Alley",
+     "paper": "New York World"
+    }
+   ],
+   "sha256": "f0509a307405310e8bb3433e44efe3caf5e388be16bde9ca1b65557fce456a03",
+   "size": 36496468,
+   "dest": "Comics/Newspaper Strips/The Yellow Kid/The Yellow Kid 002 (1896).cbz"
+  },
+  {
+   "kind": "comic",
+   "title": "The Yellow Kid, part 3: Hogan's Alley in the New York World, May and June 1896",
+   "creators": [
+    {
+     "name": "Richard F. Outcault",
+     "died": 1928,
+     "role": "artist"
+    }
+   ],
+   "published": 1896,
+   "page_url": "https://cartoons.osu.edu/digital_albums/yellowkid/1896/1896.htm",
+   "status": {
+    "us": "Newspaper pages of 1896, more than 95 years old: their United States copyright term has ended.",
+    "eu": "Richard F. Outcault died in 1928, more than 70 years ago. Scans of the original newspaper tear sheets (San Francisco Academy of Comic Art Collection, The Ohio State University Billy Ireland Cartoon Library & Museum)."
+   },
+   "recipe": "cbz",
+   "built_from": [
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1595.jpg",
+     "sha256": "0c8dd0f4b4b23ce062059c5ad14ce3a7043bfa24b32b4ff5777e24acdb95c3b4",
+     "size": 5593031,
+     "date": "1896-05-17",
+     "caption": "Hogan's Alley Preparing for the Convention",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1597.jpg",
+     "sha256": "2888e26050047cd3cf1263c05985994a92064aa6fad3c284394419d786246ac0",
+     "size": 5722625,
+     "date": "1896-05-31",
+     "caption": "Hogan's Alley Attacked by Hobeken Pretzel Club",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1598.jpg",
+     "sha256": "cc0c94de307ac0d8ff98323456e193ddb24e7ef5807602c741be40923a3f03a7",
+     "size": 6187788,
+     "date": "1896-06-07",
+     "caption": "First Grand Coaching Parade of the Season in Hogan's Alley",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_4926.jpg",
+     "sha256": "bcd2dcc1f6a2bf7013d68a1e36096e8582ec9a8edd6de0fc20919dfb08534901",
+     "size": 5892902,
+     "date": "1896-06-14",
+     "caption": "Hogan's Alley Folk in the Surf",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1599.jpg",
+     "sha256": "38b8c53616628e62f0371043963066d0694aef60cf374d1474d7bf77c8935edb",
+     "size": 6565736,
+     "date": "1896-06-21",
+     "caption": "The Bicycle Meet in Hogan's Alley",
+     "paper": "New York World"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1600.jpg",
+     "sha256": "bc302be3a32694f86f912d4ebfd63b8db93d6632e6dc50613fba31526e33891d",
+     "size": 6814123,
+     "date": "1896-06-28",
+     "caption": "Hogan's Alley Folk Sailing Boats in Central Park",
+     "paper": "New York World"
+    }
+   ],
+   "sha256": "f1463fb02fe96f59ad93dd2c3112bd836c3b707e562f6de4330b330faad78c16",
+   "size": 36776767,
+   "dest": "Comics/Newspaper Strips/The Yellow Kid/The Yellow Kid 003 (1896).cbz"
+  },
+  {
+   "kind": "comic",
+   "title": "The Yellow Kid, part 4: Strips in the New York Journal, December 1896 to May 1897",
+   "creators": [
+    {
+     "name": "Richard F. Outcault",
+     "died": 1928,
+     "role": "artist"
+    }
+   ],
+   "published": 1897,
+   "page_url": "https://cartoons.osu.edu/digital_albums/yellowkid/1897/1897.htm",
+   "status": {
+    "us": "Newspaper pages of 1896-1897, more than 95 years old: their United States copyright term has ended.",
+    "eu": "Richard F. Outcault died in 1928, more than 70 years ago. Scans of the original newspaper tear sheets (San Francisco Academy of Comic Art Collection, The Ohio State University Billy Ireland Cartoon Library & Museum)."
+   },
+   "recipe": "cbz",
+   "built_from": [
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_4929.jpg",
+     "sha256": "d884faf1a5c2b3b5fda025a231fa6254eb20d85056290944d6e08bc9bcf051a2",
+     "size": 5683926,
+     "date": "1896-12-13",
+     "caption": "A Dark Secret; or How the Yellow Kid Took a Picture",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1632.jpg",
+     "sha256": "419ef78b4e11c9cbabe2ba7ee6b2fccee2ccb8b22eb83f1a9497d129376e1063",
+     "size": 5950941,
+     "date": "1896-12-27",
+     "caption": "The Yellow Kid Wrestles With a Tobacco Habit",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1602.jpg",
+     "sha256": "e8755f9308f9f6fee87705ab5943d19503ffd0d064cb872de2357db1b1360c4e",
+     "size": 6220846,
+     "date": "1897-01-03",
+     "caption": "How the Yellow Kid Planted a Seed and the Result",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1638.jpg",
+     "sha256": "713bba3135c086a28d1c82790ff17b833967288979e3b889af2e35e66421d07d",
+     "size": 6697661,
+     "date": "1897-02-14",
+     "caption": "The Yellow Kid's New Phonograph Clock",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_4908.jpg",
+     "sha256": "312a72a23ac0bd1785477cf632d1fabe885a686585f6a2754a0850c2f511b983",
+     "size": 5753851,
+     "date": "1897-05-23",
+     "caption": "The Yellow Kid Makes a Century Record",
+     "paper": "New York Journal"
+    }
+   ],
+   "sha256": "02646db7b7bbaeea36726ea4978557c76c0982791f0f61a3823ffeb3a7599b37",
+   "size": 30307697,
+   "dest": "Comics/Newspaper Strips/The Yellow Kid/The Yellow Kid 004 (1896).cbz"
+  },
+  {
+   "kind": "comic",
+   "title": "The Yellow Kid, part 5: Ryan's Arcade in the New York Journal, autumn 1897",
+   "creators": [
+    {
+     "name": "Richard F. Outcault",
+     "died": 1928,
+     "role": "artist"
+    }
+   ],
+   "published": 1897,
+   "page_url": "https://cartoons.osu.edu/digital_albums/yellowkid/1897/1897.htm",
+   "status": {
+    "us": "Newspaper pages of 1897, more than 95 years old: their United States copyright term has ended.",
+    "eu": "Richard F. Outcault died in 1928, more than 70 years ago. Scans of the original newspaper tear sheets (San Francisco Academy of Comic Art Collection, The Ohio State University Billy Ireland Cartoon Library & Museum)."
+   },
+   "recipe": "cbz",
+   "built_from": [
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1652.jpg",
+     "sha256": "c588f4f47424b98fd5102124c6aed993771e05c5aa2445a015684fa57df76303",
+     "size": 5077592,
+     "date": "1897-09-26",
+     "caption": "The Yellow Kid Stakes a Claim at Klondyke",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1654.jpg",
+     "sha256": "9cc629ebbb24ea37979030fb2b58373faf6d05ec913fa2feccb2d78385a02375",
+     "size": 6043118,
+     "date": "1897-10-10",
+     "caption": "The Yellow Kid Inspects the Streets of New York",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1655.jpg",
+     "sha256": "9f3b720ee6ddc41772ce4303d2045f8af05a96efc25856a48eccca7332b38b6a",
+     "size": 5578121,
+     "date": "1897-10-17",
+     "caption": "The Yellow Kid Treats the Crowd to a Horseless Carriage Ride",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1656.jpg",
+     "sha256": "7b68fca1988ef55b4b0ab4109cb00d82e35b25e4cfdc3ac959b6e7e0ac0877a7",
+     "size": 4824158,
+     "date": "1897-10-24",
+     "caption": "The Yellow Kid Takes a Hand at Golf",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1657.jpg",
+     "sha256": "0c1645bc7a73927dd4f09d8a98a943782d16cffbb1ae3bcd989ab9fd5efa77e8",
+     "size": 4928508,
+     "date": "1897-10-31",
+     "caption": "The Yellow Kid Loses Some of His Yellow",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1658.jpg",
+     "sha256": "099c7e0aaea85857455bdad97c337043d6afee1bccff144f293bf9fee9e37a05",
+     "size": 6078082,
+     "date": "1897-11-07",
+     "caption": "The Crowd Gets Up an Election Bonfire and the Yellow Kid Plays Nero",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1659.jpg",
+     "sha256": "e5ad3e646261b9cec60628c66c799ddad98f0eaa78797bb5e106ec4b1d597fd6",
+     "size": 5195674,
+     "date": "1897-11-14",
+     "caption": "How the Goat Got \"Kilt Entirely\"",
+     "paper": "New York Journal"
+    }
+   ],
+   "sha256": "c928caeea06309983210a9a9e1168a5da3f9d5561d9533f1e8e0dc806bbd9de6",
+   "size": 37725905,
+   "dest": "Comics/Newspaper Strips/The Yellow Kid/The Yellow Kid 005 (1897).cbz"
+  },
+  {
+   "kind": "comic",
+   "title": "The Yellow Kid, part 6: Ryan's Arcade in the New York Journal, winter 1897-1898",
+   "creators": [
+    {
+     "name": "Richard F. Outcault",
+     "died": 1928,
+     "role": "artist"
+    }
+   ],
+   "published": 1898,
+   "page_url": "https://cartoons.osu.edu/digital_albums/yellowkid/1898/1898.htm",
+   "status": {
+    "us": "Newspaper pages of 1897-1898, more than 95 years old: their United States copyright term has ended.",
+    "eu": "Richard F. Outcault died in 1928, more than 70 years ago. Scans of the original newspaper tear sheets (San Francisco Academy of Comic Art Collection, The Ohio State University Billy Ireland Cartoon Library & Museum)."
+   },
+   "recipe": "cbz",
+   "built_from": [
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1660.jpg",
+     "sha256": "c327d63f474434bb6d79e4437de02361081fa5295b6ee3edbd666d2a332628c7",
+     "size": 6248894,
+     "date": "1897-11-21",
+     "caption": "Thanksgiving Day in Ryan's Alley",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1661.jpg",
+     "sha256": "6849f87b4fff16ce7433ba4e8ef9f417aee12fa54a52e8330e93c36a019037ce",
+     "size": 5624626,
+     "date": "1897-11-28",
+     "caption": "Grand Opera in Ryan's Arcade",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1662.jpg",
+     "sha256": "977a2d5e4e1f022c2f7251c1a7d4c0ee3d41e865ddeefdbffe9a65b468084365",
+     "size": 5288470,
+     "date": "1897-12-05",
+     "caption": "A Christmas Festival in Ryans Arcade",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1663.jpg",
+     "sha256": "3d5f4a20c72338d8eb65226d074a97d08ab5f8808770699106e6da1b7281e9f6",
+     "size": 5722117,
+     "date": "1897-12-12",
+     "caption": "The Ryan's Arcade Gang Go Sleighing",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1664.jpg",
+     "sha256": "4261edfefa9032ddcb5db0929372a9945362de358d059b5ca35f70fc42008316",
+     "size": 5992636,
+     "date": "1897-12-26",
+     "caption": "Scene in Ryan's Arcade on the Morning of New Year's Day",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1666.jpg",
+     "sha256": "9f8f95d6adc3231f871ad098ff49d7af4ec4d35d1999356437cbb7454a6f8956",
+     "size": 4986544,
+     "date": "1898-01-09",
+     "caption": "The Yellow Kid's R-R-R-Revenge; Or, How the Painter's Son got Fresh",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1667.jpg",
+     "sha256": "80cb0385c41002c7d1e9ddfc9db38c53d97dd1571aeb2b3c23f98a6c0dfa28e1",
+     "size": 5129962,
+     "date": "1898-01-16",
+     "caption": "The Yellow Kid Gives a Show at Ryan's Arcade",
+     "paper": "New York Journal"
+    },
+    {
+     "url": "https://cartoons.osu.edu/digital_albums/yellowkid/HoganAlley_Enlarge/D_1668.jpg",
+     "sha256": "2e5891164f34eafca05a43b8dce23e7dbb625c2fa0e74dc91204cf601ca8fb67",
+     "size": 3292296,
+     "date": "1898-01-23",
+     "caption": "The Yellow Kid Experiments with the Wonderful Hair Tonic",
+     "paper": "New York Journal"
+    }
+   ],
+   "sha256": "adbbafe3af7348615a3bdab594c14385fe9af117af590f4feccb93e9d788512b",
+   "size": 42286287,
+   "dest": "Dump/The Yellow Kid 006 (1897).cbz"
+  },
+  {
+   "kind": "book",
+   "title": "A Study in Scarlet",
+   "creators": [
+    {
+     "name": "Arthur Conan Doyle",
+     "died": 1930,
+     "role": "author"
+    },
+    {
+     "name": "Briton Rivière",
+     "died": 1920,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1887,
+   "source_url": "https://standardebooks.org/ebooks/arthur-conan-doyle/a-study-in-scarlet/downloads/arthur-conan-doyle_a-study-in-scarlet.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/arthur-conan-doyle/a-study-in-scarlet",
+   "status": {
+    "us": "Published in 1887, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Arthur Conan Doyle in 1930, Briton Rivière in 1920). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "906678864985c19244e7dff2b6a39323b4371525c3053b85898b691c14dfa7ec",
+   "size": 616395,
+   "dest": "Books/Arthur Conan Doyle/Sherlock Holmes/arthur-conan-doyle_a-study-in-scarlet.epub"
+  },
+  {
+   "kind": "book",
+   "title": "The Sign of the Four",
+   "creators": [
+    {
+     "name": "Arthur Conan Doyle",
+     "died": 1930,
+     "role": "author"
+    },
+    {
+     "name": "Emile Claus",
+     "died": 1924,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1890,
+   "source_url": "https://standardebooks.org/ebooks/arthur-conan-doyle/the-sign-of-the-four/downloads/arthur-conan-doyle_the-sign-of-the-four.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/arthur-conan-doyle/the-sign-of-the-four",
+   "status": {
+    "us": "Published in 1890, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Arthur Conan Doyle in 1930, Emile Claus in 1924). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "18f70a760f38e7e85aea796ccb77db0d3501f129530aa431412e718172bc4aa3",
+   "size": 884291,
+   "dest": "Books/Arthur Conan Doyle/Sherlock Holmes/arthur-conan-doyle_the-sign-of-the-four.epub"
+  },
+  {
+   "kind": "book",
+   "title": "The Adventures of Sherlock Holmes",
+   "creators": [
+    {
+     "name": "Arthur Conan Doyle",
+     "died": 1930,
+     "role": "author"
+    },
+    {
+     "name": "Thomas Eakins",
+     "died": 1916,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1892,
+   "source_url": "https://standardebooks.org/ebooks/arthur-conan-doyle/the-adventures-of-sherlock-holmes/downloads/arthur-conan-doyle_the-adventures-of-sherlock-holmes.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/arthur-conan-doyle/the-adventures-of-sherlock-holmes",
+   "status": {
+    "us": "Published in 1892, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Arthur Conan Doyle in 1930, Thomas Eakins in 1916). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "e4db4d3abb36819041efa2ab774cd365493d9d80ecc8f09cd69c578eeb469df5",
+   "size": 742061,
+   "dest": "Books/Arthur Conan Doyle/Sherlock Holmes/arthur-conan-doyle_the-adventures-of-sherlock-holmes.epub"
+  },
+  {
+   "kind": "book",
+   "title": "The Hound of the Baskervilles",
+   "creators": [
+    {
+     "name": "Arthur Conan Doyle",
+     "died": 1930,
+     "role": "author"
+    },
+    {
+     "name": "Caspar David Friedrich",
+     "died": 1840,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1902,
+   "source_url": "https://standardebooks.org/ebooks/arthur-conan-doyle/the-hound-of-the-baskervilles/downloads/arthur-conan-doyle_the-hound-of-the-baskervilles.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/arthur-conan-doyle/the-hound-of-the-baskervilles",
+   "status": {
+    "us": "Published in 1902, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Arthur Conan Doyle in 1930, Caspar David Friedrich in 1840). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "7acd91e9eaf9d6bc5de1e98abe967b4de05e28eca42b5e19089ad4bbee7e1d05",
+   "size": 539628,
+   "dest": "Books/Arthur Conan Doyle/Sherlock Holmes/arthur-conan-doyle_the-hound-of-the-baskervilles.epub"
+  },
+  {
+   "kind": "book",
+   "title": "The Wonderful Wizard of Oz",
+   "creators": [
+    {
+     "name": "L. Frank Baum",
+     "died": 1919,
+     "role": "author"
+    },
+    {
+     "name": "Joseph Anton Koch",
+     "died": 1839,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1900,
+   "source_url": "https://standardebooks.org/ebooks/l-frank-baum/the-wonderful-wizard-of-oz/downloads/l-frank-baum_the-wonderful-wizard-of-oz.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/l-frank-baum/the-wonderful-wizard-of-oz",
+   "status": {
+    "us": "Published in 1900, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (L. Frank Baum in 1919, Joseph Anton Koch in 1839). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "745fc230b9e1d255a98f8034d90d68ecf78c0983c5cfd06e21ef104d3dd10a82",
+   "size": 681132,
+   "dest": "Books/L. Frank Baum/Oz/l-frank-baum_the-wonderful-wizard-of-oz.epub"
+  },
+  {
+   "kind": "book",
+   "title": "The Marvelous Land of Oz",
+   "creators": [
+    {
+     "name": "L. Frank Baum",
+     "died": 1919,
+     "role": "author"
+    },
+    {
+     "name": "Paul Gauguin",
+     "died": 1903,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1904,
+   "source_url": "https://standardebooks.org/ebooks/l-frank-baum/the-marvelous-land-of-oz/downloads/l-frank-baum_the-marvelous-land-of-oz.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/l-frank-baum/the-marvelous-land-of-oz",
+   "status": {
+    "us": "Published in 1904, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (L. Frank Baum in 1919, Paul Gauguin in 1903). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "595c59f71dc8ed8bb78b3e8259e9f6cb2c7a846126ff40842e34363ccdeabe45",
+   "size": 511230,
+   "dest": "Books/L. Frank Baum/Oz/l-frank-baum_the-marvelous-land-of-oz.epub"
+  },
+  {
+   "kind": "book",
+   "title": "The Time Machine",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Paul Cézanne",
+     "died": 1906,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://standardebooks.org/ebooks/h-g-wells/the-time-machine/downloads/h-g-wells_the-time-machine.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/h-g-wells/the-time-machine",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Paul Cézanne in 1906). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "e27f560ac86ace1562b5bed6af83d80add46ce6afb97f951de2c3d04b9e2168c",
+   "size": 535522,
+   "dest": "Books/H. G. Wells/The Time Machine/h-g-wells_the-time-machine.epub"
+  },
+  {
+   "kind": "book",
+   "title": "The War of the Worlds",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Unknown painter of the 17th century",
+     "died": null,
+     "role": "cover painting",
+     "died_before": 1800
+    }
+   ],
+   "published": 1898,
+   "source_url": "https://standardebooks.org/ebooks/h-g-wells/the-war-of-the-worlds/downloads/h-g-wells_the-war-of-the-worlds.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/h-g-wells/the-war-of-the-worlds",
+   "status": {
+    "us": "Published in 1898, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "efb1a59bb275879abd252ef26fe9f5224d9f04638f6483f47b40ddbe34635c7c",
+   "size": 800641,
+   "dest": "Books/H. G. Wells/The War of the Worlds/h-g-wells_the-war-of-the-worlds.epub"
+  },
+  {
+   "kind": "book",
+   "title": "Alice's Adventures in Wonderland",
+   "creators": [
+    {
+     "name": "Lewis Carroll",
+     "died": 1898,
+     "role": "author"
+    },
+    {
+     "name": "John Tenniel",
+     "died": 1914,
+     "role": "illustrator"
+    },
+    {
+     "name": "Ivan Shishkin",
+     "died": 1898,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1865,
+   "source_url": "https://standardebooks.org/ebooks/lewis-carroll/alices-adventures-in-wonderland/john-tenniel/downloads/lewis-carroll_alices-adventures-in-wonderland_john-tenniel.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/lewis-carroll/alices-adventures-in-wonderland/john-tenniel",
+   "status": {
+    "us": "Published in 1865, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Lewis Carroll in 1898, John Tenniel in 1914, Ivan Shishkin in 1898). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "f49c2908215e6f25280f3b00f8617d5cc16a181f12fb0079ebf5837ff6998891",
+   "size": 18598964,
+   "dest": "Books/Lewis Carroll/Alice's Adventures in Wonderland/lewis-carroll_alices-adventures-in-wonderland_john-tenniel.epub"
+  },
+  {
+   "kind": "book",
+   "title": "Frankenstein",
+   "creators": [
+    {
+     "name": "Mary Shelley",
+     "died": 1851,
+     "role": "author"
+    },
+    {
+     "name": "Percy Bysshe Shelley",
+     "died": 1822,
+     "role": "preface"
+    },
+    {
+     "name": "Giuseppe Arcimboldo",
+     "died": 1593,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1818,
+   "source_url": "https://standardebooks.org/ebooks/mary-shelley/frankenstein/downloads/mary-shelley_frankenstein.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/mary-shelley/frankenstein",
+   "status": {
+    "us": "Published in 1818, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Mary Shelley in 1851, Percy Bysshe Shelley in 1822, Giuseppe Arcimboldo in 1593). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "7d67bc4437f55b256f3369ce1afc0fdcb313faf464a24858d133b56f945a2624",
+   "size": 685768,
+   "dest": "Books/Mary Shelley/Frankenstein/mary-shelley_frankenstein.epub"
+  },
+  {
+   "kind": "book",
+   "title": "Dracula",
+   "creators": [
+    {
+     "name": "Bram Stoker",
+     "died": 1912,
+     "role": "author"
+    },
+    {
+     "name": "Joseph Magnus Stäck",
+     "died": 1868,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1897,
+   "source_url": "https://standardebooks.org/ebooks/bram-stoker/dracula/downloads/bram-stoker_dracula.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/bram-stoker/dracula",
+   "status": {
+    "us": "Published in 1897, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Bram Stoker in 1912, Joseph Magnus Stäck in 1868). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "786903edc47cb56a6364a6849be1713e3c067c82434836b767898f708da374bb",
+   "size": 634014,
+   "dest": "Books/Bram Stoker/Dracula/bram-stoker_dracula.epub"
+  },
+  {
+   "kind": "book",
+   "title": "Treasure Island",
+   "creators": [
+    {
+     "name": "Robert Louis Stevenson",
+     "died": 1894,
+     "role": "author"
+    },
+    {
+     "name": "N. C. Wyeth",
+     "died": 1945,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1883,
+   "source_url": "https://standardebooks.org/ebooks/robert-louis-stevenson/treasure-island/downloads/robert-louis-stevenson_treasure-island.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/robert-louis-stevenson/treasure-island",
+   "status": {
+    "us": "Published in 1883, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Robert Louis Stevenson in 1894, N. C. Wyeth in 1945). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "c50f763b0619c545f2aff871a5a386e90b7d83f3a5722a1dbb5441213cd79026",
+   "size": 720592,
+   "dest": "Books/Robert Louis Stevenson/Treasure Island/robert-louis-stevenson_treasure-island.epub"
+  },
+  {
+   "kind": "book",
+   "title": "The Adventures of Tom Sawyer",
+   "creators": [
+    {
+     "name": "Mark Twain",
+     "died": 1910,
+     "role": "author"
+    },
+    {
+     "name": "Eastman Johnson",
+     "died": 1906,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1876,
+   "source_url": "https://standardebooks.org/ebooks/mark-twain/the-adventures-of-tom-sawyer/downloads/mark-twain_the-adventures-of-tom-sawyer.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/mark-twain/the-adventures-of-tom-sawyer",
+   "status": {
+    "us": "Published in 1876, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Mark Twain in 1910, Eastman Johnson in 1906). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "50c9dc77a557d5618f91dffc8b9387408f3318c03f55e7d0b7290aceb20a6304",
+   "size": 697382,
+   "dest": "Books/Mark Twain/The Adventures of Tom Sawyer/mark-twain_the-adventures-of-tom-sawyer.epub"
+  },
+  {
+   "kind": "book",
+   "title": "Around the World in Eighty Days",
+   "creators": [
+    {
+     "name": "Jules Verne",
+     "died": 1905,
+     "role": "author"
+    },
+    {
+     "name": "George Makepeace Towle",
+     "died": 1893,
+     "role": "translator"
+    },
+    {
+     "name": "Isaac Levitan",
+     "died": 1900,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1873,
+   "source_url": "https://standardebooks.org/ebooks/jules-verne/around-the-world-in-eighty-days/george-makepeace-towle/downloads/jules-verne_around-the-world-in-eighty-days_george-makepeace-towle.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/jules-verne/around-the-world-in-eighty-days/george-makepeace-towle",
+   "status": {
+    "us": "Published in 1873, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Jules Verne in 1905, George Makepeace Towle in 1893, Isaac Levitan in 1900). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "3ff99bc0888d1f2d5becc6f4cd8b88abcea3e82d828362d515246aa9111a0d16",
+   "size": 667376,
+   "dest": "Books/Jules Verne/Voyages Extraordinaires/jules-verne_around-the-world-in-eighty-days_george-makepeace-towle.epub"
+  },
+  {
+   "kind": "book",
+   "title": "The Picture of Dorian Gray",
+   "creators": [
+    {
+     "name": "Oscar Wilde",
+     "died": 1900,
+     "role": "author"
+    },
+    {
+     "name": "John Collier",
+     "died": 1934,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1890,
+   "source_url": "https://standardebooks.org/ebooks/oscar-wilde/the-picture-of-dorian-gray/downloads/oscar-wilde_the-picture-of-dorian-gray.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/oscar-wilde/the-picture-of-dorian-gray",
+   "status": {
+    "us": "Published in 1890, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Oscar Wilde in 1900, John Collier in 1934). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "a34234967983cde83d1cdb52878732e80adc4cfeb339b6ead9c3b43ab4fd933d",
+   "size": 634140,
+   "dest": "Books/Oscar Wilde/The Picture of Dorian Gray/oscar-wilde_the-picture-of-dorian-gray.epub"
+  },
+  {
+   "kind": "book",
+   "title": "Moby-Dick",
+   "creators": [
+    {
+     "name": "Herman Melville",
+     "died": 1891,
+     "role": "author"
+    },
+    {
+     "name": "Albert Pinkham Ryder",
+     "died": 1917,
+     "role": "cover painting"
+    }
+   ],
+   "published": 1851,
+   "source_url": "https://standardebooks.org/ebooks/herman-melville/moby-dick/downloads/herman-melville_moby-dick.epub?source=download",
+   "page_url": "https://standardebooks.org/ebooks/herman-melville/moby-dick",
+   "status": {
+    "us": "Published in 1851, more than 95 years ago: its United States copyright term has ended. Standard Ebooks gives its own work on the edition (markup, typography, cover design) to the public domain with CC0 1.0.",
+    "eu": "Every creator died more than 70 years ago (Herman Melville in 1891, Albert Pinkham Ryder in 1917). The edition's own additions are under CC0 1.0."
+   },
+   "sha256": "5668e1d3cf74410dd4bf3bf00fdb32d6d0f38658e8723946781d1f21d4c807b3",
+   "size": 1165515,
+   "dest": "Dump/Books/herman-melville_moby-dick.epub"
+  },
+  {
+   "kind": "magazine",
+   "title": "Harper's Weekly, vol. 1 no. 1 (1857-01-03)",
+   "creators": [
+    {
+     "name": "Unsigned staff and contributors of 1857 (Harper & Brothers, New York)",
+     "died": null,
+     "role": "writers and engravers",
+     "died_before": 1956
+    }
+   ],
+   "published": 1857,
+   "source_url": "https://archive.org/download/sim_harpers-weekly_1857-01-03_1_1/sim_harpers-weekly_1857-01-03_1_1.pdf",
+   "page_url": "https://archive.org/details/sim_harpers-weekly_1857-01-03_1_1",
+   "status": {
+    "us": "Published in 1857, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "An issue of 1857: every contributor was an adult then, so none was alive in 1956 (the youngest would have been about 115); most pieces are unsigned."
+   },
+   "sha256": "b6607a074483c3f546f8119daea5a4e974acee6bb47a41d330961a9fe2a4b682",
+   "size": 12637886,
+   "dest": "Magazines/Harper's Weekly/1857/Harper's Weekly 001 (1857-01-03).pdf"
+  },
+  {
+   "kind": "magazine",
+   "title": "Harper's Weekly, vol. 1 no. 2 (1857-01-10)",
+   "creators": [
+    {
+     "name": "Unsigned staff and contributors of 1857 (Harper & Brothers, New York)",
+     "died": null,
+     "role": "writers and engravers",
+     "died_before": 1956
+    }
+   ],
+   "published": 1857,
+   "source_url": "https://archive.org/download/sim_harpers-weekly_1857-01-10_1_2/sim_harpers-weekly_1857-01-10_1_2.pdf",
+   "page_url": "https://archive.org/details/sim_harpers-weekly_1857-01-10_1_2",
+   "status": {
+    "us": "Published in 1857, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "An issue of 1857: every contributor was an adult then, so none was alive in 1956 (the youngest would have been about 115); most pieces are unsigned."
+   },
+   "sha256": "cd9bf11a46e112d5bf8671002e6d404a2ee60c7fc248d7f24ec409991c261c8a",
+   "size": 13829675,
+   "dest": "Magazines/Harper's Weekly/1857/Harper's Weekly 002 (1857-01-10).pdf"
+  },
+  {
+   "kind": "magazine",
+   "title": "Harper's Weekly, vol. 1 no. 3 (1857-01-17)",
+   "creators": [
+    {
+     "name": "Unsigned staff and contributors of 1857 (Harper & Brothers, New York)",
+     "died": null,
+     "role": "writers and engravers",
+     "died_before": 1956
+    }
+   ],
+   "published": 1857,
+   "source_url": "https://archive.org/download/sim_harpers-weekly_1857-01-17_1_3/sim_harpers-weekly_1857-01-17_1_3.pdf",
+   "page_url": "https://archive.org/details/sim_harpers-weekly_1857-01-17_1_3",
+   "status": {
+    "us": "Published in 1857, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "An issue of 1857: every contributor was an adult then, so none was alive in 1956 (the youngest would have been about 115); most pieces are unsigned."
+   },
+   "sha256": "50d05a456391e6afe10193fbec775f9316fef2c7799e57b885da70defb84fe76",
+   "size": 11845172,
+   "dest": "Magazines/Harper's Weekly/1857/Harper's Weekly 003 (1857-01-17).pdf"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (cover)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/Time_Machine_V2_1205.jpg",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "e649a14783422d672ecc169f9d48ae9b0d6446f3ee7bec60c75ef5541603d9ea",
+   "size": 142586,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/cover.jpg"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_01_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_01_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "a583d6ac46f24d15f5d9fe93de4891923ec028a3dc04962c4060b7b0db2fb08f",
+   "size": 10420765,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_01_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_02_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_02_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "17e4ecabf922e934d80a823a5e19e540f56b2adae3db6a2d46e7cc4aa121a146",
+   "size": 6628830,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_02_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_03_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_03_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "3f8d93a284bf69f827fc2b2cf82d2461ba41e5bedfe04907922f5d10e2a3463e",
+   "size": 6819002,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_03_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_04_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_04_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "08deef857dec93a4f59516c0bf54a0d506bda33093a8cec178f5ae8acfdcaf2b",
+   "size": 12657056,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_04_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_05_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_05_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "85e35d0f376f5766c69ec962363a03428bf0790ffcb03a74a0d71bb637c827af",
+   "size": 21025852,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_05_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_06_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_06_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "b00adbbda2691ef8a91da343fcacb2b50b796f5b35ae0b01e887c4bda2c07957",
+   "size": 6762368,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_06_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_07_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_07_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "65055a706a683ab5a170f0aad2ff6dd12373644022d63aa319945f89d5c9e49c",
+   "size": 7955433,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_07_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_08_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_08_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "e7296d406102ad695a57748833b905813071bec3acd0573b83927635b0d2c12b",
+   "size": 8026068,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_08_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_09_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_09_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "f1a3b4aae0a03ab4051c74aa0cd727a1ef915ff81a5c34bb250b42e43d4ef777",
+   "size": 8077268,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_09_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_10_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_10_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "6d2c27c1f4f1274a9fde82346be902c3e09aa744a8da9c99e59a77f43255ef44",
+   "size": 3493509,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_10_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_11_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_11_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "5dfa5a44cefbe1bc8c8ad74891579934331f8b4d338ec1e48a4ddc153846c2e7",
+   "size": 6203557,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_11_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "The Time Machine (timemachine_12_wells_64kb)",
+   "work": "The Time Machine (LibriVox recording)",
+   "creators": [
+    {
+     "name": "H. G. Wells",
+     "died": 1946,
+     "role": "author"
+    },
+    {
+     "name": "Mark F. Smith",
+     "died": null,
+     "role": "reader",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "Leonardo da Vinci",
+     "died": 1519,
+     "role": "drawing on the cover"
+    }
+   ],
+   "published": 1895,
+   "source_url": "https://archive.org/download/time_machine_ms_librivox/timemachine_12_wells_64kb.mp3",
+   "page_url": "https://archive.org/details/time_machine_ms_librivox",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (H. G. Wells in 1946, Leonardo da Vinci in 1519). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "93ef89fa23421c13ea0fce25fccca0a300f872ee04159e3adb7644cfb2e6fcff",
+   "size": 7165083,
+   "dest": "Audiobooks/H. G. Wells/The Time Machine/timemachine_12_wells_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "A Christmas Carol (A_Christmas_Carol_Preface_and_Stave_1_Dickens_64kb)",
+   "work": "A Christmas Carol (LibriVox recording)",
+   "creators": [
+    {
+     "name": "Charles Dickens",
+     "died": 1870,
+     "role": "author"
+    },
+    {
+     "name": "LibriVox volunteers (Mark Bradford, Kara Shallenberg, Kristen McQuillin, Hugh McGuire, Bill Stackpole)",
+     "died": null,
+     "role": "readers",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "John Leech",
+     "died": 1864,
+     "role": "illustration on the cover"
+    }
+   ],
+   "published": 1843,
+   "source_url": "https://archive.org/download/A_Christmas_Carol/A_Christmas_Carol_Preface_and_Stave_1_Dickens_64kb.mp3",
+   "page_url": "https://archive.org/details/A_Christmas_Carol",
+   "status": {
+    "us": "Published in 1843, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (Charles Dickens in 1870, John Leech in 1864). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "52276082d5f967cfd4df45244659063ad4ddb49cecf8d44ce4f297e6daf3d7a5",
+   "size": 21441056,
+   "dest": "Audiobooks/Charles Dickens/A Christmas Carol/A_Christmas_Carol_Preface_and_Stave_1_Dickens_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "A Christmas Carol (A_Christmas_Carol_Stave_2_Dickens_64kb)",
+   "work": "A Christmas Carol (LibriVox recording)",
+   "creators": [
+    {
+     "name": "Charles Dickens",
+     "died": 1870,
+     "role": "author"
+    },
+    {
+     "name": "LibriVox volunteers (Mark Bradford, Kara Shallenberg, Kristen McQuillin, Hugh McGuire, Bill Stackpole)",
+     "died": null,
+     "role": "readers",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "John Leech",
+     "died": 1864,
+     "role": "illustration on the cover"
+    }
+   ],
+   "published": 1843,
+   "source_url": "https://archive.org/download/A_Christmas_Carol/A_Christmas_Carol_Stave_2_Dickens_64kb.mp3",
+   "page_url": "https://archive.org/details/A_Christmas_Carol",
+   "status": {
+    "us": "Published in 1843, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (Charles Dickens in 1870, John Leech in 1864). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "88dcbd5f14328f89c7c208a00ba3439ed2fefa3bf47c7822a92afabbc2e1e09f",
+   "size": 21288071,
+   "dest": "Audiobooks/Charles Dickens/A Christmas Carol/A_Christmas_Carol_Stave_2_Dickens_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "A Christmas Carol (A_Christmas_Carol_Stave_3_Dickens_64kb)",
+   "work": "A Christmas Carol (LibriVox recording)",
+   "creators": [
+    {
+     "name": "Charles Dickens",
+     "died": 1870,
+     "role": "author"
+    },
+    {
+     "name": "LibriVox volunteers (Mark Bradford, Kara Shallenberg, Kristen McQuillin, Hugh McGuire, Bill Stackpole)",
+     "died": null,
+     "role": "readers",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "John Leech",
+     "died": 1864,
+     "role": "illustration on the cover"
+    }
+   ],
+   "published": 1843,
+   "source_url": "https://archive.org/download/A_Christmas_Carol/A_Christmas_Carol_Stave_3_Dickens_64kb.mp3",
+   "page_url": "https://archive.org/details/A_Christmas_Carol",
+   "status": {
+    "us": "Published in 1843, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (Charles Dickens in 1870, John Leech in 1864). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "dd42a32a138c0e06f30b3f500b3619667a8e8a99390d2766e3b92162d5015448",
+   "size": 21396949,
+   "dest": "Audiobooks/Charles Dickens/A Christmas Carol/A_Christmas_Carol_Stave_3_Dickens_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "A Christmas Carol (A_Christmas_Carol_Stave_4_Dickens_64kb)",
+   "work": "A Christmas Carol (LibriVox recording)",
+   "creators": [
+    {
+     "name": "Charles Dickens",
+     "died": 1870,
+     "role": "author"
+    },
+    {
+     "name": "LibriVox volunteers (Mark Bradford, Kara Shallenberg, Kristen McQuillin, Hugh McGuire, Bill Stackpole)",
+     "died": null,
+     "role": "readers",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "John Leech",
+     "died": 1864,
+     "role": "illustration on the cover"
+    }
+   ],
+   "published": 1843,
+   "source_url": "https://archive.org/download/A_Christmas_Carol/A_Christmas_Carol_Stave_4_Dickens_64kb.mp3",
+   "page_url": "https://archive.org/details/A_Christmas_Carol",
+   "status": {
+    "us": "Published in 1843, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (Charles Dickens in 1870, John Leech in 1864). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "d72ebeaa16d2bc2c01419c2249b2b3fd81c9004d3229167199546409d371c0c7",
+   "size": 20238157,
+   "dest": "Audiobooks/Charles Dickens/A Christmas Carol/A_Christmas_Carol_Stave_4_Dickens_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "A Christmas Carol (A_Christmas_Carol_Stave_5_Dickens_64kb)",
+   "work": "A Christmas Carol (LibriVox recording)",
+   "creators": [
+    {
+     "name": "Charles Dickens",
+     "died": 1870,
+     "role": "author"
+    },
+    {
+     "name": "LibriVox volunteers (Mark Bradford, Kara Shallenberg, Kristen McQuillin, Hugh McGuire, Bill Stackpole)",
+     "died": null,
+     "role": "readers",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "John Leech",
+     "died": 1864,
+     "role": "illustration on the cover"
+    }
+   ],
+   "published": 1843,
+   "source_url": "https://archive.org/download/A_Christmas_Carol/A_Christmas_Carol_Stave_5_Dickens_64kb.mp3",
+   "page_url": "https://archive.org/details/A_Christmas_Carol",
+   "status": {
+    "us": "Published in 1843, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (Charles Dickens in 1870, John Leech in 1864). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "ae1b274ace0cef2a6a289e7a54b276fa51dba98b4320513fcfa82a9d89ce5d66",
+   "size": 9011983,
+   "dest": "Audiobooks/Charles Dickens/A Christmas Carol/A_Christmas_Carol_Stave_5_Dickens_64kb.mp3"
+  },
+  {
+   "kind": "audiobook",
+   "title": "A Christmas Carol (cover)",
+   "work": "A Christmas Carol (LibriVox recording)",
+   "creators": [
+    {
+     "name": "Charles Dickens",
+     "died": 1870,
+     "role": "author"
+    },
+    {
+     "name": "LibriVox volunteers (Mark Bradford, Kara Shallenberg, Kristen McQuillin, Hugh McGuire, Bill Stackpole)",
+     "died": null,
+     "role": "readers",
+     "dedication": "gave the recording to the public domain (LibriVox)"
+    },
+    {
+     "name": "John Leech",
+     "died": 1864,
+     "role": "illustration on the cover"
+    }
+   ],
+   "published": 1843,
+   "source_url": "https://archive.org/download/A_Christmas_Carol/Christmas_Carol_1108.jpg",
+   "page_url": "https://archive.org/details/A_Christmas_Carol",
+   "status": {
+    "us": "Published in 1843, more than 95 years ago: its United States copyright term has ended. The readers gave their recording to the public domain, as every LibriVox recording is.",
+    "eu": "Every creator died more than 70 years ago (Charles Dickens in 1870, John Leech in 1864). The readers' rights in the recording are covered by their public domain dedication (CC0 / public domain mark on the item)."
+   },
+   "sha256": "aeb1217df30525992d8a5f2cbe6d8c369796ea6e342d8863012e06650dba6fe9",
+   "size": 135070,
+   "dest": "Audiobooks/Charles Dickens/A Christmas Carol/cover.jpg"
+  },
+  {
+   "kind": "video",
+   "title": "Workers Leaving the Lumière Factory (La Sortie de l'usine Lumière à Lyon)",
+   "creators": [
+    {
+     "name": "Louis Lumière",
+     "died": 1948,
+     "role": "director"
+    }
+   ],
+   "published": 1895,
+   "page_url": "https://archive.org/details/LaSortieDeLUsineLumireLyon",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "A silent film without a script or music, directed by Louis Lumière, who died in 1948, more than 70 years ago. The sound track of the file is removed."
+   },
+   "recipe": "ffmpeg",
+   "built_from": [
+    {
+     "url": "https://archive.org/download/LaSortieDeLUsineLumireLyon/La%20Sortie%20de%20l%20Usine%20Lumi%C3%A8re%20%C3%A0%20Lyon.mp4",
+     "sha256": "9bc373da5add84d582da829e6c706778048f409bb4be3656997c9ecadd3133b7",
+     "size": 2656020
+    }
+   ],
+   "dest": "Videos/Film Pioneers/Early Cinema/1 - The Lumière Brothers/01 - Workers Leaving the Lumière Factory (1895).mp4",
+   "sha256": "ce28fb4ce4bd78407ea8ca8ea2d82b6973cd9e51c5f4188df75c40c70487adb3",
+   "size": 2086315
+  },
+  {
+   "kind": "video",
+   "title": "The Sea (La Mer)",
+   "creators": [
+    {
+     "name": "Louis Lumière",
+     "died": 1948,
+     "role": "director"
+    }
+   ],
+   "published": 1895,
+   "page_url": "https://archive.org/details/LaMer_726",
+   "status": {
+    "us": "Published in 1895, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "A silent film without a script or music, directed by Louis Lumière, who died in 1948, more than 70 years ago. The sound track of the file is removed."
+   },
+   "recipe": "ffmpeg",
+   "built_from": [
+    {
+     "url": "https://archive.org/download/LaMer_726/1895Lumire-LaMer.mp4",
+     "sha256": "ef92670c6971785953a3a102790200ca0cc03f5e3ec0fe8ae567eb9f883eb1d0",
+     "size": 2958067
+    }
+   ],
+   "dest": "Videos/Film Pioneers/Early Cinema/1 - The Lumière Brothers/02 - The Sea (1895).mp4",
+   "sha256": "f8d3a6161ae15ee4053e7fba94ef9611d6e6c55f0977ae4b517650bb498df4d8",
+   "size": 2361588
+  },
+  {
+   "kind": "video",
+   "title": "A Trip to the Moon (Le Voyage dans la Lune)",
+   "creators": [
+    {
+     "name": "Georges Méliès",
+     "died": 1938,
+     "role": "director and writer"
+    }
+   ],
+   "published": 1902,
+   "page_url": "https://archive.org/details/ATripToTheMoonGeorgeMelies",
+   "status": {
+    "us": "Published in 1902, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "Written and directed by Georges Méliès, who died in 1938, more than 70 years ago; a silent film. The black-and-white print is used; the sound track and the title card added to the file are removed."
+   },
+   "recipe": "ffmpeg",
+   "built_from": [
+    {
+     "url": "https://archive.org/download/ATripToTheMoonGeorgeMelies/A%20Trip%20to%20the%20Moon-George%20M%C3%A9li%C3%A8s.mp4",
+     "sha256": "94f16c7c101105f827220046a509c2b4f9fb2306c6d04d9e450d6c3b0a237af5",
+     "size": 218115276
+    }
+   ],
+   "dest": "Videos/Film Pioneers/Early Cinema/2 - Georges Méliès/01 - A Trip to the Moon (1902).mp4",
+   "ffmpeg": {
+    "start": 4.6,
+    "end": 758.5,
+    "crop": "960:720",
+    "crf": 24
+   },
+   "sha256": "590f684555b659dd2ff60ca4042af8348349fa6e3e0b99721cfc8707aa59eae4",
+   "size": 174268243
+  },
+  {
+   "kind": "video",
+   "title": "The Great Train Robbery",
+   "creators": [
+    {
+     "name": "Edwin S. Porter",
+     "died": 1941,
+     "role": "director and writer"
+    }
+   ],
+   "published": 1903,
+   "page_url": "https://archive.org/details/fc-fc-3898",
+   "status": {
+    "us": "Published in 1903, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "Directed and written by Edwin S. Porter, who died in 1941, more than 70 years ago; a silent film. Copy of the United States National Archives; its sound track and archive leader are removed."
+   },
+   "recipe": "ffmpeg",
+   "built_from": [
+    {
+     "url": "https://archive.org/download/fc-fc-3898/fc-fc-3898.mp4",
+     "sha256": "bda7ed7c8f506db15846466c0d639017c733c66e9f12077b8ac8cff8e8015510",
+     "size": 133783648
+    }
+   ],
+   "dest": "Videos/Film Pioneers/Early Cinema/3 - American Pioneers/01 - The Great Train Robbery (1903).mp4",
+   "ffmpeg": {
+    "start": 6.8,
+    "end": 480.4,
+    "crf": 23
+   },
+   "sha256": "cdf2924c4c54bda37bf0ff96d6787fd18d6f69562b3dba7d16178d59d10319af",
+   "size": 103672044
+  },
+  {
+   "kind": "video",
+   "title": "Gertie the Dinosaur",
+   "creators": [
+    {
+     "name": "Winsor McCay",
+     "died": 1934,
+     "role": "director, writer and animator"
+    }
+   ],
+   "published": 1914,
+   "page_url": "https://archive.org/details/Gertie",
+   "status": {
+    "us": "Published in 1914, more than 95 years ago: its United States copyright term has ended.",
+    "eu": "Made by Winsor McCay, who died in 1934, more than 70 years ago; a silent film. The sound track and the cards added to the file are removed."
+   },
+   "recipe": "ffmpeg",
+   "built_from": [
+    {
+     "url": "https://archive.org/download/Gertie/GertietheDinosaur.mp4",
+     "sha256": "8c032769f14f7e545c8ab4aa1bb1b5d950b84268237ca7ecce19b6e8c8ac0237",
+     "size": 39234070
+    }
+   ],
+   "dest": "Videos/Film Pioneers/Early Cinema/3 - American Pioneers/02 - Gertie the Dinosaur (1914).mp4",
+   "ffmpeg": {
+    "start": 7.8,
+    "end": 733.6,
+    "crf": 23
+   },
+   "sha256": "6f144cbf2827137e610a279df57ce5881e50f4109663a7462c97aeba83f78d06",
+   "size": 18482905
+  }
+ ]
+}

@@ -1,0 +1,11 @@
+{
+  "_about": "Technical markers other comic tools write into ComicInfo.xml <Tags> or <Genre> (for example a scraper's 'skip this file' flag): never a real tag, so automatic sources skip them and the tag cleanup proposes to delete them (services/tag_filter.py). Upper case, as written by the tool. CVDB<number> and other all-capitals user tags of four or more letters are recognised without a list. To propose an addition, open a pull request that changes only this file and say where the entry is used (see docs/DEVELOPMENT.md, Contributing data). Entries an install needs only for itself go into its overlay setting instead (Admin -> Settings -> Name recognition lists).",
+  "items": [
+    "HYBRID",
+    "CVDBSKIP",
+    "NOADS",
+    "ORDERPACK",
+    "NOTREADING",
+    "THORFLASH"
+  ]
+}

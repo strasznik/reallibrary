@@ -1,0 +1,26 @@
+{
+  "_about": "Words that only a scan's or a release's file name carries (format, rip and release words): a slug tag holding one is an issue or a scan, never a subject (services/tag_filter.py). Lower case, one word each. To propose an addition, open a pull request that changes only this file and say where the entry is used (see docs/DEVELOPMENT.md, Contributing data). Entries an install needs only for itself go into its overlay setting instead (Admin -> Settings -> Name recognition lists).",
+  "items": [
+    "c2c",
+    "ebook",
+    "ebooks",
+    "getcomics",
+    "transl",
+    "scan",
+    "scans",
+    "hybrid",
+    "digital",
+    "webrip",
+    "fixed",
+    "noads",
+    "repack",
+    "cbz",
+    "cbr",
+    "pdf",
+    "epub",
+    "bitbook",
+    "fills",
+    "pcg",
+    "wrzut"
+  ]
+}

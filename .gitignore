@@ -1,0 +1,41 @@
+# Local environment (secrets!) — template lives in .env.example
+.env
+.env.*
+!.env.example
+
+# Runtime data (database, caches, backups) and local test library
+/data/
+/library/
+# screenshots of the UI scripts (scripts/ui_*.py, RC_SHOTS=./shots)
+shots/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+npm-debug.log*
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# DEV environment (dev/README.md): a local collection manifest and local data stay out of git
+dev/manifest.local.json
+dev/collection/
+dev/data/
+dev/reader-cache/
+dev/thumbs/

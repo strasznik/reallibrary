@@ -1,0 +1,507 @@
+"""Merging near-duplicate tags (0.37): "Spider-Man", "Spiderman", "Peter Parker (Spider-Man)".
+
+* ``tag_cleanup`` job (AI lane): the library's tag names, ordered so look-alikes sit next to each other, go to the
+  AI in batches of ``BATCH``; the groups it finds are checked (names from the batch only, never an ignored tag,
+  a name in one group only) and stored as ``TagMergeProposal`` rows for an admin (Admin -> Updates). No comic
+  changes here.
+* ``merge``: the admin's "Merge" (with the target name they may have edited): every comic carrying a member tag
+  gets the target instead, the member tags go, sidecars are rewritten after the commit and the comics queued for
+  ComicInfo.xml (``jobs.queue_comicinfo``, which writes only when an admin switched it on), exactly like a tag
+  delete (services/tags.py). The member names go to the alias list (setting ``_tag_aliases``): automatic
+  sources (ComicInfo.xml, sidecars, ComicVine through ``library.set_tags``) add the target instead of bringing a
+  member back. Every merge leaves a log (``TagMerge`` + ``TagMergeEntry``: which comic had which member tag and
+  whether it had the target already).
+* ``undo``: the member tags come back on exactly the comics that had them, the target leaves the comics that did
+  not have it before, the aliases this merge added go, a target tag the merge created goes when nothing uses it.
+"""
+
+import json
+import logging
+from collections import Counter, defaultdict
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..models import Comic, Tag, TagMerge, TagMergeEntry, TagMergeProposal, comic_tags, utcnow
+from .filename_parser import series_key
+from .tags import clean_tag_name, ignored_keys, tag_key, tags_named
+
+log = logging.getLogger(__name__)
+
+ALIASES = "_tag_aliases"  # {member tag_key: target name}
+BATCH = 250  # default tag names per AI call (0.38; setting tag_cleanup_batch, 50-1000)
+SKIP_KINDS = ("arc",)  # story arcs carry a ComicVine id the arc pages list by: never merged by the AI
+TARGET_IGNORED = "This name is on the list of deleted tags: allow it again on the Tags page first"
+NOTHING = "Nothing to merge: none of these tags is on a comic"
+
+
+def aliases(db: Session) -> dict[str, str]:
+    from ..settings_store import get_setting
+
+    value = get_setting(db, ALIASES)
+    return value if isinstance(value, dict) else {}
+
+
+
+def alias_of(table: dict[str, str], name: str) -> str | None:
+    """The kept tag a merged name stands for (None: not merged). ``table``: ``aliases(db)``."""
+    if not table or not name:
+        return None
+    target = table.get(tag_key(name))
+    return target if target and tag_key(target) != tag_key(name) else None
+
+
+def add_tag(db: Session, comic: Comic, kind: str, name: str, *, table: dict[str, str] | None = None,
+            applied: list | None = None) -> Tag | None:
+    """0.38: adds one tag the way every path does it: a merged name becomes the kept tag (noted in ``applied`` as
+    {"from", "to"} so the UI can say so); nothing when the comic carries that tag already (of any kind)."""
+    from .library import get_or_create_tag
+
+    table = aliases(db) if table is None else table
+    target = alias_of(table, name)
+    if target:
+        if applied is not None and not any(a["from"] == name for a in applied):
+            applied.append({"from": name, "to": target})
+        name = target
+    key = tag_key(clean_tag_name(kind, name))  # 0.69: a story arc's quoted prefix goes (tags.clean_arc_name)
+    if any(tag_key(t.name) == key for t in comic.tags):
+        return None
+    tag = get_or_create_tag(db, kind, name)
+    if tag in comic.tags:
+        return None
+    comic.tags.append(tag)
+    return tag
+
+def _save_aliases(db: Session, value: dict[str, str]) -> None:
+    from ..settings_store import set_setting
+
+    set_setting(db, ALIASES, value)
+
+
+def _shown(tags: list[Tag]) -> str:
+    return max(tags, key=lambda t: sum(ch.isupper() for ch in t.name)).name
+
+
+# --- the merge and its undo ---------------------------------------------------------------------------
+
+def merge(db: Session, target: str, members: list[str], *, by: str | None = None, proposal_id: int | None = None,
+          sidecars_now: bool = True, kind: str | None = None) -> dict:
+    """Merges the member tags (every kind of each name) into ``target``. ValueError with the reason when the
+    target is an ignored name or nothing is on a comic. The caller commits, writes the sidecars (``sidecars_now``
+    False) and queues the returned comic ids for ``jobs.queue_comicinfo``. ``kind`` (0.69, the story arc names at
+    start): only the tags of that kind with exactly these names (target and members), other kinds and spellings of
+    the names stay as they are; the kept tag gets the members' ComicVine id when it has none."""
+    from .library import split_cv_id
+
+    target = " ".join(split_cv_id(target or "")[0].split())[:255]
+    tkey = tag_key(target)
+    if not tkey:
+        raise ValueError("The target name cannot be empty")
+    if tkey in ignored_keys(db):
+        raise ValueError(TARGET_IGNORED)
+    only_kind = kind
+
+    def named(name: str) -> list[Tag]:
+        rows = tags_named(db, name)
+        return rows if only_kind is None else [t for t in rows if t.kind == only_kind and t.name == name]
+
+    target_rows = named(target)
+    sources: dict[int, Tag] = {t.id: t for t in target_rows}
+    for name in members or []:
+        for t in named(name):
+            sources.setdefault(t.id, t)
+    if not sources:
+        raise ValueError(NOTHING)
+    usage = dict(db.execute(select(comic_tags.c.tag_id, func.count()).where(comic_tags.c.tag_id.in_(list(sources)))
+                            .group_by(comic_tags.c.tag_id)).all())
+    exact = [t for t in target_rows if t.name == target]
+    created = False
+    if exact:
+        keep = max(exact, key=lambda t: usage.get(t.id, 0))
+    else:
+        kinds = Counter()
+        for t in sources.values():
+            kinds[t.kind] += usage.get(t.id, 0) or 1
+        kind = kinds.most_common(1)[0][0]
+        keep = db.scalar(select(Tag).where(Tag.kind == kind, Tag.name == target))
+        if keep is None:
+            keep = Tag(kind=kind, name=target, cv_id=next((t.cv_id for t in sources.values() if t.kind == kind
+                                                          and t.cv_id), None))
+            db.add(keep)
+            db.flush()
+            created = True
+    sources.pop(keep.id, None)
+    if not sources:
+        raise ValueError(NOTHING)
+    if only_kind is not None and not keep.cv_id:
+        keep.cv_id = next((t.cv_id for t in sources.values() if t.cv_id), None)
+    comics = list(db.scalars(select(Comic).join(comic_tags, comic_tags.c.comic_id == Comic.id)
+                             .where(comic_tags.c.tag_id.in_(list(sources))).distinct().order_by(Comic.id)))
+    log_row = TagMerge(proposal_id=proposal_id, target=keep.name, target_kind=keep.kind, target_created=created,
+                       members_json=json.dumps(sorted({t.name for t in sources.values()}), ensure_ascii=False),
+                       comics=len(comics), by=by)
+    db.add(log_row)
+    db.flush()
+    for comic in comics:
+        had = keep in comic.tags
+        for t in comic.tags:
+            if t.id in sources:
+                db.add(TagMergeEntry(merge_id=log_row.id, comic_id=comic.id, kind=t.kind, name=t.name,
+                                     cv_id=t.cv_id, had_target=had))
+        comic.tags = [t for t in comic.tags if t.id not in sources] + ([] if had else [keep])
+    db.flush()
+    for t in sources.values():
+        db.delete(t)
+    # automatic sources bring the target from now on, not a member (and older aliases follow the target)
+    table = aliases(db)
+    added: dict[str, str | None] = {}
+    for t in sources.values():
+        key = tag_key(t.name)
+        if key != tkey and table.get(key) != keep.name:
+            added.setdefault(key, table.get(key))
+            table[key] = keep.name
+    member_keys = {tag_key(t.name) for t in sources.values()}
+    for key, value in list(table.items()):
+        if key not in added and tag_key(value) in member_keys and key != tkey:
+            added[key] = value
+            table[key] = keep.name
+    _save_aliases(db, table)
+    log_row.aliases_json = json.dumps(added, ensure_ascii=False)
+    db.flush()
+    if sidecars_now:
+        write_sidecars(db, comics)
+    return {"merge_id": log_row.id, "target": keep.name, "members": json.loads(log_row.members_json),
+            "comics": len(comics), "comic_ids": [c.id for c in comics]}
+
+
+def undo(db: Session, merge_id: int, *, sidecars_now: bool = True) -> dict:
+    """Takes one merge back (see the module text). ValueError when it was undone already or is unknown."""
+    from .library import get_or_create_tag
+
+    row = db.get(TagMerge, merge_id)
+    if row is None:
+        raise ValueError("Merge not found")
+    if row.undone_at is not None:
+        raise ValueError("This merge was undone already")
+    target = db.scalar(select(Tag).where(Tag.kind == row.target_kind, Tag.name == row.target))
+    per_comic: dict[int, list[TagMergeEntry]] = defaultdict(list)
+    for e in db.scalars(select(TagMergeEntry).where(TagMergeEntry.merge_id == row.id).order_by(TagMergeEntry.id)):
+        per_comic[e.comic_id].append(e)
+    comics = []
+    for comic_id, entries in per_comic.items():
+        comic = db.get(Comic, comic_id)
+        if comic is None:
+            continue  # deleted for good since
+        tags = list(comic.tags)
+        for e in entries:
+            tag = get_or_create_tag(db, e.kind, e.name, e.cv_id, raw=True)  # 0.69: the name exactly as it was
+            if tag not in tags:
+                tags.append(tag)
+        if target is not None and not entries[0].had_target:
+            tags = [t for t in tags if t.id != target.id]
+        comic.tags = tags
+        comics.append(comic)
+    db.flush()
+    table = aliases(db)
+    for key, previous in json.loads(row.aliases_json or "{}").items():
+        if table.get(key) != row.target:
+            continue  # changed by a later merge: that one decides
+        if previous is None:
+            table.pop(key, None)
+        else:
+            table[key] = previous
+    _save_aliases(db, table)
+    if row.target_created and target is not None:
+        used = db.scalar(select(func.count()).select_from(comic_tags).where(comic_tags.c.tag_id == target.id))
+        if not used:
+            db.delete(target)
+    row.undone_at = utcnow()
+    if row.proposal_id:
+        proposal = db.get(TagMergeProposal, row.proposal_id)
+        if proposal is not None:
+            proposal.status, proposal.decided_at = "undone", utcnow()
+    db.flush()
+    if sidecars_now:
+        write_sidecars(db, comics)
+    return {"merge_id": row.id, "target": row.target, "comics": len(comics), "comic_ids": [c.id for c in comics]}
+
+
+# --- 0.69: story arc names without ComicVine's quoted series prefix (every start) -------------------------------
+
+ARC_NAMES_BY = "RealLibrary: story arc names"  # TagMerge.by of the merges made at start
+
+
+def arc_names_plan(db: Session) -> list[dict]:
+    """What the start-up fix does (nothing written): the story arcs named '"<prefix>" <rest>' / '"<x>"'
+    (``tags.clean_arc_name``) grouped by the clean name, each group merged into the arc of that name (or one made with
+    the members' ComicVine id). Only story arcs: a character or team of the clean name stays apart. Left as they are,
+    with the reason: a name a user took back by undoing such a merge ("undone": user merges and undos are
+    permanent), a clean name deleted on the Tags page ("ignored"), an arc with another ComicVine id than the arc of
+    the clean name ("other_arc": two arcs ComicVine keeps apart by that prefix)."""
+    from .tags import ARC_KIND, clean_arc_name
+
+    arcs = list(db.scalars(select(Tag).where(Tag.kind == ARC_KIND).order_by(Tag.id)))
+    groups: dict[str, list[Tag]] = defaultdict(list)
+    for t in arcs:
+        if clean_arc_name(t.name) != t.name:
+            groups[clean_arc_name(t.name)].append(t)
+    if not groups:
+        return []  # every start: one query when there is nothing to do
+    undone: set[str] = set()
+    for row in db.scalars(select(TagMerge).where(TagMerge.undone_at.is_not(None), TagMerge.target_kind == ARC_KIND)):
+        undone |= {m for m in json.loads(row.members_json) if tag_key(clean_arc_name(m)) == tag_key(row.target)}
+    ignored = ignored_keys(db)
+    plain = [t for t in arcs if clean_arc_name(t.name) == t.name]
+    usage = dict(db.execute(select(comic_tags.c.tag_id, func.count()).where(
+        comic_tags.c.tag_id.in_([t.id for ts in groups.values() for t in ts])).group_by(comic_tags.c.tag_id)).all())
+    out = []
+    for clean, members in sorted(groups.items(), key=lambda g: g[0].casefold()):
+        same = [t for t in plain if t.name == clean] or [t for t in plain if tag_key(t.name) == tag_key(clean)]
+        target = max(same, key=lambda t: (bool(t.cv_id), -t.id)) if same else None
+        name = target.name if target else clean
+        cv_id = target.cv_id if target else None
+        if cv_id is None:
+            with_id = [t for t in members if t.cv_id and t.name not in undone]
+            cv_id = max(with_id, key=lambda t: (usage.get(t.id, 0), -t.id)).cv_id if with_id else None
+        row = {"target": name, "target_id": target.id if target else None, "cv_id": cv_id, "members": [],
+               "skipped": []}
+        for t in members:
+            entry = {"id": t.id, "name": t.name, "cv_id": t.cv_id, "comics": usage.get(t.id, 0)}
+            if t.name in undone:
+                row["skipped"].append(entry | {"why": "undone"})
+            elif tag_key(name) in ignored:
+                row["skipped"].append(entry | {"why": "ignored"})
+            elif t.cv_id and cv_id and t.cv_id != cv_id:
+                row["skipped"].append(entry | {"why": "other_arc"})
+            else:
+                row["members"].append(entry)
+        out.append(row)
+    return out
+
+
+def clean_arc_names(db: Session) -> dict:
+    """The start-up fix (``main._clean_arc_names``): every group of ``arc_names_plan`` merged by ``merge`` (kind
+    "arc" only, exact names), so each change is a "Recent merges" row with its Undo and the quoted names come in as
+    the clean arc from now on (aliases). The caller commits, writes the sidecars of ``comic_ids`` and queues them for
+    ComicInfo.xml, like a user's merge does. Idempotent: an arc without the prefix is never touched."""
+    from .tags import ARC_KIND
+
+    merged, skipped, comic_ids = [], [], set()
+    for row in arc_names_plan(db):
+        skipped += [{"target": row["target"]} | s for s in row["skipped"]]
+        if not row["members"]:
+            continue
+        try:
+            out = merge(db, row["target"], [m["name"] for m in row["members"]], by=ARC_NAMES_BY, kind=ARC_KIND,
+                        sidecars_now=False)
+        except ValueError as exc:
+            skipped += [{"target": row["target"]} | m | {"why": str(exc)} for m in row["members"]]
+            continue
+        merged.append({"merge_id": out["merge_id"], "target": out["target"], "members": out["members"],
+                       "comics": out["comics"]})
+        comic_ids |= set(out["comic_ids"])
+    return {"merged": merged, "skipped": skipped, "comic_ids": sorted(comic_ids)}
+
+
+def write_sidecars(db: Session, comics) -> None:
+    from .tags import write_sidecars as write
+
+    write(db, comics)
+
+
+def merges(db: Session, limit: int = 30) -> list[dict]:
+    rows = db.scalars(select(TagMerge).order_by(TagMerge.id.desc()).limit(limit))
+    return [{"id": m.id, "target": m.target, "members": json.loads(m.members_json), "comics": m.comics,
+             "by": m.by, "created_at": m.created_at.isoformat() if m.created_at else None,
+             "undone_at": m.undone_at.isoformat() if m.undone_at else None} for m in rows]
+
+
+# --- the AI's proposals ---------------------------------------------------------------------------------
+
+def inventory(db: Session) -> list[tuple[str, int]]:
+    """Every tag name once (kinds and cases joined as on the Tags page) with the number of comics carrying it;
+    no story arcs, no ignored names. Ordered by the folded name, so "Spider-Man" and "Spiderman" are neighbours
+    and land in one batch."""
+    ignored = ignored_keys(db)
+    rows = db.execute(select(Tag.name, func.count(comic_tags.c.comic_id))
+                      .join(comic_tags, comic_tags.c.tag_id == Tag.id)
+                      .join(Comic, Comic.id == comic_tags.c.comic_id)
+                      .where(Comic.missing.is_(False), Tag.kind.not_in(SKIP_KINDS))
+                      .group_by(Tag.id)).all()
+    merged: dict[str, list] = {}
+    for name, n in rows:
+        key = tag_key(name)
+        if not key or key in ignored:
+            continue
+        entry = merged.setdefault(key, [name, 0, Counter()])
+        entry[1] += n
+        entry[2][name] += n
+    out = [(spellings.most_common(1)[0][0], total) for _, total, spellings in merged.values()]
+    return sorted(out, key=lambda e: (series_key(e[0]) or e[0].casefold(), e[0].casefold()))
+
+
+def batch_size(db: Session) -> int:
+    from ..settings_store import get_setting
+
+    try:
+        return max(50, min(1000, int(get_setting(db, "tag_cleanup_batch") or BATCH)))
+    except (TypeError, ValueError):
+        return BATCH
+
+
+def batches(names: list[tuple[str, int]], size: int | None = None) -> list[list[tuple[str, int]]]:
+    size = size or BATCH
+    return [names[i:i + size] for i in range(0, len(names), size)]
+
+
+SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["groups"],
+    "properties": {
+        "groups": {"type": "array", "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["target", "members", "reason"],
+            "properties": {
+                "target": {"type": "string", "description": "The name to keep: usually the most used spelling "
+                           "of the group"},
+                "members": {"type": "array", "items": {"type": "string"},
+                            "description": "Every tag of the list that means the same, exactly as written there"},
+                "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            },
+        }},
+    },
+}
+
+SYSTEM = (
+    "You tidy the tags of a private comic, manga and book collection. Tags name characters, teams, places, "
+    "genres and concepts. In the list ([name, number of comics]) find groups of tags that mean exactly the same "
+    "thing written differently: spelling, punctuation or case ('Spider-Man', 'Spiderman'), a real name given with "
+    "the hero name ('Peter Parker (Spider-Man)' and 'Spider-Man'), a Polish and an English name of the same "
+    "character, team or genre ('Kaczor Donald', 'Donald Duck'). Never group different characters or teams that "
+    "share a family or a name part (Spider-Man and Spider-Woman, Batman and Batgirl, X-Men and X-Force), "
+    "different people who carried one hero name, or a genre with a narrower one. When unsure, leave the tags "
+    "out. For each group give the name to keep (prefer the most used spelling; a new name only to fix an obvious "
+    "typo) and every member exactly as written in the list. Most tags are in no group. Answer with JSON matching "
+    "the schema."
+)
+
+
+def ask(settings: dict, batch: list[tuple[str, int]]) -> dict:
+    from .ai import _ask
+
+    prompt = "Find the duplicate tags.\n\n" + json.dumps([[n, c] for n, c in batch], ensure_ascii=False,
+                                                         separators=(",", ":"))
+    return _ask(settings, prompt, None, SYSTEM, SCHEMA)
+
+
+def clean_groups(db: Session, data: dict, batch: list[tuple[str, int]], taken: set[str]) -> list[dict]:
+    """Groups the app may offer: members from this batch only (matched by tag key, shown as the list writes
+    them), at least two different tags, no ignored name, no name already in another proposal (``taken``: keys,
+    updated here)."""
+    from .library import split_cv_id
+
+    known = {tag_key(n): n for n, _ in batch}
+    ignored = ignored_keys(db)
+    out = []
+    for group in (data or {}).get("groups") or []:
+        if not isinstance(group, dict):
+            continue
+        target = " ".join(split_cv_id(str(group.get("target") or ""))[0].split())[:255]
+        tkey = tag_key(target)
+        if not tkey or tkey in ignored:
+            continue
+        names = []
+        for raw in group.get("members") or []:
+            key = tag_key(str(raw)) if isinstance(raw, str) else ""
+            if key in known and key not in ignored and key not in taken and known[key] not in names:
+                names.append(known[key])
+        keys = {tag_key(n) for n in names} | {tkey}
+        members = [n for n in names if tag_key(n) != tkey]
+        if len(keys) < 2 or not members:
+            continue
+        if tkey not in known and len(names) < 2:
+            continue  # a new name for one tag would be a rename, not a merge
+        taken |= keys
+        reason = group.get("reason")
+        out.append({"target": known.get(tkey, target), "members": members,
+                    "notes": str(reason).strip()[:300] if isinstance(reason, str) and reason.strip() else None})
+    return out
+
+
+def pending_keys(db: Session) -> set[str]:
+    keys = set()
+    for p in db.scalars(select(TagMergeProposal).where(TagMergeProposal.status == "pending")):
+        keys.add(tag_key(p.target))
+        keys |= {tag_key(n) for n in json.loads(p.members_json)}
+    return keys
+
+
+def run_cleanup(db: Session, ctx, provider: str | None, lang: str | None) -> str:
+    """The ``tag_cleanup`` job: one AI call per batch (provider chain with fallback, usage recorded), proposals
+    committed per batch; no comic changes."""
+    from .. import settings_store
+    from .ai import AIError, ProviderChain
+
+    names = inventory(db)
+    parts = batches(names, batch_size(db))
+    db.commit()
+    chain = ProviderChain(settings_store.provider_chain(db, provider, lang))
+    batch_id = f"job-{getattr(ctx, 'job_id', '')}"
+    taken = pending_keys(db)
+    found = failed = 0
+    ctx.update(total=len(parts), progress=0)
+    for i, part in enumerate(parts):
+        ctx.update(progress=i, message=f"{part[0][0]} … {part[-1][0]}")
+        try:
+            while True:
+                settings = chain.settings
+                try:
+                    data = ask(settings, part)
+                    chain.ok()
+                    break
+                except AIError as exc:
+                    if chain.failed(exc) != "retry":
+                        raise
+        except AIError as exc:
+            ctx.fail_item(i, str(exc))
+            failed += 1
+            if chain.stopped:
+                return f"{chain.stop_message(exc)} (found {found} groups){chain.summary()}"
+            continue
+        for group in clean_groups(db, data, part, taken):
+            db.add(TagMergeProposal(batch=batch_id, target=group["target"],
+                                    members_json=json.dumps(group["members"], ensure_ascii=False),
+                                    notes=group["notes"], source=f"ai:{settings.get('_provider_id')}"))
+            found += 1
+        db.commit()
+    ctx.update(progress=len(parts))
+    return (f"Found {found} groups of duplicate tags in {len(names)} tags ({len(parts)} AI calls"
+            + (f", {failed} failed" if failed else "") + ") — review them in Admin → Updates" + chain.summary())
+
+
+def proposal_listing(db: Session) -> list[dict]:
+    """Pending proposals with what each name stands for now (comics per name); names gone since are dropped,
+    a proposal with nothing left to merge is not shown."""
+    ids_by_key: dict[str, list[int]] = defaultdict(list)
+    for t in db.scalars(select(Tag)):  # a few thousand short rows, once
+        ids_by_key[tag_key(t.name)].append(t.id)
+    rows = db.execute(select(comic_tags.c.tag_id, func.count()).group_by(comic_tags.c.tag_id)).all()
+    per_tag = dict(rows)
+
+    def count(name: str) -> int:
+        # comics per tag row summed: a comic with two spellings counts twice, rare enough for a review list
+        return sum(per_tag.get(i, 0) for i in ids_by_key.get(tag_key(name), []))
+
+    out = []
+    for p in db.scalars(select(TagMergeProposal).where(TagMergeProposal.status == "pending")
+                        .order_by(TagMergeProposal.id)):
+        members = [{"name": n, "comics": count(n)} for n in json.loads(p.members_json)]
+        members = [m for m in members if m["comics"]]
+        if not members:
+            continue
+        out.append({"id": p.id, "target": p.target, "target_comics": count(p.target), "members": members,
+                    "notes": p.notes, "source": p.source,
+                    "created_at": p.created_at.isoformat() if p.created_at else None})
+    return out

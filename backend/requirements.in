@@ -1,0 +1,18 @@
+# Direct dependencies — pinned set is generated into requirements.txt:
+#   uv pip compile requirements.in --universal --python-version 3.13 -o requirements.txt
+fastapi
+uvicorn[standard]
+sqlalchemy>=2.0
+pydantic-settings
+argon2-cffi
+httpx
+pillow
+pillow-jxl-plugin  # 0.39: JPEG XL pages (Pillow has no JXL decoder of its own)
+pypdfium2
+rarfile
+py7zr
+watchfiles
+anthropic
+cryptography
+mutagen  # audiobooks: durations, tags, embedded covers and chapters of MP3/M4B/OGG/Opus/FLAC (pure Python)
+yt-dlp[default]==2026.10.26  # YouTube subtitles of video lessons (services/video_youtube.py); update it with every release (YouTube changes)

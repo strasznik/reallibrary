@@ -1,0 +1,17 @@
+{
+  "_about": "The default book types of an install whose language is English (the same list as book_types_pl.json, in English): the starting value of the book_types setting, which the admin edits in Admin -> Libraries -> Book types (services/book_types.py). One type per book; the AI picks only from this list, and its order is the AI's preference when several types fit. A list an install has saved is never replaced, and books keep their type by name, so a change here reaches only installs that never edited their list. To propose a change, open a pull request that changes this file and book_types_pl.json together (the same entries in the same order) and say why the type is useful to most libraries (see docs/DEVELOPMENT.md, Contributing data). Prefer adding a type over renaming one.",
+  "items": [
+    "Fiction",
+    "IT",
+    "Psychology and self-development",
+    "Science and technology",
+    "Biography and reportage",
+    "Business and finance",
+    "Languages",
+    "Games",
+    "History",
+    "Cooking",
+    "Travel",
+    "Art and crafts"
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "_about": "Where a file came from, as file names write it: release and scanner groups, download sites and quality markers. A part in parentheses that matches is dropped from the name instead of becoming a tag, and a site name outside brackets is not read as part of the series (services/filename_parser.py, services/magazines.py). 'groups': names matched as a whole word, also inside a family name such as 'Name-Empire'. 'patterns': Python regular expressions for one parenthesised part, each with its meaning: quality and format markers, and naming conventions of a family of groups (never one group's handle). 'sites': download or catalogue sites, matched as a word with or without a domain ending. 'editions': edition and content information that must never be dropped, even when a group, pattern or site matches it. Only general knowledge belongs here: no private markers. To propose an addition, open a pull request that changes only this file and say where the entry is used (see docs/DEVELOPMENT.md, Contributing data). Entries an install needs only for itself go into its overlay setting instead (Admin -> Settings -> Name recognition lists).",
+  "groups": [
+    "Empire",
+    "DCP",
+    "Minutemen",
+    "Novus"
+  ],
+  "patterns": [
+    {
+      "regex": "(?i)^(?:ai[- ]?|hd[- ]?)?upscaled?$",
+      "meaning": "upscaled images (HD-Upscaled, AI-Upscaled)"
+    },
+    {
+      "regex": "(?i)^(?:hd[- ]?)?web[- ]?rip$",
+      "meaning": "web rip (Webrip, HD-WebRip)"
+    },
+    {
+      "regex": "(?i)^(?:hd[- ]?|digi-)?hybrid$",
+      "meaning": "hybrid of scan and digital pages"
+    },
+    {
+      "regex": "(?i)^digital(?:[- ](?:hd|sd|mobile|rip|hybrid))+$",
+      "meaning": "Digital plus a quality word"
+    },
+    {
+      "regex": "(?i)^c2c$",
+      "meaning": "cover to cover: a scan with every page, covers included"
+    },
+    {
+      "regex": "(?i)^(?:hq|lq|hi[- ]?res|high[- ]res(?:olution)?|low[- ]res(?:olution)?)$",
+      "meaning": "image quality of a scan (HQ, LQ, Hi-Res)"
+    },
+    {
+      "regex": "(?i)^\\d{3,4}\\s?px$",
+      "meaning": "the width scanned pages were saved at (1920px)"
+    },
+    {
+      "regex": "(?i)^(?:360|480|540|576|720|1080|1440|2160)[pi]$",
+      "meaning": "video resolution (720p, 1080p)"
+    },
+    {
+      "regex": "(?i)^(?:x\\.?26[45]|h\\.?26[45]|hevc|avc|av1)$",
+      "meaning": "video codec (x264, HEVC)"
+    },
+    {
+      "regex": "(?i)^(?:[\\w'.-]+\\s)*(?:scans|scanlations?|fansubs?)$",
+      "meaning": "a scanlation or fansub group's name ('... Scans'): who made the file, not what it is"
+    },
+    {
+      "regex": "(?i)^(?:true\\s)?(?:epub|mobi|azw3?|kfx|fb2|pdf|djvu)$",
+      "meaning": "the e-book format written into the name"
+    },
+    {
+      "regex": "(?i)^(?:retail|converted|ocr(?:ed)?)$",
+      "meaning": "where an e-book file came from: a shop's own file, a conversion or text recognition"
+    }
+  ],
+  "sites": [
+    "getcomics",
+    "mangadex",
+    "libgen",
+    "z-library",
+    "zlibrary",
+    "annas-archive",
+    "freecoursesite",
+    "freetutorials",
+    "tutsnode",
+    "courseclub",
+    "gigacourse"
+  ],
+  "editions": [
+    "Absolute Edition",
+    "Anniversary Edition",
+    "Annual",
+    "Artist's Edition",
+    "Black and White",
+    "Box Set",
+    "Collector's Edition",
+    "Colorized",
+    "Complete Edition",
+    "Definitive Edition",
+    "Deluxe Edition",
+    "Director's Cut",
+    "Essential Edition",
+    "Facsimile Edition",
+    "Fan Made",
+    "Full Color",
+    "Gallery Edition",
+    "GN",
+    "Graphic Novel",
+    "Hardcover",
+    "HC",
+    "Infinite Comic",
+    "Limited Edition",
+    "Limited Series",
+    "Omnibus",
+    "Omnibus Edition",
+    "One Shot",
+    "Paperback",
+    "Reading Order",
+    "Softcover",
+    "Special",
+    "Special Edition",
+    "Story Arc",
+    "TPB",
+    "Ultimate Edition",
+    "Uncensored",
+    "Variant Covers Only"
+  ]
+}

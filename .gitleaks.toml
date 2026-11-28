@@ -1,0 +1,23 @@
+# gitleaks configuration: the default rules, plus the made-up values the tests and scripts use on purpose.
+# Add a value here only when it is a dummy written for a test; never allow a whole folder or a whole rule.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "dummy keys of the test suite and the smoke script; a job marker that is not a secret"
+regexes = [
+  '''dump_repropose_2026_11_19''',
+  '''sk-legacy-123456''',
+  '''pending-test-key-0[0-9]''',
+  '''abcd1234efgh''',
+  '''efgh1234abcd''',
+  '''AIzaTestKey-0123456789abcdef''',
+  '''0123456789abcdef0123456789abcdef''',
+  '''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxIn0\.c2lnbmF0dXJl''',
+  '''integration-key-0001''',
+  '''sk-0074-legacy''',
+  '''sk-secret-whisper-key-9876''',
+  '''k-abcdefgh42''',
+  '''brave-key-123456789''',
+  '''sk-smoke-secret-1234''',
+]

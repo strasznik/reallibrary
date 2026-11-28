@@ -1,0 +1,652 @@
+"""0.56 ("search inside books"): full-text search in the text of EPUB and PDF books.
+
+Where the index lives: its own SQLite file, ``<data>/fulltext.db``, never the main database. The text of a book is
+bigger than everything else the app keeps about it (a novel: ~0.5-1 MB of text, its FTS5 index about as much
+again), the main database of a large library is over 100 MB and in every backup (``services/backup.py`` zips
+``reallibrary.db`` only), and the index is a cache that can be rebuilt from the files at any time: deleting
+``fulltext.db`` loses nothing but the time to read the books again. Its writes (one book in one transaction) never
+take the main database's write lock either.
+
+Layout: ``chunk_text`` holds the text (one row per PDF page / per piece of an EPUB chapter, ~``CHUNK`` characters),
+``chunks`` is an FTS5 index over it (external content, ``unicode61 remove_diacritics 2``). Polish: the tokenizer
+folds "ą ę ó ś ż ź ć ń" by itself but not "ł" (no Unicode decomposition), so the INDEX is fed ``fold(text)`` ("ł" ->
+"l", one character for one, so the token boundaries stay the same) while ``chunk_text`` keeps the original text:
+``snippet()`` re-tokenizes the original and highlights the right words. The index is therefore never "rebuilt" from
+its content table (that would index unfolded text); it is filled and emptied only here (``_replace``).
+
+Which files: the book's own file in a switched-on Books library (not the Dump), else one of its other formats, when
+it is an EPUB or a PDF; never attachments, never unreadable files (``unreadable.readable()``). A PDF without a text
+layer (a scan) is recorded as ``no_text`` and has no rows: no OCR here.
+
+The job (``fulltext_index``, main lane, tier 3, so the user's pause and urgent jobs stop it between two books) reads
+only what changed: ``docs.stamp`` = path, size and mtime of the file that was read; a scan, an accept, a replace or a
+move changes it, a trashed or deleted book drops out of ``candidates`` and its rows go. ``pending`` compares the two
+databases only (no disk), so the scheduler and the follow-up of a scan ask it freely.
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+import re
+import sqlite3
+import threading
+import zipfile
+from dataclasses import dataclass
+from html.parser import HTMLParser
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
+from xml.etree import ElementTree as ET
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..config import get_config
+from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library
+
+log = logging.getLogger(__name__)
+
+DB_NAME = "fulltext.db"
+SCHEMA_VERSION = "1"
+INDEX_EXTS = (".epub", ".kepub", ".pdf")
+EPUB_EXTS = (".epub", ".kepub")
+CHUNK = 3000  # characters per piece of an EPUB chapter: a hit names its chapter, a snippet needs only its words
+MAX_CHARS = 20_000_000  # a book's text is cut here (a 10,000-page reference work); nothing real comes close
+MAX_MEMBER = 16 * 1024 * 1024  # an XHTML file larger than this is skipped (a broken or hostile EPUB)
+STANDARD_PAGE = 1800  # characters of a "strona znormalizowana" (Polish standard page): EPUB pages are estimated
+MAX_HITS = 400  # matching pieces looked at per search (best first); grouped into books afterwards
+HITS_PER_BOOK = 5
+OPEN, CLOSE = "\x02", "\x03"  # snippet markers: never in book text (control characters are dropped)
+
+# letters unicode61 does not fold (no decomposition): one character for one, so token positions stay the same
+_FOLD = str.maketrans({"ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ø": "o", "Ø": "O", "ħ": "h", "Ħ": "H"})
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_WS = re.compile(r"[ \t\r\f\v]+")
+_BLANK_LINES = re.compile(r"\n\s*\n+")
+
+_write_lock = threading.Lock()  # one writer at a time (the job; tests)
+_schema_ready: set[str] = set()
+
+
+def fold(text: str) -> str:
+    return text.translate(_FOLD)
+
+
+def db_path() -> Path:
+    return get_config().data_dir / DB_NAME
+
+
+def connect() -> sqlite3.Connection:
+    path = db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=30, check_same_thread=False)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    if str(path) not in _schema_ready:
+        _schema(conn)
+        _schema_ready.add(str(path))
+    return conn
+
+
+def _schema(conn: sqlite3.Connection) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    row = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+    if row is not None and row[0] != SCHEMA_VERSION:  # another layout: the index is a cache, read the books again
+        for table in ("chunks", "chunk_text", "docs"):
+            conn.execute(f"DROP TABLE IF EXISTS {table}")
+    conn.executescript(f"""
+        CREATE TABLE IF NOT EXISTS docs (
+            comic_id INTEGER PRIMARY KEY, stamp TEXT NOT NULL, kind TEXT, status TEXT NOT NULL,
+            chars INTEGER NOT NULL DEFAULT 0, units INTEGER NOT NULL DEFAULT 0, note TEXT, indexed_at TEXT);
+        CREATE TABLE IF NOT EXISTS chunk_text (
+            id INTEGER PRIMARY KEY, comic_id INTEGER NOT NULL, unit INTEGER NOT NULL, label TEXT, body TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS chunk_text_comic ON chunk_text (comic_id);
+        CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(
+            body, content='chunk_text', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+        INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '{SCHEMA_VERSION}');
+    """)
+    conn.commit()
+
+
+def reset_for_tests() -> None:
+    _schema_ready.clear()
+
+
+# --- which files ---------------------------------------------------------------------------------------------------
+
+@dataclass
+class Target:
+    comic_id: int  # the file that is read (the book's row, or one of its other formats)
+    book_id: int  # the book it belongs to (what search results name)
+    path: str
+    ext: str
+    stamp: str
+
+
+def stamp_of(path: str, size: int | None, mtime: float | None) -> str:
+    return f"{int(size or 0)}:{int(mtime or 0)}:{path}"
+
+
+def _rank(ext: str) -> int:
+    return 0 if ext in EPUB_EXTS else 1
+
+
+def candidates(db: Session) -> dict[int, Target]:
+    """The file to index per book (key: the file's comic id). Database only."""
+    from .unreadable import readable
+
+    libs = select(Library.id).where(Library.kind == KIND_BOOK, Library.is_dump.is_(False), Library.enabled.is_(True))
+    from .book_versions import family_of_ext, score_of
+
+    rows = db.execute(
+        select(Comic.id, Comic.book_id, Comic.path, Comic.file_size, Comic.file_mtime, Comic.file_ext,
+               Comic.quality_label, Comic.quality_owner, Comic.version_default)
+        .where(Comic.library_id.in_(libs), Comic.missing.is_(False), Comic.trashed.is_(False),
+               Comic.format != FMT_ATTACHMENT, Comic.file_ext.in_(INDEX_EXTS), *readable())
+    ).all()
+    # 0.59: the family of each book's own file (its quality versions share it): one of them is read, the default
+    main_family = {cid: family_of_ext(ext) for cid, book_id, _p, _s, _m, ext, *_q in rows if book_id is None}
+    best: dict[int, tuple] = {}
+    for cid, book_id, path, size, mtime, ext, auto, owner, default in rows:
+        book = book_id or cid
+        # the book's own format first (0.59: its default version, else the best one; quality versions of one book
+        # are one book for search), then an EPUB before a PDF, then the book's own row, the larger file, the lower id
+        key = (family_of_ext(ext) != main_family.get(book, family_of_ext(ext)), _rank(ext), not default,
+               -score_of(owner or auto), book_id is not None, -(size or 0), cid)
+        if book not in best or key < best[book][0]:
+            best[book] = (key, Target(cid, book, path, ext, stamp_of(path, size, mtime)))
+    return {t.comic_id: t for _key, t in best.values()}
+
+
+def _docs(conn: sqlite3.Connection) -> dict[int, tuple[str, str]]:
+    return {cid: (stamp, status) for cid, stamp, status in conn.execute("SELECT comic_id, stamp, status FROM docs")}
+
+
+def pending(db: Session) -> tuple[list[Target], list[int]]:
+    """(files to read, ids whose rows go). Both databases only, no disk."""
+    want = candidates(db)
+    conn = connect()
+    try:
+        have = _docs(conn)
+    finally:
+        conn.close()
+    todo = sorted((t for cid, t in want.items() if have.get(cid, ("",))[0] != t.stamp), key=lambda t: t.comic_id)
+    gone = sorted(cid for cid in have if cid not in want)
+    return todo, gone
+
+
+def enabled(db: Session) -> bool:
+    from .. import settings_store
+
+    return bool(settings_store.get_setting(db, "fulltext_index"))
+
+
+def queue_if_due() -> int | None:
+    """Queue ``fulltext_index`` when a book waits for it (or rows wait to go) and the setting is on."""
+    from .. import jobs
+    from ..db import session_scope
+
+    with session_scope() as db:
+        if not enabled(db):
+            return None
+        todo, gone = pending(db)
+    if not todo and not gone:
+        return None
+    return jobs.enqueue("fulltext_index")
+
+
+# --- reading the text ----------------------------------------------------------------------------------------------
+
+class TextOnly(Exception):
+    """The file has no text to index (a scanned PDF): recorded, not an error."""
+
+
+_BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "blockquote", "section", "article",
+          "dd", "dt", "pre", "hr", "table", "ul", "ol", "aside", "header", "footer", "figcaption"}
+_SKIP = {"script", "style", "head", "title", "svg", "math", "noscript"}
+_HEADINGS = {"h1", "h2", "h3"}
+
+
+class _Text(HTMLParser):
+    """The visible text of one XHTML document, a line break per block; the first heading."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.skip = 0
+        self.heading: list[str] | None = None
+        self.first_heading: str | None = None
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower().split(":")[-1]
+        if tag in _SKIP:
+            self.skip += 1
+        elif tag in _BLOCK:
+            self.parts.append("\n")
+        if tag in _HEADINGS and self.first_heading is None and self.heading is None:
+            self.heading = []
+
+    def handle_startendtag(self, tag, attrs):
+        if tag.lower().split(":")[-1] in _BLOCK:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        tag = tag.lower().split(":")[-1]
+        if tag in _SKIP:
+            self.skip = max(0, self.skip - 1)
+        elif tag in _BLOCK:
+            self.parts.append("\n")
+        if tag in _HEADINGS and self.heading is not None:
+            text = " ".join("".join(self.heading).split())
+            self.first_heading = text[:200] or None
+            self.heading = None
+
+    def handle_data(self, data):
+        if self.skip:
+            return
+        self.parts.append(data)
+        if self.heading is not None:
+            self.heading.append(data)
+
+
+def tidy(text: str) -> str:
+    text = _CONTROL.sub(" ", text.replace("­", ""))  # soft hyphens split words for the tokenizer
+    lines = [_WS.sub(" ", line).strip() for line in text.split("\n")]
+    return _BLANK_LINES.sub("\n\n", "\n".join(lines)).strip()
+
+
+def xhtml_text(raw: bytes) -> tuple[str, str | None]:
+    parser = _Text()
+    try:
+        parser.feed(raw.decode("utf-8", "replace"))
+        parser.close()
+    except Exception:  # noqa: BLE001 - html.parser is lenient; a document it still cannot take is plain text
+        return tidy(html.unescape(re.sub(r"<[^>]+>", " ", raw.decode("utf-8", "replace")))), None
+    return tidy("".join(parser.parts)), parser.first_heading
+
+
+def split(text: str, size: int = CHUNK) -> list[str]:
+    """Pieces of about ``size`` characters, cut at a paragraph or a space (never inside a word)."""
+    out: list[str] = []
+    while len(text) > size:
+        cut = text.rfind("\n", size // 2, size)
+        if cut < 0:
+            cut = text.rfind(" ", size // 2, size)
+        if cut < 0:
+            cut = size
+        out.append(text[:cut].strip())
+        text = text[cut:].lstrip()
+    if text.strip():
+        out.append(text.strip())
+    return [p for p in out if p]
+
+
+_NS = {"c": "urn:oasis:names:tc:opendocument:xmlns:container", "opf": "http://www.idpf.org/2007/opf",
+       "ncx": "http://www.daisy.org/z3986/2005/ncx/"}
+
+
+def _toc_labels(zf: zipfile.ZipFile, opf, base: PurePosixPath, manifest: dict, names: set[str]) -> dict[str, str]:
+    """Chapter names from the EPUB 3 nav document or the EPUB 2 NCX, by content document (fragment dropped)."""
+    def full(href: str, rel: PurePosixPath) -> str:
+        path = unquote(href.split("#")[0])
+        return str(PurePosixPath(str(rel / path) if str(rel) != "." else path))
+
+    labels: dict[str, str] = {}
+    nav = next((i for i in manifest.values() if "nav" in (i.get("properties") or "").split()), None)
+    if nav is not None and full(nav.get("href", ""), base) in names:
+        nav_path = full(nav.get("href", ""), base)
+        try:
+            raw = zf.read(nav_path).decode("utf-8", "replace")
+        except (KeyError, OSError, zipfile.BadZipFile):
+            raw = ""
+        for href, inner in re.findall(r'<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', raw, re.S | re.I):
+            text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", inner)).split())
+            key = full(href, PurePosixPath(nav_path).parent)
+            if text and key not in labels:
+                labels[key] = text[:200]
+    if labels:
+        return labels
+    spine = opf.find("opf:spine", _NS)
+    ncx_item = manifest.get(spine.get("toc")) if spine is not None else None
+    if ncx_item is None:
+        return labels
+    ncx_path = full(ncx_item.get("href", ""), base)
+    try:
+        ncx = ET.fromstring(zf.read(ncx_path))
+    except (KeyError, ET.ParseError, OSError, zipfile.BadZipFile):
+        return labels
+    for point in ncx.iter(f"{{{_NS['ncx']}}}navPoint"):
+        text_el = point.find("ncx:navLabel/ncx:text", _NS)
+        content = point.find("ncx:content", _NS)
+        if text_el is None or content is None or not (text_el.text or "").strip():
+            continue
+        key = full(content.get("src", ""), PurePosixPath(ncx_path).parent)
+        labels.setdefault(key, " ".join(text_el.text.split())[:200])
+    return labels
+
+
+def read_epub(path: Path) -> list[tuple[int, str | None, str]]:
+    """(spine index, chapter name, text) per content document with text. The spine index is what the reader's
+    position names (``ReadProgress.page``, epub.js ``book.spine.get(index)``)."""
+    from .books import BookError
+
+    try:
+        zf = zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise BookError(f"Cannot open EPUB: {exc}") from exc
+    out: list[tuple[int, str | None, str]] = []
+    with zf:
+        names = set(zf.namelist())
+        try:
+            container = ET.fromstring(zf.read("META-INF/container.xml"))
+            rootfile = container.find(".//c:rootfile", _NS)
+            opf_path = rootfile.get("full-path") if rootfile is not None else None
+            opf = ET.fromstring(zf.read(opf_path)) if opf_path in names else None
+        except (KeyError, ET.ParseError) as exc:
+            raise BookError(f"EPUB without a readable package document: {exc}") from exc
+        if opf is None:
+            raise BookError("EPUB without a package document (OPF)")
+        base = PurePosixPath(opf_path).parent
+        manifest = {i.get("id"): i for i in opf.findall("opf:manifest/opf:item", _NS)}
+        labels = _toc_labels(zf, opf, base, manifest, names)
+        total = 0
+        for index, ref in enumerate(opf.findall("opf:spine/opf:itemref", _NS)):
+            item = manifest.get(ref.get("idref"))
+            href = item.get("href") if item is not None else None
+            if not href:
+                continue
+            member = str(PurePosixPath(str(base / unquote(href)) if str(base) != "." else unquote(href)))
+            if member not in names:
+                continue
+            info = zf.getinfo(member)
+            if info.file_size > MAX_MEMBER:
+                continue
+            text, heading = xhtml_text(zf.read(info))
+            if not text:
+                continue
+            out.append((index, labels.get(member) or heading, text))
+            total += len(text)
+            if total >= MAX_CHARS:
+                break
+    return out
+
+
+def read_pdf(path: Path) -> list[tuple[int, str | None, str]]:
+    """(page index, None, text) per page with text. Each page is read under ``archive.PDF_LOCK`` on its own (the
+    reader renders pages between two of them). Fewer than ~5 letters per page over the whole file: a scan
+    (``TextOnly``)."""
+    from .archive import PdfContainer
+
+    out: list[tuple[int, str | None, str]] = []
+    letters = 0
+    with PdfContainer(path) as pdf:
+        count = pdf.page_count()
+        total = 0
+        for index in range(count):
+            text = tidy(pdf.page_text(index).replace("\r\n", "\n").replace("\r", "\n"))
+            if not text:
+                continue
+            letters += sum(ch.isalnum() for ch in text)
+            out.append((index, None, text))
+            total += len(text)
+            if total >= MAX_CHARS:
+                break
+    if letters < max(1, 5 * count):
+        raise TextOnly(f"{letters} letters on {count} pages: no text layer (a scan?)")
+    return out
+
+
+def read_text(path: Path, ext: str) -> list[tuple[int, str | None, str]]:
+    return read_epub(path) if ext in EPUB_EXTS else read_pdf(path)
+
+
+# --- writing the index ---------------------------------------------------------------------------------------------
+
+def _drop(conn: sqlite3.Connection, comic_id: int) -> None:
+    rows = conn.execute("SELECT id, body FROM chunk_text WHERE comic_id = ?", (comic_id,)).fetchall()
+    conn.executemany("INSERT INTO chunks (chunks, rowid, body) VALUES ('delete', ?, ?)",
+                     [(rid, fold(body)) for rid, body in rows])
+    conn.execute("DELETE FROM chunk_text WHERE comic_id = ?", (comic_id,))
+    conn.execute("DELETE FROM docs WHERE comic_id = ?", (comic_id,))
+
+
+def _replace(conn: sqlite3.Connection, target: Target, units: list[tuple[int, str | None, str]], status: str,
+             note: str | None = None) -> None:
+    from ..models import utcnow
+
+    _drop(conn, target.comic_id)
+    chars = 0
+    for unit, label, text in units:
+        for piece in split(text):
+            cur = conn.execute("INSERT INTO chunk_text (comic_id, unit, label, body) VALUES (?, ?, ?, ?)",
+                               (target.comic_id, unit, label, piece))
+            conn.execute("INSERT INTO chunks (rowid, body) VALUES (?, ?)", (cur.lastrowid, fold(piece)))
+            chars += len(piece)
+    conn.execute("INSERT INTO docs (comic_id, stamp, kind, status, chars, units, note, indexed_at) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 (target.comic_id, target.stamp, "epub" if target.ext in EPUB_EXTS else "pdf", status, chars,
+                  len(units), note, utcnow().isoformat()))
+
+
+def index_one(target: Target) -> str:
+    """Read one file and put its text into the index (one transaction). Returns the status ("ok", "no_text").
+    A read failure is raised for the caller (it records it); the index is left as it was."""
+    from .. import iostats
+
+    iostats.record("archive_open")
+    try:
+        units, status, note = read_text(Path(target.path), target.ext), "ok", None
+    except TextOnly as exc:
+        units, status, note = [], "no_text", str(exc)
+    with _write_lock:
+        conn = connect()
+        try:
+            with conn:
+                _replace(conn, target, units, status, note)
+        finally:
+            conn.close()
+    return status
+
+
+def record_failure(target: Target, error: BaseException) -> None:
+    """A file that could not be read for a reason other than a broken file: kept with its stamp, so it is not read
+    again until it changes (never retried on every pass)."""
+    with _write_lock:
+        conn = connect()
+        try:
+            with conn:
+                _replace(conn, target, [], "error", str(error)[:300])
+        finally:
+            conn.close()
+
+
+def forget(comic_ids: list[int]) -> int:
+    if not comic_ids:
+        return 0
+    with _write_lock:
+        conn = connect()
+        try:
+            with conn:
+                for cid in comic_ids:
+                    _drop(conn, cid)
+        finally:
+            conn.close()
+    return len(comic_ids)
+
+
+def follow_moves(moves: list[tuple[int, str, str]]) -> int:
+    """Files renamed or moved by the app ((comic id, old path, new path)): an indexed file keeps its rows,
+    its stamp names the new path (same bytes: no second read). Nothing when there is no index yet."""
+    if not moves or not db_path().exists():
+        return 0
+    changed = 0
+    with _write_lock:
+        conn = connect()
+        try:
+            with conn:
+                for cid, old, new in moves:
+                    row = conn.execute("SELECT stamp FROM docs WHERE comic_id = ?", (cid,)).fetchone()
+                    if row and row[0].endswith(":" + old):
+                        conn.execute("UPDATE docs SET stamp = ? WHERE comic_id = ?",
+                                     (row[0][:len(row[0]) - len(old)] + new, cid))
+                        changed += 1
+        finally:
+            conn.close()
+    return changed
+
+
+def run(ctx, params: dict) -> str:
+    """The ``fulltext_index`` job: rows of books that are gone are removed, then every new or changed file is read,
+    one transaction per book. A yield point before each book (tier 3: urgent jobs and the user's pause)."""
+    from .. import jobs
+    from ..db import session_scope
+
+    with session_scope() as db:
+        todo, gone = pending(db)
+    removed = forget(gone)
+    ids = jobs.rest_only(params, [t.comic_id for t in todo])
+    by_id = {t.comic_id: t for t in todo}
+    ctx.update(total=len(ids))
+    done = no_text = failed = 0
+    for i, cid in enumerate(ids):
+        jobs.yield_point(ctx, ids[i:], None, None, {"indexed": done, "no_text": no_text, "failed": failed})
+        target = by_id[cid]
+        ctx.update(progress=i, message=Path(target.path).name)
+        try:
+            status = index_one(target)
+        except Exception as exc:  # noqa: BLE001 - one file must not stop the job
+            failed += 1
+            ctx.fail_item(cid, str(exc))
+            log.warning("Full-text index: cannot read %s: %s", target.path, exc)
+            _note_failure(cid, target, exc)
+            continue
+        done += status == "ok"
+        no_text += status == "no_text"
+    ctx.update(progress=len(ids))
+    n = jobs.tally(ctx, indexed=done, no_text=no_text, failed=failed)
+    parts = [f"Books indexed: {n['indexed']}"]
+    if n["no_text"]:
+        parts.append(f"without a text layer: {n['no_text']}")
+    if n["failed"]:
+        parts.append(f"failed: {n['failed']}")
+    if removed:
+        parts.append(f"removed: {removed}")
+    return ", ".join(parts)
+
+
+def _note_failure(comic_id: int, target: Target, exc: BaseException) -> None:
+    """A broken file goes to "Unreadable files" (``jobs.note_unreadable``: it then leaves ``candidates`` until the
+    user's retry or a new file); any other failure is kept in the index with the file's stamp."""
+    from .. import jobs
+    from ..db import session_scope
+    from ..models import Comic as ComicRow
+
+    marked = False
+    try:
+        with session_scope() as db:
+            comic = db.get(ComicRow, comic_id)
+            if comic is not None:
+                marked = jobs.note_unreadable(comic, exc, "fulltext")
+    except Exception:  # noqa: BLE001 - a busy database: kept in the index instead
+        log.exception("Full-text index: cannot record the failure of %s", target.path)
+    if not marked:
+        record_failure(target, exc)
+
+
+# --- search --------------------------------------------------------------------------------------------------------
+
+_TERM = re.compile(r'"([^"]+)"|(\S+)')
+_WORD = re.compile(r"\w+", re.UNICODE)
+MAX_TERMS = 12
+
+
+def build_query(text: str) -> str | None:
+    """The FTS5 query for what the user typed: every word must occur (a word of 3+ letters also as the start of a
+    longer one, so "kot" finds "kota", "kotem"); "quoted words" as a phrase. Diacritics do not matter ("zolw" =
+    "żółw"); FTS5 syntax typed by the user is plain text."""
+    parts: list[str] = []
+    for phrase, word in _TERM.findall(text or ""):
+        if phrase:
+            words = _WORD.findall(fold(phrase))
+            if words:
+                parts.append('"' + " ".join(words) + '"')
+        else:
+            for w in _WORD.findall(fold(word)):
+                parts.append(f'"{w}"*' if len(w) >= 3 else f'"{w}"')
+        if len(parts) >= MAX_TERMS:
+            break
+    return " ".join(parts[:MAX_TERMS]) or None
+
+
+def _pieces(snippet: str) -> list[list]:
+    """A snippet with markers as [text, matched] pieces: the browser marks the matches, nothing is sent as HTML."""
+    out: list[list] = []
+    for i, part in enumerate(re.split(f"[{OPEN}{CLOSE}]", snippet)):
+        if part:
+            out.append([part, i % 2 == 1])
+    return out
+
+
+def search(db: Session, text: str, *, readable_ids, limit: int = 30) -> dict:
+    """Books whose text matches, best first, with up to ``HITS_PER_BOOK`` places each: the chapter (EPUB spine index)
+    or page (PDF), its name, and a snippet. ``readable_ids(ids)`` keeps the files the user may see now (switched-off
+    libraries, trashed books and the Dump drop out here even before the next index pass)."""
+    query = build_query(text)
+    if query is None:
+        return {"query": text, "books": [], "total_books": 0}
+    conn = connect()
+    try:
+        try:
+            rows = conn.execute(
+                "SELECT t.comic_id, t.unit, t.label, snippet(chunks, 0, ?, ?, '…', 14), d.kind "
+                "FROM chunks JOIN chunk_text t ON t.id = chunks.rowid JOIN docs d ON d.comic_id = t.comic_id "
+                "WHERE chunks MATCH ? ORDER BY bm25(chunks) LIMIT ?", (OPEN, CLOSE, query, MAX_HITS)).fetchall()
+        except sqlite3.OperationalError as exc:  # a query FTS5 cannot take after all: no results, not a 500
+            log.info("Full-text search: %r -> %r failed: %s", text, query, exc)
+            rows = []
+    finally:
+        conn.close()
+    allowed = readable_ids(sorted({r[0] for r in rows}))
+    books: dict[int, dict] = {}
+    for cid, unit, label, snip, kind in rows:
+        if cid not in allowed:
+            continue
+        entry = books.setdefault(cid, {"comic_id": cid, "kind": kind, "hits": [], "more": 0})
+        if len(entry["hits"]) >= HITS_PER_BOOK:
+            entry["more"] += 1
+            continue
+        pieces = _pieces(snip)
+        entry["hits"].append({"unit": unit, "label": label, "snippet": pieces,
+                              "match": next((p[0] for p in pieces if p[1]), None)})
+    ordered = list(books.values())
+    return {"query": text, "books": ordered[:limit], "total_books": len(ordered), "capped": len(rows) >= MAX_HITS}
+
+
+def status() -> dict:
+    conn = connect()
+    try:
+        counts = dict(conn.execute("SELECT status, COUNT(*) FROM docs GROUP BY status").fetchall())
+        chars = conn.execute("SELECT COALESCE(SUM(chars), 0) FROM docs").fetchone()[0]
+    finally:
+        conn.close()
+    path = db_path()
+    size = sum(p.stat().st_size for p in (path, path.with_name(path.name + "-wal")) if p.exists())
+    return {"indexed": counts.get("ok", 0), "no_text": counts.get("no_text", 0), "failed": counts.get("error", 0),
+            "chars": chars, "size": size}
+
+
+def chars_of(comic_ids: list[int]) -> dict[int, int]:
+    """Characters of text per indexed file (the stats page estimates an e-book's pages from them)."""
+    if not comic_ids or not db_path().exists():
+        return {}
+    conn = connect()
+    try:
+        out: dict[int, int] = {}
+        for i in range(0, len(comic_ids), 500):
+            part = comic_ids[i:i + 500]
+            marks = ",".join("?" * len(part))
+            out.update(conn.execute(f"SELECT comic_id, chars FROM docs WHERE status = 'ok' AND comic_id IN ({marks})",
+                                    part).fetchall())
+        return out
+    finally:
+        conn.close()

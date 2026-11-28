@@ -1,0 +1,206 @@
+"""Coverage map of a series: which issue numbers you own as single issues, which
+are only inside collected editions (TPB / omnibus — from the OCR'd or ComicVine
+"collects #1-6" list), which you have both ways, and which are missing.
+
+0.46: where the copies overlap. Every number carries markers (single issue / TPB / omnibus, with a count; a story
+arc counts as a TPB) and the files holding it; every edition lists the other editions it shares issues with (the
+shared ranges, "fully contained in"); the stats count the numbers owned more than once and the editions fully
+contained in another. Display only: nothing is trashed or changed. A copy in another language (both languages
+known, ``library.other_language``) is never a repeat or an overlap, nor are two single issues of two different
+ComicVine volumes (two runs in one series). Database only (the caller's loaded rows), no file reads.
+"""
+
+import json
+
+from ..models import COLLECTED_FORMATS, FMT_STORY_ARC, Comic
+from .collected import AI_WEB
+from .filename_parser import number_value, series_key
+from .library import other_language
+
+SINGLE_FORMATS = ("issue", "one_shot", "unknown")
+# the marker a format shows: Z/I (single issue), T (TPB; a story arc is a hand-made TPB) or O (omnibus)
+MARK = {"tpb": "tpb", "story_arc": "tpb", "omnibus": "omnibus"}
+EDITION_NAMES = {"tpb": "TPB", "omnibus": "Omnibus", "story_arc": "Story Arc"}
+
+
+def edition_label(c: Comic) -> str:
+    """"TPB Vol. 1", "Omnibus Vol. 2", "Story Arc"; the series page shows it for a collected edition."""
+    return " ".join(x for x in (EDITION_NAMES.get(c.format, ""), f"Vol. {c.number}" if c.number else "") if x)
+
+
+def _belongs(range_title: str | None, series_name: str, *, exact: bool = False) -> bool:
+    """Does a "collects TITLE #1-6" range refer to this series? ``exact`` (0.46, a story arc's own list): only the
+    same series name. A story arc often is a series of its own ("Saga - The War Story Arc") whose list names the
+    comic series it comes from ("Saga (2012) #19-24"); the loose rule took "Saga" for a part of that name and showed
+    the arc's series with #1-18 missing."""
+    if not range_title:
+        return True
+    a, b = series_key(range_title), series_key(series_name)
+    if exact:
+        return a == b
+    return a == b or a in b or b in a
+
+
+def _range_numbers(r: dict) -> list[float]:
+    start = number_value(str(r.get("start") or ""))
+    end = number_value(str(r.get("end") or "")) if r.get("end") else start
+    if start is None:
+        return []
+    if end is None or end < start or end - start > 2000:
+        end = start
+    if start != int(start):  # "#12.5" style single entries
+        return [start]
+    return [float(n) for n in range(int(start), int(end) + 1)]
+
+
+def _label(n: float) -> str:
+    return str(int(n)) if n == int(n) else str(n)
+
+
+def compress(numbers) -> list[str]:
+    """[1, 2, 3, 5, 7.5] -> ["1-3", "5", "7.5"]: whole numbers in a row as one range."""
+    out: list[str] = []
+    run: list[float] = []
+    for n in sorted(set(numbers)):
+        if run and n == int(n) and run[-1] == int(run[-1]) and n == run[-1] + 1:
+            run.append(n)
+            continue
+        if run:
+            out.append(_label(run[0]) if len(run) == 1 else f"{_label(run[0])}-{_label(run[-1])}")
+        run = [n]
+    if run:
+        out.append(_label(run[0]) if len(run) == 1 else f"{_label(run[0])}-{_label(run[-1])}")
+    return out
+
+
+def apart(a: Comic, b: Comic) -> bool:
+    """Two files that never repeat each other: another language (both known), or two single issues of two
+    different ComicVine volumes (two runs of one name in one series)."""
+    if other_language(a, b):
+        return True
+    return (a.format in SINGLE_FORMATS and b.format in SINGLE_FORMATS
+            and bool(a.cv_volume_id and b.cv_volume_id) and a.cv_volume_id != b.cv_volume_id)
+
+
+def _file(c: Comic, labels: dict[int, str]) -> dict:
+    kind = "issue" if c.format in SINGLE_FORMATS else c.format
+    return {"id": c.id, "kind": kind, "mark": MARK.get(c.format, "issue"),
+            "label": labels.get(c.id) or c.file_name, "file": c.file_name, "language": c.language}
+
+
+def series_coverage(series_name: str, comics: list[Comic], *, overlaps: bool = True, magazine: bool = False) -> dict:
+    """``overlaps=False``: the number statuses only (Home's "finish" shelf), no markers, files or overlaps.
+    ``magazine``: a magazine's issues count in any format (an EPUB issue is format "book")
+    and the map starts at the first issue owned (a magazine at #249 is not missing #1-248)."""
+    singles: dict[float, list[Comic]] = {}
+    for c in comics:
+        if (c.format in SINGLE_FORMATS or magazine) and c.number_value is not None:
+            singles.setdefault(c.number_value, []).append(c)
+
+    covered: dict[float, list[Comic]] = {}
+    editions = []
+    held: dict[int, set[float]] = {}  # edition id -> the numbers of this series it collects
+    by_id = {c.id: c for c in comics}
+    for c in comics:
+        if c.format not in COLLECTED_FORMATS:
+            continue
+        ranges = json.loads(c.collected_json or "[]")
+        own, other = [], []
+        numbers: set[float] = set()
+        for r in ranges:
+            label = r.get("label") or ""
+            if r.get("start") is not None and _belongs(r.get("title"), series_name, exact=c.format == FMT_STORY_ARC):
+                own.append(label)
+                numbers.update(_range_numbers(r))
+            else:
+                other.append(label)
+        for n in numbers:
+            covered.setdefault(n, []).append(c)
+        held[c.id] = numbers
+        # single issues of this edition's language (or of an unknown one): a copy in another language is no overlap
+        overlap = sorted(n for n in numbers if any(not apart(c, s) for s in singles.get(n, [])))
+        editions.append({
+            "comic_id": c.id,
+            "format": c.format,
+            "number": c.number,
+            "title": c.title,
+            "language": c.language,
+            "status": c.collected_status,  # found | manual | failed | pending
+            "ranges": own,
+            "other_ranges": other,  # e.g. "Annual #1", other series in the same book
+            "covers": [_label(n) for n in sorted(numbers)],
+            "overlap": [_label(n) for n in overlap],
+            "overlap_ranges": compress(overlap),
+        })
+
+    labels = {c.id: edition_label(c) for c in comics if c.format in COLLECTED_FORMATS}
+    stats = {"issue": 0, "collected": 0, "both": 0, "missing": 0, "repeated": 0, "contained": 0}
+    if overlaps:
+        for e in editions:
+            me, mine = by_id[e["comic_id"]], held[e["comic_id"]]
+            found = []
+            for other_id, theirs in held.items():
+                if other_id == me.id or not mine or apart(me, by_id[other_id]):
+                    continue
+                shared = mine & theirs
+                if shared:
+                    found.append({"comic_id": other_id, "label": labels.get(other_id) or by_id[other_id].file_name,
+                                  "ranges": compress(shared), "count": len(shared),
+                                  "full": mine <= theirs, "same": mine == theirs})
+            found.sort(key=lambda o: (not o["full"], -o["count"], o["comic_id"]))
+            e["overlaps"] = found
+            e["contained_in"] = [o["comic_id"] for o in found if o["full"]]
+            # 0.46: where the list came from ("Recalculate coverage"), with the pages an AI web search cited
+            source = getattr(me, "collected_source", None)
+            e["source"] = source
+            e["sources"] = json.loads(getattr(me, "collected_sources_json", None) or "[]") if source == AI_WEB else []
+        stats["contained"] = sum(1 for e in editions if e["contained_in"])
+
+    known = set(singles) | set(covered)
+    top = max((n for n in known if n == int(n)), default=0)
+    first = int(min((n for n in known if n >= 1 and n == int(n)), default=1)) if magazine else 1
+    universe = sorted(set(range(first, int(top) + 1)) | {n for n in known if n > 0} | ({0.0} if 0 in known else set()))
+    numbers = []
+    also_in: dict[int, list[int]] = {}
+    for n in universe:
+        n = float(n)
+        has_single, has_collected = n in singles, n in covered
+        status = "both" if has_single and has_collected else "issue" if has_single else \
+            "collected" if has_collected else "missing"
+        stats[status] += 1
+        entry = {
+            "n": _label(n),
+            "status": status,
+            "issue_ids": [c.id for c in singles.get(n, [])],
+            "collected_in": [c.id for c in covered.get(n, [])],
+        }
+        if overlaps:
+            holders = singles.get(n, []) + covered.get(n, [])
+            marks = {"issue": 0, "tpb": 0, "omnibus": 0}
+            for c in holders:
+                marks[MARK.get(c.format, "issue")] += 1
+            repeat = any(not apart(a, b) for i, a in enumerate(holders) for b in holders[i + 1:])
+            stats["repeated"] += repeat
+            entry |= {"marks": marks, "repeat": repeat, "files": [_file(c, labels) for c in holders]}
+            for s in singles.get(n, []):
+                also_in.setdefault(s.id, []).extend(c.id for c in covered.get(n, []) if not apart(s, c))
+        numbers.append(entry)
+    return {
+        "numbers": numbers,
+        "editions": editions,
+        "stats": stats,
+        "max": _label(top) if top else None,
+        "min": str(first),
+        "has_collected": bool(editions),
+        "unknown_editions": sum(1 for e in editions if not e["covers"]),
+        "also_in": also_in,
+    }
+
+
+def issue_notes(coverage: dict, labels: dict[int, str]) -> dict[int, list[str]]:
+    """For every single issue: the collected editions that also contain it (in its language, or an unknown one)."""
+    notes: dict[int, list[str]] = {}
+    for issue_id, edition_ids in coverage.get("also_in", {}).items():
+        if edition_ids:
+            notes[issue_id] = [labels[cid] for cid in edition_ids if cid in labels]
+    return notes

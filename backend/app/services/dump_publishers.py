@@ -1,0 +1,488 @@
+"""Publishers of Dump frames, filled in the background (0.43): a Dump file whose proposal has no publisher
+goes to "Unknown Publisher/<series>" on accept (often most Dump comics have none).
+
+After ``dump_analyze`` has made its proposals, the job ``dump_publishers`` (AI lane) takes the frames whose
+proposals still have no publisher, per target library, series key and language (``fingerprint``):
+
+1. the free sources once more: a library series of the same key that has a publisher, the publisher of the
+   ComicVine volume the files are linked to (from the ComicVine cache only, never an API call);
+2. then the AI, ``BATCH`` frames per call: series, year, format, language and a few file names; the answer is a
+   publisher or null per frame ("null when unsure").
+
+What it finds is written only into proposals with no publisher that the user did not edit, for every file of the
+frame, canonicalised (``publishers.canonical``). It is remembered (``DumpPublisherAnswer``), so files that join
+the frame later take it when they are proposed (``organizer.propose``), a re-analysis keeps it, and a frame the
+AI was not sure about is not asked again until its series name (the key) changes. A publisher from the AI carries
+``AI_PUBLISHER`` in the proposal's ``edited_json`` (like ``organizer.KEEP_LIBRARY``): the Dump card shows a small
+"AI" hint; the user's own edit removes it. The job yields to the user's AI requests (``OWNER_AI_JOBS``) and does
+nothing when the automatic AI is off or no provider is switched on.
+"""
+
+import hashlib
+import json
+import logging
+from collections import Counter
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, contains_eager
+from sqlalchemy.orm.attributes import flag_modified
+
+from ..models import (
+    KIND_BOOK,
+    KIND_COMIC,
+    KIND_MANGA,
+    Comic,
+    DumpAction,
+    DumpPublisherAnswer,
+    Job,
+    Library,
+    OrganizeItem,
+    Publisher,
+    Series,
+)
+from .publisher_list import is_non_publisher
+
+log = logging.getLogger(__name__)
+
+AI_PUBLISHER = "publisher_ai"  # marker in OrganizeItem.edited_json: the publisher came from the AI
+WEB_PUBLISHER = "publisher_web"  # 0.43: ... found by the AI's web search (with AI_PUBLISHER; sources kept on the answer)
+BATCH = 30  # frames per AI call
+FILES_SHOWN = 3  # file names per frame in the question
+KINDS = (KIND_COMIC, KIND_MANGA)  # Books and Artbooks are filed by author, not by publisher
+# 0.46: the AI step of "Recalculate coverage" is the user's request too (and steps aside for the others itself)
+OWNER_AI_JOBS = ("dump_frame_ai", "reading_plan", "reading_plan_recalc", "tag_cleanup", "series_run_check_owner",
+                 "plan_tie_ins")
+AI_STEP_JOBS = OWNER_AI_JOBS + ("coverage_recalc_ai", "tag_review_ai",  # 0.53: + "Ask the AI about uncertain tags"
+                                "audiobook_link_ai",  # "Find with AI" (book <-> audiobook)
+                                "video_link_ai",  # the same for video courses
+                                "dump_book_types")  # "Check the types of Dump books"
+FREE_SOURCES = ("library", "comicvine")
+NOT_AVAILABLE = "No AI configured or switched on, or the automatic AI is off (Admin -> Settings -> AI)"
+YIELDED = "Paused for your AI request; continues after it"
+
+
+# --- the frame and its fingerprint ------------------------------------------------------------------
+
+def fingerprint(library_id: int | None, key: str, language: str | None) -> str:
+    return hashlib.sha256(json.dumps([library_id, key, (language or "").lower()]).encode()).hexdigest()
+
+
+def item_fingerprint(item: OrganizeItem, comic: Comic) -> str | None:
+    """None: no target library or no series yet (nothing to ask about)."""
+    from .organizer import _key_of
+
+    key = _key_of(item, comic)
+    if not item.library_id or not key:
+        return None
+    return fingerprint(item.library_id, key, comic.language)
+
+
+def remembered(db: Session, item: OrganizeItem, comic: Comic) -> DumpPublisherAnswer | None:
+    """The answer kept for this file's frame with a publisher (organizer.propose), or None."""
+    print_ = item_fingerprint(item, comic)
+    if print_ is None:
+        return None
+    with db.no_autoflush:
+        row = db.scalar(select(DumpPublisherAnswer).where(DumpPublisherAnswer.fingerprint == print_))
+    return row if row is not None and row.publisher else None
+
+
+def is_ai(source: str | None) -> bool:
+    return bool(source) and source.startswith("ai:")
+
+
+def edited_of(item: OrganizeItem) -> set[str]:
+    return set(json.loads(item.edited_json or "[]"))
+
+
+def mark(item: OrganizeItem, ai: bool, web: bool = False) -> None:
+    """Sets or clears the "AI" hint of the proposal's publisher (``web``: it came from a web search)."""
+    edited = edited_of(item)
+    new = edited - {AI_PUBLISHER, WEB_PUBLISHER}
+    if ai:
+        new |= {AI_PUBLISHER} | ({WEB_PUBLISHER} if web else set())
+    if new != edited:
+        item.edited_json = json.dumps(sorted(new))
+
+
+def sources_of(row: DumpPublisherAnswer | None) -> list[dict]:
+    return json.loads(row.sources_json) if row is not None and row.sources_json else []
+
+
+def publisher_sources(db: Session, item: OrganizeItem, comic: Comic) -> list[dict] | None:
+    """0.43: the pages a web search cited for this proposal's publisher (the Dump card's hint), or None."""
+    if WEB_PUBLISHER not in edited_of(item) or "publisher" in edited_of(item):
+        return None
+    return sources_of(remembered(db, item, comic))
+
+
+def available(db: Session) -> bool:
+    """"AI looks up Dump publishers" (``auto_ai_publishers``, 0.46: was the shared ``auto_ai``) is on and at
+    least one provider is switched on."""
+    from ..settings_store import get_setting
+    from .ai_fill import providers_for
+
+    return bool(get_setting(db, "auto_ai_publishers")) and bool(providers_for(db))
+
+
+def _eligible(item: OrganizeItem, comic: Comic | None, trashing: set[int], waiting: set[int]) -> bool:
+    return (comic is not None and item.status in ("proposed", "error") and not (item.publisher or "").strip()
+            and "publisher" not in edited_of(item) and not comic.missing and not comic.trashed
+            and comic.library is not None and comic.library.is_dump
+            and comic.id not in trashing and comic.id not in waiting)
+
+
+def frames(db: Session) -> dict[str, list[tuple[OrganizeItem, Comic]]]:
+    """The Dump proposals with no publisher the user did not edit, going to Comics or Manga, by fingerprint.
+    Not the accepted ones, nor the ones waiting for the trash or for a user's stored edit."""
+    from .dump_actions import pending_trash
+
+    trashing = pending_trash(db)
+    waiting = set(db.scalars(select(DumpAction.comic_id)))
+    targets = select(Library.id).where(Library.is_dump.is_(False), Library.enabled.is_(True), Library.kind.in_(KINDS))
+    dump = select(Library.id).where(Library.is_dump.is_(True))
+    rows = db.execute(select(OrganizeItem, Comic).join(Comic, Comic.id == OrganizeItem.comic_id)
+                      .options(contains_eager(OrganizeItem.comic))  # one copy of the comic's columns (0.34)
+                      .where(OrganizeItem.status.in_(("proposed", "error")),
+                             (OrganizeItem.publisher == "") | OrganizeItem.publisher.is_(None),
+                             OrganizeItem.library_id.in_(targets), Comic.library_id.in_(dump),
+                             Comic.missing.is_(False), Comic.trashed.is_(False))
+                      .order_by(OrganizeItem.id)).all()
+    out: dict[str, list[tuple[OrganizeItem, Comic]]] = {}
+    for item, comic in rows:
+        if not _eligible(item, comic, trashing, waiting):
+            continue
+        print_ = item_fingerprint(item, comic)
+        if print_ is not None:
+            out.setdefault(print_, []).append((item, comic))
+    return out
+
+
+def _answers(db: Session, prints) -> dict[str, DumpPublisherAnswer]:
+    prints = list(prints)
+    out: dict[str, DumpPublisherAnswer] = {}
+    for i in range(0, len(prints), 500):
+        for row in db.scalars(select(DumpPublisherAnswer).where(DumpPublisherAnswer.fingerprint.in_(prints[i:i + 500]))):
+            out[row.fingerprint] = row
+    return out
+
+
+def needs_work(db: Session) -> bool:
+    """A frame with no publisher and no kept answer, or one whose kept publisher its files do not have yet, or
+    (0.45) a null answer given without a web search, now that one is possible."""
+    found = frames(db)
+    if not found:
+        return False
+    kept = _answers(db, found)
+    if any(p not in kept or kept[p].publisher for p in found):
+        return True
+    return any(kept[p].unsure_reason for p in found) and web_possible(db)
+
+
+NO_WEB, NO_BUDGET = "no_web", "budget"  # DumpPublisherAnswer.unsure_reason
+
+
+def web_possible(db: Session, chain: list[dict] | None = None) -> bool:
+    """0.45: the provider the job asks first may search the web and this job's budget is not used up (never true
+    for a chain that starts with a local model: such nulls are not asked again and again)."""
+    from . import web_search
+    from .ai_fill import providers_for
+
+    chain = providers_for(db) if chain is None else chain
+    return bool(chain) and web_search.allowed(chain[0]) and web_search.budget_left(db, job="dump_publishers")
+
+
+def _why_no_web(settings: dict) -> str | None:
+    """Why a null answer of this provider came without a search (None: it could search)."""
+    from . import web_search
+
+    if not web_search.allowed(settings):
+        return NO_WEB
+    return None if web_search.budget_left(job="dump_publishers") else NO_BUDGET
+
+
+# --- the free sources -----------------------------------------------------------------------------------
+
+def library_publisher(db: Session, members: list[tuple[OrganizeItem, Comic]]) -> str | None:
+    """The publisher of a library series of the frame's key (its runs included), the target library first, then
+    the one with the most comics."""
+    from .organizer import _key_of
+
+    item, comic = members[0]
+    key = _key_of(item, comic)
+    rows = db.execute(
+        select(Series.library_id, Publisher.name, Series.id).join(Publisher, Publisher.id == Series.publisher_id)
+        .join(Library, Library.id == Series.library_id)
+        .where((Series.key == key) | Series.key.like(key + "@%"),
+               Library.is_dump.is_(False), Library.enabled.is_(True))).all()
+    rows = [r for r in rows if r[1] and r[1].strip()]
+    if not rows:
+        return None
+    own = [r for r in rows if r[0] == item.library_id]
+    counts = Counter(r[1] for r in (own or rows))
+    return counts.most_common(1)[0][0]
+
+
+def comicvine_publisher(db: Session, members: list[tuple[OrganizeItem, Comic]]) -> str | None:
+    """The publisher of the ComicVine volume(s) the frame's files are linked to, from the cache; None when the
+    volumes are not cached or do not agree."""
+    from .comicvine import cached_volume_publisher
+
+    names = {cached_volume_publisher(db, v) for v in {c.cv_volume_id for _, c in members if c.cv_volume_id}}
+    names.discard(None)
+    return names.pop() if len(names) == 1 else None
+
+
+def free_publisher(db: Session, members: list[tuple[OrganizeItem, Comic]]) -> tuple[str, str] | None:
+    """(publisher, source) from the free sources, or None."""
+    found = library_publisher(db, members)
+    if found:
+        return found, "library"
+    found = comicvine_publisher(db, members)
+    if found:
+        return found, "comicvine"
+    return None
+
+
+# --- what the AI is told --------------------------------------------------------------------------------
+
+def frame_context(n: int, members: list[tuple[OrganizeItem, Comic]], kinds: dict[int, str]) -> dict:
+    item = members[0][0]
+    years = [y for y in (it.year or c.year for it, c in members) if y]
+    formats = Counter(it.format for it, _ in members if it.format and it.format != "unknown")
+    out = {"id": n, "series": item.series or members[0][1].series_name,
+           "library": kinds.get(item.library_id), "language": members[0][1].language,
+           "year": min(years) if years else None,
+           "format": formats.most_common(1)[0][0] if formats else None,
+           "files": [c.file_name for _, c in members[:FILES_SHOWN]]}
+    return {k: v for k, v in out.items() if v not in (None, "")}
+
+
+def schema() -> dict:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["frames"],
+        "properties": {"frames": {"type": "array", "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["id", "publisher", "source_url"],
+            "properties": {
+                "id": {"type": "integer"},
+                "publisher": {"anyOf": [{"type": "string"}, {"type": "null"}],
+                              "description": "The publisher of this edition, or null when unsure"},
+                # 0.45: the page this entry's answer comes from (a web search's result), else null
+                "source_url": {"anyOf": [{"type": "string"}, {"type": "null"}],
+                               "description": "The web page that names this publisher, only one you searched; "
+                                              "else null"},
+            },
+        }}},
+    }
+
+
+SYSTEM = (
+    "You help catalogue a comic and manga collection. Each entry is one series of the user's unsorted Dump "
+    "folder: its name, the target library (comic or manga), language, earliest year, format and a few file names. "
+    "Name the publisher of that edition: the company that published these files in that language (a Polish "
+    "edition is published by its Polish publisher, not the original one). 'known_publishers' lists the names the "
+    "library already uses, most used first: when the publisher is one of them, answer with exactly that name. "
+    "Otherwise use the publisher's usual short name. When you are not sure, answer null: a wrong publisher is "
+    "worse than none. Answer for every id given, and only for them. Answer with JSON matching the schema."
+)
+KNOWN_SHOWN = 60  # 0.45: the library's publisher names in the question, most used first
+
+
+def ask(settings: dict, entries: list[dict], known: list[str] | None = None) -> dict:
+    """0.43: series the model answers null for may be looked up with a web search (one search call per batch,
+    ``_web`` in the answer: the ids it filled). 0.45: ``known``: the library's publisher names to answer with."""
+    from .ai import _ask_web
+    from .web_search import ListPlan
+
+    payload = {"series": entries} | ({"known_publishers": known[:KNOWN_SHOWN]} if known else {})
+    prompt = "Name the publisher of each series.\n\n" + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return _ask_web(settings, prompt, None, SYSTEM, schema(), ListPlan("frames", "publisher", ("source_url",)))
+
+
+def entry_sources(data: dict, i: int, sources: list[dict]) -> list[dict]:
+    """0.45: the pages behind entry ``i`` of a web-searched answer: its ``source_url`` when the search returned
+    that page (like ``ai_frames.clean_runs``), else none. One search's pages are never put on every entry."""
+    entries = data.get("frames") if isinstance(data, dict) else None
+    url = next((e.get("source_url") for e in entries or [] if isinstance(e, dict) and e.get("id") == i), None)
+    if not isinstance(url, str) or not url.strip():
+        return []
+    return [s for s in sources if isinstance(s, dict) and s.get("url") == url.strip()][:1]
+
+
+def clean(db: Session, data: dict, ids: set[int], known: list[str] | None = None) -> dict[int, str | None]:
+    """The answer per id asked: a canonical publisher name or None. Ids not asked are dropped; an id the AI left
+    out counts as "not sure". 0.45: a name the library writes another way becomes the library's
+    (``publishers.match_existing``: "IDW Publishing" -> "IDW", "Viz Media" -> "Viz")."""
+    from .publishers import known_publishers, match_existing
+
+    known = known_publishers(db) if known is None else known
+    out: dict[int, str | None] = dict.fromkeys(ids)
+    entries = data.get("frames") if isinstance(data, dict) else None
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), int) or entry["id"] not in ids:
+            continue
+        value = entry.get("publisher")
+        value = " ".join(value.split())[:120] if isinstance(value, str) else ""
+        if value and not is_non_publisher(value):  # "null", "Unknown", "n/a", "Self-published" (publisher_list)
+            out[entry["id"]] = match_existing(db, value, known) or None
+    return out
+
+
+# --- writing --------------------------------------------------------------------------------------------
+
+def remember(db: Session, print_: str, members: list[tuple[OrganizeItem, Comic]], publisher: str | None,
+             source: str, sources: list[dict] | None = None, *, web: bool = False,
+             unsure_reason: str | None = None) -> None:
+    from .organizer import _key_of
+
+    item, comic = members[0]
+    row = db.scalar(select(DumpPublisherAnswer).where(DumpPublisherAnswer.fingerprint == print_))
+    if row is None:
+        row = DumpPublisherAnswer(fingerprint=print_)
+        db.add(row)
+    row.library_id, row.series_key = item.library_id, _key_of(item, comic)
+    row.language, row.series = (comic.language or "").lower()[:16], (item.series or "")[:255]
+    row.publisher, row.source = publisher, source
+    # 0.43: a web answer keeps its pages (an empty list: searched, nothing cited); null: no web search
+    row.sources_json = json.dumps(sources or [], ensure_ascii=False) if web else None
+    row.unsure_reason = unsure_reason if publisher is None else None
+
+
+def write(db: Session, print_: str, item_ids: list[int], publisher: str, source: str, web: bool = False) -> int:
+    """The publisher into the frame's proposals that still have none and that the user did not edit (re-read
+    under DUMP_LOCK: an accept, an edit or the trash may have come meanwhile). Returns how many changed."""
+    from .dump_actions import pending_trash
+    from .organizer import refresh_destination
+
+    trashing = pending_trash(db)
+    waiting = set(db.scalars(select(DumpAction.comic_id)))
+    done = 0
+    for item in db.scalars(select(OrganizeItem).where(OrganizeItem.id.in_(item_ids))):
+        db.refresh(item)
+        comic = item.comic
+        if not _eligible(item, comic, trashing, waiting) or item_fingerprint(item, comic) != print_:
+            continue
+        last_edit = item.updated_at  # filling in is not an edit (organizer.series_lead orders by edit time)
+        item.publisher = publisher
+        target = db.get(Library, item.library_id) if item.library_id else None
+        if target is not None and target.kind == KIND_BOOK:  # a book publisher, cleaned
+            from .publishers import canonical
+
+            item.publisher = canonical(db, publisher, book=True) or publisher
+        mark(item, is_ai(source), web)
+        refresh_destination(db, item)
+        item.updated_at = last_edit
+        flag_modified(item, "updated_at")
+        done += 1
+    return done
+
+
+def _write_frame(db: Session, print_: str, members: list[tuple[OrganizeItem, Comic]], publisher: str | None,
+                 source: str, sources: list[dict] | None = None, *, web: bool = False,
+                 unsure_reason: str | None = None) -> int:
+    """Remembers the answer and writes it, in one short transaction under DUMP_LOCK (background work: a user's
+    action waiting for the lock goes first)."""
+    from .. import locks
+
+    ids = [it.id for it, _ in members]
+    db.commit()  # never wait for the lock with a write open
+    with locks.background_hold():
+        remember(db, print_, members, publisher, source, sources, web=web, unsure_reason=unsure_reason)
+        done = write(db, print_, ids, publisher, source, web) if publisher else 0
+        db.commit()
+    return done
+
+
+def owner_ai_waiting(db: Session) -> bool:
+    return db.scalar(select(Job.id).where(Job.type.in_(AI_STEP_JOBS), Job.status == "queued").limit(1)) is not None
+
+
+# --- the job --------------------------------------------------------------------------------------------
+
+def run(db: Session, ctx) -> str:
+    """The ``dump_publishers`` job. Database only; no write transaction is open while the AI answers."""
+    from .. import jobs
+    from .ai import AIError, ProviderChain
+    from .ai_fill import providers_for
+
+    if not available(db):
+        return NOT_AVAILABLE
+    found = frames(db)
+    kept = _answers(db, found)
+    filled = from_free = from_kept = asked = unsure = failed = 0
+    retry_unsearched = web_possible(db)  # 0.45: nulls given without a web search are asked once more
+    # kept answers whose files do not have them yet (proposed before the answer, a lost write): no call
+    for print_, members in list(found.items()):
+        row = kept.get(print_)
+        if row is None or (row.publisher is None and row.unsure_reason and retry_unsearched):
+            continue
+        found.pop(print_)
+        if row.publisher:
+            from_kept += _write_frame(db, print_, members, row.publisher, row.source, sources_of(row),
+                                      web=row.sources_json is not None)
+    # the free sources once more
+    todo: list[str] = []
+    for print_, members in found.items():
+        free = free_publisher(db, members)
+        if free:
+            from_free += _write_frame(db, print_, members, free[0], free[1])
+        else:
+            todo.append(print_)
+    db.commit()
+    chain = ProviderChain(providers_for(db))
+    kinds = dict(db.execute(select(Library.id, Library.kind)).all())
+    from .publishers import known_publishers
+
+    known = known_publishers(db)  # 0.45: the names the library uses, for the question and the answers
+    parts = [todo[i:i + BATCH] for i in range(0, len(todo), BATCH)]
+    ctx.update(total=len(todo), progress=0)
+
+    def summary() -> str:
+        return (f"Publishers: {filled} files from the AI ({asked} series asked, {unsure} not sure), "
+                f"{from_free} from the library or ComicVine, {from_kept} from earlier answers"
+                + (f", {failed} AI calls failed" if failed else "") + chain.summary())
+
+    for n, part in enumerate(parts):
+        if owner_ai_waiting(db) or jobs.held_by_pause(ctx):  # the user's AI request goes first (0.51: or the
+            db.commit()  # user paused background work); this job continues after it
+            jobs.enqueue("dump_publishers")
+            return f"{jobs.PAUSED_BACKGROUND if jobs.held_by_pause(ctx) else YIELDED}. {summary()}"
+        ctx.update(progress=n * BATCH, message=found[part[0]][0][0].series)
+        entries = [frame_context(i, found[p], kinds) for i, p in enumerate(part)]
+        db.commit()  # reads only so far: nothing of this session stays open while the model thinks
+        try:
+            while True:
+                settings = chain.settings
+                no_web = _why_no_web(settings)  # 0.45: why a null of this call came without a search
+                try:
+                    data = ask(settings, entries, known)
+                    chain.ok()
+                    break
+                except AIError as exc:
+                    if chain.failed(exc) != "retry":
+                        raise
+        except AIError as exc:
+            ctx.fail_item(n, str(exc))
+            failed += 1
+            if chain.stopped:
+                return f"{chain.stop_message(exc)} ({summary()})"
+            continue
+        answers = clean(db, data, set(range(len(part))), known)
+        source = f"ai:{settings.get('_provider_id') or settings.get('ai_provider')}"
+        web = data.get("_web") if isinstance(data, dict) and isinstance(data.get("_web"), dict) else {}
+        from_web = set(web.get("fields") or [])
+        for i, print_ in enumerate(part):
+            asked += 1
+            publisher = answers.get(i)
+            unsure += publisher is None
+            searched = str(i) in from_web and publisher is not None
+            filled += _write_frame(db, print_, found[print_], publisher, source,
+                                   entry_sources(data, i, web.get("sources") or []) if searched else None,
+                                   web=searched,
+                                   unsure_reason=no_web if publisher is None else None)
+    ctx.update(progress=len(todo))
+    return summary()

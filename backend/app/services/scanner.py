@@ -1,0 +1,1373 @@
+"""Library scanning.
+
+Built for NAS hard drives: a scan only walks directories and ``stat``s files.
+File contents are read solely for new or changed files (size/mtime differ),
+and then only the bits needed: archive listing, ComicInfo.xml, the cover page
+and 2 MiB for the quick hash.
+"""
+
+import json
+import logging
+import os
+import re
+import threading
+import time
+from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager, nullcontext
+from pathlib import Path
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..models import (COLLECTED_FORMATS, FMT_BOOK, FMT_STORY_ARC, FMT_TPB, FMT_UNKNOWN, FORMATS, KIND_AUDIOBOOK,
+                     KIND_BOOK, KIND_PODCAST, KIND_VIDEO, Comic, Library, utcnow)
+from . import (audiobooks, book_files, hashes, images, isbn_lookup, magazines, pages, podcasts, sidecar, story_arc,
+               unreadable, videos)
+from . import isbn as isbn_svc
+from . import issn as issn_svc
+from . import unzip
+from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
+from .books import (ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, bracket_year, file_ext, file_stem, is_book_archive_name,
+                    normalize_isbn, parse_book_filename,
+                    placeholder_cover, read_book, strip_isbn)
+from .comicinfo import parse_comicinfo
+from .filename_parser import (bare_line, number_value, parse_filename, real_number, real_volume,
+                              series_key, split_collection_line, split_omnibus, strip_omnibus)
+from .formats import detect_format, is_story_arc_name, manga_format
+from .publishers import clean_name
+from .library import (
+    assign_series,
+    default_direction,
+    detect_dump_manga,
+    locked_fields,
+    save_sidecar,
+    set_if_unlocked,
+    set_tags,
+)
+
+from .own_files import OWN_DIRS
+
+log = logging.getLogger(__name__)
+
+# NAS housekeeping folders (Synology, QNAP, macOS, Windows) and our own trash.
+SKIP_DIRS = {"@eaDir", "#recycle", "#snapshot", ".@__thumb", "@Recycle", "$RECYCLE.BIN",
+             "System Volume Information", "__MACOSX", "_Trash", ".Trash", ".Trashes",
+             "Variant covers",  # 0.29: a series' variant covers (services/variants.py), never comics
+             # the users' own notes and files in every install language (services/own_files.py), never library content
+             *OWN_DIRS}
+
+
+def is_comic_file(path: Path, exts: set[str] = COMIC_EXTS, library: Library | None = None) -> bool:
+    """A file of one of ``exts`` (no hidden or macOS "._" files). With a library, its type is read the way
+    that library reads it (``library_file_ext``); without one either reading counts (a quick pre-filter)."""
+    if path.name.startswith((".", "._")):
+        return False
+    if library is not None:
+        return library_file_ext(library, path.name) in exts
+    return file_ext(path.name) in exts or path.suffix.lower() in exts
+
+
+def library_file_ext(library: Library | None, name: str | Path) -> str:
+    """The file type as a library sees it: e-book libraries and the Dump know double extensions ("Title.fb2.zip"
+    is a zipped FB2 book); comic, manga and artbook libraries take the last suffix ("Title.fb2.zip" is a plain
+    ZIP archive there, scanned as one)."""
+    if library is None or library.is_dump or library.kind == KIND_BOOK:
+        return file_ext(name)
+    return Path(str(name)).suffix.lower()
+
+
+# Plain documents count as books in the Dump only inside Dump/Books: elsewhere a "readme.txt" or an
+# "info.html" next to a download is not a book.
+DOC_EXTS = {".txt", ".rtf", ".docx", ".odt", ".html", ".htm"}
+
+# Cover pictures that e-book managers keep next to the book (Calibre/Komga: Author/Title/Title.epub + cover.jpg +
+# metadata.opf): part of the folder's layout, never an item of a Books library nor an attachment suggestion.
+COVER_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
+COVER_IMAGE_STEMS = {"cover", "folder", "thumb", "thumbnail", "poster"}
+
+
+def is_cover_image(path: Path) -> bool:
+    name = path.name.lower()
+    if Path(name).suffix not in COVER_IMAGE_EXTS:
+        return False
+    return Path(name).stem in COVER_IMAGE_STEMS or name.startswith(("cover.", "cover-", "cover_"))
+
+
+def library_exts(library: Library) -> set[str]:
+    """File types a library holds: e-books (and the files that go with them) in a book library, comics
+    elsewhere, both in the Dump."""
+    if library.kind in (KIND_AUDIOBOOK, KIND_VIDEO, KIND_PODCAST) and not library.is_dump:
+        return set()  # audiobooks, video courses and podcasts are rows of their own, never comic files
+    if library.is_dump:
+        return COMIC_EXTS | BOOK_EXTS
+    if library.kind == "magazine":  # issues as PDF, EPUB, comic archives or other e-book types
+        return MAGAZINE_EXTS
+    # 0.51: a Books library also holds books in comic archives (CBZ/CBR/CB7/CBT; a plain ZIP/RAR/7z is an attachment)
+    return BOOK_EXTS | ATTACHMENT_EXTS | BOOK_ARCHIVE_EXTS if library.kind == KIND_BOOK else COMIC_EXTS
+
+
+def is_library_file(library: Library, path: Path) -> bool:
+    if not is_comic_file(path, library_exts(library), library):
+        return False
+    if library.is_dump and (audiobooks.in_area(library, path) or videos.in_area(library, path)
+                            or podcasts.in_area(library, path)):
+        return False  # a PDF booklet or a ZIP inside Dump/Audiobooks (or Dump/Videos) belongs to it, never a comic
+    if library.kind == KIND_BOOK and not library.is_dump and is_cover_image(path):
+        return False
+    if library.is_dump and file_ext(path.name) in DOC_EXTS:
+        try:
+            parts = path.relative_to(library.path).parts
+        except ValueError:
+            return False
+        return len(parts) > 1 and DUMP_KIND_FOLDERS.get(parts[0].lower()) == KIND_BOOK
+    return True
+
+
+def library_files(library: Library, root: Path) -> Iterable[tuple[Path, os.stat_result]]:
+    return ((p, st) for p, st in walk_comics(root, library_exts(library)) if is_library_file(library, p))
+
+
+def walk_comics(root: Path, exts: set[str] = COMIC_EXTS) -> Iterable[tuple[Path, os.stat_result]]:
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file() and is_comic_file(Path(entry.name), exts):
+                            yield Path(entry.path), entry.stat()
+                    except OSError:
+                        continue
+        except OSError as exc:
+            log.warning("Cannot list %s: %s", current, exc)
+
+
+def library_for_path(libraries: list[Library], path: Path) -> Library | None:
+    best: Library | None = None
+    for lib in libraries:
+        root = Path(lib.path)
+        if path == root or root in path.parents:
+            if best is None or len(str(root)) > len(best.path):
+                best = lib
+    return best
+
+
+ATTACHMENT_DIRS = {"attachments", "attachment", "extras"}  # services/dump_extras.py: a series folder's extras
+DUMP_KIND_FOLDERS = {"manga": "manga", "artbooks": "artbook", "artbook": "artbook", "books": "book", "book": "book",
+                     "comics": "comic", **{name: "magazine" for name in magazines.DUMP_FOLDERS}}
+# what a Magazines library holds (plain documents and loose archives/pictures are no issue)
+MAGAZINE_EXTS = (COMIC_EXTS | BOOK_EXTS) - {".txt", ".rtf", ".docx", ".odt", ".html", ".htm", ".zip", ".rar", ".7z",
+                                             ".tar"}
+ARTBOOK_WORDS = re.compile(r"\bart\s*of\b|\bart\s*-?\s*books?\b|\bconcept\s+art\b|\bartworks?\b|\bthe\s+art\b", re.I)
+
+
+def content_kind(library: Library, path: Path) -> str:
+    """comic | manga | artbook | book | magazine — the library's kind, or for Dump the hint folder
+    (Dump/Manga, Dump/Artbooks, Dump/Books, Dump/Comics, Dump/Magazines), e-book file types and artbook words in the
+    file name."""
+    if not library.is_dump:
+        return library.kind
+    try:
+        parts = path.relative_to(library.path).parts
+    except ValueError:
+        parts = ()
+    if len(parts) > 1 and parts[0].lower() in DUMP_KIND_FOLDERS:
+        return DUMP_KIND_FOLDERS[parts[0].lower()]
+    if file_ext(path.name) in BOOK_EXTS - {".pdf"}:  # an EPUB/MOBI/FB2 is a book; a PDF is a comic unless Dump/Books says so
+        return KIND_BOOK
+    if ARTBOOK_WORDS.search(path.stem):
+        return "artbook"
+    return "comic"
+
+
+def _in_dump_manga(library: Library, path: Path) -> bool:
+    return library.is_dump and content_kind(library, path) == "manga"
+
+
+# a file-name "series" that is only a number or a volume/chapter marker ("001", "Vol. 01", "v02", "Chapter 5")
+_NUMBER_ONLY = re.compile(r"^\s*(?:vol(?:ume)?\.?|v|ch(?:apter)?\.?|#)?\s*\d+(?:\.\d+)?\s*$", re.IGNORECASE)
+
+
+def _folder_hints(library: Library, path: Path) -> tuple[str | None, str | None, int | None]:
+    """(publisher, series, year) guessed from 'Publisher/Series (Year)/file'."""
+    try:
+        parts = list(path.relative_to(library.path).parts[:-1])
+    except ValueError:
+        return None, None, None
+    if library.is_dump and parts and parts[0].lower() in DUMP_KIND_FOLDERS:
+        parts = parts[1:]
+    if library.is_dump and parts and parts[-1].lower() in ATTACHMENT_DIRS:
+        parts = parts[:-1]  # "Series/Attachments/file": the series folder names it (dump_extras.py)
+    if not parts:
+        return None, None, None
+    parsed = parse_filename(parts[-1] + ".cbz")  # a 2-4 letter dummy type, so it is stripped like a real one
+    series = parsed.series or None
+    publisher = parts[-2] if len(parts) >= 2 else None
+    return publisher, series, parsed.year
+
+
+# --- files still being copied ----------------------------------------------------------------------------------
+# A big copy into the library or the Dump creates many files at once and fills them one by one (a scan must
+# not read hundreds of still empty files and store "not a zip file" errors for them). Scans
+# and watcher batches leave such files alone, without a row and without an error, and remember them; the
+# scheduler hands each one to a scan_paths job once it has stayed the same for COPY_QUIET_SECONDS.
+COPY_QUIET_SECONDS = 60
+COPY_FORGET_SECONDS = 24 * 3600  # an empty file nobody fills: stop looking (the watcher still reports a change)
+_copying: dict[str, tuple[float, tuple[int, float]]] = {}  # path -> (first seen, (size, mtime) at the last look)
+_copying_lock = threading.Lock()
+
+
+def still_being_written(st: os.stat_result, now: float | None = None) -> bool:
+    """An empty file (created, its bytes not written yet) or one changed within the quiet period."""
+    now = time.time() if now is None else now
+    return st.st_size == 0 or now - st.st_mtime < COPY_QUIET_SECONDS
+
+
+def note_copying(path: Path, st: os.stat_result) -> None:
+    with _copying_lock:
+        first = _copying.get(str(path), (time.time(), None))[0]
+        _copying[str(path)] = (first, (st.st_size, st.st_mtime))
+
+
+def copies_done(now: float | None = None) -> list[str]:
+    """Paths noted while being written that are complete now: not empty, unchanged since the last look and quiet
+    for COPY_QUIET_SECONDS. They leave the list (gone files and long-empty ones too); the rest stay."""
+    now = time.time() if now is None else now
+    done: list[str] = []
+    with _copying_lock:
+        for path, (first, last) in list(_copying.items()):
+            try:
+                st = os.stat(path)
+            except OSError:
+                del _copying[path]
+                continue
+            look = (st.st_size, st.st_mtime)
+            if not still_being_written(st, now) and look == last:
+                done.append(path)
+                del _copying[path]
+            elif now - first > COPY_FORGET_SECONDS:
+                del _copying[path]
+            else:
+                _copying[path] = (first, look)
+    return sorted(done)
+
+
+def process_file(db: Session, library: Library, path: Path, st: os.stat_result, *, force: bool = False,
+                 regroup: bool = True, row: Comic | None = None) -> Comic:
+    """Reads one new or changed file into its row. ``regroup=False``: the caller links the folder's book files
+    (``book_files.regroup``) once after a batch, instead of once per file. ``row``: the comic this file is (a
+    trash restore reviving its row with changes not written yet), instead of the row found by path.
+
+    0.40: nothing is flushed before the file is read, the caller's pending changes included: the session's
+    autoflush is off until ``_writing`` (after the read). A caller that already wrote in its transaction holds
+    SQLite's write lock anyway, so callers flush nothing before calling this."""
+    own = _AUTOFLUSH not in db.info
+    if own:
+        db.info[_AUTOFLUSH] = db.autoflush
+        db.autoflush = False
+    try:
+        return _process_file(db, library, path, st, force=force, regroup=regroup, row=row)
+    finally:
+        if own and _AUTOFLUSH in db.info:
+            db.autoflush = db.info.pop(_AUTOFLUSH)
+
+
+def _process_file(db: Session, library: Library, path: Path, st: os.stat_result, *, force: bool, regroup: bool,
+                  row: Comic | None) -> Comic:
+    comic = row if row is not None else db.scalar(select(Comic).where(Comic.path == str(path)))
+    if comic is not None and row is None and not db.is_modified(comic):
+        # The row may be hours old in a long job: re-read it so edits made meanwhile
+        # (locked fields, trash) are seen. Raises if the comic was deleted in between. (0.40: not over the
+        # caller's own changes not written yet, e.g. refresh_comic's "pending": they were flushed here before.)
+        db.refresh(comic)
+    if (
+        comic is not None
+        and not force
+        and not comic.missing
+        and comic.file_size == st.st_size
+        and abs(comic.file_mtime - st.st_mtime) < 1
+        and not comic.read_pending  # 0.40: the last read failed because of this machine: read again
+        and not unzip.no_longer_to_unpack(db, comic)  # 0.32: a placeholder ZIP to read as a plain file now
+    ):
+        return comic
+
+    qhash = images.quick_hash(path)
+    if (comic is not None and not force and comic.missing and not comic.trashed
+            and comic.file_size == st.st_size and abs(comic.file_mtime - st.st_mtime) < 1
+            and comic.quick_hash == qhash and not comic.read_pending):
+        # the same file is back (a share mounted again, a folder renamed back, a false "missing"): nothing in it
+        # changed, so the row is found again without opening the archive or re-deriving its metadata
+        comic.missing = False
+        _writing(db)
+        if regroup:
+            book_files.regroup(db, library, path.parent)
+        return comic
+    if comic is None:
+        # A file moved/renamed outside the app keeps its id, progress and metadata.
+        comic = db.scalar(
+            select(Comic).where(Comic.missing.is_(True), Comic.trashed.is_(False), Comic.quick_hash == qhash).limit(1)
+        ) or _vanished_row(db, qhash, st.st_size)
+        if comic is not None:
+            log.info("Re-attached moved file %s -> %s", comic.path, path)
+            comic.path = str(path)
+        else:
+            comic = Comic(path=str(path), library_id=library.id, added_at=utcnow(), original_mtime=st.st_mtime)
+            db.add(comic)
+    comic.library_id = library.id
+    comic.library = library
+    comic.missing = False
+    comic.file_name = path.name
+    comic.file_ext = library_file_ext(library, path.name)
+    comic.file_size = st.st_size
+    comic.file_mtime = st.st_mtime
+    # a library file changed outside the app (another tagger, a repack): the hashes of the version it replaced
+    # stay in its history, so a copy of that version arriving in Dump is still recognised
+    changed = comic.id is not None and comic.quick_hash != qhash and not library.is_dump
+    previous = (comic.full_hash, comic.content_hash) if changed else None
+    if comic.quick_hash != qhash:
+        comic.full_hash = None
+        comic.ko_hash = None  # KOReader's id of the old bytes (services/kosync.py): taken again when asked
+    comic.quick_hash = qhash
+    comic.error = None
+    comic.read_pending = False
+    if comic.preview_json:  # new or changed file: page previews are built again by the page_previews job
+        from .previews import forget
+
+        forget(comic)
+    comic.content_hash = None  # set again while the contents are read
+    # 0.40: no flush here. The row is written only once the file is read (_read_contents -> _writing): a flush
+    # here took SQLite's write lock for the whole archive read (> 30 s for a solid CBR on a slow NAS HDD), and every
+    # other writer (an accept, a user's edits, the other lanes) waited for it or failed with "database is locked"
+
+    try:
+        _read_contents(db, library, comic, path)
+        unreadable.clear_after_scan(comic)  # 0.39: read: out of "Unreadable files" (a page-level failure stays)
+    except (ArchiveError, BookError, OSError, IndexError, ValueError) as exc:
+        unreadable.drop_stale(comic)  # a failure recorded for another version of the file is not this one's
+        if isinstance(exc, OSError) and not unreadable.is_read_error(exc):
+            # 0.40: this machine, not the file (no room for the cover on the thumbnails disk, too many open files,
+            # no memory, no write permission on a cache, the file moved away by an accept meanwhile): no error kept
+            # for good, nothing listed; the next scan reads it again (``read_pending``)
+            comic.read_pending = True
+            comic.page_count = comic.page_count or 0
+            log.warning("Cannot read %s now (%s: %s); it is read again at the next scan", path,
+                        type(exc).__name__, exc)
+        else:
+            _read_failed(comic, path, st, exc)
+    except Exception as exc:  # noqa: BLE001 - one broken file must not stop the scan
+        log.exception("Unexpected error reading %s", path)
+        unreadable.drop_stale(comic)
+        comic.error = f"{type(exc).__name__}: {exc}"[:500]
+        if unreadable.is_read_error(exc) and time.time() - st.st_mtime >= 120:
+            # 0.39: a decoder's own error (Deflate64, LZMA, a short 7z, a CRC) is a read failure too
+            unreadable.record(comic, comic.error, where=unreadable.SCAN, set_error=True)
+    _writing(db)  # after a read that failed before _writing: the row (and a new one's id) is written now
+    if comic.content_hash is None:
+        hashes.clear_content(comic)  # unreadable: no content hash until the file changes again
+    if previous is not None:
+        old_full, old_content = previous
+        hashes.remember(db, comic.id, hashes.SHA256, old_full, "changed")
+        if old_content != comic.content_hash:
+            hashes.remember(db, comic.id, hashes.PAGES, old_content, "changed")
+    assign_series(db, comic, library)
+    db.flush()
+    save_sidecar(db, comic)
+    if regroup:
+        book_files.regroup(db, library, path.parent)
+    return comic
+
+
+def _vanished_row(db: Session, qhash: str, size: int) -> Comic | None:
+    """The row of a file that moved while its row was not marked missing yet - an accept
+    cut short between the move and its commit (a container stop, a power loss), or a file moved by hand from one
+    library to another that is scanned first. Without it the moved file got a new row (file-name metadata, no
+    progress) and the old row went missing. Same strong match as the re-attach of a missing row (quick hash: size and
+    the first and last MiB; the size again), and only a row whose file is gone from a library folder that is there
+    and not empty: never the row of a copy that still exists, never one of a share that vanished (its rows stay as
+    they are; the scan's unmounted guard keeps them from going missing)."""
+    for comic in db.scalars(select(Comic).where(Comic.missing.is_(False), Comic.trashed.is_(False),
+                                                Comic.quick_hash == qhash, Comic.file_size == size).limit(20)):
+        old = Path(comic.path)
+        library = db.get(Library, comic.library_id) if comic.library_id else None
+        try:
+            if old.exists() or library is None:
+                continue
+            root = Path(library.path)
+            if root not in old.parents or not root.is_dir() or next(root.iterdir(), None) is None:
+                continue  # outside its library, or the library folder is gone or empty (an unmounted share)
+        except OSError:
+            continue
+        return comic
+    return None
+
+
+def _read_failed(comic: Comic, path: Path, st: os.stat_result, exc: BaseException) -> None:
+    """The file itself could not be read (or is still being copied): ``error`` set, as before 0.39 (the comic
+    is not offered until the file reads); a read error of a file at rest is listed with its stamp."""
+    comic.error = str(exc)[:500]
+    if time.time() - st.st_mtime < 120:  # most likely still being copied: its last write brings it back here
+        log.info("Cannot read %s yet (changed moments ago, probably still being copied): %s", path, exc)
+    else:
+        log.warning("Cannot read %s: %s", path, exc)
+        if unreadable.is_read_error(exc):  # 0.39: listed with its file stamp, not read again on its own
+            unreadable.record(comic, exc, where=unreadable.SCAN, sniff=True, set_error=True)
+    comic.page_count = comic.page_count or 0
+
+
+def _restore_original_hash(db: Session, comic: Comic, side: dict | None) -> None:
+    """The original SHA-256 kept in the sidecar comes back after a database loss."""
+    value = (side or {}).get("original_sha256")
+    if isinstance(value, str) and len(value) == 64 and comic.id is not None:
+        hashes.remember(db, comic.id, hashes.SHA256, value, "import")
+
+
+def _likely_cover(comic: Comic, side: dict | None, locked: set[str], count: int) -> int:
+    """The cover page as far as it is known before ComicInfo.xml is read: the sidecar's, the user's (locked),
+    else the first page. The rule itself is applied in ``_read_contents``."""
+    if side and isinstance(side.get("cover_page"), int) and 0 <= side["cover_page"] < count:
+        return side["cover_page"]
+    if "cover_page" in locked and isinstance(comic.cover_page, int):
+        return max(0, min(comic.cover_page, count - 1))
+    return 0
+
+
+def _read_together(container, names: list[str]) -> dict[str, bytes]:
+    """Several members in one pass (``read_many``); empty when that fails, so each is read on its own instead."""
+    try:
+        return container.read_many(names)
+    except ArchiveError as exc:
+        log.debug("One-pass read of %s failed (%s), reading members one by one", container.path, exc)
+        return {}
+
+
+def _renumber_without_first(db: Session, comic: Comic, side: dict | None, locked) -> None:
+    """Indexes saved while an XML page 0 still counted as a page move down by one (never below 0)."""
+    from ..models import ReadProgress
+
+    if "cover_page" in locked and comic.cover_page > 0:
+        comic.cover_page -= 1
+    if side and isinstance(side.get("cover_page"), int) and side["cover_page"] > 0:
+        side["cover_page"] -= 1
+    # 0.40: changed on the rows (written with the comic after the read), not by an UPDATE in the middle of it
+    for progress in db.scalars(select(ReadProgress).where(ReadProgress.comic_id == comic.id, ReadProgress.page > 0)):
+        progress.page -= 1
+    log.info("%s: page numbers saved with the XML page 0 moved by one (cover, reading progress)", comic.path)
+
+
+_AUTOFLUSH = "_scan_autoflush"  # Session.info key: the session's autoflush while _read_contents reads the file
+
+
+def _read_contents(db: Session, library: Library, comic: Comic, path: Path) -> None:
+    """0.40: reads the file BEFORE anything is written. The session does not flush while the sidecar, the archive
+    (page list, ComicInfo.xml, the cover) or the e-book is read; ``_writing`` ends that, right after the slow part,
+    and the rest (cover file, metadata, tags, series) is one short write the caller commits."""
+    own = _AUTOFLUSH not in db.info  # process_file turned it off already
+    if own:
+        db.info[_AUTOFLUSH] = db.autoflush
+        db.autoflush = False
+    try:
+        _read_contents_now(db, library, comic, path)
+    finally:
+        if own and _AUTOFLUSH in db.info:
+            db.autoflush = db.info.pop(_AUTOFLUSH)
+
+
+def _writing(db: Session) -> None:
+    """The file is read: from here on the row is written (a new row gets its id, the cover file needs it)."""
+    if _AUTOFLUSH in db.info:
+        db.autoflush = db.info.pop(_AUTOFLUSH)
+    db.flush()
+
+
+def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) -> None:
+    locked = locked_fields(comic)
+    # a file already in a library (a row before this read) keeps the name forms it came in with: newer file-name
+    # forms apply to new files and to the Dump only (filename_parser ``new_forms``, magazines ``new_forms``)
+    new_forms = library.is_dump or comic.id is None
+    try:  # the page list this row had: an XML page 0 kept in it means indexes stored by 0.38 or older
+        previous_names = json.loads(comic.pages_json or "[]") if comic.id is not None else []
+    except ValueError:
+        previous_names = []
+    # The sidecar (a small JSON next to the file) is read first, so the cover it names is the
+    # one rendered now — otherwise the archive would be opened a second time for the cover.
+    side = sidecar.read(path)
+    # 0.31: a ZIP in the Dump holding comics or books waits for the dump_unzip job instead (services/unzip.py)
+    if unzip.wants_unpack(db, library, comic, path, side):
+        _writing(db)  # the ZIP's directory is read: its placeholder cover is stored under the row's id
+        unzip.mark_pending(comic, path)
+        return
+    if comic.unpack_status in ("pending", "failed"):  # no longer to unpack (setting off, linked to a book): a file
+        comic.unpack_status = comic.unpack_note = None
+    # 0.51: a book in a comic archive (CBZ/CBR/CB7/CBT) is read page by page like a comic, below
+    magazine = magazines.applies(library, path)  # an EPUB/MOBI issue is read like an e-book
+    if (content_kind(library, path) == KIND_BOOK and not is_book_archive_name(path.name)) \
+            or (magazine and file_ext(path.name) in BOOK_EXTS - {".pdf"}):
+        hashes.clear_content(comic)  # e-books and attachments have no pages to compare
+        if (book_files.is_attachment_type(path.name) or book_files.marker_attachment(db, library, path)) \
+                and (book_files.applies(library) or library.is_dump):
+            # in Dump/Books too: a ZIP there is a book's attachment, never an e-book to open
+            # (services/dump_attachments.py)
+            _read_attachment(db, comic, path, side)
+        else:
+            _read_book(db, library, comic, path, side, new_forms=new_forms)
+        book_files.apply_sidecar(comic, side)
+        _restore_original_hash(db, comic, side)
+        if magazine:
+            magazines.apply_scan(comic, library, path, side, locked_fields(comic), new_forms=new_forms)
+            # the magazine's ISSN from the EPUB's identifiers / masthead (services/issn.py)
+            issn_svc.apply(comic, issn_svc.epub(path) if file_ext(path.name) in (".epub", ".kepub") else [])
+        return
+    with open_container(path) as container:
+        pdf_meta: dict[str, str] = {}
+        pdf_text = ""
+        fetched: dict[str, bytes] = {}
+        if isinstance(container, PdfContainer):
+            names: list[str] = []
+            count = container.page_count()
+            info = None
+            pdf_meta = container.metadata()
+            pdf_text = " ".join(container.page_text(i) for i in range(min(4, count)))
+            hashes.clear_content(comic)
+        else:
+            names = container.page_names()
+            count = len(names)
+            hashes.set_content(comic, container, names)  # from the directory already read: no extra access
+            info_name = container.find_member_ci("ComicInfo.xml")
+            if container.solid and count:
+                # A RAR/7z is decompressed from the start for every read: ComicInfo.xml and the likely cover
+                # come out of one pass. Only a ComicInfo.xml naming another front cover costs a second one.
+                guess = _likely_cover(comic, side, locked, count)
+                # 0.39: page 0 comes along in the same pass (an XML "page" 0 is left out below), and so does
+                # the page after the guess (a stored cover index counts without that XML page)
+                wanted = (info_name, names[0], names[guess], names[min(guess + 1, count - 1)])
+                fetched = _read_together(container, list(dict.fromkeys(n for n in wanted if n)))
+            raw = (fetched.get(info_name) or container.read(info_name)) if info_name else None
+            info = parse_comicinfo(raw) if raw else None
+        dropped_first = False
+        if names and not isinstance(container, PdfContainer):
+            # 0.39: an XML/HTML document stored as page 0 is no page. Decided BEFORE any stored cover index
+            # is applied: the user's (locked) and the sidecar's cover index count without it (that is how they
+            # were saved), only ComicInfo's FrontCover counts the archive's own list and is translated below.
+            first = fetched.get(names[0]) if container.solid else container.read(names[0])
+            if first is not None:
+                fetched[names[0]] = first
+                if images.looks_like_text(first):
+                    log.info("%s: %s is not an image but text; not counted as a page", path, names[0])
+                    if info is None and b"<comicinfo" in first[:512].lower():
+                        info = parse_comicinfo(first)
+                    if previous_names == names:
+                        # The same file read by 0.38 or older, with this XML page counted: the
+                        # user's cover, the sidecar's and the reading progress count it too. Moved once to the
+                        # new numbering (the same images); the sidecar is rewritten below with the new index.
+                        _renumber_without_first(db, comic, side, locked)
+                    names = names[1:]
+                    count = len(names)
+                    dropped_first = True
+                    hashes.set_content(comic, container, names)
+        for _attempt in range(4):
+            if count == 0:
+                raise ArchiveError("No pages (images) in the file")
+            comic.pages_json = json.dumps(names)
+            comic.page_count = count
+            if "cover_page" not in locked:
+                front = info.cover_index if info and info.cover_index is not None else None
+                if front is not None and dropped_first:
+                    front = max(0, front - 1)  # ComicInfo numbers the archive's pages, the XML one included
+                comic.cover_page = front if front is not None and front < count else 0
+            if side and isinstance(side.get("cover_page"), int) and 0 <= side["cover_page"] < count:
+                comic.cover_page = side["cover_page"]
+            comic.cover_page = min(comic.cover_page, count - 1)
+            cover_data = container.render(comic.cover_page, 900) if isinstance(container, PdfContainer) \
+                else fetched.get(names[comic.cover_page]) or container.read(names[comic.cover_page])
+            if isinstance(container, PdfContainer) or not images.looks_like_text(cover_data):
+                break
+            # 0.39: an XML/HTML document named like an image is no page: it leaves the page list (a ComicInfo.xml
+            # stored that way is the file's metadata), and the next page is the cover
+            log.info("%s: %s is not an image but text; not counted as a page", path, names[comic.cover_page])
+            if info is None and b"<comicinfo" in cover_data[:512].lower():
+                info = parse_comicinfo(cover_data)
+            names = [n for n in names if n != names[comic.cover_page]]
+            count = len(names)
+            hashes.set_content(comic, container, names)
+    _writing(db)  # the archive is closed: the short write starts here
+    pages.store_cover(comic, cover_data)
+    comic.cover_hash = images.dhash(cover_data)
+    try:
+        comic.cover_width, comic.cover_height = images.open_image(cover_data).size  # file quality, free here
+    except Exception:  # noqa: BLE001
+        comic.cover_width = comic.cover_height = None
+
+    parsed = parse_filename(path.name, new_forms=new_forms)
+    f_publisher, f_series, f_year = _folder_hints(library, path)
+
+    # Priority (lowest -> highest): folders, file name, ComicInfo.xml, sidecar.
+    # set_if_unlocked never touches fields the user corrected by hand.
+    series = parsed.series
+    if f_series and (not series or _NUMBER_ONLY.match(series)):
+        # "Batman (2016)/001.cbz", "Berserk/Vol. 01.cbz": the folder names the series, the file only the number
+        parsed = parse_filename(f"{f_series} {path.name}", new_forms=new_forms)
+        series = parsed.series if parsed.series and not _NUMBER_ONLY.match(parsed.series) else f_series
+    values = {
+        "series_name": series or path.stem,
+        "number": parsed.number,
+        "volume": parsed.volume,
+        "year": parsed.year or f_year,
+        "title": parsed.title,
+        # a publisher folder first; else "(Publisher, 1951)" in the name
+        "publisher_name": f_publisher or parsed.publisher,
+    }
+    if parsed.month:  # "Title_001_195211": the cover month (only a name that says one sets it)
+        values["month"] = parsed.month
+    kind = content_kind(library, path)
+    book_author = None
+    if kind == KIND_BOOK:  # 0.51: a book in a comic archive is named like a book (author, title), not like an issue
+        named = parse_book_filename(file_stem(path.name))
+        d_author, d_series = _book_folder_hints(library, path)
+        values = {"series_name": named["series"] or d_series or named["title"] or path.stem,
+                  "number": named["number"] if named["series"] else None, "volume": None, "year": named["year"],
+                  "title": named["title"], "publisher_name": named["publisher"]}
+        book_author = named["authors"] or ([d_author] if d_author else None)
+    if info:
+        values.update({k: v for k, v in {
+            "series_name": info.series, "number": info.number, "volume": info.volume,
+            "year": info.year, "month": info.month, "title": info.title,
+            "publisher_name": info.publisher, "summary": info.summary,
+        }.items() if v not in (None, "")})
+    if side:
+        values.update({k: v for k, v in {
+            "series_name": side.get("series"), "number": real_number(side.get("number")),
+            "volume": real_volume(side.get("volume")),
+            "year": side.get("year"), "month": side.get("month"), "title": side.get("title"),
+            "publisher_name": side.get("publisher"), "summary": side.get("summary"),
+        }.items() if v not in (None, "")})
+    if pdf_meta:
+        _pdf_hints(values, pdf_meta, artbook=kind == "artbook")
+    if kind not in ("artbook", KIND_BOOK) and values.get("series_name"):
+        if bare_line(values["series_name"]) and parsed.series and not bare_line(parsed.series) \
+                and series_key(parsed.series).startswith(series_key(values["series_name"])):
+            # 0.56: ComicInfo "Marvel Masterworks" alone is no series; the file name has the character
+            values["series_name"] = parsed.series
+        # 0.52: "X Epic Collection: <subtitle>" from ComicInfo or a sidecar: the line is the series, the subtitle
+        # the book's title (the file name is split by parse_filename already); 0.56: "Daredevil Masterworks" is
+        # "Marvel Masterworks: Daredevil" (unless the publisher is known and is not Marvel)
+        line, number, title = split_collection_line(values["series_name"], values.get("publisher_name"))
+        if line and line != values["series_name"]:
+            values["series_name"] = line
+            values["number"] = values.get("number") or number
+            values["title"] = values.get("title") or title
+        # 0.67: "Omnibus" from ComicInfo or a sidecar ("X Omnibus", "X Omnibus Vol. 2") is the format, not
+        # part of the series name: the omnibus joins the series of its TPBs, as the file-name parser does
+        name, number, omnibus_name = split_omnibus(values["series_name"])
+        if omnibus_name:
+            values["series_name"] = name
+            values["number"] = values.get("number") or number
+    else:
+        omnibus_name = False
+    if not library.is_dump and comic.series_id and comic.series_name and values.get("series_name") \
+            and values["series_name"] != comic.series_name \
+            and (split_collection_line(comic.series_name)[0] == values["series_name"] or bare_line(comic.series_name)
+                 or strip_omnibus(comic.series_name) == values["series_name"]):
+        # 0.52: a library comic filed under the old, unsplit name stays in its series on a rescan (no automatic
+        # move between series); Admin -> Libraries -> Tidy series names proposes the merge (0.56: or the split of a
+        # series named only "Marvel Masterworks"; 0.67: or the rename of an "X Omnibus" series)
+        values["series_name"] = comic.series_name
+    if library.is_dump or not comic.series_id:  # a library comic's series stays as it is filed (no move on a rescan)
+        _drop_year_tail(values)
+    for field, value in values.items():
+        if field not in locked:
+            setattr(comic, field, value)
+    if "number" not in locked:
+        comic.number_value = number_value(comic.number)
+    if kind == KIND_BOOK:
+        comic.number_kind = "issue" if comic.number else "none"
+    else:
+        comic.number_kind = parsed.number_kind if parsed.number else ("issue" if comic.number else "none")
+
+    if "language" not in locked:
+        _detect_language(comic, library, path, side, info, pdf_text)
+
+    if "reading_direction" not in locked:
+        comic.reading_direction = "rtl" if (info and info.rtl) else default_direction(library)
+        # the sidecar only records the direction the comic had where it was scanned (Dump, a comics folder);
+        # it wins only when the user chose it, so manga moved into a manga library read right to left
+        if side and side.get("reading_direction") in ("ltr", "rtl") and "reading_direction" in (side.get("locked_fields") or []):
+            comic.reading_direction = side["reading_direction"]
+
+    if "format" not in locked and kind in ("artbook", KIND_BOOK):
+        comic.format = FMT_BOOK  # 0.28: an artbook's format is "book", like an e-book's (0.51: a CBZ book's)
+    elif "format" not in locked and kind == "comic" and is_story_arc_name(path.name):
+        comic.format = FMT_STORY_ARC  # only the name makes a story arc
+    elif "format" not in locked:
+        # "unknown" in a sidecar is no choice: it was written while the file could not be read (a partial copy);
+        # a story arc is the name's (or the user's, locked) choice, never a sidecar's
+        side_format = (side or {}).get("format")
+        if side_format not in FORMATS or side_format in (FMT_UNKNOWN, FMT_STORY_ARC):
+            side_format = None
+        if side_format == FMT_TPB and "format" not in ((side or {}).get("locked_fields") or []) \
+                and (parsed.format_hint == "omnibus" or omnibus_name):
+            side_format = "omnibus"  # 0.70: a sidecar written while the app took the series' TPB format for it
+        comic.format = manga_format(side_format, kind == "manga") or detect_format(
+            page_count=comic.page_count,
+            # 0.67: "Omnibus" taken off the ComicInfo / sidecar series name still says the format
+            filename_hint=parsed.format_hint or ("omnibus" if omnibus_name else None),
+            comicinfo_format=info.format if info else None,
+            number=comic.number,
+            number_kind=comic.number_kind,
+            manga=kind == "manga",
+        )
+
+    if info:
+        if info.creators and "creators" not in locked:
+            comic.creators_json = json.dumps(info.creators, ensure_ascii=False)
+        set_tags(db, comic, info.tags)
+    if book_author and "creators" not in locked and not (info and info.creators):
+        comic.creators_json = json.dumps({"author": book_author}, ensure_ascii=False)
+    # 0.31: ComicInfo.xml <GTIN> / Notes / Summary, a PDF's first pages (text read above anyway)
+    isbn_svc.apply(comic, [(i, "comicinfo") for i in isbn_svc.comicinfo(info)]
+                   + [(i, "pdf") for i in isbn_svc.find_all(pdf_text)])
+    comic.isbn_checked = True
+
+    if side:
+        _apply_sidecar(db, comic, side)
+    else:
+        if comic.meta_status not in ("matched", "volume"):
+            # ComicVine does not catalogue artbooks — match them by hand if needed; a book (0.51: in a comic
+            # archive) waits for the book fill like an e-book (library.settle_book_meta)
+            comic.meta_status = "skipped" if kind == "artbook" else "pending"
+            comic.meta_source = "comicinfo" if info else ("pdf" if pdf_meta else "filename")
+        if info and info.cv_issue_id and not comic.cv_issue_id:
+            comic.cv_issue_id = info.cv_issue_id
+
+    detect_dump_manga(db, comic, library)
+    if comic.format == FMT_STORY_ARC:
+        story_arc.read_list(comic, force=True)  # the .txt next to it lists the issues inside
+
+    # manga volumes collect chapters and artbooks collect nothing — only comics get the OCR pass
+    if comic.format in COLLECTED_FORMATS and kind == "comic":
+        if comic.collected_status in ("na", None):
+            comic.collected_status = "pending"
+    elif "collected" not in locked:
+        comic.collected_status = "na"
+    if kind == KIND_BOOK:  # 0.51: a CBZ book's link to another book (a format linked by hand) waits in book_ref
+        book_files.apply_sidecar(comic, side)
+    if magazine:  # title, issue number, cover date and specials (services/magazines.py)
+        book_files.apply_sidecar(comic, side)
+        magazines.apply_scan(comic, library, path, side, locked_fields(comic), new_forms=new_forms)
+        # the magazine's ISSN from the PDF info and the first pages read above (XMP only when they name
+        # none); a comic archive has none (services/issn.py)
+        issn_svc.apply(comic, issn_svc.from_pdf_scan(pdf_meta, pdf_text, path) if pdf_meta or pdf_text
+                       or path.suffix.lower() == ".pdf" else [])
+
+
+def _drop_year_tail(values: dict) -> None:
+    """E.g. "Doodle Diary Vol. 2 (2019).pdf" with that name as its PDF title: a series name ending
+    in its own year "(2019)" loses it; the year is the series' start year already (else the Dump would show "(2019) (2019)")."""
+    name, year = values.get("series_name"), values.get("year")
+    if isinstance(name, str) and year and (m := re.search(r"\s*\(\s*(\d{4})\s*\)\s*$", name)) \
+            and str(year) == m.group(1) and name[:m.start()].strip():
+        values["series_name"] = name[:m.start()].strip()
+
+
+def _book_folder_hints(library: Library, path: Path) -> tuple[str | None, str | None]:
+    """(author, series) from the folders: 'Books/Author/Series/file' or 'Books/Author/file'."""
+    try:
+        parts = list(path.relative_to(library.path).parts[:-1])
+    except ValueError:
+        return None, None
+    if library.is_dump and parts and parts[0].lower() in DUMP_KIND_FOLDERS:
+        parts = parts[1:]
+    if parts and parts[-1].lower() in ATTACHMENT_DIRS:
+        parts = parts[:-1]  # "Book/Attachments/x.pdf": an attachments folder is no series
+    if not parts:
+        return None, None
+    if len(parts) == 1:
+        return parts[0], None
+    return parts[-2], parts[-1]
+
+
+def _read_attachment(db: Session, comic: Comic, path: Path, side: dict | None) -> None:
+    """A file that goes with a book (ZIP, MP3, JPG, ...): never opened, a placeholder cover with its type."""
+    _writing(db)
+    book_files.prepare_attachment(comic, path)
+    if side:
+        if side.get("locked_fields"):
+            comic.locked_fields_json = json.dumps(sorted(set(side["locked_fields"])))
+        if isinstance(side.get("original_mtime"), (int, float)) and side["original_mtime"] > 0:
+            comic.original_mtime = float(side["original_mtime"])  # the date it first came in, kept in the sidecar
+        if side.get("original_name") and not comic.original_name:
+            comic.original_name = str(side["original_name"])[:512]
+    cover = placeholder_cover(file_stem(path.name), file_ext(path.name).lstrip(".").upper())
+    pages.store_cover(comic, cover)
+    comic.cover_hash = images.dhash(cover)
+    comic.cover_width, comic.cover_height = 480, 720
+
+
+def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: dict | None, *,
+               new_forms: bool = True) -> None:
+    """An e-book: metadata and the cover come from the file (books.py), never from ComicVine.
+    A book without a series is its own series (named after the title), like a one-shot.
+    ``new_forms`` (a new file, the Dump): a year in brackets in the file name wins over the dates inside the file
+    (a PDF's creation date, an EPUB's edition date), and an EPUB's original-publication date over its edition
+    date; a file already in a library keeps the order it was read with."""
+    locked = locked_fields(comic)
+    info = read_book(path)
+    comic.pages_json = json.dumps(info.spine)
+    comic.page_count = max(info.page_count, 1)
+    comic.text_chars = info.text_chars  # an e-book's estimated pages (services/book_pages.py)
+    comic.cover_page = 0
+    named = parse_book_filename(file_stem(path.name))  # 0.29: author, title, series, number, year from the name
+    if named.get("slug"):  # a shop slug's trailing authors are cut where the library or the file knows them
+        from .book_titles import known_authors
+
+        from .authors import author_key
+
+        named = parse_book_filename(file_stem(path.name), known_authors(db) | {author_key(a) for a in info.authors})
+    n_title, n_year = named["title"], named["year"]
+    magazine = magazines.applies(library, path)
+    # a magazine's folder is its title, no author or cycle ("Magazines/Linux Magazine/2024")
+    d_author, d_series = _book_folder_hints(library, path) if not magazine else (None, None)
+    authors = info.authors or named["authors"] or ([d_author] if d_author else [])  # every author named
+    title = (None if magazines.is_site_tag(info.title) else info.title) or n_title  # "downmagaz.net" is no title
+    from .book_authors import clean_names
+
+    # 0.79: never one entry holding several people; the one rule for every source of authors
+    authors = clean_names(db, authors, publisher=info.publisher or named["publisher"],
+                          hint=" ".join(x for x in (path.name, title) if x))
+    cover = info.cover or placeholder_cover(title, ", ".join(authors) or None)
+
+    # Priority (lowest -> highest): folders, file name, the book's own metadata, sidecar.
+    values: dict = {
+        "series_name": info.series or named["series"] or d_series or title,
+        "number": info.series_index if info.series else (named["number"] if named["series"] else None),
+        "volume": None,
+        "year": (bracket_year(file_stem(path.name)) or info.original_year or info.year or n_year)
+        if new_forms else (info.year or n_year),
+        "title": title,
+        # Anna's Archive names carry it; no quotes, contact data or legal form
+        "publisher_name": clean_name(info.publisher or named["publisher"]) or None,
+    }
+    if info.description:
+        values["summary"] = info.description
+    if side:
+        values.update({k: v for k, v in {
+            "series_name": side.get("series"), "number": real_number(side.get("number")),
+            "volume": real_volume(side.get("volume")),
+            "year": side.get("year"), "month": side.get("month"), "title": side.get("title"),
+            "publisher_name": side.get("publisher"), "summary": side.get("summary"),
+        }.items() if v not in (None, "")})
+    # a shop slug or junk metadata title gets a real one, Helion's ". eBook. Pdf" goes, the edition and a
+    # cycle the title or name shows come out (services/book_titles.py); never a field locked here or in the sidecar
+    from .book_titles import scan_fix
+
+    side_locked = set(locked) | set((side or {}).get("locked_fields") or [])
+    # a magazine issue is named by magazines.apply_scan, never as a book
+    edition = scan_fix(db, comic, path.name, values, authors, side_locked) if not magazine else None
+    if edition and not comic.edition and "edition" not in side_locked:  # 0.77: the user's edit (also "none") stays
+        comic.edition = edition
+    # 0.30: an ISBN in a name ("Title (9780000000019)") is the book's ISBN, not part of its title or series
+    name_isbn = named.get("isbn")
+    for key in ("series_name", "title"):
+        if isinstance(values.get(key), str):
+            values[key], found = strip_isbn(values[key])
+            name_isbn = name_isbn or found
+    # 0.31: the book's metadata first, then its name, then its copyright pages (services/isbn.py)
+    candidates = isbn_svc.book_candidates(path, file_ext(path.name), info, name_isbn)
+    _writing(db)  # 0.40: the book is read (metadata, cover, copyright pages): the short write starts here
+    online, comic.cover_source = isbn_lookup.cover_for_scan(comic, info.cover)  # 0.56
+    if online is not None:
+        pages.store_cover(comic, online)  # the file's cover stays the file's (width/height/hash below)
+    else:
+        pages.store_cover(comic, cover)
+    comic.cover_hash = images.dhash(cover)
+    try:
+        comic.cover_width, comic.cover_height = images.open_image(cover).size
+    except Exception:  # noqa: BLE001
+        comic.cover_width = comic.cover_height = None
+    isbn_svc.apply(comic, candidates)
+    comic.isbn_checked = True
+    if library.is_dump or not comic.series_id:  # a library comic's series stays as it is filed (no move on a rescan)
+        _drop_year_tail(values)
+    for field, value in values.items():
+        if field not in locked:
+            setattr(comic, field, value)
+    if "number" not in locked:
+        comic.number_value = number_value(comic.number)
+    comic.number_kind = "issue" if comic.number else "none"
+
+    if "language" not in locked:  # a user's language ("manual") is locked: never read again
+        from .language import declared_choice, normalize
+
+        side_lang = normalize((side or {}).get("language")) if side else None
+        # 0.79: several declared languages, or one the body text clearly contradicts: the text decides
+        chosen, by_text = declared_choice(info.languages or [info.language or ""], info.text_language)
+        if side_lang:
+            comic.language, comic.language_source = side_lang, (side or {}).get("language_source") or "sidecar"
+        elif chosen:
+            comic.language, comic.language_source = chosen, f"{info.source}_text" if by_text else info.source
+        else:
+            _detect_language(comic, library, path, side, None, "")
+            if not comic.language and info.text_language:  # nothing declared, nothing cheap: the body text
+                comic.language, comic.language_source = info.text_language, f"{info.source}_text"
+    if "reading_direction" not in locked:
+        comic.reading_direction = "ltr"
+        if side and side.get("reading_direction") in ("ltr", "rtl") and "reading_direction" in (side.get("locked_fields") or []):
+            comic.reading_direction = side["reading_direction"]
+    if "format" not in locked:
+        comic.format = FMT_BOOK
+    if authors and "creators" not in locked:
+        comic.creators_json = json.dumps({"author": authors}, ensure_ascii=False)
+    if side:
+        _apply_sidecar(db, comic, side)
+    else:
+        # ComicVine does not catalogue books: the file name and the AI fill them in (0.29), or nothing more is
+        # asked ("skipped"); library.settle_book_meta decides for the Books library
+        comic.meta_status = "pending" if library.kind == KIND_BOOK or library.is_dump else "skipped"
+        comic.meta_source = info.source
+    if "collected" not in locked:
+        comic.collected_status = "na"
+
+
+def _detect_language(comic: Comic, library: Library, path: Path, side: dict | None, info, pdf_text: str) -> None:
+    """Cheap evidence only (no extra disk reads); OCR is a separate job for the rest."""
+    from .language import from_name, from_publisher, from_text, normalize
+
+    try:
+        folders = list(path.relative_to(library.path).parts[:-1])
+    except ValueError:
+        folders = []
+    candidates = [
+        ((side or {}).get("language"), (side or {}).get("language_source") or "sidecar"),
+        (info.language if info else None, "comicinfo"),
+        (from_name(path.stem), "filename"),
+        (from_name(*folders, library.name), "folder"),
+        (from_text(pdf_text), "pdf_text"),
+        (from_publisher(comic.publisher_name), "publisher"),
+    ]
+    for value, source in candidates:
+        lang = normalize(value)
+        if lang:
+            comic.language, comic.language_source = lang, source
+            return
+    # nothing cheap found: keep an earlier OCR/AI/manual result
+
+
+_JUNK_TITLE = re.compile(r"^(untitled|microsoft word|document|\d+|[\w-]+\.(indd|docx?|pdf))", re.I)
+
+
+def _pdf_date_year(value: str | None) -> int | None:
+    m = re.match(r"^D?:?(\d{4})", value or "")
+    year = int(m.group(1)) if m else None
+    return year if year and 1950 <= year <= 2100 else None
+
+
+def _pdf_hints(values: dict, meta: dict[str, str], *, artbook: bool) -> None:
+    """PDF document info fills gaps: a real Title (artbooks: becomes the series name),
+    Author as publisher for artbooks, the creation year."""
+    title = meta.get("Title", "")
+    good_title = title and len(title) > 3 and not _JUNK_TITLE.match(title)
+    if good_title:
+        if artbook:
+            values["series_name"] = title
+        elif not values.get("title"):
+            values["title"] = title
+    if artbook and meta.get("Author") and not values.get("publisher_name"):
+        values["publisher_name"] = meta["Author"][:255]
+    if not values.get("year"):
+        values["year"] = _pdf_date_year(meta.get("CreationDate"))
+
+
+def _apply_sidecar(db: Session, comic: Comic, side: dict) -> None:
+    cv = side.get("comicvine") or {}
+    comic.cv_issue_id = cv.get("issue_id")
+    comic.cv_volume_id = cv.get("volume_id")
+    comic.cv_url = cv.get("url")
+    comic.meta_status = side.get("match") or ("matched" if cv else "pending")
+    comic.meta_source = "sidecar"
+    if side.get("creators"):
+        creators = side["creators"]
+        # a book's sidecar of an older build ("Surname", "Given", ...) read with the one rule, unless a
+        # user locked the names
+        if comic.format == FMT_BOOK and isinstance(creators, dict) and "creators" not in (side.get("locked_fields") or []):
+            from .book_authors import clean_names
+
+            for role in ("author", "writer"):
+                if isinstance(creators.get(role), list) and creators[role]:
+                    creators = {**creators, role: clean_names(db, creators[role], publisher=comic.publisher_name,
+                                                              hint=comic.file_name) or creators[role]}
+        comic.creators_json = json.dumps(creators, ensure_ascii=False)
+    if isinstance(side.get("tags"), dict):
+        set_tags(db, comic, side["tags"])
+    col = side.get("collected") or None
+    if col and col.get("status") in ("found", "manual"):
+        comic.collected_status = col["status"]
+        comic.collected_json = json.dumps(col.get("issues") or [], ensure_ascii=False)
+        comic.collected_source = col.get("source")
+        comic.collected_raw = col.get("text")
+        if isinstance(col.get("sources"), list) and col["sources"]:  # 0.46: an AI web search's pages
+            comic.collected_sources_json = json.dumps(col["sources"], ensure_ascii=False)
+    if side.get("locked_fields"):
+        comic.locked_fields_json = json.dumps(sorted(set(side["locked_fields"])))
+    if isinstance(side.get("original_mtime"), (int, float)) and side["original_mtime"] > 0:
+        comic.original_mtime = float(side["original_mtime"])  # the date it first came in, kept in the sidecar
+    if side.get("original_name") and not comic.original_name:
+        comic.original_name = str(side["original_name"])[:512]
+    side_isbn = side.get("isbn") if isinstance(side.get("isbn"), dict) else None
+    if side_isbn and normalize_isbn(side_isbn.get("value")):  # 0.31: the ISBN kept next to the file
+        comic.isbn = normalize_isbn(side_isbn["value"])
+        source = side_isbn.get("source")
+        comic.isbn_source = source if source in isbn_svc.SOURCES else None
+        others = [normalize_isbn(v) for v in side_isbn.get("alternates") or [] if isinstance(v, str)]
+        others = [o for o in dict.fromkeys(others) if o and o != comic.isbn][:isbn_svc.MAX_ALTERNATES]
+        comic.isbn_alternates = json.dumps(others) if others else None
+    if isinstance(side.get("book_type"), str) and not comic.book_type:  # 0.53: still a type of the admin's list
+        from .book_types import sidecar_value, type_list
+
+        comic.book_type = sidecar_value(side, type_list(db))
+    side_quality = side.get("quality") if isinstance(side.get("quality"), dict) else None
+    if side_quality:  # 0.59: the user's quality label and default version (services/book_versions.py)
+        from .book_versions import OWNER_LABELS
+
+        if side_quality.get("label") in OWNER_LABELS and not comic.quality_owner:
+            comic.quality_owner = side_quality["label"]
+        if side_quality.get("default") is True:
+            comic.version_default = True
+    if side.get("special") is True and not comic.special:
+        comic.special = True  # 0.29: marked a special by a user (a rescan after a database loss keeps it)
+    if isinstance(side.get("cover_page"), int) and 0 <= side["cover_page"] < comic.page_count:
+        if comic.cover_page != side["cover_page"]:
+            comic.cover_page = side["cover_page"]
+    _restore_original_hash(db, comic, side)
+
+
+# A forced scan saves where it is after this many re-read files (one small DB write), so a restart resumes there
+FORCE_CHECKPOINT_EVERY = 25
+
+
+def scan_library(db: Session, library: Library, *, progress: Callable[[str], None] | None = None,
+                 force: bool = False, resume_after: str | None = None,
+                 checkpoint: Callable[[str], None] | None = None) -> dict:
+    """Reads new and changed files (``force``: every file again). Files are walked in path order, so a forced
+    scan cut short by a restart goes on after ``resume_after`` (the last path it finished): files up to it are
+    only checked for changes, like a normal scan. ``checkpoint(path)`` is told the last finished path every
+    ``FORCE_CHECKPOINT_EVERY`` re-read files and at the end."""
+    root = Path(library.path)
+    stats = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
+    if not root.is_dir():
+        log.warning("Library %s: folder %s does not exist — skipped", library.name, root)
+        stats["skipped"] = True
+        return stats
+    if library.kind == KIND_AUDIOBOOK and not library.is_dump:
+        return _units(audiobooks.scan_library(db, library, progress=progress, force=force), "audiobooks")
+    if library.kind == KIND_VIDEO and not library.is_dump:  # video courses
+        return _units(videos.scan_library(db, library, progress=progress, force=force), "videos")
+    if library.kind == KIND_PODCAST and not library.is_dump:  # podcasts
+        return _units(podcasts.scan_library(db, library, progress=progress, force=force), "podcasts")
+    stats = _scan_files(db, library, root, stats, progress=progress, force=force, resume_after=resume_after,
+                        checkpoint=checkpoint)
+    # Dump/Audiobooks, whole books at a time. Also when the comic part looked unmounted but the
+    # Audiobooks folder is there (the share is mounted then; scan_root keeps its own unmounted guard)
+    if library.is_dump and (not stats.get("skipped") or audiobooks.dump_folder(library) is not None):
+        try:
+            got = audiobooks.scan_dump(db, library, progress=progress)
+            stats["audiobooks"] = got.get("new_or_changed", 0)
+            stats["copying_audiobooks"] = got.get("copying_units", 0)
+        except Exception as exc:  # noqa: BLE001 - the comic part of the Dump scan is done; log and go on
+            db.rollback()
+            log.warning("Dump audiobooks not scanned: %s", exc)
+    if library.is_dump and (not stats.get("skipped") or videos.dump_folder(library) is not None):
+        try:  # Dump/Videos, whole courses at a time (the same guard as the audiobooks')
+            got = videos.scan_dump(db, library, progress=progress)
+            stats["videos"] = got.get("new_or_changed", 0)
+            stats["copying_videos"] = got.get("copying_units", 0)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            log.warning("Dump video courses not scanned: %s", exc)
+    if library.is_dump and (not stats.get("skipped") or podcasts.dump_folder(library) is not None):
+        try:  # Dump/Podcasts, whole podcasts at a time (the same guard)
+            got = podcasts.scan_dump(db, library, progress=progress)
+            stats["podcasts"] = got.get("new_or_changed", 0)
+            stats["copying_podcasts"] = got.get("copying_units", 0)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            log.warning("Dump podcasts not scanned: %s", exc)
+    return stats
+
+
+def _units(stats: dict, kind: str) -> dict:
+    """A library of audiobooks, courses or podcasts: what it added and what still waits for a copy to end, under the
+    keys the scan job names per kind ("audiobooks", "copying_audiobooks", ...)."""
+    stats[kind] = stats.get("new_or_changed", 0)
+    stats["copying_" + kind] = stats.pop("copying_units", 0)
+    return stats
+
+
+def _scan_files(db: Session, library: Library, root: Path, stats: dict, *, progress, force: bool,
+                resume_after: str | None, checkpoint) -> dict:
+    known = {c.path: c for c in db.scalars(select(Comic).where(Comic.library_id == library.id))}
+    found: list[tuple[Path, os.stat_result]] = sorted(library_files(library, root), key=lambda f: str(f[0]))
+    # only rows that point at a file now count (trashed and missing ones have none
+    # here): trashed Dump rows must not make an emptied Dump look unmounted and skip its scan
+    live = sum(1 for c in known.values() if not c.trashed and not c.missing)
+    if not found and live > 10:
+        # An empty mount point (NAS share not mounted yet) must not wipe the library.
+        log.warning("Library %s looks unmounted (no files, %d known) — skipped", library.name, live)
+        stats["skipped"] = True
+        return stats
+    found_paths = {str(p) for p, _ in found}
+    for path_str, comic in known.items():
+        if path_str not in found_paths and not comic.missing:
+            comic.missing = True
+            stats["missing"] += 1
+    db.commit()
+
+    folders: set[Path] = set()  # Books library: folders whose files are linked once, after the loop
+    since_checkpoint, last_done = 0, None
+    for i, (path, st) in enumerate(found, 1):
+        stats["seen"] += 1
+        # re-read in this forced scan already (before a restart): only a changed file is read again
+        force_this = force and (resume_after is None or str(path) > resume_after)
+        before = known.get(str(path))
+        unchanged = before is not None and not before.missing and before.file_size == st.st_size \
+            and abs(before.file_mtime - st.st_mtime) < 1 and not before.read_pending \
+            and not unzip.no_longer_to_unpack(db, before)
+        if unchanged and not force_this:
+            if story_arc.list_changed(before):  # one stat per story arc: its .txt list changed on its own
+                try:
+                    if story_arc.read_list(before):
+                        save_sidecar(db, before)
+                    db.commit()
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("Cannot read the story arc list of %s: %s", path, exc)
+                    db.rollback()
+            continue
+        if still_being_written(st):  # read once the copy is complete (copies_done -> scan_paths)
+            note_copying(path, st)
+            stats["copying"] = stats.get("copying", 0) + 1
+            continue
+        if progress:
+            progress(f"{library.name}: {path.name} ({i}/{len(found)})")
+        if force_this and checkpoint and last_done and since_checkpoint >= FORCE_CHECKPOINT_EVERY:
+            checkpoint(last_done)
+            since_checkpoint = 0
+        try:
+            comic = process_file(db, library, path, st, force=force_this, regroup=False)
+        except Exception as exc:  # noqa: BLE001 - vanished file, undecodable name, deleted row: skip, never stop the scan
+            log.warning("Skipping %s: %s", path, exc)
+            db.rollback()
+            stats["errors"] += 1
+            continue
+        stats["new_or_changed"] += 1
+        if comic.error or comic.read_pending:
+            stats["errors"] += 1
+        if book_files.applies(library):
+            folders.add(path.parent)
+        db.commit()
+        if force_this:
+            last_done, since_checkpoint = str(path), since_checkpoint + 1
+    if force and checkpoint and found:
+        checkpoint(str(found[-1][0]))
+    _regroup_folders(db, library, folders)
+    if book_files.repair(db, library):  # formats/attachments of a book that went missing take its place
+        db.commit()
+    return stats
+
+
+def _regroup_folders(db: Session, library: Library, folders: Iterable[Path]) -> None:
+    """``book_files.regroup`` once per folder a batch touched (database only); one failing folder is logged."""
+    for folder in sorted(folders):
+        try:
+            book_files.regroup(db, library, folder)
+            db.commit()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Cannot link the book files in %s: %s", folder, exc)
+            db.rollback()
+
+
+class DatabaseLocked(RuntimeError):
+    """SQLite answered "database is locked" (another writer held it past the busy timeout): not a problem of the
+    file, so a batch stops and its remaining paths are queued again (0.32: before, a file whose
+    busy timeout ran out was dropped from a watcher batch while a long write held the database)."""
+
+
+def is_locked_error(exc: BaseException) -> bool:
+    from sqlalchemy.exc import OperationalError
+
+    text = str(getattr(exc, "orig", exc)).lower()
+    return isinstance(exc, OperationalError) and ("locked" in text or "busy" in text)
+
+
+def _process_quietly(db: Session, library: Library, path: Path, st: os.stat_result,
+                     folders: dict[int, tuple[Library, set[Path]]], ids: list[int] | None = None) -> bool:
+    """process_file for the watcher: one bad file is logged and skipped, the batch goes on. The file's folder is
+    noted in ``folders`` (Books libraries) for one regroup after the batch. A locked database is not the file's
+    fault: DatabaseLocked (the caller stops and queues the rest again). ``ids``: the comic's id is added to it."""
+    if still_being_written(st):  # still being copied: read once it is complete (copies_done -> scan_paths)
+        note_copying(path, st)
+        return False
+    try:
+        comic = process_file(db, library, path, st, regroup=False)
+        if ids is not None and comic is not None and comic.id is not None:
+            ids.append(comic.id)
+        if book_files.applies(library):
+            folders.setdefault(library.id, (library, set()))[1].add(path.parent)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        if is_locked_error(exc):
+            raise DatabaseLocked(str(exc)) from exc
+        log.warning("Skipping %s: %s", path, exc)
+        return False
+
+
+UNMOUNTED_KNOWN = 10  # a library folder gone or empty while more live rows than this know files in it: unmounted
+
+
+def looks_unmounted(db: Session, library: Library) -> bool:
+    """The library folder is gone or empty while its rows still know files there - a
+    share that vanished (or is not mounted yet), the same rule as the full scan's guard (``_scan_files``)."""
+    root = Path(library.path)
+    try:
+        if root.is_dir() and next(root.iterdir(), None) is not None:
+            return False
+    except OSError:
+        pass
+    live = db.scalar(select(func.count(Comic.id)).where(Comic.library_id == library.id, Comic.missing.is_(False),
+                                                      Comic.trashed.is_(False))) or 0
+    return live > UNMOUNTED_KNOWN
+
+
+def _mark_gone(db: Session, library: Library, path: Path, stats: dict) -> None:
+    if looks_unmounted(db, library):  # the watcher must not mark a vanished share's rows missing either
+        if not stats.get("unmounted"):
+            log.warning("Library %s looks unmounted (its folder is gone or empty): %s not marked missing",
+                        library.name, path)
+        stats["unmounted"] = True
+        return
+    prefix = str(path).rstrip("/") + "/"
+    for comic in db.scalars(
+        # autoescape: "_" and "%" in a folder name are not wildcards ("Spider_Man" is not "Spider-Man")
+        select(Comic).where((Comic.path == str(path)) | Comic.path.startswith(prefix, autoescape=True))
+    ):
+        if not (comic.path == str(path) or comic.path.startswith(prefix)):
+            continue  # LIKE ignores case: "batman/" also matched "Batman/..."
+        if not comic.missing:
+            comic.missing = True
+            stats["missing"] += 1
+            stats.setdefault("ids", []).append(comic.id)
+    book_files.repair(db, library)
+
+
+def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
+               progress: Callable[[int, int, str], None] | None = None,
+               hold: Callable[[], AbstractContextManager] = nullcontext) -> dict:
+    """Incremental scan of paths reported by the filesystem watcher (files, folders, gone paths).
+    0.32: one commit per file (a folder of hundreds of files held the write lock for minutes: an unpacked ZIP, a
+    folder copied over SMB), each file under ``hold()`` (the job passes ``locks.background_hold``: DUMP_LOCK per
+    file, not for the whole batch), ``progress(done, total, name)`` per file. A locked database stops the batch:
+    ``stats["busy"]`` lists the paths not done (the job queues them again). ``stats["ids"]``: the
+    comics read or marked gone, so the follow-up proposes again only the Dump files they may change."""
+    stats: dict = {"processed": 0, "missing": 0, "busy": [], "ids": []}
+    folders: dict[int, tuple[Library, set[Path]]] = {}
+    paths = list(paths)
+    # paths in an audiobook library or Dump/Audiobooks: their area is scanned once, as whole books
+    audio = [p for p in paths if audiobooks.in_area(library_for_path(libraries, p), p)]
+    if audio:
+        audio_set = set(audio)
+        paths = [p for p in paths if p not in audio_set]
+        try:
+            with hold():
+                got = audiobooks.scan_paths(db, libraries, audio)
+            stats["processed"] += got["new_or_changed"]
+            stats["missing"] += got["missing"]
+        except Exception as exc:
+            db.rollback()
+            if is_locked_error(exc):
+                stats["busy"] += [str(p) for p in audio]
+            else:
+                log.warning("Audiobooks not scanned: %s", exc)
+    # the same for video libraries and Dump/Videos (whole courses)
+    video = [p for p in paths if videos.in_area(library_for_path(libraries, p), p)]
+    if video:
+        video_set = set(video)
+        paths = [p for p in paths if p not in video_set]
+        try:
+            with hold():
+                got = videos.scan_paths(db, libraries, video)
+            stats["processed"] += got["new_or_changed"]
+            stats["missing"] += got["missing"]
+        except Exception as exc:
+            db.rollback()
+            if is_locked_error(exc):
+                stats["busy"] += [str(p) for p in video]
+            else:
+                log.warning("Video courses not scanned: %s", exc)
+    # and for podcast libraries and Dump/Podcasts (whole podcasts)
+    pods = [p for p in paths if podcasts.in_area(library_for_path(libraries, p), p)]
+    if pods:
+        pod_set = set(pods)
+        paths = [p for p in paths if p not in pod_set]
+        try:
+            with hold():
+                got = podcasts.scan_paths(db, libraries, pods)
+            stats["processed"] += got["new_or_changed"]
+            stats["missing"] += got["missing"]
+        except Exception as exc:
+            db.rollback()
+            if is_locked_error(exc):
+                stats["busy"] += [str(p) for p in pods]
+            else:
+                log.warning("Podcasts not scanned: %s", exc)
+    # Gone paths first, whatever the batch order: a renamed or moved file ("Saga 002" -> "Saga #002", a folder
+    # moved from Marvel to Image) is re-attached to its old row by quick hash only once that row is missing.
+    gone = [p for p in paths if not p.exists()]
+    gone_set = set(gone)
+    paths = gone + [p for p in paths if p not in gone_set]
+    work: list[tuple[str, Library, Path]] = []
+    for path in paths:
+        if sidecar.is_sidecar(path):
+            continue
+        library = library_for_path(libraries, path)
+        if library is None:
+            continue
+        if path.is_dir():
+            work += [("file", library, file_path) for file_path, _st in library_files(library, path)]
+        elif path.is_file() and is_library_file(library, path):
+            work.append(("file", library, path))
+        elif not path.exists():
+            work.append(("gone", library, path))
+    total = len(work)
+    for i, (kind, library, path) in enumerate(work):
+        if progress is not None:
+            progress(i, total, path.name)
+        try:
+            with hold():
+                if kind == "file":
+                    try:
+                        st = path.stat()  # now, under the lock: an accept may have moved it meanwhile
+                    except FileNotFoundError:
+                        st = None
+                    if st is None:
+                        _mark_gone(db, library, path, stats)
+                    elif _process_quietly(db, library, path, st, folders, stats["ids"]):
+                        stats["processed"] += 1
+                else:
+                    _mark_gone(db, library, path, stats)
+                db.commit()
+        except Exception as exc:
+            if not (isinstance(exc, DatabaseLocked) or is_locked_error(exc)):
+                raise
+            db.rollback()
+            stats["busy"] = [str(p) for _, _, p in work[i:]]
+            log.warning("Database busy: %d path(s) of this batch are scanned again later (%s)", total - i, exc)
+            break
+    if progress is not None:
+        progress(total if not stats["busy"] else total - len(stats["busy"]), total, "")
+    for library, touched in folders.values():
+        with hold():
+            _regroup_folders(db, library, touched)
+    return stats

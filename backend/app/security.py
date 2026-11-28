@@ -1,0 +1,105 @@
+import hashlib
+import secrets
+from datetime import timedelta
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+from fastapi import Depends, HTTPException, Request, Response, status
+from sqlalchemy.orm import Session
+
+from .config import get_config
+from .db import get_db
+from .models import AuthSession, User, utcnow
+
+COOKIE_NAME = "rc_session"
+_hasher = PasswordHasher()
+
+
+def hash_password(password: str) -> str:
+    return _hasher.hash(password)
+
+
+def verify_password(password_hash: str, password: str) -> bool:
+    try:
+        return _hasher.verify(password_hash, password)
+    except (VerificationError, InvalidHashError):
+        return False
+
+
+def validate_password(password: str) -> None:
+    if len(password) < 8:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at least 8 characters long.")
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def cookie_secure(db: Session) -> bool:
+    """The setting "behind an HTTPS reverse proxy" (Admin -> HTTPS, setup wizard); its default is
+    RC_COOKIE_SECURE, so an install that set the variable keeps it until the setting is saved."""
+    from . import settings_store
+
+    return settings_store.get_setting(db, "cookie_secure") is True
+
+
+def create_session(db: Session, user: User, response: Response, user_agent: str | None, *, https: bool = False) -> None:
+    cfg = get_config()
+    token = secrets.token_urlsafe(32)
+    db.add(
+        AuthSession(
+            token_hash=_token_hash(token),
+            user_id=user.id,
+            expires_at=utcnow() + timedelta(days=cfg.session_days),
+            user_agent=(user_agent or "")[:255],
+        )
+    )
+    db.commit()
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        max_age=cfg.session_days * 86400,
+        httponly=True,
+        samesite="lax",
+        secure=cookie_secure(db) or https,  # served over HTTPS (app.tls or a proxy): Secure cookie
+        path="/",
+    )
+
+
+def destroy_session(db: Session, request: Request, response: Response) -> None:
+    token = request.cookies.get(COOKIE_NAME)
+    if token:
+        db.query(AuthSession).filter(AuthSession.token_hash == _token_hash(token)).delete()
+        db.commit()
+    response.delete_cookie(COOKIE_NAME, path="/")
+
+
+def end_other_sessions(db: Session, user_id: int, keep_token: str | None = None) -> int:
+    """Signs a user out everywhere after a password change (a lost phone, a leaked password), except the session
+    of keep_token (the user who changed their own password stays signed in on this device)."""
+    q = db.query(AuthSession).filter(AuthSession.user_id == user_id)
+    if keep_token:
+        q = q.filter(AuthSession.token_hash != _token_hash(keep_token))
+    return q.delete(synchronize_session=False)
+
+
+def current_user_optional(request: Request, db: Session = Depends(get_db)) -> User | None:
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        return None
+    sess = db.get(AuthSession, _token_hash(token))
+    if sess is None or sess.expires_at < utcnow():
+        return None
+    return sess.user
+
+
+def current_user(user: User | None = Depends(current_user_optional)) -> User:
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in.")
+    return user
+
+
+def require_admin(user: User = Depends(current_user)) -> User:
+    if not user.is_admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Administrator rights required.")
+    return user

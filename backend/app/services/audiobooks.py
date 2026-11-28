@@ -1,0 +1,1589 @@
+"""Audiobooks: a library kind of its own, an intake folder in the Dump, a web player, external
+players (M3U of signed stream addresses) and the browser's offline copy.
+
+An audiobook is one row of ``audiobooks`` (never ``comics``: the comic scanner, its ~40 job types, Dump frames,
+duplicate hashing and the folder tidy-up never see a folder of tracks):
+
+* a FOLDER of tracks (MP3/M4A/M4B/OGG/Opus/FLAC/...): playing order = an M3U/M3U8 playlist inside, else the natural
+  order of the file names; "CD1"/"Disc 2"/"Part 3" subfolders join their parent; the cover is a picture in the
+  folder (cover/folder/front.jpg, else the only or largest picture), else the first track's embedded picture;
+* a SINGLE FILE: an M4B (chapters read from the file), or any audio file lying loose at the top of the library or
+  of Dump/Audiobooks, or a folder holding only M4B files (each is its own book).
+
+Layout like Books: ``<library>/<Author>/<Title>/`` (a single file keeps its name inside that folder). The Dump's
+``Audiobooks`` folder is intake: nothing moves until the user accepts (``accept``), which moves the whole folder
+(``move_dir``: the name claimed by the move itself, never over anything) or the file.
+
+Disk budget: scans are directory listings + ``stat`` only (``discover``); tags and durations are read (mutagen) only
+for a track whose size or date changed (``stamp`` per audiobook, size/mtime per track); covers are stored once in the
+thumbnails folder. Streaming reads only the track asked for (HTTP Range).
+
+External players cannot sign in: ``sign`` gives an address that carries the user, the audiobook and an expiry,
+checked with an HMAC (key: setting ``_audio_url_secret``, made once). It opens only that audiobook's tracks, only for
+a user who could open the audiobook in the app, and only until it expires (``LINK_DAYS``).
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import audit, iostats, settings_store
+from ..models import KIND_AUDIOBOOK, Audiobook, AudioTrack, Library, TrashItem, User, utcnow
+
+log = logging.getLogger(__name__)
+
+AUDIO_MIME = {
+    ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".m4b": "audio/mp4", ".mp4": "audio/mp4", ".aac": "audio/aac",
+    ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".flac": "audio/flac", ".wav": "audio/wav",
+    ".wma": "audio/x-ms-wma",
+}
+AUDIO_EXTS = frozenset(AUDIO_MIME) - {".mp4"}  # an .mp4 in a folder is more often a video than a track
+SINGLE_FILE_EXTS = frozenset({".m4b"})  # a folder of these holds one book per file
+PLAYLIST_EXTS = frozenset({".m3u", ".m3u8"})
+IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+COVER_STEMS = ("cover", "folder", "front", "okladka", "okładka", "albumart", "albumartlarge")
+DUMP_FOLDERS = frozenset({"audiobooks", "audiobook", "audiobooki"})  # Dump/Audiobooks (any case)
+DUMP_FOLDER_NAME = "Audiobooks"
+# a disc of the book in its parent folder: the name is ONLY a marker and a number ("CD1", "Disc 2", "Część 3",
+# "Part 4"); "Tom 1 - <title>" or "Part 1 - <title>" is a book of its own
+DISC_DIR = re.compile(r"^\s*(?:cd|disc|disk|dysk|p[łl]yta|part|cz[eę][sś][cć])[\s._-]*0*\d{1,3}\s*$", re.I)
+UNKNOWN_AUTHOR = "Unknown Author"
+LINK_DAYS = 30  # how long an external player's address works
+LOCKABLE = ("title", "author", "narrator", "year", "description")
+# "these subfolders are the parts of ONE audiobook, in this order" (services/audiobook_merge.py
+# writes it when the user merges Dump audiobooks). Only a folder holding this file is read that way, so no existing
+# audiobook is regrouped; it is hidden from listings and moves with the folder (accept, trash, restore).
+PARTS_FILE = ".audiobook-parts.json"
+
+
+def _skip(name: str) -> bool:
+    from .scanner import SKIP_DIRS
+
+    return name.startswith((".", "._")) or name in SKIP_DIRS
+
+
+def ext_of(name: str | Path) -> str:
+    return Path(str(name)).suffix.lower()
+
+
+def is_audio(name: str | Path) -> bool:
+    return ext_of(name) in AUDIO_EXTS and not Path(str(name)).name.startswith((".", "._"))
+
+
+def mime_of(name: str | Path) -> str:
+    return AUDIO_MIME.get(ext_of(name), "application/octet-stream")
+
+
+# --- where audiobooks live ---------------------------------------------------------------------------------------
+
+def dump_folder(dump: Library) -> Path | None:
+    """The Dump's Audiobooks folder as it is on disk (any case), None when there is none."""
+    from .library import existing_folder
+
+    return existing_folder(Path(dump.path), *DUMP_FOLDERS)
+
+
+def in_area(library: Library | None, path: Path) -> bool:
+    """A path an audiobook scan owns: anything in an audiobook library, or in the Dump's Audiobooks folder."""
+    if library is None:
+        return False
+    if library.kind == KIND_AUDIOBOOK and not library.is_dump:
+        return True
+    if not library.is_dump:
+        return False
+    try:
+        parts = Path(path).relative_to(library.path).parts
+    except ValueError:
+        return False
+    return bool(parts) and parts[0].lower() in DUMP_FOLDERS
+
+
+def watched_file(library: Library | None, path: Path) -> bool:
+    """watcher filter: a track, a picture or a playlist of an audiobook (or a folder: no suffix)."""
+    if not in_area(library, path):
+        return False
+    ext = ext_of(path)
+    return ext in AUDIO_EXTS or ext in IMAGE_EXTS or ext in PLAYLIST_EXTS or not ext
+
+
+def audiobook_library(db: Session) -> Library | None:
+    """Where an accepted audiobook goes: the first switched-on audiobook library."""
+    return db.scalar(select(Library).where(Library.kind == KIND_AUDIOBOOK, Library.is_dump.is_(False),
+                                           Library.enabled.is_(True)).order_by(Library.sort_order, Library.id))
+
+
+# --- finding audiobooks on disk (listings + stat only) ------------------------------------------------------------
+
+@dataclass
+class Unit:
+    """One audiobook on disk. A FOLDER unit owns the files directly in its folder and in its disc folders, never a
+    subfolder that is (or holds) another audiobook: ``exclusive`` says no other audiobook lies anywhere below it, so
+    the folder can move as a whole; otherwise only ``own_files`` move."""
+    path: Path
+    is_folder: bool
+    tracks: list[tuple[Path, os.stat_result]] = field(default_factory=list)
+    images: list[tuple[Path, os.stat_result]] = field(default_factory=list)
+    playlists: list[Path] = field(default_factory=list)
+    discs: list[Path] = field(default_factory=list)
+    exclusive: bool = True
+    # a merged audiobook (``PARTS_FILE``): its part folders in playing order (also listed in ``discs``: they are its
+    # own), each part's chapter title, and the marker's own title/author
+    parts: list[Path] = field(default_factory=list)
+    part_titles: dict[str, str] = field(default_factory=dict)
+    merged: dict = field(default_factory=dict)
+
+    def rel(self, track: Path) -> str:
+        return track.name if not self.is_folder else track.relative_to(self.path).as_posix()
+
+
+def _list(folder: Path, marker: list[Path] | None = None) -> tuple[list[tuple[Path, os.stat_result]],
+                                                                  list[tuple[Path, os.stat_result]], list[Path], list[Path]]:
+    """Tracks, pictures, playlists and subfolders of one folder (one listing). ``marker``: gets the folder's
+    ``PARTS_FILE`` when there is one (seen in the same listing, never a second look)."""
+    audio, images, playlists, dirs = [], [], [], []
+    try:
+        with os.scandir(folder) as it:
+            for entry in it:
+                if marker is not None and entry.name == PARTS_FILE:
+                    marker.append(Path(entry.path))
+                    continue
+                if _skip(entry.name):
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        dirs.append(Path(entry.path))
+                    elif entry.is_file():
+                        ext = ext_of(entry.name)
+                        if ext in AUDIO_EXTS:
+                            audio.append((Path(entry.path), entry.stat()))
+                        elif ext in IMAGE_EXTS:
+                            images.append((Path(entry.path), entry.stat()))
+                        elif ext in PLAYLIST_EXTS:
+                            playlists.append(Path(entry.path))
+                except OSError:
+                    continue
+    except OSError as exc:
+        log.warning("Cannot list %s: %s", folder, exc)
+    return audio, images, playlists, sorted(dirs)
+
+
+def read_parts(marker: Path) -> dict | None:
+    """The ``PARTS_FILE`` of a merged audiobook: {"parts": [{"dir": name, "title": ...}, ...], "title", "author",
+    ...}; None when it cannot be read or names no part (the folder is then read as before)."""
+    try:
+        data = json.loads(marker.read_bytes()[:1_000_000].decode("utf-8"))
+        iostats.record("file_read")
+    except (OSError, ValueError) as exc:
+        log.warning("Audiobook parts file %s unreadable: %s", marker, exc)
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("parts"), list):
+        return None
+    parts, seen = [], set()
+    for p in data["parts"]:
+        name = p.get("dir") if isinstance(p, dict) else None
+        if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in (".", "..") \
+                or name in seen:
+            continue
+        seen.add(name)
+        parts.append(p)
+    if not parts:
+        return None
+    return data | {"parts": parts}
+
+
+def _walk(folder: Path, top: bool, units: list[Unit]) -> bool:
+    """Adds the audiobooks in and below ``folder`` to ``units``; True when there is at least one. Every audio file
+    ends up in exactly one unit:
+
+    * at the top of a root (library, Dump/Audiobooks) every loose file is a book of its own;
+    * a folder with tracks (or disc folders) is a folder unit, also with ONE audio file (an M4B with its cover.jpg,
+      an MP3 accepted from the Dump into Author/Title: the same rule in the Dump and in the library);
+    * a folder of several M4B files holds one book per file; so does a folder with one loose file next to
+      subfolders that are books (an author folder with a stray file);
+    * disc folders ("CD1") join their parent; any other subfolder (also below a disc folder) is visited on its own;
+    * a folder with a ``PARTS_FILE`` (the user merged its subfolders, never at a root): the subfolders it names are
+      the parts of this one audiobook, in its order (with their own disc folders).
+    """
+    marker: list[Path] = []
+    audio, images, playlists, dirs = _list(folder, marker)
+    spec = read_parts(marker[0]) if marker and not top else None
+    order = {p["dir"]: i for i, p in enumerate(spec["parts"])} if spec else {}
+    discs: list[tuple[Path, list, list]] = []
+    parts: list[tuple[Path, list, list, list[Path]]] = []
+    visit: list[Path] = []
+    for d in dirs:
+        if d.name in order:
+            sub_audio, sub_images, _pl, sub_dirs = _list(d)
+            inner: list[Path] = []
+            for sd in sub_dirs:  # a part's own disc folders belong to it
+                if DISC_DIR.match(sd.name):
+                    s_audio, s_images, _spl, s_dirs = _list(sd)
+                    if s_audio:
+                        inner.append(sd)
+                        sub_audio, sub_images = sub_audio + s_audio, sub_images + s_images
+                        visit += s_dirs
+                        continue
+                visit.append(sd)
+            if sub_audio:
+                parts.append((d, sub_audio, sub_images, inner))
+            continue
+        if not top and DISC_DIR.match(d.name):
+            sub_audio, sub_images, _pl, sub_dirs = _list(d)
+            if sub_audio:
+                discs.append((d, sub_audio, sub_images))
+                visit += sub_dirs  # a subfolder of a disc folder is never left out
+                continue
+        visit.append(d)
+    below = False
+    for d in visit:
+        below = _walk(d, False, units) or below
+    if not audio and not discs and not parts:
+        return below
+    singles = top or (not discs and not parts and (
+        (len(audio) >= 2 and all(ext_of(p) in SINGLE_FILE_EXTS for p, _ in audio)) or (below and len(audio) == 1)))
+    if singles:
+        for p, st in audio:
+            units.append(Unit(p, False, [(p, st)], _sidecars(p, images), exclusive=False))
+        return True
+    unit = Unit(folder, True, list(audio), list(images), list(playlists), exclusive=not below)
+    for d, sub_audio, sub_images in discs:
+        unit.discs.append(d)
+        unit.tracks += sub_audio
+        unit.images += sub_images
+    if parts:
+        parts.sort(key=lambda p: order[p[0].name])
+        for d, sub_audio, sub_images, inner in parts:
+            unit.parts.append(d)
+            unit.discs += [d, *inner]
+            unit.tracks += sub_audio
+            unit.images += sub_images
+        unit.part_titles = {p["dir"]: one_line(str(p.get("title") or "")) for p in spec["parts"]}
+        unit.merged = {k: one_line(str(spec.get(k) or "")) for k in ("title", "author")}
+    units.append(unit)
+    return True
+
+
+def _sidecars(track: Path, images: list[tuple[Path, os.stat_result]]) -> list[tuple[Path, os.stat_result]]:
+    """The picture of a single-file audiobook is ``<file stem>.jpg``
+    (any of ``IMAGE_EXTS``, any case) next to it, as Audiobookshelf and other players read it."""
+    stem = track.stem.casefold()
+    return [(p, st) for p, st in images if p.stem.casefold() == stem]
+
+
+def sidecar_images(track: Path) -> list[tuple[Path, os.stat_result]]:
+    """``_sidecars`` of one file as it is on disk now (one listing of its folder)."""
+    images = []
+    try:
+        with os.scandir(track.parent) as it:
+            for entry in it:
+                if ext_of(entry.name) in IMAGE_EXTS and not _skip(entry.name) and entry.is_file(follow_symlinks=False):
+                    images.append((Path(entry.path), entry.stat()))
+    except OSError:
+        return []
+    return _sidecars(track, images)
+
+
+def discover(root: Path) -> list[Unit]:
+    """Every audiobook under ``root``, path order. Loose audio files at the top are one book each."""
+    units: list[Unit] = []
+    if root.is_dir():
+        _walk(root, True, units)
+    units.sort(key=lambda u: str(u.path))
+    return units
+
+
+def unit_at(path: Path, is_folder: bool) -> Unit | None:
+    """The audiobook at ``path`` as it is on disk now (listings + stat only), None when it is not there."""
+    path = Path(path)
+    if not is_folder:
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        return Unit(path, False, [(path, st)], sidecar_images(path), exclusive=False) if path.is_file() else None
+    if not path.is_dir():
+        return None
+    units: list[Unit] = []
+    _walk(path, False, units)
+    return next((u for u in units if u.path == path and u.is_folder), None)
+
+
+def own_files(unit: Unit) -> list[Path]:
+    """What belongs to the audiobook and nothing else: a single file; a folder unit's files directly in its folder
+    and in its disc folders (cover, playlist, booklet, NFO included), never another audiobook's."""
+    if not unit.is_folder:
+        return [unit.path] + [p for p, _st in unit.images]  # its "<stem>.jpg" goes with it
+    out: list[Path] = []
+    for folder in [unit.path, *unit.discs]:
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    if entry.is_file(follow_symlinks=False):
+                        out.append(Path(entry.path))
+        except OSError as exc:
+            log.warning("Cannot list %s: %s", folder, exc)
+    return sorted(out)
+
+
+def _playlist_order(unit: Unit) -> list[str]:
+    """Relative paths in the order of the folder's own M3U (one playlist only: with several, nobody knows which)."""
+    if len(unit.playlists) != 1:
+        return []
+    try:
+        raw = unit.playlists[0].read_bytes()[:1_000_000]
+    except OSError:
+        return []
+    for enc in ("utf-8-sig", "cp1250", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "://" in line:
+            continue
+        out.append(line.replace("\\", "/").lstrip("./").lower())
+    return out
+
+
+def ordered_tracks(unit: Unit) -> list[tuple[Path, os.stat_result]]:
+    from .filename_parser import natural_key
+
+    if unit.parts:  # a merged audiobook: part by part in the user's order (its own playlist is not asked)
+        rank = {d.name: i for i, d in enumerate(unit.parts)}
+
+        def part_key(t):
+            rel = unit.rel(t[0])
+            head = rel.split("/", 1)[0] if "/" in rel else None
+            return (rank.get(head, -1) if head is not None else -1, natural_key(rel))
+
+        return sorted(unit.tracks, key=part_key)
+    tracks = sorted(unit.tracks, key=lambda t: natural_key(unit.rel(t[0])))
+    order = _playlist_order(unit)
+    if not order:
+        return tracks
+    rank = {name: i for i, name in enumerate(order)}
+
+    def key(t):
+        rel = unit.rel(t[0]).lower()
+        hit = rank.get(rel, rank.get(Path(rel).name))
+        return (0, hit) if hit is not None else (1, 0)
+
+    return sorted(tracks, key=key)  # stable: tracks the playlist does not name keep their natural order at the end
+
+
+def _cover_image(unit: Unit) -> tuple[Path, os.stat_result] | None:
+    if not unit.images:
+        return None
+    for stem in COVER_STEMS:
+        for p, st in unit.images:
+            if p.stem.lower() == stem or p.stem.lower().startswith(stem + " "):
+                return p, st
+    return max(unit.images, key=lambda i: i[1].st_size)
+
+
+def unit_stamp(unit: Unit) -> str:
+    """What the files are now: names, sizes and dates of the tracks and the cover picture (no file opened)."""
+    h = hashlib.sha1()
+    for p, st in ordered_tracks(unit):
+        h.update(f"{unit.rel(p)}|{st.st_size}|{int(st.st_mtime)}\n".encode("utf-8", "surrogateescape"))
+    if (cover := _cover_image(unit)) is not None:
+        h.update(f"cover|{cover[0].name}|{cover[1].st_size}|{int(cover[1].st_mtime)}".encode("utf-8", "surrogateescape"))
+    if unit.playlists:
+        h.update(f"m3u|{len(unit.playlists)}".encode())
+    return h.hexdigest()[:40]
+
+
+# --- reading tags, durations, chapters, covers (only new or changed files) --------------------------------------
+
+@dataclass
+class TrackInfo:
+    duration: float = 0.0
+    title: str = ""
+    album: str = ""
+    artist: str = ""
+    album_artist: str = ""
+    narrator: str = ""
+    year: int | None = None
+    comment: str = ""
+    picture: bytes | None = None
+    chapters: list[tuple[float, str]] = field(default_factory=list)
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]+")
+
+
+def one_line(text: str | None) -> str:
+    """Text on one line: control characters (CR, LF, tab, ...) become a space (tags, names, playlist lines)."""
+    return re.sub(r" {2,}", " ", _CONTROL.sub(" ", text or "")).strip()
+
+
+def _first(tags, *keys) -> str:
+    if tags is None:
+        return ""
+    for key in keys:
+        try:
+            value = tags.get(key)
+        except (KeyError, ValueError, TypeError):
+            value = None
+        if value is None:
+            continue
+        if hasattr(value, "text"):  # an ID3 frame
+            value = value.text
+        if isinstance(value, (list, tuple)):
+            value = value[0] if value else ""
+        text = str(value).strip() if key in ("COMM::eng", "COMM::pol", "COMM::XXX", "desc", "\xa9cmt", "description",
+                                             "comment") else one_line(str(value))
+        if text:
+            return text
+    return ""
+
+
+def read_track(path: Path, *, want_picture: bool = False) -> TrackInfo:
+    """Tags and duration of one audio file (mutagen, pure Python). An unreadable file gives an empty TrackInfo."""
+    import mutagen
+
+    info = TrackInfo()
+    try:
+        audio = mutagen.File(str(path))
+    except Exception as exc:  # noqa: BLE001 - a damaged or unknown file: no tags, no duration
+        log.info("Cannot read the tags of %s: %s", path, exc)
+        return info
+    iostats.record("file_read")
+    if audio is None:
+        return info
+    info.duration = float(getattr(getattr(audio, "info", None), "length", 0.0) or 0.0)
+    tags = audio.tags
+    kind = type(audio).__name__
+    if kind in ("MP3", "EasyMP3") or ext_of(path) == ".mp3" or hasattr(tags, "getall"):
+        info.title = _first(tags, "TIT2")
+        info.album = _first(tags, "TALB")
+        info.artist = _first(tags, "TPE1")
+        info.album_artist = _first(tags, "TPE2")
+        info.narrator = _first(tags, "TXXX:NARRATOR", "TXXX:Narrator", "TXXX:narrator", "TCOM")
+        info.comment = _first(tags, "COMM::eng", "COMM::pol", "COMM::XXX")
+        year = _first(tags, "TDRC", "TYER")
+        if want_picture and hasattr(tags, "getall"):
+            pics = tags.getall("APIC")
+            if pics:
+                front = [p for p in pics if getattr(p, "type", 0) == 3]
+                info.picture = (front or pics)[0].data
+    elif kind in ("MP4", "EasyMP4"):
+        info.title = _first(tags, "\xa9nam")
+        info.album = _first(tags, "\xa9alb")
+        info.artist = _first(tags, "\xa9ART")
+        info.album_artist = _first(tags, "aART")
+        info.narrator = _first(tags, "\xa9nrt", "----:com.apple.iTunes:NARRATOR", "\xa9wrt")
+        info.comment = _first(tags, "desc", "\xa9cmt")
+        year = _first(tags, "\xa9day")
+        if want_picture and tags is not None and tags.get("covr"):
+            info.picture = bytes(tags["covr"][0])
+        try:
+            info.chapters = [(float(c.start), str(c.title or "")) for c in (audio.chapters or [])]
+        except Exception:  # noqa: BLE001 - chapters are a bonus
+            info.chapters = []
+    else:  # Vorbis comments (OGG, Opus, FLAC)
+        info.title = _first(tags, "title")
+        info.album = _first(tags, "album")
+        info.artist = _first(tags, "artist")
+        info.album_artist = _first(tags, "albumartist", "album artist")
+        info.narrator = _first(tags, "narrator", "performer", "composer")
+        info.comment = _first(tags, "description", "comment")
+        year = _first(tags, "date", "year")
+        if want_picture:
+            pictures = list(getattr(audio, "pictures", None) or [])
+            if not pictures and tags is not None:
+                for b64 in tags.get("metadata_block_picture", []) or []:
+                    try:
+                        from mutagen.flac import Picture
+
+                        pictures.append(Picture(base64.b64decode(b64)))
+                    except Exception:  # noqa: BLE001
+                        continue
+            if pictures:
+                info.picture = pictures[0].data
+    m = re.search(r"\b(1[5-9]\d\d|20\d\d)\b", year or "")
+    info.year = int(m.group(1)) if m else None
+    return info
+
+
+_NOISE = re.compile(r"\((?:[^)]*\b(?:audiobook|audiobooki|mp3|m4b|unabridged|czyta|czyt\.|lektor|read by)\b[^)]*)\)"
+                    r"|\[[^\]]*\]", re.I)
+# "czyta X" / "lektor X" / "read by X": only in brackets, after " - ", or a bare lower-case
+# "czyta" ending the name, and always followed by a capitalised name; "Dziewczyna, która czyta w metrze" and "The
+# Lektor Affair" are titles
+_UP = "A-ZĄĆĘŁŃÓŚŹŻ"
+_NARR_WORD = r"(?i:czyta|czyt\.|lektor(?:ka)?:?|read\s+by|narrated\s+by)"
+_NARR_NAME = rf"[{_UP}][^()\[\]{{}}]*?"
+_NARRATOR = re.compile(
+    rf"\(\s*{_NARR_WORD}\s+(?P<a>{_NARR_NAME})\s*\)"
+    rf"|\[\s*{_NARR_WORD}\s+(?P<b>{_NARR_NAME})\s*\]"
+    rf"|\s[-–]\s+{_NARR_WORD}\s+(?P<c>{_NARR_NAME})\s*$"
+    rf"|(?:^|\s)czyta\s+(?P<d>[{_UP}][\w.'-]*(?:\s+[{_UP}][\w.'-]*){{0,3}})\s*$")
+# "Title ({Author}) [2023]"; "Title (Author Name) [2023]" (a person's name followed by a year)
+_BRACE_AUTHOR = re.compile(r"\(\s*\{([^{}()]+)\}\s*\)|\{([^{}()]+)\}")
+_PAREN_AUTHOR = re.compile(rf"\(\s*([{_UP}][\w'.-]+(?:\s+[{_UP}][\w'.-]+){{1,3}})\s*\)(?=\s*\[(?:1[5-9]|20)\d\d\])")
+_NAME_YEAR = re.compile(r"[\[(]\s*((?:1[5-9]|20)\d\d)\s*[\])]")
+_VOLUME_START = re.compile(r"^(?i:tom|part|cz[eę][sś][cć]|vol\.?|volume|book|ksi[eę]ga)\s*\d+\b")
+
+
+def _narrator_match(text: str):
+    return _NARRATOR.search(text)
+
+
+def clean_name(text: str) -> str:
+    """A folder or file name as a title: no "(audiobook)", "[MP3 128]", "(czyta X)", underscores. Never empty when
+    the name was not."""
+    raw = re.sub(r"\s+", " ", text.replace("_", " ")).strip()
+    out = _NARRATOR.sub(" ", raw)
+    out = _NOISE.sub(" ", out)
+    out = re.sub(r"\s+", " ", out).strip(" -–.")
+    return out or raw.strip(" -–.") or raw
+
+
+def narrator_in(text: str) -> str:
+    m = _narrator_match(re.sub(r"\s+", " ", text.replace("_", " ")))
+    if not m:
+        return ""
+    return next(g for g in m.groups() if g is not None).strip(" -–.")
+
+
+def plausible_author(name: str | None) -> bool:
+    """A tag that can be a person: not a bracketed token like "[PZG]" (a release group), not without letters."""
+    name = (name or "").strip()
+    if not name or not re.search(r"[^\W\d_]", name):
+        return False
+    return not re.fullmatch(r"[\[({<].*[\])}>]", name)
+
+
+@dataclass
+class Hints:
+    author: str = ""
+    title: str = ""
+    narrator: str = ""
+    year: int | None = None
+    explicit_author: bool = False  # "({Author})" in the name: stronger than the tags
+
+
+def _hints(root: Path, unit: Unit) -> Hints:
+    try:
+        rel = unit.path.relative_to(root)
+    except ValueError:
+        rel = Path(unit.path.name)
+    parts = list(rel.parts)
+    if parts and parts[0].lower() in DUMP_FOLDERS and root.name.lower() not in DUMP_FOLDERS:
+        parts = parts[1:]
+    if not unit.is_folder and parts:
+        last = Path(parts[-1]).stem
+        parts = parts[:-1]
+        # "<Author>/<Title>/<Title>.m4b": the folder names the book, the file repeats it
+        if parts and len(parts) >= 2 and clean_name(parts[-1]).lower() == clean_name(last).lower():
+            parts = parts[:-1]
+        parts.append(last)
+    if not parts:
+        return Hints()
+    out = Hints()
+    raw_title = parts[-1]
+    if m := _BRACE_AUTHOR.search(raw_title):
+        out.author, out.explicit_author = (m.group(1) or m.group(2)).strip(), True
+        raw_title = raw_title[:m.start()] + " " + raw_title[m.end():]
+    elif m := _PAREN_AUTHOR.search(raw_title):
+        out.author, out.explicit_author = m.group(1).strip(), True
+        raw_title = raw_title[:m.start()] + " " + raw_title[m.end():]
+    if m := _NAME_YEAR.search(raw_title):
+        out.year = int(m.group(1))
+        raw_title = raw_title[:m.start()] + " " + raw_title[m.end():]
+    out.narrator = narrator_in(raw_title)
+    out.title = clean_name(raw_title)
+    if not out.author and len(parts) >= 2:
+        out.author = clean_name(parts[0])  # the library's layout: <Author>/[<Series>/]<Title>
+        if len(parts) >= 3 and _VOLUME_START.match(out.title):  # "<Author>/Wiedźmin/Tom 1 - Ostatnie życzenie"
+            out.title = f"{clean_name(parts[-2])} - {out.title}"
+    if out.author == UNKNOWN_AUTHOR:  # the folder an accept made for "no author"
+        out.author = ""
+    if not out.author and " - " in out.title:
+        left, right = out.title.split(" - ", 1)
+        out.author, out.title = left.strip(), right.strip()
+    return out
+
+
+def path_hints(root: Path, unit: Unit) -> tuple[str, str, str]:
+    """(author, title, narrator) from the layout: "<Author>/<Title>", a name "Author - Title" or "Title ({Author})"."""
+    h = _hints(root, unit)
+    return h.author, h.title, h.narrator
+
+
+@dataclass
+class ReadResult:
+    tracks: list[dict]
+    tags: TrackInfo
+    cover: bytes | None
+    cover_source: str
+    chapters: list[dict]
+
+
+def read_unit(unit: Unit, old: dict[str, AudioTrack]) -> ReadResult:
+    """Tracks in order with durations and titles: a track whose size and date match ``old`` (by relative path) is
+    not opened again. Tags and the embedded picture come from the first track."""
+    tracks: list[dict] = []
+    first_tags: TrackInfo | None = None
+    cover_pic = _cover_image(unit)
+    for i, (p, st) in enumerate(ordered_tracks(unit)):
+        rel = unit.rel(p)
+        prev = old.get(rel)
+        if i == 0 or prev is None or prev.size != st.st_size or abs(prev.mtime - st.st_mtime) >= 1:
+            info = read_track(p, want_picture=(i == 0 and cover_pic is None))
+            if i == 0:
+                first_tags = info
+            duration, title = info.duration, info.title
+        else:
+            duration, title = prev.duration_s, prev.title
+        tracks.append({"idx": i, "rel_path": rel, "title": one_line(title) or one_line(Path(rel).stem), "duration_s": duration,
+                       "size": st.st_size, "mtime": st.st_mtime})
+    tags = first_tags or TrackInfo()
+    cover, source = None, "placeholder"
+    if cover_pic is not None:
+        try:
+            cover, source = cover_pic[0].read_bytes(), "folder"
+            iostats.record("file_read")
+        except OSError:
+            cover = None
+    if cover is None and tags.picture:
+        cover, source = tags.picture, "embedded"
+    chapters: list[dict] = []
+    if len(tracks) == 1 and tags.chapters:
+        for start, title in tags.chapters:
+            chapters.append({"title": title, "start": start, "track": 0, "offset": start})
+    return ReadResult(tracks, tags, cover, source, chapters)
+
+
+def locked(a: Audiobook) -> set[str]:
+    try:
+        return set(json.loads(a.locked_fields_json or "[]"))
+    except ValueError:
+        return set()
+
+
+def lock(a: Audiobook, fields: Iterable[str]) -> None:
+    a.locked_fields_json = json.dumps(sorted(locked(a) | set(fields)))
+
+
+_LINK_ONLY = re.compile(r"(?:(?:https?://|www\.)\S+|\S+\.(?:com|org|net|info|io)(?:/\S*)?)", re.I)
+
+
+def real_description(text: str | None) -> bool:
+    """A tag's comment says something: not empty and not only web addresses (a release's or a shop's link,
+    "https://librivox.org/..." alone)."""
+    rest = _LINK_ONLY.sub(" ", text or "")
+    return bool(re.sub(r"[\s\W_]+", "", rest))
+
+
+def apply_read(a: Audiobook, unit: Unit, root: Path, result: ReadResult, *, dump: bool) -> None:
+    """Writes what was read into the row; fields the user typed stay. Library: the folder layout first (it is the
+    user's Author/Title), tags fill what it lacks. Dump: tags first (a download's folder name is often noise)."""
+    from .dump_search import fold
+
+    keep = locked(a)
+    tags = result.tags
+    h = _hints(root, unit)
+    p_author, p_title, p_narrator = h.author, h.title, h.narrator
+    t_title = tags.album or (tags.title if not unit.is_folder else "")
+    t_author = next((x for x in (tags.album_artist, tags.artist) if plausible_author(x)), "")
+    if dump:
+        title, author = t_title or p_title, t_author or p_author
+    else:
+        title, author = p_title or t_title, p_author or t_author
+    if h.explicit_author:
+        author = p_author
+    if unit.merged:  # a merged audiobook: the names the user gave it (a row made again by a scan gets them too)
+        title, author = unit.merged.get("title") or title, unit.merged.get("author") or author
+    # the same words: the folder's spelling ("Potęga ogrodów" over a tag "Potega ogrodow")
+    if p_title and fold(title) == fold(p_title):
+        title = p_title
+    if p_author and fold(author) == fold(p_author):
+        author = p_author
+    description = tags.comment or None
+    if description and (dump or a.id is None) and not real_description(description):
+        description = None  # a new import: a tag holding only a link is no description (a row read before keeps its)
+    values = {"title": one_line(title) or one_line(unit.path.stem), "author": one_line(author) or None,
+              "narrator": one_line(tags.narrator or p_narrator) or None, "year": tags.year or h.year,
+              "description": description}
+    for name, value in values.items():
+        if name not in keep:
+            setattr(a, name, value)
+    a.tracks[:] = []
+    for t in result.tracks:
+        a.tracks.append(AudioTrack(**t))
+    a.track_count = len(result.tracks)
+    a.duration_s = sum(t["duration_s"] for t in result.tracks)
+    a.total_size = sum(t["size"] for t in result.tracks)
+    chapters = result.chapters
+    a.parts_json = json.dumps([{"dir": d.name, "title": unit.part_titles.get(d.name) or clean_name(d.name)}
+                               for d in unit.parts], ensure_ascii=False) if unit.parts else None
+    if unit.parts:
+        chapters = part_chapters(unit, result.tracks)
+    if not chapters and len(result.tracks) > 1:
+        start = 0.0
+        for t in result.tracks:
+            chapters.append({"title": t["title"], "start": start, "track": t["idx"], "offset": 0.0})
+            start += t["duration_s"]
+    a.chapters_json = json.dumps(chapters, ensure_ascii=False)
+    a.cover_source = result.cover_source
+    a.is_folder = unit.is_folder
+    a.error = None if result.tracks and a.duration_s > 0 else "No playable audio found"
+    a.skipped_json = "[]"
+    a.updated_at = utcnow()
+
+
+def part_chapters(unit: Unit, tracks: list[dict]) -> list[dict]:
+    """One chapter per part of a merged audiobook (at its first track), titled as the merge named it."""
+    out, start, seen = [], 0.0, set()
+    for t in tracks:
+        head = t["rel_path"].split("/", 1)[0] if "/" in t["rel_path"] else ""
+        if head not in seen:
+            seen.add(head)
+            title = unit.part_titles.get(head) or clean_name(head) if head else t["title"]
+            out.append({"title": title, "start": start, "track": t["idx"], "offset": 0.0})
+        start += t["duration_s"]
+    return out
+
+
+# --- covers (thumbnails folder) -------------------------------------------------------------------------------
+
+def cover_file(audiobook_id: int) -> Path:
+    from .pages import _cache_root
+
+    return _cache_root("audiobook-covers") / f"{audiobook_id}.webp"
+
+
+def cover_url(a: Audiobook) -> str:
+    return f"/api/audiobooks/{a.id}/cover?v={(a.stamp or '0')[:12]}"
+
+
+def store_cover(a: Audiobook, data: bytes | None) -> None:
+    from . import atomic, images
+    from .books import placeholder_cover
+
+    thumb = None
+    if data:
+        try:
+            thumb = images.thumbnail(data, 480, quality=82)
+        except Exception as exc:  # noqa: BLE001 - a broken picture: the placeholder instead
+            log.info("Audiobook %s: cover picture unreadable (%s)", a.path, exc)
+            a.cover_source = "placeholder"
+    if thumb is None:
+        thumb = images.thumbnail(placeholder_cover(a.title or "?", a.author), 480, quality=82)
+    try:
+        atomic.write_bytes(cover_file(a.id), thumb)
+    except OSError as exc:
+        log.warning("Audiobook %s: cover not stored: %s", a.id, exc)
+
+
+def refresh_cover(a: Audiobook, unit: Unit, stamp_before: str | None = None) -> None:
+    """The cover again after the app added or removed a picture next to the audiobook (a cover found
+    online): the folder's picture, else the first track's embedded one, else the placeholder; stored like a scan
+    stores it. The row's stamp follows the picture only when it was the files' stamp before (``stamp_before``), so
+    a change the scan has not read yet still shows to the next scan. The caller commits."""
+    data, source = None, "placeholder"
+    if (pic := _cover_image(unit)) is not None:
+        try:
+            data, source = pic[0].read_bytes(), "folder"
+            iostats.record("file_read")
+        except OSError:
+            data = None
+    if data is None and unit.tracks:
+        first = ordered_tracks(unit)[0][0]
+        picture = read_track(first, want_picture=True).picture
+        if picture:
+            data, source = picture, "embedded"
+    if stamp_before is not None and a.stamp == stamp_before:
+        a.stamp = unit_stamp(unit)
+    a.cover_source = source
+    store_cover(a, data)
+    a.updated_at = utcnow()
+
+
+# --- scanning ----------------------------------------------------------------------------------------------------
+
+def _rows_of(db: Session, library: Library) -> dict[str, Audiobook]:
+    """Every audiobook of the library that is not in the trash, wherever its path points: a library whose path
+    changed (or a renamed Dump/Audiobooks) must see its old rows, mark them missing and re-attach them."""
+    rows = db.scalars(select(Audiobook).where(Audiobook.library_id == library.id, Audiobook.trashed.is_(False)))
+    return {a.path: a for a in rows}
+
+
+def _busy(st: os.stat_result, now: float) -> bool:
+    """Still being copied: changed within the quiet period; an EMPTY file only while it is new (a copy that just
+    began). An empty file older than that is a copy that never came: skipped, never hiding the book."""
+    from . import scanner
+
+    quiet = scanner.COPY_QUIET_SECONDS
+    if now - st.st_mtime < quiet:
+        return True
+    return st.st_size == 0 and now - max(st.st_mtime, st.st_ctime) < quiet
+
+
+def _remap_progress(db: Session, a: Audiobook, old_order: list[str]) -> None:
+    """Listening positions follow their track (by relative path) when a rescan changed the order; a track
+    that is gone hands over to the next one that is still there, from its start."""
+    from ..models import AudioProgress
+
+    new_index = {t.rel_path: t.idx for t in a.tracks}
+    if not old_order or [t.rel_path for t in a.tracks] == old_order:
+        return
+    for p in db.scalars(select(AudioProgress).where(AudioProgress.audiobook_id == a.id)):
+        if p.track >= len(old_order):
+            continue
+        rel = old_order[p.track]
+        if rel in new_index:
+            p.track = new_index[rel]
+            continue
+        after = [new_index[r] for r in old_order[p.track + 1:] if r in new_index]
+        before = [new_index[r] for r in old_order[:p.track] if r in new_index]
+        if after or before:
+            p.track, p.position = (after[0] if after else before[-1]), 0.0
+
+
+def scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
+              force: bool = False, roots: list[Path] | None = None) -> dict:
+    """New, changed and gone audiobooks under ``root`` (an audiobook library, or Dump/Audiobooks; ``roots``: every
+    audiobook folder of the Dump). One commit per audiobook; files still being copied wait for
+    ``scanner.copies_done``."""
+    from .scanner import note_copying
+
+    roots = list(roots or [root])
+    stats = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
+    if not any(r.is_dir() for r in roots):
+        stats["skipped"] = True
+        return stats
+    dump = library.is_dump
+    known = _rows_of(db, library)
+    units = sorted((u for r in roots if r.is_dir() for u in discover(r)), key=lambda u: str(u.path))
+    root_of = {str(u.path): r for r in roots for u in units if u.path == r or _inside(u.path, r)}
+    live = [a for a in known.values() if not a.missing]
+    if not units and len(live) > 3:  # an empty mount point must not mark every audiobook missing
+        log.warning("Audiobooks in %s look unmounted (nothing found, %d known): skipped", root, len(live))
+        stats["skipped"] = True
+        return stats
+    found = {str(u.path) for u in units}
+    for path, a in known.items():
+        if path not in found and not a.missing:
+            a.missing = True
+            stats["missing"] += 1
+    db.commit()
+    changed: list[int] = []
+    now = time.time()
+    for i, unit in enumerate(units, 1):
+        stats["seen"] += 1
+        busy = [(p, st) for p, st in unit.tracks if _busy(st, now)]
+        if busy:
+            for p, st in busy:
+                note_copying(p, st)
+            stats["copying_units"] = stats.get("copying_units", 0) + 1  # named in the scan's result
+            continue
+        stamp = unit_stamp(unit)
+        skipped = split_empty(unit)
+        row = known.get(str(unit.path))
+        if row is not None and row.stamp == stamp and not row.missing and not force:
+            continue
+        if row is None:  # moved or renamed outside the app: the same files under a missing row keep its id
+            row = db.scalar(select(Audiobook).where(Audiobook.missing.is_(True), Audiobook.trashed.is_(False),
+                                                    Audiobook.stamp == stamp).limit(1))
+            if row is not None:
+                log.info("Audiobook re-attached: %s -> %s", row.path, unit.path)
+                row.path, row.library_id, row.missing, row.is_folder = str(unit.path), library.id, False, unit.is_folder
+                db.commit()
+                if not force:
+                    changed.append(row.id)
+                    continue
+        if progress:
+            progress(f"{library.name}: {unit.path.name} ({i}/{len(units)})")
+        try:
+            old = {t.rel_path: t for t in row.tracks} if row is not None else {}
+            old_order = [t.rel_path for t in row.tracks] if row is not None else []
+            db.commit()  # nothing open while the files are read
+            result = read_unit(unit, old)
+            if row is None:
+                row = Audiobook(path=str(unit.path), library_id=library.id, added_at=utcnow())
+                db.add(row)
+            row.library_id, row.missing, row.stamp = library.id, False, stamp
+            apply_read(row, unit, root_of.get(str(unit.path), root), result, dump=dump)
+            row.skipped_json = json.dumps(skipped, ensure_ascii=False)
+            db.flush()
+            _remap_progress(db, row, old_order)
+            store_cover(row, result.cover)
+            db.commit()
+            changed.append(row.id)
+            stats["new_or_changed"] += 1
+            if row.error:
+                stats["errors"] += 1
+        except Exception as exc:  # noqa: BLE001 - one broken audiobook never stops the scan
+            db.rollback()
+            log.warning("Audiobook %s skipped: %s", unit.path, exc)
+            stats["errors"] += 1
+    stats["changed_ids"] = changed
+    if dump:  # the series the folders propose (database only; rows unchanged on disk too)
+        from .audiobook_series import propose_dump
+
+        try:
+            propose_dump(db, library)
+        except Exception as exc:  # noqa: BLE001 - a proposal never fails the scan
+            db.rollback()
+            log.warning("Audiobook series proposals skipped: %s", exc)
+    if changed:  # a new audiobook without a cover gets one looked up (services/audiobook_covers.py)
+        from .audiobook_covers import after_scan
+
+        after_scan(changed)
+    return stats
+
+
+def scan_library(db: Session, library: Library, *, progress=None, force: bool = False) -> dict:
+    return scan_root(db, library, Path(library.path), progress=progress, force=force)
+
+
+def dump_folders(dump: Library) -> list[Path]:
+    """Every audiobook folder of the Dump (Audiobooks, audiobooki, ...: any of ``DUMP_FOLDERS``, any case)."""
+    try:
+        return sorted(e for e in Path(dump.path).iterdir() if e.name.lower() in DUMP_FOLDERS and e.is_dir()
+                      and not e.is_symlink())
+    except OSError:
+        return []
+
+
+def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
+    folders = dump_folders(dump)
+    if not folders:
+        for a in _rows_of(db, dump).values():
+            if not a.missing:
+                a.missing = True
+        db.commit()
+        return {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
+    return scan_root(db, dump, folders[0], progress=progress, roots=folders)
+
+
+def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path]) -> dict:
+    """The watcher's paths inside audiobook areas: each area touched is scanned once (listings + stat; only the
+    changed audiobooks are read)."""
+    roots: dict[int, Library] = {}
+    from .scanner import library_for_path
+
+    for path in paths:
+        library = library_for_path(libraries, Path(path))
+        if library is None or not in_area(library, Path(path)) or not library.enabled:
+            continue
+        roots[library.id] = library
+    total = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
+    for library in roots.values():
+        stats = scan_dump(db, library) if library.is_dump else scan_library(db, library)
+        for k in total:
+            total[k] += stats.get(k, 0)
+    return total
+
+
+# --- moving an audiobook without ever replacing anything ------------------------------------------------------
+
+class Busy(ValueError):
+    """The audiobook's files are being copied or changed since the scan: the move waits (API: 409)."""
+
+
+def _taken(db: Session | None, path: Path, taken: Callable[[Path], bool] | None = None) -> bool:
+    if path.exists() or path.is_symlink():
+        return True
+    if taken is not None:
+        return taken(path)
+    if db is None:
+        return False
+    return db.scalar(select(Audiobook.id).where(Audiobook.path == str(path)).limit(1)) is not None
+
+
+def candidates(dest: Path, db: Session | None = None, taken: Callable[[Path], bool] | None = None) -> Iterable[Path]:
+    from .safe_move import NAME_MAX_BYTES, fit_name
+
+    if not _taken(db, dest, taken):
+        yield dest
+    stem, suffix = (dest.name, "") if not dest.suffix or dest.is_dir() else (dest.stem, dest.suffix)
+    for i in range(2, 1000):
+        cand = dest.with_name(fit_name(stem, suffix, f" ({i})", limit=NAME_MAX_BYTES))
+        if not _taken(db, cand, taken):
+            yield cand
+
+
+def _journal_dir(kind: str = "audiobook") -> Path:
+    """Where the journals of unfinished moves wait: ``<data>/audiobook-moves`` (``video-moves`` for the
+    video courses, which share this machinery, services/videos.py)."""
+    from ..config import get_config
+
+    return get_config().data_dir / f"{kind}-moves"
+
+
+def _rename_dir(src: Path, dest: Path) -> None:
+    """A folder to a free name on the same file system (renameat2 NOREPLACE; without it: only when free)."""
+    import ctypes
+    import errno
+
+    from . import safe_move
+
+    fn = safe_move._renameat2()
+    if fn is not None:
+        if fn(safe_move.AT_FDCWD, os.fsencode(str(src)), safe_move.AT_FDCWD, os.fsencode(str(dest)),
+              safe_move.RENAME_NOREPLACE) == 0:
+            return
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            raise FileExistsError(err, os.strerror(err), str(dest))
+        if err not in safe_move._UNSUPPORTED:
+            raise OSError(err, os.strerror(err), str(src), None, str(dest))
+    if dest.exists() or dest.is_symlink():
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
+    os.rename(src, dest)
+
+
+def _put(src: Path, dest: Path) -> None:
+    """One step of a move or of its undo: a file (``safe_move.move_file``, never over anything) or a folder."""
+    from . import safe_move
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_dir() and not src.is_symlink():
+        _rename_dir(src, dest)
+    else:
+        safe_move.move_file(src, dest, unique=False)
+
+
+def _prune(folder: Path, stop: Path | None = None) -> None:
+    """Empty folders below and at ``folder`` go (bottom-up); nothing that holds a file. Never ``stop`` or above."""
+    if not folder.is_dir() or folder.is_symlink():
+        return
+    for dirpath, _dirs, _files in sorted(os.walk(folder), key=lambda w: -len(w[0])):
+        if stop is not None and Path(dirpath) == stop:
+            continue
+        try:
+            os.rmdir(dirpath)
+        except OSError:
+            pass
+
+
+@dataclass
+class Move:
+    """A move of an audiobook's files: ``target`` is the audiobook's new path. Until ``finish`` (called after the
+    database commit) a journal in the data folder names every step, so a start after a crash finishes or undoes a
+    half-done move (``recover_moves``) instead of leaving the book split over two places."""
+    target: Path
+    plan: list[tuple[Path, Path]]  # every step (source, destination), files or one whole folder
+    done: list[tuple[Path, Path]] = field(default_factory=list)
+    claimed: list[Path] = field(default_factory=list)  # folders made for the move: gone again on undo when empty
+    files: list[str] = field(default_factory=list)  # what was moved, relative to ``target`` (a folder target)
+    journal: Path | None = None
+    kind: str = "audiobook"  # whose move: the journal folder "<kind>-moves" and the id key "<kind>_id"
+
+    def write_journal(self, audiobook_id: int | None) -> None:
+        from . import atomic
+
+        folder = _journal_dir(self.kind)
+        folder.mkdir(parents=True, exist_ok=True)
+        self.journal = folder / f"{int(time.time() * 1000)}-{secrets.token_hex(4)}.json"
+        atomic.write_bytes(self.journal, json.dumps({
+            f"{self.kind}_id": audiobook_id, "target": str(self.target), "claimed": [str(c) for c in self.claimed],
+            "plan": [[str(a), str(b)] for a, b in self.plan]}, ensure_ascii=False).encode("utf-8"), fsync=True)
+
+    def run(self) -> None:
+        try:
+            for src, dest in self.plan:
+                _put(src, dest)
+                self.done.append((src, dest))
+        except BaseException:
+            self.undo()
+            raise
+
+    def undo(self) -> None:
+        for src, dest in reversed(self.done):
+            try:
+                _put(dest, src)
+            except OSError as exc:
+                log.error("Audiobook move: %s could not go back to %s: %s", dest, src, exc)
+        self.done = []
+        for folder in sorted(self.claimed, key=lambda p: -len(str(p))):
+            _prune(folder)
+        self.finish()
+
+    def finish(self) -> None:
+        if self.journal is not None:
+            self.journal.unlink(missing_ok=True)
+            self.journal = None
+
+
+def _make_parents(folder: Path) -> list[Path]:
+    """mkdir -p; returns the folders it made (outermost first)."""
+    missing = []
+    probe = folder
+    while not probe.exists() and probe != probe.parent:
+        missing.append(probe)
+        probe = probe.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    return list(reversed(missing))
+
+
+def _claim(dest: Path, db: Session | None, taken: Callable[[Path], bool] | None = None) -> Path:
+    for cand in candidates(dest, db, taken):
+        try:
+            os.mkdir(cand)
+        except FileExistsError:
+            continue
+        return cand
+    raise FileExistsError(f"No free name for {dest}")
+
+
+def move_folder(src: Path, dest: Path, *, db: Session | None = None, files: list[Path] | None = None,
+                merge: bool = False, audiobook_id: int | None = None, kind: str = "audiobook",
+                taken: Callable[[Path], bool] | None = None) -> Move:
+    """Moves an audiobook folder to ``dest`` (" (n)" when taken), never over anything.
+
+    ``files=None``: the whole folder (only for a unit no other audiobook lies in): one atomic
+    ``renameat2(RENAME_NOREPLACE)``; on another file system (or without it) the free name is claimed with ``mkdir``
+    and every file moved by ``safe_move.move_file``. ``files``: exactly those files (an audiobook sharing its folder
+    with other audiobooks), to their places relative to ``src`` in a claimed folder, or into ``dest`` itself with
+    ``merge`` (a restore next to the books that stayed). A failure moves back what moved and removes the claimed
+    folder. The caller commits, then calls ``finish`` (or ``undo`` when the commit fails). ``kind``/``taken``: the
+    video courses' journal folder and their own "name in use" check (services/videos.py)."""
+    import errno
+
+    from . import safe_move
+
+    src, dest = Path(src), Path(dest)
+    made = _make_parents(dest.parent)  # an author folder made for this move goes again on undo
+    if files is None:
+        every = sorted(Path(dirpath, name) for dirpath, _d, names in os.walk(src) for name in names)
+        rels = [f.relative_to(src).as_posix() for f in every]
+        for cand in candidates(dest, db, taken):
+            if safe_move._renameat2() is not None:
+                move = Move(cand, [(src, cand)], claimed=made, files=rels, kind=kind)
+                move.write_journal(audiobook_id)
+                try:
+                    _rename_dir(src, cand)
+                except FileExistsError:
+                    move.finish()
+                    continue
+                except OSError as exc:
+                    move.finish()
+                    if exc.errno not in safe_move._UNSUPPORTED and exc.errno != errno.EXDEV:
+                        raise
+                else:
+                    move.done.append((src, cand))
+                    return move
+            try:
+                os.mkdir(cand)
+            except FileExistsError:
+                continue
+            move = Move(cand, [(f, cand / f.relative_to(src)) for f in every], claimed=made + [cand], files=rels,
+                        kind=kind)
+            move.write_journal(audiobook_id)
+            move.run()
+            _prune(src)
+            return move
+        raise FileExistsError(f"No free name for {dest}")
+    if merge:
+        claimed = made + ([] if dest.exists() else [dest])
+        dest.mkdir(parents=True, exist_ok=True)
+        target = dest
+    else:
+        target = _claim(dest, db, taken)
+        claimed = made + [target]
+    plan = [(Path(f), target / Path(f).relative_to(src)) for f in files]
+    move = Move(target, plan, claimed=claimed, files=[b.relative_to(target).as_posix() for _a, b in plan], kind=kind)
+    move.write_journal(audiobook_id)
+    move.run()
+    for f in files:  # emptied disc folders go; the folder itself only when nothing else is left in it
+        if Path(f).parent != src:
+            _prune(Path(f).parent)
+    return move
+
+
+def move_dir(src: Path, dest: Path, *, db: Session | None = None) -> Path:
+    """A whole folder to ``dest`` (" (n)" when taken), nothing to commit. Returns where it went."""
+    move = move_folder(src, dest, db=db)
+    move.finish()
+    return move.target
+
+
+def move_single(src: Path, dest: Path, *, db: Session | None = None) -> Move:
+    """One file to ``dest`` (" (n)" when taken): the audiobook of a single file."""
+    from . import safe_move
+
+    target = safe_move.move_file(src, dest, db=db)
+    return Move(target, [(src, target)], done=[(src, target)], files=[target.name])
+
+
+def pending_moves(kind: str = "audiobook") -> list[Path]:
+    folder = _journal_dir(kind)
+    return sorted(folder.glob("*.json")) if folder.is_dir() else []
+
+
+def recover_moves(db: Session, *, done: Callable[[dict], bool] | None = None, kind: str = "audiobook") -> int:
+    """At startup: moves a crash left half done. When the database already names the move's target (the commit
+    happened) the move is finished, else it is undone (the files go back where the database says they are).
+    ``kind`` "video" with its own ``done``: the video courses' journals (services/videos.py)."""
+    count = 0
+    for journal in pending_moves(kind):
+        try:
+            data = json.loads(journal.read_text(encoding="utf-8"))
+            plan = [(Path(a), Path(b)) for a, b in data["plan"]]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            log.error("Audiobook move journal %s unreadable (%s): left for a look by hand", journal, exc)
+            continue
+        if done is not None:
+            forward = done(data)
+        else:
+            a = db.get(Audiobook, data["audiobook_id"]) if data.get("audiobook_id") else None
+            forward = a is not None and a.path == data.get("target")
+        steps = plan if forward else [(b, a) for a, b in reversed(plan)]
+        for src, dest in steps:
+            if (src.exists() or src.is_symlink()) and not (dest.exists() or dest.is_symlink()):
+                try:
+                    _put(src, dest)
+                except OSError as exc:
+                    log.error("Audiobook move recovery: %s -> %s failed: %s", src, dest, exc)
+        if not forward:
+            for folder in sorted((Path(c) for c in data.get("claimed") or []), key=lambda p: -len(str(p))):
+                _prune(folder)
+        log.warning("Audiobook move interrupted before: %s (%d steps) %s", data.get("target"), len(plan),
+                    "finished" if forward else "undone")
+        journal.unlink(missing_ok=True)
+        count += 1
+    return count
+
+
+def split_empty(unit: Unit) -> list[str]:
+    """Takes 0-byte tracks out of the unit (a track whose copy never came): their relative paths."""
+    empty = [unit.rel(p) for p, st in unit.tracks if st.st_size == 0]
+    if empty:
+        unit.tracks = [(p, st) for p, st in unit.tracks if st.st_size > 0]
+    return empty
+
+
+def check_ready(a: Audiobook, unit: Unit, *, stamp: bool) -> None:
+    """Before a move: no file of the audiobook changed within the copy quiet period (mtime AND ctime: copy tools keep
+    the source's mtime), and (``stamp``) the files are what the last scan read. Raises ``Busy``."""
+    from . import scanner
+
+    quiet = scanner.COPY_QUIET_SECONDS
+    now = time.time()
+    if unit.is_folder and unit.exclusive:
+        files = [Path(d, n) for d, _dirs, names in os.walk(unit.path) for n in names]
+    else:
+        files = own_files(unit)
+    for f in files:
+        if f.name == PARTS_FILE:  # written by the app (a merge): never a copy in progress
+            continue
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        if now - max(st.st_mtime, st.st_ctime) < quiet:
+            raise Busy("Files of this audiobook are still being copied: try again in a minute")
+    if stamp:
+        if unit_stamp(unit) != a.stamp:  # the stamp counts empty tracks too (scan_root takes it before skipping them)
+            raise Busy("The files of this audiobook changed since the last scan: wait for the scan and try again")
+
+
+def _move_unit(db: Session, a: Audiobook, unit: Unit, dest: Path) -> Move:
+    """The audiobook to the folder ``dest`` (claimed: " (n)" when taken): a whole folder when no other audiobook
+    lies in it, else only its own files; a single file goes INTO ``dest`` under its own name."""
+    src = Path(a.path)
+    if not a.is_folder:  # with its "<stem>.jpg" (a cover found online), under the same name
+        return move_folder(src.parent, dest, db=db, files=own_files(unit), audiobook_id=a.id)
+    if unit.exclusive:
+        return move_folder(src, dest, db=db, audiobook_id=a.id)
+    return move_folder(src, dest, db=db, files=own_files(unit), audiobook_id=a.id)
+
+
+# --- Dump accept ---------------------------------------------------------------------------------------------
+
+def destination(db: Session, a: Audiobook, author: str | None = None, title: str | None = None) -> Path | None:
+    from .organizer import _safe_component
+
+    lib = audiobook_library(db)
+    if lib is None:
+        return None
+    return Path(lib.path) / _safe_component(author or a.author or UNKNOWN_AUTHOR) / _safe_component(
+        title or a.title or Path(a.path).stem or "Untitled")
+
+
+def accept(db: Session, a: Audiobook) -> Audiobook:
+    """Moves a Dump audiobook into the audiobook library (Author/Title). The caller holds FILES_LOCK and DUMP_LOCK
+    with no write open; commits. A failed commit moves the files back. Only the audiobook's own files move (never
+    another audiobook in its folder); a single file lands in its own Author/Title folder and the audiobook is that
+    folder from then on (as a library scan sees it)."""
+    lib = audiobook_library(db)
+    if lib is None:
+        raise ValueError("There is no audiobook library switched on")
+    if not a.library.is_dump or a.trashed or a.missing:
+        raise ValueError("This audiobook is not waiting in the Dump")
+    src = Path(a.path)
+    unit = unit_at(src, a.is_folder)
+    if unit is None:
+        raise FileNotFoundError(f"Not on disk any more: {src}")
+    check_ready(a, unit, stamp=True)
+    intake = next((f for f in dump_folders(a.library) if _inside(src, f)), Path(a.library.path))
+    dest = destination(db, a)
+    move = _move_unit(db, a, unit, dest)
+    try:
+        a.path, a.library_id, a.is_folder = str(move.target), lib.id, True
+        # what the user accepted stays: a library scan reads the folder names the accept made, never better ones
+        # ("Dune: Messiah" -> "Dune_ Messiah", no author -> "Unknown Author")
+        lock(a, ["title", "author"] + [f for f in ("narrator", "year", "series", "series_index") if getattr(a, f)])
+        db.commit()
+        db.refresh(a)  # its library relationship follows the new id
+    except BaseException:
+        db.rollback()
+        move.undo()
+        raise
+    move.finish()
+    audit.record("accept", None, src.name, src, move.target, audiobook=a.id)
+    from .folders import prune_empty
+
+    # an author folder the book left empty in Dump/Audiobooks (never that folder); a folder still holding other
+    # audiobooks stays
+    prune_empty(src.parent if not unit.is_folder or unit.exclusive else src, intake)
+    return a
+
+
+# --- trash ---------------------------------------------------------------------------------------------------
+
+def _other_trash_paths(db: Session, item_id: int | None) -> list[Path]:
+    q = select(TrashItem.trash_path).where(TrashItem.audiobook_id.is_not(None))
+    if item_id is not None:
+        q = q.where(TrashItem.id != item_id)
+    return [Path(p) for p in db.scalars(q)]
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    return path != folder and str(path).startswith(str(folder).rstrip("/") + "/")
+
+
+def trash_preview(a: Audiobook) -> dict:
+    """What a trash would move: the audiobook's own files, whether the whole folder goes, and the subfolders that
+    stay (other audiobooks)."""
+    unit = unit_at(Path(a.path), a.is_folder)
+    if unit is None:
+        return {"files": [], "whole_folder": False, "kept": [], "missing": True}
+    if not unit.is_folder:
+        return {"files": [unit.path.name], "whole_folder": False, "kept": [], "missing": False}
+    if unit.exclusive:
+        files = sorted(Path(d, n).relative_to(unit.path).as_posix() for d, _ds, ns in os.walk(unit.path) for n in ns)
+        return {"files": files, "whole_folder": True, "kept": [], "missing": False}
+    files = [f.relative_to(unit.path).as_posix() for f in own_files(unit)]
+    kept = []
+    try:
+        kept = sorted(e.name for e in os.scandir(unit.path) if e.is_dir(follow_symlinks=False)
+                      and Path(e.path) not in unit.discs and not _skip(e.name))
+    except OSError:
+        pass
+    return {"files": files, "whole_folder": False, "kept": kept, "missing": False}
+
+
+def trash(db: Session, a: Audiobook, reason: str = "manual") -> TrashItem:
+    """The audiobook's own files into the trash folder (the whole folder when no other audiobook lies in it); the
+    row stays hidden (id, progress and links kept) for a restore. Commits; a failed commit moves it back."""
+    from .organizer import _safe_component
+
+    if a.trashed:
+        item = db.scalar(select(TrashItem).where(TrashItem.audiobook_id == a.id).order_by(TrashItem.id.desc()))
+        if item is not None:
+            return item
+        raise FileNotFoundError("Already in the trash")
+    src = Path(a.path)
+    unit = unit_at(src, a.is_folder)
+    if unit is None:
+        raise FileNotFoundError(f"Not on disk any more: {src}")
+    check_ready(a, unit, stamp=False)
+    library = a.library
+    root = settings_store.trash_dir(db)
+    try:
+        dest = root / _safe_component(library.name) / src.relative_to(library.path)
+    except ValueError:
+        dest = root / src.name
+    whole = a.is_folder and unit.exclusive
+    if not a.is_folder:
+        move = move_single(src, dest, db=db)
+    else:
+        move = move_folder(src, dest, db=db, files=None if whole else own_files(unit), audiobook_id=a.id)
+    iostats.record("file_move")
+    try:
+        item = TrashItem(comic_id=None, audiobook_id=a.id, original_path=str(src), trash_path=str(move.target),
+                         file_name=src.name, file_size=a.total_size, library_name=library.name, reason=reason,
+                         trashed_at=utcnow(), progress_json="[]",
+                         snapshot_json=json.dumps({"series": a.author or "", "title": a.title, "format": "audiobook",
+                                                   "audiobook": True, "whole": bool(whole), "files": move.files},
+                                                  ensure_ascii=False))
+        db.add(item)
+        a.trashed, a.missing, a.path = True, True, str(move.target)
+        db.flush()
+        from .trash import cover_file as trash_cover
+
+        if cover_file(a.id).exists():
+            trash_cover(item.id).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(cover_file(a.id), trash_cover(item.id))
+        else:
+            trash_cover(item.id).unlink(missing_ok=True)
+        db.commit()
+    except BaseException:
+        db.rollback()
+        move.undo()
+        raise
+    move.finish()
+    audit.record("trash", None, src.name, src, move.target, reason=reason, audiobook=a.id)
+    if not library.is_dump:
+        from .folders import prune_empty
+
+        prune_empty(src.parent if whole or not a.is_folder else src, Path(library.path))
+    return item
+
+
+def _snapshot(item: TrashItem) -> dict:
+    try:
+        return json.loads(item.snapshot_json or "{}")
+    except ValueError:
+        return {}
+
+
+def _listed_files(db: Session, item: TrashItem) -> list[Path]:
+    """The files a trashed folder holds that are this item's: the list made at trash time (older items: every file
+    in it), never a file inside another trash item."""
+    root = Path(item.trash_path)
+    snap = _snapshot(item)
+    if isinstance(snap.get("files"), list):
+        files = [root / rel for rel in snap["files"] if isinstance(rel, str) and ".." not in Path(rel).parts]
+    else:
+        files = [Path(d, n) for d, _ds, ns in os.walk(root) for n in ns]
+    others = [p for p in _other_trash_paths(db, item.id) if _inside(p, root) or p == root]
+    return [f for f in files if (f.is_file() or f.is_symlink()) and not any(f == o or _inside(f, o) for o in others)]
+
+
+def restore(db: Session, item: TrashItem) -> Audiobook:
+    a = db.get(Audiobook, item.audiobook_id) if item.audiobook_id else None
+    if a is None or not a.trashed or a.path != item.trash_path:
+        # ids come back; a row that is not this item's trashed audiobook is never pointed at its files
+        raise ValueError("The audiobook's record is gone")
+    src = Path(item.trash_path)
+    if not src.exists():
+        raise FileNotFoundError(f"No longer in the trash: {src}")
+    dest = Path(item.original_path)
+    snap = _snapshot(item)
+    if not a.is_folder:
+        move = move_single(src, dest, db=db)
+    elif snap.get("whole", True) and not any(_inside(p, src) for p in _other_trash_paths(db, item.id)):
+        move = move_folder(src, dest, db=db, audiobook_id=a.id)
+    else:  # its own files back next to the audiobooks that stayed in that folder
+        move = move_folder(src, dest, db=db, files=_listed_files(db, item), merge=True, audiobook_id=a.id)
+    iostats.record("file_move")
+    try:
+        a.trashed, a.missing, a.path = False, False, str(move.target)
+        from .trash import cover_file as trash_cover
+
+        trash_cover(item.id).unlink(missing_ok=True)
+        db.delete(item)
+        db.commit()
+    except BaseException:
+        db.rollback()
+        move.undo()
+        raise
+    move.finish()
+    if a.is_folder and src.is_dir():
+        _prune(src)
+    audit.record("restore", None, src.name, src, move.target, audiobook=a.id)
+    return a
+
+
+def delete_files(item: TrashItem, db: Session | None = None) -> int:
+    """Deletes a trashed audiobook's files for good: exactly its own (the list made when it was trashed), never a
+    file of another trash item lying inside its folder, never a folder that still holds something. Bytes freed."""
+    path = Path(item.trash_path)
+    if path.is_file() or path.is_symlink():
+        freed = path.lstat().st_size
+        path.unlink()
+        return freed
+    if not path.is_dir():
+        return 0
+    if db is None:
+        from ..db import session_scope
+
+        with session_scope() as own:
+            files = _listed_files(own, item)
+    else:
+        files = _listed_files(db, item)
+    freed = 0
+    for f in files:
+        try:
+            freed += f.lstat().st_size
+            f.unlink()
+        except FileNotFoundError:
+            continue
+    _prune(path)
+    return freed
+
+
+# --- signed addresses for external players ------------------------------------------------------------------
+
+SECRET = "_audio_url_secret"
+TOKEN_RE = re.compile(r"[0-9]{1,12}\.[0-9]{1,12}\.[0-9]{1,12}\.[0-9a-f]{32}", re.ASCII)
+
+
+def _secret(db: Session) -> bytes:
+    value = settings_store.get_setting(db, SECRET)
+    if not value:
+        value = secrets.token_hex(32)
+        settings_store.set_setting(db, SECRET, value)
+        db.commit()
+    return str(value).encode()
+
+
+def _mac(db: Session, payload: str, scope: str) -> str:
+    """A ``scope`` ("video") keeps the addresses of another kind of item apart: a video course's token
+    never opens the audiobook with the same id (audiobooks keep the 0.73 form, no scope)."""
+    text = f"{scope}:{payload}" if scope else payload
+    return hmac.new(_secret(db), text.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def sign(db: Session, user_id: int, audiobook_id: int, *, days: float = LINK_DAYS, now: float | None = None,
+         scope: str = "") -> str:
+    exp = int((now if now is not None else time.time()) + days * 86400)
+    payload = f"{user_id}.{audiobook_id}.{exp}"
+    return f"{payload}.{_mac(db, payload, scope)}"
+
+
+def verify(db: Session, token: str, audiobook_id: int, *, now: float | None = None, scope: str = "") -> User | None:
+    """The user a stream address was made for, when it is genuine, for this audiobook and not expired."""
+    # 0.74 (security hardening): only the shape sign() makes, ASCII only (a non-ASCII token made compare_digest raise
+    # TypeError -> 500; int() also takes non-ASCII digits); the MACs compared as bytes
+    if not TOKEN_RE.fullmatch(token or ""):
+        return None
+    uid, aid, exp, mac = token.split(".")
+    user_id, token_book, expires = int(uid), int(aid), int(exp)
+    if token_book != audiobook_id or expires < (now if now is not None else time.time()):
+        return None
+    good = _mac(db, f"{uid}.{aid}.{exp}", scope)
+    if not hmac.compare_digest(good.encode("ascii"), mac.encode("ascii")):
+        return None
+    return db.get(User, user_id)
+
+
+def reset_links(db: Session) -> None:
+    """Every address handed out so far stops working (a new key)."""
+    settings_store.set_setting(db, SECRET, secrets.token_hex(32))
+    db.commit()

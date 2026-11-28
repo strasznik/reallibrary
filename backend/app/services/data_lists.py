@@ -1,0 +1,415 @@
+"""Shipped name-recognition lists (``app/data/*.json``) and the per-install overlays on top of them.
+
+Each data file holds one list (or, for ``source_tags``, one small table) plus an ``_about`` text that says what it is
+for and how to contribute. The files are read and checked once at start (``load_all``, called by
+``main.bootstrap``): a broken file stops the start with a message naming the file and the problem, instead of the
+app quietly recognising less.
+
+Every name-recognition list has an overlay setting (``extra_*``, Admin -> Settings -> Name recognition lists): entries one install
+needs on top of the shipped list. A consumer always uses ``merged(name)`` = shipped + overlay, so a fresh install
+behaves by the shipped lists and an install with an overlay keeps its own additions. The overlays are kept in
+memory and read again after a settings save (``invalidate``, also called by ``settings_store`` when one is written).
+The default book types (``book_types_<language>``) have none: they are only the default of the ``book_types`` setting,
+which is itself the install's editable list.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+MAX_ENTRY = 120  # characters of one entry (overlay or shipped)
+MAX_OVERLAY = 2000  # entries of one overlay
+
+
+class DataFileError(RuntimeError):
+    """A shipped data file is missing, is not JSON, or has the wrong shape."""
+
+
+@dataclass(frozen=True)
+class Spec:
+    file: str
+    overlay: str | None  # the setting with this install's additions
+    case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
+    # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
+    # of strings: non_publishers)
+    shape: str = "words"
+
+
+SPECS: dict[str, Spec] = {
+    "shop_suffixes": Spec("shop_suffixes.json", "extra_shop_suffixes", "lower"),
+    "tag_stop_words": Spec("tag_stop_words.json", "extra_tag_stop_words", "lower"),
+    "tag_markers": Spec("tag_markers.json", "extra_tag_markers", "upper"),
+    "scan_words": Spec("scan_words.json", "extra_scan_words", "lower"),
+    "source_tags": Spec("source_tags.json", "extra_source_tags", "keep", "source"),
+    "publisher_aliases": Spec("publisher_aliases.json", "extra_publisher_aliases", "keep", "publishers"),
+    "non_publishers": Spec("non_publishers.json", "extra_non_publishers", "keep", "sections"),
+    # the starter book tags of each install language; one overlay for the install's own language
+    "book_tags_en": Spec("book_tags_en.json", "extra_book_tags"),
+    "book_tags_pl": Spec("book_tags_pl.json", "extra_book_tags"),
+    # the default book types of each install language: the starting value of the ``book_types`` setting, which is
+    # the install's own list once saved (Admin -> Libraries -> Book types), so no overlay
+    "book_types_en": Spec("book_types_en.json", None),
+    "book_types_pl": Spec("book_types_pl.json", None),
+}
+OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
+SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
+NON_PUBLISHER_KEYS = ("placeholders", "self_publishing", "shops")
+PUBLISHER_FIELDS = {"name", "aliases", "parent", "country", "kinds", "adult", "source"}
+
+_lock = threading.Lock()
+_shipped: dict[str, object] = {}
+_overlays: dict[str, tuple[str, ...]] = {}
+_merged: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {}
+
+
+# --- shipped files ------------------------------------------------------------------------------------------------
+
+def _problem(spec: Spec, text: str) -> DataFileError:
+    return DataFileError(f"app/data/{spec.file}: {text}")
+
+
+def _norm(spec: Spec, value: str) -> str:
+    value = " ".join(value.split())
+    return value.lower() if spec.case == "lower" else value.upper() if spec.case == "upper" else value
+
+
+def _strings(spec: Spec, items, where: str) -> tuple[str, ...]:
+    if not isinstance(items, list):
+        raise _problem(spec, f"'{where}' must be a list of texts")
+    out: list[str] = []
+    seen: set[str] = set()
+    for i, item in enumerate(items):
+        if not isinstance(item, str) or not item.strip():
+            raise _problem(spec, f"'{where}' entry {i + 1} must be a non-empty text")
+        if len(item) > MAX_ENTRY:
+            raise _problem(spec, f"'{where}' entry {i + 1} is longer than {MAX_ENTRY} characters")
+        value = _norm(spec, item)
+        if value.casefold() in seen:
+            raise _problem(spec, f"'{where}' lists {item!r} twice")
+        seen.add(value.casefold())
+        out.append(value)
+    return tuple(out)
+
+
+def _parse(spec: Spec, data) -> object:
+    if not isinstance(data, dict):
+        raise _problem(spec, "the file must hold one JSON object")
+    if not isinstance(data.get("_about"), str) or not data["_about"].strip():
+        raise _problem(spec, "'_about' (what the list is for and how to contribute) is missing")
+    if spec.shape == "words":
+        return _strings(spec, data.get("items"), "items")
+    if spec.shape == "publishers":
+        return _publishers(spec, data.get("publishers"))
+    if spec.shape == "sections":
+        out_words: list[str] = []
+        for key in NON_PUBLISHER_KEYS:
+            if key not in data:
+                raise _problem(spec, f"'{key}' is missing")
+            out_words.extend(_strings(spec, data[key], key))
+        return _unique_keys(spec, out_words)
+    out: dict[str, object] = {}
+    for key in SOURCE_KEYS:
+        if key not in data:
+            raise _problem(spec, f"'{key}' is missing")
+    out["groups"] = _strings(spec, data["groups"], "groups")
+    out["sites"] = _strings(spec, data["sites"], "sites")
+    out["editions"] = _strings(spec, data["editions"], "editions")
+    patterns = []
+    if not isinstance(data["patterns"], list):
+        raise _problem(spec, "'patterns' must be a list of {regex, meaning}")
+    for i, entry in enumerate(data["patterns"]):
+        if not isinstance(entry, dict) or not isinstance(entry.get("regex"), str) \
+                or not isinstance(entry.get("meaning"), str) or not entry["meaning"].strip():
+            raise _problem(spec, f"'patterns' entry {i + 1} needs a 'regex' and a 'meaning'")
+        try:
+            patterns.append(re.compile(entry["regex"]))
+        except re.error as exc:
+            raise _problem(spec, f"'patterns' entry {i + 1}: not a valid regular expression ({exc})") from None
+    out["patterns"] = tuple(patterns)
+    return out
+
+
+def _unique_keys(spec: Spec, values) -> tuple[str, ...]:
+    """Entries that are one name for the publisher lists (case, diacritics, punctuation, legal form) only once."""
+    from .publisher_list import publisher_key
+
+    seen: dict[str, str] = {}
+    for value in values:
+        key = publisher_key(value)
+        if key in seen:
+            raise _problem(spec, f"{value!r} is the same name as {seen[key]!r}")
+        seen[key] = value
+    return tuple(values)
+
+
+def _publishers(spec: Spec, items) -> tuple:
+    """The publisher list: one object per publisher (see the file's _about). Checked: the fields and their types, no
+    spelling (name or alias, compared as ``publisher_list.publisher_key``) that belongs to two publishers or twice to
+    one, every parent a publisher of the list and no circle of parents."""
+    from .publisher_list import KINDS, Entry, publisher_key
+
+    if not isinstance(items, list) or not items:
+        raise _problem(spec, "'publishers' must be a list of publishers ({\"name\": ..., \"aliases\": [...]})")
+    entries: list[Entry] = []
+    owner: dict[str, str] = {}  # key of a spelling -> the publisher it belongs to
+    for i, item in enumerate(items):
+        where = f"publisher {i + 1}"
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
+            raise _problem(spec, f"{where} needs a 'name'")
+        name = " ".join(item["name"].split())
+        where = f"publisher {name!r}"
+        unknown = set(item) - PUBLISHER_FIELDS
+        if unknown:
+            raise _problem(spec, f"{where}: unknown field {sorted(unknown)[0]!r}")
+        if len(name) > MAX_ENTRY:
+            raise _problem(spec, f"{where}: the name is longer than {MAX_ENTRY} characters")
+        aliases = _strings(spec, item.get("aliases", []), f"{name}.aliases")
+        parent = item.get("parent")
+        if parent is not None and (not isinstance(parent, str) or not parent.strip()):
+            raise _problem(spec, f"{where}: 'parent' must be a publisher's name")
+        country = item.get("country")
+        if country is not None and (not isinstance(country, str) or not re.fullmatch(r"[A-Z]{2}", country)):
+            raise _problem(spec, f"{where}: 'country' must be a two-letter code in capitals (ISO 3166-1, e.g. US)")
+        kinds = item.get("kinds", [])
+        if not isinstance(kinds, list) or not all(k in KINDS for k in kinds) or len(set(kinds)) != len(kinds):
+            raise _problem(spec, f"{where}: 'kinds' must list some of {', '.join(KINDS)}")
+        adult = item.get("adult", False)
+        if not isinstance(adult, bool):
+            raise _problem(spec, f"{where}: 'adult' must be true or false")
+        source = item.get("source")  # the public page that confirms the entry: every entry has one
+        if not isinstance(source, str) or not re.match(r"https://\S+$", source):
+            raise _problem(spec, f"{where}: 'source' (an https:// page that confirms it) is missing")
+        for spelling in (name, *aliases):
+            key = publisher_key(spelling)
+            if not key:
+                raise _problem(spec, f"{where}: {spelling!r} has no letter or digit")
+            if key in owner:
+                other = owner[key]
+                raise _problem(spec, f"{where}: {spelling!r} is already "
+                               + ("listed for it" if other == name else f"a spelling of {other!r}"))
+            owner[key] = name
+        entries.append(Entry(name, aliases, " ".join(parent.split()) if parent else None, country, tuple(kinds),
+                             adult, source))
+    names = {publisher_key(e.name): e for e in entries}
+    for e in entries:
+        if e.parent is None:
+            continue
+        seen = {publisher_key(e.name)}
+        parent = names.get(publisher_key(e.parent))
+        if parent is None or parent.name != e.parent:
+            raise _problem(spec, f"publisher {e.name!r}: the parent {e.parent!r} is not a publisher's name in the list")
+        while parent is not None:
+            if publisher_key(parent.name) in seen:
+                raise _problem(spec, f"publisher {e.name!r}: its parents go round in a circle")
+            seen.add(publisher_key(parent.name))
+            parent = names.get(publisher_key(parent.parent)) if parent.parent else None
+    return tuple(entries)
+
+
+def load(name: str, directory: Path | None = None) -> object:
+    """One data file, read and checked (no cache): a tuple of strings, the publishers (``publisher_list.Entry``) or the
+    source table."""
+    spec = SPECS[name]
+    path = (directory or DATA_DIR) / spec.file
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise _problem(spec, "the file is missing") from None
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise _problem(spec, f"not readable JSON ({exc})") from None
+    return _parse(spec, data)
+
+
+def load_all(directory: Path | None = None) -> None:
+    """Reads and checks every data file once (start). DataFileError names the first broken one."""
+    loaded = {name: load(name, directory) for name in SPECS}
+    with _lock:
+        _shipped.clear()
+        _shipped.update(loaded)
+        _overlays.clear()
+        _merged.clear()
+
+
+def shipped(name: str):
+    if name not in _shipped:
+        value = load(name)
+        with _lock:
+            _shipped[name] = value
+    return _shipped[name]
+
+
+# --- overlays ------------------------------------------------------------------------------------------------------
+
+def invalidate() -> None:
+    """The overlays are read again at their next use (a settings save, a restore, tests)."""
+    with _lock:
+        _overlays.clear()
+        _merged.clear()
+
+
+def _overlay(name: str) -> tuple[tuple[str, ...], bool]:
+    """(the overlay, whether it was read): no database yet (code run before the app's start, a migration before
+    the settings table) gives an empty overlay that is asked again next time."""
+    key = SPECS[name].overlay
+    if key is None:
+        return (), True
+    hit = _overlays.get(key)
+    if hit is not None:
+        return hit, True
+    from ..settings_store import read
+
+    try:
+        raw = read(key)
+    except Exception:  # noqa: BLE001 - no usable database: the shipped list alone, read again at the next use
+        log.debug("overlay %s not readable now", key, exc_info=True)
+        return (), False
+    try:
+        value = tuple(clean_overlay(key, raw))
+    except ValueError:
+        log.warning("Setting %s has an unusable value: only the shipped list is used (Admin -> Settings)", key)
+        value = ()
+    with _lock:
+        _overlays[key] = value
+    return value, True
+
+
+def overlay(name: str) -> tuple[str, ...]:
+    """The install's additions to the list ``name`` (memory; read from the settings at the first use)."""
+    return _overlay(name)[0]
+
+
+def _merge(name: str) -> tuple[tuple[str, ...], frozenset[str]]:
+    hit = _merged.get(name)
+    if hit is not None:
+        return hit
+    spec = SPECS[name]
+    extra, read_ok = _overlay(name)
+    out: list[str] = []
+    seen: set[str] = set()
+    for value in (*shipped(name), *(_norm(spec, v) for v in extra)):
+        if value.casefold() not in seen:
+            seen.add(value.casefold())
+            out.append(value)
+    hit = (tuple(out), frozenset(out))
+    if read_ok:
+        with _lock:
+            _merged[name] = hit
+    return hit
+
+
+def merged(name: str) -> tuple[str, ...]:
+    """Shipped entries, then the overlay's new ones (case-insensitive duplicates dropped)."""
+    return _merge(name)[0]
+
+
+def merged_set(name: str) -> frozenset[str]:
+    return _merge(name)[1]
+
+
+def clean_overlay(key: str, value) -> list[str]:
+    """An overlay as stored: a list of one-line texts (a newline-separated text is split), trimmed, empty lines and
+    case-insensitive repeats dropped. ValueError with a message for the admin panel on a bad value."""
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        value = value.splitlines()
+    if not isinstance(value, list):
+        raise ValueError(f"{key}: a list of texts is required")
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError(f"{key}: a list of texts is required")
+        item = " ".join(item.split())
+        if not item:
+            continue
+        if len(item) > MAX_ENTRY:
+            raise ValueError(f"{key}: an entry is longer than {MAX_ENTRY} characters")
+        if key == "extra_publisher_aliases":
+            aliases_line(item)  # "Name: alias, alias" or ValueError
+        if key in ("extra_publisher_aliases", "extra_non_publishers"):
+            from .publisher_list import publisher_key
+
+            if not publisher_key(item.partition(":")[0] if key == "extra_publisher_aliases" else item):
+                raise ValueError(f"{key}: an entry has no letter or digit")
+        if item.casefold() not in seen:
+            seen.add(item.casefold())
+            out.append(item)
+    if len(out) > MAX_OVERLAY:
+        raise ValueError(f"{key}: at most {MAX_OVERLAY} entries")
+    return out
+
+
+# --- the structured lists ------------------------------------------------------------------------------------------
+
+def aliases_line(line: str) -> tuple[str, list[str]]:
+    """An overlay line of publisher aliases: "Name to use: other spelling, other spelling"."""
+    name, sep, rest = line.partition(":")
+    aliases = [a.strip() for a in rest.split(",") if a.strip()]
+    if not sep or not name.strip() or not aliases:
+        raise ValueError(
+            "extra_publisher_aliases: write each line as “Name to use: other spelling, other spelling”")
+    return name.strip(), aliases
+
+
+def publisher_aliases() -> dict[str, tuple[str, ...]]:
+    """Name to use -> its other spellings, in effect on this install: the shipped list with the overlay's lines
+    (``publisher_list`` resolves names with it; imprints are publishers of their own, see ``publisher_list``)."""
+    from .publisher_list import table
+
+    out: dict[str, tuple[str, ...]] = {}
+    for entry in table().entries.values():
+        out[entry.name] = tuple(s for s in entry.spellings if s != entry.name)
+    return out
+
+
+@dataclass(frozen=True)
+class SourceTags:
+    words: tuple[str, ...]  # groups, sites and overlay entries, folded (lower case)
+    patterns: tuple[re.Pattern, ...]
+    sites: tuple[str, ...]
+    editions: frozenset[str]
+
+    def is_edition(self, text: str) -> bool:
+        return _fold_words(text) in self.editions
+
+    def is_source(self, text: str) -> bool:
+        """A parenthesised part that names where the file came from (a group, a site, a quality marker), and is
+        no edition or content information."""
+        text = (text or "").strip()
+        if not text or self.is_edition(text):
+            return False
+        if any(p.search(text) for p in self.patterns):
+            return True
+        folded = f" {_fold_words(text)} "
+        return any(f" {w} " in folded for w in self.words)
+
+
+def _fold_words(text: str) -> str:
+    """Lower case words joined by one space ("Zone-Empire" -> "zone empire", "GetComics.INFO" -> "getcomics info")."""
+    return " ".join(w for w in re.split(r"[^0-9a-z]+", (text or "").casefold()) if w)
+
+
+_source_cache: tuple[tuple, SourceTags] | None = None
+
+
+def source_tags() -> SourceTags:
+    """The source-tag table in effect (shipped + overlay), rebuilt when the overlay changed."""
+    global _source_cache
+    extra = overlay("source_tags")
+    if _source_cache is not None and _source_cache[0] == extra:
+        return _source_cache[1]
+    table = shipped("source_tags")
+    words = tuple(dict.fromkeys(w for w in (_fold_words(x) for x in (*table["groups"], *table["sites"], *extra)) if w))
+    value = SourceTags(words, table["patterns"], tuple(s.casefold() for s in table["sites"]),
+                       frozenset(_fold_words(e) for e in table["editions"]))
+    _source_cache = (extra, value)
+    return value

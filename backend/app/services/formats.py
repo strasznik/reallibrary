@@ -1,0 +1,140 @@
+"""Decides whether a file is a single issue, one-shot, TPB, omnibus or manga volume.
+
+Signals, strongest first: ComicInfo <Format>, explicit words in the file name
+(omnibus/TPB/HC/one-shot), ComicVine (one-issue volumes), then page count.
+In a manga library a collected book is a tankobon volume ("manga"), not a TPB.
+"""
+
+import re
+from pathlib import Path
+
+from ..models import FMT_ISSUE, FMT_MANGA, FMT_OMNIBUS, FMT_ONE_SHOT, FMT_STORY_ARC, FMT_TPB
+
+OMNIBUS_MIN_PAGES = 450
+COLLECTED_MIN_PAGES = 90
+# a "v03" this long is a collected volume; anything shorter numbered as an issue is a single issue
+VOLUME_MIN_PAGES = COLLECTED_MIN_PAGES * 0.66
+
+SINGLE = "single"
+COLLECTED = "collected"
+_CLASS = {FMT_ISSUE: SINGLE, FMT_ONE_SHOT: SINGLE, FMT_TPB: COLLECTED, FMT_OMNIBUS: COLLECTED, FMT_STORY_ARC: COLLECTED,
+          FMT_MANGA: COLLECTED}
+
+# "Story Arc", "story-arc", "StoryArc", "story_arc" in the name of a CBZ/CBR: the only way a file
+# becomes a story arc on its own; page count, ComicInfo.xml, ComicVine and the AI never make one
+_STORY_ARC_WORDS = re.compile(r"(?<![a-z])story[\s_-]*arcs?(?![a-z])", re.I)
+STORY_ARC_EXTS = (".cbz", ".cbr")
+
+
+def is_story_arc_name(name: str | Path | None) -> bool:
+    """A .cbz or .cbr whose file name says "story arc"."""
+    if not name:
+        return False
+    path = Path(str(name))
+    return path.suffix.lower() in STORY_ARC_EXTS and bool(_STORY_ARC_WORDS.search(path.stem))
+
+
+def format_class(fmt: str | None) -> str | None:
+    """"single" (issue, one-shot), "collected" (TPB, omnibus, manga volume) or None (book, artbook, unknown)."""
+    return _CLASS.get(fmt or "")
+
+
+def name_format(file_name: str | None) -> str | None:
+    """0.70: the format a file's own name states ("Omnibus", "TPB", "HC", "One-Shot"; ``parse_filename``'s hint), or
+    None. The user's word on the file: a series' other volumes never turn it into another format."""
+    if not file_name:
+        return None
+    from .filename_parser import parse_filename
+
+    return parse_filename(Path(str(file_name)).name).format_hint
+
+
+def own_format(fmt: str | None, file_name: str | None) -> str | None:
+    """0.70 ("the omnibus is another format, not a better version of the TPB"): the format a file is compared
+    by: ``fmt``, except that a name saying "Omnibus" is an omnibus whatever a page count, a "TPB" in ComicInfo.xml or
+    a series lead made of it (a TPB, unknown or no format)."""
+    if fmt in (None, "", "unknown", FMT_TPB) and name_format(file_name) == FMT_OMNIBUS:
+        return FMT_OMNIBUS
+    return fmt
+
+
+def evident_class(fmt: str | None, *, page_count: int, number_kind: str, filename_hint: str | None) -> str | None:
+    """Whether the file's own evidence already says single issue or collected edition, as detect_format read
+    it: a format word in the name, a collected format (detect_format never falls back to one: ComicInfo, the
+    name, ComicVine or the page count said so), or an issue-numbered file too short to collect anything
+    ("X 001 (2001)", 22 pages). None: only the fallback decided (a 70-page "X 003", a "v02" of a few
+    pages, an unread file), so a series' other volumes may decide."""
+    if filename_hint:
+        return format_class(filename_hint)
+    cls = format_class(fmt)
+    if cls == COLLECTED:
+        return cls
+    if cls == SINGLE and number_kind != "vol" and 0 < page_count < VOLUME_MIN_PAGES:
+        return cls
+    return None
+
+
+def _from_text(value: str | None) -> str | None:
+    if not value:
+        return None
+    v = value.lower()
+    if "omnibus" in v:
+        return FMT_OMNIBUS
+    if any(w in v for w in ("tpb", "trade", "hardcover", "hard cover", "graphic novel", "deluxe", "compendium", "collect")):
+        return FMT_TPB
+    if v.strip() in ("hc", "gn", "ogn", "tp"):
+        return FMT_TPB
+    if "one-shot" in v or "one shot" in v or "oneshot" in v:
+        return FMT_ONE_SHOT
+    if v.strip() in ("series", "issue", "single issue", "comic"):
+        return FMT_ISSUE
+    return None
+
+
+def detect_format(
+    *,
+    page_count: int,
+    filename_hint: str | None,
+    comicinfo_format: str | None,
+    number: str | None,
+    number_kind: str,
+    cv_volume_issue_count: int | None = None,
+    cv_volume_name: str | None = None,
+    manga: bool = False,
+) -> str:
+    fmt = _detect(page_count=page_count, filename_hint=filename_hint, comicinfo_format=comicinfo_format,
+                  number=number, number_kind=number_kind, cv_volume_issue_count=cv_volume_issue_count,
+                  cv_volume_name=cv_volume_name, manga=manga)
+    return manga_format(fmt, manga)
+
+
+def manga_format(fmt: str | None, manga: bool) -> str | None:
+    """A TPB in a manga library (or a sidecar/ComicInfo saying "TPB" for a manga) is a tankobon volume."""
+    return FMT_MANGA if manga and fmt == FMT_TPB else fmt
+
+
+def _detect(*, page_count: int, filename_hint: str | None, comicinfo_format: str | None, number: str | None,
+            number_kind: str, cv_volume_issue_count: int | None, cv_volume_name: str | None, manga: bool) -> str:
+    if fmt := _from_text(comicinfo_format):
+        # "Omnibus" in the name refines a generic "Trade Paper Back" from ComicInfo.xml
+        if fmt == FMT_TPB and filename_hint == FMT_OMNIBUS:
+            return FMT_OMNIBUS
+        return fmt
+    if filename_hint:
+        if filename_hint == "tpb" and page_count >= OMNIBUS_MIN_PAGES * 1.5:
+            return FMT_OMNIBUS  # e.g. "Deluxe/Compendium" with 1000+ pages
+        return filename_hint
+    if fmt := _from_text(cv_volume_name):
+        if fmt != FMT_ISSUE:
+            return fmt
+    if page_count >= OMNIBUS_MIN_PAGES:
+        return FMT_OMNIBUS
+    if page_count >= COLLECTED_MIN_PAGES:
+        return FMT_TPB
+    if number_kind == "vol" and (manga or page_count >= VOLUME_MIN_PAGES):
+        return FMT_TPB  # a manga "v01" is a tankobon volume
+    if cv_volume_issue_count == 1:
+        return FMT_ONE_SHOT
+    if number is None and page_count > 0:
+        return FMT_ONE_SHOT
+    return FMT_ISSUE

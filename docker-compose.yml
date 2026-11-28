@@ -1,0 +1,27 @@
+# docker compose up -d --build, then open http://<host>:8080: a setup wizard asks for the rest (docs/setup.md).
+# A .env file is optional (see .env.example): it sets the folders below, ports and defaults the wizard starts from.
+services:
+  reallibrary:
+    build: .
+    image: reallibrary:local
+    container_name: reallibrary
+    # files created in the library belong to this user (see PUID/PGID in .env)
+    user: "${PUID:-1000}:${PGID:-1000}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: ${TZ:-UTC}
+    ports:
+      - "${RC_PORT:-8080}:8080"
+      # HTTPS (Admin -> HTTPS): the app's own certificate on container port 8443
+      - "${RC_HTTPS_PORT:-8443}:8443"
+    volumes:
+      # library root: Comics/, Manga/, Dump/, _Trash/ (created on first start)
+      - ${LIBRARY_PATH:-./library}:/library
+      # database, covers, reader cache, backups — put it on an SSD if you can
+      - ${DATA_PATH:-./data}:/data
+    # lets a local AI server on the host (Ollama, LM Studio) be reached as host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped

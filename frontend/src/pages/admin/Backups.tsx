@@ -1,0 +1,134 @@
+// Admin -> Backups (moved out of pages/AdminPage.tsx in 0.90, a chunk loaded on first use).
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, RotateCcw, Save, Trash2, Upload } from "lucide-react";
+import { useRef, useState } from "react";
+import { api, uploadFile, type BackupInfo } from "../../api";
+import { Confirm } from "../../components/Modal";
+import { useRun, useToast } from "../../components/Toast";
+import { t } from "../../i18n";
+import { bytes, dateTime } from "../../util";
+import { NumberSetting, useSettings } from "../../components/SettingControls";
+
+export default function Backups() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const run = useRun();
+  const { settings: s, save } = useSettings();
+  const { data: backups } = useQuery({ queryKey: ["backups"], queryFn: () => api.get<BackupInfo[]>("/admin/backups"), refetchInterval: 5000 });
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [uploading, setUploading] = useState<number | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const create = async () => {
+    if (!(await run(() => api.post("/admin/backups")))) return;
+    toast(t("Creating a backup…"));
+    setTimeout(() => qc.invalidateQueries({ queryKey: ["backups"] }), 1500);
+  };
+  // restore/remove are called from Confirm, which reports a failure and keeps the dialog open
+  const restore = async (name: string) => {
+    await api.post(`/admin/backups/${encodeURIComponent(name)}/restore`);
+    toast(t("Restoring the backup — you may need to sign in again afterwards."), "success");
+    setTimeout(() => window.location.reload(), 4000);
+  };
+  const remove = async (name: string) => {
+    await api.del(`/admin/backups/${encodeURIComponent(name)}`);
+    toast(t("Deleted"), "success");
+    qc.invalidateQueries({ queryKey: ["backups"] });
+  };
+  const upload = async (file: File) => {
+    setUploading(0);
+    const ok = await run(() => uploadFile("/api/admin/backups/upload", file, setUploading), t("Backup uploaded — you can restore it now"));
+    if (ok) qc.invalidateQueries({ queryKey: ["backups"] });
+    setUploading(null);
+  };
+
+  return (
+    <div className="settings">
+      <section className="panel">
+        <div className="panel-title">{t("Database and settings backups")}</div>
+        <p className="muted small">
+          {t(
+            "A backup holds the database (reading progress, metadata, users) and settings — including the ComicVine key, so keep it safe. Comic files are not included.",
+          )}{" "}
+          {t("Last backup")}: {dateTime(s?.last_backup_at)}.
+        </p>
+        <div className="row gap-s wrap">
+          <button className="btn btn-primary" onClick={create}>
+            <Save size={16} /> {t("Back up now")}
+          </button>
+          <button className="btn" onClick={() => fileInput.current?.click()} disabled={uploading !== null}>
+            <Upload size={16} /> {uploading !== null ? t("Uploading {p}%", { p: Math.round(uploading * 100) }) : t("Upload a backup file")}
+          </button>
+          <input ref={fileInput} type="file" accept=".zip" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+        </div>
+        <div className="table-wrap mt">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t("File")}</th>
+                <th>{t("Size")}</th>
+                <th>{t("Date")}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {backups?.map((b) => (
+                <tr key={b.name}>
+                  <td className="break">{b.name}</td>
+                  <td className="nowrap">{bytes(b.size)}</td>
+                  <td className="nowrap">{dateTime(b.created_at)}</td>
+                  <td className="row gap-s nowrap">
+                    <a className="btn btn-small" href={`/api/admin/backups/${encodeURIComponent(b.name)}`} download title={t("Download")}>
+                      <Download size={14} />
+                    </a>
+                    <button className="btn btn-small" onClick={() => setRestoring(b.name)} title={t("Restore")}>
+                      <RotateCcw size={14} />
+                    </button>
+                    <button className="btn btn-small btn-danger-ghost" title={t("Delete")} onClick={() => setDeleting(b.name)}>
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {!backups?.length && (
+                <tr>
+                  <td colSpan={4} className="muted">
+                    {t("No backups yet.")}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {s && (
+        <section className="panel">
+          <div className="panel-title">{t("Automatic backups")}</div>
+          <NumberSetting id="set-auto_backup_days" label={t("Back up every")} hint={t("0 = off")} value={s.auto_backup_days} suffix={t("days")} onSave={(v) => save({ auto_backup_days: v })} />
+          <NumberSetting id="set-backup_keep" label={t("Keep")} value={s.backup_keep} suffix={t("latest backups")} onSave={(v) => save({ backup_keep: v })} />
+        </section>
+      )}
+      {restoring && (
+        <Confirm
+          title={t("Restore this backup?")}
+          text={t("The current database will be replaced with {name}. A safety backup of the current state is created first.", { name: restoring })}
+          confirmLabel="Restore"
+          danger
+          onConfirm={() => restore(restoring)}
+          onClose={() => setRestoring(null)}
+        />
+      )}
+      {deleting && (
+        <Confirm
+          title={t("Delete this backup?")}
+          text={t("{name} is deleted permanently. This cannot be undone.", { name: deleting })}
+          confirmLabel="Delete"
+          danger
+          onConfirm={() => remove(deleting)}
+          onClose={() => setDeleting(null)}
+        />
+      )}
+    </div>
+  );
+}

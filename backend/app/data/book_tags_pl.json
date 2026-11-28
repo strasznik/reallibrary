@@ -1,0 +1,25 @@
+{
+  "_about": "Starter tags for books on an install whose language is Polish (the same list as book_tags_en.json, in Polish): the AI's book tags prefer these and the tags the library already uses before it writes a new one (services/book_tags.py). To propose an addition, open a pull request that changes only this file and say where the entry is used (see docs/DEVELOPMENT.md, Contributing data). Entries an install needs only for itself go into its overlay setting instead (Admin -> Settings -> Name recognition lists).",
+  "items": [
+    "Fantasy",
+    "Fantastyka naukowa",
+    "Kryminał",
+    "Thriller",
+    "Horror",
+    "Romans",
+    "Powieść historyczna",
+    "Biografia",
+    "Historia",
+    "Nauka",
+    "Literatura popularnonaukowa",
+    "Technologia",
+    "Programowanie",
+    "Biznes",
+    "Psychologia",
+    "Poradnik",
+    "Podróże",
+    "Kuchnia",
+    "Sztuka",
+    "Dla dzieci"
+  ]
+}

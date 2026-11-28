@@ -1,0 +1,36 @@
+# RealLibrary DEV: the same image, folders and settings model as a normal install, on a placeholder collection
+# (dev/README.md), for testing locally. Nothing here touches a real library.
+#
+#   backend/.venv/bin/python dev/make_dev_library.py      # placeholder collection in dev/collection
+#   docker compose -f dev/docker-compose.yml up -d --build  # http://localhost:8090
+#
+# Layout: /collection with library/, dump/, _Trash/, a separate reader cache folder, a separate thumbnails folder
+# (covers, page previews), HTTP + HTTPS ports.
+name: reallibrary-dev
+
+services:
+  reallibrary:
+    build: ..
+    image: reallibrary:dev
+    container_name: reallibrary-dev
+    environment:
+      TZ: ${TZ:-UTC}
+      RC_LIBRARY_DIR: /collection/library
+      RC_DUMP_DIR: /collection/dump
+      RC_TRASH_DIR: /collection/_Trash
+      RC_READER_CACHE_DIR: /reader-cache
+      RC_THUMBS_DIR: /thumbs
+      # host ports browsers use; the app listens on 8080/8443 inside (RC_HTTP_LISTEN_PORT/RC_HTTPS_LISTEN_PORT,
+      # left at their defaults; RC_HTTP_PORT/RC_HTTPS_PORT never change them)
+      RC_PUBLIC_HTTP_PORT: "8090"
+      RC_PUBLIC_HTTPS_PORT: "8091"
+      RC_ALLOW_REGISTRATION: "true"
+      RC_WATCH_ENABLED: "true"
+    ports:
+      - "8090:8080"
+      - "8091:8443"
+    volumes:
+      - ./collection:/collection
+      - ./data:/data
+      - ./reader-cache:/reader-cache
+      - ./thumbs:/thumbs

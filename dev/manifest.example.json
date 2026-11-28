@@ -1,0 +1,215 @@
+[
+ {
+  "path": "dump/Star Ranger Omnibus Vol. 01 (2024) (digital).cbz",
+  "pages": 812,
+  "comicinfo": "<ComicInfo><Series>Star Ranger Omnibus</Series><Number>1</Number><Format>Trade Paper Back</Format></ComicInfo>"
+ },
+ {
+  "path": "library/Comics/Example Press/Captain Example/Captain Example - The Long Night Story Arc (2001).cbr",
+  "pages": 160,
+  "comicinfo": null,
+  "story_arc_list": [
+   "Captain Example (1997) #12-17",
+   "Captain Example Annual (1998) #1"
+  ]
+ },
+ {
+  "path": "dump/Moonlit Ranger 003 (2019).cbr",
+  "pages": 24,
+  "comicinfo": null
+ },
+ {
+  "path": "dump/Manga/Blade Garden v05 (2022).cbz",
+  "pages": 190,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Comics/Example Press/Captain Example/Captain Example 001 (1997).cbz",
+  "pages": 26,
+  "comicinfo": "<ComicInfo><Series>Captain Example</Series><Writer>Jane Writer</Writer></ComicInfo>"
+ },
+ {
+  "path": "library/Comics/Example Press/Captain Example/Captain Example 002 (1997).cbz",
+  "pages": 24,
+  "comicinfo": "<ComicInfo><Series>Captain Example</Series><Writer>Jane Writer</Writer></ComicInfo>"
+ },
+ {
+  "path": "library/Comics/Example Press/Captain Example (2026)/Captain Example v2026 001 (2026).cbz",
+  "pages": 30,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Comics/Example Press/Captain Example & Sidekick/Captain Example & Sidekick 001 (2024).cb7",
+  "pages": 28,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Comics/Indie/Night Patrol - The Deluxe Edition/Night Patrol - The Deluxe Edition (2020).cbz",
+  "pages": 284,
+  "comicinfo": "<ComicInfo><Series>Night Patrol</Series><Format>Trade Paper Back</Format><Characters>Night Owl [1440], Night Owl</Characters></ComicInfo>"
+ },
+ {
+  "path": "library/Manga/Hokuto Tales/Hokuto Tales v01 (2003).cbz",
+  "pages": 200,
+  "comicinfo": "<ComicInfo><Series>Hokuto Tales</Series><Number>1</Number><Manga>YesAndRightToLeft</Manga></ComicInfo>"
+ },
+ {
+  "path": "library/Artbooks/The Art of Example Game (2021).pdf",
+  "pages": 12,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Books/Example Writer/Exampleworld/Example Writer - The First Example (1999).epub",
+  "pages": 8,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Books/Example Writer/Example Writer - Short Examples.mobi",
+  "pages": 1,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Books/Example Writer/Exampleworld/Example Writer - The First Example (1999).pdf",
+  "pages": 8,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Books/Example Writer/Exampleworld/Example Writer - The First Example (1999).zip",
+  "pages": 0,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Books/Example Writer/Exampleworld/Example Writer - The First Example (1999) - maps.pdf",
+  "pages": 2,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Books/Example Writer/Exampleworld/Reading of the first example.mp3",
+  "pages": 0,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Books/Example Poet/Example Poet - Verses of Example.fb2.zip",
+  "pages": 1,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Books/Example Poet/Example Poet - Verses of Example.kepub",
+  "pages": 3,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Books/Example Scholar/Example Scholar - Scanned Example (1950).djvu",
+  "pages": 1,
+  "comicinfo": null
+ },
+ {
+  "path": "dump/Books/Example Notes.docx",
+  "pages": 1,
+  "comicinfo": null
+ },
+ {
+  "path": "dump/Books/Waiting Example.epub",
+  "pages": 4,
+  "comicinfo": null
+ },
+ {
+  "path": "dump/Books/example-shop-book-wydanie-ii-ann-example-shop.pdf",
+  "pages": 3,
+  "comicinfo": null
+ },
+ {
+  "path": "dump/Books/example-shop-book-wydanie-ii-ann-example.zip",
+  "pages": 0,
+  "comicinfo": null
+ },
+ {
+  "path": "library/Comics/Example Press/Captain Example TPB/Captain Example Vol. 1 (2016).cbz",
+  "pages": 140,
+  "comicinfo": "<ComicInfo><Series>Captain Example</Series><Number>1</Number><Volume>2016</Volume><Format>Trade Paper Back</Format><Writer>Sam Author</Writer></ComicInfo>"
+ },
+ {
+  "path": "library/Comics/Example Press/Captain Example TPB/Captain Example Vol. 1 (1999).cbz",
+  "pages": 160,
+  "comicinfo": "<ComicInfo><Series>Captain Example</Series><Number>1</Number><Volume>1999</Volume><Format>Trade Paper Back</Format><Writer>Jane Writer</Writer></ComicInfo>"
+ },
+ {
+  "path": "dump/Manga/Kaze Monogatari v01 (2019).cbz",
+  "pages": 12,
+  "comicinfo": null,
+  "sample_pages": "ja"
+ },
+ {
+  "path": "dump/Comics/Night Patrol 004 (2008).cbz",
+  "pages": 12,
+  "comicinfo": null,
+  "sample_pages": "en_sfx"
+ },
+ {
+  "path": "library/Audiobooks/Example Author/Example Audio Tale/01 Example Audio Tale.mp3",
+  "audio_seconds": 1800
+ },
+ {
+  "path": "library/Audiobooks/Example Author/Example Audio Tale/02 Example Audio Tale.mp3",
+  "audio_seconds": 1750
+ },
+ {
+  "path": "library/Audiobooks/Other Author/Chaptered Example/Chaptered Example.m4b",
+  "audio_seconds": 36000
+ },
+ {
+  "path": "dump/Audiobooks/Waiting Author - Waiting Example (czyta Example Voice)/01.mp3",
+  "audio_seconds": 900
+ },
+ {
+  "path": "library/Videos/Example Platform/Example Course/01 - Introduction/01 - Welcome.mp4",
+  "video_seconds": 312
+ },
+ {
+  "path": "library/Videos/Example Platform/Example Course/01 - Introduction/01 - Welcome.srt"
+ },
+ {
+  "path": "library/Videos/Example Platform/Example Course/02 - Basics/02 - First Steps.mkv",
+  "video_seconds": 1204
+ },
+ {
+  "path": "library/Videos/Example Platform/Example Course/Attachments/Example slides.pdf"
+ },
+ {
+  "path": "library/Videos/Example Platform/Example Course/Attachments/Example code.zip"
+ },
+ {
+  "path": "dump/Videos/Waiting Example Course/Lesson 1.mp4",
+  "video_seconds": 600
+ },
+ {
+  "path": "library/Podcasts/Example Talk Show/2024-01-05 Pilot.mp3",
+  "audio_seconds": 1500
+ },
+ {
+  "path": "library/Podcasts/Example Talk Show/2024-02-10 Studio Visit.mp4",
+  "video_seconds": 2400
+ },
+ {
+  "path": "dump/Podcasts/Waiting Example Show/Episode 1.mp3",
+  "audio_seconds": 1200
+ },
+ {
+  "path": "library/Magazines/Example Monthly/2024/Example Monthly 041 (2024-05).pdf",
+  "pages": 84
+ },
+ {
+  "path": "library/Magazines/Example Monthly/2024/Example Monthly 041 (2024-05).epub"
+ },
+ {
+  "path": "library/Magazines/Example Monthly/Specials/Example Monthly - Best of Example (2023).pdf",
+  "pages": 132
+ },
+ {
+  "path": "dump/Magazines/Example Monthly 042 (2024-06).pdf",
+  "pages": 84
+ },
+ {
+  "path": "dump/Books/lm243_epub.epub"
+ }
+]

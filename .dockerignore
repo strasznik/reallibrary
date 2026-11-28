@@ -1,0 +1,41 @@
+# Keep the build context small and free of secrets / user data.
+
+# VCS & tooling
+.git
+.github
+.gitignore
+.dockerignore
+.vscode
+.idea
+**/.DS_Store
+
+# Secrets — configuration is passed at runtime (env_file / environment)
+.env
+.env.*
+!.env.example
+
+# Runtime data and local libraries (mounted as volumes, never baked in)
+data
+library
+
+# Python artefacts
+**/__pycache__
+**/*.py[cod]
+**/.venv
+**/venv
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+backend/tests
+
+# Node artefacts (frontend is built inside the image)
+**/node_modules
+frontend/dist
+**/*.tsbuildinfo
+**/npm-debug.log*
+
+# Docs and compose files are not needed inside the image
+docs
+docker-compose*.yml
+*.md
+!HISTORY.md

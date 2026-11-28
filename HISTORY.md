@@ -1,0 +1,959 @@
+# History
+
+What was added or changed in each version of RealLibrary (RealComics until 0.03). The current version is in [`VERSION`](VERSION).
+
+New work is recorded under **Unreleased**. When a release is made the version goes up one step: the part
+after "1." is a counter that goes up by one (1.0, 1.1, ..., 1.9, 1.10, 1.11, ...); the Unreleased entries then
+move under the new version heading (with the date) and `VERSION` is updated. 1.0 is the first public release;
+the 0.x versions below are the history before it.
+
+## Unreleased
+
+## 1.0 (2026-11-28)
+
+### Features
+- File names of new comics: a cover date written as yyyymm after the number ("Title_001_195211"), "#nn" for an issue without a number with "(Publisher, 1951)", and a year followed by a quality marker and other source tags ("Title_035_1947_c2c_...") are read as series, number, year, month and publisher. Files already in a library keep how they were read.
+- Magazines: an issue can be switched between special and regular on its page (the choice is kept by rescans), and names such as "Title Vol. 1 No. 1", "TitleVolume01Number01" or "Title v01n01" are read as volume and issue number.
+- A ready-made Docker image for `linux/amd64` and `linux/arm64` is published with every release (`ghcr.io/strasznik/reallibrary`, tags `latest` and the version); the README starts with a short `docker-compose.yml` that uses it. An image without RARLAB's `unrar` (freeware, not free software) is built with `--build-arg WITH_UNRAR=0`.
+- Podcasts, an optional library kind (offered unticked in the setup wizard, or added in Admin -> Libraries): one folder is one podcast and its audio and video files are the episodes (an audio and a video file of the same name are one episode). Files come from the podcast's folder, `Dump/Podcasts` or "Add episodes" on its page; nothing is downloaded. Episodes go by the date or number in their names or tags, newest or oldest first per user; audio episodes play in the audiobook player and video episodes in the video player, with the position and a heard mark per episode and user, a Home shelf, search, an M3U playlist, trash and restore. "Extract the audio" (one episode or all videos of a podcast, a stoppable background job) makes an audio file next to the video with ffmpeg, keeping the sound as it is when it can (AAC, MP3, Opus, Vorbis, FLAC) or converting it to AAC, checks it before it gets its name and never replaces a file; afterwards "Delete the video, keep the audio" moves the video to the trash after a confirmation.
+- New installs start with the automatic ISBN lookup and online audiobook covers off unless chosen (the setup wizard still asks). Existing installs keep both lookups as they were.
+- The notices administrators see above every page (values waiting for review or data to fill in after an update, the AI sign-in, a missing reader cache or thumbnails disk) have a "Hide this notice" button. A hidden notice stays hidden for that account on every device until it has something new to say: more or newer values to review, more comics to fill in, a new sign-in problem, a disk that came back and went away again. The badge next to "Admin panel" and Admin -> Updates keep showing everything.
+- Book types: a new install starts with a default list of twelve types in its install language (Fiction, IT, Psychology and self-development, Science and technology, Biography and reportage, Business and finance, Languages, Games, History, Cooking, Travel, Art and crafts; in Polish for a Polish install), shipped as data files and stored at the end of the setup wizard, so a later version's list never changes them. A list you saved is never replaced and no book's type is renamed; an existing install that never saved its list keeps the types its books already carry.
+- Install language: the language chosen on the setup wizard's first screen is kept for good and names the folders the app writes for your own notes and files (English: "My notes" with "Note.md", "Images" and "Files"; Polish: "Moje" as before) and the language of the tags the AI gives books. Installs set up before keep the Polish names and tags. Folders of your own notes in either language are never scanned as library content.
+- The AI's book tags follow the install language and prefer about twenty general starter tags (genres and subjects) when none of the library's own tags fits; catalogue subjects from ISBN lookups become tags in the same language.
+- OCR languages of a new install default to English plus the install language (eng, or eng+pol); the wizard still offers the choice and existing installs keep theirs.
+- The lists the app uses to read file names and tags (e-book shop names, release groups and download sites, scan words, markers of other tools, words that are no tag, starter book tags, publisher spellings) ship as data files anyone can extend through a pull request, and Admin -> Settings -> Advanced -> Name recognition lists adds an install's own entries on top of them.
+- The setup wizard's welcome screen says that RealLibrary organises and plays your own files: it downloads no comics, books, audio or video, and optional lookups fetch only metadata, covers and, on request, subtitles of video lessons.
+- Magazines: more well-known titles are recognised in file names (computing, games, science, news, film, music and photography magazines in several languages).
+- The test scripts that sign in and change data (`scripts/smoke_api.py`, `scripts/ui_*.py`) run only with `--i-know-this-writes` or `RC_ALLOW_DESTRUCTIVE=1`; `smoke_api.py` also stops on an instance that has AI providers or a library that is not the sample library, unless `--even-if-in-use` is given.
+- Licence: GPL-3.0-or-later.
+- Admin -> Libraries -> "Move to another folder / disk" for every library and the Dump: the app measures the library (every file on disk, also notes, sidecars and covers) and the free space, copies it file by file with a read-back check, copies again any file that changed during the copy (a copy counts only while the original is exactly as it was when the copy was checked; recently written files are compared by checksum once more), and switches every stored path at once only when every file is verified in the new folder, so progress, covers and metadata stay; a stopped or interrupted copy continues where it stopped. The old copy is removed only on request, file by file, after both its copy in the new folder and the old file itself are read back and match; nothing is removed while the old folder leads to the new one (a link, a bind mount, the same disk mounted twice) or a library or one of the app's folders uses it, and a library cannot be pointed at the old copy while it is tracked. Or "I moved the files myself": the app checks the new folder for every file the library lists (also audiobook tracks, video lessons, subtitles, attachments and podcast episodes), lists what is missing and looks again at the switch. A disk that goes away during a move never counts as deleted files: the copy works only from the folder it measured (checked before every comparison and right before the switch), stops instead of dropping anything when many files vanish at once or a folder cannot be read, and checks every file the library lists in both folders before the switch; a file that leaves the library's folder after it was copied keeps its copy in the new folder (never deleted by the move; the result names such files and the list can be downloaded), the limit on vanished files counts every file the move saw go over all its comparisons, and a confirmation on the Libraries page ("These files were removed on purpose", "The folder is right") covers exactly the files or folder that stop showed (another set, even as large, asks again; any other action drops it). Copies kept of files that left the library are checked like every other copy (in every round, and read back by "Check again" and by a move taken up again): one that changed in the new folder is never deleted and never used silently, the switch stops and names it until confirmed ("Switch with these copies as they are"; the dialog, the guide and one log line per file say that a later library scan shows such a file again as a normal item, so it should be replaced or deleted; the confirmation covers each copy's size and date as shown and does not survive a cancel or a restart of the move), a changed copy put back exactly as written is kept again by "Check again", a kept copy that cannot be read is left as it is (the step stops and says so), and a kept copy is never removed when its name comes back as a folder. The result names kept copies that may hold an older version of their file apart from the sound ones. Every stop that asks for a confirmation offers its full list of files as a download (the link shows only when the stop carries that list), and a switch refused at the last check leaves the new folder writable. Cancelling with the removal of the partial copy removes a copy only while its original is unchanged since the copy was checked and, read again in full, matches the copy's checksum (this takes about as long as the copy did and is a stoppable job with its progress on the page; an original that cannot be read, reads back different, was truncated, replaced or changed keeps its copy, listed with the reason), looks at the library's folder before every removal and removes nothing while that folder is not the measured one or cannot be read. A placeholder cut off by a crash on a share without atomic rename is recognised when the move had noted it (an empty one only with the status change time it was created with, so an empty file made later at that name is never removed; otherwise the list names the file and what to do). "I moved the files myself" counts an empty file whose size the library does not know as different, the switch dialog says when only names and sizes were compared and offers the full comparison of contents first, and it also says when a comparison that was asked for could not reach some files.
+
+- A shared list of several hundred publishers (comics, manga, books, magazines, audiobooks, video courses) makes their spellings one name on new items and Dump proposals: "Marvel Comics", "Marvel Worldwide, Inc." become "Marvel", "Kodansha USA" and "講談社" become "Kodansha", "Egmont Polska" becomes "Egmont". Imprints stay publishers of their own (Vertigo is not DC), a name you locked or merged yourself never changes, and a publisher the library already writes another way keeps that spelling until you merge it, also when only its folder writes it so (a library pointed at an existing "Publisher/Series" tree): its files and the new volumes of its series stay in that folder. Existing names are only proposed: Admin -> Tools -> Publisher names lists the list's merges for books (with undo) and for comic publishers (a click queues the publisher merge).
+- Placeholders ("Unknown", "[s.n.]", "n/a"), self-publishing services ("Independently published", "CreateSpace") and shops in a publisher field mean no publisher on new items; a text naming two known companies ("Marvel Comics / Dynamite Entertainment") keeps the first. Admin -> Settings -> Advanced -> Name recognition lists gets "Values that are no publisher" for an install's own additions; "Publisher spellings" now takes effect.
+- File names: more well-known markers are left out of tags (c2c, HQ / Hi-Res, page widths such as 1920px, video resolutions and codecs, e-book format and Retail markers, "... Scans" scanlation group names, a few e-book and course download sites), and more edition texts are always kept (Director's Cut, Collector's Edition, Uncensored, Black and White, ...).
+- The settings search also finds the install language, every name recognition list and "Move a library to another folder or disk" (Admin -> Libraries), by English and Polish words.
+### Fixes
+- The web check of comics the AI filled alone while ComicVine was unavailable (its job, result and Diagnostics label) is described in those words.
+- E-book reader: a section whose own CSS hides a heading far outside the page (as the imprint and colophon of Standard Ebooks books do) no longer turns into dozens of blank pages; such an element stays readable by screen readers and takes no room.
+- Actions that need a service the install has not set up (AI providers, a ComicVine API key, a Whisper server for subtitles) follow one rule: hidden for users, and shown switched off for administrators with a hint naming where to set the service up. Installs with the services set up show every action as before.
+- Video courses show lesson and chapter titles without the ordering number their file and folder names start with ("01 - Title" shows as "Title"); files and stored names are unchanged.
+- Audiobook covers are shown whole on the tiles and the audiobook page instead of cropped to a portrait shape, so a square cover keeps its title readable.
+- A new audiobook whose tags hold only a web address as the comment gets no description.
+- Dump: an empty publisher field says "No publisher" instead of a grey "Unknown Publisher" that looked like a value (the destination below still shows the "Unknown Publisher" folder such files go to).
+- Setup wizard: "Back to the summary" stays after a page reload while an answer is being changed from the summary.
+- Settings search matches whole words from their start ("cover" no longer finds "discover"), and settings found only through a word their long explanation mentions in passing are left out when others are found by their names: "cover" no longer lists "Allow spoilers", "Look up books by ISBN online" or "Move a library to another folder or disk".
+- New files and Dump proposals take the year their file name states in brackets also before 1930 ("Title (1913)", "Title 001 (1895)", a magazine's "(1857-01-03)"): such a year was dropped before, so a PDF's creation date or nothing at all became the year. An e-book's year in brackets in its file name now wins over the e-book edition's date inside the file, and an EPUB's original-publication date over its edition date. Files already in a library keep how they were read.
+- The volumes of one book cycle (an EPUB series, a Calibre series) become one series in the Books library whatever the years of their e-book editions, starting in the earliest volume's year; a new volume dated earlier than the series no longer starts a series of its own.
+- A setup finished with "No AI" and "No ComicVine" no longer shows "Custom" with warnings in Admin -> Settings: the automatic AI work is switched off with it and a new choice "ISBN lookup only" names that state; warnings about a library kind the install does not have (such as "Track new manga volumes" without a manga library) are left out.
+- The search box on Home says "Search the library…" instead of naming only comics and manga.
+- The audiobook page keeps a gap between the description and the chapter list.
+- "Look for new files" says when a new audiobook, video course or podcast folder in the Dump is still being copied (it is read once the copy ends, without a second scan) and counts the audiobooks, courses and podcasts it added.
+- Admin -> Libraries shows the real number of audiobooks, video courses and podcasts instead of "0 files", and counts every library the way the sidebar does.
+- Magazines: the "special" flag no longer sticks to an issue after a rename, a move into its year folder or a refreshed Dump proposal; it follows the current name unless set by hand.
+- E-books whose package gives the author several roles (for example author plus annotator) are no longer imported as "Unknown Author": a creator is an author when any of its roles is author.
+- Home no longer says "Your library is empty" when the libraries hold only audiobooks, video courses or podcasts.
+- The plain-http address for e-paper readers (My account -> Reading apps) no longer assumes fixed ports: every signed-in user gets the server's own http address, also on https.
+- The trash folder's error message gives an example path that matches the sample compose file.
+- Help texts name no prices, dates or real shop names (Brave Search, Dump proposals, book names, book types).
+- When the collection is mounted under a new name, audiobooks, video courses, notes folders, variant covers, stored Dump edits and waiting jobs follow the new paths too (before, only libraries, comics, the trash and Dump proposals did).
+
+## 0.105 (2026-11-27)
+
+### Features
+- Search in settings from anywhere: the search field sits in the header of every Admin tab, and administrators open the same search on any page with Ctrl+K (Cmd+K on a Mac) or "/" (arrow keys and Enter choose, Esc closes). Settings are also found by other words for them, in English and Polish (e.g. "pamięć podręczna", "bufor", "miniatury", "kosz", "hasło", "certyfikat", "LLM", "kopia zapasowa"), and the best matches come first.
+
+## 0.104 (2026-11-27)
+
+### Fixes
+- Background jobs: a slow write of the held Dump follow-up could stall every job lane for a moment, and stopping a job could fail meanwhile (two parts of the job queue shared one lock by mistake).
+
+## 0.103 (2026-11-26)
+
+### Fixes
+- Setup wizard hardening: every answer is checked before Finish changes anything, a refused or repeated Finish leaves no half-made setup, unusable folders and unknown AI providers get a clear message, and "Change" on the summary walks the screens the new answer needs.
+- Setup wizard: a stalled local AI model download ends with an error, keys are never kept in the browser, saved progress survives reloads and other builds, and the Polish translation of the wizard was corrected.
+- "Behind an HTTPS reverse proxy" can no longer be switched on while the app is open over plain http, which would have made signing in impossible.
+- OpenRouter: running out of credits moves AI work to the next provider, the model list shows prices correctly, and only providers really on openrouter.ai are converted to OpenRouter.
+- External web search results can no longer pose as instructions to the AI; small fixes to the settings summary, library path checks and the shown http address.
+
+## 0.102 (2026-11-26)
+
+### Features
+- First-run setup wizard: a fresh install asks one question per screen (language and colours, administrator account, disks and cache, a folder per kind of file, Dump, trash, scanning, AI provider, ComicVine, book catalogues, extras) with a summary where every answer can be changed; nothing runs before Finish.
+- The wizard can connect an existing local AI server or help create one: it measures the machine, recommends a model size, gives a docker-compose service for Ollama and downloads the model with progress.
+- New AI providers: Azure AI Foundry and OpenRouter (model picker with context length, price, vision support and search).
+- Colour palettes (Paper, Graphite, Sage, Dusk, each light and dark): the administrator sets the default, every user can pick their own.
+- Web search for AI providers without their own, through a self-hosted SearXNG or Brave Search, with results passed to the AI as quoted data and counted towards the daily limit.
+- Extras in the wizard (HTTPS, Send to Kindle, e-reader keys, backups, OCR languages) and an Admin switch for running behind an HTTPS reverse proxy; docker-compose works without a .env file.
+
+### Fixes
+- OCR language codes are validated when saved.
+- The default colours meet WCAG AA contrast in light and dark mode.
+- Two accounts registered at the same moment on a new install can no longer both become administrators; the documented upload limit matches the default.
+
+## 0.101 (2026-11-24)
+
+### Fixes
+- Magazines: a file name with the year and month joined by an underscore is read as that month's issue, not as an issue numbered with the year.
+
+## 0.100 (2026-11-24)
+
+### Fixes
+- Settings texts about the automatic AI fill and ComicVine now name the kinds of items they really apply to (comics, manga and books).
+
+## 0.99 (2026-11-24)
+
+### Features
+- Favourites and a personal read-later queue for series, issues, books, audiobooks and video courses: the queue keeps your order, finished items leave it by themselves, it doubles as "Want to read" for books, and Home shows what is next.
+
+## 0.98 (2026-11-23)
+
+### Features
+- Books: a file whose name ends with a marker word such as "extras", "bonus" or "errata" is recognised as an attachment of the matching book and filed next to it.
+- Video courses: audio files are lessons too (audio-only courses play with the course cover), and MPG, VOB, WMV, TS and 3GP files are recognised as lessons with an "Open in VLC" option.
+- The AI proposes a category for new video courses in the Dump, and can propose categories for existing courses without one, to accept, change or reject.
+
+### Fixes
+- Dump: clearer messages when a file or the same book is already in the library.
+
+## 0.97 (2026-11-23)
+
+### Features
+- Video courses: FLV files are lessons, offered through "Open in VLC".
+- Dump: a book in its own folder can take the folder name as its cycle when nothing better is known; a cycle from metadata or your edit always wins.
+- Audiobooks have a series and a volume, proposed from the folder structure in the Dump and editable on the card and the audiobook page.
+
+## 0.96 (2026-11-23)
+
+### Fixes
+- Audiobook covers from the internet are no longer searched again on their own after a miss, and a smaller matching cover is used when no larger one exists.
+
+## 0.95 (2026-11-23)
+
+### Features
+- Audiobooks without a cover get one automatically from a linked book, iTunes, Open Library or Google Books when the title and author match; the cover is saved next to the audiobook and can be removed.
+- Several audiobooks in the Dump can be merged into one, with the parts in a chosen order, and split back while they wait in the Dump.
+
+## 0.94 (2026-11-22)
+
+### Fixes
+- Dump: "Match on ComicVine" is offered only for files going to comics or manga libraries.
+
+## 0.93 (2026-11-22)
+
+### Features
+- Dump: all files of one book (formats, quality versions and attachments) are shown in one frame, even when their names differ slightly; accepting the frame files one book.
+
+## 0.92 (2026-11-22)
+
+### Features
+- Dump: a lower-quality file is listed right below its better version for comparison.
+- Dump: an archive next to a book of the same name is treated as that book's attachment and moves along with it.
+
+## 0.91 (2026-11-21)
+
+### Fixes
+- Merge publishers: a different spelling of the same publisher name can be merged into the kept spelling, and the merged spelling is remembered.
+
+## 0.90 (2026-11-21)
+
+### Features
+- Video courses on a phone: subtitle actions in one menu, audio lessons and the resume point marked in the lesson list.
+- Subtitle and video thumbnail jobs can be stopped, and "Use the best available source" picks embedded, YouTube or Whisper subtitles per lesson.
+- Own notes: tables, task lists, an "Open link" action, a notes icon on items that have notes, a "My notes" page with search, and handling of orphaned notes and unused pictures.
+- Magazines: the ISSN can be edited; Settings tests the Google Books key and shows the state of each ISBN catalogue; the admin panel loads its sections on demand.
+
+### Fixes
+- Many video course fixes: dialogs on phones, kept subtitle language, faster course pages, safer Edit saves, subtitle job robustness and thumbnail recovery after a Dump accept or a restore.
+- Book names: better reading of author names, publisher names and dated or double magazine issues; folder tidy-up no longer renames files back and forth.
+- AI provider errors are retried before switching provider, and jobs return to the first provider afterwards.
+- The service-problem banner shows only lasting problems; Google Books is skipped without a key; server errors reach the log file.
+- Own notes follow series merges, keep unsaved text safely, open unsupported formatting read only, and never change a note just by opening it.
+
+## 0.89 (2026-11-20)
+
+### Features
+- Books by ISBN can be looked up in Google Books with your own API key, which is never shown again or logged.
+- Comics and manga volumes with an ISBN are looked up in book catalogues to fill only empty fields; descriptions found this way wait as proposals.
+- Magazines: the ISSN printed in an issue is read and used to look the magazine up in the Polish National Library catalogue.
+- Administrators see a banner on every page when an external service (AI providers, ComicVine, ISBN catalogues, Whisper) fails, which stays until acknowledged; Diagnostics has a row per service.
+
+## 0.88 (2026-11-20)
+
+### Fixes
+- Magazines: a file name with the year and month is read as that month's issue, a cover date alone gives the month as the issue number, and a title written as one word keeps its spelling.
+
+## 0.87 (2026-11-19)
+
+### Features
+- Own notes and files: a visual Markdown note editor with pictures, plus uploaded files, for video courses (course, chapter, lesson), series and single items. Notes are kept as plain files next to the item, save automatically, and move with it.
+- A video course page separates the course's own materials from your own files.
+
+## 0.86 (2026-11-19)
+
+### Features
+- Video courses without a picture get a cover from a frame of the first lesson, and every lesson shows a frame thumbnail; black intros are skipped. Made by a background job, configurable per course, and never changing the video files.
+
+## 0.85 (2026-11-18)
+
+### Features
+- Video subtitles from YouTube: lessons are matched by the YouTube id in yt-dlp style file names or by a title search confirmed by the video length, and author subtitles, automatic captions or YouTube translations are downloaded in a background job, never overwriting your own files.
+
+## 0.84 (2026-11-18)
+
+### Fixes
+- Video subtitles: the subtitle dialog asks for the language (or automatic detection) each time, and subtitles are only made on request.
+
+## 0.83 (2026-11-18)
+
+### Features
+- Subtitles for video courses from a local Whisper server, per lesson or for a whole course, as a background job with progress; your own subtitle files are never replaced.
+- Text subtitles already inside a video file are extracted instead of asking Whisper.
+- Whisper settings in Admin with a connection test; only servers in your own network are accepted, so audio never leaves it.
+- Subtitle downloads per lesson (SRT) and per course (ZIP); new video categories can be created from any category picker, also as an AI proposal.
+
+## 0.82 (2026-11-18)
+
+### Features
+- Video courses: the end of a lesson asks whether to mark it watched and start the next one instead of doing it on its own; a whole course can be marked watched or not watched.
+- Video course categories with their own list, filter and Edit field, and an "AI description" that writes a course description and proposes a category from its names.
+- Video courses can be edited from the library and the Dump, and a single lesson can be moved to the trash and restored with its progress.
+- Lesson order: unnumbered lessons are ordered by file date, and each course can choose automatic, by name, by date or a hand-made order.
+
+## 0.81 (2026-11-18)
+
+### Features
+- "Download all books (EPUB)" streams every book of a library as one ZIP organised by type, author and cycle, keeping files byte-identical so reading-app sync still matches them.
+
+### Fixes
+- The "Universe" field of a book suggests the universes in use plus well-known ones and normalises their spelling.
+- An EPUB opened from the Dump opens in the e-book reader, and the page reader no longer tries to unpack e-books.
+- The e-book reader's tap zones turn pages correctly on every page of a chapter.
+
+## 0.80 (2026-11-18)
+
+### Fixes
+- Book publisher names no longer carry the place of publication, a second publisher or a distributor; existing names are cleaned once with undo, and unclear names are listed for review.
+
+## 0.79 (2026-11-18)
+
+### Features
+- Books can belong to a universe that groups cycles and standalone books of different authors, with a filter, links on book pages and AI proposals.
+- An EPUB's language is detected from its text when its metadata is ambiguous or wrong.
+- Books named with a cycle of an author already in the library join that cycle; two formats of one book in the Dump share one name and folder, including files from Anna's Archive.
+- Author fields from Anna's Archive names and PDF metadata are read as separate people, without translators; the Dump's empty cycle field explains itself.
+
+### Fixes
+- Book authors are parsed the same way everywhere (one entry per person, given name first, without life years, roles or translators), with a one-time pass and undo.
+- Book publisher names are normalised (no legal forms, addresses or contact data), with similar names listed for one-click merging.
+- Names written "Given Family" are never turned round, all formats of a Dump book get the same author and file name, and the language check of short EPUBs was improved.
+
+## 0.78 (2026-11-17)
+
+### Fixes
+- Long titles wrap on phones instead of being cut, in tiles, tables and Dump cards.
+- Dump proposals follow the newest naming rules, and "Refresh Dump proposals" in Admin re-proposes them on request while keeping your choices.
+
+## 0.77 (2026-11-17)
+
+### Features
+- New library kind "Magazines" with its own Dump folder, filing by title, year and issue number, specials, multi-format issues, missing-issue coverage and magazine-specific pages; magazine-looking files elsewhere in the Dump are proposed as magazines.
+- Book file names on disk follow the cleaned names ("Title" or "Cycle NN - Title") during folder tidy-up, with progress, covers and highlights kept and an undo per book.
+- A book's edition can be edited and locked; book pages use book labels and roles instead of comic ones.
+- Less noise in job toasts, a compact Dump on phones, and a "Run again" for the book names pass.
+
+### Fixes
+- Job results are translated in the Polish UI.
+- Books named after a shop's web address get a real title from their own metadata, another format, the ISBN catalogue or the AI.
+- Store suffixes and edition words are moved out of book titles into the edition field, and volumes of a cycle become one series with volume numbers.
+- A one-time background job renames existing books and cycles, never touching names you set, with undo per book.
+- Author names written "Given Family" are filed correctly, and a series name no longer repeats its year.
+
+## 0.76 (2026-11-17)
+
+### Features
+- Book types: a new type can be added straight from every book-type picker.
+- The order of the book type list is the AI's preference when several types fit a book.
+- "Check the types of Dump books" asks the AI again for the type of every book waiting in the Dump, as a resumable job; types picked by hand are never changed.
+- Series cover of your choice: any item's cover can be set as the series cover, with a reset to the automatic cover.
+
+## 0.75 (2026-11-16)
+
+### Features
+- New library kind "Videos" for training courses: a course is a folder, its subfolders are chapters and its videos are lessons, with subtitles and attachments recognised and lesson lengths read from file headers.
+- Course page with an HTML5 player (remembered position per lesson, speed, subtitles, keyboard shortcuts, phone layout), watched ticks, M3U playlists and "Open in VLC" for formats the browser cannot play.
+- Course attachments open safely in the browser (HTML sandboxed without scripts), ZIPs can be browsed without unpacking, and files can be uploaded or moved by drag and drop.
+- Video library page, Home shelves, search, Dump intake (one top-level folder is one course), trash, editing and links to books.
+
+## 0.74 (2026-11-16)
+
+### Features
+- Books: AZW3 is a format of its own next to EPUB, MOBI and PDF.
+- A simpler Admin → Settings with a Basic view, one choice for automatic filling of new items, folded advanced groups, changed-setting badges and a settings search; a new Tools tab gathers every one-off action.
+- AI descriptions can follow each publication's language; ISBN lookups also fill books waiting in the Dump.
+- Quality versions of one format are labelled High, Medium or Low by file size; duplicates can be kept as quality versions even from the Dump, and ignored groups can be decided again.
+- Many interface fixes from an audit: lists that failed to load say so with "Try again", dialogs close when the item changes, tags of large libraries are searchable on the server, correct Polish plural forms, and offline progress is sent as soon as the server answers.
+
+### Fixes
+- Safer file handling: emptied folders are removed without losing files arriving at that moment, files moved behind the app's back keep their data, and a disconnected share no longer makes files be forgotten.
+- Performance: Dump proposals are refreshed only for changed files, fewer log lines, faster series lists, cached sizes, and running jobs pause and resume across a restart; the container health check reports real problems.
+- Audiobooks: many fixes to folder detection, trash and accept, narrator and author parsing, listening positions, offline copies and the player.
+- Security: trusted proxy list for forwarded headers, a brake on wrong passwords, registration closed after the first account, safe archive extraction (no symbolic links, size limits), request size limits, masked links in logs, pinned base images and strict security headers.
+- Books named the Anna's Archive way are read in full (authors, publisher, year, ISBN), also when the name was cut.
+- E-books show an estimated page count from their text length instead of a chapter count, and duplicates of e-books are compared by text length.
+
+## 0.73 (2026-11-16)
+
+### Features
+- New library kind "Audiobooks" with its own Dump folder: an audiobook is a folder of tracks or a single M4B/MP3 file, with author, title, narrator and chapters read from folders and tags.
+- Audiobook page with a built-in player (skip, speed, chapters, sleep timer, lock-screen controls) and a remembered position; audiobooks appear in the sidebar, on Home and in search.
+- "Open in player" gives an M3U playlist with signed, seekable stream links for external players; "Download to device" stores an audiobook for offline listening.
+- Books and audiobooks can be linked (by title and author, by AI suggestion or by hand); audiobooks can be edited and moved to the trash.
+
+## 0.72 (2026-11-16)
+
+### Features
+- Dump: a series folder may hold a `Covers` subfolder (variant covers, linked to volumes by file name) and an `Attachments` subfolder (extras filed as specials of the series).
+
+## 0.71 (2026-11-14)
+
+### Features
+- Series page: a "Covers / Table" switch; the sortable table lists every item with its file type, size and pages, and admins can move an item to the trash from its row.
+
+## 0.70 (2026-11-09)
+
+### Features
+- A setting to postpone the follow-up jobs after a Dump accept to the night or a manual "Run them now".
+- Reading apps: device keys can be limited to EPUB, MOBI and AZW3, and short home-network-only device passwords are available for OPDS and sync.
+- CrossPoint Sync on the same address as KOReader Sync: progress, bookmarks, clippings, reading stats and book metadata.
+- Books libraries are filed by author ("{author}/{series}" or "{author}/{title}"), editable in the naming settings.
+
+### Fixes
+- An omnibus is no longer filed as a TPB, and only files of the same format are offered as versions of one book; an "Omnibus Part" name is read as a volume.
+- OPDS and sync addresses answer properly to typos and unknown paths; KOReader Sync answers "no progress yet" like the reference server.
+- Browsing no longer reads from the collection disks.
+
+## 0.69 (2026-11-06)
+
+### Fixes
+- Story arcs no longer carry ComicVine's quoted series name in front of them; stored arcs are renamed once with undo.
+
+## 0.68 (2026-11-06)
+
+### Features
+- A tag's page lets admins remove the tag from selected comics, or add it to comics and whole series at once.
+- Tag suggestions can be accepted or dismissed in bulk.
+
+### Fixes
+- The web search switch in the AI settings keeps its normal size on phones.
+
+## 0.67 (2026-11-06)
+
+### Features
+- Tidy series names offers to rename or merge series that carry the word "Omnibus" in their name, with undo.
+
+### Fixes
+- Dump: "Omnibus" is treated as a format, not part of a series name, on every proposal path; titles that merely contain the letters stay.
+
+## 0.66 (2026-11-06)
+
+### Features
+- Books: the same book in the same format with another size is linked as a quality version instead of being offered as a duplicate, with an "Unlink" that is remembered.
+- Dump: such a book joins the library book as another quality version on accept by default.
+
+### Fixes
+- Dump: an AI split into runs keeps the frame's own series name and gives each run its start year.
+- A run made only of collected editions starts in the year of its first edition; the years of the collected issues are shown as information.
+- Duplicates: two different books with the same number in one series are no longer offered as copies.
+- Series holding one volume number twice as different books are listed among series with mixed runs.
+
+## 0.65 (2026-11-06)
+
+### Fixes
+- Dump: new files got no proposal after the previous release; fixed, with a test.
+
+## 0.64 (2026-11-06)
+
+### Features
+- Dump: when a file meets a library issue of the same name and number, both covers are shown side by side with sizes, pages and a cover similarity label.
+- "Series with mixed runs" lists series that look like several runs, with reasons and a "Fix with AI" (single or all) that can be undone.
+- The AI run check also looks at single issues and never changes anything when its answer contradicts clear evidence.
+- Dump: a book already in the library in another format is proposed exactly as the library shows it and becomes another format of that book on accept.
+
+### Fixes
+- Dump: "The same issue is already in the library" with "Replace" appears only for an issue of the same run; otherwise a note suggests a different run.
+- Dump: years the AI gave to only part of a frame no longer split it into runs; the frame asks for a start year instead.
+
+## 0.63 (2026-11-06)
+
+### Features
+- Series page "AI Assist" applies a split into runs in one click, with a summary line, a list of every change and a one-step Undo.
+
+## 0.62 (2026-11-06)
+
+### Features
+- Tags can be renamed (merging into an existing name, with undo) and deleted in bulk.
+- A duplicate-tags proposal can be thrown away whole: its tags are deleted and ignored from then on.
+
+## 0.61 (2026-11-05)
+
+### Features
+- Comics: series can be marked read or unread in bulk from the series view, optionally only for the chosen format.
+
+## 0.60 (2026-11-05)
+
+### Features
+- Comics: with a format chosen, the reading status filter counts only comics of that format.
+
+## 0.59 (2026-11-05)
+
+### Features
+- Books can hold up to 3 quality versions of the same format, each with an automatically measured quality label (scan, digital, retail, OCR, resolution) or your own.
+- The book page lists the versions with "Read this version" and "Set as default"; OPDS, Send to Kindle / Kobo and full-text search use the default.
+- Versions can be added from the book page, the Dump or the Duplicates page, and are never trashed by duplicate cleanup.
+
+## 0.58 (2026-11-05)
+
+### Features
+- Comics: the format filter also works in the series view and offers story arcs.
+
+## 0.57 (2026-11-05)
+
+### Fixes
+- Phone: no page is wider than the screen any more; long names and addresses wrap and the jobs panel fits.
+- Styles for shelves, "My reading" and "Search inside books" from the previous release now apply.
+
+## 0.56 (2026-11-05)
+
+### Features
+- Books: authors are people, not just names: different spellings and initials of one author are joined, ambiguous pairs are offered for a one-click merge, and an author page shows spellings and a note (yours or written by the AI).
+- Book cycles with owned and missing volumes, the next unread volume and a total you can set; the Dump card of a book has Author, Title, Cycle, Volume and ISBN fields.
+- Series named after a publisher's collection line followed by a character name are normalised to one series per character, with renames and merges proposed in Tidy series names.
+- Send to Kindle by e-mail (with an e-mail server set up in Admin), "Download for Kobo" as KEPUB via kepubify, and import of KOReader and Kindle highlights and notes.
+- Per-user book shelves and reading statuses, a "My reading" page with a yearly goal and statistics, and full-text search inside EPUB and PDF books.
+- Metadata by ISBN from Open Library, Google Books and the Polish National Library, filling only empty fields; book duplicates detected by ISBN or title and author, with other editions shown apart.
+
+### Fixes
+- A series named only after a collection line no longer collects several characters' books.
+- Dump frame AI: clearer "Nothing to change", every AI change ticked by default, and frames of more than 60 files asked in batches within one job.
+
+## 0.55 (2026-11-05)
+
+### Features
+- Dump: a file going to Books has a "Book type" field on its card and frame, kept through proposal passes and applied on accept; the frame AI may propose a type.
+
+### Fixes
+- Books keep their type when a better format of the book takes its place.
+
+## 0.54 (2026-11-05)
+
+### Features
+- Comics: "Series start (newest/oldest)" sorts by the year the series began.
+
+## 0.53 (2026-11-04)
+
+### Features
+- Book types from your own list, shown, editable and filterable; the AI picks a type only from the list and never changes yours.
+- The AI adds up to 5 genre and subject tags to books, reusing existing tags and never adding deleted ones.
+- Tag cleanup proposals group tags made from file names into merges, proper tags or deletions, with an optional AI opinion on uncertain ones; such tags no longer come in from file metadata.
+- Series descriptions in bulk from ComicVine's cache or the AI, within daily limits.
+
+### Fixes
+- Pages too large for WebP are scaled down, and RAR archives fall back to unrar (also under its Debian package name) with better error messages; affected files are read again.
+- PDFs stored with one page get their page count checked again.
+- Background AI work steps aside for your own AI requests.
+
+## 0.52 (2026-11-04)
+
+### Features
+- One name per series: different spellings of one series are shown under one name, chosen from your own names, a built-in title dictionary, ComicVine and spelling rules; non-English names keep their own spelling.
+- The Dump names its frames that way automatically, never over a name you typed.
+- "Tidy series names" lists library series with another spelling of their name for renaming, and proposes merges of duplicates.
+- Abbreviated title words are treated as the full word, and collection-line names with a volume number and subtitle are split into series, volume and title.
+
+### Fixes
+- Your own AI requests no longer wait behind automatic AI work.
+- A single issue no longer starts its own series next to the collected-edition series of its run.
+- Tidy series names: merges open the kept series with Undo, the list reloads, and Dump files get the new name at once.
+
+## 0.51 (2026-11-04)
+
+### Features
+- "Pause background work for 1 h" in the jobs panel holds automatic work while your own jobs keep running; paused jobs continue where they stopped, also after a restart.
+- Duplicates: "Keep the best, trash the rest" for every group on the page, with a preview and a restorable trash job.
+- Books can be CBZ, CBR, CB7 or CBT files, read page by page and named like books.
+- Dump: "AI" on a frame applies the answer at once (with Undo), listing files that could not take it.
+
+## 0.50 — 2026-11-04
+
+### Features
+- The AI checks series runs with a web search before a Dump frame becomes a series (far-apart years, unnumbered books, no common writer) and proposes a one-click split; library series can be checked later or on demand.
+- Reading plans for a character or an event besides universes, with candidates from tags, series and story arcs, an AI search for tie-ins and reading order, and recalculation when new comics arrive.
+- Web search shares for the run checks, with a minimum share kept for your own requests.
+
+### Fixes
+- Series names lose leading, trailing and double spaces everywhere; stored names are tidied once.
+
+## 0.49 — 2026-11-04
+
+### Features
+- A library's series grid has "Select" for admins, and two or more selected series can be merged in one dialog.
+
+### Fixes
+- The Trash page could show a cover of an older, deleted item; covers now have versioned addresses everywhere.
+
+## 0.48 — 2026-11-04
+
+### Features
+- Files dropped onto a series ask how they join it (issue, TPB, omnibus, special or manga volume) with editable numbers and years, kept against later rescans.
+- A special can be turned into a regular issue, TPB or omnibus in one step.
+- "Run manually" gains "Dump proposals" and "Find tag suggestions".
+- The admin panel has a grouped side menu instead of a long row of tabs, with fewer, merged sections.
+
+### Fixes
+- Turning a special back into a regular comic says what it became and keeps it in its series and numbering.
+- The "Series to finish" shelf no longer counts specials as issues.
+
+## 0.47 — 2026-11-04
+
+### Features
+- Every question to the AI starts with a short sentence of context about cataloguing published works.
+
+### Fixes
+- A comic refused by an AI provider's content filter is asked again without the cover, then sent to the next provider, without counting as a provider failure.
+
+## 0.46 — 2026-11-04
+
+### Features
+- New comics and manga are filled by the AI first (with web search), and ComicVine is asked only for what is still missing; one global "Use ComicVine automatically" switch and an "AI first / ComicVine first" choice.
+- Settings regrouped with a plain-language summary, per-provider "Send the cover image", adjustable web search shares, greyed settings with the reason, and registration control moved to Users.
+- Merge series in two steps (which series stays, what joins it), with a search by series name or creator.
+- Dump search by file name, series, publisher or title, ignoring case and diacritics, with quick filters.
+- Series coverage map shows overlapping copies per issue number, and "Recalculate coverage" reads collected issues from the indicia page (OCR), then the AI, then ComicVine.
+
+### Fixes
+- Safer files: covers, previews, cache pages and backups are written atomically, interrupted moves are cleaned up, stray trash files are listed, and concurrent deletes or uploads can no longer collide.
+- Trash restores bring back a series exactly as it was, and file-moving actions wait for running move jobs.
+- Series locks follow one clear rule, so merged or joined series are never split or moved automatically; runs are split only as previewed.
+- AI web search works with Anthropic providers, the daily web search budget can no longer be overrun, and locked values survive AI fills.
+- Security and API hardening: non-admins no longer see the Dump, file paths, job details or the API description; invalid ids and sizes get a 400 answer.
+- Faster Dump re-proposals after accepts, more log lines for file moves, and many smaller fixes to start years, story arcs and Dump frames.
+
+## 0.45 — 2026-11-03
+
+### Features
+- "Merge into…" merges several series at once, each with its own Undo, and "Join runs" gathers one run of collected editions spread over several series.
+- Series are labelled the same way everywhere they are picked: name, start year, id, item count, main author and ComicVine volume.
+- The AI is asked to answer Dump publishers with names the library already uses; web search in the AI fill runs only for important empty fields.
+- AI providers: an optional "Reasoning effort", and AI usage counts a price per web search and failed search calls.
+- ComicVine: an overall hourly request limit and requests spaced apart; bulk deletes and trash moves start at once instead of waiting behind long background jobs.
+
+### Fixes
+- ComicVine: a key ComicVine refuses pauses every request with a growing back-off that survives a restart, and an invalid key is not asked again until it is changed; requests are spread over the hour with a 10-minute budget.
+- The AI fills new comics alone while ComicVine is paused, marking them as filled without ComicVine.
+- Trash, conversion and file replacement wait for jobs that move files and verify the file is unchanged before swapping; emptying the trash never deletes a comic being restored.
+- One run of collected editions accepted together stays one series, and rescans, matches and restores keep comics in their current series.
+- KOReader sync and OPDS only serve what a device's feeds offer and send correct UTC times; tabs opened before an update reload themselves instead of showing a blank page.
+- Many performance fixes for large Dumps (fewer database queries, cached grouping, "not modified" polling) and clearer job lane status in Diagnostics.
+
+## 0.44 — 2026-11-03
+
+### Features
+- Series runs for collected editions: TPBs and omnibuses of one name that repeat a volume number with another year and title become separate series, in the Dump and on accept.
+- Dump: a "Start year" field decides the run a frame goes to.
+- Dump "AI for the whole frame" can split a frame into several series runs (with optional web search) and undo the split.
+- Series page: "Split by runs" previews and moves mixed runs of collected editions or single issues into series of their own.
+
+### Fixes
+- Run split previews show one run per entry in year order, and a series merge keeps the target's start year.
+- Single issues no longer join a run that started much later or earlier, or one that already holds their number from another year.
+
+## 0.43 — 2026-11-03
+
+### Features
+- Dump series without a publisher get one in the background from the library, the ComicVine cache or the AI, shown with an "AI" mark.
+- AI web search when the AI does not know: per-provider switch with a test, used only for important empty fields, with the source pages shown and a daily limit.
+- "Move to trash (N)" for selected comics, as a background job for large selections.
+- Best version: among files of one book the best gets a "Best" badge and worse ones a "Lower quality" mark, by pages, sharpness, source and size.
+
+### Fixes
+- The job queue runs the most urgent work first, and background jobs step aside between files when something more urgent waits.
+- Reading plan maps scroll inside a box that fits the screen and can be dragged with a mouse.
+
+## 0.42 — 2026-11-03
+
+### Features
+- Dump: "Trash all" on a frame and "Trash selected", with a confirmation and a short Undo window.
+- Series page "Merge into…" moves every comic of a series into another series of the same library, with Undo.
+
+### Fixes
+- Dump: a frame's buttons act only on the ticked files when some are ticked.
+- Dump: after an accept, trash or edit only the affected series are regrouped, so the list updates quickly.
+- ComicVine no longer replaces the volume number of a collected book with "1" when it keeps that book as a one-book series.
+
+## 0.41 — 2026-11-03
+
+### Features
+- Diagnostics lists languages detected by OCR with "Detect again" per language; languages set by hand or from the file are never touched.
+
+### Fixes
+- Duplicates: an identical copy can be removed even when its recorded language differs.
+- Language detection no longer mistakes English comics with little text for Japanese.
+- The Dump page no longer stalls while new files are analysed; it shows the recent grouping and regroups in the background.
+
+## 0.40 — 2026-11-03
+
+### Fixes
+- Files that could not be read because of a temporary server problem (full disk, too many open files, no memory) are no longer marked broken and are read again at the next scan.
+- Jobs, watcher changes and per-comic results are retried when the database is briefly busy instead of being lost or failing the whole job.
+- Large archives are read before the database is written, so long reads no longer lock the database for other work.
+
+## 0.39 — 2026-11-02
+
+### Features
+- Unreadable files are listed in Diagnostics and the sidebar with the reason, the failed step and actions ("Try again", "Replace with a file", "Move to trash"), and are not read again and again until they change.
+- Dump pages hold a fixed number of frames instead of a fixed number of files.
+- Jobs show their running time, an estimated time left and when a waiting job is expected to start.
+
+### Fixes
+- Solid and old RAR archives are read with unrar as a fallback.
+- Pages taller than WebP allows are scaled down instead of making a file unreadable, and files with silently skipped pages are reported.
+- A ComicInfo.xml stored under an image name is read as metadata, and comics with JPEG XL pages are supported.
+
+## 0.38 — 2026-11-02
+
+### Features
+- Dump "AI for the whole frame": "Edit" turns the AI proposal into editable fields before accepting.
+- Merged tags stay merged on every way a tag can be added.
+- The number of tags per AI call for duplicate tag detection is a setting.
+
+## 0.37 — 2026-11-02
+
+### Features
+- Dump "AI for the whole frame" asks the AI once for all files of a frame and shows its proposal next to the current values, to accept for all or ticked files or reject.
+- Library search "Ask AI" turns a natural-language sentence into filters shown as editable chips; the plain search keeps working without AI.
+- "Find duplicate tags with AI" groups tags that mean the same for review, merge or reject, with Undo per merge.
+
+## 0.36 — 2026-11-02
+
+### Features
+- Reader: past 80% of a comic, the next one is prepared in the background so it opens without waiting.
+
+### Fixes
+- Home opens much faster thanks to a per-user cache, and library lists load only what their cards show.
+- Sidebar counts come from one light request, and cover sizes for comparisons are read in the background.
+- Finished jobs refresh only what they changed, assets are compressed and cached, and rarely used pages load on first use.
+- OPDS page turns and uploads no longer freeze the app while the database or disk is busy.
+
+## 0.35 — 2026-11-02
+
+### Features
+- Author pages: every author's name links to a page with their works in all libraries, matching different spellings of the same name.
+- Search lists matching authors first.
+- Tags are deleted without confirmation by default, with a setting to ask first.
+
+## 0.34 — 2026-11-02
+
+### Features
+- Duplicates: groups and files are ordered by size, copies already in a library are marked, and ticking every copy of a file asks first.
+
+### Fixes
+- The Dump page refresh is much faster on a large Dump: the grouping is kept between refreshes and files are looked up in a few queries.
+
+## 0.33 — 2026-11-01
+
+### Fixes
+- The Dump analysis job handles new files first and shows its progress right away; large Dump series ask for their runs once.
+
+## 0.32 — 2026-11-01
+
+### Fixes
+- The Dump page never holds the database for long: it proposes only the newest files itself and leaves the rest to the analysis job.
+- Dump proposals find files of the same series through an indexed key, much faster on large Dumps, and files without a proposal always get one.
+- Scanning changed files saves each file on its own, so large folders no longer block other work; tag deletes and bulk edits write sidecars after the database.
+- Dump ZIPs that cannot be unpacked are marked with the reason instead of being retried endlessly.
+- Smaller fixes to book scanning, the "Books outside Books" check, dropped specials and ISBNs in series names.
+
+## 0.31 — 2026-11-01
+
+### Features
+- ISBNs are read from the files themselves (EPUB, MOBI, FB2, PDF metadata and pages, ComicInfo.xml, indicia OCR), checksum-verified and stored as ISBN-13 with alternates and source.
+- The ISBN is shown, editable and locked once edited, kept in the sidecar, searchable and included in OPDS entries; an Admin task reads ISBNs of older files.
+- The AI may only pick an ISBN found in the file, never invent one.
+- ZIP files in the Dump are unpacked automatically into a folder, with checks for passwords, damage, unsafe paths, size and free space, and the ZIP goes to the trash.
+
+## 0.30 — 2026-11-01
+
+### Fixes
+- Book and series pages, the jobs panel and the cover viewer fit phone screens without squeezing names or widening the page.
+- An ISBN in a book's file name is no longer part of its title and series; it is kept as the book's ISBN.
+
+## 0.29 — 2026-11-01
+
+### Features
+- Specials and variant covers can be dropped onto a series page: specials stay out of the issue numbering, and variant covers are shown as a gallery and can be linked to an issue.
+- Books: dropped files can be added as another format or an attachment of a book, with at most 3 formats per book.
+- Metadata source per format: single issues go to ComicVine first, collected editions and manga volumes to the AI first, each switchable.
+- Books are filled from the file name and the AI (author, title, series, number and more), never over your edits; author names written surname first are reordered when clear.
+- Books series pages drop ComicVine controls, book cards list every format and attachment count, and OPDS offers books as EPUB only.
+
+### Fixes
+- The other format of a book no longer waits for ComicVine forever.
+
+## 0.28 — 2026-11-01
+
+### Features
+- Every book lives in the Books library: evident books are proposed for Books in the Dump, and a Diagnostics action moves books filed elsewhere by older versions.
+- Books and Artbooks have a single format, Book; comic formats are refused there.
+- New "Story Arc" format for comics, set only by the file name or by hand, with a companion text file listing its issues.
+- Books never go to ComicVine, and Statistics shows every library kind with reading and recent additions.
+
+### Fixes
+- Statistics count files of all libraries correctly, and an EPUB with its PDF edition always goes to Books.
+
+## 0.27 — 2026-11-01
+
+### Fixes
+- Dump frame edits change exactly the files the frame shows, and a new file follows only its own frame.
+- Replacing and converting files record the new file at once and roll back fully if interrupted; leftover staged files are listed for review.
+- Queued Dump changes, ComicInfo.xml writes and AI answers are dropped if their file changed meanwhile; interrupted destructive jobs wait for a checked retry.
+- Long non-Latin names are shortened to fit the file system limit, moved books get a proper comic format, and the app refuses to run a second instance on the same data.
+
+## 0.26 — 2026-11-01
+
+### Features
+- Reading plans can be recalculated by the AI from what the library holds now, showing what changed; reading progress is never touched.
+
+### Fixes
+- File moves never overwrite a file, even when two moves happen at once, and undoing a failed move is safe.
+- Trash: a trashed Dump file cannot be accepted, multi-file trash moves are saved per file, double trash requests are handled, and the trash folder setting is validated.
+- Duplicates: single-group removal uses the same protective checks as bulk delete.
+- The application log records every trash, restore, delete, replace and Dump accept; dialogs fit phone screens.
+
+## 0.25 — 2026-10-31
+
+### Fixes
+- Dump edits and trash no longer fail while long jobs run: jobs lock the Dump only to save results, and your changes are queued and saved in order when needed.
+
+## 0.24 — 2026-10-31
+
+### Features
+- Admins can delete a tag from the Tags page; deleted tags are not brought back by scans, ComicVine or the AI unless allowed again.
+- Duplicates: "Select all" ticks every copy but the best, and "Delete selected" trashes them in one go after a confirmation.
+- The Dump list is paged, and finished series show "New" when new volumes arrive.
+
+### Fixes
+- The Dump list is fast during large copies and no longer blocks the database.
+- Scans and the folder watcher skip files still being copied.
+- The collected-issues job retries when the database is busy.
+
+## 0.23 — 2026-10-31
+
+### Fixes
+- Changing a comic's series name in the editor moves it out of a series that was renamed by hand.
+
+## 0.22 — 2026-10-31
+
+### Features
+- AI providers have a priority order, and work moves to the next provider when one fails (connection, key, rate limit, server error or repeated bad answers).
+- AI usage and cost: every AI call is counted with its tokens per provider and model, with prices typed per provider or read from the public Azure price list.
+
+## 0.21 — 2026-10-31
+
+### Features
+- AI providers can be switched off without removing them.
+
+## 0.20 — 2026-10-31
+
+### Fixes
+- Dump: single issues are no longer proposed as collected editions just because the library already has a series of that name made of them; a file's own format evidence now wins.
+
+## 0.19 — 2026-10-31
+
+### Fixes
+- Dump: files are grouped by their proposed series, library and language instead of by masked file names, so volumes with different subtitles or tags join their series, while different runs and languages stay apart.
+
+## 0.18 — 2026-10-31
+
+### Fixes
+- Long series names wrap in text fields and the reader's top bar instead of needing sideways scrolling.
+
+## 0.17 — 2026-10-31
+
+### Fixes
+- Accepting from the Dump no longer fails with "database is locked" while the AI writes a description.
+- Follow-up jobs after a burst of accepts are queued again when queueing fails.
+
+## 0.16 — 2026-10-30
+
+### Features
+- Library folder cleanup: a preview and removal of junk files from macOS and Windows, leftover working files and empty folders, optionally daily.
+- A new device key shows the OPDS and KOReader Sync settings to enter, with copy buttons and steps.
+
+### Fixes
+- More job names are translated in the Polish UI.
+
+## 0.15 — 2026-10-30
+
+### Features
+- Tidy up folders: a preview of library files whose folder no longer matches the folder template, then a job that moves them with their sidecars.
+- E-book names in the Anna's Archive style give the title, author and year; bracketed tags are removed, "_" written for ":" is restored, and names with mis-encoded Polish letters are repaired.
+
+### Fixes
+- Partial copies left by a restart during a ComicInfo.xml write or CBZ conversion are removed at the next start.
+- Trashing or moving the last file of a folder no longer leaves the empty folder behind.
+- File names with "_" for an apostrophe or a colon give proper series names, and ComicVine series names are tidied.
+
+## 0.14 — 2026-10-30
+
+### Features
+- Publisher, series and universe fields offer a pick list of existing values while still allowing new ones.
+- A device key can be limited to EPUB books for e-paper readers using OPDS.
+- Reading progress sync with e-paper readers through the KOReader Sync API.
+- ComicInfo.xml is no longer written into Dump files by default; "Write ComicInfo.xml now" writes it on request.
+
+## 0.13 — 2026-10-30
+
+### Features
+- Merge publishers: several names of one publisher become one, files move into its folder, and the other names are remembered as aliases.
+
+## 0.12 — 2026-10-30
+
+### Features
+- New comics combine ComicVine and the AI: ComicVine lists candidate series, the AI picks the right one or none, and writes the description from ComicVine's facts.
+- AI work runs beside other background work instead of holding it up.
+
+### Fixes
+- The original file date is no longer guessed for files the app rewrote after import.
+
+## 0.11 — 2026-10-30
+
+### Features
+- New comics get their data from the file name first, then the AI; ComicVine runs only on request by default.
+- "Fill in new comics with AI" fills empty fields of new comics and manga, never changing your edits or unsure answers.
+- "Description from AI" is the first choice on comic and series pages.
+
+## 0.10 — 2026-10-30
+
+### Features
+- Duplicates and Dump comparisons show each file's original date and mark the newer one.
+- Libraries open sorted by release date, newest first.
+
+### Fixes
+- A collected edition is no longer matched to a single issue of a series from another decade.
+- Two collected-edition lines matched to one ComicVine series with the same volume number become separate series.
+
+## 0.09 — 2026-10-30
+
+### Features
+- The largest upload is a setting (20 GB by default), and uploads that would leave too little free disk space are refused.
+
+### Fixes
+- A file over the limit is refused before it is sent.
+
+## 0.08 — 2026-10-30
+
+### Fixes
+- An unnumbered collected edition with the same name as one in a series but from another year becomes a series of its own.
+- A download site's name outside brackets is no longer part of the series name and folder.
+
+## 0.07 — 2026-10-30
+
+### Features
+- A series can hold the same volume in several languages, with a language filter, and "Next" skips volumes already read in another language.
+- Clearer volume labels in the editor and on series cards.
+- "Accept" in the Dump waits 5 seconds with an Undo before anything is moved; the Dump says when a file joins a collection already in the library.
+- Admin → Version history shows what changed in each version.
+- Missing volumes appear as grey placeholders on the series page, with a search link.
+- Reading plans: the AI draws a reading order for a universe as a map of covers with eras, side paths and missing books.
+
+### Fixes
+- An omnibus joins the series of its TPBs after a ComicVine match.
+- An accepted Dump file moves exactly where it was accepted, even if later edits or a backup restore happen meanwhile.
+- Job lanes survive failures outside a job, and Dump trash and edits can no longer race with an accept.
+
+## 0.06 — 2026-10-29
+
+### Features
+- Accepting files in the Dump is instant: accepts run beside other background work, and failed moves come back with the reason.
+- A burst of accepts starts the follow-up work only once.
+
+## 0.05 — 2026-10-29
+
+### Features
+- A "Now reading" API with a cover endpoint for dashboards, e-paper screens or Home Assistant, using a device key and never waking the disks.
+- "Download to browser" works for EPUB and PDF books, including offline reading.
+- Dump recognises a comic already in the library even when the library copy changed, by original checksum or identical pages, and offers keep, replace or both.
+- Duplicates gain a "Same pages" group, and the comic page shows the original checksum when the file changed.
+
+### Fixes
+- A ComicInfo.xml written under the app's old name is recognised as its own.
+- The EPUB reader shows the book's own title with its series below.
+
+## 0.04 — 2026-10-29
+
+### Features
+- RealComics is renamed RealLibrary, with a new library kind "Books" for EPUB, PDF, MOBI/AZW/AZW3 and FB2 (metadata and cover from the file), more e-book formats (KEPUB, PRC/PDB, FB2.ZIP, DJVU, DOCX, ODT, HTML, TXT, RTF) and an EPUB reader in the browser.
+- One book, several files: other formats and attachments of a book are shown as one book, linked automatically or by hand.
+- Dump: files of one series that differ only by number are shown as one frame and settle together; uploads say what kind of file they are; manga volumes become their own format.
+- Libraries can be switched off and reordered, each kind has its own sidebar icon, and the app keeps under ComicVine's hourly limit with an automatic pause.
+- The comic editor edits everything the page shows, including creators and library; tags show a compact front line with universe, main characters and writer; coverage of collected editions can be edited.
+- More AI help: longer descriptions, per-field AI buttons, AI corrections of review proposals, and writer and artist fills; uploads are for administrators only and password changes sign out other devices.
+
+### Fixes
+- Safer file handling: interrupted rescans resume, the trash never reuses a known name, accepts and moves onto taken paths get a new name, renamed files are re-attached, and files cannot be moved into a library that cannot hold them.
+- ComicVine matching keeps new volumes with the edition their series is linked to, manga volumes find their own entries, and a comic's description is no longer copied from its series.
+- CBR files are read with bsdtar in one pass, archive jobs wait for files still being copied, and many smaller scan, upload, backup and HTTPS port fixes.
+- Books: covers, attachments, the folder watcher and "Replace file" work properly for e-books; library counts count a book once.
+- Text-only local AI models work without the cover, and manga series list volumes in one numbering.
+
+## 0.03 — 2026-10-27
+
+- Manga read right to left again, also while waiting in the Dump; a direction set by hand is kept.
+- The series page names the author under the title, and manga take their author from ComicVine.
+- New manga volumes are tracked weekly through ComicVine and shown on a "New volumes" shelf.
+- "Allow spoilers" shows a few inside pages as a small gallery on comic and series pages.
+- Covers and page previews can live on their own disk, and moving them runs as a safe, resumable job.
+- Local AI server addresses without a path work, and several ComicVine, ChatGPT sign-in and download fixes.
+
+## 0.02 — 2026-10-27
+
+- Several AI providers at once (local OpenAI-compatible server, Anthropic, OpenAI, experimental ChatGPT subscription sign-in), "AI assist" for reviewing suggested metadata, AI descriptions, and bulk fills reviewed in Admin → Updates before they are saved.
+- Reading: "Download to browser" for offline reading with queued progress, an OPDS 1.2 catalog with page streaming and per-device keys, reading lists from ComicVine story arcs, new Home shelves, and a reader cache on a separate disk with a size limit.
+- Library tools: series runs told apart by start year and writer, bulk edit, series editing, tags with defaults from series names and suggestions, a series coverage map, artbooks as a new library type, and automatic language detection.
+- Files: CBR/CB7/CBT to CBZ conversion verified page by page, optional ComicInfo.xml writing, file replacement with a better version, checksums to block identical imports, restore keeping the same id, and a cleanup of missing files and the database.
+- Administration: Diagnostics with health checks, disk access counts and a live log viewer, HTTPS with own or self-signed certificates, password reset over the command line, configurable Dump and trash locations, a new icon and safe job retries.
+- Minimally destructive by default, plus many fixes from a first audit: no silent failures, protected manual edits, safer moves and conversions, fewer disk reads, and better handling on phones.
+
+## 0.01 — 2026-10-26
+
+First release.
+
+### Library and organizing
+- Multiple libraries, each switched to comics or manga (manga reads right to left).
+- Dump inbox: the app proposes publisher, series, number, format and destination folder, and files move into the library only after the user accepts the proposal.
+- Destination `{publisher}/{series}/`; files keep their original names, template renaming is opt-in.
+- Upload from the browser into the Dump; supported files: CBZ/ZIP, CBR/RAR (incl. RAR5), CB7/7Z, CBT/TAR, PDF, EPUB (basic).
+- Series grouping by normalized name, reading order and format detection (issue, one-shot, TPB, omnibus; manga chapter and volume).
+
+### Metadata
+- Files first: ComicInfo.xml and file and folder names, then ComicVine (tags, description, creators), with automatic and manual matching.
+- A sidecar file next to every comic restores metadata after a database loss; hand-edited fields are locked against scans and ComicVine.
+- Collected issues of TPBs and omnibuses read from the indicia page (PDF text or OCR).
+- Covers extracted from the file, any page selectable as the cover; ComicVine check for new issues and gaps; configurable "Search on …" links.
+
+### Reading
+- Tablet reader: single page, double page, vertical scroll, swipe, tap zones, zoom, fullscreen, right to left, screen kept awake, installable as a PWA.
+- Per-user progress, continue reading, next up, read/unread for comics and series, sorting and filters.
+
+### Maintenance
+- Duplicate detection with a decision per group, and a trash with restore and delayed permanent deletion.
+- Backups of the database and settings, manual and automatic, with restore.
+- Folder watching (inotify, or polling for network shares) and manual "Scan for changes"; hard-drive friendly scans and a reader cache on SSD.
+- Files moved outside the app are re-attached by hash and keep their progress.
+
+### App
+- Accounts (the first one is admin) and an admin panel for ComicVine, users, libraries, naming, search links, backups, jobs and system info.
+- Light and dark theme; English UI with a Polish translation; the version number in the footer.
+- Docker image and docker-compose with an example environment file.

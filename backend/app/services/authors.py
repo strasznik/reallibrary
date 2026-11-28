@@ -1,0 +1,222 @@
+"""Authors across the libraries (0.35): who made what, for the author page ("other works in the library").
+
+Creators live per comic in ``Comic.creators_json`` ({role: [names]}). A person is matched by ``author_key``: the
+words of the name folded (case, diacritics, dots and commas) and sorted, so "Adam Zorn", "Zorn Adam",
+"DRAGAN, Andrzej" and "Andrzej Dragán" are one person, and so are "Brian K. Vaughan" and "Brian Vaughan" across comics, manga and books (books may write the
+surname first, ``books.given_name_first``). Database only, no file access."""
+
+import json
+import re
+import unicodedata
+from collections import Counter, defaultdict
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from ..models import Comic, Library, Series
+from .library import hidden_library_ids
+
+# letters NFKD does not take apart
+_FOLD = str.maketrans({"ł": "l", "ø": "o", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe", "ı": "i"})
+_SPLIT = re.compile(r"[\s.,;:_/]+")
+# the order roles are listed in (the editor's own list); unknown roles come last
+ROLE_ORDER = ("author", "writer", "penciller", "artist", "inker", "colorist", "letterer", "cover", "editor")
+
+
+def _fold(word: str) -> str:
+    word = unicodedata.normalize("NFKD", word.casefold().translate(_FOLD))
+    return "".join(ch for ch in word if not unicodedata.combining(ch)).strip("'\"()[]-")
+
+
+def name_words(name: str) -> list[str]:
+    return [w for w in (_fold(p) for p in _SPLIT.split(name or "")) if w]
+
+
+def author_key(name: str) -> str:
+    """One key per person: folded words in sorted order ("Zorn, Adam" == "adam zorn"). Single-letter
+    initials are dropped when at least two full words (2+ letters) remain: "Brian K. Vaughan"
+    == "Brian Vaughan" == "Vaughan, Brian K."; "J.R.R. Tolkien" and "J. Tolkien" keep their initials (a surname
+    alone would merge too much), so they stay two people."""
+    words = name_words(name)
+    full = [w for w in words if len(w) >= 2]
+    return " ".join(sorted(full if len(full) >= 2 else words))
+
+
+def _prefilter(name: str):
+    """SQL LIKE terms that every matching creators_json must hit at least once: each longer word of the name as
+    written and folded (LIKE folds ASCII case only, so both spellings are tried); the key decides in Python."""
+    raw = [w.strip("'\"()[]-") for w in _SPLIT.split(name or "") if w.strip("'\"()[]-")]
+    long = [w for w in raw if len(w) >= 3] or raw
+    terms = set()
+    for w in long:
+        terms.add(w)
+        terms.add(_fold(w))
+    return [Comic.creators_json.like(f"%{t.replace('%', '').replace('_', '')}%") for t in sorted(terms) if t]
+
+
+
+# 0.37: the person filter of /comics (the AI search's "writer=Snyder")
+WRITER_ROLES = ("writer", "author")
+ARTIST_ROLES = ("artist", "penciller", "inker", "cover", "colorist")
+
+
+def person_matches(query: str, name: str) -> bool:
+    """The same person (``author_key``), or a name holding every word asked for ("Snyder" finds "Scott Snyder",
+    "Scott Snyder" finds "Snyder, Scott"; folded like the key: case, diacritics, dots)."""
+    if not query or not name:
+        return False
+    if author_key(query) == author_key(name):
+        return True
+    words = [w for w in name_words(query) if len(w) >= 2] or name_words(query)
+    have = set(name_words(name))
+    return bool(words) and all(w in have for w in words)
+
+
+def comic_ids_by_person(db: Session, query: str, roles: tuple[str, ...]) -> list[int]:
+    """Comics listing a matching person in one of ``roles``: an SQL LIKE prefilter per word, the match in Python."""
+    from sqlalchemy import and_
+
+    raw = [w.strip("'\"()[]-") for w in _SPLIT.split(query or "") if w.strip("'\"()[]-")]
+    if not raw:
+        return []
+    terms = [or_(*(Comic.creators_json.like(f"%{t.replace('%', '').replace('_', '')}%") for t in {w, _fold(w)} if t))
+             for w in raw]
+    out = []
+    for cid, cj in db.execute(select(Comic.id, Comic.creators_json).where(and_(*terms))).all():
+        try:
+            creators = json.loads(cj or "{}")
+        except ValueError:
+            continue
+        if not isinstance(creators, dict):
+            continue
+        if any(isinstance(n, str) and person_matches(query, n)
+               for role in roles for n in (creators.get(role) or [])):
+            out.append(cid)
+    return out
+
+def roles_of(creators_json: str | None, key: str) -> tuple[list[str], list[str]]:
+    """The roles one person has on a comic and the spellings used there."""
+    try:
+        creators = json.loads(creators_json or "{}")
+    except ValueError:
+        return [], []
+    roles, spellings = [], []
+    if not isinstance(creators, dict):
+        return [], []
+    for role, names in creators.items():
+        for n in names or []:
+            if isinstance(n, str) and author_key(n) == key:
+                roles.append(role)
+                spellings.append(n.strip())
+                break
+    return sorted(set(roles), key=role_rank), spellings
+
+
+def role_rank(role: str) -> tuple[int, str]:
+    return (ROLE_ORDER.index(role) if role in ROLE_ORDER else len(ROLE_ORDER), role)
+
+
+def matching_comics(db: Session, name: str) -> list[tuple[Comic, list[str]]]:
+    """Library comics (no Dump, no switched-off library, no missing/trashed file, no book's other format or
+    attachment) that list this person in any role, with the roles."""
+    key = author_key(name)
+    terms = _prefilter(name)
+    if not key or not terms:
+        return []
+    rows = db.execute(
+        select(Comic.id, Comic.creators_json).where(
+            Comic.missing.is_(False), Comic.book_id.is_(None),
+            Comic.library_id.not_in(hidden_library_ids()), or_(*terms))
+    ).all()
+    found = {}
+    for cid, cj in rows:
+        roles, _ = roles_of(cj, key)
+        if roles:
+            found[cid] = roles
+    if not found:
+        return []
+    comics = db.scalars(select(Comic).where(Comic.id.in_(list(found)))).all()
+    return [(c, found[c.id]) for c in comics]
+
+
+def display_name(name: str, comics: list[Comic]) -> str:
+    """The spelling most comics use (ties: the one clicked)."""
+    key = author_key(name)
+    spellings = Counter()
+    for c in comics:
+        spellings.update(roles_of(c.creators_json, key)[1])
+    if not spellings:
+        return name.strip()
+    best = max(spellings.values())
+    if spellings.get(name.strip()) == best:
+        return name.strip()
+    return next(n for n, k in spellings.most_common() if k == best)
+
+
+def series_totals(db: Session, series_ids: list[int]) -> dict[int, int]:
+    """How many visible items each series holds (the "3 of 12" on a series card)."""
+    if not series_ids:
+        return {}
+    return dict(db.execute(
+        select(Comic.series_id, func.count(Comic.id)).where(
+            Comic.series_id.in_(series_ids), Comic.missing.is_(False), Comic.book_id.is_(None))
+        .group_by(Comic.series_id)
+    ).all())
+
+
+def libraries_in_order(db: Session, ids: set[int]) -> list[Library]:
+    if not ids:
+        return []
+    return list(db.scalars(select(Library).where(Library.id.in_(ids)).order_by(Library.sort_order, Library.id)))
+
+
+def series_by_id(db: Session, ids: set[int]) -> dict[int, Series]:
+    if not ids:
+        return {}
+    return {s.id: s for s in db.scalars(select(Series).where(Series.id.in_(ids)))}
+
+
+def group_by_series(pairs: list[tuple[Comic, list[str]]]) -> dict[tuple[int, int | None], list[tuple[Comic, list[str]]]]:
+    """(library id, series id) -> the person's comics there; a comic without a series is a group of its own
+    (series id None is keyed by the negative comic id)."""
+    groups: dict = defaultdict(list)
+    for c, roles in pairs:
+        groups[(c.library_id, c.series_id if c.series_id is not None else -c.id)].append((c, roles))
+    return groups
+
+
+def search(db: Session, q: str, limit: int = 12) -> list[dict]:
+    """People whose name holds every word of ``q`` (folded, any order): [{name, count}], most items first. For the
+    search results ("Authors"), so a name typed in the search box leads to the author page."""
+    words = name_words(q)
+    terms = _prefilter(q)
+    if not words or not terms:
+        return []
+    rows = db.scalars(
+        select(Comic.creators_json).where(
+            Comic.missing.is_(False), Comic.book_id.is_(None),
+            Comic.library_id.not_in(hidden_library_ids()), or_(*terms))
+    )
+    counts: Counter = Counter()
+    spellings: dict[str, Counter] = defaultdict(Counter)
+    for cj in rows:
+        try:
+            creators = json.loads(cj or "{}")
+        except ValueError:
+            continue
+        if not isinstance(creators, dict):
+            continue
+        seen = set()
+        for names in creators.values():
+            for n in names or []:
+                if not isinstance(n, str) or not n.strip():
+                    continue
+                folded = " ".join(name_words(n))
+                if all(w in folded for w in words):
+                    key = author_key(n)
+                    spellings[key][n.strip()] += 1
+                    if key not in seen:
+                        seen.add(key)
+                        counts[key] += 1
+    top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
+    return [{"name": spellings[k].most_common(1)[0][0], "count": n} for k, n in top]

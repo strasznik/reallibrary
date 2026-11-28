@@ -1,0 +1,213 @@
+"""0.56: search inside books. EPUB and PDF text in ``<data>/fulltext.db`` (FTS5), Polish without diacritics,
+incremental, never the Dump or a trashed book, scanned PDFs left out."""
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import select
+
+from app import jobs, settings_store
+from app.db import session_scope
+from app.models import Comic, Library
+from app.services import fulltext
+from tests.test_regressions_0_04 import H, Ctx, _signed_in, _user
+from tests.test_trash_and_dump import import_file, libs  # noqa: F401 (fixture)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import bookfiles  # noqa: E402
+
+POLISH = [
+    "Wstęp do opowieści.\n\nNic tu nie ma.",
+    "Żółw łapał źdźbło trawy w Łodzi, a gęś patrzyła z daleka.\n\nZAŻÓŁĆ GĘŚLĄ JAŹŃ.",
+    "Kot siedział na płocie. Kota widziano też w sadzie, z kotem sąsiada.",
+]
+
+
+def _lib(db, libs, kind="book", name="Books"):  # noqa: F811
+    lib = db.scalar(select(Library).where(Library.kind == kind, Library.is_dump.is_(False), Library.name == name))
+    if lib is None:
+        lib = Library(name=name, path=str(libs / name), kind=kind, sort_order=3)
+        db.add(lib)
+        db.flush()
+    return lib
+
+
+def _epub(db, libs, title, texts, lib_name="Books"):  # noqa: F811
+    lib = _lib(db, libs, name=lib_name)
+    path = Path(lib.path) / "Search Author" / title / f"{title}.epub"
+    bookfiles.make_epub(path, title, ["Search Author"], texts=texts, language="pl")
+    return import_file(db, path)
+
+
+def _run() -> Ctx:
+    ctx = Ctx()
+    fulltext.run(ctx, {})
+    return ctx
+
+
+def _hits(query):
+    with session_scope() as db:
+        return fulltext.search(db, query, readable_ids=lambda ids: set(ids))
+
+
+def _ids(found) -> set[int]:
+    return {b["comic_id"] for b in found["books"]}
+
+
+def test_fold_keeps_one_character_for_one():
+    text = "Łódź, żółw i ŁĄKA"
+    assert fulltext.fold(text) == "Lódź, żólw i LĄKA" and len(fulltext.fold(text)) == len(text)
+
+
+def test_queries_are_plain_text():
+    assert fulltext.build_query("żółw łapał") == '"żólw"* "lapal"*'
+    assert fulltext.build_query('"gęś patrzyła" ok') == '"gęś patrzyla" "ok"'
+    assert fulltext.build_query('NEAR(a b) OR "x" -y *') == '"NEAR"* "a" "b" "OR" "x" "y"'
+    assert fulltext.build_query("  ") is None
+
+
+def test_epub_polish_search_snippets_and_chapters(libs):  # noqa: F811
+    with session_scope() as db:
+        book = _epub(db, libs, "Polska Opowieść", POLISH)
+        db.commit()
+        book_id = book.id
+    ctx = _run()
+    assert not ctx.failed
+    for query in ("zolw", "ŻÓŁW", "żółw", "lapal", "łapał", "zdzblo", "lodz", "gesla jazn", '"zolw lapal"'):
+        found = _hits(query)
+        assert book_id in _ids(found), query
+    entry = next(b for b in _hits("zolw")["books"] if b["comic_id"] == book_id)
+    hit = entry["hits"][0]
+    assert entry["kind"] == "epub" and hit["unit"] == 1 and hit["label"] == "Chapter 2"  # spine index, nav label
+    assert hit["match"] == "Żółw"  # the original word, highlighted from the original text
+    assert ["Żółw", True] in hit["snippet"] and any(not m for _t, m in hit["snippet"])
+    # inflection: a word of 3+ letters is also the start of longer ones
+    kot = next(b for b in _hits("kot")["books"] if b["comic_id"] == book_id)
+    assert kot["hits"][0]["unit"] == 2
+    assert book_id not in _ids(_hits("hipopotam"))
+    assert book_id not in _ids(_hits('"lapal zolw"'))  # a phrase keeps its order
+
+
+def test_pdf_pages_and_scans(libs):  # noqa: F811
+    with session_scope() as db:
+        lib = _lib(db, libs)
+        text_pdf = bookfiles.make_text_pdf(Path(lib.path) / "Search Author" / "Pdf Book" / "Pdf Book.pdf",
+                                           ["First page about rivers", "Second page about the mountain kingdom"])
+        scan = Path(lib.path) / "Search Author" / "Scan Book" / "Scan Book.pdf"
+        scan.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (400, 600), (200, 200, 200)).save(scan, "PDF")
+        pdf_id = import_file(db, text_pdf).id
+        scan_id = import_file(db, scan).id
+        db.commit()
+    _run()
+    hit = next(b for b in _hits("mountain kingdom")["books"] if b["comic_id"] == pdf_id)
+    assert hit["kind"] == "pdf" and hit["hits"][0]["unit"] == 1  # the page (0-based; the reader opens page 2)
+    conn = fulltext.connect()
+    try:
+        assert conn.execute("SELECT status FROM docs WHERE comic_id = ?", (scan_id,)).fetchone() == ("no_text",)
+        assert conn.execute("SELECT COUNT(*) FROM chunk_text WHERE comic_id = ?", (scan_id,)).fetchone() == (0,)
+    finally:
+        conn.close()
+    with session_scope() as db:
+        todo, gone = fulltext.pending(db)
+        assert scan_id not in {t.comic_id for t in todo}  # a scan is not read again on every pass
+
+
+def test_incremental_on_change_and_trash(libs):  # noqa: F811
+    with session_scope() as db:
+        book = _epub(db, libs, "Changing Book", ["Pierwsza wersja o latarniach morskich."])
+        db.commit()
+        book_id, path = book.id, Path(book.path)
+    _run()
+    assert book_id in _ids(_hits("latarniach"))
+    with session_scope() as db:
+        assert book_id not in {t.comic_id for t in fulltext.pending(db)[0]}
+    # replaced with another text (a replace or a new copy on disk): the stamp changes, it is read again
+    bookfiles.make_epub(path, "Changing Book", ["Search Author"], texts=["Druga wersja o wielbłądach na pustyni."])
+    os.utime(path, (path.stat().st_atime, path.stat().st_mtime + 5))
+    with session_scope() as db:
+        import_file(db, path)
+        db.commit()
+        assert book_id in {t.comic_id for t in fulltext.pending(db)[0]}
+    _run()
+    assert book_id in _ids(_hits("wielbładach")) and book_id not in _ids(_hits("latarniach"))
+    # to the trash: out of the results at once (the API's readable_ids), its rows go with the next pass
+    with session_scope() as db:
+        db.get(Comic, book_id).trashed = True
+        db.commit()
+        assert book_id in fulltext.pending(db)[1]
+    _run()
+    assert book_id not in _ids(_hits("wielbładach"))
+    with session_scope() as db:
+        db.get(Comic, book_id).trashed = False
+        db.commit()
+
+
+def test_the_api_and_who_sees_what(libs):  # noqa: F811
+    from app.main import app
+
+    _user("search-reader", "search-pass-1")
+    with session_scope() as db:
+        seen = _epub(db, libs, "Visible Search Book", ["Opowieść o kaszalotach i ośmiornicach."])
+        hidden_lib = _lib(db, libs, name="Hidden Books")
+        hidden = _epub(db, libs, "Hidden Search Book", ["Też o kaszalotach."], lib_name="Hidden Books")
+        db.commit()
+        seen_id, hidden_id, hidden_lib_id = seen.id, hidden.id, hidden_lib.id
+    _run()
+    with session_scope() as db:
+        db.get(Library, hidden_lib_id).enabled = False
+        db.commit()
+    try:
+        with TestClient(app) as client:
+            _signed_in(client, "search-reader", "search-pass-1")
+            r = client.get("/api/fulltext", params={"q": "kaszalot"})
+            assert r.status_code == 200
+            books = {b["comic_id"]: b for b in r.json()["books"]}
+            assert seen_id in books and hidden_id not in books  # a switched-off library: never shown
+            assert books[seen_id]["book"]["id"] == seen_id and books[seen_id]["file_ext"] == ".epub"
+            status = client.get("/api/fulltext/status").json()
+            assert status["indexed"] >= 1 and status["enabled"] is True and status["size"] > 0
+            assert client.post("/api/fulltext/index", headers=H).status_code == 403  # admins only
+            assert client.get("/api/fulltext", params={"q": ""}).json()["books"] == []
+    finally:
+        with session_scope() as db:
+            db.get(Library, hidden_lib_id).enabled = True
+            db.commit()
+
+
+def test_the_job_is_background_work_that_yields(libs, monkeypatch):  # noqa: F811
+    assert "fulltext_index" in jobs.HANDLERS and "fulltext_index" in jobs.AUTO_RESUME
+    assert "fulltext_index" not in jobs.FILE_CHANGING and jobs.lane_of("fulltext_index") == "main"
+    assert jobs.tier_for("fulltext_index") == jobs.TIER_BACKGROUND and jobs.pausable("fulltext_index", 3)
+    with session_scope() as db:
+        a = _epub(db, libs, "Yield Book One", ["Jeden."]).id
+        b = _epub(db, libs, "Yield Book Two", ["Dwa."]).id
+        db.commit()
+    ctx = jobs.JobContext(0, "fulltext_index")
+    monkeypatch.setattr(jobs.JobContext, "should_yield", lambda self: True)
+    with pytest.raises(jobs.JobYielded) as stepped:
+        fulltext.run(ctx, {})
+    assert {a, b} <= set(stepped.value.params[jobs.REST_IDS])
+
+
+def test_the_setting_switches_automatic_indexing_off(libs, monkeypatch):  # noqa: F811
+    queued = []
+    monkeypatch.setattr(jobs, "enqueue", lambda job_type, *a, **kw: queued.append(job_type) or 1)
+    with session_scope() as db:
+        _epub(db, libs, "Setting Book", ["Tekst."])
+        settings_store.set_setting(db, "fulltext_index", False)
+        db.commit()
+    try:
+        assert fulltext.queue_if_due() is None and not queued
+        with session_scope() as db:
+            settings_store.set_setting(db, "fulltext_index", True)
+            db.commit()
+        assert fulltext.queue_if_due() == 1 and queued == ["fulltext_index"]
+    finally:
+        with session_scope() as db:
+            settings_store.set_setting(db, "fulltext_index", True)
+            db.commit()
