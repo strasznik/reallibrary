@@ -20,7 +20,8 @@ from ..security import (
     validate_password,
     verify_password,
 )
-from ..settings_store import enabled_ai_providers, get_setting, has_chatgpt
+from ..settings_store import enabled_ai_providers, get_setting, has_chatgpt, set_setting
+from ..setup_state import TOUR_PENDING
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 TOO_MANY_SIGN_INS = "Too many failed sign-in attempts; try again in a few minutes."
@@ -112,7 +113,19 @@ def auth_status(db: Session = Depends(get_db), user: User | None = Depends(curre
         # signed in: the app's plain-http address (e-paper readers refuse a self-signed certificate; the server knows
         # the public http port, the browser on https does not) - the same as Admin -> HTTPS shows
         "http_url": _http_url(request) if user and request is not None else None,
+        # signed in: this user chose the in-app tour in the setup wizard and has not finished or skipped it yet
+        "tour_pending": bool(user and get_setting(db, TOUR_PENDING) == user.id),
     }
+
+
+@router.post("/tour/done")
+def tour_done(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The tour chosen in the setup wizard was finished or skipped: it does not start by itself again (it can be
+    opened again from the menu any time)."""
+    if get_setting(db, TOUR_PENDING) == user.id:
+        set_setting(db, TOUR_PENDING, None)
+        db.commit()
+    return {"tour_pending": False}
 
 
 def features(db: Session) -> dict[str, bool]:
