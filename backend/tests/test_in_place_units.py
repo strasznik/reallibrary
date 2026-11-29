@@ -421,3 +421,35 @@ def test_notes_written_while_managed_are_read_then_edited_into_the_data_folder(a
                 db.delete(c)
             db.delete(db.get(Library, lib_id))
         write_guard.invalidate()
+
+
+def test_a_file_renamed_outside_keeps_its_metadata(in_place_lib):
+    """No sidecar travels with an in-place file: the database is its sidecar. A rename to a meaningless name outside
+    the app, and a re-read of a file whose date changed, keep series, number, title, publisher, edits and progress."""
+    lib_id, root = in_place_lib
+    _scan(lib_id)
+    with session_scope() as db:
+        comic = db.scalar(select(Comic).where(Comic.library_id == lib_id, Comic.file_name == "Some Series 001.cbz"))
+        comic_id = comic.id
+        comic.title, comic.publisher_name = "A Title Set By Hand", "Some Publisher"
+        comic.locked_fields_json = '["title", "publisher_name"]'
+        user = db.scalar(select(User).where(User.username == "inplace-reader"))
+        db.add(ReadProgress(user_id=user.id, comic_id=comic_id, page=1))
+        before = (comic.series_name, comic.number, comic.title, comic.publisher_name, comic.series_id)
+    assert before[0] == "Some Series" and before[1] == "1"
+    new = root / "zz" / "scan0042 renamed.cbz"
+    new.parent.mkdir()
+    os.rename(root / "Some Series" / "Some Series 001.cbz", new)
+    _scan(lib_id)
+    with session_scope() as db:
+        comic = db.get(Comic, comic_id)
+        assert comic.path == str(new) and not comic.missing
+        assert (comic.series_name, comic.number, comic.title, comic.publisher_name, comic.series_id) == before
+        assert db.scalar(select(ReadProgress.page).where(ReadProgress.comic_id == comic_id)) == 1
+    # the same bytes with a new date (touched, copied back): read again, the stored values stay
+    os.utime(new, (time.time() - 3600, time.time() - 3600))
+    with session_scope() as db:
+        scanner.scan_library(db, db.get(Library, lib_id), force=True)
+    with session_scope() as db:
+        comic = db.get(Comic, comic_id)
+        assert (comic.series_name, comic.number, comic.title, comic.publisher_name) == before[:4]

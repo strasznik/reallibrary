@@ -346,6 +346,18 @@ def _process_file(db: Session, library: Library, path: Path, st: os.stat_result,
         if comic is not None:
             log.info("Re-attached moved file %s -> %s", comic.path, path)
             comic.path = str(path)
+            if library.in_place and comic.file_size == st.st_size and not comic.read_pending:
+                # an in-place library has no sidecar to carry the metadata along: the same bytes under a new name
+                # keep everything the database holds (series, number, title, ComicVine match, the user's edits);
+                # the new name is never parsed again
+                comic.library_id, comic.library, comic.missing = library.id, library, False
+                comic.file_name = path.name
+                comic.file_ext = library_file_ext(library, path.name)
+                comic.file_mtime = st.st_mtime
+                _writing(db)
+                if regroup:
+                    book_files.regroup(db, library, path.parent)
+                return comic
         else:
             comic = Comic(path=str(path), library_id=library.id, added_at=utcnow(), original_mtime=st.st_mtime)
             db.add(comic)
@@ -526,7 +538,9 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         previous_names = []
     # The sidecar (a small JSON next to the file) is read first, so the cover it names is the
     # one rendered now — otherwise the archive would be opened a second time for the cover.
-    side = sidecar.read(path)
+    # An in-place library has no sidecar of the app's: the database is its sidecar. A row read before (a file changed,
+    # renamed or moved outside the app) keeps what a sidecar would have kept, from its own stored values.
+    side = sidecar.build(comic, library.kind) if library.in_place and comic.id is not None else sidecar.read(path)
     # 0.31: a ZIP in the Dump holding comics or books waits for the dump_unzip job instead (services/unzip.py)
     if unzip.wants_unpack(db, library, comic, path, side):
         _writing(db)  # the ZIP's directory is read: its placeholder cover is stored under the row's id
