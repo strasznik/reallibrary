@@ -55,6 +55,29 @@ SKIP_DIRS = {"@eaDir", "#recycle", "#snapshot", ".@__thumb", "@Recycle", "$RECYC
              "Variant covers",  # 0.29: a series' variant covers (services/variants.py), never comics
              # the users' own notes and files in every install language (services/own_files.py), never library content
              *OWN_DIRS}
+# an in-place library is the user's own tree: the app made none of its folders, so a folder named like the app's own
+# ("My notes", "Variant covers") is the user's content there; system and trash folders stay skipped
+IN_PLACE_SKIP_DIRS = frozenset(SKIP_DIRS - OWN_DIRS - {"Variant covers"})
+
+
+def skip_dirs_for(library) -> frozenset[str] | set[str]:
+    return IN_PLACE_SKIP_DIRS if getattr(library, "in_place", False) else SKIP_DIRS
+
+
+def own_place_dirs(library) -> frozenset[str]:
+    """Own-notes folders the app wrote under an in-place library while it was still managed (``own_places``): never
+    scanned as content (they hold the user's notes, now copied to the data folder on the next edit)."""
+    if not getattr(library, "in_place", False):
+        return frozenset()
+    from sqlalchemy.orm import object_session
+
+    from ..models import OwnPlace
+
+    db = object_session(library)
+    if db is None:
+        return frozenset()
+    root = library.path.rstrip("/") + "/"
+    return frozenset(p for p in db.scalars(select(OwnPlace.path)) if p.startswith(root))
 
 
 def is_comic_file(path: Path, exts: set[str] = COMIC_EXTS, library: Library | None = None) -> bool:
@@ -124,21 +147,25 @@ def is_library_file(library: Library, path: Path) -> bool:
 
 
 def library_files(library: Library, root: Path) -> Iterable[tuple[Path, os.stat_result]]:
-    return ((p, st) for p, st in walk_comics(root, library_exts(library)) if is_library_file(library, p))
+    return ((p, st) for p, st in walk_comics(root, library_exts(library), skip=skip_dirs_for(library),
+                                             skip_paths=own_place_dirs(library)) if is_library_file(library, p))
 
 
-def walk_comics(root: Path, exts: set[str] = COMIC_EXTS) -> Iterable[tuple[Path, os.stat_result]]:
+def walk_comics(root: Path, exts: set[str] = COMIC_EXTS, *, skip=None,
+                skip_paths: frozenset[str] = frozenset()) -> Iterable[tuple[Path, os.stat_result]]:
+    skip = SKIP_DIRS if skip is None else skip
     stack = [root]
     while stack:
         current = stack.pop()
         try:
             with os.scandir(current) as it:
                 for entry in it:
-                    if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                    if entry.name.startswith(".") or entry.name in skip:
                         continue
                     try:
                         if entry.is_dir(follow_symlinks=False):
-                            stack.append(Path(entry.path))
+                            if entry.path not in skip_paths:
+                                stack.append(Path(entry.path))
                         elif entry.is_file() and is_comic_file(Path(entry.name), exts):
                             yield Path(entry.path), entry.stat()
                     except OSError:
@@ -285,6 +312,10 @@ def _process_file(db: Session, library: Library, path: Path, st: os.stat_result,
         # (locked fields, trash) are seen. Raises if the comic was deleted in between. (0.40: not over the
         # caller's own changes not written yet, e.g. refresh_comic's "pending": they were flushed here before.)
         db.refresh(comic)
+    if comic is not None and row is None and comic.trashed:
+        # a hidden item of an in-place library (its trash item holds the file's own place): it stays hidden, nothing
+        # read, no second row for the same file (a normal trash item's row points into the trash folder instead)
+        return comic
     if (
         comic is not None
         and not force
@@ -618,8 +649,9 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         "volume": parsed.volume,
         "year": parsed.year or f_year,
         "title": parsed.title,
-        # a publisher folder first; else "(Publisher, 1951)" in the name
-        "publisher_name": f_publisher or parsed.publisher,
+        # a publisher folder first; else "(Publisher, 1951)" in the name. An in-place library is the user's own
+        # tree, not the app's {publisher}/{series} layout: its folders never name the publisher
+        "publisher_name": parsed.publisher if library.in_place else (f_publisher or parsed.publisher),
     }
     if parsed.month:  # "Title_001_195211": the cover month (only a name that says one sets it)
         values["month"] = parsed.month

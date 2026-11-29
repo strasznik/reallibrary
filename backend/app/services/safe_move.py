@@ -61,6 +61,10 @@ def rename_noreplace(src: str | Path, dest: str | Path, placeholder: bytes = b""
     its own placeholder after a crash puts something provably its own there; empty by default). ``on_reserve``:
     called with the placeholder's ``fstat`` right after it was created, before anything is written into it (a caller
     records its identity there; an error in it removes the placeholder again and is raised)."""
+    from .write_guard import guard_write
+
+    guard_write(src, "rename a file")  # an in-place library: nothing is renamed or moved in, out or inside it
+    guard_write(dest, "rename a file")
     src_b, dest_b = os.fsencode(str(src)), os.fsencode(str(dest))
     fn = _renameat2()
     if fn is not None:
@@ -214,7 +218,11 @@ def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True
     """Moves src to dest (creating its folder) without replacing any file; returns where the file went.
     unique: a taken name moves on to "<stem> (n)<ext>"; else FileExistsError. db: names the database gives
     another comic or trash item count as taken too."""
+    from .write_guard import guard_write
+
     src, dest = Path(src), Path(dest)
+    guard_write(src, "move a file")  # an in-place library: nothing moves in, out or inside it (raises before any write)
+    guard_write(dest, "move a file")
     dest.parent.mkdir(parents=True, exist_ok=True)
     temp: Path | None = None
     source = src
@@ -279,6 +287,10 @@ def move_sidecar(old_comic_path: str | Path, new_comic_path: str | Path, *, comp
     if companion:
         move_companion(old_comic_path, new_comic_path)
     src = sidecar_path(old_comic_path)
+    from .write_guard import writes_allowed
+
+    if not (writes_allowed(src) and writes_allowed(sidecar_path(new_comic_path))):
+        return True  # an in-place library has no sidecar of the app's (and a user's own one stays where it is)
     if not src.exists():
         return True
     dst = sidecar_path(new_comic_path)

@@ -460,8 +460,11 @@ def clear_stale_temps(c: VideoCourse) -> int:
     """0.90: hidden working files (``TEMP_PREFIX``) a crash left in the course's folders, older than an hour (a job
     starting on the course; a scan does the same through ``videos._node``)."""
     from . import videos
+    from .write_guard import writes_allowed
 
     base = Path(c.path)
+    if not writes_allowed(base):  # an in-place course: its folder is never walked for leftovers of the app's
+        return 0
     try:
         if c.is_folder:
             folders = [Path(d) for d, _ds, _ns in os.walk(base)]
@@ -624,18 +627,18 @@ def generated_paths(db: Session, c: VideoCourse) -> dict[str, str]:
     recs = records(db, c.id)
     if not recs or c.missing:
         return {}
-    root = Path(c.path) if c.is_folder else Path(c.path).parent
     out: dict[str, str] = {}
     for x in c.lessons:
         for s in videos_subs(x):
             rel = s.get("rel_path") or ""
             rec = recs.get(rel)
             if rec is not None:
+                path = sub_file(c, rel)
                 try:
-                    st = (root / rel).stat()
+                    st = path.stat()
                 except OSError:
                     continue
-                if looks_generated(rec, st, root / rel):
+                if looks_generated(rec, st, path):
                     out[rel] = rec.source or "whisper"
     return out
 
@@ -647,15 +650,40 @@ def auto_paths(db: Session, c: VideoCourse) -> dict[str, str]:
     recs = [r for r in records(db, c.id).values() if r.source in ("youtube_auto", "youtube_translated")]
     if not recs or c.missing:
         return {}
-    root = Path(c.path) if c.is_folder else Path(c.path).parent
     out = {}
     for r in recs:
         try:
-            if (root / r.rel_path).stat().st_size == r.size:
+            if sub_file(c, r.rel_path).stat().st_size == r.size:
                 out[r.rel_path] = r.source
         except OSError:
             continue
     return out
+
+
+def course_root(c: VideoCourse) -> Path:
+    return Path(c.path) if c.is_folder else Path(c.path).parent
+
+
+def extras_root(c: VideoCourse) -> Path | None:
+    """Where the app keeps a course's subtitle files when its library is in place (the data folder, the same
+    relative paths as beside the lessons); None for a managed library (the files go next to the lessons)."""
+    lib = getattr(c, "library", None)
+    if c.id is None or lib is None or not getattr(lib, "in_place", False):
+        return None
+    from ..config import get_config
+
+    return get_config().data_dir / "extras" / f"video-{c.id}"
+
+
+def sub_file(c: VideoCourse, rel: str) -> Path:
+    """The file of a subtitle entry: the data folder's copy for an in-place course (written by the app), else the
+    one beside the lesson."""
+    extras = extras_root(c)
+    if extras is not None:
+        candidate = extras / rel
+        if candidate.is_file():  # the data folder (SSD), never the library disk
+            return candidate
+    return course_root(c) / rel
 
 
 def videos_subs(lesson) -> list[dict]:
@@ -735,12 +763,20 @@ def write_srt(db: Session, c: VideoCourse, folder: Path, video_name: str, lang: 
     if name is None:
         raise WhisperError(NAME_TOO_LONG)
     root = Path(c.path) if c.is_folder else Path(c.path).parent
+    extras = extras_root(c)
+    if extras is not None:  # an in-place library: the file goes into the data folder, never beside the lesson
+        try:
+            folder = extras / Path(folder).relative_to(root)
+        except ValueError:
+            folder = extras
+        root = extras
+        folder.mkdir(parents=True, exist_ok=True)
     try:
         existing = next((Path(folder, n) for n in os.listdir(folder) if n.lower() == name.lower()), None)
     except OSError as exc:
         raise WhisperError(f"The lesson's folder cannot be read: {exc.strerror or exc}") from None
     target = existing or folder / name
-    rel = target.relative_to(root).as_posix() if c.is_folder else target.name
+    rel = target.relative_to(root).as_posix() if c.is_folder or extras is not None else target.name
     recs = records(db, c.id)
     if existing is not None:
         if not is_generated(recs.get(rel), existing, note=True):
@@ -1187,7 +1223,7 @@ def course_zip(c: VideoCourse) -> tuple[bytes, int]:
                 rel = s.get("rel_path") or ""
                 if not rel or ".." in PurePosixPath(rel).parts:
                     continue
-                path = root / rel
+                path = sub_file(c, rel)
                 try:
                     if path.stat().st_size > videos.SUBTITLE_MAX:
                         continue

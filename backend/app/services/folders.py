@@ -46,6 +46,11 @@ def remove_if_empty(folder: Path) -> bool:
     by name are unlinked, then ``rmdir`` - which fails when anything else arrived meanwhile (a file being copied in
     at that instant), so such a file is never deleted. Never a second listing, never rmtree."""
     folder = Path(folder)
+    from .write_guard import covers, note_blocked
+
+    if covers(folder):  # an in-place library: no folder (and no junk file) is ever removed under it
+        note_blocked(folder, "remove an empty folder")
+        return False
     try:
         entries = list(folder.iterdir())
         if any(not is_junk_file(e) for e in entries):
@@ -64,6 +69,10 @@ def remove_empty_tree(folder: Path) -> bool:
     disk cleanup's empty folders; it used rmtree on a branch judged empty before). True when it is gone; a file
     that appeared anywhere in it keeps its folder and the folders above it."""
     folder = Path(folder)
+    from .write_guard import covers
+
+    if covers(folder):  # an in-place library (or a folder holding one): nothing is removed
+        return False
     try:
         if folder.is_symlink() or not folder.is_dir():
             return False

@@ -131,9 +131,13 @@ def move_to_trash(db: Session, comic: Comic, reason: str = "manual", *, commit: 
             return existing
         raise FileNotFoundError(f"Already in the trash: {comic.file_name}")
     db.refresh(comic)  # where the file is now: another session may have moved it before this claim
-    trash_root = settings_store.trash_dir(db)
     src = Path(comic.path)
     library = comic.library
+    from .write_guard import writes_allowed
+
+    if not writes_allowed(src):  # an in-place library: the item is only hidden, the file stays where it is
+        return _hide(db, comic, reason, src, commit=commit)
+    trash_root = settings_store.trash_dir(db)
     try:
         rel = src.relative_to(library.path)
         dest = trash_root / _safe_component(library.name) / rel
@@ -172,7 +176,31 @@ def move_to_trash(db: Session, comic: Comic, reason: str = "manual", *, commit: 
     return item if not commit else db.get(TrashItem, item_id)
 
 
-def _record_trash(db: Session, comic: Comic, reason: str, src: Path, dest: Path, *, file_missing: bool) -> TrashItem:
+HIDDEN_KEPT = "Hidden items of an in-place library are not deleted: restore the item to show it again"
+
+
+def _hide(db: Session, comic: Comic, reason: str, src: Path, *, commit: bool) -> TrashItem:
+    """"Remove" in an in-place library: the comic is hidden in the app (a trash item that holds no file; its
+    trash_path is the file's own place), nothing on the disk changes. Restored in the database only."""
+    try:
+        item = _record_trash(db, comic, reason, src, src, file_missing=True, hidden=True)
+        item_id = item.id
+        if commit:
+            db.commit()
+    except BaseException:
+        if commit:
+            db.rollback()
+        raise
+    audit.record("hide", comic.id, src.name, src, None, reason=reason)
+    return item if not commit else db.get(TrashItem, item_id)
+
+
+def is_hidden(item: TrashItem) -> bool:
+    return bool(getattr(item, "hidden", False))
+
+
+def _record_trash(db: Session, comic: Comic, reason: str, src: Path, dest: Path, *, file_missing: bool,
+                  hidden: bool = False) -> TrashItem:
     """The trash item and the hidden comic row. file_missing: the file was already gone, so the item only holds
     the row; its trash_path is a reserved slot with no file of ours, never deleted or restored (``has_file``)."""
     library = comic.library
@@ -208,6 +236,7 @@ def _record_trash(db: Session, comic: Comic, reason: str, src: Path, dest: Path,
         }, ensure_ascii=False),
         progress_json=json.dumps(progress),
         trashed_at=utcnow(),
+        hidden=hidden,
     )
     db.add(item)
     db.flush()
@@ -367,6 +396,10 @@ def owns_file(db: Session, item: TrashItem) -> bool:
 ITEM_GONE = "Item not found in the trash"
 
 
+class HiddenKept(ValueError):
+    """Delete forever / Empty trash / the retention purge met a hidden item of an in-place library."""
+
+
 def delete_item(db: Session, item: TrashItem, action: str = "delete forever",
                 wait: float | None = locks.DUMP_LOCK_WAIT) -> int:
     """Deletes the file for good. Returns the number of bytes freed.
@@ -399,6 +432,8 @@ def delete_item(db: Session, item: TrashItem, action: str = "delete forever",
 
 
 def _delete_item(db: Session, item: TrashItem, action: str) -> int:
+    if is_hidden(item):  # its file is in the library: deleting the row would only bring it back at the next scan
+        raise HiddenKept(HIDDEN_KEPT)
     comic = db.get(Comic, item.comic_id, populate_existing=True) if item.comic_id else None
     if comic is not None and not comic.trashed:  # revived meanwhile: its file is in the library now
         log.info("Trash item %s: comic %s is no longer in the trash; nothing deleted", item.id, comic.id)
@@ -530,7 +565,7 @@ def _delete_each(db: Session, ids: list[int], action: str, wait: float | None) -
             freed += delete_item(db, item, action, wait)
             db.commit()
             count += 1
-        except (OSError, LookupError):
+        except (OSError, LookupError, HiddenKept):
             db.rollback()
             continue
     return count, freed
@@ -541,7 +576,8 @@ def purge_expired(db: Session) -> tuple[int, int]:
     if days <= 0:
         return 0, 0
     cutoff = utcnow() - timedelta(days=days)
-    ids = list(db.scalars(select(TrashItem.id).where(TrashItem.trashed_at <= cutoff).order_by(TrashItem.id)))
+    ids = list(db.scalars(select(TrashItem.id).where(TrashItem.trashed_at <= cutoff, TrashItem.hidden.is_(False))
+                          .order_by(TrashItem.id)))
     return _delete_each(db, ids, "trash expired", None)  # the trash_purge job: waits for the Dump
 
 
@@ -550,13 +586,14 @@ def has_expired(db: Session) -> bool:
     if days <= 0:
         return False
     cutoff = utcnow() - timedelta(days=days)
-    return db.scalar(select(TrashItem.id).where(TrashItem.trashed_at <= cutoff).limit(1)) is not None
+    return db.scalar(select(TrashItem.id).where(TrashItem.trashed_at <= cutoff, TrashItem.hidden.is_(False))
+                     .limit(1)) is not None
 
 
 def empty(db: Session) -> tuple[int, int]:
     """Every item, one at a time (DumpBusy when a long job holds the Dump before the first one, FilesBusy when a
     job moving files holds FILES_LOCK)."""
-    ids = list(db.scalars(select(TrashItem.id).order_by(TrashItem.id)))
+    ids = list(db.scalars(select(TrashItem.id).where(TrashItem.hidden.is_(False)).order_by(TrashItem.id)))
     return _delete_each(db, ids, "empty trash", locks.DUMP_LOCK_WAIT)
 
 
@@ -604,6 +641,8 @@ def _restore_item(db: Session, item: TrashItem, commit: bool) -> Comic | None:
 
         restore_video(db, item)
         return None
+    if is_hidden(item):  # an in-place library's hidden item: shown again, nothing moves
+        return _unhide(db, item, commit)
     if item.audiobook_id:  # an audiobook's folder or file back where it was
         from .audiobooks import restore as restore_audiobook
 
@@ -638,6 +677,39 @@ def _restore_item(db: Session, item: TrashItem, commit: bool) -> Comic | None:
     audit.record("restore", comic.id if comic is not None else comic_id, file_name, src, dest,
                  item=item_id)
     _remove_empty_dirs(src.parent, settings_store.trash_dir(db))
+    return comic
+
+
+HIDDEN_GONE = "The file is no longer in its folder (moved or deleted outside the app): nothing to show again"
+
+
+def _unhide(db: Session, item: TrashItem, commit: bool) -> Comic | None:
+    """A hidden item of an in-place library back in the lists: the database only (the file never left its
+    place). An audiobook, course or podcast goes back through its own module; a comic keeps its id and progress."""
+    from .scanner import library_for_path
+
+    path = Path(item.trash_path)
+    if item.audiobook_id or item.video_id or item.podcast_id:
+        from . import hidden_media
+
+        hidden_media.unhide(db, item)
+        if commit:
+            db.commit()
+        return None
+    if not path.is_file():
+        raise FileNotFoundError(HIDDEN_GONE)
+    library = library_for_path(list(db.scalars(select(Library))), path)
+    if library is None:
+        raise FileNotFoundError(HIDDEN_GONE)
+    try:
+        comic = _revive(db, item, library, path, path)
+        if commit:
+            db.commit()
+    except BaseException:
+        if commit:
+            db.rollback()
+        raise
+    audit.record("unhide", comic.id, path.name, None, path)
     return comic
 
 

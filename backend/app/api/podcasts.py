@@ -257,7 +257,7 @@ def _file(p: Podcast, e: PodcastEpisode, media: str) -> Path:
     rel = e.audio_rel if media == "audio" else e.video_rel
     if p.missing or not rel or "/" in rel or "\\" in rel or rel in (".", ".."):
         raise HTTPException(404, "No such file")
-    path = Path(p.path) / rel
+    path = svc.episode_file(p, rel)
     if not path.is_file():
         raise HTTPException(404, "The file is missing from disk")
     return path

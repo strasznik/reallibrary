@@ -21,6 +21,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from .. import audit, iostats, settings_store
 from ..models import (
+    LIBRARY_IN_PLACE,
     utcnow,
     COLLECTED_FORMATS,
     VOLUME_FORMATS,
@@ -83,9 +84,10 @@ AI_YEAR_SPREAD = 3  # run_check.SPREAD_YEARS: AI-only years of one frame further
 
 
 def regular_libraries(db: Session) -> list[Library]:
-    """Libraries a Dump comic or book may go to: switched on, not the Dump, and never an audiobook
-    library (audiobooks have their own intake, services/audiobooks.py)."""
+    """Libraries a Dump comic or book may go to: switched on, not the Dump, never in place (nothing is added to such
+    a folder), and never an audiobook library (audiobooks have their own intake, services/audiobooks.py)."""
     return list(db.scalars(select(Library).where(Library.is_dump.is_(False), Library.enabled.is_(True),
+                                                 Library.mode != LIBRARY_IN_PLACE,
                                                  Library.kind.not_in(("audiobook", "video", "podcast")))
                            .order_by(Library.sort_order, Library.id)))
 
@@ -576,7 +578,7 @@ def series_lead(db: Session, item: OrganizeItem, comic: Comic) -> dict | None:
         select(Series, Comic.format, func.count(Comic.id).label("n"))
         .join(Comic, Comic.series_id == Series.id).join(Library, Library.id == Series.library_id)
         .where(or_(Series.key == key, Series.key.like(key + "@%")), Library.is_dump.is_(False),
-               Library.enabled.is_(True), Comic.missing.is_(False))
+               Library.enabled.is_(True), Library.mode != LIBRARY_IN_PLACE, Comic.missing.is_(False))
         .group_by(Series.id, Comic.format).order_by(func.count(Comic.id).desc(), Series.id)
     ).first()
     if row is not None:

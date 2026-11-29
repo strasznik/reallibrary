@@ -170,6 +170,8 @@ def bootstrap() -> None:
 
         kinds = set(db.scalars(select(Library.kind).where(Library.is_dump.is_(False))))
         for lib in () if pending else db.scalars(select(Library)):
+            if lib.in_place:  # an in-place library's folder is only read: never made, nothing made in it
+                continue
             # the Dump's kind folders; an existing "books" counts as Books, "Audiobooki" as Audiobooks; an optional
             # kind's folder (Podcasts) only while a library of it exists
             for folder in [Path(lib.path), *(missing_dump_hints(Path(lib.path), kinds) if lib.is_dump else [])]:
@@ -177,8 +179,10 @@ def bootstrap() -> None:
                     folder.mkdir(parents=True, exist_ok=True)
                 except OSError as exc:
                     log.warning("Cannot create %s: %s", folder, exc)
+        from .services.write_guard import writes_allowed
+
         try:
-            if not pending:  # the wizard chooses the trash folder
+            if not pending and writes_allowed(trash):  # the wizard chooses the trash folder
                 trash.mkdir(parents=True, exist_ok=True)
         except OSError:
             pass

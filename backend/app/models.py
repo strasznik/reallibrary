@@ -757,6 +757,10 @@ class TrashItem(Base):
     snapshot_json: Mapped[str] = mapped_column(Text, default="{}")
     progress_json: Mapped[str] = mapped_column(Text, default="[]")
     trashed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    # an item of an in-place library "removed" in the app: only hidden (the file stays where it is, trash_path is
+    # its own place). Restored in the database only; never deleted for good, never emptied or purged (the scan
+    # would bring the file back as a new item)
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class ApiKey(Base):

@@ -87,13 +87,18 @@ def _interesting(change, path: str, libraries: list | None = None) -> bool:
     from .services.scanner import SKIP_DIRS, is_comic_file, is_library_file, library_for_path
     from .services.sidecar import is_sidecar
 
+    from .services.scanner import skip_dirs_for
+
     p = Path(path)
-    if any(part in SKIP_DIRS or part.startswith(".") for part in p.parts[1:]):
+    if any(part.startswith(".") for part in p.parts[1:]):
         return False
     if is_sidecar(p) or p.name.endswith((".part", ".tmp", ".crdownload")):
         return False
     libs = _libraries if libraries is None else libraries
     library = library_for_path(libs, p) if libs else None
+    skip = skip_dirs_for(library) if library is not None else SKIP_DIRS
+    if any(part in skip for part in p.parts[1:]):
+        return False
     if library is not None:
         if is_library_file(library, p):
             return True
@@ -117,7 +122,8 @@ def _interesting(change, path: str, libraries: list | None = None) -> bool:
 
 
 def _snapshot(lib: Library) -> SimpleNamespace:
-    return SimpleNamespace(id=lib.id, name=lib.name, path=lib.path, kind=lib.kind, is_dump=lib.is_dump)
+    return SimpleNamespace(id=lib.id, name=lib.name, path=lib.path, kind=lib.kind, is_dump=lib.is_dump,
+                           mode=lib.mode, in_place=lib.in_place)
 
 
 class _Batcher:

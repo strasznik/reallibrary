@@ -43,7 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
-from ..models import KIND_AUDIOBOOK, Audiobook, AudioTrack, Library, TrashItem, User, utcnow
+from ..models import KIND_AUDIOBOOK, Audiobook, AudioTrack, Library, TrashItem, User, utcnow, LIBRARY_IN_PLACE
 
 log = logging.getLogger(__name__)
 
@@ -124,6 +124,7 @@ def watched_file(library: Library | None, path: Path) -> bool:
 def audiobook_library(db: Session) -> Library | None:
     """Where an accepted audiobook goes: the first switched-on audiobook library."""
     return db.scalar(select(Library).where(Library.kind == KIND_AUDIOBOOK, Library.is_dump.is_(False),
+                                           Library.mode != LIBRARY_IN_PLACE,  # nothing is added to it
                                            Library.enabled.is_(True)).order_by(Library.sort_order, Library.id))
 
 
@@ -695,9 +696,11 @@ def real_description(text: str | None) -> bool:
     return bool(re.sub(r"[\s\W_]+", "", rest))
 
 
-def apply_read(a: Audiobook, unit: Unit, root: Path, result: ReadResult, *, dump: bool) -> None:
+def apply_read(a: Audiobook, unit: Unit, root: Path, result: ReadResult, *, dump: bool,
+               tags_first: bool | None = None) -> None:
     """Writes what was read into the row; fields the user typed stay. Library: the folder layout first (it is the
-    user's Author/Title), tags fill what it lacks. Dump: tags first (a download's folder name is often noise)."""
+    user's Author/Title), tags fill what it lacks. Dump and in-place libraries (``tags_first``): tags first (a
+    download's folder name is often noise; an in-place tree is not laid out by the app)."""
     from .dump_search import fold
 
     keep = locked(a)
@@ -706,7 +709,7 @@ def apply_read(a: Audiobook, unit: Unit, root: Path, result: ReadResult, *, dump
     p_author, p_title, p_narrator = h.author, h.title, h.narrator
     t_title = tags.album or (tags.title if not unit.is_folder else "")
     t_author = next((x for x in (tags.album_artist, tags.artist) if plausible_author(x)), "")
-    if dump:
+    if dump if tags_first is None else tags_first:
         title, author = t_title or p_title, t_author or p_author
     else:
         title, author = p_title or t_title, p_author or t_author
@@ -777,10 +780,27 @@ def cover_url(a: Audiobook) -> str:
     return f"/api/audiobooks/{a.id}/cover?v={(a.stamp or '0')[:12]}"
 
 
+def extra_cover(a: Audiobook) -> Path | None:
+    """An in-place audiobook's cover found online: kept in the data folder (never next to the files). None for a
+    managed library (the picture is written beside the audiobook)."""
+    lib = getattr(a, "library", None)
+    if a.id is None or lib is None or not getattr(lib, "in_place", False):
+        return None
+    from ..config import get_config
+
+    return get_config().data_dir / "extras" / f"audiobook-{a.id}" / "cover.jpg"
+
+
 def store_cover(a: Audiobook, data: bytes | None) -> None:
     from . import atomic, images
     from .books import placeholder_cover
 
+    if not data and (extra := extra_cover(a)) is not None and extra.is_file():
+        try:  # an in-place audiobook without a picture of its own: the cover found online (data folder)
+            data = extra.read_bytes()
+            a.cover_source = "folder"
+        except OSError:
+            data = None
     thumb = None
     if data:
         try:
@@ -875,7 +895,11 @@ def scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[
         return stats
     dump = library.is_dump
     known = _rows_of(db, library)
-    units = sorted((u for r in roots if r.is_dir() for u in discover(r)), key=lambda u: str(u.path))
+    from .hidden_media import hidden_paths
+
+    hidden = hidden_paths(db, Audiobook, library.id)  # in-place libraries: hidden audiobooks stay hidden
+    units = sorted((u for r in roots if r.is_dir() for u in discover(r) if str(u.path) not in hidden),
+                   key=lambda u: str(u.path))
     root_of = {str(u.path): r for r in roots for u in units if u.path == r or _inside(u.path, r)}
     live = [a for a in known.values() if not a.missing]
     if not units and len(live) > 3:  # an empty mount point must not mark every audiobook missing
@@ -924,7 +948,8 @@ def scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[
                 row = Audiobook(path=str(unit.path), library_id=library.id, added_at=utcnow())
                 db.add(row)
             row.library_id, row.missing, row.stamp = library.id, False, stamp
-            apply_read(row, unit, root_of.get(str(unit.path), root), result, dump=dump)
+            apply_read(row, unit, root_of.get(str(unit.path), root), result, dump=dump,
+                       tags_first=dump or library.in_place)
             row.skipped_json = json.dumps(skipped, ensure_ascii=False)
             db.flush()
             _remap_progress(db, row, old_order)
@@ -1407,6 +1432,12 @@ def trash(db: Session, a: Audiobook, reason: str = "manual") -> TrashItem:
         if item is not None:
             return item
         raise FileNotFoundError("Already in the trash")
+    from .write_guard import writes_allowed
+
+    if not writes_allowed(a.path):  # an in-place library: hidden in the app, the files stay where they are
+        from .hidden_media import hide
+
+        return hide(db, a, reason)
     src = Path(a.path)
     unit = unit_at(src, a.is_folder)
     if unit is None:

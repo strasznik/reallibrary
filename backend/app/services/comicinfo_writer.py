@@ -193,6 +193,11 @@ def write_into_cbz(comic: Comic) -> str:
     """Returns "written", "unchanged" or "unsupported". Updates the comic's file
     fingerprint so the next scan does not treat the file as changed."""
     path = Path(comic.path)
+    from .write_guard import note_blocked, writes_allowed
+
+    if not writes_allowed(path):  # an in-place library: archives are never rewritten (the database keeps the data)
+        note_blocked(path, "write ComicInfo.xml into an archive")
+        return "unsupported"
     if comic.library.is_dump or not path.exists() or not supported(comic):
         return "unsupported"
     with zipfile.ZipFile(path) as zf:
@@ -331,6 +336,11 @@ def convert_to_cbz(db, comic: Comic) -> Comic:
     if not is_comic_archive(comic):
         raise WriteError("Only comic archives can be converted to CBZ (not e-books or their attachments)")
     path = Path(comic.path)
+    from .write_guard import BLOCKED, note_blocked, writes_allowed
+
+    if not writes_allowed(path):  # an in-place library: no conversion (it would replace the user's file)
+        note_blocked(path, "convert an archive to CBZ")
+        raise WriteError(BLOCKED)
     kind = detect_kind(path)
     if kind == "zip":
         return comic
@@ -396,7 +406,11 @@ def clean_stale_temps(db, comic_ids: list[int] | None) -> int:
     if comic_ids:
         q = q.where(Comic.id.in_(comic_ids))
     removed = 0
+    from .write_guard import writes_allowed
+
     for comic in db.scalars(q):
+        if not writes_allowed(comic.path):  # nothing of the app's is ever made in an in-place library
+            continue
         for p in stale_temps(comic):
             try:
                 if p.is_dir():

@@ -1245,6 +1245,8 @@ def _trash_dict(item: TrashItem, days: int) -> dict:
         "trashed_at": item.trashed_at.isoformat() + "Z",
         "expires_at": expires.isoformat() + "Z" if expires else None,
         "snapshot": json.loads(item.snapshot_json or "{}"),
+        # an item of an in-place library hidden in the app: its file never left its folder (restore only)
+        "hidden": bool(item.hidden),
         # 0.49: the id alone came back after an emptied trash and the browser showed an older item's cached cover
         "cover_url": f"/api/trash/{item.id}/cover?v={trash_service.cover_version(item)}"
         if trash_service.cover_file(item.id).exists() else None,
@@ -1256,7 +1258,7 @@ def trash_summary(db: Session = Depends(get_db), user: User = Depends(current_us
     items = list(db.scalars(select(TrashItem))) if user.is_admin else []
     return {
         "count": len(items),
-        "size": sum(i.file_size for i in items),
+        "size": sum(i.file_size for i in items if not i.hidden),  # hidden items take no room in the trash
         "retention_days": trash_service.retention_days(db),
     }
 
@@ -1324,6 +1326,9 @@ def delete_trash(item_id: PathId, db: Session = Depends(get_db), user: User = De
     try:
         with audit.actor(user.username):
             freed = trash_service.delete_item(db, item)
+    except trash_service.HiddenKept as exc:  # an in-place library's hidden item: restore only
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
     except LookupError as exc:  # 0.45: a restore took it back meanwhile
         db.rollback()
         raise HTTPException(404, str(exc)) from None

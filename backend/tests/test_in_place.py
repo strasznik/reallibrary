@@ -215,9 +215,14 @@ result["delete_hidden"] = [r.status_code, r.text[:200]]
 r = client.post(f"/api/trash/{item_id}/restore", headers=H)
 result["restore"] = [r.status_code, r.text[:300]]
 # duplicates: the selection is hidden, never moved
+from app.models import DuplicateGroup, DuplicateMember
 with session_scope() as db:
-    dup = [c.id for c in db.query(Comic).filter(Comic.file_name.like("Loose One-Shot%")).all()]
-r = client.post("/api/duplicates/trash-selected", json={"comic_ids": dup[1:]}, headers=H)
+    group = db.query(DuplicateGroup).first()
+    members = [m.comic_id for m in db.query(DuplicateMember).filter(DuplicateMember.group_id == group.id)] \
+        if group is not None else []
+result["dup_members"] = len(members)
+r = client.post("/api/duplicates/trash-selected",
+                json={"groups": [{"group_id": group.id if group else 0, "comic_ids": members[1:]}]}, headers=H)
 result["dup_trash"] = [r.status_code, r.text[:300]]
 result["after_dup"] = drain()
 # subtitles, an audiobook cover, a podcast's audio: written into the data folder
@@ -229,8 +234,15 @@ with session_scope() as db:
     out = video_subtitles.write_srt(db, course, folder, Path(lesson.rel_path).name, "en",
                                     "1\n00:00:00,000 --> 00:00:01,000\nHello\n", overwrite=True, model="test")
     result["srt"] = list(out)
-    result["srt_listed"] = [s.get("lang") for s in video_subtitles.subtitles_of(db, course, lesson.rel_path)] \
-        if hasattr(video_subtitles, "subtitles_of") else None
+from app.services import videos as video_svc
+with session_scope() as db:
+    course = db.query(VideoCourse).first()
+    video_svc.refresh(db, course)
+    lesson = sorted(course.lessons, key=lambda x: x.rel_path)[0]
+    result["srt_listed"] = [s.get("lang") for s in video_subtitles.videos_subs(lesson)]
+    cid, lidx = course.id, lesson.idx
+r = client.get(f"/api/videos/{cid}/lessons/{lidx}/subtitles/0.vtt", headers=H)
+result["srt_served"] = [r.status_code, r.text[:80]]
 with session_scope() as db:
     book = db.query(Audiobook).first()
     from PIL import Image
@@ -246,6 +258,12 @@ with session_scope() as db:
 r = client.post(f"/api/podcasts/{pod_id}/extract", json={}, headers=H)
 result["extract"] = [r.status_code, r.text[:300]]
 result["after_extract"] = drain()
+with session_scope() as db:
+    pod = db.get(Podcast, pod_id)
+    result["episode_audio"] = [e.audio_rel for e in pod.episodes]
+    idx = pod.episodes[0].idx
+r = client.get(f"/api/podcasts/{pod_id}/episodes/{idx}/audio", headers=H)
+result["audio_served"] = [r.status_code, len(r.content)]
 # the trash of a whole audiobook, course, podcast: hidden too
 with session_scope() as db:
     ab, vc = db.query(Audiobook).first().id, db.query(VideoCourse).first().id
@@ -288,6 +306,10 @@ def test_in_place_library_is_never_changed(tmp_path, read_only):
         assert out["restore"][0] == 200, out["restore"]
         assert out["dup_trash"][0] == 200, out["dup_trash"]
         assert out["srt"][0] == "written", out["srt"]
+        assert "en" in out["srt_listed"] and out["srt_served"][0] == 200 and "Hello" in out["srt_served"][1]
+        assert out["episode_audio"] == ["Episode 1.m4a"] if HAVE_FFMPEG else True
+        assert out["audio_served"][0] == 200 and out["audio_served"][1] > 0
+        assert out["dup_members"] == 2
         assert out["hide_audiobook"] == 200 and out["hide_course"] == 200 and out["hide_podcast"] == 200
         assert out["data_own"], out["data_own"]  # the note lives in the data folder
         assert out["data_extras"], out["data_extras"]  # the subtitles and the cover live in the data folder
