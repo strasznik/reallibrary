@@ -9,6 +9,10 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- In-place libraries: a library can leave its files exactly as they are. The setup wizard asks first whether the app should organise the files or leave them in place (listing what an in-place library does without), and Admin → Libraries changes it per library; every existing library stays as it was. The app only reads such a folder (it may be read-only): nothing is created, renamed, moved, rewritten or deleted there, whatever the other settings say. "Remove" hides the item (shown again from the trash page), duplicates are reported and hidden, and notes, subtitles, audiobook covers found online, variant covers and audio extracted from podcast videos are kept in the data folder. With every library in place there is no Dump; one can be added later.
+- In-place libraries notice changes made outside the app by change events where the file system delivers them, and on network shares and FUSE mounts by a light listing every few hours (setting "Check in-place libraries every", 6 hours) and at night; Admin → Libraries shows the method per library, lets you choose another one and has "Scan now". Files renamed or moved outside the app keep their reading progress.
+
 ### Fixes
 - Security updates of dependencies: the XML parser the e-book reader can fall back to (`@xmldom/xmldom` 0.8.15, used by epub.js) and a backend library (`opentelemetry-api` 1.45.2).
 

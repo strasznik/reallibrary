@@ -209,7 +209,23 @@ imprint under its parent on that install). "Values that are no publisher" adds t
 
 These are the rules the app is built around. A change that breaks one needs a very good reason.
 
-- **Minimally destructive.** The app keeps what the user has and only adds to it (sidecars, cache, metadata). It never
+- **In-place libraries change nothing.** A library in the `in_place` mode (`Library.mode`, chosen in the wizard and per
+  library in Admin → Libraries) is only read: nothing is created, renamed, moved, rewritten or deleted under its folder,
+  whatever the settings say. One path-based chokepoint enforces it: `services/write_guard.py` (`writes_allowed`,
+  `guard_write` / `guard_tree`, `refuse_in_place`; `WriteBlocked` is a `PermissionError`, logged once per cause, never
+  a crash) is asked by `safe_move`, `atomic.write_bytes`, `sidecar.write`, `comicinfo_writer`, `folders`,
+  `disk_cleanup`, the trash, `upload_guard`, the audiobook/video/podcast folder moves, the cover, subtitle and podcast
+  writers, the reader-cache disks, startup and the setup/admin folder checks. A new writer under the collection asks
+  it too. The API sends `capabilities` per library and item (`services/library_caps.py`) so the interface hides or
+  explains the actions such a library does not have. "Remove" there hides the item (`TrashItem.hidden`: restore only,
+  never deleted for good or emptied; `trash._hide`, `services/hidden_media.py`); notes, subtitles, found audiobook
+  covers, variant covers and extracted podcast audio live in the data folder (`own/<kind>-<id>/`,
+  `extras/<kind>-<id>/`). Metadata there follows tags and file names before folder hints (no publisher from a folder;
+  audiobooks tags first), and folders named like the app's own ("My notes", "Variant covers") are the user's content.
+  `tests/test_in_place.py` proves it on a read-only and on a writable tree (the listing with nanosecond mtimes must
+  not change): keep it passing and extend it with every new writer.
+- **Minimally destructive.** The app keeps what the user has and only adds to it (sidecars, cache, metadata; in-place
+  libraries get nothing added). It never
   deletes files, rewrites archives or renames files for good on its own: files are deleted only on an explicit request
   ("Delete now", "Empty trash", duplicates the user resolves); the trash keeps files until then (`trash_retention_days`
   default 0 = never); a rename made by the app is remembered (`library.note_rename` → `Comic.original_name`, also in
@@ -244,14 +260,17 @@ These are the rules the app is built around. A change that breaks one needs a ve
 - **A comic's description is its own.** `Comic.summary` comes from the comic's own source only (file, its ComicVine
   issue, the user, an approved proposal); never copy the series text (`Series.description`) into it, or every volume of
   a run gets the same text. Only an explicit user action may propose the series text.
-- **Every comic gets a sidecar** `<file name>.comicvine.json` (setting `write_sidecars`), rewritten only when its
+- **Every comic in a managed library gets a sidecar** `<file name>.comicvine.json` (setting `write_sidecars`; never in
+  an in-place library, where the database is the only store and its backups cover it), rewritten only when its
   content changes; a lost database is rebuilt from the sidecars without API calls.
 - **ComicInfo.xml inside archives is opt-in** (`write_comicinfo`, or the Dump "write metadata" checkbox). Never rewrite
   archives during scans. RAR cannot be written: CBR/CB7 are skipped unless `comicinfo_convert` or the Dump checkbox
   asks for a conversion. **Conversions are verified:** `verify_conversion` (checksums, same pages, order and sizes, every
   image decodes) must pass before the original goes to the trash.
 - **Disk access is the budget (HDD friendly).** Scans only `stat`; contents are read only for new or changed files; no
-  periodic full scans (watcher + manual "Scan for changes"); reading is served from the SSD cache; full hashes only for
+  periodic full scans (watcher + manual "Scan for changes"; the one exception: an in-place library whose file system
+  gives no change events, or whose admin chose it, gets a stat-only check every `in_place_check_hours` and once at
+  night, `services/change_detect.py`); reading is served from the SSD cache; full hashes only for
   duplicate candidates; one extraction at a time (`pages._EXTRACT_GATE`); solid archives decompressed once
   (`read_many`); no DB write when nothing changed; no stat of the library per request (`api.common.dir_exists`, 15 min).
   Call `iostats.record(kind)` wherever the library disk is touched (never for the SSD cache).

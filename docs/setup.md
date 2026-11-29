@@ -66,6 +66,16 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
 
 ### Libraries
 
+7a. **Should the app organise your files, or leave them exactly as they are?** → `Library.mode` of every library made
+   now ("Organise them", `managed`, the default; or "Leave them in place", `in_place`). The screen lists first what an
+   in-place library does without (`setupFlow.IN_PLACE_LOSSES`): no Dump into it, no uploads into it, no Tidy up
+   folders, no renames by the template or Restore original name, no ComicInfo.xml writes, CBR to CBZ conversions or
+   Replace file, Remove only hides an item (restorable from the trash page), no moving items to another library or
+   moving the library folder by the app, no `.comicvine.json` sidecars (the database is the only copy: keep backups
+   on), and notes, subtitles, found audiobook covers, variant covers and extracted podcast audio live in the data
+   folder. Each library can be switched later in Admin → Libraries. With every library in place the Dump, trash and
+   network-folder screens and the samples question are skipped: Finish makes no Dump and stores `<data>/trash` as
+   the trash folder (only the app's own files, such as your notes' attachments, ever go there).
 8. **Which kinds of files do you have?** Chips: Comics, Manga, Artbooks, Books, Audiobooks, Videos, Magazines,
    Podcasts (Comics, Manga and Books start ticked; Podcasts is an optional kind: never ticked by default, and an
    install without it shows nothing about podcasts; it can be added later in Admin → Libraries). If the
@@ -74,7 +84,9 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
 9. **Where are your …?** one screen per chosen kind: the folder, prefilled as `RC_LIBRARY_DIR/<Kind>`; folders found
    under the collection whose names say a kind ("Komiksy", "ebooks", "Audiobooki", ...) are offered. Each folder is
    checked as you type: exists or will be created, writable (else a PUID/PGID hint naming the app's user), free space,
-   SSD/HDD, network share, inside the container. Later: Admin → Libraries.
+   SSD/HDD, network share, inside the container. Later: Admin → Libraries. In place (`check-path` with `mode`
+   `in_place`): the folder must exist and be readable; it never has to be writable (a read-only folder or mount is
+   fine), nothing is created in it and nothing is written to probe it.
 10. **Where should the Dump be?** Default `RC_DUMP_DIR`, else `RC_LIBRARY_DIR/Dump`. A note when it is on another disk
     than the libraries (accepts would copy instead of move). The Dump's kind folders (Manga, Books, ...) are made;
     `Dump/Podcasts` only when Podcasts is ticked (or later, with the first podcast library).
@@ -241,8 +253,9 @@ Below the Small minimum nothing is offered for creation; the screen offers inste
 | `reader_cache_path` | Reader cache disk | `RC_READER_CACHE_DIR`, else `<data>/cache` | Admin → Settings → Reader cache |
 | `thumbs_path` | Covers disk | `RC_THUMBS_DIR`, else `<data>/cache` | Admin → Settings → Disk and cache |
 | libraries | Kinds + one folder screen each | `RC_LIBRARY_DIR/<Kind>` | Admin → Libraries |
-| the Dump | Dump | `RC_DUMP_DIR`, else `RC_LIBRARY_DIR/Dump` | Admin → Libraries |
-| `trash_path` | Trash | `RC_TRASH_DIR`, else `RC_LIBRARY_DIR/_Trash` | Admin → Settings → Trash |
+| `Library.mode` | Organise or leave in place | `managed` | Admin → Libraries (per library) |
+| the Dump | Dump (none when every library is in place) | `RC_DUMP_DIR`, else `RC_LIBRARY_DIR/Dump` | Admin → Libraries ("Add a Dump" when there is none) |
+| `trash_path` | Trash (in place only: `<data>/trash`) | `RC_TRASH_DIR`, else `RC_LIBRARY_DIR/_Trash` | Admin → Settings → Trash |
 | `watch_force_polling` | Network folders | off | Admin → Settings → Watching |
 | `ai_providers` | AI screens | none | Admin → Settings → AI |
 | `auto_ai_language` | the language of the wizard | `en` | Admin → Settings → Data sources |
