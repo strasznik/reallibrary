@@ -1,0 +1,328 @@
+"""In-place libraries, the parts around the proof in tests/test_in_place.py: the write guard's path rules, the change
+detection choice, external changes (rename, move, delete, add) keeping ids and progress, the admin API (mode,
+capabilities, refusals), and an upgrade from a database without the mode column (every library stays managed)."""
+
+import os
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from app.db import session_scope
+from app.models import Comic, Library, ReadProgress, User
+from app.services import change_detect, scanner, write_guard
+from tests.test_trash_and_dump import make_cbz
+
+H = {"X-Requested-With": "RealLibrary"}
+
+
+def _aged(path: Path) -> Path:
+    old = time.time() - 86400
+    os.utime(path, (old, old))
+    return path
+
+
+@pytest.fixture
+def in_place_lib(tmp_path):
+    root = tmp_path / "Shelf"
+    _aged(make_cbz(root / "Some Series" / "Some Series 001.cbz"))
+    _aged(make_cbz(root / "Some Series" / "Some Series 002.cbz"))
+    with session_scope() as db:
+        lib = Library(name=f"Shelf {tmp_path.name}", path=str(root), kind="comic", mode="in_place")
+        db.add(lib)
+        db.flush()
+        lib_id = lib.id
+        if db.scalar(select(User).where(User.username == "inplace-reader")) is None:
+            db.add(User(username="inplace-reader", password_hash="x"))
+    write_guard.invalidate()
+    yield lib_id, root
+    with session_scope() as db:
+        for c in db.scalars(select(Comic).where(Comic.library_id == lib_id)):
+            db.delete(c)
+        db.delete(db.get(Library, lib_id))
+    write_guard.invalidate()
+
+
+def _scan(lib_id: int) -> dict:
+    with session_scope() as db:
+        return scanner.scan_library(db, db.get(Library, lib_id))
+
+
+# --- the guard -----------------------------------------------------------------------------------------------------
+
+def test_guard_matches_folders_on_their_boundaries(in_place_lib):
+    _lib_id, root = in_place_lib
+    assert not write_guard.writes_allowed(root)
+    assert not write_guard.writes_allowed(root / "Some Series" / "x.cbz")
+    assert write_guard.writes_allowed(str(root) + "2")  # /x/Shelf2 is not inside /x/Shelf
+    assert write_guard.writes_allowed(root.parent / "elsewhere")
+    assert write_guard.covers(root.parent)  # a folder holding the library: a tree operation there is refused
+    with pytest.raises(write_guard.WriteBlocked) as err:
+        write_guard.guard_write(root / "new.txt", "test")
+    assert isinstance(err.value, PermissionError)  # existing "except OSError" paths treat it as a failed write
+
+
+def test_guard_follows_library_changes_at_commit(in_place_lib):
+    lib_id, root = in_place_lib
+    assert not write_guard.writes_allowed(root)
+    with session_scope() as db:
+        db.get(Library, lib_id).mode = "managed"
+    assert write_guard.writes_allowed(root)  # the commit dropped the cached roots
+    with session_scope() as db:
+        db.get(Library, lib_id).mode = "in_place"
+    assert not write_guard.writes_allowed(root)
+
+
+def test_safe_move_and_atomic_writes_are_refused(in_place_lib, tmp_path):
+    from app.services import atomic, safe_move
+
+    _lib_id, root = in_place_lib
+    src = root / "Some Series" / "Some Series 001.cbz"
+    before = src.stat().st_mtime_ns
+    with pytest.raises(PermissionError):
+        safe_move.move_file(src, tmp_path / "out.cbz")
+    with pytest.raises(PermissionError):
+        safe_move.move_file(tmp_path / "nothing.cbz", root / "in.cbz")
+    with pytest.raises(PermissionError):
+        atomic.write_bytes(root / "note.txt", b"x")
+    assert src.stat().st_mtime_ns == before and not (root / "note.txt").exists()
+
+
+# --- external changes ------------------------------------------------------------------------------------------------
+
+def test_outside_rename_move_delete_and_add_keep_ids_and_progress(in_place_lib):
+    lib_id, root = in_place_lib
+    _scan(lib_id)
+    with session_scope() as db:
+        rows = {c.file_name: c.id for c in db.scalars(select(Comic).where(Comic.library_id == lib_id))}
+        first = rows["Some Series 001.cbz"]
+        user = db.scalar(select(User).where(User.username == "inplace-reader"))
+        db.add(ReadProgress(user_id=user.id, comic_id=first, page=2))
+    assert not any(p.name.endswith(".comicvine.json") for p in root.rglob("*"))  # no sidecar in place
+    # renamed and moved into another folder outside the app: the same row, the progress kept
+    new = root / "Elsewhere" / "Renamed 001.cbz"
+    new.parent.mkdir()
+    os.rename(root / "Some Series" / "Some Series 001.cbz", new)
+    _scan(lib_id)
+    with session_scope() as db:
+        comic = db.get(Comic, first)
+        assert comic.path == str(new) and not comic.missing
+        assert db.get(ReadProgress, (db.scalar(select(User.id).where(User.username == "inplace-reader")), first)).page == 2
+    # deleted outside: missing; added outside: a new item
+    (root / "Some Series" / "Some Series 002.cbz").unlink()
+    _aged(make_cbz(root / "New Series" / "New Series 001.cbz"))
+    _scan(lib_id)
+    with session_scope() as db:
+        assert db.get(Comic, rows["Some Series 002.cbz"]).missing
+        names = {c.file_name for c in db.scalars(select(Comic).where(Comic.library_id == lib_id,
+                                                                     Comic.missing.is_(False)))}
+    assert names == {"Renamed 001.cbz", "New Series 001.cbz"}
+
+
+def test_folder_names_never_give_the_publisher_in_place(in_place_lib):
+    lib_id, root = in_place_lib
+    _aged(make_cbz(root / "Acme" / "Hero" / "Hero 001.cbz"))
+    _scan(lib_id)
+    with session_scope() as db:
+        hero = db.scalar(select(Comic).where(Comic.library_id == lib_id, Comic.file_name == "Hero 001.cbz"))
+        assert hero.series_name == "Hero" and not hero.publisher_name
+
+
+# --- change detection ------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("fstype,method,reason", [
+    ("ext4", "events", "local"), ("btrfs", "events", "local"), ("nfs4", "scheduled", "network"),
+    ("cifs", "scheduled", "network"), ("fuse.sshfs", "scheduled", "network"), ("fuse.mergerfs", "scheduled", "fuse"),
+    ("weirdfs", "scheduled", "unknown")])
+def test_auto_detection_by_file_system(monkeypatch, fstype, method, reason):
+    monkeypatch.setattr(change_detect, "fstype_of", lambda path: fstype)
+    assert change_detect.auto_method("/somewhere")[:2] == (method, reason)
+
+
+def test_effective_method_needs_the_watcher_for_events(monkeypatch):
+    monkeypatch.setattr(change_detect, "fstype_of", lambda path: "ext4")
+    lib = Library(name="x", path="/x", kind="comic", mode="in_place", change_detection="auto")
+    on = {"watch_enabled": True, "watch_force_polling": False}
+    off = {"watch_enabled": False, "watch_force_polling": False}
+    assert change_detect.effective(lib, on)[0] == "events"
+    assert change_detect.effective(lib, off)[:2] == ("scheduled", "watch_off")
+    lib.change_detection = "manual"
+    assert change_detect.effective(lib, on)[0] == "manual"
+    lib.change_detection = "events"
+    assert change_detect.effective(lib, off)[:2] == ("manual", "watch_off")
+    lib.change_detection = "scheduled"
+    assert change_detect.effective(lib, on)[0] == "scheduled"
+
+
+def test_scheduled_check_is_due_every_n_hours_and_at_night():
+    s = {"in_place_check_hours": 6}
+    lib = Library(name="x", path="/x", kind="comic", mode="in_place", change_detection="scheduled")
+    now = datetime(2026, 1, 10, 12, 0)
+    assert change_detect.due(lib, s, now, now)  # never checked
+    lib.checked_at = now - timedelta(hours=2)
+    assert not change_detect.due(lib, s, now, now)
+    lib.checked_at = now - timedelta(hours=7)
+    assert change_detect.due(lib, s, now, now)
+    # checked at 1:00, now 3:30: the night mark (3:00) has passed since
+    night = datetime(2026, 1, 10, 3, 30)
+    lib.checked_at = datetime(2026, 1, 10, 1, 0)
+    assert change_detect.due(lib, s, night, night)
+
+
+def test_scheduler_queues_the_due_check_once(in_place_lib, monkeypatch):
+    from app import jobs
+
+    lib_id, _root = in_place_lib
+    with session_scope() as db:
+        db.get(Library, lib_id).change_detection = "scheduled"
+    queued = []
+    monkeypatch.setattr(jobs, "enqueue", lambda t, p=None, **kw: queued.append((t, p)) or len(queued))
+    with session_scope() as db:
+        assert change_detect.queue_due(db) == [lib_id]
+    with session_scope() as db:
+        assert change_detect.queue_due(db) == []  # checked now: not again before the next period
+        assert db.get(Library, lib_id).checked_at is not None
+    assert queued == [("scan", {"library_id": lib_id, "scheduled": True})]
+
+
+def test_automatic_scans_leave_unwatched_in_place_libraries_alone(in_place_lib, monkeypatch):
+    lib_id, _root = in_place_lib
+    with session_scope() as db:
+        lib = db.get(Library, lib_id)
+        lib.change_detection = "manual"
+        assert change_detect.skip_in_auto_scan(lib, {"watch_enabled": True})
+        lib.change_detection = "events"
+        assert not change_detect.skip_in_auto_scan(lib, {"watch_enabled": True, "watch_force_polling": False})
+        managed = Library(name="m", path="/m", kind="comic")
+        assert not change_detect.skip_in_auto_scan(managed, {"watch_enabled": False})
+
+
+# --- admin API ---------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def admin_client():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.security import hash_password
+
+    with session_scope() as db:
+        if db.scalar(select(User).where(User.username == "inplace-admin")) is None:
+            db.add(User(username="inplace-admin", password_hash=hash_password("password123"), is_admin=True))
+    with TestClient(app) as client:
+        r = client.post("/api/auth/login", json={"username": "inplace-admin", "password": "password123"}, headers=H)
+        assert r.status_code == 200, r.text
+        yield client
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
+def test_admin_adds_a_read_only_folder_in_place_and_shows_its_capabilities(admin_client, tmp_path):
+    root = tmp_path / "ReadOnly"
+    _aged(make_cbz(root / "A" / "A 001.cbz"))
+    os.chmod(root / "A", 0o555)
+    os.chmod(root, 0o555)
+    try:
+        r = admin_client.post("/api/admin/libraries", json={"name": "RO shelf", "path": str(root), "kind": "comic",
+                                                            "mode": "managed"}, headers=H)
+        assert r.status_code == 200  # managed: the folder exists (mkdir with exist_ok); the write probe is the Finish's
+        lib_id = r.json()["id"]
+        admin_client.delete(f"/api/admin/libraries/{lib_id}", headers=H)
+        r = admin_client.post("/api/admin/libraries", json={"name": "RO shelf", "path": str(root), "kind": "comic",
+                                                            "mode": "in_place"}, headers=H)
+        assert r.status_code == 200, r.text
+        lib_id = r.json()["id"]
+        r = admin_client.post("/api/admin/libraries", json={"name": "Nope", "path": str(tmp_path / "missing"),
+                                                            "kind": "comic", "mode": "in_place"}, headers=H)
+        assert r.status_code == 400 and "already there" in r.json()["detail"]
+        libs = {x["id"]: x for x in admin_client.get("/api/admin/libraries", headers=H).json()}
+        assert libs[lib_id]["mode"] == "in_place"
+        caps = libs[lib_id]["capabilities"]
+        assert caps["remove_hides"] and not caps["can_move_files"] and not caps["can_add_files"]
+        assert libs[lib_id]["detection"]["method"] in ("events", "scheduled", "manual")
+        public = {x["id"]: x for x in admin_client.get("/api/libraries", headers=H).json()}
+        assert public[lib_id]["capabilities"]["mode"] == "in_place"
+        r = admin_client.post(f"/api/admin/libraries/{lib_id}/move", json={"target": str(tmp_path / "x"),
+                                                                           "mode": "copy"}, headers=H)
+        assert r.status_code == 400 and "in-place" in r.json()["detail"]
+        r = admin_client.patch(f"/api/admin/libraries/{lib_id}", json={"change_detection": "manual"}, headers=H)
+        assert r.status_code == 200
+        r = admin_client.patch(f"/api/admin/libraries/{lib_id}", json={"change_detection": "sometimes"}, headers=H)
+        assert r.status_code == 400
+        r = admin_client.patch(f"/api/admin/libraries/{lib_id}", json={"mode": "managed"}, headers=H)
+        assert r.status_code == 200
+        assert {x["id"]: x for x in admin_client.get("/api/admin/libraries", headers=H).json()}[lib_id]["mode"] \
+            == "managed"
+        admin_client.delete(f"/api/admin/libraries/{lib_id}", headers=H)
+    finally:
+        os.chmod(root, 0o755)
+        os.chmod(root / "A", 0o755)
+
+
+def test_the_dump_is_never_in_place(admin_client):
+    with session_scope() as db:
+        dump = db.scalar(select(Library).where(Library.is_dump.is_(True)))
+        dump_id = dump.id if dump is not None else None
+    if dump_id is None:
+        pytest.skip("no Dump in the shared test database")
+    r = admin_client.patch(f"/api/admin/libraries/{dump_id}", json={"mode": "in_place"}, headers=H)
+    assert r.status_code == 400
+
+
+def test_an_in_place_library_is_no_dump_target(in_place_lib):
+    from app.services import organizer
+
+    lib_id, _root = in_place_lib
+    with session_scope() as db:
+        assert lib_id not in {lib.id for lib in organizer.regular_libraries(db)}
+
+
+# --- upgrade ---------------------------------------------------------------------------------------------------------
+
+def test_an_upgrade_keeps_every_library_managed(tmp_path):
+    """A database made before the mode existed: the column is added, every library is managed, and a scan writes
+    sidecars and keeps the app's own folders skipped exactly as before."""
+    from tests.test_setup_wizard import run_fresh
+
+    seed = r'''
+from app.db import init_engine, create_schema, session_scope
+from sqlalchemy import text
+init_engine(); create_schema()
+with session_scope() as db:
+    for col in ("mode", "change_detection", "checked_at"):
+        db.execute(text(f"ALTER TABLE libraries DROP COLUMN {col}"))
+    db.execute(text("ALTER TABLE trash_items DROP COLUMN hidden"))
+    db.execute(text("INSERT INTO libraries (name, path, kind, is_dump, sort_order, enabled, created_at) VALUES "
+                    "('Comics', :p, 'comic', 0, 0, 1, '2025-01-01 00:00:00')"), {"p": str(LIB / "Comics")})
+    db.execute(text("INSERT INTO libraries (name, path, kind, is_dump, sort_order, enabled, created_at) VALUES "
+                    "('Dump', :p, 'comic', 1, 99, 1, '2025-01-01 00:00:00')"), {"p": str(LIB / "Dump")})
+    db.execute(text("INSERT INTO users (username, password_hash, is_admin, created_at) VALUES "
+                    "('old', 'x', 1, '2025-01-01 00:00:00')"))
+import sys
+sys.path.insert(0, ''' + repr(str(Path(__file__).resolve().parents[2] / "scripts")) + r''')
+from make_sample_library import cbz
+cbz(LIB / "Comics" / "Acme" / "Hero" / "Hero 001.cbz", "Hero", 2, (10, 10, 10))
+cbz(LIB / "Comics" / "Acme" / "Hero" / "My notes" / "Hidden 001.cbz", "Hidden", 2, (10, 10, 10))
+import time as _t
+for p in (LIB / "Comics").rglob("*"):
+    os.utime(p, (_t.time() - 86400, _t.time() - 86400))
+'''
+    out = run_fresh(tmp_path, r'''
+from app.models import Library, Comic
+from app.services import scanner, write_guard
+with session_scope() as db:
+    result["modes"] = sorted({l.mode for l in db.query(Library).all()})
+    lib = db.query(Library).filter(Library.name == "Comics").one()
+    scanner.scan_library(db, lib)
+    result["comics"] = sorted(c.file_name for c in db.query(Comic).all())
+    result["publisher"] = db.query(Comic).first().publisher_name
+result["sidecars"] = sorted(p.name for p in (LIB / "Comics").rglob("*.comicvine.json"))
+result["allowed"] = write_guard.writes_allowed(LIB / "Comics" / "x")
+libs = client.get("/api/setup/status").json()
+''', seed=seed)
+    assert out["modes"] == ["managed"]
+    assert out["comics"] == ["Hero 001.cbz"]  # the app's own "My notes" folder stays skipped in a managed library
+    assert out["publisher"] == "Acme"  # the folder still names the publisher there
+    assert out["sidecars"] == ["Hero 001.cbz.comicvine.json"]
+    assert out["allowed"] is True

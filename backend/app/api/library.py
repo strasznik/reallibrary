@@ -77,6 +77,8 @@ def library_count(counts: dict[str, dict[int, int]], lib: Library) -> int:
 
 @router.get("/libraries")
 def list_libraries(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    from ..services.library_caps import capabilities
+
     all_counts = library_counts(db)
     series_counts = dict(db.execute(select(Series.library_id, func.count(Series.id)).group_by(Series.library_id)).all())
     audio_counts, video_counts, podcast_counts = all_counts["audiobook"], all_counts["video"], all_counts["podcast"]
@@ -92,6 +94,9 @@ def list_libraries(db: Session = Depends(get_db), user: User = Depends(current_u
             **({"video_count": video_counts.get(lib.id, 0)} if lib.is_dump or lib.kind == "video" else {}),
             **({"podcast_count": podcast_counts.get(lib.id, 0)} if lib.is_dump or lib.kind == "podcast" else {}),
             "exists": dir_exists(lib.path),
+            # what may change its files (services/library_caps.py): an in-place library hides those actions
+            "mode": lib.mode or "managed",
+            "capabilities": capabilities(lib),
         }
         for lib in libs
     ]

@@ -43,6 +43,9 @@ from .common import MAX_IDS, comic_summary, cover_url, DbId, IdList, original_da
 
 log = logging.getLogger(__name__)
 
+# an install whose libraries are all in place has no Dump (nothing could be filed from it)
+NO_DUMP = "There is no Dump: every library keeps its files in place. Add a managed library and a Dump in Admin -> Libraries"
+
 router = APIRouter(prefix="/api", tags=["manage"])
 
 
@@ -1002,7 +1005,9 @@ def apply_items(body: ApplyIn, db: Session = Depends(get_db), user: User = Depen
 @router.post("/dump/analyze")
 def analyze(db: Session = Depends(get_db), user: User = Depends(require_admin)):
     dump = dump_library(db)
-    scan_id = jobs.enqueue("scan", {"library_id": dump.id} if dump else {}, by_owner=True)
+    if dump is None:
+        raise HTTPException(409, NO_DUMP)
+    scan_id = jobs.enqueue("scan", {"library_id": dump.id}, by_owner=True)
     return {"job_id": scan_id}
 
 
@@ -1197,7 +1202,7 @@ async def upload(request: Request, name: str, kind: str = "auto", mtime: float |
     def start() -> tuple[Path, UploadGuard]:  # 0.36: database and disk steps in a worker thread, not on the loop
         dump = dump_library(db)
         if dump is None:
-            raise HTTPException(500, "No Dump folder configured")
+            raise HTTPException(409, NO_DUMP)
         folder = Path(dump.path) / UPLOAD_FOLDERS[kind]
         folder.mkdir(parents=True, exist_ok=True)
         guard = UploadGuard(db, request, folder)  # too big or no room: refused before anything is written

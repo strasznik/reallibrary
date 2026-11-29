@@ -1083,7 +1083,10 @@ def _rename_dir(src: Path, dest: Path) -> None:
 def _put(src: Path, dest: Path) -> None:
     """One step of a move or of its undo: a file (``safe_move.move_file``, never over anything) or a folder."""
     from . import safe_move
+    from .write_guard import guard_tree
 
+    guard_tree(src, "move a folder")  # an in-place library: nothing moves in, out or inside it
+    guard_tree(dest, "move a folder")
     dest.parent.mkdir(parents=True, exist_ok=True)
     if src.is_dir() and not src.is_symlink():
         _rename_dir(src, dest)
@@ -1177,7 +1180,8 @@ def _claim(dest: Path, db: Session | None, taken: Callable[[Path], bool] | None 
 def move_folder(src: Path, dest: Path, *, db: Session | None = None, files: list[Path] | None = None,
                 merge: bool = False, audiobook_id: int | None = None, kind: str = "audiobook",
                 taken: Callable[[Path], bool] | None = None) -> Move:
-    """Moves an audiobook folder to ``dest`` (" (n)" when taken), never over anything.
+    """Moves an audiobook folder to ``dest`` (" (n)" when taken), never over anything. Refused (WriteBlocked) for
+    a folder in or into an in-place library.
 
     ``files=None``: the whole folder (only for a unit no other audiobook lies in): one atomic
     ``renameat2(RENAME_NOREPLACE)``; on another file system (or without it) the free name is claimed with ``mkdir``
@@ -1186,6 +1190,10 @@ def move_folder(src: Path, dest: Path, *, db: Session | None = None, files: list
     ``merge`` (a restore next to the books that stayed). A failure moves back what moved and removes the claimed
     folder. The caller commits, then calls ``finish`` (or ``undo`` when the commit fails). ``kind``/``taken``: the
     video courses' journal folder and their own "name in use" check (services/videos.py)."""
+    from .write_guard import guard_tree
+
+    guard_tree(src, "move a folder")
+    guard_tree(dest, "move a folder")
     import errno
 
     from . import safe_move

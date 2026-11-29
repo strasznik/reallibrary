@@ -241,6 +241,9 @@ def replace_file(db: Session, comic: Comic, new_file: Path, reason: str = "repla
     0.45: ``expected`` (``file_state`` when the slow part started): refused with ChangedMeanwhile when the row or
     the file changed since (``_check_unchanged``, under the lock); without it the row is still checked (same path,
     not trashed)."""
+    from .write_guard import NO_REWRITE, refuse_in_place
+
+    refuse_in_place(comic.library, NO_REWRITE)
     with DUMP_LOCK:
         return _replace_file(db, comic, new_file, reason, new_sha256, new_list, expected)
 
@@ -601,6 +604,9 @@ def replace_from_dump(db: Session, dump_comic: Comic, target: Comic) -> Comic:
 
 
 def _replace_from_dump(db: Session, dump_comic: Comic, target: Comic) -> Comic:
+    from .write_guard import NO_REWRITE, refuse_in_place
+
+    refuse_in_place(target.library, NO_REWRITE)
     source = Path(dump_comic.path)
     item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == dump_comic.id))
     if item is not None:

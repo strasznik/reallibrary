@@ -1245,6 +1245,9 @@ async def replace_upload(comic_id: PathId, name: str, request: Request, mtime: f
         started["state"] = file_state(comic)  # 0.45: the swap only if this is still the file after the upload
         ext = library_file_ext(comic.library, os.path.basename(name))  # "x.fb2.zip" stays an FB2 in a Books library
         folder = Path(comic.path).parent
+        from ..services.write_guard import guard_write
+
+        guard_write(folder, "replace a file")  # an in-place library: its files are never replaced (WriteBlocked)
         folder.mkdir(parents=True, exist_ok=True)
         # 0.46: one name per request: two uploads to one comic never write into (or discard) each other's file
         temp = folder / f".rc-replace-{comic.id}-{uuid.uuid4().hex[:12]}{ext}"

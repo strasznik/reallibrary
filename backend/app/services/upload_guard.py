@@ -112,6 +112,9 @@ def publish_upload(part: Path, folder: Path, stem: str, ext: str, db: Session | 
     from .organizer import _path_taken
     from .safe_move import file_name_limit, fit_name
 
+    from .write_guard import guard_write
+
+    guard_write(folder, "upload a file")
     for i in range(1, 1000):
         target = folder / fit_name(stem, ext, f" ({i})" if i > 1 else "", limit=file_name_limit())  # + its sidecar
         if db is not None and _path_taken(target, db):
@@ -137,6 +140,9 @@ async def receive(db: Session, request: Request, folder: Path, mtime: float | No
     stale one), with the size and free-space checks; the file keeps the browser's date. Returns (part, size); the
     caller publishes it (``publish_upload``) or removes it. An empty body is refused. File steps in worker threads."""
     def start() -> UploadGuard:
+        from .write_guard import guard_write
+
+        guard_write(folder, "upload a file")  # nothing is ever added to an in-place library's folder
         _not_moving(folder)
         folder.mkdir(parents=True, exist_ok=True)
         return UploadGuard(db, request, folder)  # too big or no room: refused before anything is written

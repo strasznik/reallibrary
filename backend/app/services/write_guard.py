@@ -132,6 +132,23 @@ def guard_tree(path: str | Path, cause: str) -> None:
         raise WriteBlocked(path, cause)
 
 
+class InPlaceRefused(ValueError):
+    """An action that would change files was asked for an item of an in-place library (API: 400 with the reason)."""
+
+
+# the reasons the API gives (and the UI explains) for actions an in-place library does not have
+NO_ADD = "An in-place library keeps its folder as it is: files cannot be added to it"
+NO_MOVE = "An in-place library keeps its files where they are: they are not moved or renamed"
+NO_REWRITE = "An in-place library keeps its files as they are: they are not rewritten, converted or replaced"
+
+
+def refuse_in_place(library, reason: str = NO_MOVE) -> None:
+    """Raises InPlaceRefused (logged once per reason) when ``library`` is in place."""
+    if is_in_place(library):
+        note_blocked(getattr(library, "path", ""), reason)
+        raise InPlaceRefused(reason)
+
+
 def is_in_place(library) -> bool:
     """A Library row (or anything with ``mode``) in the in-place mode."""
     from ..models import LIBRARY_IN_PLACE

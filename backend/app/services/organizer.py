@@ -1683,6 +1683,9 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
     library = db.get(Library, item.library_id) if item.library_id else None
     if comic is None or library is None or library.is_dump:
         raise ValueError("Comic or target library missing")
+    from .write_guard import NO_ADD, refuse_in_place
+
+    refuse_in_place(library, NO_ADD)  # an in-place library is never a Dump target
     from . import library_move
 
     if library_move.library_busy(library.id) or library_move.library_busy(comic.library_id):
@@ -1942,6 +1945,10 @@ def move_to_library(db: Session, comic: Comic, target: Library) -> Path:
     """Moves a library comic's file (with its sidecar) into another regular library, keeping its
     folder structure and file name, and points the record at the new place. The scanner trusts
     folders, so a comic cannot change library on paper only."""
+    from .write_guard import NO_ADD, NO_MOVE, refuse_in_place
+
+    refuse_in_place(comic.library, NO_MOVE)
+    refuse_in_place(target, NO_ADD)
     src = Path(comic.path)
     if not src.exists():
         raise FileNotFoundError(f"The file is missing from disk: {src}")
@@ -2084,6 +2091,9 @@ def restore_original_name(db: Session, comic: Comic) -> Path:
     with, in its current folder. The current extension stays, since a CBR -> CBZ conversion may
     have changed it on purpose. Raises FileExistsError when another file holds that name. A book file's
     name is locked then (``book_file_names.LOCK``)."""
+    from .write_guard import refuse_in_place
+
+    refuse_in_place(comic.library)
     src = Path(comic.path)
     if not comic.original_name:
         return src

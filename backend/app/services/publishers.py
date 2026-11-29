@@ -332,7 +332,8 @@ def merge(db: Session, target: str, sources: list[str], progress=None) -> dict:
         comic.publisher_name = target
         renamed += 1
         lib = comic.library
-        if by_folder and lib is not None and not lib.is_dump and lib.kind != KIND_BOOK:  # 0.70: books by author
+        # 0.70: books by author; an in-place library: the names merge in the database only, no file moves
+        if by_folder and lib is not None and not lib.is_dump and lib.kind != KIND_BOOK and not lib.in_place:
             try:
                 rel_top = Path(comic.path).relative_to(lib.path).parts[0]
             except (ValueError, IndexError):

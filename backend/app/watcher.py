@@ -192,8 +192,14 @@ def _loop(stop: threading.Event) -> None:
                 from .services.library_move import active_libraries
 
                 moving = active_libraries()  # a library being copied to another folder is left alone meanwhile
+                from .services.change_detect import watched_ids
+
+                # an in-place library only when its changes come as events (services/change_detect.py); the others
+                # are checked on their schedule or by hand
+                events = watched_ids(db, s)
                 watched = [lib for lib in db.scalars(select(Library).where(Library.enabled.is_(True)))
-                           if lib.id not in moving and Path(lib.path).is_dir()]
+                           if lib.id not in moving and (not lib.in_place or lib.id in events)
+                           and Path(lib.path).is_dir()]
                 roots = [lib.path for lib in watched]
                 _libraries[:] = [_snapshot(lib) for lib in watched]
             if not s["watch_enabled"] or not roots:
@@ -234,7 +240,7 @@ def _loop(stop: threading.Event) -> None:
                 # may still have been delivering them): one stat-only pass catches up. Restarts
                 # happen only on admin actions (settings, libraries), so this stays rare.
                 log.info("Watcher restarted: scanning for changes made meanwhile")
-                enqueue("scan")
+                enqueue("scan", {"auto": True})
         except Exception as exc:  # noqa: BLE001 - e.g. inotify watch limit reached
             log.warning("Watcher error: %s", exc)
             _status.update(state="error", error=str(exc))
