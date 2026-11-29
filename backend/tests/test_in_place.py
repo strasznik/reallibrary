@@ -272,6 +272,16 @@ result["hide_course"] = client.post(f"/api/videos/{vc}/trash", headers=H).status
 result["hide_podcast"] = client.post(f"/api/podcasts/{pod_id}/trash", headers=H).status_code
 jobs.enqueue("scan", {"force": True})
 result["final_scan"] = drain()
+with session_scope() as db:
+    result["hidden_media"] = sorted(bool(x.trashed) for x in (db.query(Audiobook).first(), db.query(VideoCourse).first(),
+                                                              db.query(Podcast).first()))
+    result["media_rows"] = [db.query(Audiobook).count(), db.query(VideoCourse).count(), db.query(Podcast).count()]
+    from app.models import TrashItem as _T
+    media_items = [i.id for i in db.query(_T).filter(_T.hidden.is_(True)).all()]
+result["restore_media"] = [client.post(f"/api/trash/{i}/restore", headers=H).status_code for i in media_items]
+with session_scope() as db:
+    result["shown_media"] = sorted(bool(x.trashed) for x in (db.query(Audiobook).first(), db.query(VideoCourse).first(),
+                                                             db.query(Podcast).first()))
 main.bootstrap()
 after = listing(root)
 result["changed"] = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))[:50]
@@ -311,6 +321,8 @@ def test_in_place_library_is_never_changed(tmp_path, read_only):
         assert out["audio_served"][0] == 200 and out["audio_served"][1] > 0
         assert out["dup_members"] == 2
         assert out["hide_audiobook"] == 200 and out["hide_course"] == 200 and out["hide_podcast"] == 200
+        assert out["hidden_media"] == [True, True, True] and out["media_rows"] == [1, 1, 1]  # no second rows (4 hidden: these 3 and the duplicate)
+        assert set(out["restore_media"]) == {200} and len(out["restore_media"]) == 4 and out["shown_media"] == [False, False, False]
         assert out["data_own"], out["data_own"]  # the note lives in the data folder
         assert out["data_extras"], out["data_extras"]  # the subtitles and the cover live in the data folder
     except AssertionError:

@@ -619,6 +619,8 @@ def _restore_item(db: Session, item: TrashItem, commit: bool) -> Comic | None:
     from .scanner import library_for_path
 
     db.refresh(item)
+    if is_hidden(item):  # an in-place library's hidden item (any kind): shown again, nothing moves
+        return _unhide(db, item, commit)
     from .own_files import is_own_item
 
     if is_own_item(item):  # one of the user's own files back into its own folder
@@ -641,8 +643,6 @@ def _restore_item(db: Session, item: TrashItem, commit: bool) -> Comic | None:
 
         restore_video(db, item)
         return None
-    if is_hidden(item):  # an in-place library's hidden item: shown again, nothing moves
-        return _unhide(db, item, commit)
     if item.audiobook_id:  # an audiobook's folder or file back where it was
         from .audiobooks import restore as restore_audiobook
 
