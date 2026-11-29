@@ -16,7 +16,7 @@ from pathlib import Path
 from .. import install_language, settings_store
 from ..config import get_config
 from ..models import (KIND_ARTBOOK, KIND_AUDIOBOOK, KIND_BOOK, KIND_COMIC, KIND_MAGAZINE, KIND_MANGA, KIND_PODCAST,
-                      KIND_VIDEO, LIBRARY_KINDS)
+                      KIND_VIDEO, LIBRARY_IN_PLACE, LIBRARY_KINDS, LIBRARY_MANAGED, LIBRARY_MODES)
 
 log = logging.getLogger(__name__)
 
@@ -221,6 +221,8 @@ def suggestions(path: Path) -> list[dict]:
 ABSOLUTE_PATH = "Use an absolute path (e.g. /library/Comics)"
 BAD_CHARACTER = "The path contains a character a folder name cannot have"
 NOT_A_FOLDER = "This is a file, not a folder"
+MUST_EXIST = "An in-place library uses a folder that is already there: the app creates nothing in it"
+CANNOT_READ = "The app cannot read this folder (check PUID/PGID or the folder's owner)"
 CANNOT_CREATE = "The folder does not exist and the app cannot create it (no write access to the folder above it)"
 
 
@@ -235,7 +237,7 @@ def _expanded(raw: str) -> Path:
         raise SetupError(ABSOLUTE_PATH) from None
 
 
-def check_path(value: str, library_root: str | None = None) -> dict:
+def check_path(value: str, library_root: str | None = None, mode: str = LIBRARY_MANAGED) -> dict:
     """POST /api/setup/check-path: an absolute folder described, whether it shares a file system with
     ``library_root`` (the trash must, and so should the Dump: a move there is a rename, not a copy), and the folders
     under it that look like libraries. Ok false with the ``problem`` for a path that is a file, or
@@ -250,6 +252,11 @@ def check_path(value: str, library_root: str | None = None) -> dict:
     problem = None
     if _exists(p) and not os.path.isdir(p):
         problem = NOT_A_FOLDER
+    elif mode == LIBRARY_IN_PLACE:  # read only: the folder must be there; it never has to be writable
+        if not _exists(p):
+            problem = MUST_EXIST
+        elif not os.access(p, os.R_OK | os.X_OK):
+            problem = CANNOT_READ
     elif not _exists(p) and not writable(p):
         problem = CANNOT_CREATE
     out = describe_path(p) | {"ok": problem is None, "problem": problem,
@@ -585,12 +592,18 @@ def _overlap(a: Path, b: Path) -> bool:
     return a == b or a in b.parents or b in a.parents
 
 
-def plan_libraries(libraries: list, dump_path, trash_path, existing: list[tuple[str, str]]) -> dict:
+def plan_libraries(libraries: list, dump_path, trash_path, existing: list[tuple[str, str]],
+                   mode: str = LIBRARY_MANAGED) -> dict:
     """The libraries to create, checked without touching the disk: kinds, names, absolute paths, no two overlapping
     (also with ``existing`` (name, path) rows not named again), the trash apart from all of them. Unticked entries
-    (``enabled`` false) are left out. Raises SetupError."""
+    (``enabled`` false) are left out. ``mode``: the mode of every library (an entry's own ``mode`` wins). With no
+    managed library the Dump is left out (``dump`` None: nothing could be filed from it) and the trash is optional
+    (empty: ``<data>/trash``, used only for the user's own files and notes kept in the data folder). Raises
+    SetupError."""
     if not isinstance(libraries, list):
         raise SetupError("libraries: a list is required")
+    if mode not in LIBRARY_MODES:
+        raise SetupError("mode: managed or in_place")
     chosen = []
     for entry in libraries:
         if not isinstance(entry, dict):
@@ -603,12 +616,19 @@ def plan_libraries(libraries: list, dump_path, trash_path, existing: list[tuple[
         name = str(entry.get("name") or "").strip()[:128]
         if not name:
             raise SetupError("Every library needs a name")
-        chosen.append({"kind": kind, "name": name, "path": _norm(entry.get("path"), name)})
+        lib_mode = entry.get("mode") or mode
+        if lib_mode not in LIBRARY_MODES:
+            raise SetupError("mode: managed or in_place")
+        chosen.append({"kind": kind, "name": name, "path": _norm(entry.get("path"), name), "mode": lib_mode})
     if not chosen:
         raise SetupError("Choose at least one library")
-    dump = _norm(dump_path, "Dump")
-    trash = _norm(trash_path, "Trash")
-    named = [(c["name"], c["path"]) for c in chosen] + [("Dump", dump)]
+    managed = any(c["mode"] == LIBRARY_MANAGED for c in chosen)
+    dump = _norm(dump_path, "Dump") if managed else None
+    if managed or str(trash_path or "").strip():
+        trash = _norm(trash_path, "Trash")
+    else:
+        trash = Path(os.path.normpath(get_config().data_dir / "trash"))
+    named = [(c["name"], c["path"]) for c in chosen] + ([("Dump", dump)] if dump is not None else [])
     paths = {str(p) for _n, p in named}
     named += [(n, Path(p)) for n, p in existing if p not in paths]
     for i, (n1, p1) in enumerate(named):
@@ -655,7 +675,16 @@ def make_folders(plan: dict, created: list[Path] | None = None) -> list[Path]:
     created = [] if created is None else created
     mine = len(created)
     try:
-        folders = [c["path"] for c in plan["libraries"]] + [plan["dump"]]
+        for entry in plan["libraries"]:  # in place: the folder must be there and readable; nothing is made in it
+            if entry.get("mode") != LIBRARY_IN_PLACE:
+                continue
+            folder = entry["path"]
+            if not os.path.isdir(folder):
+                raise SetupError(f"{folder}: {MUST_EXIST}")
+            if not os.access(folder, os.R_OK | os.X_OK):
+                raise SetupError(f"The app cannot read {folder}: check PUID/PGID or the folder's owner")
+        folders = [c["path"] for c in plan["libraries"] if c.get("mode") != LIBRARY_IN_PLACE]
+        folders += [plan["dump"]] if plan.get("dump") is not None else []
         for folder in folders:
             try:
                 _mkdirs(folder, created)
@@ -663,17 +692,19 @@ def make_folders(plan: dict, created: list[Path] | None = None) -> list[Path]:
                 raise SetupError(f"Cannot create {folder}: {getattr(exc, 'strerror', None) or exc}") from None
             if not os.access(folder, os.W_OK | os.X_OK):
                 raise SetupError(f"The app cannot write to {folder}: check PUID/PGID or the folder's owner")
-        for folder in missing_dump_hints(plan["dump"], {c["kind"] for c in plan["libraries"]}):
-            try:
-                _mkdirs(folder, created)
-            except OSError as exc:
-                log.warning("Cannot create %s: %s", folder, exc)
+        if plan.get("dump") is not None:
+            kinds = {c["kind"] for c in plan["libraries"] if c.get("mode") != LIBRARY_IN_PLACE}
+            for folder in missing_dump_hints(plan["dump"], kinds):
+                try:
+                    _mkdirs(folder, created)
+                except OSError as exc:
+                    log.warning("Cannot create %s: %s", folder, exc)
         trash = plan["trash"]
         try:
             device = os.stat(_existing(trash)).st_dev
         except (OSError, ValueError) as exc:
             raise SetupError(f"Cannot read the trash folder: {exc}") from None
-        if device not in {os.stat(f).st_dev for f in folders}:
+        if folders and device not in {os.stat(f).st_dev for f in folders}:
             raise SetupError("The trash folder must be on the same disk as a library (a folder elsewhere, e.g. inside "
                              "the container, would be lost on the next update)")
         try:

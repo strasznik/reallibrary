@@ -67,11 +67,12 @@ def setup_mounts(user: User = Depends(setup_admin)):
 class PathIn(BaseModel):
     path: str = Field(max_length=4096)
     library_root: str | None = Field(default=None, max_length=4096)
+    mode: str = Field(default="managed", max_length=16)  # "in_place": must exist, never has to be writable
 
 
 @router.post("/check-path")
 def setup_check_path(body: PathIn, user: User = Depends(setup_admin)):
-    return svc.check_path(body.path, body.library_root)
+    return svc.check_path(body.path, body.library_root, body.mode)
 
 
 @router.get("/machine")
@@ -175,6 +176,9 @@ class FinishIn(BaseModel):
     # the last questions: copy the sample items into the new libraries; start the in-app tour after Finish
     samples: bool = False
     tour: bool = False
+    # how the libraries treat their files (models.LIBRARY_MODES): "managed" (the app files, tidies and trashes) or
+    # "in_place" (files stay exactly as they are); each library entry may carry its own "mode"
+    mode: str = "managed"
 
 
 HTTPS_CHOICES = ("off", "self_signed", "proxy")
@@ -219,10 +223,10 @@ def _finish(body: FinishIn, request: Request, db: Session, user: User, created: 
     current = list(db.scalars(select(Library)))
     try:
         plan = svc.plan_libraries(body.libraries, body.dump_path, body.trash_path,
-                                  [(lib.name, lib.path) for lib in current if not lib.is_dump])
+                                  [(lib.name, lib.path) for lib in current if not lib.is_dump], body.mode)
         disks = {}
         if body.storage_mode == "hdd_with_ssd_cache":
-            paths = [str(c["path"]) for c in plan["libraries"]] + [str(plan["dump"])]
+            paths = [str(c["path"]) for c in plan["libraries"]] + ([str(plan["dump"])] if plan["dump"] else [])
             disks = {"reader": svc.pick_disk(paths, "reader", body.reader_cache),
                      "thumbs": svc.pick_disk(paths, "thumbs", body.thumbs)}
     except svc.SetupError as exc:
@@ -231,11 +235,16 @@ def _finish(body: FinishIn, request: Request, db: Session, user: User, created: 
     for order, entry in enumerate(plan["libraries"]):
         lib = by_path.get(str(entry["path"]))
         if lib is None:
-            db.add(Library(name=entry["name"], path=str(entry["path"]), kind=entry["kind"], sort_order=order))
+            db.add(Library(name=entry["name"], path=str(entry["path"]), kind=entry["kind"], sort_order=order,
+                           mode=entry["mode"]))
         else:
             lib.name, lib.kind, lib.sort_order, lib.enabled = entry["name"], entry["kind"], order, True
+            lib.mode = entry["mode"]
     dump = next((lib for lib in current if lib.is_dump), None)
-    if dump is None:
+    if plan["dump"] is None:  # no managed library: no Dump (nothing could be filed from it)
+        if dump is not None:
+            db.delete(dump)
+    elif dump is None:
         db.add(Library(name="Dump", path=str(plan["dump"]), kind="comic", is_dump=True, sort_order=99))
     else:
         dump.path = str(plan["dump"])

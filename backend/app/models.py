@@ -123,6 +123,11 @@ class Setting(Base):
     value: Mapped[str] = mapped_column(Text)  # JSON-encoded
 
 
+LIBRARY_MANAGED, LIBRARY_IN_PLACE = "managed", "in_place"
+LIBRARY_MODES = (LIBRARY_MANAGED, LIBRARY_IN_PLACE)
+CHANGE_DETECTION = ("auto", "events", "scheduled", "manual")
+
+
 class Library(Base):
     """A watched root folder. Exactly one library is the Dump (inbox) — files there
     wait for the user to accept a proposed place in a regular library."""
@@ -139,6 +144,21 @@ class Library(Base):
     # The rows and files stay as they are; switching it back on shows everything again. The Dump is always on.
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # How the app treats the folder (services/write_guard.py): "managed" (the default, every library made before the
+    # mode existed): the app files, renames, tidies and trashes files there and writes sidecars and own notes next to
+    # them; "in_place": the files stay exactly as they are - nothing is written, moved or deleted under the folder
+    # (extras live in the data folder, "remove" hides the item in the app).
+    mode: Mapped[str] = mapped_column(String(16), default=LIBRARY_MANAGED, server_default=LIBRARY_MANAGED)
+    # How changes made outside the app are noticed in an in-place library (services/change_detect.py): "auto" (events
+    # where the file system delivers them, else the scheduled stat-only check), "events", "scheduled", "manual".
+    # Managed libraries ignore it (the watcher, as before).
+    change_detection: Mapped[str] = mapped_column(String(16), default="auto", server_default="auto")
+    # the last scheduled stat-only check of an in-place library (UTC), so a restart does not check again at once
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    @property
+    def in_place(self) -> bool:
+        return (self.mode or LIBRARY_MANAGED) == LIBRARY_IN_PLACE
 
 
 class Publisher(Base):
@@ -1995,3 +2015,4 @@ class LibraryMoveFile(Base):
 
 
 event.listen(Comic.series_id, "set", _own_series_moved, retval=True)  # 0.90 (above: _own_series_moved)
+from .services import write_guard as _write_guard  # noqa: E402,F401
