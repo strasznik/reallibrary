@@ -39,8 +39,11 @@ class WriteBlocked(PermissionError):
     """A write under an in-place library was refused (the path and the cause are in the message)."""
 
     def __init__(self, path: str | Path, cause: str):
-        super().__init__(13, f"{BLOCKED} ({cause})", str(path))
+        super().__init__(13, BLOCKED, str(path))
         self.path, self.cause = str(path), cause
+
+    def __str__(self) -> str:  # what an API answer shows: the plain reason (translated in the UI), no errno or path
+        return BLOCKED
 
 
 def _norm(path: str | Path) -> str:
@@ -54,7 +57,8 @@ def invalidate() -> None:
         _state.update(at=0.0, roots=None)
 
 
-def _load() -> tuple[str, ...]:
+def _load() -> tuple[str, ...] | None:
+    """The roots from the database; None when they could not be read (the caller keeps what it had)."""
     try:
         from sqlalchemy import select
 
@@ -65,7 +69,7 @@ def _load() -> tuple[str, ...]:
             rows = db.execute(select(Library.path).where(Library.mode == LIBRARY_IN_PLACE)).all()
     except Exception as exc:  # noqa: BLE001 - no database yet (first start, a test without tables): nothing in place
         log.debug("In-place roots not read: %s", exc)
-        return ()
+        return None
     return tuple(sorted({_norm(r[0]) for r in rows if r[0]}, key=len, reverse=True))
 
 
@@ -78,6 +82,8 @@ def roots() -> tuple[str, ...]:
             return cached
     loaded = _load()
     with _lock:
+        if loaded is None:  # never fail open: a failed read keeps the roots known so far (and is tried again)
+            return cached if cached is not None else ()
         _state.update(at=now, roots=loaded)
     return loaded
 

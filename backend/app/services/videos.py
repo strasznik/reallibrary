@@ -998,7 +998,7 @@ def read_into(db: Session, row: VideoCourse, course: Course, root: Path, *, dump
     order_lessons(course, row.lesson_order, manual_order(row))
     from .video_subtitles import extras_root
 
-    lessons = read_lessons(course, old, extras_root(row))
+    lessons = read_lessons(course, old, extras_root(row, reading=True))
     apply_read(row, course, root, lessons, dump=dump)
     db.flush()
     cover = None
@@ -1729,6 +1729,10 @@ def move_attachment(db: Session, c: VideoCourse, rel: str, chapter: int | None) 
     folder = attach_folder(c, chapter)
     if src.parent == folder:
         return src
+    from .write_guard import guard_write
+
+    guard_write(src, "move an attachment")  # an in-place course: refused before any folder is made
+    guard_write(folder, "move an attachment")
     folder.mkdir(parents=True, exist_ok=True)
     target = safe_move.move_file(src, folder / src.name)
     iostats.record("file_move")

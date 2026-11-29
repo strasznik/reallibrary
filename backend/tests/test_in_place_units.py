@@ -326,3 +326,98 @@ libs = client.get("/api/setup/status").json()
     assert out["publisher"] == "Acme"  # the folder still names the publisher there
     assert out["sidecars"] == ["Hero 001.cbz.comicvine.json"]
     assert out["allowed"] is True
+
+
+def test_a_failed_read_never_opens_the_guard(in_place_lib, monkeypatch):
+    _lib_id, root = in_place_lib
+    assert not write_guard.writes_allowed(root)  # loaded once
+    monkeypatch.setattr(write_guard, "_load", lambda: None)  # the database cannot be read now
+    write_guard._state["at"] = 0.0  # the cache is due again
+    assert not write_guard.writes_allowed(root)  # the roots known so far still hold
+    assert str(write_guard.WriteBlocked(root, "x")) == write_guard.BLOCKED  # a plain reason for the API
+
+
+def _listing(root: Path) -> dict:
+    out = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames + filenames:
+            st = Path(dirpath, name).lstat()
+            out[str(Path(dirpath, name).relative_to(root))] = (st.st_size, st.st_mtime_ns)
+    st = root.lstat()
+    out["."] = (st.st_size, st.st_mtime_ns)
+    return out
+
+
+def test_refused_clicks_answer_a_reason_and_change_nothing(in_place_lib, admin_client, tmp_path):
+    lib_id, root = in_place_lib
+    _scan(lib_id)
+    other = tmp_path / "Managed"
+    other.mkdir()
+    with session_scope() as db:
+        comic = db.scalar(select(Comic).where(Comic.library_id == lib_id).order_by(Comic.id))
+        comic.original_name = "Older Name 001.cbz"  # as if renamed once while the library was managed
+        comic_id = comic.id
+        managed = Library(name=f"Managed {tmp_path.name}", path=str(other), kind="comic")
+        db.add(managed)
+        db.flush()
+        managed_id = managed.id
+    before = _listing(root)
+    try:
+        answers = {
+            "restore-name": admin_client.post(f"/api/comics/{comic_id}/restore-name", headers=H),
+            "comicinfo": admin_client.post(f"/api/comics/{comic_id}/comicinfo", headers=H),
+            "replace": admin_client.put(f"/api/comics/{comic_id}/replace?name=x.cbz", content=b"PK\x03\x04data",
+                                        headers=H),
+            "move": admin_client.patch(f"/api/comics/{comic_id}", json={"library_id": managed_id}, headers=H),
+        }
+        for name, r in answers.items():
+            if name == "comicinfo" and r.status_code == 200:  # queued: the job skips it (tested in the proof)
+                continue
+            assert 400 <= r.status_code < 500, (name, r.status_code, r.text)
+            detail = str(r.json().get("detail"))
+            assert "in-place" in detail or "in place" in detail, (name, detail)
+            assert "Errno" not in detail and str(root) not in detail, (name, detail)
+        assert _listing(root) == before
+        with session_scope() as db:
+            assert db.get(Comic, comic_id).library_id == lib_id
+    finally:
+        with session_scope() as db:
+            db.delete(db.get(Library, managed_id))
+
+
+def test_notes_written_while_managed_are_read_then_edited_into_the_data_folder(admin_client, tmp_path):
+    from app.config import get_config
+
+    root = tmp_path / "Switch"
+    _aged(make_cbz(root / "S" / "S 001.cbz"))
+    with session_scope() as db:
+        lib = Library(name=f"Switch {tmp_path.name}", path=str(root), kind="comic")
+        db.add(lib)
+        db.flush()
+        lib_id = lib.id
+    write_guard.invalidate()
+    try:
+        _scan(lib_id)
+        with session_scope() as db:
+            comic_id = db.scalar(select(Comic.id).where(Comic.library_id == lib_id))
+        r = admin_client.put(f"/api/own/comic/{comic_id}/note", json={"text": "written beside", "base": None},
+                             headers=H)
+        assert r.status_code == 200, r.text
+        assert any(p.name == "Note.md" for p in root.rglob("*"))  # managed: next to the file
+        r = admin_client.patch(f"/api/admin/libraries/{lib_id}", json={"mode": "in_place"}, headers=H)
+        assert r.status_code == 200
+        before = _listing(root)
+        got = admin_client.get(f"/api/own/comic/{comic_id}", headers=H).json()
+        assert got["text"] == "written beside"  # still found where it was
+        r = admin_client.put(f"/api/own/comic/{comic_id}/note", json={"text": "edited", "base": got["version"]},
+                             headers=H)
+        assert r.status_code == 200, r.text
+        assert admin_client.get(f"/api/own/comic/{comic_id}", headers=H).json()["text"] == "edited"
+        assert (get_config().data_dir / "own" / f"comic-{comic_id}" / "Note.md").read_text() == "edited"
+        assert _listing(root) == before  # the old note stays as the user's file, untouched
+    finally:
+        with session_scope() as db:
+            for c in db.scalars(select(Comic).where(Comic.library_id == lib_id)):
+                db.delete(c)
+            db.delete(db.get(Library, lib_id))
+        write_guard.invalidate()

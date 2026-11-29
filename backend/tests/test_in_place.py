@@ -301,7 +301,10 @@ if READ_ONLY:
 def test_in_place_library_is_never_changed(tmp_path, read_only):
     if read_only and os.geteuid() == 0:
         pytest.skip("root ignores file modes: the writable variant proves the guard")
-    out = run_child(tmp_path, HAVE + f"READ_ONLY = {read_only!r}\n" + PROOF)
+    try:
+        out = run_child(tmp_path, HAVE + f"READ_ONLY = {read_only!r}\n" + PROOF)
+    finally:  # the tree back to writable whatever happened, so the temporary folder can be removed
+        subprocess.run(["chmod", "-R", "u+w", str(tmp_path)], check=False)
     try:
         assert out["changed"] == [], out["changed"]
         assert out["problems"] == [], out["problems"]

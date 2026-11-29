@@ -853,7 +853,7 @@ def remove(db: Session, a: Audiobook) -> Path:
     st = state(a)
     if st.get("state") != FOUND or not st.get("file"):
         raise ValueError("This audiobook has no cover the app found online")
-    extra = audiobooks.extra_cover(a)
+    extra = audiobooks.extra_cover(a, reading=True)
     folder = extra.parent if extra is not None else Path(a.path) if a.is_folder else Path(a.path).parent
     target = folder / st["file"]
     try:

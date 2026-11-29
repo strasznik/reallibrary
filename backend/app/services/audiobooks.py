@@ -780,22 +780,26 @@ def cover_url(a: Audiobook) -> str:
     return f"/api/audiobooks/{a.id}/cover?v={(a.stamp or '0')[:12]}"
 
 
-def extra_cover(a: Audiobook) -> Path | None:
+def extra_cover(a: Audiobook, reading: bool = False) -> Path | None:
     """An in-place audiobook's cover found online: kept in the data folder (never next to the files). None for a
-    managed library (the picture is written beside the audiobook)."""
-    lib = getattr(a, "library", None)
-    if a.id is None or lib is None or not getattr(lib, "in_place", False):
+    managed library (the picture is written beside the audiobook). ``reading``: also the data folder's picture of a
+    library switched back to managed, while it is there."""
+    if a.id is None:
         return None
     from ..config import get_config
 
-    return get_config().data_dir / "extras" / f"audiobook-{a.id}" / "cover.jpg"
+    path = get_config().data_dir / "extras" / f"audiobook-{a.id}" / "cover.jpg"
+    lib = getattr(a, "library", None)
+    if lib is not None and getattr(lib, "in_place", False):
+        return path
+    return path if reading and path.is_file() else None
 
 
 def store_cover(a: Audiobook, data: bytes | None) -> None:
     from . import atomic, images
     from .books import placeholder_cover
 
-    if not data and (extra := extra_cover(a)) is not None and extra.is_file():
+    if not data and (extra := extra_cover(a, reading=True)) is not None and extra.is_file():
         try:  # an in-place audiobook without a picture of its own: the cover found online (data folder)
             data = extra.read_bytes()
             a.cover_source = "folder"

@@ -18,6 +18,7 @@ from .config import APP_NAME, APP_VERSION, get_config
 from .db import create_schema, init_engine, session_scope
 from .models import KIND_ARTBOOK, KIND_COMIC, Library, User
 from .security import require_admin
+from .services import write_guard
 from .services.client_ip import ForwardedHeaders
 from .services.library import (
     add_audiobooks_library,
@@ -601,6 +602,14 @@ def _invalid_request(request: Request, exc: RequestValidationError):
 def _kosync_error(request: Request, exc: kosync.KoError):
     """0.70: KOSync / CrossPoint Sync errors in the stock shape {"code", "message"}."""
     return kosync.ko_error_response(exc)
+
+
+@app.exception_handler(write_guard.InPlaceRefused)
+@app.exception_handler(write_guard.WriteBlocked)
+def _in_place(request: Request, exc: Exception):
+    """An action that would change files of an in-place library, wherever it is refused (services/write_guard.py):
+    400 with the plain reason (translated in the interface), never a 500."""
+    return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
 @app.exception_handler(OverflowError)

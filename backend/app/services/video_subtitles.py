@@ -664,11 +664,18 @@ def course_root(c: VideoCourse) -> Path:
     return Path(c.path) if c.is_folder else Path(c.path).parent
 
 
-def extras_root(c: VideoCourse) -> Path | None:
+def extras_root(c: VideoCourse, reading: bool = False) -> Path | None:
     """Where the app keeps a course's subtitle files when its library is in place (the data folder, the same
-    relative paths as beside the lessons); None for a managed library (the files go next to the lessons)."""
+    relative paths as beside the lessons); None for a managed library (the files go next to the lessons).
+    ``reading``: also the data folder of a library switched back to managed, while it holds files."""
     lib = getattr(c, "library", None)
     if c.id is None or lib is None or not getattr(lib, "in_place", False):
+        if reading and c.id is not None:  # written while the library was in place: still found after a switch
+            from ..config import get_config
+
+            kept = get_config().data_dir / "extras" / f"video-{c.id}"
+            if kept.is_dir():
+                return kept
         return None
     from ..config import get_config
 
@@ -678,7 +685,7 @@ def extras_root(c: VideoCourse) -> Path | None:
 def sub_file(c: VideoCourse, rel: str) -> Path:
     """The file of a subtitle entry: the data folder's copy for an in-place course (written by the app), else the
     one beside the lesson."""
-    extras = extras_root(c)
+    extras = extras_root(c, reading=True)
     if extras is not None:
         candidate = extras / rel
         if candidate.is_file():  # the data folder (SSD), never the library disk

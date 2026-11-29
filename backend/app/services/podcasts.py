@@ -582,21 +582,25 @@ def _busy(st: os.stat_result, now: float) -> bool:
     return st.st_size == 0 and now - max(st.st_mtime, st.st_ctime) < quiet
 
 
-def extras_dir(p: Podcast) -> Path | None:
+def extras_dir(p: Podcast, reading: bool = False) -> Path | None:
     """Where the audio the app extracts from an in-place podcast's videos is kept (the data folder); None for a
-    managed library (the audio is written next to its video)."""
-    lib = getattr(p, "library", None)
-    if p.id is None or lib is None or not getattr(lib, "in_place", False):
+    managed library (the audio is written next to its video). ``reading``: also that folder of a library switched
+    back to managed, while it holds files."""
+    if p.id is None:
         return None
     from ..config import get_config
 
-    return get_config().data_dir / "extras" / f"podcast-{p.id}"
+    folder = get_config().data_dir / "extras" / f"podcast-{p.id}"
+    lib = getattr(p, "library", None)
+    if lib is not None and getattr(lib, "in_place", False):
+        return folder
+    return folder if reading and folder.is_dir() else None
 
 
 def with_extras(p: Podcast, unit: Unit) -> Unit:
     """``unit`` with the app's extracted audio of an in-place podcast (``extras_dir``) paired to its episodes, as if
     the files lay in the folder. The unit itself (and its stamp) stays as the folder is."""
-    folder = extras_dir(p)
+    folder = extras_dir(p, reading=True)
     if folder is None or not folder.is_dir():
         return unit
     extra, _images, _dirs = _list(folder)
@@ -610,7 +614,7 @@ def episode_file(p: Podcast, rel: str) -> Path:
     """The file of an episode's ``audio_rel`` / ``video_rel``: in the podcast's folder, else (an in-place podcast's
     extracted audio) in the data folder."""
     path = Path(p.path) / rel
-    folder = extras_dir(p)
+    folder = extras_dir(p, reading=True)
     if folder is not None and not path.exists() and (folder / rel).is_file():
         return folder / rel
     return path
