@@ -217,11 +217,14 @@ export default function Layout() {
           {user.is_admin && (
             <>
               <div className="nav-label">{t("Organize")}</div>
-              <NavLink to="/dump" title="Dump" data-tour="nav-dump">
-                <Inbox size={18} />
-                <span className="grow nav-text">Dump</span>
-                {!!dumpCount?.count && <span className="badge-dot">{dumpCount.count}</span>}
-              </NavLink>
+              {/* every library in place: no Dump to show (Admin -> Libraries can add one) */}
+              {!(libraries && !libraries.some((l) => l.is_dump)) && (
+                <NavLink to="/dump" title="Dump" data-tour="nav-dump">
+                  <Inbox size={18} />
+                  <span className="grow nav-text">Dump</span>
+                  {!!dumpCount?.count && <span className="badge-dot">{dumpCount.count}</span>}
+                </NavLink>
+              )}
               <NavLink to="/duplicates" title={t("Duplicates")}>
                 <Copy size={18} />
                 <span className="grow nav-text">{t("Duplicates")}</span>

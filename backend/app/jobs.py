@@ -2055,6 +2055,8 @@ def _scan(ctx: JobContext, params: dict) -> str:
                 continue
             if auto and skip_in_auto_scan(lib, current):  # an in-place library on its schedule or scanned by hand
                 continue
+            if lib.in_place:  # any scan of it counts as its scheduled check (services/change_detect.py)
+                lib.checked_at = utcnow()
             ctx.update(progress=i, message=f"Scanning: {lib.name}")
             lib_force = force and lib.id not in forced_done
             stats = scan_library(
