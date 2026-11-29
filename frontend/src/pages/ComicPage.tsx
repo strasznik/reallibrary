@@ -8,6 +8,7 @@ import {
   CircleCheck,
   Download,
   ExternalLink,
+  EyeOff,
   FileCode2,
   Image,
   Pencil,
@@ -55,6 +56,7 @@ import { editionShown } from "../bookLabels";
 import * as offline from "../offline";
 import { singleTrashToast, type TrashResult } from "../trashToast";
 import { regularChoices, regularToast } from "../seriesDrop";
+import { isInPlace, MANAGED } from "../libraryMode";
 import { bytes, comicTitle, dateTime, formatLabel, ISBN_SOURCES, LANGUAGE_SOURCES, languageLabel, pagesHint, pagesLabel, qualityParts, cx, progressFraction, readState, seriesLabel, VOLUME_FORMATS } from "../util";
 import WebSources from "../components/WebSources";
 import { useCapability } from "../components/useCapability";
@@ -219,7 +221,10 @@ export default function ComicPage() {
   // an EPUB's "pages" are its chapters; other e-books have none the app can count
   // 0.29: files dropped onto a book become its attachments or other formats (Books library, admins)
   const mainBook = c.book_files ? c.book_files.files.find((f) => f.role === "book") : undefined;
-  const bookDrop = user.is_admin && !c.is_dump && !!c.book_files && !!mainBook && c.book_files.role !== "attachment";
+  // in-place library: nothing is added, moved, renamed or rewritten; "remove" only hides the item (libraryMode.ts)
+  const caps = c.capabilities ?? MANAGED;
+  const hides = isInPlace(caps);
+  const bookDrop = user.is_admin && !c.is_dump && caps.can_add_files && !!c.book_files && !!mainBook && c.book_files.role !== "attachment";
   // real pages; an e-book: "~312 pages" estimated from its text, else an EPUB's chapters, else nothing
   const pagesText = isAttachment ? "" : pagesLabel(c);
   // 0.35: the main writer/author opens the author page; the rest of the line is plain text
@@ -440,7 +445,7 @@ export default function ComicPage() {
                 <dt>{t("Original name")}</dt>
                 <dd className="break">
                   {c.original_name}
-                  {user.is_admin && (
+                  {user.is_admin && caps.can_move_files && (
                     <>
                       {" "}
                       <button
@@ -567,14 +572,16 @@ export default function ComicPage() {
                 <button className="btn btn-small" onClick={() => job(`/comics/${c.id}/refresh`, t("Re-reading the file…"))}>
                   <RefreshCw size={14} /> {t("Re-read file")}
                 </button>
-                <button
-                  className="btn btn-small"
-                  disabled={replacing !== null}
-                  onClick={() => replaceInput.current?.click()}
-                  title={t("Upload a better version — reading progress and metadata are kept")}
-                >
-                  <Upload size={14} /> {replacing !== null ? t("Uploading {p}%", { p: Math.round(replacing * 100) }) : t("Replace file")}
-                </button>
+                {caps.can_rewrite_files && (
+                  <button
+                    className="btn btn-small"
+                    disabled={replacing !== null}
+                    onClick={() => replaceInput.current?.click()}
+                    title={t("Upload a better version — reading progress and metadata are kept")}
+                  >
+                    <Upload size={14} /> {replacing !== null ? t("Uploading {p}%", { p: Math.round(replacing * 100) }) : t("Replace file")}
+                  </button>
+                )}
                 <input
                   ref={replaceInput}
                   type="file"
@@ -596,7 +603,7 @@ export default function ComicPage() {
             )}
             {user.is_admin && (
               <>
-                {WRITABLE.includes(c.file_ext) && !c.is_dump && !isBook && !isAttachment && (
+                {WRITABLE.includes(c.file_ext) && !c.is_dump && !isBook && !isAttachment && caps.can_rewrite_files && (
                   <button
                     className="btn btn-small"
                     title={
@@ -663,8 +670,9 @@ export default function ComicPage() {
                     )}
                   </span>
                 )}
-                <button className="btn btn-small btn-danger-ghost" onClick={() => setDialog("trash")}>
-                  <Trash2 size={14} /> {t("Move to trash")}
+                <button className="btn btn-small btn-danger-ghost" onClick={() => setDialog("trash")}
+                        title={hides ? t("This library keeps its files in place: the item is hidden in the app and can be shown again from the trash page") : undefined}>
+                  {hides ? <EyeOff size={14} /> : <Trash2 size={14} />} {hides ? t("Hide") : t("Move to trash")}
                 </button>
               </>
             )}
@@ -716,7 +724,22 @@ export default function ComicPage() {
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog === "trash" && (
+      {dialog === "trash" && hides && (
+        <Confirm
+          title={t("Hide this item?")}
+          text={
+            <>
+              {t("This library keeps its files in place: the file stays where it is. The item is hidden in the app and can be shown again from the trash page (Restore).")}
+              <br />
+              <code>{c.path}</code>
+            </>
+          }
+          confirmLabel="Hide"
+          onConfirm={trash}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "trash" && !hides && (
         <Confirm
           title={t("Move to trash?")}
           text={

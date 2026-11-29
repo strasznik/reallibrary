@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { RotateCcw, Trash2 } from "lucide-react";
+import { Eye, RotateCcw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { api, ApiError, type TrashData, type TrashItem } from "../api";
@@ -65,8 +65,46 @@ export default function TrashPage() {
     }
   };
 
-  const items = data?.items ?? [];
+  const all = data?.items ?? [];
+  // in-place libraries: items only hidden in the app (their files never left their folders): Restore only
+  const items = all.filter((i) => !i.hidden);
+  const hidden = all.filter((i) => i.hidden);
   const total = items.reduce((n, i) => n + i.file_size, 0);
+
+  const trashFiles = () => (
+    <>
+      <div className="muted small mb">
+        {tn(items.length, "{n} file", "{n} files")} · {bytes(total)} · <code>{data?.path}</code>
+      </div>
+      <div className="trash-list">
+        {items.map((item) => (
+          <div key={item.id} className="trash-item">
+            <Cover src={item.cover_url} alt={item.file_name} />
+            <div className="trash-info">
+              <div className="strong break">{item.file_name}</div>
+              <div className="muted small break">{item.original_path}</div>
+              <div className="small">
+                {t(REASON[item.reason])} · {bytes(item.file_size)} · {t("removed {when}", { when: dateTime(item.trashed_at) })}
+              </div>
+              <div className="warn-text small">
+                {item.expires_at
+                  ? t("Deleted permanently on {when}", { when: dateTime(item.expires_at) })
+                  : t("Kept until you empty the trash")}
+              </div>
+              <div className="row gap-s wrap">
+                <button className="btn btn-small" onClick={() => restore(item)}>
+                  <RotateCcw size={14} /> {t("Restore from trash")}
+                </button>
+                <button className="btn btn-small btn-danger-ghost" onClick={() => setConfirm(item)}>
+                  <Trash2 size={14} /> {t("Delete now")}
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
 
   return (
     <div className="page">
@@ -89,40 +127,34 @@ export default function TrashPage() {
         <div className="page-loading" />
       ) : error && !data ? (
         <LoadError error={error} onRetry={refetch} busy={isFetching} />
-      ) : !items.length ? (
+      ) : !items.length && !hidden.length ? (
         <Empty>{t("The trash is empty.")}</Empty>
       ) : (
         <>
-          <div className="muted small mb">
-            {tn(items.length, "{n} file", "{n} files")} · {bytes(total)} · <code>{data?.path}</code>
-          </div>
-          <div className="trash-list">
-            {items.map((item) => (
-              <div key={item.id} className="trash-item">
-                <Cover src={item.cover_url} alt={item.file_name} />
-                <div className="trash-info">
-                  <div className="strong break">{item.file_name}</div>
-                  <div className="muted small break">{item.original_path}</div>
-                  <div className="small">
-                    {t(REASON[item.reason])} · {bytes(item.file_size)} · {t("removed {when}", { when: dateTime(item.trashed_at) })}
+          {hidden.length > 0 && (
+            <section className="mb" data-testid="hidden-items">
+              <h2>{t("Hidden items")}</h2>
+              <p className="muted small">{t("Items of in-place libraries you removed: only hidden in the app, their files stay where they are. Restore shows one again; they are never deleted from here.")}</p>
+              <div className="trash-list">
+                {hidden.map((item) => (
+                  <div key={item.id} className="trash-item">
+                    <Cover src={item.cover_url} alt={item.file_name} />
+                    <div className="trash-info">
+                      <div className="strong break">{item.file_name}</div>
+                      <div className="muted small break">{item.original_path}</div>
+                      <div className="small">{item.library_name} · {t("hidden {when}", { when: dateTime(item.trashed_at) })}</div>
+                      <div className="row gap-s wrap">
+                        <button className="btn btn-small" onClick={() => restore(item)}>
+                          <Eye size={14} /> {t("Show again")}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <div className="warn-text small">
-                    {item.expires_at
-                      ? t("Deleted permanently on {when}", { when: dateTime(item.expires_at) })
-                      : t("Kept until you empty the trash")}
-                  </div>
-                  <div className="row gap-s wrap">
-                    <button className="btn btn-small" onClick={() => restore(item)}>
-                      <RotateCcw size={14} /> {t("Restore from trash")}
-                    </button>
-                    <button className="btn btn-small btn-danger-ghost" onClick={() => setConfirm(item)}>
-                      <Trash2 size={14} /> {t("Delete now")}
-                    </button>
-                  </div>
-                </div>
+                ))}
               </div>
-            ))}
-          </div>
+            </section>
+          )}
+          {items.length > 0 && trashFiles()}
         </>
       )}
 

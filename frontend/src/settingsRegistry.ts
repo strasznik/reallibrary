@@ -160,6 +160,7 @@ const ROWS: Row[] = [
   // --- other tabs ---------------------------------------------------------------------------------------------------------------
   ["trash_path", "Trash folder", "Removed files go here first and stay until you delete them or empty the trash. An optional retention period deletes them on its own.", "libraries"],
   ["trash_retention_days", "Delete files from the trash after", "0 = never on its own (only “Delete now” or “Empty trash”)", "libraries"],
+  ["in_place_check_hours", "Check in-place libraries every", "In-place libraries whose folder gives no change events (a network share, a FUSE mount) are checked with a light listing this often, and once at night.", "libraries"],
   [null, "Move a library to another folder or disk", "The arrow button next to each library (and the Dump) copies its files to a new folder or disk, checks every copied file and switches the stored paths, so progress, covers and metadata stay; or it re-points the library after you moved the files yourself.", "libraries", "library-move"],
   [null, "Book types", "One type per book, from this list only. The AI picks a type from it for new books and books without one; nothing fits = no type. A type you set on a book is never changed by the AI. Renaming a type renames it on its books.", "libraries", "book-types"],
   [null, "Video course categories", "One category per video course. You pick it in the course's Edit dialog or on its Dump card (“+ New category…” adds one there); “AI description” proposes one of this list, or a new one when none fits (added to the list only when you save), and never changes a category you chose. Renaming a category renames it on its courses.", "libraries", "video-categories"],
@@ -245,6 +246,7 @@ export const KEYWORDS: Record<string, string> = {
   watch_force_polling: "polling nfs smb cifs network share scan watcher odpytywanie dysk sieciowy udział sieciowy skanowanie obserwowanie",
   watch_poll_seconds: "polling interval frequency scan watcher odpytywanie częstotliwość interwał skanowanie obserwowanie",
   watch_debounce_seconds: "debounce delay quiet watcher opóźnienie zwłoka obserwowanie",
+  in_place_check_hours: "in place read only network share nfs smb fuse check schedule hours scan w miejscu tylko do odczytu udział sieciowy sprawdzanie harmonogram godziny skanowanie",
   unpack_zips: "zip archive extract unpack import rozpakowywanie archiwum przyjmowanie",
   max_upload_gb: "upload file size send limit wysyłanie przesyłanie rozmiar pliku",
 

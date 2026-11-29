@@ -117,11 +117,12 @@ def move_targets(db: Session, comic: Comic) -> list[int]:
     type (the same check ``organizer.move_to_library`` makes; by name only, no disk access)."""
     from ..services.scanner import is_library_file
 
-    if comic.library is None or comic.library.is_dump:
+    if comic.library is None or comic.library.is_dump or comic.library.in_place:
+        # an in-place library's files never move (and nothing moves into one): only its own library
         return [comic.library_id] if comic.library_id else []
     return [lib.id for lib in db.scalars(select(Library).order_by(Library.sort_order, Library.id))
             if lib.id == comic.library_id
-            or (not lib.is_dump and is_library_file(lib, Path(lib.path) / comic.file_name))]
+            or (not lib.is_dump and not lib.in_place and is_library_file(lib, Path(lib.path) / comic.file_name))]
 
 
 def _file_item(c: Comic, sizes: dict[int, str] | None = None) -> dict:

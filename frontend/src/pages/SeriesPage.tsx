@@ -37,6 +37,7 @@ import { useCapability } from "../components/useCapability";
 import WebSources from "../components/WebSources";
 import { coverBody, headerCover, isCoverTile } from "../seriesCover";
 import { byYear, coverageOpenByDefault, missingInGroup, sortIssues } from "../magazine";
+import { MANAGED } from "../libraryMode";
 
 const SECTION_ORDER: Format[] = ["issue", "one_shot", "unknown", "manga", "tpb", "omnibus", "story_arc", "artbook", "book"];
 /** A manga: its volumes first, then the chapters that came out after the last volume (same order as the server). */
@@ -208,7 +209,9 @@ export default function SeriesPage() {
   const headAuthors = isMagazine ? [] : (s.creators.writer ?? s.creators.author ?? []);
   // 0.77: the tile that is the series cover is marked (a series of one item needs no mark)
   const coverMark = (id: number) => s.comics.length > 1 && !isMagazine && isCoverTile(id, s.cover_comic_id, s.comics[0]?.id);
-  const canDrop = user.is_admin && (!!s.extras || (isBooks && s.comics.length > 0));
+  // an in-place library takes no new files: only variant covers (kept in the app's data folder)
+  const canAdd = (s.capabilities ?? MANAGED).can_add_files;
+  const canDrop = user.is_admin && (canAdd ? !!s.extras || (isBooks && s.comics.length > 0) : !!s.extras);
   const specials = s.specials ?? [];
   const issueChoices = [...s.comics, ...specials].map((c) => ({
     id: c.id,
@@ -420,8 +423,8 @@ export default function SeriesPage() {
                 </button>
                 {canDrop && (
                   <PickFiles
-                    label={isBooks ? t("Add formats or attachments") : t("Add comics or variant covers")}
-                    accept={(isBooks ? [...BOOK_FORMAT_TYPES, ...ATTACHMENT_ONLY] : [...SPECIAL_TYPES, ...VARIANT_TYPES]).join(",")}
+                    label={!canAdd ? t("Add variant covers") : isBooks ? t("Add formats or attachments") : t("Add comics or variant covers")}
+                    accept={(!canAdd ? VARIANT_TYPES : isBooks ? [...BOOK_FORMAT_TYPES, ...ATTACHMENT_ONLY] : [...SPECIAL_TYPES, ...VARIANT_TYPES]).join(",")}
                     onFiles={setDropped}
                   />
                 )}
@@ -603,7 +606,9 @@ export default function SeriesPage() {
       <p className="muted small">{t("“Next” is the first unread item after the last one you finished.")}</p>
       <PageDrop
         enabled={canDrop && !dropped}
-        hint={isBooks ? t("Drop files to add them to a book of this series") : t("Drop files to add them to “{name}”: comics (issue, TPB, omnibus, special) or variant covers", { name: s.name })}
+        hint={!canAdd
+          ? t("Drop pictures to add them as variant covers of “{name}” (this library keeps its folder as it is: no new comics)", { name: s.name })
+          : isBooks ? t("Drop files to add them to a book of this series") : t("Drop files to add them to “{name}”: comics (issue, TPB, omnibus, special) or variant covers", { name: s.name })}
         onFiles={setDropped}
       />
       {dropped && !isBooks && <SeriesDropDialog series={s} files={dropped} onClose={() => setDropped(null)} />}

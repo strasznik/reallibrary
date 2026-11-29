@@ -1,7 +1,7 @@
 // Admin -> Libraries (moved out of pages/AdminPage.tsx in 0.90, a chunk loaded on first use): the libraries, book
 // types, video categories, covers and subtitles, and Naming ("#naming", the old /admin/naming).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, ChevronDown, ChevronUp, Plus, Save, Trash2 } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronUp, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import LibraryIcon from "../../components/LibraryIcon";
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router";
@@ -17,6 +17,7 @@ import WhisperPanel from "../../components/WhisperPanel";
 import VideoCoversPanel from "../../components/VideoCoversPanel";
 import { MoveDialog, MovePanel, useLibraryMoves } from "../../components/LibraryMovePanel";
 import { otherOpenMove } from "../../libraryMove";
+import { DETECTION_LABELS, DETECTION_SETTINGS, detectionText, IN_PLACE_REASON } from "../../libraryMode";
 
 // --- libraries ----------------------------------------------------------------------
 
@@ -25,7 +26,8 @@ function Libraries() {
   const runRequest = useRun();
   const { settings: s, save } = useSettings();
   const { data: libs } = useQuery({ queryKey: ["admin-libraries"], queryFn: () => api.get<AdminLibrary[]>("/admin/libraries") });
-  const [form, setForm] = useState({ name: "", path: "/library/", kind: "comic" });
+  const [form, setForm] = useState({ name: "", path: "/library/", kind: "comic", mode: "managed" });
+  const [dumpPath, setDumpPath] = useState("/library/Dump");
   const [removing, setRemoving] = useState<AdminLibrary | null>(null);
   const [moving, setMoving] = useState<AdminLibrary | null>(null);
   const { data: moves } = useLibraryMoves();
@@ -77,6 +79,13 @@ function Libraries() {
                   onRelocate={() => setMoving(lib)}
                   moveBlockedBy={otherOpenMove(moves ?? [], lib.id)}
                 />
+                {!lib.is_dump && (
+                  <LibraryModeLine
+                    lib={lib}
+                    onSave={(patch) => run(() => api.patch(`/admin/libraries/${lib.id}`, patch), t("Saved"))}
+                    onScan={() => run(() => api.post("/jobs", { type: "scan", params: { library_id: lib.id } }), t("Scanning"))}
+                  />
+                )}
                 {libMoves.map((m) => (
                   <MovePanel key={m.id} move={m} />
                 ))}
@@ -95,6 +104,13 @@ function Libraries() {
           <label className="field span-2">
             <span>{t("Path")}</span>
             <input value={form.path} onChange={(e) => setForm({ ...form, path: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>{t("Files")}</span>
+            <select value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}>
+              <option value="managed">{t("Organised by the app")}</option>
+              <option value="in_place">{t("Left in place")}</option>
+            </select>
           </label>
           <label className="field">
             <span>{t("Type")}</span>
@@ -120,7 +136,38 @@ function Libraries() {
         >
           <Plus size={16} /> {t("Add")}
         </button>
+        {form.mode === "in_place" && (
+          <p className="small muted">{t("In place: the folder must exist already; the app only reads it (it may be read-only). Notes, subtitles and found covers are kept in the app's data folder, and Remove only hides an item.")}</p>
+        )}
       </section>
+      {libs && !libs.some((l) => l.is_dump) && (
+        <section className="panel" id="add-dump">
+          <div className="panel-title">{t("Dump")}</div>
+          <p className="muted small">
+            {libs.some((l) => !l.is_dump && l.mode !== "in_place")
+              ? t("This install has no Dump yet (its libraries were all in place). The Dump is the inbox new files are filed from into the managed libraries.")
+              : t("There is no Dump: every library keeps its files in place. A Dump is useful once a managed library exists.")}
+          </p>
+          <div className="row gap-s wrap">
+            <input className="grow" value={dumpPath} onChange={(e) => setDumpPath(e.target.value)} aria-label={t("Folder")} />
+            <button className="btn" disabled={!dumpPath.trim()} onClick={() => run(() => api.post("/admin/libraries", { name: "Dump", path: dumpPath, is_dump: true }), t("Dump added — scanning"))}>
+              <Plus size={16} /> {t("Add a Dump")}
+            </button>
+          </div>
+        </section>
+      )}
+      {s && libs?.some((l) => l.mode === "in_place") && (
+        <section className="panel" id="in-place">
+          <div className="panel-title">{t("In-place libraries")}</div>
+          <p className="muted small">{t("An in-place library is only read: nothing in its folder is created, renamed, moved or deleted. Changes made outside the app are noticed by change events where the file system delivers them; elsewhere (network shares, FUSE mounts) by a light listing on a schedule and at night. “Scan now” checks a library at once.")}</p>
+          <NumberSetting
+            {...reg("in_place_check_hours", "libraries")}
+            value={s.in_place_check_hours}
+            suffix={t("hours")}
+            onSave={(v) => save({ in_place_check_hours: v })}
+          />
+        </section>
+      )}
       {s && (
         <section className="panel" id="trash">
           <div className="panel-title">{t("Trash")}</div>
@@ -247,14 +294,16 @@ function LibraryRow({
       <button
         className="btn btn-small"
         onClick={onRelocate}
-        disabled={lib.moving || !!moveBlockedBy}
+        disabled={lib.moving || !!moveBlockedBy || lib.mode === "in_place"}
         aria-label={t("Move to another folder / disk")}
         title={
-          lib.moving
-            ? t("A move of this library is not finished: see below")
-            : moveBlockedBy
-              ? t("Library “{name}” is being moved; one move at a time", { name: moveBlockedBy })
-              : t("Move to another folder / disk")
+          lib.mode === "in_place"
+            ? t("An in-place library is not moved by the app: move its folder yourself, then change its path here")
+            : lib.moving
+              ? t("A move of this library is not finished: see below")
+              : moveBlockedBy
+                ? t("Library “{name}” is being moved; one move at a time", { name: moveBlockedBy })
+                : t("Move to another folder / disk")
         }
       >
         <ArrowRight size={14} />
@@ -266,6 +315,38 @@ function LibraryRow({
         <button className="btn btn-small btn-danger-ghost" onClick={onRemove} aria-label={t("Remove")}>
           <Trash2 size={14} />
         </button>
+      )}
+    </div>
+  );
+}
+
+/** Under a library row: how the app treats its files and, in place, how outside changes are noticed. */
+function LibraryModeLine({ lib, onSave, onScan }: { lib: AdminLibrary; onSave: (p: Partial<AdminLibrary>) => void; onScan: () => void }) {
+  const inPlace = lib.mode === "in_place";
+  const how = detectionText(lib.detection);
+  return (
+    <div className="lib-mode row gap-s wrap center-v small">
+      <label className="row gap-s center-v">
+        <span className="muted">{t("Files")}</span>
+        <select value={lib.mode ?? "managed"} onChange={(e) => onSave({ mode: e.target.value as AdminLibrary["mode"] })} aria-label={t("How the app treats the files of {name}", { name: lib.name })}>
+          <option value="managed">{t("Organised by the app")}</option>
+          <option value="in_place">{t("Left in place")}</option>
+        </select>
+      </label>
+      {inPlace && (
+        <>
+          <label className="row gap-s center-v">
+            <span className="muted">{t("Changes")}</span>
+            <select value={lib.change_detection ?? "auto"} onChange={(e) => onSave({ change_detection: e.target.value as AdminLibrary["change_detection"] })} aria-label={t("How changes in {name} are noticed", { name: lib.name })}>
+              {DETECTION_SETTINGS.map((v) => <option key={v} value={v}>{t(DETECTION_LABELS[v])}</option>)}
+            </select>
+          </label>
+          <span className="muted lib-detection">{how.text && t(how.text, how.params)}</span>
+          <button className="btn btn-small" onClick={onScan} disabled={!lib.enabled} title={t("Look for new, changed and removed files now (a listing; only new or changed files are read)")}>
+            <RefreshCw size={14} /> {t("Scan now")}
+          </button>
+          <span className="muted">{t(IN_PLACE_REASON.move)}</span>
+        </>
       )}
     </div>
   );

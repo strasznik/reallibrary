@@ -75,6 +75,12 @@ def library_count(counts: dict[str, dict[int, int]], lib: Library) -> int:
     return counts["comics"].get(lib.id, 0) + (own.get(lib.id, 0) if own is not None else 0)
 
 
+
+def _library_caps(library) -> dict:
+    from ..services.library_caps import capabilities
+
+    return capabilities(library)
+
 @router.get("/libraries")
 def list_libraries(db: Session = Depends(get_db), user: User = Depends(current_user)):
     from ..services.library_caps import capabilities
@@ -498,6 +504,7 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
         # 0.29: variant covers of the series (and of its issues); comic and manga libraries only
         "variants": [variants.variant_dict(v, {c.id: c for c in every}) for v in variants.of_series(db, s.id)],
         "extras": variants.allowed(s),
+        "capabilities": _library_caps(s.library),  # an in-place library takes variant covers only (data folder)
         # grey placeholders between the covers: gaps in the numbering (+ ComicVine's count), database only
         "missing": missing_numbers(s, comics),
         "coverage": coverage,

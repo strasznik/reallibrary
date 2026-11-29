@@ -192,6 +192,12 @@ def readable_by_all(c: Comic) -> bool:
     return c.library is not None and not c.library.is_dump and bool(c.library.enabled)
 
 
+def _caps(library) -> dict:
+    from ..services.library_caps import capabilities
+
+    return capabilities(library)
+
+
 def comic_detail(c: Comic, progress: ReadProgress | None, prev_id: int | None, next_id: int | None, *,
                  admin: bool = True) -> dict:
     """admin: False for other users, who get no absolute path (0.46, like ``/libraries``)."""
@@ -236,6 +242,8 @@ def comic_detail(c: Comic, progress: ReadProgress | None, prev_id: int | None, n
         "locked_fields": json.loads(c.locked_fields_json or "[]"),
         "library_name": c.library.name if c.library else None,
         "is_dump": bool(c.library and c.library.is_dump),
+        # what may change the file (services/library_caps.py): an in-place library hides those actions
+        "capabilities": _caps(c.library),
         "prev_id": prev_id,
         "next_id": next_id,
         "previews": previews.detail(c),  # "Allow spoilers": DB only, empty when off or not built yet

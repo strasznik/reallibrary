@@ -37,6 +37,7 @@ from ..services import audiobooks as audio_svc
 from ..services import podcasts as svc
 from ..services.dump_search import fold
 from ..services.upload_guard import clean_name, discard, publish_upload, receive
+from ..services.library_caps import capabilities
 from .audiobooks import _locked_files, _origin
 from .common import PathId
 
@@ -161,6 +162,7 @@ def detail(db: Session, p: Podcast, user: User) -> dict:
         })
     out = summary(p, rows) | {
         "description": p.description, "error": p.error, "trashed": p.trashed, "library_name": p.library.name,
+        "capabilities": capabilities(p.library),
         "locked": sorted(svc.locked(p)), "order_rule": p.order_rule,
         "oldest_first": _oldest_first(db, user.id, p.id), "episodes": episodes,
         "path": p.path if user.is_admin else None,
