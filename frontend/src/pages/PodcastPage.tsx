@@ -211,6 +211,10 @@ function Episodes({ pod, shown, current, onPlay }: {
   };
   const busy = !!pod.extract_job;
   const admin = user.is_admin && !pod.is_dump;
+  // an in-place podcast: one episode can be hidden in the app (its files stay; restored from the trash page)
+  const hide = async (e: PodcastEpisode) => {
+    if (await run(() => api.post(`/podcasts/${pod.id}/episodes/${e.idx}/hide`, { key: e.key }), t("Hidden"))) refresh();
+  };
   return (
     <section className="podcast-episodes" data-testid="podcast-episodes">
       <div className="row gap-s wrap center-v">
@@ -255,6 +259,12 @@ function Episodes({ pod, shown, current, onPlay }: {
                 <button className="btn btn-small" disabled={busy} onClick={() => void extract(e)} data-testid="extract-audio"
                         title={t("Make an audio file next to the video that holds only its sound")}>
                   <AudioLines size={14} /> {t("Extract the audio")}
+                </button>
+              )}
+              {admin && isInPlace(pod.capabilities) && (
+                <button className="btn btn-small" disabled={busy} onClick={() => void hide(e)} data-testid="hide-episode"
+                        title={t("Hide this episode in the app (its files stay in place)")}>
+                  <EyeOff size={14} /> {t("Hide")}
                 </button>
               )}
               {admin && canDeleteVideo(e) && !isInPlace(pod.capabilities) && (

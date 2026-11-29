@@ -622,6 +622,7 @@ export default function SeriesPage() {
       )}
       {select.active && (
         <BulkBar
+          hides={!canAdd}
           ids={select.ids}
           onDone={select.stop}
           books={isBooks}

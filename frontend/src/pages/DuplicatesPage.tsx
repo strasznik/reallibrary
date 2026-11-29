@@ -121,6 +121,9 @@ export default function DuplicatesPage() {
     0,
   );
   const keepsNothing = picks.filter((p) => p.ids.length >= p.group.members.length);
+  // copies in in-place libraries are hidden in the app, never moved to the trash
+  const pickedInPlace = picks.reduce((n, p) => n + p.group.members.filter((m) => p.ids.includes(m.id) && m.in_place).length, 0)
+  const allHidden = pickedCount > 0 && pickedInPlace === pickedCount;
   const notConfirmed = keepsNothing.filter((p) => !removeAll.has(p.group.id)); // never left so: the dialog asks first
   const selectAll = () => {
     const next = { ...choice };
@@ -304,7 +307,7 @@ export default function DuplicatesPage() {
                       {status === "pending" && (
                         <label className="check">
                           <input type="checkbox" checked={picked.has(m.id)} onChange={() => toggle(g, m.id)} />
-                          {t("Remove this file (to trash)")}
+                          {m.in_place ? t("Hide this copy (the file stays in place)") : t("Remove this file (to trash)")}
                         </label>
                       )}
                     </div>
@@ -373,17 +376,20 @@ export default function DuplicatesPage() {
             <X size={14} /> {t("Clear selection")}
           </button>
           <button className="btn btn-small btn-danger" onClick={() => setConfirmBulk(true)} disabled={busy || notConfirmed.length > 0}>
-            <Trash2 size={14} /> {t("Delete selected ({n})", { n: pickedCount })}
+            {allHidden ? <EyeOff size={14} /> : <Trash2 size={14} />} {allHidden ? t("Hide selected ({n})", { n: pickedCount }) : t("Delete selected ({n})", { n: pickedCount })}
           </button>
           {notConfirmed.length > 0 && <span className="warn-text small">{t("Keep at least one copy")}</span>}
         </div>
       )}
       {confirmBulk && (
         <Confirm
-          title={t("Move {n} file(s) to the trash?", { n: pickedCount })}
+          title={allHidden ? t("Hide {n} items?", { n: pickedCount }) : t("Move {n} file(s) to the trash?", { n: pickedCount })}
           text={
             <>
               <p>{t("{n} file(s), {size} in total, from {g} group(s) go to the trash. You can restore them from the trash.", { n: pickedCount, size: bytes(pickedSize), g: picks.length })}</p>
+              {pickedInPlace > 0 && (
+                <p className="strong">{t("{n} of them are in libraries that keep their files in place: they are only hidden in the app (restore them from the trash page), their files stay where they are.", { n: pickedInPlace })}</p>
+              )}
               {keepsNothing.length > 0 && (
                 <div className="dup-warning">
                   <p className="strong">
@@ -408,8 +414,8 @@ export default function DuplicatesPage() {
               </p>
             </>
           }
-          confirmLabel="Move to trash"
-          danger
+          confirmLabel={allHidden ? "Hide" : "Move to trash"}
+          danger={!allHidden}
           onConfirm={bulkDelete}
           onClose={() => setConfirmBulk(false)}
         />

@@ -371,6 +371,7 @@ function Chapter({ course, chapter, lessons, done, current, resume, onPick, prob
   const [open, setOpen] = useState(true);
   const [notesOpen, setNotesOpen] = useState(false);
   const [trashing, setTrashing] = useState<VideoLesson | null>(null);
+  const hides = isInPlace(course.capabilities); // an in-place course: a lesson is hidden, its files stay
   const user = useUser();
   const run = useRun();
   const title = shownTitle(chapter.title) || (course.chapters.length > 1 ? t("Course start") : t("Lessons"));
@@ -438,10 +439,11 @@ function Chapter({ course, chapter, lessons, done, current, resume, onPick, prob
                   )}
                 </button>
                 <LessonSubtitlesButton course={course} lesson={x} />
-                {user.is_admin && course.is_folder && course.lessons.length > 1 && !isInPlace(course.capabilities) && (
+                {user.is_admin && course.is_folder && course.lessons.length > 1 && (
                   <button className="icon-btn video-lesson-trash" onClick={() => setTrashing(x)} data-testid={`trash-lesson-${x.idx}`}
-                          title={t("Move this lesson to the trash")} aria-label={t("Move this lesson to the trash")}>
-                    <Trash2 size={15} />
+                          title={hides ? t("Hide this lesson (its file stays in place)") : t("Move this lesson to the trash")}
+                          aria-label={hides ? t("Hide this lesson (its file stays in place)") : t("Move this lesson to the trash")}>
+                    {hides ? <EyeOff size={15} /> : <Trash2 size={15} />}
                   </button>
                 )}
               </li>
@@ -451,8 +453,9 @@ function Chapter({ course, chapter, lessons, done, current, resume, onPick, prob
       )}
       {open && children}
       {trashing && (
-        <Confirm title={t("Move to trash")} confirmLabel="Move to trash" danger onClose={() => setTrashing(null)}
-                 text={<>
+        <Confirm title={hides ? t("Hide") : t("Move to trash")} confirmLabel={hides ? "Hide" : "Move to trash"} danger={!hides}
+                 onClose={() => setTrashing(null)}
+                 text={hides ? <p>{t(HIDE_NOTE)}</p> : <>
                    <p>{t("Move the lesson “{title}” to the trash?", { title: shownTitle(trashing.title) })}</p>
                    <p className="small muted">
                      {trashing.subtitles.length

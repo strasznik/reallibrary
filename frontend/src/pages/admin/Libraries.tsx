@@ -28,6 +28,23 @@ function Libraries() {
   const { data: libs } = useQuery({ queryKey: ["admin-libraries"], queryFn: () => api.get<AdminLibrary[]>("/admin/libraries") });
   const [form, setForm] = useState({ name: "", path: "/library/", kind: "comic", mode: "managed" });
   const [dumpPath, setDumpPath] = useState("/library/Dump");
+  // the trash for the managed libraries from now on: proposed next to the new Dump (the same disk, so a move to the
+  // trash stays a rename) until the user types another folder
+  const [dumpTrash, setDumpTrash] = useState<string | null>(null);
+  const trashGuess = `${dumpPath.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || ""}/_Trash`;
+  const trashPath = dumpTrash ?? trashGuess;
+  const [trashWarning, setTrashWarning] = useState<string[] | null>(null);
+  const addDump = async () => {
+    let res: { id: number; trash_other_disk?: string[] | null } | null = null;
+    const ok = await runRequest(async () => {
+      res = await api.post<{ id: number; trash_other_disk?: string[] | null }>("/admin/libraries", { name: "Dump", path: dumpPath, is_dump: true, trash_path: trashPath });
+    }, t("Dump added — scanning"));
+    if (ok && res) {
+      setTrashWarning((res as { trash_other_disk?: string[] | null }).trash_other_disk ?? null);
+      refresh();
+      qc.invalidateQueries({ queryKey: ["settings"] });
+    }
+  };
   const [removing, setRemoving] = useState<AdminLibrary | null>(null);
   const [moving, setMoving] = useState<AdminLibrary | null>(null);
   const { data: moves } = useLibraryMoves();
@@ -132,7 +149,16 @@ function Libraries() {
         <button
           className="btn btn-primary"
           disabled={!form.name || !form.path}
-          onClick={() => run(() => api.post("/admin/libraries", form), t("Library added — scanning"))}
+          onClick={async () => {
+            let res: { id: number; trash_other_disk?: string[] | null } | null = null;
+            const ok = await runRequest(async () => {
+              res = await api.post<{ id: number; trash_other_disk?: string[] | null }>("/admin/libraries", form);
+            }, t("Library added — scanning"));
+            if (ok && res) {
+              setTrashWarning((res as { trash_other_disk?: string[] | null }).trash_other_disk ?? null);
+              refresh();
+            }
+          }}
         >
           <Plus size={16} /> {t("Add")}
         </button>
@@ -148,13 +174,24 @@ function Libraries() {
               ? t("This install has no Dump yet (its libraries were all in place). The Dump is the inbox new files are filed from into the managed libraries.")
               : t("There is no Dump: every library keeps its files in place. A Dump is useful once a managed library exists.")}
           </p>
-          <div className="row gap-s wrap">
-            <input className="grow" value={dumpPath} onChange={(e) => setDumpPath(e.target.value)} aria-label={t("Folder")} />
-            <button className="btn" disabled={!dumpPath.trim()} onClick={() => run(() => api.post("/admin/libraries", { name: "Dump", path: dumpPath, is_dump: true }), t("Dump added — scanning"))}>
-              <Plus size={16} /> {t("Add a Dump")}
-            </button>
-          </div>
+          <label className="field">
+            <span>{t("Dump folder")}</span>
+            <input className="wide" value={dumpPath} onChange={(e) => setDumpPath(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>{t("Trash folder")}</span>
+            <input className="wide" value={trashPath} onChange={(e) => setDumpTrash(e.target.value)} />
+          </label>
+          <p className="muted small">{t("Removed files of the managed libraries go to this trash folder. Keep it on the same disk as the Dump and the managed libraries: a move to the trash is then a rename, not a copy.")}</p>
+          <button className="btn" disabled={!dumpPath.trim() || !trashPath.trim()} onClick={() => void addDump()}>
+            <Plus size={16} /> {t("Add a Dump")}
+          </button>
         </section>
+      )}
+      {trashWarning && trashWarning.length > 0 && (
+        <div className="alert alert-warn small" data-testid="trash-other-disk">
+          {t("The trash folder is on another disk than {names}: moving their files to the trash copies them (slower) instead of a rename. Choose a trash folder on that disk in the Trash section below.", { names: trashWarning.join(", ") })}
+        </div>
       )}
       {s && libs?.some((l) => l.mode === "in_place") && (
         <section className="panel" id="in-place">

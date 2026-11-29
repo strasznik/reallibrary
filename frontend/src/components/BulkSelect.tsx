@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { BookMarked, Circle, CircleCheck, Pencil, Trash2 } from "lucide-react";
+import { BookMarked, Circle, CircleCheck, EyeOff, Pencil, Trash2 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api } from "../api";
 import { useUser } from "../App";
@@ -39,7 +39,7 @@ export function useBulkSelection() {
 /** Sticky action bar shown while selecting: count, bulk edit, mark read/unread, move to trash (admins), cancel.
  *  ``onTrashed`` (0.43): after "Move to trash", with the answer and the ids sent (a page whose last comics went
  *  can leave). */
-export function BulkBar({ ids, onDone, onTrashed, shelves, books }: { ids: Set<number>; onDone: () => void; onTrashed?: (res: BulkTrashResult, ids: number[]) => void; shelves?: boolean; books?: boolean }) {
+export function BulkBar({ ids, onDone, onTrashed, shelves, books, hides }: { ids: Set<number>; onDone: () => void; onTrashed?: (res: BulkTrashResult, ids: number[]) => void; shelves?: boolean; books?: boolean; /** an in-place library: "remove" hides the items (files stay) */ hides?: boolean }) {
   const qc = useQueryClient();
   const run = useRun();
   const toast = useToast();
@@ -85,7 +85,7 @@ export function BulkBar({ ids, onDone, onTrashed, shelves, books }: { ids: Set<n
         <BulkListButtons kind="comic" ids={[...ids]} disabled={busy} onDone={onDone} />
         {user.is_admin && (
           <button className="btn btn-small btn-danger-ghost" disabled={!n || busy} onClick={() => setTrashing(true)}>
-            <Trash2 size={14} /> {t("Move to trash ({n})", { n })}
+            {hides ? <EyeOff size={14} /> : <Trash2 size={14} />} {hides ? t("Hide ({n})", { n }) : t("Move to trash ({n})", { n })}
           </button>
         )}
         <button className="btn btn-small btn-ghost" onClick={onDone} disabled={busy}>
@@ -96,10 +96,12 @@ export function BulkBar({ ids, onDone, onTrashed, shelves, books }: { ids: Set<n
       {editing && <BulkEditDialog ids={[...ids]} onClose={() => setEditing(false)} onSaved={onDone} books={books} />}
       {trashing && (
         <Confirm
-          title={t("Move {n} comics to the trash?", { n })}
-          text={t("The files go to the trash (a book with its other formats and attachments); they can be restored from Trash.")}
-          confirmLabel="Move to trash"
-          danger
+          title={hides ? t("Hide {n} items?", { n }) : t("Move {n} comics to the trash?", { n })}
+          text={hides
+            ? t("This library keeps its files in place: nothing on the disk changes. The items are hidden in the app and can be shown again from the trash page (Restore).")
+            : t("The files go to the trash (a book with its other formats and attachments); they can be restored from Trash.")}
+          confirmLabel={hides ? "Hide" : "Move to trash"}
+          danger={!hides}
           onConfirm={async () => {
             const sent = [...ids];
             const res = await api.post<BulkTrashResult>("/comics/trash", { comic_ids: sent, with_files: true });

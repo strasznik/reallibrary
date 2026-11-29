@@ -1401,6 +1401,8 @@ def list_duplicates(status: str = "pending", db: Session = Depends(get_db), user
                 comic_summary(c) | {
                     "path": c.path, "file_size": c.file_size, "file_ext": c.file_ext,
                     "library_id": c.library_id, "library_name": c.library.name, "is_dump": c.library.is_dump,
+                    # an in-place library's copy is hidden in the app, never moved (services/write_guard.py)
+                    "in_place": c.library.in_place,
                     "quality": quality_dict(c),
                     "original_date": original_date(c), "protected": guard.get(c.id),
                     "size_label": sizes.get(c.id),

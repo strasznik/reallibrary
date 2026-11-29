@@ -929,6 +929,7 @@ class LibraryIn(BaseModel):
     enabled: bool | None = None
     mode: str | None = None  # "managed" | "in_place" (services/write_guard.py)
     is_dump: bool = False  # an install without a Dump (all libraries were in place) adds one
+    trash_path: str | None = None  # with is_dump: the trash folder for the managed libraries from now on
     change_detection: str | None = None  # in-place libraries: "auto" | "events" | "scheduled" | "manual"
 
 
@@ -1080,7 +1081,9 @@ def add_library(body: LibraryIn, db: Session = Depends(get_db), user: User = Dep
     forget_dirs()  # 0.70: the sidebar's folder check (kept 15 minutes) sees it at once
     watcher.restart()
     jobs.enqueue("scan", {"library_id": lib.id}, by_owner=True)
-    return {"id": lib.id}
+    # a managed library whose files would be copied (not renamed) into the trash: the panel says so
+    warning = _trash_disk_warning(db, settings_store.trash_dir(db)) if mode == LIBRARY_MANAGED else None
+    return {"id": lib.id, "trash_other_disk": warning}
 
 
 def _add_dump(body: LibraryIn, db: Session) -> dict:
@@ -1091,9 +1094,22 @@ def _add_dump(body: LibraryIn, db: Session) -> dict:
         raise HTTPException(400, "There is a Dump already (you can change its path)")
     if body.mode == LIBRARY_IN_PLACE:
         raise HTTPException(400, "The Dump is always managed (files are filed from it)")
+    trash = (body.trash_path or "").strip()
+    if trash and (problem := settings_store.trash_path_problem(db, trash)):
+        raise HTTPException(400, problem)
     lib = Library(name=(body.name or "Dump").strip(), path=_check_path(db, body.path), kind=KIND_COMIC, is_dump=True,
                   sort_order=99)
     db.add(lib)
+    db.flush()
+    warning = None
+    if trash:  # checked like the Settings field (now with the Dump's disk among the libraries) and stored with it
+        try:
+            stored = _check_trash_path(db, trash)
+        except HTTPException:
+            db.rollback()
+            raise
+        settings_store.set_setting(db, "trash_path", stored)
+        warning = _trash_disk_warning(db, Path(stored))
     db.commit()
     kinds = set(db.scalars(select(Library.kind).where(Library.is_dump.is_(False))))
     for folder in missing_dump_hints(Path(lib.path), kinds):
@@ -1104,7 +1120,29 @@ def _add_dump(body: LibraryIn, db: Session) -> dict:
     forget_dirs()
     watcher.restart()
     jobs.enqueue("scan", {"library_id": lib.id}, by_owner=True)
-    return {"id": lib.id}
+    return {"id": lib.id, "trash_other_disk": warning}
+
+
+def _trash_disk_warning(db: Session, trash: Path) -> list[str] | None:
+    """The names of the managed libraries (and the Dump) on another disk than the trash folder (moving their files
+    to the trash copies them instead of a rename); None when all share it. The interface words it."""
+    existing = trash
+    while not existing.exists() and existing != existing.parent:
+        existing = existing.parent
+    try:
+        device = os.stat(existing).st_dev
+    except OSError:
+        return None
+    other = []
+    for lib in db.scalars(select(Library)):
+        if lib.in_place:
+            continue
+        try:
+            if os.stat(lib.path).st_dev != device:
+                other.append(lib.name)
+        except OSError:
+            continue
+    return other or None
 
 
 @router.patch("/libraries/{library_id}")

@@ -1147,6 +1147,8 @@ export interface DuplicateMember extends ComicSummary {
   library_name: string;
   /** false: the copy is in a regular library (marked on the Duplicates page), true: it waits in the Dump */
   is_dump: boolean;
+  /** a copy in an in-place library: "remove" only hides it */
+  in_place?: boolean;
   quality?: ComicQuality;
   /** copies of a book in one format by their size: "high" / "medium" / "low" (book_versions.size_labels) */
   size_label?: string | null;

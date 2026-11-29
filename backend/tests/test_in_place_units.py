@@ -586,3 +586,34 @@ def test_podcast_episode_hides_and_comes_back(tmp_path):
         assert _listing(root) == before
     finally:
         _drop_lib(lib_id, Podcast)
+
+
+def test_an_all_in_place_install_adds_a_dump_with_its_trash(tmp_path):
+    from tests.test_setup_wizard import run_fresh
+
+    out = run_fresh(tmp_path, r'''
+(LIB / "Shelf").mkdir(parents=True)
+client.post("/api/setup/account", json={"username": "admin", "password": "password123"}, headers=H)
+body = {"libraries": [{"kind": "comic", "name": "Shelf", "path": str(LIB / "Shelf"), "enabled": True}],
+        "mode": "in_place", "dump_path": "", "trash_path": "", "storage_mode": "all_ssd", "sources": {},
+        "watch": {}, "allow_registration": False, "scan_now": False, "language": "en"}
+result["finish"] = client.post("/api/setup/finish", json=body, headers=H).status_code
+with session_scope() as db:
+    result["trash_before"] = settings_store.get_setting(db, "trash_path")
+r = client.post("/api/admin/libraries", json={"name": "Dump", "path": str(LIB / "Dump"), "is_dump": True,
+                                              "trash_path": str(LIB / "_Trash")}, headers=H)
+result["add"] = [r.status_code, r.json()]
+r = client.post("/api/admin/libraries", json={"name": "Dump", "path": str(LIB / "Dump2"), "is_dump": True}, headers=H)
+result["second"] = r.status_code
+with session_scope() as db:
+    result["trash_after"] = settings_store.get_setting(db, "trash_path")
+result["libraries"] = libraries()
+result["folders"] = sorted(p.name for p in LIB.iterdir())
+''')
+    assert out["finish"] == 200
+    assert out["trash_before"].endswith("/data/trash")
+    assert out["add"][0] == 200 and out["add"][1]["trash_other_disk"] is None  # one disk here
+    assert out["second"] == 400  # one Dump
+    assert out["trash_after"] == str(tmp_path / "library" / "_Trash")
+    assert [x for x in out["libraries"] if x[3]] == [["Dump", str(tmp_path / "library" / "Dump"), "comic", True]]
+    assert out["folders"] == ["Dump", "Shelf", "_Trash"]

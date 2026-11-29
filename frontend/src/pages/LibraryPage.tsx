@@ -648,7 +648,7 @@ function ComicLibraryPage() {
             </Grid>
           )}
           <div ref={sentinel} style={{ height: 1 }} />
-          {select.active && <BulkBar ids={select.ids} onDone={select.stop} shelves={isBooks} books={isBooks} />}
+          {select.active && <BulkBar ids={select.ids} onDone={select.stop} shelves={isBooks} books={isBooks} hides={library?.capabilities?.mode === "in_place"} />}
         </>
       )}
     </div>
