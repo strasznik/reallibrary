@@ -243,7 +243,7 @@ def replace_file(db: Session, comic: Comic, new_file: Path, reason: str = "repla
     not trashed)."""
     from .write_guard import NO_REWRITE, refuse_in_place
 
-    refuse_in_place(comic.library, NO_REWRITE)
+    refuse_in_place(getattr(comic, "library", None), NO_REWRITE)
     with DUMP_LOCK:
         return _replace_file(db, comic, new_file, reason, new_sha256, new_list, expected)
 
