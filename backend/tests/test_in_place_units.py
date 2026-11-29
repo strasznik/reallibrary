@@ -453,3 +453,136 @@ def test_a_file_renamed_outside_keeps_its_metadata(in_place_lib):
     with session_scope() as db:
         comic = db.get(Comic, comic_id)
         assert (comic.series_name, comic.number, comic.title, comic.publisher_name) == before[:4]
+
+
+import sys  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))  # the sample file makers
+
+
+def _media_lib(tmp_path, kind: str, build) -> tuple[int, Path]:
+    root = tmp_path / kind
+    build(root)
+    old = time.time() - 86400
+    for p in [root, *root.rglob("*")]:
+        os.utime(p, (old, old))
+    with session_scope() as db:
+        lib = Library(name=f"{kind} {tmp_path.name}", path=str(root), kind=kind, mode="in_place")
+        db.add(lib)
+        db.flush()
+        lib_id = lib.id
+    write_guard.invalidate()
+    return lib_id, root
+
+
+def _drop_lib(lib_id: int, model) -> None:
+    with session_scope() as db:
+        for row in db.scalars(select(model).where(model.library_id == lib_id)):
+            db.delete(row)
+        db.delete(db.get(Library, lib_id))
+    write_guard.invalidate()
+
+
+def test_course_lessons_and_attachments_hide_and_come_back(tmp_path):
+    from app.models import TrashItem, VideoCourse
+    from app.services import trash, videos
+
+    def build(root):
+        import videofiles
+
+        videofiles.make_video(root / "Course" / "01 Intro.mp4")
+        videofiles.make_video(root / "Course" / "02 Next.mp4")
+        videofiles.make_video(root / "Course" / "My notes" / "03 Extra.mp4")  # the user's own folder: content here
+        (root / "Course" / "Handout.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+    lib_id, root = _media_lib(tmp_path, "video", build)
+    try:
+        before = _listing(root)
+        with session_scope() as db:
+            videos.scan_library(db, db.get(Library, lib_id))
+        with session_scope() as db:
+            c = db.scalar(select(VideoCourse).where(VideoCourse.library_id == lib_id))
+            rels = sorted(x.rel_path for x in c.lessons)
+            assert any("My notes" in r for r in rels) and len(rels) == 3, rels
+            lesson = next(x for x in c.lessons if x.rel_path.endswith("02 Next.mp4"))
+            item = videos.trash_lesson(db, c, lesson)
+            assert item.hidden
+            att = videos.trash_attachment(db, c, "Handout.pdf")
+            assert att.hidden
+        with session_scope() as db:
+            videos.scan_library(db, db.get(Library, lib_id), force=True)
+        with session_scope() as db:
+            c = db.scalar(select(VideoCourse).where(VideoCourse.library_id == lib_id))
+            assert sorted(x.rel_path for x in c.lessons) == [r for r in rels if not r.endswith("02 Next.mp4")]
+            items = list(db.scalars(select(TrashItem).where(TrashItem.video_id == c.id)))
+            for it in items:
+                with pytest.raises(trash.HiddenKept):
+                    trash._delete_item(db, it, "delete forever")
+            for it in items:
+                trash.restore_item(db, it, commit=True)
+        with session_scope() as db:
+            c = db.scalar(select(VideoCourse).where(VideoCourse.library_id == lib_id))
+            assert sorted(x.rel_path for x in c.lessons) == rels
+        assert _listing(root) == before
+    finally:
+        _drop_lib(lib_id, VideoCourse)
+
+
+def test_audiobook_walk_takes_the_users_own_folders_in_place(tmp_path):
+    from app.models import Audiobook
+    from app.services import audiobooks
+
+    def build(root):
+        import audiofiles
+
+        audiofiles.make_mp3(root / "Author" / "My notes" / "01.mp3", title="One", album="Notes Book")
+        audiofiles.make_mp3(root / "Author" / "Variant covers" / "01.mp3", title="Two", album="Covers Book")
+
+    lib_id, root = _media_lib(tmp_path, "audiobook", build)
+    try:
+        with session_scope() as db:
+            audiobooks.scan_library(db, db.get(Library, lib_id))
+            assert db.scalar(select(func_count()).select_from(Audiobook).where(Audiobook.library_id == lib_id)) == 2
+    finally:
+        _drop_lib(lib_id, Audiobook)
+
+
+def func_count():
+    from sqlalchemy import func
+
+    return func.count()
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffprobe"), reason="ffprobe reads the episodes")
+def test_podcast_episode_hides_and_comes_back(tmp_path):
+    from app.models import Podcast, TrashItem
+    from app.services import hidden_media, podcasts, trash
+
+    def build(root):
+        import audiofiles
+
+        audiofiles.make_mp3(root / "Show" / "Episode 1.mp3")
+        audiofiles.make_mp3(root / "Show" / "Episode 2.mp3")
+
+    lib_id, root = _media_lib(tmp_path, "podcast", build)
+    try:
+        before = _listing(root)
+        with session_scope() as db:
+            podcasts.scan_library(db, db.get(Library, lib_id))
+        with session_scope() as db:
+            p = db.scalar(select(Podcast).where(Podcast.library_id == lib_id))
+            assert len(p.episodes) == 2
+            e = next(x for x in p.episodes if x.key == "Episode 2")
+            item_id = hidden_media.hide_episode(db, p, e.key, e.title).id
+        with session_scope() as db:
+            podcasts.scan_library(db, db.get(Library, lib_id), force=True)
+        with session_scope() as db:
+            p = db.scalar(select(Podcast).where(Podcast.library_id == lib_id))
+            assert [x.key for x in p.episodes] == ["Episode 1"]
+            trash.restore_item(db, db.get(TrashItem, item_id), commit=True)
+        with session_scope() as db:
+            p = db.scalar(select(Podcast).where(Podcast.library_id == lib_id))
+            assert sorted(x.key for x in p.episodes) == ["Episode 1", "Episode 2"]
+        assert _listing(root) == before
+    finally:
+        _drop_lib(lib_id, Podcast)

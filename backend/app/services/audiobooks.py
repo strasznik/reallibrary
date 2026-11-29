@@ -72,9 +72,9 @@ PARTS_FILE = ".audiobook-parts.json"
 
 
 def _skip(name: str) -> bool:
-    from .scanner import SKIP_DIRS
+    from .scanner import walk_skip_dirs
 
-    return name.startswith((".", "._")) or name in SKIP_DIRS
+    return name.startswith((".", "._")) or name in walk_skip_dirs()
 
 
 def ext_of(name: str | Path) -> str:
@@ -885,7 +885,16 @@ def _remap_progress(db: Session, a: Audiobook, old_order: list[str]) -> None:
             p.track, p.position = (after[0] if after else before[-1]), 0.0
 
 
-def scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
+
+def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
+    """``_scan_root`` under the folder rules of the library (an in-place library's own "My notes" folders are
+    content: ``scanner.walk_rules``)."""
+    from .scanner import walk_rules
+
+    with walk_rules(library):
+        return _scan_root(db, library, *args, **kwargs)
+
+def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
               force: bool = False, roots: list[Path] | None = None) -> dict:
     """New, changed and gone audiobooks under ``root`` (an audiobook library, or Dump/Audiobooks; ``roots``: every
     audiobook folder of the Dump). One commit per audiobook; files still being copied wait for

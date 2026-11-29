@@ -8,6 +8,8 @@ and 2 MiB for the quick hash.
 
 import json
 import logging
+import contextlib
+import contextvars
 import os
 import re
 import threading
@@ -62,6 +64,24 @@ IN_PLACE_SKIP_DIRS = frozenset(SKIP_DIRS - OWN_DIRS - {"Variant covers"})
 
 def skip_dirs_for(library) -> frozenset[str] | set[str]:
     return IN_PLACE_SKIP_DIRS if getattr(library, "in_place", False) else SKIP_DIRS
+
+
+# the audiobook, video and podcast walks name folders without their library: the walk of an in-place library runs
+# inside ``walk_rules`` so they skip only system and trash folders there (``walk_skip_dirs``)
+_IN_PLACE_WALK: contextvars.ContextVar[bool] = contextvars.ContextVar("in_place_walk", default=False)
+
+
+@contextlib.contextmanager
+def walk_rules(library):
+    token = _IN_PLACE_WALK.set(bool(getattr(library, "in_place", False)))
+    try:
+        yield
+    finally:
+        _IN_PLACE_WALK.reset(token)
+
+
+def walk_skip_dirs() -> frozenset[str] | set[str]:
+    return IN_PLACE_SKIP_DIRS if _IN_PLACE_WALK.get() else SKIP_DIRS
 
 
 def own_place_dirs(library) -> frozenset[str]:

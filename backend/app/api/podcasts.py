@@ -499,6 +499,22 @@ def delete_video(podcast_id: PathId, idx: int, body: EpisodeIn, db: Session = De
     return {"ok": True, "trash_id": item.id, "podcast": detail(db, p, user)}
 
 
+@router.post("/podcasts/{podcast_id}/episodes/{idx}/hide")
+def hide_episode(podcast_id: PathId, idx: int, body: EpisodeIn, db: Session = Depends(get_db),
+                 user: User = Depends(require_admin)):
+    """An in-place podcast's episode hidden in the app (database only; shown again from the trash page)."""
+    from ..services.hidden_media import hide_episode as hide
+    from ..services.write_guard import InPlaceRefused
+
+    p = _get(db, podcast_id, user)
+    if not p.library.in_place:
+        raise InPlaceRefused("Only an in-place library hides single episodes")
+    e = _pick(p, idx, key=body.key)
+    with audit.actor(user.username):
+        item = hide(db, p, e.key, e.title or e.key)
+    return {"ok": True, "trash_id": item.id, "podcast": detail(db, p, user)}
+
+
 @router.post("/podcasts/{podcast_id}/trash")
 def trash_podcast(podcast_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     p = _get(db, podcast_id, user)

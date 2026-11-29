@@ -51,8 +51,104 @@ def hide(db: Session, obj, reason: str = "manual") -> TrashItem:
     return item
 
 
+def _snap(item: TrashItem) -> dict:
+    try:
+        return json.loads(item.snapshot_json or "{}")
+    except ValueError:
+        return {}
+
+
+def hidden_course_rels(db: Session, course_id: int) -> set[str]:
+    """The relative paths of a course's hidden lessons and attachments (``hide_part``)."""
+    out = set()
+    for snap in db.scalars(select(TrashItem.snapshot_json).where(TrashItem.video_id == course_id,
+                                                                  TrashItem.hidden.is_(True))):
+        try:
+            data = json.loads(snap or "{}")
+        except ValueError:
+            continue
+        if data.get("part") and isinstance(data.get("rel_path"), str):
+            out.add(data["rel_path"])
+    return out
+
+
+def hidden_episode_keys(db: Session, podcast_id: int) -> set[str]:
+    """The keys of a podcast's hidden episodes (``hide_episode``)."""
+    out = set()
+    for snap in db.scalars(select(TrashItem.snapshot_json).where(TrashItem.podcast_id == podcast_id,
+                                                                  TrashItem.hidden.is_(True))):
+        try:
+            data = json.loads(snap or "{}")
+        except ValueError:
+            continue
+        if data.get("part") and isinstance(data.get("episode"), str):
+            out.add(data["episode"])
+    return out
+
+
+def hide_episode(db: Session, p: Podcast, key: str, title: str) -> TrashItem:
+    """Hides one episode of an in-place podcast (database only; the podcast is read again without it). Commits."""
+    from . import podcasts
+
+    place = Path(p.path) / key
+    item = TrashItem(comic_id=None, podcast_id=p.id, original_path=str(place), trash_path=str(place), file_name=key,
+                     file_size=0, library_name=p.library.name, reason="manual", trashed_at=utcnow(),
+                     progress_json="[]", hidden=True,
+                     snapshot_json=json.dumps({"series": p.title, "title": title, "format": "episode", "part": True,
+                                               "hidden": True, "file_missing": True, "episode": key},
+                                              ensure_ascii=False))
+    db.add(item)
+    db.commit()
+    audit.record("hide", None, key, place, None, podcast=p.id, episode=True)
+    podcasts.refresh(db, p)
+    return item
+
+
+def hide_part(db: Session, c: VideoCourse, rel: str, title: str, *, lesson: bool) -> TrashItem:
+    """Hides one lesson or attachment of an in-place course (database only; the course is read again without it, and
+    every later scan leaves it out). Commits."""
+    from . import videos
+
+    place = (Path(c.path) if c.is_folder else Path(c.path).parent) / rel
+    item = TrashItem(comic_id=None, video_id=c.id, original_path=str(place), trash_path=str(place), file_name=Path(rel).name, file_size=0,
+                     library_name=c.library.name, reason="manual", trashed_at=utcnow(), progress_json="[]", hidden=True,
+                     snapshot_json=json.dumps({"series": c.title, "title": title,
+                                               "format": "lesson" if lesson else "attachment", "video": True,
+                                               "attachment": True, "lesson": lesson, "part": True, "hidden": True,
+                                               "file_missing": True, "course_id": c.id, "rel_path": rel},
+                                              ensure_ascii=False))
+    db.add(item)
+    db.commit()
+    audit.record("hide", None, Path(rel).name, place, None, video=c.id, lesson=lesson)
+    videos.refresh(db, c)
+    return item
+
+
 def unhide(db: Session, item: TrashItem) -> None:
-    """Shows a hidden audiobook, course or podcast again (the caller commits)."""
+    """Shows a hidden audiobook, course or podcast (or one lesson or attachment of a course) again (the caller
+    commits)."""
+    if _snap(item).get("part") and item.podcast_id:
+        from . import podcasts
+
+        p = db.get(Podcast, item.podcast_id)
+        db.delete(item)
+        db.flush()
+        audit.record("unhide", None, item.file_name, None, item.trash_path, podcast=item.podcast_id)
+        if p is not None and not p.trashed:
+            db.commit()
+            podcasts.refresh(db, p)
+        return
+    if _snap(item).get("part") and item.video_id:
+        from . import videos
+
+        c = db.get(VideoCourse, item.video_id)
+        db.delete(item)
+        db.flush()
+        audit.record("unhide", None, item.file_name, None, item.trash_path, video=item.video_id)
+        if c is not None and not c.trashed:
+            db.commit()
+            videos.refresh(db, c)
+        return
     for model, field in _FIELD.items():
         obj_id = getattr(item, field)
         if obj_id:

@@ -78,9 +78,9 @@ BUSY_EXTRACTING = "The audio of this podcast is being extracted: try again when 
 
 
 def _skip(name: str) -> bool:
-    from .scanner import SKIP_DIRS
+    from .scanner import walk_skip_dirs
 
-    return name.startswith((".", "._")) or name in SKIP_DIRS or name.lower() in JUNK
+    return name.startswith((".", "._")) or name in walk_skip_dirs() or name.lower() in JUNK
 
 
 def ext_of(name: str | Path) -> str:
@@ -624,7 +624,13 @@ def read_into(db: Session, row: Podcast, unit: Unit) -> None:
     """Reads ``unit`` into ``row`` (one write at the end) and stores its cover. The caller commits."""
     old = {e.key: e for e in row.episodes}
     db.commit()  # nothing open while the files are read
-    rows, extra = read_unit(with_extras(row, unit), old)
+    unit = with_extras(row, unit)
+    from .hidden_media import hidden_episode_keys
+
+    hidden = hidden_episode_keys(db, row.id) if row.id is not None else set()
+    if hidden:  # an in-place podcast's episodes the user hid: not part of it in the app
+        unit = Unit(unit.path, [e for e in unit.episodes if e.key not in hidden], unit.images, unit.exclusive)
+    rows, extra = read_unit(unit, old)
     apply_read(row, unit, rows, extra)
     row.stamp = unit_stamp(unit)
     data, source = _cover_data(unit, extra.get("picture"))
@@ -633,7 +639,16 @@ def read_into(db: Session, row: Podcast, unit: Unit) -> None:
     store_cover(row, data)
 
 
-def scan_root(db: Session, library: Library, roots: list[Path], *, progress: Callable[[str], None] | None = None,
+
+def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
+    """``_scan_root`` under the folder rules of the library (an in-place library's own "My notes" folders are
+    content: ``scanner.walk_rules``)."""
+    from .scanner import walk_rules
+
+    with walk_rules(library):
+        return _scan_root(db, library, *args, **kwargs)
+
+def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Callable[[str], None] | None = None,
               force: bool = False) -> dict:
     """New, changed and gone podcasts under ``roots`` (a podcast library, or every podcast folder of the Dump). One
     commit per podcast; files still being copied wait for ``scanner.copies_done``."""
@@ -736,7 +751,14 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path]) -> 
     return total
 
 
+
 def refresh(db: Session, p: Podcast) -> Podcast:
+    from .scanner import walk_rules
+
+    with walk_rules(p.library):
+        return _refresh(db, p)
+
+def _refresh(db: Session, p: Podcast) -> Podcast:
     """The podcast read again now (after an upload, an extract, a trashed or restored file). Commits."""
     unit = unit_at(Path(p.path))
     if unit is None:
