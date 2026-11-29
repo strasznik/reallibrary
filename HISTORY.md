@@ -9,6 +9,9 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Fixes
+- Security updates of dependencies: the XML parser the e-book reader can fall back to (`@xmldom/xmldom` 0.8.15, used by epub.js) and a backend library (`opentelemetry-api` 1.45.2).
+
 ## 1.1 (2026-11-28)
 
 ### Features

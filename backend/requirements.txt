@@ -81,7 +81,7 @@ mutagen==1.48.1
     # via
     #   -r requirements.in
     #   yt-dlp
-opentelemetry-api==1.45.1
+opentelemetry-api==1.45.2
     # via
     #   anthropic
     #   fastapi
