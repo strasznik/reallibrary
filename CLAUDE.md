@@ -9,6 +9,28 @@ a FastAPI + SQLite backend (`backend/app/`), a React + Vite single-page app (`fr
 image. It is built for home servers with hard drives and is careful with every file the user owns. Licence:
 GPL-3.0-or-later.
 
+## Open source: check before you commit or push
+
+This repository is public, and everything pushed to it (code, tests, docs, commit messages) stays public for good:
+history cannot be cleaned without breaking every clone.
+
+- **Before every commit**, read the staged diff (`git diff --cached`) for secrets: API keys, tokens, passwords, `.env`
+  content, private keys, signed URLs. A secret scanner in a pre-commit hook (e.g. gitleaks) is the safety net, not the
+  review. Never bypass it with `--no-verify`.
+- **Before every push**, review exactly what goes out (`git log -p origin/<branch>..HEAD`) for secrets and for private
+  details of your own setup: internal addresses and host names, personal domains and paths, account names, personal
+  data, names or numbers from a real collection. Tests and examples use invented or public-domain data.
+- Do not push to `main` or create release tags as part of a feature change: work collects on `next` and is released
+  from there.
+
+## Stay within the app's purpose
+
+Before building a change, check it against the *Mission* and *Product rules* in `docs/DEVELOPMENT.md` and the
+Conventions below. If a request goes against them (downloading library content, scraping, telemetry, changing or
+removing the user's files without consent, new periodic disk scans, the app deciding instead of the user), say so
+before writing code: name the rule, the risk and an alternative that fits, and let the maintainer decide. A deliberate
+change of purpose is recorded in those documents in the same change.
+
 ## Read first
 
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) - mission, layout, product rules, jobs and locks, backend and frontend
@@ -47,3 +69,4 @@ files. Use the sample library (`scripts/make_sample_library.py`) or the DEV envi
   fetch metadata, covers and, for video lessons, subtitles from YouTube. Do not add scraping or content download
   features; a new online service gets a row in the README's "Privacy and online services" table.
 - Do not bump `VERSION` in a feature change; releases move the Unreleased entries under a new version heading.
+- Branches: features and fixes go to `next` (topic branches off it are fine); `main` only receives releases.
