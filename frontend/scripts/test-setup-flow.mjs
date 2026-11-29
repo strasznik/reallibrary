@@ -1,7 +1,7 @@
 // checks src/setupFlow.ts (the setup wizard's questions). Run: node scripts/test-setup-flow.mjs
 import assert from "node:assert/strict";
 import {
-  asksWebSearch, changeBack, DRAFT_VERSION, emptyDraft, extrasOf, externalSearch, finishBody, nextScreen, ocrDefault, ocrForLanguage, offersSamples, pastAccount, problems, progress, providerOf,
+  asksWebSearch, changeBack, DRAFT_VERSION, IN_PLACE_LOSSES, emptyDraft, extrasOf, externalSearch, finishBody, nextScreen, ocrDefault, ocrForLanguage, offersSamples, pastAccount, problems, progress, providerOf,
   restoreDraft, screens, step, storable, withAnswer,
 } from "../src/setupFlow.ts";
 import { pl } from "../src/locales/pl.ts";
@@ -15,7 +15,7 @@ const d = emptyDraft(prefills);
 const ids = (draft, net) => screens(draft, net).map((s) => s.id); // net undefined: the draft's own flags
 
 // one question per screen; the cache questions only with "hard drive + SSD"
-assert.deepEqual(ids(d).slice(0, 6), ["welcome", "palette", "account", "registration", "storage", "kinds"]);
+assert.deepEqual(ids(d).slice(0, 7), ["welcome", "palette", "account", "registration", "storage", "mode", "kinds"]);
 assert.ok(ids({ ...d, storage: "hdd_with_ssd_cache" }).includes("reader_disk"));
 assert.ok(!ids(d).includes("reader_disk") && !ids(d).includes("thumbs_disk"));
 // one folder screen per chosen kind, in the fixed order, then Dump and trash
@@ -272,3 +272,31 @@ assert.deepEqual(walk({ ...mangaOnly, kinds: ["manga", "audiobook", "comic"], pa
   changeAt(mangaOnly, "kinds"), "kinds"), ["lib:comic", "samples", "summary"]);
 assert.ok(pl["First steps"] && pl["Add a few sample items?"] && pl["Show you around after the setup?"]);
 console.log("setup flow: ok");
+
+// in-place libraries (the mode screen): asked once before the folder screens, with what is lost listed; no Dump, no
+// trash question, no watcher question and no samples in place; the Finish body carries the mode and no Dump or trash
+assert.ok(ids(d).indexOf("mode") < ids(d).indexOf("kinds") && ids(d).indexOf("mode") > ids(d).indexOf("storage"));
+assert.equal(d.mode, "managed"); // an install starts managed (today's behaviour) unless the user chooses otherwise
+const inPlaceDraft = { ...d, mode: "in_place" };
+for (const gone of ["dump", "trash", "samples"]) assert.ok(!ids(inPlaceDraft).includes(gone), gone);
+assert.ok(!ids(inPlaceDraft, true).includes("polling")); // a network share is checked on a schedule by itself
+assert.ok(ids(inPlaceDraft).includes("lib:comic") && ids(inPlaceDraft).includes("scan"));
+assert.ok(!offersSamples(inPlaceDraft));
+const ipBody = finishBody({ ...inPlaceDraft, polling: true, network: { comic: true } });
+assert.equal(ipBody.mode, "in_place");
+assert.equal(ipBody.dump_path, "");
+assert.equal(ipBody.trash_path, "");
+assert.equal(ipBody.watch.force_polling, false);
+assert.equal(finishBody(d).mode, "managed");
+assert.equal(finishBody(d).dump_path, "/library/Dump");
+// the losses are listed, each translated
+assert.ok(IN_PLACE_LOSSES.length >= 6);
+for (const line of IN_PLACE_LOSSES) assert.ok(pl[line], `Polish entry missing: ${line}`);
+// a stored draft keeps a valid mode and drops anything else
+assert.equal(restoreDraft({ ...storable(inPlaceDraft) }, d, true).mode, "in_place");
+assert.equal(restoreDraft({ ...storable(d), mode: "sideways" }, d, true).mode, "managed");
+// "Change" on the mode: the Dump and trash questions come back when switching to managed
+const fromInPlace = screens(inPlaceDraft).map((s) => s.id);
+assert.equal(nextScreen(screens(d), "mode", { from: "mode", known: fromInPlace }), "dump");
+assert.ok(nextScreen(screens(d), "lib:book", { from: "mode", known: fromInPlace }) === "dump");
+console.log("in-place wizard checks ok");

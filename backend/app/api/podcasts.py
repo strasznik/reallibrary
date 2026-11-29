@@ -37,6 +37,7 @@ from ..services import audiobooks as audio_svc
 from ..services import podcasts as svc
 from ..services.dump_search import fold
 from ..services.upload_guard import clean_name, discard, publish_upload, receive
+from ..services.library_caps import capabilities
 from .audiobooks import _locked_files, _origin
 from .common import PathId
 
@@ -161,6 +162,7 @@ def detail(db: Session, p: Podcast, user: User) -> dict:
         })
     out = summary(p, rows) | {
         "description": p.description, "error": p.error, "trashed": p.trashed, "library_name": p.library.name,
+        "capabilities": capabilities(p.library),
         "locked": sorted(svc.locked(p)), "order_rule": p.order_rule,
         "oldest_first": _oldest_first(db, user.id, p.id), "episodes": episodes,
         "path": p.path if user.is_admin else None,
@@ -257,7 +259,7 @@ def _file(p: Podcast, e: PodcastEpisode, media: str) -> Path:
     rel = e.audio_rel if media == "audio" else e.video_rel
     if p.missing or not rel or "/" in rel or "\\" in rel or rel in (".", ".."):
         raise HTTPException(404, "No such file")
-    path = Path(p.path) / rel
+    path = svc.episode_file(p, rel)
     if not path.is_file():
         raise HTTPException(404, "The file is missing from disk")
     return path
@@ -494,6 +496,22 @@ def delete_video(podcast_id: PathId, idx: int, body: EpisodeIn, db: Session = De
     p = _get(db, podcast_id, user)
     e = _pick(p, idx, key=body.key)
     item = _file_op(db, user, lambda: svc.trash_video(db, p, e))
+    return {"ok": True, "trash_id": item.id, "podcast": detail(db, p, user)}
+
+
+@router.post("/podcasts/{podcast_id}/episodes/{idx}/hide")
+def hide_episode(podcast_id: PathId, idx: int, body: EpisodeIn, db: Session = Depends(get_db),
+                 user: User = Depends(require_admin)):
+    """An in-place podcast's episode hidden in the app (database only; shown again from the trash page)."""
+    from ..services.hidden_media import hide_episode as hide
+    from ..services.write_guard import InPlaceRefused
+
+    p = _get(db, podcast_id, user)
+    if not p.library.in_place:
+        raise InPlaceRefused("Only an in-place library hides single episodes")
+    e = _pick(p, idx, key=body.key)
+    with audit.actor(user.username):
+        item = hide(db, p, e.key, e.title or e.key)
     return {"ok": True, "trash_id": item.id, "podcast": detail(db, p, user)}
 
 

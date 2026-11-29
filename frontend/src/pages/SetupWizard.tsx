@@ -13,7 +13,7 @@ import { useRun } from "../components/Toast";
 import { LANGS, setLang, t, tn, useLang } from "../i18n";
 import { ChatGPTConnect, useChatGPTCallbackLink } from "./admin/AiProviders";
 import {
-  aiKind, asksWebSearch, changeBack, emptyDraft, finishBody, KEY_KINDS, KINDS, LOCAL_DEFAULT_URL, nextScreen, OLLAMA_COMPOSE, ocrForLanguage, offersSamples, pastAccount, problems,
+  aiKind, asksWebSearch, changeBack, emptyDraft, finishBody, IN_PLACE_LOSSES, inPlace, KEY_KINDS, KINDS, LOCAL_DEFAULT_URL, nextScreen, OLLAMA_COMPOSE, ocrForLanguage, offersSamples, pastAccount, problems,
   progress, restoreDraft, screens, SECTIONS, step, storable, volumeSnippet, withAnswer,
   type ApiKind, type ChangeFrom, type Draft, type Kind,
 } from "../setupFlow";
@@ -166,9 +166,10 @@ function writeDraft(d: Draft | null) {
 
 /** the folder the current screen asks for (lib:<kind>, Dump, trash), and the library it must share a
  *  disk with */
-function folderOf(d: Draft | null): { path: string; root?: string; screen: boolean } {
+function folderOf(d: Draft | null): { path: string; root?: string; screen: boolean; mode?: string } {
   if (!d) return { path: "", screen: false };
-  if (d.screen.startsWith("lib:")) return { path: d.paths[d.screen.slice(4) as Kind] ?? "", screen: true };
+  // an in-place library's folder is only read: it must be there and readable, never writable
+  if (d.screen.startsWith("lib:")) return { path: d.paths[d.screen.slice(4) as Kind] ?? "", screen: true, mode: d.mode };
   if (d.screen === "dump" || d.screen === "trash")
     return { path: d.screen === "dump" ? d.dumpPath : d.trashPath, root: d.paths[d.kinds[0]], screen: true };
   return { path: "", screen: false };
@@ -221,15 +222,15 @@ interface PathCheck {
   pending: boolean;
 }
 
-function usePathCheck(path: string, root?: string, enabled = true): PathCheck {
-  const key = `${path}\u0000${root ?? ""}`;
+function usePathCheck(path: string, root?: string, enabled = true, mode = "managed"): PathCheck {
+  const key = `${path}\u0000${root ?? ""}\u0000${mode}`;
   const [state, setState] = useState<{ key: string; info: PathInfo | null; error: string | null } | null>(null);
   useEffect(() => {
     if (!enabled || !path.trim()) return;
     let live = true;
     const timer = window.setTimeout(() => {
       api
-        .post<PathInfo>("/setup/check-path", { path, library_root: root ?? null })
+        .post<PathInfo>("/setup/check-path", { path, library_root: root ?? null, mode })
         .then((r) => live && setState({ key, info: r, error: null }))
         .catch((err) => live && setState({ key, info: null, error: err instanceof ApiError ? serverText(err.message) : t("Something went wrong.") }));
     }, 300);
@@ -237,17 +238,18 @@ function usePathCheck(path: string, root?: string, enabled = true): PathCheck {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [path, root, key, enabled]);
+  }, [path, root, key, enabled, mode]);
   if (!enabled || !path.trim()) return { info: null, error: null, pending: false };
   const current = state?.key === key ? state : null;
   return { info: current?.info ?? null, error: current?.error ?? null, pending: !current };
 }
 
 /** Next waits for the folder check and stays off while it says the folder cannot be used */
-const folderUsable = (c: PathCheck) => !c.pending && !(c.info && (!c.info.ok || !c.info.writable));
+const folderUsable = (c: PathCheck, readOnly = false) => !c.pending && !(c.info && (!c.info.ok || (!readOnly && !c.info.writable)));
 
-/** What a folder check says, in short lines (nothing when all is well). */
-function PathNotes({ check, mounts, kind }: { check: PathCheck; mounts?: Mounts; kind?: "trash" | "dump" }) {
+/** What a folder check says, in short lines (nothing when all is well). ``readOnly``: an in-place library's folder
+ *  (never written to, so a read-only folder is fine). */
+function PathNotes({ check, mounts, kind, readOnly }: { check: PathCheck; mounts?: Mounts; kind?: "trash" | "dump"; readOnly?: boolean }) {
   const info = check.info;
   if (check.error) return <div className="alert alert-error small">{t("The folder could not be checked: {reason}", { reason: check.error })}</div>;
   if (!info) return null;
@@ -256,11 +258,12 @@ function PathNotes({ check, mounts, kind }: { check: PathCheck; mounts?: Mounts;
     <div className="setup-notes small">
       <div className="muted">
         {info.exists ? t("The folder exists.") : t("The folder will be created.")}{" "}
+        {readOnly && !info.writable && `${t("Read only: fine, the app only reads this folder.")} `}
         {info.free !== null && t("Free space: {free}", { free: bytes(info.free) })}
         {info.disk !== "unknown" && ` · ${info.disk === "ssd" ? "SSD" : "HDD"}`}
         {info.network && ` · ${t("network share")}`}
       </div>
-      {!info.writable && (
+      {!info.writable && !readOnly && (
         <div className="alert alert-error">
           {t("The app cannot write here. It runs as user {uid}:{gid}: set PUID and PGID in docker-compose to the owner of the folder, or change the folder's owner.", { uid: mounts?.uid ?? "?", gid: mounts?.gid ?? "?" })}
         </div>
@@ -357,7 +360,7 @@ export default function SetupWizard() {
 
   // the folder screens' check lives here, so Next can wait for it and stay off for an unusable folder
   const folder = folderOf(draft);
-  const check = usePathCheck(folder.path, folder.root, admin && folder.screen);
+  const check = usePathCheck(folder.path, folder.root, admin && folder.screen, folder.mode);
 
   if (!status || !draft) return <div className="splash">RealLibrary</div>;
   const set = (patch: Partial<Draft>) => setDraft((d) => (d ? withAnswer(d, patch) : d));
@@ -648,6 +651,7 @@ export default function SetupWizard() {
         more: <p>{t("Not listed? Mount the SSD folder into the container in docker-compose (volumes) and restart it:")}<Snippet text={volumeSnippet(reader ? "/reader-cache" : "/thumbs")} /></p>,
       };
     }
+    if (id === "mode") return modeScreen();
     if (id === "kinds") return kindsScreen();
     if (id.startsWith("lib:")) return libScreen(id.slice(4) as Kind);
     if (id === "dump") return folderScreen("dump");
@@ -774,6 +778,34 @@ export default function SetupWizard() {
     };
   }
 
+  function modeScreen() {
+    const d = draft!;
+    return {
+      title: t("Should the app organise your files, or leave them exactly as they are?"),
+      text: t("This applies to every library made now; each library can be changed later in Admin → Libraries."),
+      body: (
+        <>
+          <div className="setup-notes small">
+            <div className="strong">{t("Leaving files in place means doing without:")}</div>
+            <ul className="setup-losses">
+              {IN_PLACE_LOSSES.map((line) => <li key={line}>{t(line)}</li>)}
+            </ul>
+          </div>
+          <Choice
+            label={t("How the app treats your files")}
+            value={d.mode}
+            onChange={(v) => set({ mode: v })}
+            options={[
+              { value: "managed", label: t("Organise them (recommended)"), hint: t("New files go through the Dump into tidy folders; removed files go to the trash; metadata files are written next to them.") },
+              { value: "in_place", label: t("Leave them in place"), hint: t("Nothing in your folders is created, renamed, moved or deleted. The folders may even be read-only.") },
+            ]}
+          />
+        </>
+      ),
+      canNext: true,
+    };
+  }
+
   function kindsScreen() {
     const d = draft!;
     return {
@@ -808,9 +840,11 @@ export default function SetupWizard() {
     const d = draft!;
     return {
       title: t("Where are your {kind}?", { kind: t(KIND_NAMES[kind]).toLowerCase() }),
-      text: t("“Next step” takes the folder below. A folder that does not exist yet is created."),
+      text: inPlace(d)
+        ? t("“Next step” takes the folder below. It must exist already: the app only reads it.")
+        : t("“Next step” takes the folder below. A folder that does not exist yet is created."),
       body: <LibFolder kind={kind} draft={d} set={set} prefills={p} mounts={mounts} check={check} onNetwork={(v) => { if (!!d.network[kind] !== v) set({ network: { ...d.network, [kind]: v } }); }} />,
-      canNext: !!d.paths[kind]?.trim() && folderUsable(check),
+      canNext: !!d.paths[kind]?.trim() && folderUsable(check, inPlace(d)),
     };
   }
 
@@ -1061,9 +1095,9 @@ export default function SetupWizard() {
       {
         title: t("Libraries"),
         rows: [
+          [t("Files"), inPlace(d) ? t("Left in place") : t("Organised by the app"), "mode"],
           ...KINDS.filter((k) => d.kinds.includes(k)).map((k) => [t(KIND_NAMES[k]), d.paths[k] ?? "", `lib:${k}`] as [string, string, string]),
-          [t("Dump"), d.dumpPath, "dump"],
-          [t("Trash"), d.trashPath, "trash"],
+          ...(inPlace(d) ? [] : ([[t("Dump"), d.dumpPath, "dump"], [t("Trash"), d.trashPath, "trash"]] as [string, string, string][])),
           [t("Read existing files"), d.scanNow ? t("Now") : t("Tonight (at 3:00)"), "scan"],
         ],
       },
@@ -1361,8 +1395,14 @@ function LibFolder({ kind, draft, set, prefills, mounts, check, onNetwork }: { k
           ))}
         </div>
       )}
-      <PathNotes check={check} mounts={mounts} />
-      {info?.network && <p className="muted small">{t("This folder is on a network share; the app will ask how to notice new files there.")}</p>}
+      <PathNotes check={check} mounts={mounts} readOnly={inPlace(draft)} />
+      {info?.network && (
+        <p className="muted small">
+          {inPlace(draft)
+            ? t("This folder is on a network share: the app checks it for changes every few hours and at night (Admin → Libraries).")
+            : t("This folder is on a network share; the app will ask how to notice new files there.")}
+        </p>
+      )}
     </>
   );
 }

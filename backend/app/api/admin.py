@@ -18,7 +18,8 @@ from .. import jobs, settings_store, tls, watcher
 from .common import DbId, IdList, PathId, cover_url, forget_dirs
 from ..config import APP_VERSION, get_config
 from ..db import get_db
-from ..models import (FMT_MANGA, FMT_TPB, KIND_AUDIOBOOK, KIND_BOOK, KIND_COMIC, KIND_MANGA, LIBRARY_KINDS, Comic, Job,
+from ..models import (CHANGE_DETECTION, FMT_MANGA, FMT_TPB, KIND_AUDIOBOOK, KIND_BOOK, KIND_COMIC, KIND_MANGA,
+                      LIBRARY_IN_PLACE, LIBRARY_KINDS, LIBRARY_MANAGED, LIBRARY_MODES, Comic, Job,
                       Library, Series, User)
 from ..security import COOKIE_NAME, end_other_sessions, hash_password, require_admin, validate_password
 from ..services import backup
@@ -242,6 +243,11 @@ def save_settings(body: dict, db: Session, request: Request | None = None) -> di
             value = (value or "").strip().lower()
             if value and not re.fullmatch(r"[a-z]{2}", value):
                 raise HTTPException(400, "Default language: a two-letter code (en, pl, ...) or empty")
+        if key == "in_place_check_hours":
+            try:
+                value = min(168, max(1, int(value)))
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{key}: a number of hours is required") from None
         if key in ("issue_padding", "watch_poll_seconds", "watch_debounce_seconds", "auto_backup_days",
                    "series_descriptions_daily", "author_bios_daily",
                    "backup_keep", "extract_cache_mb", "cache_expire_days", "trash_retention_days", "forget_missing_after_days"):
@@ -921,6 +927,10 @@ class LibraryIn(BaseModel):
     kind: str | None = None
     sort_order: int | None = None
     enabled: bool | None = None
+    mode: str | None = None  # "managed" | "in_place" (services/write_guard.py)
+    is_dump: bool = False  # an install without a Dump (all libraries were in place) adds one
+    trash_path: str | None = None  # with is_dump: the trash folder for the managed libraries from now on
+    change_detection: str | None = None  # in-place libraries: "auto" | "events" | "scheduled" | "manual"
 
 
 class LibraryOrder(BaseModel):
@@ -951,6 +961,8 @@ def _check_trash_path(db: Session, value) -> str:
         raise HTTPException(400, f"Cannot read the trash folder: {exc}") from None
     devices = set()
     for lib in db.scalars(select(Library)):
+        if lib.in_place:  # nothing of an in-place library ever goes to the trash folder
+            continue
         try:
             devices.add(os.stat(lib.path).st_dev)
         except OSError:
@@ -968,7 +980,9 @@ def _check_trash_path(db: Session, value) -> str:
     return str(p)
 
 
-def _check_path(db: Session, path: str, exclude_id: int | None = None) -> str:
+def _check_path(db: Session, path: str, exclude_id: int | None = None, mode: str = LIBRARY_MANAGED) -> str:
+    """A library folder checked (absolute, overlapping no other library, no move under way) and made. An in-place
+    library's folder must be there and readable: it is never made, and it never has to be writable."""
     try:  # an unknown "~user" (RuntimeError) or a NUL byte was an error page
         p = Path(path).expanduser()
     except (RuntimeError, ValueError):
@@ -989,6 +1003,17 @@ def _check_path(db: Session, path: str, exclude_id: int | None = None) -> str:
     problem = library_move.claim_problem(db, p, library_id=exclude_id)
     if problem:
         raise HTTPException(409, problem)
+    if mode == LIBRARY_IN_PLACE:
+        from ..services.setup import CANNOT_READ, MUST_EXIST
+
+        if not p.is_dir():
+            raise HTTPException(400, MUST_EXIST)
+        if not os.access(p, os.R_OK | os.X_OK):
+            raise HTTPException(400, CANNOT_READ)
+        trash = settings_store.get_setting(db, "trash_path") or ""
+        if trash and (Path(trash) == p or p in Path(trash).parents):
+            raise HTTPException(400, "The trash folder lies inside this folder: choose another trash folder first")
+        return str(p)
     try:
         p.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -1006,12 +1031,27 @@ def admin_libraries(db: Session = Depends(get_db), user: User = Depends(require_
     counts = library_counts(db)  # the sidebar's numbers, for every kind (audiobooks, courses, podcasts: own rows)
     # a move not finished yet (or an old copy waiting): Admin -> Libraries shows it under the library
     moving = set(db.scalars(select(LibraryMove.library_id).where(LibraryMove.status.in_((*OPEN, SWITCHED)))))
+    from ..services import change_detect
+    from ..services.library_caps import capabilities
+
     return [
         {"id": lib.id, "name": lib.name, "path": lib.path, "kind": lib.kind, "is_dump": lib.is_dump,
          "sort_order": lib.sort_order, "enabled": lib.enabled, "comic_count": library_count(counts, lib),
-         "exists": Path(lib.path).is_dir(), "moving": lib.id in moving}
+         "exists": Path(lib.path).is_dir(), "moving": lib.id in moving,
+         "mode": lib.mode or LIBRARY_MANAGED, "capabilities": capabilities(lib),
+         **({"change_detection": lib.change_detection or "auto", "detection": change_detect.describe(db, lib)}
+            if lib.in_place else {})}
         for lib in db.scalars(select(Library).order_by(Library.is_dump, Library.sort_order, Library.id))
     ]
+
+
+def _mode_of(body: LibraryIn, current: str | None = None) -> str:
+    mode = body.mode or current or LIBRARY_MANAGED
+    if mode not in LIBRARY_MODES:
+        raise HTTPException(400, "mode: managed or in_place")
+    if body.change_detection is not None and body.change_detection not in CHANGE_DETECTION:
+        raise HTTPException(400, "change_detection: auto, events, scheduled or manual")
+    return mode
 
 
 @router.post("/libraries")
@@ -1019,13 +1059,17 @@ def add_library(body: LibraryIn, db: Session = Depends(get_db), user: User = Dep
     if not body.name or not body.path:
         raise HTTPException(400, "Name and path are required")
     kind = body.kind if body.kind in LIBRARY_KINDS else KIND_COMIC
+    mode = _mode_of(body)
+    if body.is_dump:
+        return _add_dump(body, db)
     if body.sort_order is None:  # new libraries go last
         body.sort_order = (db.scalar(select(func.max(Library.sort_order)).where(Library.is_dump.is_(False))) or 0) + 1
-    lib = Library(name=body.name.strip(), path=_check_path(db, body.path), kind=kind,
-                  sort_order=body.sort_order, enabled=body.enabled if body.enabled is not None else True)
+    lib = Library(name=body.name.strip(), path=_check_path(db, body.path, mode=mode), kind=kind,
+                  sort_order=body.sort_order, enabled=body.enabled if body.enabled is not None else True,
+                  mode=mode, change_detection=body.change_detection or "auto")
     db.add(lib)
     db.commit()
-    if kind == "podcast":  # an optional kind's Dump folder (Dump/Podcasts) comes with its first library
+    if kind == "podcast" and mode == LIBRARY_MANAGED:  # an optional kind's Dump folder (Dump/Podcasts) comes with its first library
         from ..services.library import missing_dump_hints
 
         dump = db.scalar(select(Library).where(Library.is_dump.is_(True)))
@@ -1037,7 +1081,68 @@ def add_library(body: LibraryIn, db: Session = Depends(get_db), user: User = Dep
     forget_dirs()  # 0.70: the sidebar's folder check (kept 15 minutes) sees it at once
     watcher.restart()
     jobs.enqueue("scan", {"library_id": lib.id}, by_owner=True)
-    return {"id": lib.id}
+    # a managed library whose files would be copied (not renamed) into the trash: the panel says so
+    warning = _trash_disk_warning(db, settings_store.trash_dir(db)) if mode == LIBRARY_MANAGED else None
+    return {"id": lib.id, "trash_other_disk": warning}
+
+
+def _add_dump(body: LibraryIn, db: Session) -> dict:
+    """The Dump of an install that had none (its libraries were all in place): managed, with its kind folders."""
+    from ..services.library import missing_dump_hints
+
+    if db.scalar(select(Library.id).where(Library.is_dump.is_(True))) is not None:
+        raise HTTPException(400, "There is a Dump already (you can change its path)")
+    if body.mode == LIBRARY_IN_PLACE:
+        raise HTTPException(400, "The Dump is always managed (files are filed from it)")
+    trash = (body.trash_path or "").strip()
+    if trash and (problem := settings_store.trash_path_problem(db, trash)):
+        raise HTTPException(400, problem)
+    lib = Library(name=(body.name or "Dump").strip(), path=_check_path(db, body.path), kind=KIND_COMIC, is_dump=True,
+                  sort_order=99)
+    db.add(lib)
+    db.flush()
+    warning = None
+    if trash:  # checked like the Settings field (now with the Dump's disk among the libraries) and stored with it
+        try:
+            stored = _check_trash_path(db, trash)
+        except HTTPException:
+            db.rollback()
+            raise
+        settings_store.set_setting(db, "trash_path", stored)
+        warning = _trash_disk_warning(db, Path(stored))
+    db.commit()
+    kinds = set(db.scalars(select(Library.kind).where(Library.is_dump.is_(False))))
+    for folder in missing_dump_hints(Path(lib.path), kinds):
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logging.getLogger(__name__).warning("Cannot create %s: %s", folder, exc)
+    forget_dirs()
+    watcher.restart()
+    jobs.enqueue("scan", {"library_id": lib.id}, by_owner=True)
+    return {"id": lib.id, "trash_other_disk": warning}
+
+
+def _trash_disk_warning(db: Session, trash: Path) -> list[str] | None:
+    """The names of the managed libraries (and the Dump) on another disk than the trash folder (moving their files
+    to the trash copies them instead of a rename); None when all share it. The interface words it."""
+    existing = trash
+    while not existing.exists() and existing != existing.parent:
+        existing = existing.parent
+    try:
+        device = os.stat(existing).st_dev
+    except OSError:
+        return None
+    other = []
+    for lib in db.scalars(select(Library)):
+        if lib.in_place:
+            continue
+        try:
+            if os.stat(lib.path).st_dev != device:
+                other.append(lib.name)
+        except OSError:
+            continue
+    return other or None
 
 
 @router.patch("/libraries/{library_id}")
@@ -1046,6 +1151,19 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
     if lib is None:
         raise HTTPException(404, "Library not found")
     rescan = False
+    mode = _mode_of(body, lib.mode)
+    if mode != (lib.mode or LIBRARY_MANAGED):
+        if lib.is_dump:
+            raise HTTPException(400, "The Dump is always managed (files are filed from it)")
+        from ..services import library_move
+
+        if library_move.open_move(db, lib.id) is not None or library_move.library_busy(lib.id):
+            raise HTTPException(409, "This library is being moved: finish or cancel the move first")
+        lib.mode = mode
+        rescan = True  # the watcher follows the new mode; one stat-only pass catches up
+    if body.change_detection is not None:
+        lib.change_detection = body.change_detection
+        rescan = rescan or lib.in_place
     if body.name:
         lib.name = body.name.strip()
     if body.path and body.path != lib.path:
@@ -1053,7 +1171,7 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
 
         if library_move.open_move(db, lib.id) is not None or library_move.library_busy(lib.id):
             raise HTTPException(409, "This library is being moved: finish or cancel the move first")
-        lib.path = _check_path(db, body.path, exclude_id=lib.id)
+        lib.path = _check_path(db, body.path, exclude_id=lib.id, mode=lib.mode or LIBRARY_MANAGED)
         rescan = True
     force = False
     if body.kind in LIBRARY_KINDS and body.kind != lib.kind and not lib.is_dump \

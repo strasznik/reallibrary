@@ -123,6 +123,9 @@ def install(db: Session) -> dict:
         if lib is None:
             out["skipped"].append({"title": s.title, "kind": s.kind, "reason": "no_library"})
             continue
+        if lib.in_place:  # nothing is ever added to an in-place library's folder
+            out["skipped"].append({"title": s.title, "kind": s.kind, "reason": "in_place"})
+            continue
         dest = Path(lib.path) / s.dest
         try:
             state = _place(SAMPLES_DIR / s.file, dest, s.sha256)

@@ -1431,9 +1431,21 @@ def _queue_background_passes() -> None:
         _last_daily["volumes"] = time.time()
         if new_volumes_due():
             enqueue("check_new_volumes")
+    _queue_in_place_checks()  # in-place libraries without change events: the stat-only check when due
     if time.time() - _last_daily.get("disk_cleanup", 0.0) > 86400:  # once a day: junk, leftovers, empty folders
         _last_daily["disk_cleanup"] = time.time()
         _auto_disk_cleanup()
+
+
+def _queue_in_place_checks() -> None:
+    """In-place libraries whose file system gives no change events (services/change_detect.py): one stat-only scan
+    every ``in_place_check_hours`` and once at night (the scan job's own unmounted guard applies)."""
+    from .services.change_detect import queue_due
+
+    with session_scope() as db:
+        ids = queue_due(db)
+    if ids:
+        log.info("In-place libraries: scheduled check of %d librar%s", len(ids), "y" if len(ids) == 1 else "ies")
 
 
 _paused_noted = False
@@ -1798,7 +1810,7 @@ def start(initial_scan: bool) -> None:
 
     watcher.start(_stop)
     if initial_scan:
-        enqueue("scan")
+        enqueue("scan", {"auto": True})  # in-place libraries that are not watched wait for their schedule
 
 
 # how long ``stop`` waits for the lanes. A job with yield points steps aside at its next item
@@ -2032,10 +2044,19 @@ def _scan(ctx: JobContext, params: dict) -> str:
             q = q.where(Library.id == params["library_id"])
         libraries = list(db.scalars(q))
         ctx.update(total=len(libraries))
+        auto = bool(params.get("auto"))
+        if auto:
+            from .services.change_detect import skip_in_auto_scan
+
+            current = settings_store.all_settings(db)
         for i, lib in enumerate(libraries):
             if not lib.enabled:  # switched off in the admin panel: its disk is left alone
                 skipped.append(lib.name)
                 continue
+            if auto and skip_in_auto_scan(lib, current):  # an in-place library on its schedule or scanned by hand
+                continue
+            if lib.in_place:  # any scan of it counts as its scheduled check (services/change_detect.py)
+                lib.checked_at = utcnow()
             ctx.update(progress=i, message=f"Scanning: {lib.name}")
             lib_force = force and lib.id not in forced_done
             stats = scan_library(

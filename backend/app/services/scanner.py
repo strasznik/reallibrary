@@ -8,6 +8,8 @@ and 2 MiB for the quick hash.
 
 import json
 import logging
+import contextlib
+import contextvars
 import os
 import re
 import threading
@@ -55,6 +57,47 @@ SKIP_DIRS = {"@eaDir", "#recycle", "#snapshot", ".@__thumb", "@Recycle", "$RECYC
              "Variant covers",  # 0.29: a series' variant covers (services/variants.py), never comics
              # the users' own notes and files in every install language (services/own_files.py), never library content
              *OWN_DIRS}
+# an in-place library is the user's own tree: the app made none of its folders, so a folder named like the app's own
+# ("My notes", "Variant covers") is the user's content there; system and trash folders stay skipped
+IN_PLACE_SKIP_DIRS = frozenset(SKIP_DIRS - OWN_DIRS - {"Variant covers"})
+
+
+def skip_dirs_for(library) -> frozenset[str] | set[str]:
+    return IN_PLACE_SKIP_DIRS if getattr(library, "in_place", False) else SKIP_DIRS
+
+
+# the audiobook, video and podcast walks name folders without their library: the walk of an in-place library runs
+# inside ``walk_rules`` so they skip only system and trash folders there (``walk_skip_dirs``)
+_IN_PLACE_WALK: contextvars.ContextVar[bool] = contextvars.ContextVar("in_place_walk", default=False)
+
+
+@contextlib.contextmanager
+def walk_rules(library):
+    token = _IN_PLACE_WALK.set(bool(getattr(library, "in_place", False)))
+    try:
+        yield
+    finally:
+        _IN_PLACE_WALK.reset(token)
+
+
+def walk_skip_dirs() -> frozenset[str] | set[str]:
+    return IN_PLACE_SKIP_DIRS if _IN_PLACE_WALK.get() else SKIP_DIRS
+
+
+def own_place_dirs(library) -> frozenset[str]:
+    """Own-notes folders the app wrote under an in-place library while it was still managed (``own_places``): never
+    scanned as content (they hold the user's notes, now copied to the data folder on the next edit)."""
+    if not getattr(library, "in_place", False):
+        return frozenset()
+    from sqlalchemy.orm import object_session
+
+    from ..models import OwnPlace
+
+    db = object_session(library)
+    if db is None:
+        return frozenset()
+    root = library.path.rstrip("/") + "/"
+    return frozenset(p for p in db.scalars(select(OwnPlace.path)) if p.startswith(root))
 
 
 def is_comic_file(path: Path, exts: set[str] = COMIC_EXTS, library: Library | None = None) -> bool:
@@ -124,21 +167,25 @@ def is_library_file(library: Library, path: Path) -> bool:
 
 
 def library_files(library: Library, root: Path) -> Iterable[tuple[Path, os.stat_result]]:
-    return ((p, st) for p, st in walk_comics(root, library_exts(library)) if is_library_file(library, p))
+    return ((p, st) for p, st in walk_comics(root, library_exts(library), skip=skip_dirs_for(library),
+                                             skip_paths=own_place_dirs(library)) if is_library_file(library, p))
 
 
-def walk_comics(root: Path, exts: set[str] = COMIC_EXTS) -> Iterable[tuple[Path, os.stat_result]]:
+def walk_comics(root: Path, exts: set[str] = COMIC_EXTS, *, skip=None,
+                skip_paths: frozenset[str] = frozenset()) -> Iterable[tuple[Path, os.stat_result]]:
+    skip = SKIP_DIRS if skip is None else skip
     stack = [root]
     while stack:
         current = stack.pop()
         try:
             with os.scandir(current) as it:
                 for entry in it:
-                    if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                    if entry.name.startswith(".") or entry.name in skip:
                         continue
                     try:
                         if entry.is_dir(follow_symlinks=False):
-                            stack.append(Path(entry.path))
+                            if entry.path not in skip_paths:
+                                stack.append(Path(entry.path))
                         elif entry.is_file() and is_comic_file(Path(entry.name), exts):
                             yield Path(entry.path), entry.stat()
                     except OSError:
@@ -285,6 +332,10 @@ def _process_file(db: Session, library: Library, path: Path, st: os.stat_result,
         # (locked fields, trash) are seen. Raises if the comic was deleted in between. (0.40: not over the
         # caller's own changes not written yet, e.g. refresh_comic's "pending": they were flushed here before.)
         db.refresh(comic)
+    if comic is not None and row is None and comic.trashed:
+        # a hidden item of an in-place library (its trash item holds the file's own place): it stays hidden, nothing
+        # read, no second row for the same file (a normal trash item's row points into the trash folder instead)
+        return comic
     if (
         comic is not None
         and not force
@@ -315,6 +366,18 @@ def _process_file(db: Session, library: Library, path: Path, st: os.stat_result,
         if comic is not None:
             log.info("Re-attached moved file %s -> %s", comic.path, path)
             comic.path = str(path)
+            if library.in_place and comic.file_size == st.st_size and not comic.read_pending:
+                # an in-place library has no sidecar to carry the metadata along: the same bytes under a new name
+                # keep everything the database holds (series, number, title, ComicVine match, the user's edits);
+                # the new name is never parsed again
+                comic.library_id, comic.library, comic.missing = library.id, library, False
+                comic.file_name = path.name
+                comic.file_ext = library_file_ext(library, path.name)
+                comic.file_mtime = st.st_mtime
+                _writing(db)
+                if regroup:
+                    book_files.regroup(db, library, path.parent)
+                return comic
         else:
             comic = Comic(path=str(path), library_id=library.id, added_at=utcnow(), original_mtime=st.st_mtime)
             db.add(comic)
@@ -495,7 +558,9 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         previous_names = []
     # The sidecar (a small JSON next to the file) is read first, so the cover it names is the
     # one rendered now — otherwise the archive would be opened a second time for the cover.
-    side = sidecar.read(path)
+    # An in-place library has no sidecar of the app's: the database is its sidecar. A row read before (a file changed,
+    # renamed or moved outside the app) keeps what a sidecar would have kept, from its own stored values.
+    side = sidecar.build(comic, library.kind) if library.in_place and comic.id is not None else sidecar.read(path)
     # 0.31: a ZIP in the Dump holding comics or books waits for the dump_unzip job instead (services/unzip.py)
     if unzip.wants_unpack(db, library, comic, path, side):
         _writing(db)  # the ZIP's directory is read: its placeholder cover is stored under the row's id
@@ -618,8 +683,9 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         "volume": parsed.volume,
         "year": parsed.year or f_year,
         "title": parsed.title,
-        # a publisher folder first; else "(Publisher, 1951)" in the name
-        "publisher_name": f_publisher or parsed.publisher,
+        # a publisher folder first; else "(Publisher, 1951)" in the name. An in-place library is the user's own
+        # tree, not the app's {publisher}/{series} layout: its folders never name the publisher
+        "publisher_name": parsed.publisher if library.in_place else (f_publisher or parsed.publisher),
     }
     if parsed.month:  # "Title_001_195211": the cover month (only a name that says one sets it)
         values["month"] = parsed.month

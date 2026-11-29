@@ -222,7 +222,22 @@ def video_root(c: VideoCourse) -> Path:
     return get_config().data_dir / "own" / f"video-{c.id}"
 
 
+def data_root(kind: str, entity_id: int) -> Path:
+    """The data folder's place of an entity's notes and files (a one-file course; every entity of an in-place
+    library, whose folder the app never writes to)."""
+    from ..config import get_config
+
+    return get_config().data_dir / "own" / f"{kind}-{entity_id}"
+
+
+def in_place_entity(obj) -> bool:
+    lib = getattr(obj, "library", None)
+    return lib is not None and getattr(lib, "in_place", False)
+
+
 def computed_root(db: Session, kind: str, obj) -> Path | None:
+    if in_place_entity(obj):  # an in-place library: the notes live in the data folder, never next to the files
+        return data_root(kind, obj.id)
     if kind == KIND_VIDEO:
         return video_root(obj)
     if kind == KIND_SERIES:
@@ -528,8 +543,43 @@ def _library_root(db: Session, path: Path) -> Path | None:
     return Path(lib.path) if lib is not None else None
 
 
+def _copy_tree(src: Path, dest: Path, whole: bool) -> int:
+    """``_move_tree`` for a folder the app may not change (an in-place library's, written while it was managed): the
+    level files are copied into ``dest`` (notes joined, never over a file); the originals stay as the user's files."""
+    copied = 0
+    for dirpath, dirs, names in os.walk(src):
+        here = Path(dirpath)
+        if here == src and not whole:
+            dirs[:] = [d for d in dirs if d in (own_names().images, own_names().files)]
+            names = [n for n in names if n == own_names().note]
+        for name in names:
+            s = here / name
+            d = dest / s.relative_to(src)
+            if name == own_names().note and d.is_file():
+                from . import atomic
+
+                a, b = d.read_bytes().rstrip(), s.read_bytes().strip()
+                if b and b not in a:
+                    atomic.write_bytes(d, a + b"\n\n---\n\n" + b + b"\n", fsync=True)
+            elif not d.exists():
+                d.parent.mkdir(parents=True, exist_ok=True)
+                import shutil
+
+                shutil.copy2(s, d)
+            iostats.record("file_read")
+            copied += 1
+    return copied
+
+
 def _move_place(db: Session, kind: str, obj, old: Path, target: Path) -> None:
-    """Everything of one remembered folder into ``target`` (notes joined), the emptied folders pruned. OSError up."""
+    """Everything of one remembered folder into ``target`` (notes joined), the emptied folders pruned. OSError up.
+    A folder under an in-place library is copied instead (nothing there is moved or removed)."""
+    from .write_guard import writes_allowed
+
+    if not writes_allowed(old):
+        if _copy_tree(old, target, _whole(kind, old)):
+            audit.record("copy own files", None, title_of(kind, obj), old, target, own=kind, own_id=obj.id)
+        return
     moved = _move_tree(old, target, _whole(kind, old))
     if moved:
         audit.record("move own files", None, title_of(kind, obj), old, target, own=kind, own_id=obj.id)

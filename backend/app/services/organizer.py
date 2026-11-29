@@ -21,6 +21,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from .. import audit, iostats, settings_store
 from ..models import (
+    LIBRARY_IN_PLACE,
     utcnow,
     COLLECTED_FORMATS,
     VOLUME_FORMATS,
@@ -83,9 +84,10 @@ AI_YEAR_SPREAD = 3  # run_check.SPREAD_YEARS: AI-only years of one frame further
 
 
 def regular_libraries(db: Session) -> list[Library]:
-    """Libraries a Dump comic or book may go to: switched on, not the Dump, and never an audiobook
-    library (audiobooks have their own intake, services/audiobooks.py)."""
+    """Libraries a Dump comic or book may go to: switched on, not the Dump, never in place (nothing is added to such
+    a folder), and never an audiobook library (audiobooks have their own intake, services/audiobooks.py)."""
     return list(db.scalars(select(Library).where(Library.is_dump.is_(False), Library.enabled.is_(True),
+                                                 Library.mode != LIBRARY_IN_PLACE,
                                                  Library.kind.not_in(("audiobook", "video", "podcast")))
                            .order_by(Library.sort_order, Library.id)))
 
@@ -576,7 +578,7 @@ def series_lead(db: Session, item: OrganizeItem, comic: Comic) -> dict | None:
         select(Series, Comic.format, func.count(Comic.id).label("n"))
         .join(Comic, Comic.series_id == Series.id).join(Library, Library.id == Series.library_id)
         .where(or_(Series.key == key, Series.key.like(key + "@%")), Library.is_dump.is_(False),
-               Library.enabled.is_(True), Comic.missing.is_(False))
+               Library.enabled.is_(True), Library.mode != LIBRARY_IN_PLACE, Comic.missing.is_(False))
         .group_by(Series.id, Comic.format).order_by(func.count(Comic.id).desc(), Series.id)
     ).first()
     if row is not None:
@@ -1681,6 +1683,9 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
     library = db.get(Library, item.library_id) if item.library_id else None
     if comic is None or library is None or library.is_dump:
         raise ValueError("Comic or target library missing")
+    from .write_guard import NO_ADD, refuse_in_place
+
+    refuse_in_place(library, NO_ADD)  # an in-place library is never a Dump target
     from . import library_move
 
     if library_move.library_busy(library.id) or library_move.library_busy(comic.library_id):
@@ -1940,6 +1945,10 @@ def move_to_library(db: Session, comic: Comic, target: Library) -> Path:
     """Moves a library comic's file (with its sidecar) into another regular library, keeping its
     folder structure and file name, and points the record at the new place. The scanner trusts
     folders, so a comic cannot change library on paper only."""
+    from .write_guard import NO_ADD, NO_MOVE, refuse_in_place
+
+    refuse_in_place(comic.library, NO_MOVE)
+    refuse_in_place(target, NO_ADD)
     src = Path(comic.path)
     if not src.exists():
         raise FileNotFoundError(f"The file is missing from disk: {src}")
@@ -2082,6 +2091,9 @@ def restore_original_name(db: Session, comic: Comic) -> Path:
     with, in its current folder. The current extension stays, since a CBR -> CBZ conversion may
     have changed it on purpose. Raises FileExistsError when another file holds that name. A book file's
     name is locked then (``book_file_names.LOCK``)."""
+    from .write_guard import refuse_in_place
+
+    refuse_in_place(comic.library)
     src = Path(comic.path)
     if not comic.original_name:
         return src

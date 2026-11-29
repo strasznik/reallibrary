@@ -18,6 +18,7 @@ from .config import APP_NAME, APP_VERSION, get_config
 from .db import create_schema, init_engine, session_scope
 from .models import KIND_ARTBOOK, KIND_COMIC, Library, User
 from .security import require_admin
+from .services import write_guard
 from .services.client_ip import ForwardedHeaders
 from .services.library import (
     add_audiobooks_library,
@@ -170,6 +171,8 @@ def bootstrap() -> None:
 
         kinds = set(db.scalars(select(Library.kind).where(Library.is_dump.is_(False))))
         for lib in () if pending else db.scalars(select(Library)):
+            if lib.in_place:  # an in-place library's folder is only read: never made, nothing made in it
+                continue
             # the Dump's kind folders; an existing "books" counts as Books, "Audiobooki" as Audiobooks; an optional
             # kind's folder (Podcasts) only while a library of it exists
             for folder in [Path(lib.path), *(missing_dump_hints(Path(lib.path), kinds) if lib.is_dump else [])]:
@@ -177,8 +180,10 @@ def bootstrap() -> None:
                     folder.mkdir(parents=True, exist_ok=True)
                 except OSError as exc:
                     log.warning("Cannot create %s: %s", folder, exc)
+        from .services.write_guard import writes_allowed
+
         try:
-            if not pending:  # the wizard chooses the trash folder
+            if not pending and writes_allowed(trash):  # the wizard chooses the trash folder
                 trash.mkdir(parents=True, exist_ok=True)
         except OSError:
             pass
@@ -597,6 +602,14 @@ def _invalid_request(request: Request, exc: RequestValidationError):
 def _kosync_error(request: Request, exc: kosync.KoError):
     """0.70: KOSync / CrossPoint Sync errors in the stock shape {"code", "message"}."""
     return kosync.ko_error_response(exc)
+
+
+@app.exception_handler(write_guard.InPlaceRefused)
+@app.exception_handler(write_guard.WriteBlocked)
+def _in_place(request: Request, exc: Exception):
+    """An action that would change files of an in-place library, wherever it is refused (services/write_guard.py):
+    400 with the plain reason (translated in the interface), never a 500."""
+    return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
 @app.exception_handler(OverflowError)

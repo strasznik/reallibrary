@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, HardDriveDownload, ImageOff, ImagePlus, Link2, ListMusic, LoaderCircle, Pencil, Sparkles, Trash2, X } from "lucide-react";
+import { Check, ExternalLink, EyeOff, HardDriveDownload, ImageOff, ImagePlus, Link2, ListMusic, LoaderCircle, Pencil, Sparkles, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, ApiError, type AudiobookDetail, type AudiobookWebCover, type LinkedBook } from "../api";
@@ -16,6 +16,7 @@ import { useRun, useToast } from "../components/Toast";
 import { t, tn } from "../i18n";
 import { useCapability } from "../components/useCapability";
 import { bytes, clock, cx, hms } from "../util";
+import { HIDE_NOTE, isInPlace, removeLabel } from "../libraryMode";
 
 /** The audiobook's detail: falls back to the copy stored on this device when the server does not answer. */
 function useAudiobook(id: number) {
@@ -248,7 +249,7 @@ function Actions({ book, stored, outdated, onStored, online }: {
         )}
         {online && user.is_admin && (
           <button className="btn btn-small btn-danger" onClick={() => setTrashing(true)}>
-            <Trash2 size={14} /> {t("Move to trash")}
+            {isInPlace(book.capabilities) ? <EyeOff size={14} /> : <Trash2 size={14} />} {t(removeLabel(book.capabilities))}
           </button>
         )}
       </div>
@@ -273,11 +274,11 @@ function Actions({ book, stored, outdated, onStored, online }: {
       {editing && <EditDialog book={book} onClose={() => setEditing(false)} />}
       {trashing && (
         <Confirm
-          title={t("Move to trash")}
-          confirmLabel="Move to trash"
-          danger
+          title={t(removeLabel(book.capabilities))}
+          confirmLabel={removeLabel(book.capabilities)}
+          danger={!isInPlace(book.capabilities)}
           onClose={() => setTrashing(false)}
-          text={<>
+          text={isInPlace(book.capabilities) ? <p>{t(HIDE_NOTE)}</p> : <>
             <p>{t("“{title}” and all its tracks go to the trash.", { title: book.title })}</p>
             <TrashPreview id={book.id} />
             <TrashNote />
@@ -288,7 +289,7 @@ function Actions({ book, stored, outdated, onStored, online }: {
             qc.invalidateQueries({ queryKey: ["audiobooks"] });
             qc.invalidateQueries({ queryKey: ["libraries"] });
             qc.invalidateQueries({ queryKey: ["dump-audiobooks"] });
-            toast(t("Moved to the trash"), "success");
+            toast(isInPlace(book.capabilities) ? t("Hidden") : t("Moved to the trash"), "success");
             navigate(book.is_dump ? "/dump" : `/library/${book.library_id}`);
           }}
         />

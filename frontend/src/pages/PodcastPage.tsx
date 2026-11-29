@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AudioLines, Check, Circle, CircleCheck, Clapperboard, ExternalLink, Headphones, Pencil, Play, Podcast, Trash2, Upload,
+  AudioLines, Check, Circle, CircleCheck, Clapperboard, ExternalLink, EyeOff, Headphones, Pencil, Play, Podcast, Trash2, Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -9,6 +9,7 @@ import { useUser } from "../App";
 import AudiobookPlayer from "../components/AudiobookPlayer";
 import { Cover, LoadFailed } from "../components/Cards";
 import Modal, { Confirm, TrashNote } from "../components/Modal";
+import { HIDE_NOTE, isInPlace, removeLabel } from "../libraryMode";
 import { useRun, useToast } from "../components/Toast";
 import VideoPlayer, { type PlayerCourse } from "../components/VideoPlayer";
 import { t, tn } from "../i18n";
@@ -210,6 +211,10 @@ function Episodes({ pod, shown, current, onPlay }: {
   };
   const busy = !!pod.extract_job;
   const admin = user.is_admin && !pod.is_dump;
+  // an in-place podcast: one episode can be hidden in the app (its files stay; restored from the trash page)
+  const hide = async (e: PodcastEpisode) => {
+    if (await run(() => api.post(`/podcasts/${pod.id}/episodes/${e.idx}/hide`, { key: e.key }), t("Hidden"))) refresh();
+  };
   return (
     <section className="podcast-episodes" data-testid="podcast-episodes">
       <div className="row gap-s wrap center-v">
@@ -256,7 +261,13 @@ function Episodes({ pod, shown, current, onPlay }: {
                   <AudioLines size={14} /> {t("Extract the audio")}
                 </button>
               )}
-              {admin && canDeleteVideo(e) && (
+              {admin && isInPlace(pod.capabilities) && (
+                <button className="btn btn-small" disabled={busy} onClick={() => void hide(e)} data-testid="hide-episode"
+                        title={t("Hide this episode in the app (its files stay in place)")}>
+                  <EyeOff size={14} /> {t("Hide")}
+                </button>
+              )}
+              {admin && canDeleteVideo(e) && !isInPlace(pod.capabilities) && (
                 <button className="btn btn-small" disabled={busy} onClick={() => setDeleting(e)} data-testid="delete-video">
                   <Trash2 size={14} /> {t("Delete the video, keep the audio")}
                 </button>
@@ -326,7 +337,7 @@ function Actions({ pod }: { pod: PodcastDetail }) {
             <Pencil size={14} /> {t("Edit")}
           </button>
         )}
-        {user.is_admin && !pod.is_dump && (
+        {user.is_admin && !pod.is_dump && !isInPlace(pod.capabilities) && (
           <>
             <button className="btn btn-small" disabled={!!uploading} onClick={() => picker.current?.click()} data-testid="podcast-upload">
               <Upload size={14} /> {uploading ? t("Uploading {name}…", { name: uploading }) : t("Add episodes")}
@@ -352,7 +363,7 @@ function Actions({ pod }: { pod: PodcastDetail }) {
         )}
         {user.is_admin && (
           <button className="btn btn-small btn-danger" onClick={() => setTrashing(true)} data-testid="podcast-trash">
-            <Trash2 size={14} /> {t("Move to trash")}
+            {isInPlace(pod.capabilities) ? <EyeOff size={14} /> : <Trash2 size={14} />} {t(removeLabel(pod.capabilities))}
           </button>
         )}
       </div>
@@ -378,6 +389,7 @@ function Actions({ pod }: { pod: PodcastDetail }) {
           onClose={() => setExtracting(false)}
           text={<>
             <p>{tn(toExtract, "An audio file is made next to {n} video, holding only its sound.", "An audio file is made next to each of {n} videos, holding only its sound.")}</p>
+            {isInPlace(pod.capabilities) && <p className="small muted">{t("This library keeps its files in place: the audio files are kept in the app's data folder, not next to the videos.")}</p>}
             <p className="small muted">{t("Sound in AAC, MP3, Opus, Vorbis or FLAC is kept as it is (no quality lost); other sound is converted to AAC. Every file is checked before it gets its name, and no file is ever replaced. The videos stay.")}</p>
           </>}
           onConfirm={async () => {
@@ -390,17 +402,17 @@ function Actions({ pod }: { pod: PodcastDetail }) {
       )}
       {trashing && (
         <Confirm
-          title={t("Move to trash")}
-          confirmLabel="Move to trash"
-          danger
+          title={t(removeLabel(pod.capabilities))}
+          confirmLabel={removeLabel(pod.capabilities)}
+          danger={!isInPlace(pod.capabilities)}
           onClose={() => setTrashing(false)}
-          text={<><p>{t("“{title}” and all its episodes go to the trash.", { title: pod.title })}</p><TrashNote /></>}
+          text={isInPlace(pod.capabilities) ? <p>{t(HIDE_NOTE)}</p> : <><p>{t("“{title}” and all its episodes go to the trash.", { title: pod.title })}</p><TrashNote /></>}
           onConfirm={async () => {
             await api.post(`/podcasts/${pod.id}/trash`);
             qc.invalidateQueries({ queryKey: ["podcasts"] });
             qc.invalidateQueries({ queryKey: ["libraries"] });
             qc.invalidateQueries({ queryKey: ["dump-podcasts"] });
-            toast(t("Moved to the trash"), "success");
+            toast(isInPlace(pod.capabilities) ? t("Hidden") : t("Moved to the trash"), "success");
             navigate(pod.is_dump ? "/dump" : `/library/${pod.library_id}`);
           }}
         />

@@ -441,6 +441,8 @@ export interface ComicDetail extends ComicSummary {
   locked_fields: string[];
   library_name: string | null;
   is_dump: boolean;
+  /** what may change the file (an in-place library hides those actions; libraryMode.ts) */
+  capabilities?: LibraryCapabilities;
   prev_id: number | null;
   next_id: number | null;
   quality?: ComicQuality;
@@ -533,6 +535,37 @@ export interface Library {
   video_count?: number;
   /** podcast libraries and the Dump (its Podcasts folder) */
   podcast_count?: number;
+  /** "managed" (the app files, tidies and trashes) or "in_place" (files stay exactly as they are) */
+  mode?: LibraryMode;
+  /** what may change its files (backend services/library_caps.py); see libraryMode.ts */
+  capabilities?: LibraryCapabilities;
+}
+
+export type LibraryMode = "managed" | "in_place";
+
+export interface LibraryCapabilities {
+  mode: LibraryMode;
+  can_add_files: boolean;
+  can_move_files: boolean;
+  can_rewrite_files: boolean;
+  can_trash_files: boolean;
+  /** in place: "remove" hides the item in the app (restorable from the trash page) */
+  remove_hides: boolean;
+  dump_target: boolean;
+  sidecars: boolean;
+  /** in place: notes, subtitles, found covers and extracted audio live in the app's data folder */
+  extras_in_data: boolean;
+}
+
+/** how an in-place library notices outside changes (backend services/change_detect.py) */
+export interface LibraryDetection {
+  setting: "auto" | "events" | "scheduled" | "manual";
+  method: "events" | "scheduled" | "manual";
+  reason: "chosen" | "local" | "network" | "fuse" | "unknown" | "watch_off";
+  fstype: string | null;
+  checked_at: string | null;
+  every_hours?: number;
+  next_at?: string;
 }
 
 export interface SeriesSummary {
@@ -587,6 +620,8 @@ export interface JoinRuns {
 export interface SeriesDetail {
   /** 0.90: the user's own notes or files exist (admins; database only) */
   has_notes?: boolean;
+  /** what may change the library's files (in place: variant covers only; libraryMode.ts) */
+  capabilities?: LibraryCapabilities;
   id: number;
   name: string;
   /** 0.46: another series of the library shows the same "Name (year)": show " · #id" too */
@@ -1112,6 +1147,8 @@ export interface DuplicateMember extends ComicSummary {
   library_name: string;
   /** false: the copy is in a regular library (marked on the Duplicates page), true: it waits in the Dump */
   is_dump: boolean;
+  /** a copy in an in-place library: "remove" only hides it */
+  in_place?: boolean;
   quality?: ComicQuality;
   /** copies of a book in one format by their size: "high" / "medium" / "low" (book_versions.size_labels) */
   size_label?: string | null;
@@ -1212,6 +1249,7 @@ export interface Settings {
   watch_force_polling: boolean;
   watch_poll_seconds: number;
   watch_debounce_seconds: number;
+  in_place_check_hours: number;
   trash_path: string;
   trash_retention_days: number;
   forget_missing_after_days: number;
@@ -1322,6 +1360,11 @@ export interface AdminLibrary {
   exists: boolean;
   /** a move to another folder is not finished (or its old copy waits): shown under the library */
   moving?: boolean;
+  mode?: LibraryMode;
+  capabilities?: LibraryCapabilities;
+  /** in-place libraries only */
+  change_detection?: LibraryDetection["setting"];
+  detection?: LibraryDetection;
 }
 
 /** One entry count of a library move: files (links count as files) and their bytes. */
@@ -1513,6 +1556,8 @@ export interface TrashItem {
   expires_at: string | null;
   snapshot: { series?: string; number?: string | null; title?: string | null; year?: number | null; format?: Format };
   cover_url: string | null;
+  /** an item of an in-place library hidden in the app: its file never left its folder (restore only) */
+  hidden?: boolean;
 }
 
 export interface TrashData {
@@ -1863,6 +1908,7 @@ export interface BookSuggestion {
 }
 
 export interface AudiobookDetail extends AudiobookSummary {
+  capabilities?: LibraryCapabilities;
   description: string | null;
   is_folder: boolean;
   error: string | null;
@@ -2103,6 +2149,7 @@ export interface VideoChapter {
 }
 
 export interface VideoDetail extends VideoSummary {
+  capabilities?: LibraryCapabilities;
   description: string | null;
   is_folder: boolean;
   error: string | null;
@@ -2358,6 +2405,7 @@ export interface PodcastEpisode {
 }
 
 export interface PodcastDetail extends PodcastSummary {
+  capabilities?: LibraryCapabilities;
   description: string | null;
   error: string | null;
   trashed: boolean;

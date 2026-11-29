@@ -74,7 +74,11 @@ def candidates(library_paths: list[str], kind: str = "reader") -> list[dict]:
             places.setdefault(mount, _folder_on(mount, kind))
     seen_devices: set[int] = set()
     out = []
+    from .write_guard import writes_allowed
+
     for mount, folder in places.items():
+        if not writes_allowed(folder):  # never a folder on or inside an in-place library
+            continue
         try:
             dev = os.stat(mount).st_dev
         except OSError:
@@ -129,7 +133,9 @@ def used_bytes(root: Path, names: tuple[str, ...] = WORKING) -> int:
 def mark(folder: Path, kind: str = "reader") -> None:
     """Writes the marker that says "this is the reader cache" / "the thumbnails folder" (see config)."""
     from ..config import READER_MARKER, THUMBS_MARKER
+    from .write_guard import guard_write
 
+    guard_write(folder, "make a cache folder")
     folder.mkdir(parents=True, exist_ok=True)
     if kind == "reader":
         (folder / READER_MARKER).write_text("RealLibrary reader cache: extracted comics, safe to delete.\n")

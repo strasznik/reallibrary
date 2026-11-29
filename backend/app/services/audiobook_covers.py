@@ -787,7 +787,12 @@ def find(db: Session, a: Audiobook, *, sources: tuple[str, ...] = WEB_SOURCES) -
 # --- writing the file -------------------------------------------------------------------------------------------------
 
 def target_path(a: Audiobook) -> Path:
-    """``cover.jpg`` in a folder audiobook, ``<file stem>.jpg`` beside a single file."""
+    """``cover.jpg`` in a folder audiobook, ``<file stem>.jpg`` beside a single file; an in-place audiobook's in the
+    data folder (``audiobooks.extra_cover``)."""
+    extra = audiobooks.extra_cover(a)
+    if extra is not None:
+        extra.parent.mkdir(parents=True, exist_ok=True)
+        return extra
     path = Path(a.path)
     return path / "cover.jpg" if a.is_folder else path.with_suffix(".jpg")
 
@@ -797,6 +802,9 @@ def write_new(path: Path, data: bytes) -> None:
     written and synced first, then renamed onto the free name only (``safe_move.rename_noreplace``)."""
     from . import atomic, safe_move
 
+    from .write_guard import guard_write
+
+    guard_write(path, "write a cover picture")  # never beside an in-place audiobook (target_path keeps it out)
     part = path.parent / f".rc-upload-{secrets.token_hex(8)}.part"
     try:
         with open(part, "xb") as f:
@@ -845,7 +853,8 @@ def remove(db: Session, a: Audiobook) -> Path:
     st = state(a)
     if st.get("state") != FOUND or not st.get("file"):
         raise ValueError("This audiobook has no cover the app found online")
-    folder = Path(a.path) if a.is_folder else Path(a.path).parent
+    extra = audiobooks.extra_cover(a, reading=True)
+    folder = extra.parent if extra is not None else Path(a.path) if a.is_folder else Path(a.path).parent
     target = folder / st["file"]
     try:
         data = target.read_bytes()

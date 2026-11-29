@@ -95,6 +95,9 @@ def _defaults() -> dict[str, Any]:
         # Quiet period after the last change before files are processed
         # (lets copies finish and batches many changes into one disk pass).
         "watch_debounce_seconds": 30,
+        # in-place libraries whose file system gives no change events (network shares, FUSE; services/change_detect.py):
+        # a stat-only check every this many hours, plus once at night
+        "in_place_check_hours": 6,
         "trash_path": str(cfg.trash_dir or lib / "_Trash"),
         # files in the trash are deleted for good after this many days; 0 = never on its own —
         # only "Delete now" / "Empty trash" (the app does not delete the user's files by itself)

@@ -56,7 +56,8 @@ def plan(db: Session, library_id: int | None = None) -> list[dict]:
 
     template = settings_store.get_setting(db, "folder_template") or "{publisher}/{series}"
     libs = {lib.id: lib for lib in db.scalars(select(Library).where(Library.is_dump.is_(False),
-                                                                    Library.enabled.is_(True)))}
+                                                                    Library.enabled.is_(True)))
+            if not lib.in_place}  # an in-place library is never tidied (its files stay where they are)
     if library_id:
         libs = {k: v for k, v in libs.items() if k == library_id}
     q = select(Comic).where(Comic.library_id.in_(list(libs)), Comic.missing.is_(False), Comic.trashed.is_(False))

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AudioLines, Captions, Check, ChevronDown, ChevronRight, Circle, CircleCheck, CircleAlert, Clapperboard, Download, ExternalLink, File, FileArchive,
+  AudioLines, Captions, Check, ChevronDown, ChevronRight, Circle, CircleCheck, CircleAlert, Clapperboard, Download, ExternalLink, EyeOff, File, FileArchive,
   FileCode, FileImage, FileText, Globe, Link2, ListVideo, LoaderCircle, NotebookPen, Paperclip, Pencil, Sparkles,
   Trash2, Upload, X,
 } from "lucide-react";
@@ -15,6 +15,7 @@ import { useAiProvider } from "../components/AiProviderChooser";
 import { LinkedBooks, PickDialog, sourceLabel } from "../components/Audiobooks";
 import { Cover, LoadFailed } from "../components/Cards";
 import { Confirm, TrashNote } from "../components/Modal";
+import { HIDE_NOTE, isInPlace, removeLabel } from "../libraryMode";
 import { OwnBody, OwnPanel } from "../components/OwnNotes";
 import { useRun, useToast } from "../components/Toast";
 import VideoPlayer, { m3uUrl } from "../components/VideoPlayer";
@@ -227,7 +228,9 @@ function CourseHead({ course }: { course: VideoDetail }) {
             </button>
           )}
           {admin && (
-            <button className="btn btn-small btn-danger" onClick={() => setTrashing(true)}><Trash2 size={14} /> {t("Move to trash")}</button>
+            <button className="btn btn-small btn-danger" onClick={() => setTrashing(true)}>
+              {isInPlace(course.capabilities) ? <EyeOff size={14} /> : <Trash2 size={14} />} {t(removeLabel(course.capabilities))}
+            </button>
           )}
         </div>
         {admin && <SubtitleJobLine course={course} />}
@@ -242,11 +245,11 @@ function CourseHead({ course }: { course: VideoDetail }) {
       {editing && <VideoEditDialog courseId={course.id} onClose={() => setEditing(false)} />}
       {trashing && (
         <Confirm
-          title={t("Move to trash")}
-          confirmLabel="Move to trash"
-          danger
+          title={t(removeLabel(course.capabilities))}
+          confirmLabel={removeLabel(course.capabilities)}
+          danger={!isInPlace(course.capabilities)}
           onClose={() => setTrashing(false)}
-          text={<>
+          text={isInPlace(course.capabilities) ? <p>{t(HIDE_NOTE)}</p> : <>
             <p>{t("“{title}” with all its lessons and attachments goes to the trash.", { title: course.title })}</p>
             <CourseTrashPreview id={course.id} />
             <TrashNote />
@@ -256,7 +259,7 @@ function CourseHead({ course }: { course: VideoDetail }) {
             qc.invalidateQueries({ queryKey: ["videos"] });
             qc.invalidateQueries({ queryKey: ["libraries"] });
             qc.invalidateQueries({ queryKey: ["dump-videos"] });
-            toast(t("Moved to the trash"), "success");
+            toast(isInPlace(course.capabilities) ? t("Hidden") : t("Moved to the trash"), "success");
             navigate(course.is_dump ? "/dump" : `/library/${course.library_id}`);
           }}
         />
@@ -368,6 +371,7 @@ function Chapter({ course, chapter, lessons, done, current, resume, onPick, prob
   const [open, setOpen] = useState(true);
   const [notesOpen, setNotesOpen] = useState(false);
   const [trashing, setTrashing] = useState<VideoLesson | null>(null);
+  const hides = isInPlace(course.capabilities); // an in-place course: a lesson is hidden, its files stay
   const user = useUser();
   const run = useRun();
   const title = shownTitle(chapter.title) || (course.chapters.length > 1 ? t("Course start") : t("Lessons"));
@@ -437,8 +441,9 @@ function Chapter({ course, chapter, lessons, done, current, resume, onPick, prob
                 <LessonSubtitlesButton course={course} lesson={x} />
                 {user.is_admin && course.is_folder && course.lessons.length > 1 && (
                   <button className="icon-btn video-lesson-trash" onClick={() => setTrashing(x)} data-testid={`trash-lesson-${x.idx}`}
-                          title={t("Move this lesson to the trash")} aria-label={t("Move this lesson to the trash")}>
-                    <Trash2 size={15} />
+                          title={hides ? t("Hide this lesson (its file stays in place)") : t("Move this lesson to the trash")}
+                          aria-label={hides ? t("Hide this lesson (its file stays in place)") : t("Move this lesson to the trash")}>
+                    {hides ? <EyeOff size={15} /> : <Trash2 size={15} />}
                   </button>
                 )}
               </li>
@@ -448,8 +453,9 @@ function Chapter({ course, chapter, lessons, done, current, resume, onPick, prob
       )}
       {open && children}
       {trashing && (
-        <Confirm title={t("Move to trash")} confirmLabel="Move to trash" danger onClose={() => setTrashing(null)}
-                 text={<>
+        <Confirm title={hides ? t("Hide") : t("Move to trash")} confirmLabel={hides ? "Hide" : "Move to trash"} danger={!hides}
+                 onClose={() => setTrashing(null)}
+                 text={hides ? <p>{t(HIDE_NOTE)}</p> : <>
                    <p>{t("Move the lesson “{title}” to the trash?", { title: shownTitle(trashing.title) })}</p>
                    <p className="small muted">
                      {trashing.subtitles.length

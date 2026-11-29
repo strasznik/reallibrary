@@ -77,6 +77,7 @@ player and an honest picture of what you own, *without ever taking anything away
 | **Files first, ComicVine second** | ComicInfo.xml, file and folder names and the sidecar next to each comic are the source of truth. ComicVine adds descriptions, creators, tags and links. |
 | **Disk access is a budget** | No periodic full scans, contents read only for new or changed files, reading served from an SSD cache. |
 | **The library describes itself** | A small `.comicvine.json` sidecar next to every comic keeps its metadata, so a lost database is rebuilt from the files without a single API call. |
+| **Or leave your files exactly as they are** | Any library can be *in place*: the app only reads its folder (it may be read-only) and never creates, renames, moves or deletes anything there. See [How files are handled](#how-files-are-handled). |
 
 ## Features
 
@@ -294,11 +295,31 @@ Only the kinds you tick are created. More libraries can be added in *Admin → L
 mounted volume (the wizard warns when a folder is only inside the container). The Dump and the trash can also live next
 to the library instead of inside it; the trash must be on the same disk as a library.
 
+### How files are handled
+
+Each library has a mode, chosen in the setup wizard for the libraries it makes and changeable per library in
+*Admin → Libraries*:
+
+- **Organised by the app** (the default): new files arrive through the Dump and are filed into tidy folders, removed
+  files go to the trash, metadata is kept in a `.comicvine.json` sidecar next to each comic (and optionally in
+  `ComicInfo.xml`), and your notes, subtitles and found covers are written next to the files.
+- **Left in place**: the folder is only read. Nothing in it is created, renamed, moved, rewritten or deleted, whatever
+  the other settings say; the folder may be read-only. What the app keeps (metadata, reading progress, your notes and
+  their files, video subtitles, audiobook covers found online, variant covers, audio extracted from podcast videos)
+  lives in the database and the data folder, so keep backups on. **Remove** only hides an item (restore it from the
+  trash page), duplicates are reported and hidden, never moved. Not available there: the Dump as a target, uploads,
+  Tidy up folders, renames and Restore original name, ComicInfo.xml writes, CBR to CBZ conversion, Replace file,
+  moving items to another library and moving the library folder by the app. Changes made outside the app are noticed
+  by change events where the file system delivers them; on network shares and FUSE mounts by a light listing (names,
+  sizes and dates only) every few hours and at night; *Scan now* checks a library at once. Files renamed or moved
+  outside the app keep their reading progress.
+
 ## NAS and hard drives
 
 - **No periodic full scans.** With *watching* on, the kernel (inotify) reports changes, and they are processed
   after the folder has been quiet for 30 s. With watching off, use **Scan for changes**. Network shares (SMB/NFS)
-  do not deliver events, so enable *force polling* for them.
+  do not deliver events, so enable *force polling* for them. The one exception: an in-place library on a network
+  share or a FUSE mount is checked with a stat-only listing every few hours and at night (*Admin → Libraries*).
 - **Scans only `stat` files.** File contents are read only for new or changed files, and then only the archive
   listing, `ComicInfo.xml`, the cover and 2 MiB for a quick hash. Full hashes are computed only for
   duplicate candidates and new Dump files. The "same pages" fingerprint comes from the archive listing already

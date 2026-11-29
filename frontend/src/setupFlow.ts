@@ -13,6 +13,9 @@ export interface Draft {
   storage: "all_ssd" | "hdd_with_ssd_cache";
   readerMount: string;
   thumbsMount: string;
+  /** how the libraries treat their files: "managed" (the app files, tidies and trashes) or "in_place" (files stay
+   *  exactly as they are; no Dump, the trash only for the app's own files); per library in Admin later */
+  mode: LibraryMode;
   kinds: Kind[];
   paths: Partial<Record<Kind, string>>;
   names: Partial<Record<Kind, string>>;
@@ -56,6 +59,25 @@ export interface Draft {
   samples: boolean;
 }
 
+export type LibraryMode = "managed" | "in_place";
+export const LIBRARY_MODES: LibraryMode[] = ["managed", "in_place"];
+
+/** What an in-place library does not have (the mode screen lists it before the choice; English, translated where
+ *  shown). The same list is in docs/setup.md. */
+export const IN_PLACE_LOSSES = [
+  "No Dump: new files are not filed into these libraries (add them to the folders yourself)",
+  "No uploads into these libraries",
+  "No Tidy up folders, no renames by the folder template, no Restore original name",
+  "No ComicInfo.xml written into archives, no CBR to CBZ conversion, no Replace file",
+  "Remove only hides an item in the app (restore it from the trash page); files are never moved to the trash",
+  "No moving items to another library, no moving the library folder by the app",
+  "No metadata files next to your files (.comicvine.json): the database is the only copy, so keep backups on",
+  "Your notes, subtitles and found covers are kept in the app's data folder, not next to the files",
+];
+
+/** the libraries keep their files in place: no Dump, no trash folder question, no samples copied into them */
+export const inPlace = (d: Draft) => d.mode === "in_place";
+
 export const SECRET_FIELDS = ["comicvineKey", "googleKey"] as const;
 
 /** the stored draft's format; a draft of another format (another build) is dropped */
@@ -81,7 +103,7 @@ export const NO_NATIVE_SEARCH = ["foundry", "local"];
 export const SAMPLE_KINDS: Kind[] = ["comic", "book", "video"];
 
 /** the samples question applies: a chosen kind takes one of the sample items */
-export const offersSamples = (d: Draft) => d.kinds.some((k) => SAMPLE_KINDS.includes(k));
+export const offersSamples = (d: Draft) => !inPlace(d) && d.kinds.some((k) => SAMPLE_KINDS.includes(k));
 
 // podcasts are an optional kind: offered like the others, never ticked by default (``emptyDraft``)
 export const KINDS: Kind[] = ["comic", "manga", "artbook", "book", "audiobook", "video", "magazine", "podcast"];
@@ -153,6 +175,7 @@ export function emptyDraft(prefills?: DraftPrefills): Draft {
     storage: "all_ssd",
     readerMount: "",
     thumbsMount: "",
+    mode: "managed",
     kinds: ["comic", "manga", "book"],
     paths,
     names,
@@ -238,10 +261,12 @@ export function screens(d: Draft, network = networkLibrary(d)): Screen[] {
     { id: "storage", section: "disks" },
   ];
   if (d.storage === "hdd_with_ssd_cache") out.push({ id: "reader_disk", section: "disks" }, { id: "thumbs_disk", section: "disks" });
-  out.push({ id: "kinds", section: "libraries" });
+  out.push({ id: "mode", section: "libraries" }, { id: "kinds", section: "libraries" });
   for (const kind of KINDS) if (d.kinds.includes(kind)) out.push({ id: `lib:${kind}`, section: "libraries" });
-  out.push({ id: "dump", section: "libraries" }, { id: "trash", section: "libraries" });
-  if (network) out.push({ id: "polling", section: "libraries" });
+  // in place: no Dump (nothing is filed into such a library), the trash only for the app's own files (data folder),
+  // and network shares are checked on a schedule by themselves (no watcher question)
+  if (!inPlace(d)) out.push({ id: "dump", section: "libraries" }, { id: "trash", section: "libraries" });
+  if (network && !inPlace(d)) out.push({ id: "polling", section: "libraries" });
   out.push({ id: "scan", section: "libraries" }, { id: "ai_type", section: "ai" });
   if (d.aiType === "api") out.push({ id: "ai_provider", section: "ai" }, { id: "ai_connect", section: "ai" });
   if (d.aiType === "local") {
@@ -277,7 +302,7 @@ export function screens(d: Draft, network = networkLibrary(d)): Screen[] {
 /** every screen there is, in the order they come in (the branches of one question side by side), so a
  *  screen that no longer applies still has a place */
 export const SCREEN_ORDER: string[] = [
-  "welcome", "palette", "account", "registration", "storage", "reader_disk", "thumbs_disk", "kinds",
+  "welcome", "palette", "account", "registration", "storage", "reader_disk", "thumbs_disk", "mode", "kinds",
   ...KINDS.map((k) => `lib:${k}`), "dump", "trash", "polling", "scan", "ai_type", "ai_provider", "local_mode", "ai_connect",
   "local_machine", "local_compose", "local_pull", "web_search", "web_connect", "src_comicvine", "src_books", "src_google",
   "src_covers", "extras", "x_https", "x_kindle", "x_readers", "x_backups", "x_ocr", "tour", "samples", "summary",
@@ -299,6 +324,7 @@ export function step(list: Screen[], id: string, by: 1 | -1): string {
 /** the screens that depend on an answer (shown again after "Change" on the summary when they apply) */
 const DEPENDENTS: Record<string, string[]> = {
   storage: ["reader_disk", "thumbs_disk"],
+  mode: ["dump", "trash", "polling", "samples"],
   ai_type: ["ai_provider", "local_mode", "ai_connect", "local_machine", "local_compose", "local_pull", "web_search", "web_connect"],
   ai_provider: ["ai_connect", "web_search", "web_connect"],
   local_mode: ["ai_connect", "local_machine", "local_compose", "local_pull", "web_search", "web_connect"],
@@ -382,6 +408,7 @@ export function restoreDraft(saved: unknown, base: Draft, hasUsers: boolean): Dr
   }
   const d = out as unknown as Draft;
   d.kinds = d.kinds.filter((k) => KINDS.includes(k));
+  if (!LIBRARY_MODES.includes(d.mode)) d.mode = base.mode;
   d.hadSecrets = d.hadSecrets.filter((n) => SECRET_NAMES.includes(n));
   if (screenRank(d.screen) < 0) d.screen = base.screen;
   d.change = restoreChange(saved.change, d.screen);
@@ -463,8 +490,10 @@ export function finishBody(d: Draft) {
     web_search: externalSearch(d),
     ...extrasOf(d),
     libraries: KINDS.filter((k) => d.kinds.includes(k)).map((k) => ({ kind: k, name: d.names[k] || k, path: d.paths[k] || "", enabled: true })),
-    dump_path: d.dumpPath,
-    trash_path: d.trashPath,
+    mode: d.mode,
+    // in place: no Dump, and the trash in the app's data folder (the server's default for it)
+    dump_path: inPlace(d) ? "" : d.dumpPath,
+    trash_path: inPlace(d) ? "" : d.trashPath,
     storage_mode: d.storage,
     reader_cache: d.storage === "hdd_with_ssd_cache" ? d.readerMount || null : null,
     thumbs: d.storage === "hdd_with_ssd_cache" ? d.thumbsMount || null : null,
@@ -476,7 +505,7 @@ export function finishBody(d: Draft) {
       google_books_key: d.google ? d.googleKey : "",
       audiobook_web_covers: d.covers,
     },
-    watch: { force_polling: networkLibrary(d) && d.polling },
+    watch: { force_polling: !inPlace(d) && networkLibrary(d) && d.polling },
     allow_registration: d.allowRegistration,
     scan_now: d.scanNow,
     language: d.lang,

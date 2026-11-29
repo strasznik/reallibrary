@@ -46,6 +46,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..models import (
+    LIBRARY_IN_PLACE,
     KIND_PODCAST,
     Job,
     Library,
@@ -77,9 +78,9 @@ BUSY_EXTRACTING = "The audio of this podcast is being extracted: try again when 
 
 
 def _skip(name: str) -> bool:
-    from .scanner import SKIP_DIRS
+    from .scanner import walk_skip_dirs
 
-    return name.startswith((".", "._")) or name in SKIP_DIRS or name.lower() in JUNK
+    return name.startswith((".", "._")) or name in walk_skip_dirs() or name.lower() in JUNK
 
 
 def ext_of(name: str | Path) -> str:
@@ -141,6 +142,7 @@ def watched_file(library: Library | None, path: Path) -> bool:
 def podcast_library(db: Session) -> Library | None:
     """Where an accepted podcast goes: the first switched-on podcast library."""
     return db.scalar(select(Library).where(Library.kind == KIND_PODCAST, Library.is_dump.is_(False),
+                                           Library.mode != LIBRARY_IN_PLACE,  # nothing is added to it
                                            Library.enabled.is_(True)).order_by(Library.sort_order, Library.id))
 
 
@@ -580,10 +582,54 @@ def _busy(st: os.stat_result, now: float) -> bool:
     return st.st_size == 0 and now - max(st.st_mtime, st.st_ctime) < quiet
 
 
+def extras_dir(p: Podcast, reading: bool = False) -> Path | None:
+    """Where the audio the app extracts from an in-place podcast's videos is kept (the data folder); None for a
+    managed library (the audio is written next to its video). ``reading``: also that folder of a library switched
+    back to managed, while it holds files."""
+    if p.id is None:
+        return None
+    from ..config import get_config
+
+    folder = get_config().data_dir / "extras" / f"podcast-{p.id}"
+    lib = getattr(p, "library", None)
+    if lib is not None and getattr(lib, "in_place", False):
+        return folder
+    return folder if reading and folder.is_dir() else None
+
+
+def with_extras(p: Podcast, unit: Unit) -> Unit:
+    """``unit`` with the app's extracted audio of an in-place podcast (``extras_dir``) paired to its episodes, as if
+    the files lay in the folder. The unit itself (and its stamp) stays as the folder is."""
+    folder = extras_dir(p, reading=True)
+    if folder is None or not folder.is_dir():
+        return unit
+    extra, _images, _dirs = _list(folder)
+    if not extra:
+        return unit
+    files = [f for e in unit.episodes for f in e.files] + extra
+    return Unit(unit.path, pair_files(files), unit.images, unit.exclusive)
+
+
+def episode_file(p: Podcast, rel: str) -> Path:
+    """The file of an episode's ``audio_rel`` / ``video_rel``: in the podcast's folder, else (an in-place podcast's
+    extracted audio) in the data folder."""
+    path = Path(p.path) / rel
+    folder = extras_dir(p, reading=True)
+    if folder is not None and not path.exists() and (folder / rel).is_file():
+        return folder / rel
+    return path
+
+
 def read_into(db: Session, row: Podcast, unit: Unit) -> None:
     """Reads ``unit`` into ``row`` (one write at the end) and stores its cover. The caller commits."""
     old = {e.key: e for e in row.episodes}
     db.commit()  # nothing open while the files are read
+    unit = with_extras(row, unit)
+    from .hidden_media import hidden_episode_keys
+
+    hidden = hidden_episode_keys(db, row.id) if row.id is not None else set()
+    if hidden:  # an in-place podcast's episodes the user hid: not part of it in the app
+        unit = Unit(unit.path, [e for e in unit.episodes if e.key not in hidden], unit.images, unit.exclusive)
     rows, extra = read_unit(unit, old)
     apply_read(row, unit, rows, extra)
     row.stamp = unit_stamp(unit)
@@ -593,7 +639,16 @@ def read_into(db: Session, row: Podcast, unit: Unit) -> None:
     store_cover(row, data)
 
 
-def scan_root(db: Session, library: Library, roots: list[Path], *, progress: Callable[[str], None] | None = None,
+
+def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
+    """``_scan_root`` under the folder rules of the library (an in-place library's own "My notes" folders are
+    content: ``scanner.walk_rules``)."""
+    from .scanner import walk_rules
+
+    with walk_rules(library):
+        return _scan_root(db, library, *args, **kwargs)
+
+def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Callable[[str], None] | None = None,
               force: bool = False) -> dict:
     """New, changed and gone podcasts under ``roots`` (a podcast library, or every podcast folder of the Dump). One
     commit per podcast; files still being copied wait for ``scanner.copies_done``."""
@@ -604,7 +659,11 @@ def scan_root(db: Session, library: Library, roots: list[Path], *, progress: Cal
         stats["skipped"] = True
         return stats
     known = _rows_of(db, library)
-    units = sorted((u for r in roots if r.is_dir() for u in discover(r)), key=lambda u: str(u.path))
+    from .hidden_media import hidden_paths
+
+    hidden = hidden_paths(db, Podcast, library.id)  # in-place libraries: hidden podcasts stay hidden
+    units = sorted((u for r in roots if r.is_dir() for u in discover(r) if str(u.path) not in hidden),
+                   key=lambda u: str(u.path))
     live = [p for p in known.values() if not p.missing]
     if not units and len(live) > 3:  # an empty mount point must not mark every podcast missing
         log.warning("Podcasts in %s look unmounted (nothing found, %d known): skipped", roots[0], len(live))
@@ -692,7 +751,14 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path]) -> 
     return total
 
 
+
 def refresh(db: Session, p: Podcast) -> Podcast:
+    from .scanner import walk_rules
+
+    with walk_rules(p.library):
+        return _refresh(db, p)
+
+def _refresh(db: Session, p: Podcast) -> Podcast:
     """The podcast read again now (after an upload, an extract, a trashed or restored file). Commits."""
     unit = unit_at(Path(p.path))
     if unit is None:
@@ -867,6 +933,12 @@ def trash(db: Session, p: Podcast, reason: str = "manual") -> TrashItem:
         if item is not None and not is_file_item(item):
             return item
         raise FileNotFoundError("Already in the trash")
+    from .write_guard import writes_allowed
+
+    if not writes_allowed(p.path):  # an in-place library: hidden in the app, the files stay where they are
+        from .hidden_media import hide
+
+        return hide(db, p, reason)
     src = Path(p.path)
     unit = unit_at(src)
     if unit is None:
@@ -1021,7 +1093,7 @@ def extract_of(db: Session, p: Podcast, e: PodcastEpisode, records: dict[str, Po
         return None
     if check_disk:
         try:
-            st = (Path(p.path) / e.audio_rel).stat()
+            st = episode_file(p, e.audio_rel).stat()
         except OSError:
             return None
         if st.st_size != rec.audio_size or st.st_mtime_ns != rec.audio_mtime_ns:
@@ -1257,7 +1329,7 @@ def _run_ffmpeg(cmd: list[str], *, timeout: float, should_stop: Callable[[], boo
 
 
 def extract_episode(video: Path, *, should_stop: Callable[[], bool] = lambda: False,
-                    on_seconds: Callable[[float], None] = lambda s: None) -> dict:
+                    on_seconds: Callable[[float], None] = lambda s: None, dest_dir: Path | None = None) -> dict:
     """Makes ``<video name>.<ext>`` next to ``video`` holding only its sound, never over a file: ffmpeg into a hidden
     temp, ffprobe checks it, then a rename that never replaces anything. Nothing is left behind on a failure.
     Returns {"audio": Path, "codec", "copied", "video_duration", "audio_duration", "size", "mtime_ns"}."""
@@ -1279,7 +1351,15 @@ def extract_episode(video: Path, *, should_stop: Callable[[], bool] = lambda: Fa
         raise ExtractError("The audio file would have the video's own name")
     if final.exists() or final.is_symlink():
         raise ExtractError(f"A file named {final.name} is there already: nothing was written")
-    temp = video.parent / f"{TEMP_PREFIX}{secrets.token_hex(6)}{plan.ext}"
+    if dest_dir is not None:  # an in-place podcast: the audio goes into the data folder (``extras_dir``)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        final = dest_dir / final.name
+        if final.exists() or final.is_symlink():
+            raise ExtractError(f"A file named {final.name} is there already: nothing was written")
+    from .write_guard import guard_write
+
+    guard_write(final, "extract a podcast's audio")
+    temp = final.parent / f"{TEMP_PREFIX}{secrets.token_hex(6)}{plan.ext}"
     cmd = [exe, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-i", str(video), "-map", "0:a:0",
            "-vn", "-sn", "-dn", *plan.args, "-f", plan.muxer, "-progress", "pipe:1", "-nostats", str(temp)]
     try:
@@ -1362,7 +1442,7 @@ def run_extract(db: Session, ctx, params: dict) -> str:
             ctx.update(progress=int(base + min(s, length)))
 
         try:
-            got = extract_episode(video, should_stop=should_stop, on_seconds=seconds)
+            got = extract_episode(video, should_stop=should_stop, on_seconds=seconds, dest_dir=extras_dir(p))
         except _Stopped:
             raise jobs.JobStopped(f"{jobs.STOPPED_BY_OWNER} ({made} made)") from None
         except (ExtractError, RuntimeError, OSError) as exc:

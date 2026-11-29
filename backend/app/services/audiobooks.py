@@ -43,7 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
-from ..models import KIND_AUDIOBOOK, Audiobook, AudioTrack, Library, TrashItem, User, utcnow
+from ..models import KIND_AUDIOBOOK, Audiobook, AudioTrack, Library, TrashItem, User, utcnow, LIBRARY_IN_PLACE
 
 log = logging.getLogger(__name__)
 
@@ -72,9 +72,9 @@ PARTS_FILE = ".audiobook-parts.json"
 
 
 def _skip(name: str) -> bool:
-    from .scanner import SKIP_DIRS
+    from .scanner import walk_skip_dirs
 
-    return name.startswith((".", "._")) or name in SKIP_DIRS
+    return name.startswith((".", "._")) or name in walk_skip_dirs()
 
 
 def ext_of(name: str | Path) -> str:
@@ -124,6 +124,7 @@ def watched_file(library: Library | None, path: Path) -> bool:
 def audiobook_library(db: Session) -> Library | None:
     """Where an accepted audiobook goes: the first switched-on audiobook library."""
     return db.scalar(select(Library).where(Library.kind == KIND_AUDIOBOOK, Library.is_dump.is_(False),
+                                           Library.mode != LIBRARY_IN_PLACE,  # nothing is added to it
                                            Library.enabled.is_(True)).order_by(Library.sort_order, Library.id))
 
 
@@ -695,9 +696,11 @@ def real_description(text: str | None) -> bool:
     return bool(re.sub(r"[\s\W_]+", "", rest))
 
 
-def apply_read(a: Audiobook, unit: Unit, root: Path, result: ReadResult, *, dump: bool) -> None:
+def apply_read(a: Audiobook, unit: Unit, root: Path, result: ReadResult, *, dump: bool,
+               tags_first: bool | None = None) -> None:
     """Writes what was read into the row; fields the user typed stay. Library: the folder layout first (it is the
-    user's Author/Title), tags fill what it lacks. Dump: tags first (a download's folder name is often noise)."""
+    user's Author/Title), tags fill what it lacks. Dump and in-place libraries (``tags_first``): tags first (a
+    download's folder name is often noise; an in-place tree is not laid out by the app)."""
     from .dump_search import fold
 
     keep = locked(a)
@@ -706,7 +709,7 @@ def apply_read(a: Audiobook, unit: Unit, root: Path, result: ReadResult, *, dump
     p_author, p_title, p_narrator = h.author, h.title, h.narrator
     t_title = tags.album or (tags.title if not unit.is_folder else "")
     t_author = next((x for x in (tags.album_artist, tags.artist) if plausible_author(x)), "")
-    if dump:
+    if dump if tags_first is None else tags_first:
         title, author = t_title or p_title, t_author or p_author
     else:
         title, author = p_title or t_title, p_author or t_author
@@ -777,10 +780,31 @@ def cover_url(a: Audiobook) -> str:
     return f"/api/audiobooks/{a.id}/cover?v={(a.stamp or '0')[:12]}"
 
 
+def extra_cover(a: Audiobook, reading: bool = False) -> Path | None:
+    """An in-place audiobook's cover found online: kept in the data folder (never next to the files). None for a
+    managed library (the picture is written beside the audiobook). ``reading``: also the data folder's picture of a
+    library switched back to managed, while it is there."""
+    if a.id is None:
+        return None
+    from ..config import get_config
+
+    path = get_config().data_dir / "extras" / f"audiobook-{a.id}" / "cover.jpg"
+    lib = getattr(a, "library", None)
+    if lib is not None and getattr(lib, "in_place", False):
+        return path
+    return path if reading and path.is_file() else None
+
+
 def store_cover(a: Audiobook, data: bytes | None) -> None:
     from . import atomic, images
     from .books import placeholder_cover
 
+    if not data and (extra := extra_cover(a, reading=True)) is not None and extra.is_file():
+        try:  # an in-place audiobook without a picture of its own: the cover found online (data folder)
+            data = extra.read_bytes()
+            a.cover_source = "folder"
+        except OSError:
+            data = None
     thumb = None
     if data:
         try:
@@ -861,7 +885,16 @@ def _remap_progress(db: Session, a: Audiobook, old_order: list[str]) -> None:
             p.track, p.position = (after[0] if after else before[-1]), 0.0
 
 
-def scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
+
+def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
+    """``_scan_root`` under the folder rules of the library (an in-place library's own "My notes" folders are
+    content: ``scanner.walk_rules``)."""
+    from .scanner import walk_rules
+
+    with walk_rules(library):
+        return _scan_root(db, library, *args, **kwargs)
+
+def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
               force: bool = False, roots: list[Path] | None = None) -> dict:
     """New, changed and gone audiobooks under ``root`` (an audiobook library, or Dump/Audiobooks; ``roots``: every
     audiobook folder of the Dump). One commit per audiobook; files still being copied wait for
@@ -875,7 +908,11 @@ def scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[
         return stats
     dump = library.is_dump
     known = _rows_of(db, library)
-    units = sorted((u for r in roots if r.is_dir() for u in discover(r)), key=lambda u: str(u.path))
+    from .hidden_media import hidden_paths
+
+    hidden = hidden_paths(db, Audiobook, library.id)  # in-place libraries: hidden audiobooks stay hidden
+    units = sorted((u for r in roots if r.is_dir() for u in discover(r) if str(u.path) not in hidden),
+                   key=lambda u: str(u.path))
     root_of = {str(u.path): r for r in roots for u in units if u.path == r or _inside(u.path, r)}
     live = [a for a in known.values() if not a.missing]
     if not units and len(live) > 3:  # an empty mount point must not mark every audiobook missing
@@ -924,7 +961,8 @@ def scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[
                 row = Audiobook(path=str(unit.path), library_id=library.id, added_at=utcnow())
                 db.add(row)
             row.library_id, row.missing, row.stamp = library.id, False, stamp
-            apply_read(row, unit, root_of.get(str(unit.path), root), result, dump=dump)
+            apply_read(row, unit, root_of.get(str(unit.path), root), result, dump=dump,
+                       tags_first=dump or library.in_place)
             row.skipped_json = json.dumps(skipped, ensure_ascii=False)
             db.flush()
             _remap_progress(db, row, old_order)
@@ -1058,7 +1096,10 @@ def _rename_dir(src: Path, dest: Path) -> None:
 def _put(src: Path, dest: Path) -> None:
     """One step of a move or of its undo: a file (``safe_move.move_file``, never over anything) or a folder."""
     from . import safe_move
+    from .write_guard import guard_tree
 
+    guard_tree(src, "move a folder")  # an in-place library: nothing moves in, out or inside it
+    guard_tree(dest, "move a folder")
     dest.parent.mkdir(parents=True, exist_ok=True)
     if src.is_dir() and not src.is_symlink():
         _rename_dir(src, dest)
@@ -1152,7 +1193,8 @@ def _claim(dest: Path, db: Session | None, taken: Callable[[Path], bool] | None 
 def move_folder(src: Path, dest: Path, *, db: Session | None = None, files: list[Path] | None = None,
                 merge: bool = False, audiobook_id: int | None = None, kind: str = "audiobook",
                 taken: Callable[[Path], bool] | None = None) -> Move:
-    """Moves an audiobook folder to ``dest`` (" (n)" when taken), never over anything.
+    """Moves an audiobook folder to ``dest`` (" (n)" when taken), never over anything. Refused (WriteBlocked) for
+    a folder in or into an in-place library.
 
     ``files=None``: the whole folder (only for a unit no other audiobook lies in): one atomic
     ``renameat2(RENAME_NOREPLACE)``; on another file system (or without it) the free name is claimed with ``mkdir``
@@ -1161,6 +1203,10 @@ def move_folder(src: Path, dest: Path, *, db: Session | None = None, files: list
     ``merge`` (a restore next to the books that stayed). A failure moves back what moved and removes the claimed
     folder. The caller commits, then calls ``finish`` (or ``undo`` when the commit fails). ``kind``/``taken``: the
     video courses' journal folder and their own "name in use" check (services/videos.py)."""
+    from .write_guard import guard_tree
+
+    guard_tree(src, "move a folder")
+    guard_tree(dest, "move a folder")
     import errno
 
     from . import safe_move
@@ -1407,6 +1453,12 @@ def trash(db: Session, a: Audiobook, reason: str = "manual") -> TrashItem:
         if item is not None:
             return item
         raise FileNotFoundError("Already in the trash")
+    from .write_guard import writes_allowed
+
+    if not writes_allowed(a.path):  # an in-place library: hidden in the app, the files stay where they are
+        from .hidden_media import hide
+
+        return hide(db, a, reason)
     src = Path(a.path)
     unit = unit_at(src, a.is_folder)
     if unit is None:

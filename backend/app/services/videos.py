@@ -54,7 +54,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
-from ..models import KIND_VIDEO, Library, TrashItem, VideoCourse, VideoLesson, VideoProgress, utcnow
+from ..models import KIND_VIDEO, Library, TrashItem, VideoCourse, VideoLesson, VideoProgress, utcnow, LIBRARY_IN_PLACE
 from . import audiobooks
 
 log = logging.getLogger(__name__)
@@ -117,9 +117,9 @@ FILE_LINK_DAYS = 2  # the course page's signed folder address (attachments, HTML
 
 
 def _skip(name: str) -> bool:
-    from .scanner import SKIP_DIRS
+    from .scanner import walk_skip_dirs
 
-    return name.startswith((".", "._")) or name in SKIP_DIRS or name.lower() in JUNK
+    return name.startswith((".", "._")) or name in walk_skip_dirs() or name.lower() in JUNK
 
 
 def ext_of(name: str | Path) -> str:
@@ -182,6 +182,7 @@ def watched_file(library: Library | None, path: Path) -> bool:
 
 def video_library(db: Session) -> Library | None:
     return db.scalar(select(Library).where(Library.kind == KIND_VIDEO, Library.is_dump.is_(False),
+                                           Library.mode != LIBRARY_IN_PLACE,  # nothing is added to it
                                            Library.enabled.is_(True)).order_by(Library.sort_order, Library.id))
 
 
@@ -233,6 +234,10 @@ SUB_TEMP_STALE_S = 3600.0
 
 
 def _drop_stale_temp(entry: os.DirEntry) -> bool:
+    from .write_guard import writes_allowed
+
+    if not writes_allowed(entry.path):  # an in-place library: never touched (the app writes nothing there either)
+        return False
     try:
         if entry.name.endswith(".srt") and entry.is_file(follow_symlinks=False) \
                 and time.time() - entry.stat(follow_symlinks=False).st_mtime > SUB_TEMP_STALE_S:
@@ -845,8 +850,10 @@ def set_order(db: Session, c: VideoCourse, mode: str | None, paths: list[str] | 
     refresh(db, c)
 
 
-def read_lessons(course: Course, old: dict[str, VideoLesson]) -> list[dict]:
-    """Lessons in order with lengths: a file whose size and date match ``old`` (by relative path) is not opened."""
+def read_lessons(course: Course, old: dict[str, VideoLesson], extras: Path | None = None) -> list[dict]:
+    """Lessons in order with lengths: a file whose size and date match ``old`` (by relative path) is not opened.
+    ``extras``: an in-place course's subtitle folder in the data folder (``video_subtitles.extras_root``): the
+    app's subtitle files there count as the lesson's too."""
     out = []
     for i, lesson in enumerate(course.lessons):
         rel = course.rel(lesson.path)
@@ -857,6 +864,17 @@ def read_lessons(course: Course, old: dict[str, VideoLesson]) -> list[dict]:
         else:
             duration = media_duration(lesson.path)
         subs = [{"rel_path": course.rel(s), "lang": lang} for s, lang in lesson.subtitles]
+        if extras is not None:
+            here = extras / rel
+            try:
+                files = [(p, None) for p in here.parent.iterdir() if p.is_file()]
+            except OSError:
+                files = []
+            seen = {s["rel_path"] for s in subs}
+            for s, lang in _subtitles_for(here, files):
+                r = s.relative_to(extras).as_posix()
+                if r not in seen:
+                    subs.append({"rel_path": r, "lang": lang})
         out.append({"idx": i, "chapter": lesson.chapter, "rel_path": rel, "title": lesson_title(lesson.path),
                     "duration_s": duration, "size": st.st_size, "mtime": st.st_mtime,
                     "subtitles_json": json.dumps(subs, ensure_ascii=False)})
@@ -977,8 +995,16 @@ def read_into(db: Session, row: VideoCourse, course: Course, root: Path, *, dump
 
     old = {x.rel_path: x for x in row.lessons}
     row.stamp = course_stamp(course)  # of the files as found (in name order): the order below never changes it
+    from .hidden_media import hidden_course_rels
+
+    hidden = hidden_course_rels(db, row.id) if row.id is not None else set()
+    if hidden:  # an in-place course's lessons and attachments the user hid: not part of the course in the app
+        course.lessons = [x for x in course.lessons if course.rel(x.path) not in hidden]
+        course.attachments = [a for a in course.attachments if course.rel(a[0]) not in hidden]
     order_lessons(course, row.lesson_order, manual_order(row))
-    lessons = read_lessons(course, old)
+    from .video_subtitles import extras_root
+
+    lessons = read_lessons(course, old, extras_root(row, reading=True))
     apply_read(row, course, root, lessons, dump=dump)
     db.flush()
     cover = None
@@ -992,7 +1018,16 @@ def read_into(db: Session, row: VideoCourse, course: Course, root: Path, *, dump
     return video_thumbs.note_read(row)
 
 
-def scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
+
+def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
+    """``_scan_root`` under the folder rules of the library (an in-place library's own "My notes" folders are
+    content: ``scanner.walk_rules``)."""
+    from .scanner import walk_rules
+
+    with walk_rules(library):
+        return _scan_root(db, library, *args, **kwargs)
+
+def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
               force: bool = False, roots: list[Path] | None = None) -> dict:
     """New, changed and gone courses under ``root`` (a video library, or Dump/Videos; ``roots``: every video folder
     of the Dump). One commit per course; files still being copied wait for ``scanner.copies_done``."""
@@ -1004,8 +1039,11 @@ def scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[
         stats["skipped"] = True
         return stats
     known = _rows_of(db, library)
-    found_courses = sorted((c for r in roots if r.is_dir() for c in discover(r, dump=library.is_dump)),
-                           key=lambda c: str(c.path))
+    from .hidden_media import hidden_paths
+
+    hidden = hidden_paths(db, VideoCourse, library.id)  # in-place libraries: hidden courses stay hidden
+    found_courses = sorted((c for r in roots if r.is_dir() for c in discover(r, dump=library.is_dump)
+                            if str(c.path) not in hidden), key=lambda c: str(c.path))
     root_of = {str(c.path): r for r in roots for c in found_courses if audiobooks._inside(c.path, r) or c.path == r}
     live = [c for c in known.values() if not c.missing]
     if not found_courses and len(live) > 3:  # an empty mount point must not mark every course missing
@@ -1117,7 +1155,14 @@ def _root_for(db: Session, c: VideoCourse) -> Path:
     return Path(lib.path)
 
 
+
 def refresh(db: Session, c: VideoCourse) -> VideoCourse:
+    from .scanner import walk_rules
+
+    with walk_rules(c.library):
+        return _refresh(db, c)
+
+def _refresh(db: Session, c: VideoCourse) -> VideoCourse:
     """Reads one course again right away (after an upload, a move or a trash of one of its attachments). Commits."""
     course = course_at(Path(c.path), c.is_folder)
     if course is None:
@@ -1296,6 +1341,12 @@ def trash(db: Session, c: VideoCourse, reason: str = "manual") -> TrashItem:
         if item is not None:
             return item
         raise FileNotFoundError("Already in the trash")
+    from .write_guard import writes_allowed
+
+    if not writes_allowed(c.path):  # an in-place library: hidden in the app, the files stay where they are
+        from .hidden_media import hide
+
+        return hide(db, c, reason)
     src = Path(c.path)
     course = course_at(src, c.is_folder)
     if course is None:
@@ -1514,6 +1565,12 @@ def trash_attachment(db: Session, c: VideoCourse, rel: str) -> TrashItem:
     src = attachment_path(c, rel)
     if src is None:
         raise FileNotFoundError("No such attachment (reload the page)")
+    from .write_guard import writes_allowed
+
+    if not writes_allowed(src):  # an in-place course: the attachment is hidden in the app, the file stays
+        from .hidden_media import hide_part
+
+        return hide_part(db, c, _safe_rel(rel) or rel, src.name, lesson=False)
     library = c.library
     move = audiobooks.move_single(src, _trash_dest(db, library, src), db=None)
     iostats.record("file_move")
@@ -1599,6 +1656,12 @@ def trash_lesson(db: Session, c: VideoCourse, lesson: VideoLesson) -> TrashItem:
     locks; commits, then reads the course again. A failed commit moves the files back."""
     if c.lesson_count <= 1 or len(c.lessons) <= 1 or not c.is_folder:
         raise ValueError(LAST_LESSON)
+    from .write_guard import writes_allowed
+
+    if not writes_allowed(c.path):  # an in-place course: the lesson is hidden in the app, its files stay
+        from .hidden_media import hide_part
+
+        return hide_part(db, c, lesson.rel_path, lesson.title or Path(lesson.rel_path).name, lesson=True)
     rel = lesson.rel_path
     files = lesson_files(c, rel)
     if not files:
@@ -1700,6 +1763,10 @@ def move_attachment(db: Session, c: VideoCourse, rel: str, chapter: int | None) 
     folder = attach_folder(c, chapter)
     if src.parent == folder:
         return src
+    from .write_guard import guard_write
+
+    guard_write(src, "move an attachment")  # an in-place course: refused before any folder is made
+    guard_write(folder, "move an attachment")
     folder.mkdir(parents=True, exist_ok=True)
     target = safe_move.move_file(src, folder / src.name)
     iostats.record("file_move")

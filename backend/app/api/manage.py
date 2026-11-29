@@ -43,6 +43,9 @@ from .common import MAX_IDS, comic_summary, cover_url, DbId, IdList, original_da
 
 log = logging.getLogger(__name__)
 
+# an install whose libraries are all in place has no Dump (nothing could be filed from it)
+NO_DUMP = "There is no Dump: every library keeps its files in place. Add a managed library and a Dump in Admin -> Libraries"
+
 router = APIRouter(prefix="/api", tags=["manage"])
 
 
@@ -1002,7 +1005,9 @@ def apply_items(body: ApplyIn, db: Session = Depends(get_db), user: User = Depen
 @router.post("/dump/analyze")
 def analyze(db: Session = Depends(get_db), user: User = Depends(require_admin)):
     dump = dump_library(db)
-    scan_id = jobs.enqueue("scan", {"library_id": dump.id} if dump else {}, by_owner=True)
+    if dump is None:
+        raise HTTPException(409, NO_DUMP)
+    scan_id = jobs.enqueue("scan", {"library_id": dump.id}, by_owner=True)
     return {"job_id": scan_id}
 
 
@@ -1197,7 +1202,7 @@ async def upload(request: Request, name: str, kind: str = "auto", mtime: float |
     def start() -> tuple[Path, UploadGuard]:  # 0.36: database and disk steps in a worker thread, not on the loop
         dump = dump_library(db)
         if dump is None:
-            raise HTTPException(500, "No Dump folder configured")
+            raise HTTPException(409, NO_DUMP)
         folder = Path(dump.path) / UPLOAD_FOLDERS[kind]
         folder.mkdir(parents=True, exist_ok=True)
         guard = UploadGuard(db, request, folder)  # too big or no room: refused before anything is written
@@ -1245,6 +1250,8 @@ def _trash_dict(item: TrashItem, days: int) -> dict:
         "trashed_at": item.trashed_at.isoformat() + "Z",
         "expires_at": expires.isoformat() + "Z" if expires else None,
         "snapshot": json.loads(item.snapshot_json or "{}"),
+        # an item of an in-place library hidden in the app: its file never left its folder (restore only)
+        "hidden": bool(item.hidden),
         # 0.49: the id alone came back after an emptied trash and the browser showed an older item's cached cover
         "cover_url": f"/api/trash/{item.id}/cover?v={trash_service.cover_version(item)}"
         if trash_service.cover_file(item.id).exists() else None,
@@ -1256,7 +1263,7 @@ def trash_summary(db: Session = Depends(get_db), user: User = Depends(current_us
     items = list(db.scalars(select(TrashItem))) if user.is_admin else []
     return {
         "count": len(items),
-        "size": sum(i.file_size for i in items),
+        "size": sum(i.file_size for i in items if not i.hidden),  # hidden items take no room in the trash
         "retention_days": trash_service.retention_days(db),
     }
 
@@ -1324,6 +1331,9 @@ def delete_trash(item_id: PathId, db: Session = Depends(get_db), user: User = De
     try:
         with audit.actor(user.username):
             freed = trash_service.delete_item(db, item)
+    except trash_service.HiddenKept as exc:  # an in-place library's hidden item: restore only
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
     except LookupError as exc:  # 0.45: a restore took it back meanwhile
         db.rollback()
         raise HTTPException(404, str(exc)) from None
@@ -1391,6 +1401,8 @@ def list_duplicates(status: str = "pending", db: Session = Depends(get_db), user
                 comic_summary(c) | {
                     "path": c.path, "file_size": c.file_size, "file_ext": c.file_ext,
                     "library_id": c.library_id, "library_name": c.library.name, "is_dump": c.library.is_dump,
+                    # an in-place library's copy is hidden in the app, never moved (services/write_guard.py)
+                    "in_place": c.library.in_place,
                     "quality": quality_dict(c),
                     "original_date": original_date(c), "protected": guard.get(c.id),
                     "size_label": sizes.get(c.id),

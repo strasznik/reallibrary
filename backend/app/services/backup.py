@@ -143,6 +143,9 @@ def restore_backup(path: Path) -> None:
 
     dump_cache.invalidate("backup restored")  # the database was replaced under the session events
     home_cache.invalidate("backup restored")
+    from . import write_guard
+
+    write_guard.invalidate()  # the restored libraries' modes decide where the app may write
     # the restored install's own language (names on disk, book tags; "pl" for a backup of an install from before it)
     # and its overlays of the shipped name lists, without a restart
     from .. import install_language, setup_state

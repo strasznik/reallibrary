@@ -117,11 +117,12 @@ def move_targets(db: Session, comic: Comic) -> list[int]:
     type (the same check ``organizer.move_to_library`` makes; by name only, no disk access)."""
     from ..services.scanner import is_library_file
 
-    if comic.library is None or comic.library.is_dump:
+    if comic.library is None or comic.library.is_dump or comic.library.in_place:
+        # an in-place library's files never move (and nothing moves into one): only its own library
         return [comic.library_id] if comic.library_id else []
     return [lib.id for lib in db.scalars(select(Library).order_by(Library.sort_order, Library.id))
             if lib.id == comic.library_id
-            or (not lib.is_dump and is_library_file(lib, Path(lib.path) / comic.file_name))]
+            or (not lib.is_dump and not lib.in_place and is_library_file(lib, Path(lib.path) / comic.file_name))]
 
 
 def _file_item(c: Comic, sizes: dict[int, str] | None = None) -> dict:
@@ -1245,6 +1246,9 @@ async def replace_upload(comic_id: PathId, name: str, request: Request, mtime: f
         started["state"] = file_state(comic)  # 0.45: the swap only if this is still the file after the upload
         ext = library_file_ext(comic.library, os.path.basename(name))  # "x.fb2.zip" stays an FB2 in a Books library
         folder = Path(comic.path).parent
+        from ..services.write_guard import guard_write
+
+        guard_write(folder, "replace a file")  # an in-place library: its files are never replaced (WriteBlocked)
         folder.mkdir(parents=True, exist_ok=True)
         # 0.46: one name per request: two uploads to one comic never write into (or discard) each other's file
         temp = folder / f".rc-replace-{comic.id}-{uuid.uuid4().hex[:12]}{ext}"

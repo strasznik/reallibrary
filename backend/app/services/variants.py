@@ -76,6 +76,11 @@ def series_folder(db: Session, series: Series) -> Path:
 
 
 def variant_folder(db: Session, series: Series) -> Path:
+    """``<series folder>/Variant covers``; for a series of an in-place library the data folder's
+    ``extras/series-<id>/Variant covers`` (the app adds nothing to such a library's folders; specials and other
+    comics are not added there at all)."""
+    if series.library is not None and series.library.in_place:
+        return get_config().data_dir / "extras" / f"series-{series.id}" / VARIANT_FOLDER
     return series_folder(db, series) / VARIANT_FOLDER
 
 

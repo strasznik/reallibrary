@@ -1727,6 +1727,13 @@ input.wide {
   flex-direction: column;
   gap: 0.5rem;
 }
+.lib-mode {
+  padding: 2px 0 10px 34px;
+}
+.lib-mode .lib-detection {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .lib-row {
   display: flex;
   align-items: center;
@@ -7968,6 +7975,14 @@ select {
 .setup-samples .block {
   display: block;
   margin-top: 2px;
+}
+.setup-losses {
+  margin: 6px 0 12px;
+  padding-left: 20px;
+}
+.setup-losses li {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
 }
 .setup-chips {
   display: flex;

@@ -29,6 +29,7 @@ from ..services import video_links as links
 from ..services import videos as svc
 from ..services.dump_search import fold
 from ..services.upload_guard import clean_name, discard, publish_upload, receive
+from ..services.library_caps import capabilities
 from .audiobooks import _locked_files, _origin
 from .common import DbId, PathId, cover_url as comic_cover_url
 
@@ -188,7 +189,7 @@ def detail(db: Session, c: VideoCourse, user: User) -> dict:
     out = summary(c, rows) | {
         "has_notes": user.is_admin and own_files.has_notes(db, own_files.KIND_VIDEO, c.id),  # 0.90 (database only)
         "description": c.description, "is_folder": c.is_folder, "error": c.error, "trashed": c.trashed,
-        "library_name": c.library.name, "locked": sorted(svc.locked(c)), "stamp": c.stamp,
+        "library_name": c.library.name, "capabilities": capabilities(c.library), "locked": sorted(svc.locked(c)), "stamp": c.stamp,
         "lesson_order": c.lesson_order, "lesson_order_auto": svc.auto_order(c),
         # subtitles from the local Whisper server (services/video_subtitles.py)
         "subtitle_language": c.subtitle_language,
@@ -415,7 +416,10 @@ def subtitles(course_id: PathId, idx: int, n: int, v: str | None = None, db: Ses
         subs = []
     if not 0 <= n < len(subs):
         raise HTTPException(404, "No such subtitles")
-    path = _inside_course(c, subs[n]["rel_path"])
+    _inside_course(c, subs[n]["rel_path"])  # checks the relative path
+    from ..services.video_subtitles import sub_file
+
+    path = sub_file(c, subs[n]["rel_path"])
     try:
         if path.stat().st_size > svc.SUBTITLE_MAX:
             raise HTTPException(400, "The subtitle file is too big")

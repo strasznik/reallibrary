@@ -69,7 +69,10 @@ def _size(path: Path) -> int:
 
 
 def _libraries(db: Session) -> list[Library]:
-    return list(db.scalars(select(Library).where(Library.enabled.is_(True) | Library.is_dump.is_(True))))
+    """The folders the cleanup looks at: never an in-place library (nothing is removed there, so it is not walked
+    either)."""
+    return [lib for lib in db.scalars(select(Library).where(Library.enabled.is_(True) | Library.is_dump.is_(True)))
+            if not lib.in_place]
 
 
 def _skip_dirs(db: Session) -> set[Path]:
@@ -197,6 +200,11 @@ def summary(db: Session, found: dict) -> dict:
 
 
 def _remove(path: Path) -> bool:
+    from .write_guard import covers, note_blocked
+
+    if covers(path):  # never under an in-place library, whatever the scan found
+        note_blocked(path, "disk cleanup")
+        return False
     try:
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)

@@ -16,6 +16,9 @@ def temp_name(path: Path) -> Path:
 
 
 def write_bytes(path: Path, data: bytes, *, fsync: bool = False) -> None:
+    from .write_guard import guard_write
+
+    guard_write(path, "write a file")  # never under an in-place library (WriteBlocked, a PermissionError)
     tmp = temp_name(path)
     try:
         with open(tmp, "wb") as out:

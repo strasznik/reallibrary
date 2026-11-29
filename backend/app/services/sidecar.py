@@ -108,8 +108,13 @@ def build(comic: Comic, library_kind: str) -> dict:
 
 
 def write(comic: Comic, library_kind: str) -> bool:
-    """Writes the sidecar if its content changed. Returns True when written."""
+    """Writes the sidecar if its content changed. Returns True when written. Never in an in-place library: there the
+    database is the only store (its backups cover it) and nothing is added next to the user's files."""
     path = sidecar_path(comic.path)
+    from .write_guard import writes_allowed
+
+    if not writes_allowed(path):
+        return False
     payload = build(comic, library_kind)
     existing = read(path)
     if existing is not None:

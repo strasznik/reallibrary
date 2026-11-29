@@ -100,6 +100,9 @@ def create_move(library_id: PathId, body: MoveIn, db: Session = Depends(get_db),
     library = db.get(Library, library_id)
     if library is None:
         raise HTTPException(404, "Library not found")
+    if library.in_place:  # the move copies and then removes the old folder: never for a folder the app only reads
+        raise HTTPException(400, "An in-place library is not moved by the app: move its folder yourself, then change "
+                                 "its path in Admin -> Libraries")
     move = _errors(lambda: lm.create(db, library, body.target, body.mode, content_check=body.content_check,
                                      by=user.username))
     return _queue(db, move, "check" if move.mode == lm.MODE_MANUAL else "measure")

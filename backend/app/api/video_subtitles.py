@@ -186,7 +186,8 @@ def subtitle_srt(course_id: PathId, idx: int, n: int, v: str | None = None, db: 
     if not 0 <= n < len(subs):
         raise HTTPException(404, "No such subtitles")
     rel = subs[n].get("rel_path") or ""
-    path = _inside_course(c, rel)
+    _inside_course(c, rel)  # checks the relative path
+    path = svc.sub_file(c, rel)
     try:
         if path.stat().st_size > videos_svc.SUBTITLE_MAX:
             raise HTTPException(400, "The subtitle file is too big")
