@@ -278,3 +278,37 @@ def test_series_fix_proposals_and_their_clicks(libs):  # noqa: F811
         assert db.scalar(select(Comic).where(Comic.file_name == "tpb1.cbz")).series_id == ids["run"]
         assert db.get(Series, ids["year"]).year == 1997
         assert {c.year for c in db.scalars(select(Comic).where(Comic.series_id == ids["mixed"]))} == {1994, 1995}
+
+
+def test_the_reprinted_run_wins_over_the_volume_order(libs):  # noqa: F811
+    """Two runs of a name, each with its own omnibus v01: a new omnibus v02 whose list names the older run joins
+    the older run (the volume order alone would put it after the newer run's v01); an unnumbered TPB whose list
+    names issues of a run of single issues joins that run."""
+    import json as _json
+
+    from app.services.library import _pick_run
+
+    with session_scope() as db:
+        lib = db.scalar(select(Library).where(Library.name == "Comics"))
+        old = _series(db, lib, "Qx13 Hero", "qx13hero", 1998)
+        new = _series(db, lib, "Qx13 Hero", "qx13hero@2014", 2014)
+        for s, year, first in ((old, 1999, "1"), (new, 2016, "1")):
+            _issue(db, lib, s, 1, year)
+            db.add(Comic(path=f"/nowhere/qx13/{s.key}-omni.cbz", library_id=lib.id, file_name="o.cbz",
+                         file_ext="cbz", series_id=s.id, series_name=s.name, format="omnibus", number=first,
+                         number_value=1.0, year=year, language="en"))
+        db.flush()
+        omni = Comic(path="/nowhere/qx13/v02.cbz", library_id=lib.id, file_name="v02.cbz", file_ext="cbz",
+                     series_name="Qx13 Hero", format="omnibus", number="2", number_value=2.0, year=2024,
+                     language="en",
+                     collected_json=_json.dumps([{"title": "Qx13 Hero", "start": "13", "end": "24", "year": 1998}]))
+        db.add(omni)
+        db.flush()
+        assert _pick_run(db, omni, lib, "qx13hero") == old
+        tpb = Comic(path="/nowhere/qx13/tpb.cbz", library_id=lib.id, file_name="tpb.cbz", file_ext="cbz",
+                    series_name="Qx13 Hero", format="tpb", year=2017, language="en",
+                    collected_json=_json.dumps([{"title": "Qx13 Hero", "start": "1", "end": "6", "year": 2014}]))
+        db.add(tpb)
+        db.flush()
+        assert _pick_run(db, tpb, lib, "qx13hero") == new
+        db.rollback()

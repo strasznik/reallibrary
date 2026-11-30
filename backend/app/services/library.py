@@ -738,6 +738,10 @@ def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series |
                 and not any(c.year and comic.year and c.year != comic.year for c in taken(s))]
         if same:
             return same[0]
+        # 1.3: what the edition itself says it reprints (its collected ranges, its ComicInfo volume year) decides
+        # before the volume-order and writer rules below
+        if (hit := _reprinted_run(db, comic, runs)) is not None:
+            return hit
         if comic.number_value is not None and comic.year:
             # 0.44: a volume number that repeats with another year starts another run, a later
             # volume joins the run whose nearest lower volume precedes it in year (``volume_runs``)
@@ -780,7 +784,7 @@ def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series |
             return dupes[0]
         # 1.3: a collected edition joins the run it reprints (its issues and its other editions), never simply the
         # run that started first
-        return _reprinted_run(db, comic, free) or _begun_by(with_collected or free, comic)
+        return _begun_by(with_collected or free, comic)
     if comic.cv_volume_id:
         same = [s for s in runs if s.cv_volume_id == comic.cv_volume_id]
         if same:

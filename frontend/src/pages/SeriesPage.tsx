@@ -523,9 +523,11 @@ export default function SeriesPage() {
           <Grid>
             {withMissing(
               items,
-              showMissing && !select.active
+              !select.active
                 ? (s.missing ?? []).filter(
                     (m) =>
+                      // 1.3: an issue an owned edition reprints is shown always (it is not missing)
+                      (showMissing || m.source === "collected") &&
                       items.some((c) => family(c.format) === m.format) &&
                       // 0.77: a magazine's year groups: each missing issue once, after the owned issue before it
                       (!isMagazine || missingInGroup([...sections.values()].map((g) => g.map((c) => c.number)), m.number_value, groupIndex)),

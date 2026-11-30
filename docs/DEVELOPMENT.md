@@ -388,7 +388,8 @@ goes to its run by ComicVine volume, by a year in "Series volume", else the late
 - Collected editions belong with their run (1.3, replacing 0.66's "a run of collected editions only starts with its
   first edition"): a TPB, omnibus or story arc joins the series of the run it reprints, together with that run's
   single issues and other editions. Among several runs of a name, `library._reprinted_run` decides by the evidence
-  the edition carries, in this order: the years of its collected ranges, the issue numbers it collects that a run
+  the edition carries (before the volume-order, writer and issues-only rules; only its own ComicVine volume's run
+  comes first), in this order: the years of its collected ranges, the issue numbers it collects that a run
   holds (the most), its ComicInfo `<Volume>` start year; without evidence (the collected list is often read later),
   the latest run begun by the edition's own year (`_begun_by`), never simply the run that started first. A run the AI
   finds keeps the AI's start year whatever its formats (`run_info.start_and_info`), and `organizer.own_series` files
