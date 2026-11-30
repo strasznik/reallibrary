@@ -226,7 +226,8 @@ def test_the_api_previews_and_queues_the_job(monkeypatch):
 
 def test_automatic_tags_over_the_limit_are_trimmed_and_come_back_on_undo(db):
     """At most ``MAX_AUTO_TAGS`` automatic tags: the series' universe first, then one the title names, then the rest
-    in order; the user's own tags, a user's merge target and a comic with a tag lock are never trimmed."""
+    in order; the user's own tags (not counted), a user's merge target and a comic with a tag lock are never
+    trimmed."""
     lib = Library(name="Comics", path="/nowhere/Comics", kind="comic")
     db.add(lib)
     db.flush()
@@ -241,20 +242,20 @@ def test_automatic_tags_over_the_limit_are_trimmed_and_come_back_on_undo(db):
 
     plan = universe_cleanup.make_plan(db)
     trimmed = sorted((i, n) for i, n in plan.trims)
-    assert trimmed == sorted([(crowd.id, "Flash"), (crowd.id, "Superman"), (crowd.id, "Wonder Woman"),
-                              (mine.id, "Batman"), (mine.id, "Superman")])
+    assert trimmed == sorted([(crowd.id, "Flash"), (crowd.id, "Superman"), (crowd.id, "Wonder Woman")])
     assert plan.after_names[crowd.id] == {"Justice League", "Aquaman", "Batman"}
-    assert plan.after_names[mine.id] == {"Qx Mine One", "Qx Mine Two", "Qx Mine Three"}
+    # the user's own tags are not counted: their two automatic tags stay
+    assert plan.after_names[mine.id] == {"Qx Mine One", "Qx Mine Two", "Qx Mine Three", "Batman", "Superman"}
     assert len(plan.after_names[locked.id]) == 5  # the user's lock: re-spelled by the merges, never trimmed
     assert plan.over_limit == {"before": 1, "after": 0, "limit": 3}  # more than 3 automatic: the crowd only
     preview = universe_cleanup.preview(db)
-    assert preview["trim"]["links"] == 5 and preview["trim"]["comics"] == 2
+    assert preview["trim"]["links"] == 3 and preview["trim"]["comics"] == 1
     assert preview["over_limit"]["before"] == 1
 
     ctx = Ctx()
     out = universe_cleanup.run(db, ctx, {"by": "admin"})
     assert not ctx.failed, ctx.failed
-    assert "5 over the limit trimmed" in out
+    assert "3 over the limit trimmed" in out
     after = _state(db)
     for comic_id, names in plan.after_names.items():  # the run does what the preview showed
         assert {n for k, n in after.get(comic_id, set()) if k == "tag"} == names, comic_id

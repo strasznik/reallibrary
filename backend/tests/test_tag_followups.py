@@ -167,10 +167,17 @@ def test_rename_and_remove_on_the_tags_page_leave_the_character(libs):  # noqa: 
         a.tags = [_row(db, "tag", "qx2hero"), _row(db, "character", "Qx2hero")]
         b.tags = [_row(db, "tag", "QX2HERO"), _row(db, "character", "Qx2hero")]
         db.flush()
-        tag_merge.merge(db, "Qx2 Hero", ["qx2hero"], by="tester", of_kind="tag")
+        tag_merge.merge(db, "Qx2 Hero", ["qx2hero"], by="tester", of_kind="tag", new_aliases=False)  # the Tags page
         db.flush()
         for c in (a, b):  # every spelling of the tag renamed, the character as it was
             assert _tags(c) == {"Qx2 Hero"} and _tags(c, "character") == {"Qx2hero"}
+        # a ComicVine match after the rename brings the character as it is (the rename made no alias for every kind)
+        from app.services.tag_merge import aliases
+
+        assert "qx2hero" not in aliases(db)
+        b.tags = [t for t in b.tags if t.kind != "character"]
+        set_tags(db, b, {"character": ["Qx2hero"]})
+        assert _tags(b, "character") == {"Qx2hero"} and _tags(b) == {"Qx2 Hero"}
         out = remove_from(db, "Qx2hero", [a.id], kind="tag")
         assert out["removed"] == 0  # the page of tags lists no tag of that name any more
         remove_from(db, "Qx2 Hero", [a.id], kind="tag")
@@ -274,5 +281,5 @@ def test_the_universe_list_has_no_name_a_universe_shares():
     # general franchises named by a plain word count only as a whole name ("The Crow" is no crow)
     assert universe_tags.find("The Crow") == ["The Crow"] and universe_tags.find("A crow at night") == []
     assert universe_tags.find("The Mask (1991)") == ["The Mask"] and universe_tags.find("Mask of Zorro") == ["Zorro"]
-    assert universe_tags.find("The Boys: Herogasm") == ["The Boys"]
-    assert universe_tags.canonical("john Constantine") == "Constantine"
+    assert universe_tags.find("The Boys: Example Story") == ["The Boys"]
+    assert universe_tags.canonical("peter Parker") == "Spider-Man"

@@ -199,7 +199,7 @@ export default function UniverseCleanup() {
           {!!data.trim.links && (
             <Rows
               title={t("Trimmed: more than {n} automatic tags", { n: data.over_limit.limit })}
-              hint={t("An item keeps at most {n} tags from automatic sources: its series' universe first, then one its title names, then the others. Your own tags always stay and count towards the limit. Items over the limit now: {a}; after: {b}.", { n: data.over_limit.limit, a: data.over_limit.before, b: data.over_limit.after })}
+              hint={t("An item keeps at most {n} tags from automatic sources: its series' universe first, then one its title names, then the others. Your own tags always stay and are not counted. Items over the limit now: {a}; after: {b}.", { n: data.over_limit.limit, a: data.over_limit.before, b: data.over_limit.after })}
               group={{ tags: data.trim.rows.length, comics: data.trim.comics, rows: data.trim.rows }}
             />
           )}

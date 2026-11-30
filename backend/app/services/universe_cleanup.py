@@ -14,7 +14,7 @@ made before that rule carries many other user tags (kind "tag"): slugs of every 
 * keep: a universe already written as this install writes it ("ok"); the user's own ("owner": the target of a merge
   the user made, or a name written with capitals outside Books libraries, which only a person or another tool's
   ComicInfo.xml writes; with ``owner_too``, on by default, such a name that spells a universe is merged too:
-  "john Constantine" -> "Constantine"); the subjects of books ("book_subject": every comic of the tag in a Books
+  "peter Parker" -> "Spider-Man"); the subjects of books ("book_subject": every comic of the tag in a Books
   library, e.g. "Fantasy" from the book AI; moved to the genres with ``books_to_genre``, on by default, a change of
   kind, nothing lost); a name the rules would remove but the user decided to keep on every comic it is on ("user",
   below);
@@ -26,8 +26,8 @@ The user's decisions on a comic are kept: where the user edited the comic's tags
 accepted the suggestion of that tag, a removed tag stays on that comic (merges still re-spell it). Then the default
 tags (``library.default_names``) are added to every comic without such a lock that lacks them after the above. Then
 each such comic keeps at most ``universe_tags.MAX_AUTO_TAGS`` automatic tags (``universe_tags.rank``: its series'
-universe first, then one its title names, then the rest by name); the names the user decided (owner, kept, user,
-accepted, a book subject kept) always stay and count towards the limit; the others are trimmed (``Plan.trims``, a
+universe first, then one its title names, then the rest by name) besides the names the user decided (owner, kept,
+user, accepted, a book subject kept), which always stay and are not counted; the others are trimmed (``Plan.trims``, a
 planned add is dropped instead). With ``dismiss_suggestions`` the tag suggestions still waiting for a name that is no
 tag any more are dismissed.
 
@@ -262,8 +262,8 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
                 have.add(fold(name))
                 after.setdefault(comic_id, set()).add(name)
 
-    # at most MAX_AUTO_TAGS automatic tags (``universe_tags.rank``): the user's decided names always stay, the
-    # automatic ones fill the room left, the series' own universe first; the rest is trimmed (a planned add is dropped)
+    # at most MAX_AUTO_TAGS automatic tags (``universe_tags.rank``, the series' own universe first) besides the
+    # user's decided names, which always stay and are not counted; the rest is trimmed (a planned add is dropped)
     trims: list[tuple[int, str]] = []
     dropped: set[tuple[int, str]] = set()
     over = {"before": 0, "after": 0, "limit": MAX_AUTO_TAGS}
@@ -274,10 +274,9 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
             continue
         if auto_before.get(comic_id, 0) > MAX_AUTO_TAGS:
             over["before"] += 1
-        decided = [n for n in names if tag_key(n) in mine[comic_id]]
         auto = [n for n in names if tag_key(n) not in mine[comic_id]]
         ranked = rank([sorted(auto, key=str.casefold)], series=own_series.get(comic_id, ()), title=c.title)
-        keep = ranked[:max(0, MAX_AUTO_TAGS - len(decided))]
+        keep = ranked[:MAX_AUTO_TAGS]  # the user's own names are not counted: only automatic tags are trimmed
         for name in ranked[len(keep):]:
             names.discard(name)
             if (comic_id, name) in planned:

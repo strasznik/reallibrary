@@ -282,7 +282,7 @@ def test_the_owners_series_and_tags_stay(net, books):
         c = db.get(Comic, books[1])
         c.series_name = "Saga of the owner"
         lock(c, "series_name")
-        lock(c, "default_tags")
+        lock(c, "default_tags", "genres")  # 1.3: the subjects are genres: the user's genres keep them out
     _lookup(books[1])
     with session_scope() as db:
         c = db.get(Comic, books[1])

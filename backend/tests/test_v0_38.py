@@ -51,10 +51,12 @@ def test_a_merged_name_gives_the_kept_tag_everywhere(libs, monkeypatch):  # noqa
     with session_scope() as db:
         # default tags from the series name
         c1 = db.get(Comic, ids[1])
+        c1.tags_defaulted = False  # 1.3: as a new item (an existing one gets no default tags from a scan)
         apply_default_tags(db, c1)
         assert "Zap Hero" in _names(c1) and "zapster" not in _names(c1)
         # scans (ComicInfo.xml / sidecar) and ComicVine
         c2 = db.get(Comic, ids[2])
+        c2.tags_defaulted = False  # 1.3: as a new item (its default tags come when it is filed)
         set_tags(db, c2, {"character": ["Zapster"]})
         apply_cv(db, c2, CvMetadata(status="matched", tags={"character": ["ZAPSTER"]}), c2.library, overwrite=False)
         # 1.3: the series' default tag "Zap Hero" (kind "tag") sits next to the character of that name

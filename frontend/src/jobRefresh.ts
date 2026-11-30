@@ -82,8 +82,8 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   // Dump proposals refreshed with the current rules
   dump_repropose: [...DUMP, "comic"],
   tag_cleanup_apply: [...LIBRARY, ...DUMP, "tag-merges", "tags-ignored", "universe-cleanup"],
-  tag_universe_cleanup: [...LIBRARY, ...DUMP, "tag-cleanup", "tag-merges", "tag-suggestions", "universe-cleanup"],
-  tag_universe_undo: [...LIBRARY, ...DUMP, "tag-cleanup", "tag-merges", "tag-suggestions", "universe-cleanup"],
+  tag_universe_cleanup: [...LIBRARY, ...DUMP, "tag-merges", "tag-suggestions", "universe-cleanup"],
+  tag_universe_undo: [...LIBRARY, ...DUMP, "tag-merges", "tag-suggestions", "universe-cleanup"],
   series_describe: ["series", "series-detail", "series-descriptions", "ai-usage"],
   author_bio: ["author", "ai-usage"],
   // the AI's book <-> audiobook suggestion

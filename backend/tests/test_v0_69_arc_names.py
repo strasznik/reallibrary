@@ -119,12 +119,16 @@ def test_a_different_comicvine_arc_keeps_its_prefix(libs):  # noqa: F811
         assert _arcs(comic)["Conquote"] == 690020 and other in comic.tags
 
 
-def test_ignored_clean_name_is_not_added(libs):  # noqa: F811
+def test_the_ignored_list_keeps_only_tags_away(libs):  # noqa: F811
+    """1.3: a name deleted on the Tags page is a tag the user does not want; a ComicVine story arc of that name is a
+    detail and still comes in (clean)."""
     with session_scope() as db:
         db.add(IgnoredTag(key="ignored quote", name="Ignored Quote"))
         comic = import_file(db, make_cbz(libs / "Comics" / "Ignquote" / "Ignquote 001.cbz"))
         set_tags(db, comic, {"arc": ['"Prefix" Ignored Quote']})
-        assert _arcs(comic) == {}
+        assert _arcs(comic) == {"Ignored Quote": None}
+        set_tags(db, comic, {"tag": ["Ignored Quote"]})
+        assert not any(t.kind == "tag" for t in comic.tags)
 
 
 # --- the start-up fix ------------------------------------------------------------------------------------------

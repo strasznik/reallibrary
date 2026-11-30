@@ -1705,7 +1705,7 @@ def merge_tags(body: TagMergeIn, db: Session = Depends(get_db), user: User = Dep
 
     def work(session: Session) -> dict:
         out = tag_merge.merge(session, body.target, body.members, by=user.username, proposal_id=body.proposal_id,
-                              sidecars_now=False, of_kind=body.kind)
+                              sidecars_now=False, of_kind=body.kind, new_aliases=body.kind is None)
         if proposal is not None:
             proposal.status, proposal.decided_at = "applied", utcnow()
         return out

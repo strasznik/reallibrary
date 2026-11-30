@@ -4072,7 +4072,7 @@ export const pl: Record<string, string> = {
   "split applied": "podział zastosowany",
   "Tags deleted: {a} ({b} comics changed)": "Usunięte tagi: {a} (zmienione komiksy: {b})",
   "Trimmed: more than {n} automatic tags": "Przycięte: więcej niż {n} tagi automatyczne",
-  "An item keeps at most {n} tags from automatic sources: its series' universe first, then one its title names, then the others. Your own tags always stay and count towards the limit. Items over the limit now: {a}; after: {b}.": "Pozycja zachowuje najwyżej {n} tagi ze źródeł automatycznych: najpierw uniwersum swojej serii, potem to, które wymienia tytuł, potem pozostałe. Twoje własne tagi zawsze zostają i wliczają się do limitu. Pozycje ponad limitem teraz: {a}; potem: {b}.",
+  "An item keeps at most {n} tags from automatic sources: its series' universe first, then one its title names, then the others. Your own tags always stay and are not counted. Items over the limit now: {a}; after: {b}.": "Pozycja zachowuje najwyżej {n} tagi ze źródeł automatycznych: najpierw uniwersum swojej serii, potem to, które wymienia tytuł, potem pozostałe. Twoje własne tagi zawsze zostają i nie są liczone. Pozycje ponad limitem teraz: {a}; potem: {b}.",
   "Trimmed over the limit: {n}": "Przycięte ponad limit: {n}",
   "Genres (comma separated)": "Gatunki (oddzielone przecinkami)",
   "e.g. Horror, Fantasy": "np. Horror, Fantasy",

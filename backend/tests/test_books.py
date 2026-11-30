@@ -132,11 +132,12 @@ def test_scan_books_library(libs):  # noqa: F811
         assert c.page_count == 3 and c.reading_direction == "ltr" and c.collected_status == "na"
         assert cover_path(c).exists() and c.cover_width == 480
         assert c.series is not None and c.series.name == "Discworld"
-        assert not c.tags  # no hero tags guessed from a book title
+        # 1.3: a new book gets its tag when it is filed, by its cycle only when the cycle is a universe as a whole
+        # (no hero tags guessed from a book title); then its automatic tags are decided
         from app.services.library import apply_default_tags
 
-        # 1.3: the scan job's backfill tags a book by its cycle only when the cycle is a universe as a whole
-        assert apply_default_tags(db, c) is True and [(t.kind, t.name) for t in c.tags] == [("tag", "Discworld")]
+        assert [(t.kind, t.name) for t in c.tags] == [("tag", "Discworld")] and c.tags_defaulted
+        assert apply_default_tags(db, c) is False
 
         c2 = scanner.process_file(db, lib, lone, lone.stat())
         assert c2.series_name == "Lonely Book" and c2.number is None  # its own series, like a one-shot

@@ -245,8 +245,10 @@ ones more sources agree on, then the sources' order. A new item's series univers
 ComicInfo.xml is read before the item is filed (`library._add_universes`). There is no record per tag of who added
 it: "automatic" means not decided by the user, i.e. not on an item with a tag lock (`tags`, `default_tags`), not an
 accepted suggestion (the tag page's "Add comics" records one too), not the target of a merge the user made and not a
-name written with capitals outside Books (`universe_cleanup`). "Tidy tags" trims automatic tags over the limit in the
-same order (`Plan.trims`), logged and undoable; nothing else ever removes a tag for the limit.
+name written with capitals outside Books (`universe_cleanup`). "Tidy tags" keeps at most the limit of automatic tags
+per item besides the user's (which are not counted there) and trims the rest in the same order (`Plan.trims`),
+logged and undoable; nothing else ever removes a tag for the limit. At import the limit counts every tag of the item
+(there is no record of who added a tag yet), so the user's own tags leave less room for automatic ones.
 
 **Automatic tags are decided once per item** (`Comic.tags_defaulted`): `library.assign_series` adds the default tags
 of a new file when it is filed (a Dump item gets them for its name in the Dump and again on accept, then it is marked);

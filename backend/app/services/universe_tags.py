@@ -234,9 +234,10 @@ def is_universe(name: str | None) -> bool:
 # --- the limit of automatic tags ------------------------------------------------------------------------------------
 
 # An item gets at most this many tags (kind "tag") from automatic sources: the series name's universes, ComicInfo.xml
-# <Tags>, the AI. An automatic source adds a tag only while the item carries fewer tags than this (the user's own
-# count too, and are never removed); the user adds any number by hand (the editors, the tag page, an accepted
-# suggestion). "Tidy tags" trims automatic tags beyond it (services/universe_cleanup.py).
+# <Tags>, a book series' universe. An automatic source adds a tag only while the item carries fewer tags than this
+# (there is no record of who added a tag, so the user's own count here; they are never removed); the user adds any
+# number by hand (the editors, the tag page, an accepted suggestion). "Tidy tags" keeps at most this many automatic
+# tags besides the user's own and trims the rest (services/universe_cleanup.py).
 MAX_AUTO_TAGS = 3
 
 

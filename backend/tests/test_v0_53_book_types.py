@@ -121,7 +121,7 @@ def test_ai_fill_answer_sets_type_and_marks_tags(books):
         filled = ai_fill.apply_book(book, {"confidence": 0.9, "book_type": "Tech", "tags": ["Linux"]}, "p1")
         assert "book_type" in filled and "tags" in filled and book.book_type == "Tech"
         locked = db.get(Comic, books[1])
-        lock(locked, "book_type", "default_tags")
+        lock(locked, "book_type", "genres")  # 1.3: the AI's themes are genres: the user's genres keep it out
         filled = ai_fill.apply_book(locked, {"confidence": 0.9, "book_type": "Tech", "tags": ["Linux"]}, "p1")
         assert "book_type" not in filled and "tags" not in filled and locked.book_type is None
 
@@ -132,17 +132,18 @@ def test_ai_tags_polish_existing_spelling_ignored_and_at_most_five(books):
         db.add(IgnoredTag(key="zz053 kryminał", name="Zz053 Kryminał"))
         db.flush()
         book = db.get(Comic, books[0])
-        owner = Tag(kind="tag", name="Zz053 Moje")
+        owner = Tag(kind="genre", name="Zz053 Moje")
         book.tags.append(owner)
         db.flush()
         added = book_types.add_ai_tags(db, book, ["zz053 literatura-FAKTU", "Zz053 Kryminal", "zz053 linux",
                                                  "zz053 a", "zz053 b", "zz053 c", "zz053 d", "zz053 e",
                                                  "HYBRID", 7])
         # the existing spelling, the deleted one skipped (diacritics too), the first letter upper case, 4 + the
-        # owner's own = 5 user tags; the owner's tag stays
+        # owner's own = 5 genres (1.3: the AI's themes are genres); the owner's genre stays
         assert added == ["Zz053 Literatura faktu", "Zz053 linux", "Zz053 a", "Zz053 b"]
-        assert owner in book.tags and len([t for t in book.tags if t.kind == "tag"]) == 5
-        lock(db.get(Comic, books[1]), "default_tags")
+        assert owner in book.tags and len([t for t in book.tags if t.kind == "genre"]) == 5
+        assert not any(t.kind == "tag" and t.name.startswith("Zz053 l") for t in book.tags)
+        lock(db.get(Comic, books[1]), "genres")
         assert book_types.add_ai_tags(db, db.get(Comic, books[1]), ["Zz053 X"]) == []
 
 
