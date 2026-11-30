@@ -317,10 +317,17 @@ def build_destination(db: Session, item: OrganizeItem, comic: Comic) -> Path | N
         parts = folder_parts(db, author=author, series=item.series, title=item.title or item.series, year=item.year,
                              publisher=item.publisher)
         return Path(library.path, *parts, group_file_name(db, item, comic) or comic.file_name)
+    # 1.3: a file that joins a library series goes to that series' folder: the template filled with the series' own
+    # name and publisher, as "Tidy up folders" files it (a proposal named "Example Hero" for "The Example Hero" never
+    # makes a second folder); the proposal's values only for a new series
+    joined = _joined_series(db, item, comic)
+    series_name = joined.name if joined is not None else item.series
+    publisher = (joined.publisher.name if joined is not None and joined.publisher is not None
+                 and joined.publisher.name.strip().lower() != UNKNOWN_PUBLISHER.lower() else None) or item.publisher
     # Names are made path-safe before templating: "Batman/Superman" is one folder, not two.
     values = {
-        "publisher": _safe_component(item.publisher or UNKNOWN_PUBLISHER),
-        "series": _safe_component(item.series or "Unknown Series"),
+        "publisher": _safe_component(publisher or UNKNOWN_PUBLISHER),
+        "series": _safe_component(series_name or "Unknown Series"),
         "year": str(item.year) if item.year else "",
         "number": format_number(item.number, item.format, library.kind, int(s["issue_padding"] or 3)),
         "format": FORMAT_LABEL.get(item.format, ""),
@@ -334,6 +341,16 @@ def build_destination(db: Session, item: OrganizeItem, comic: Comic) -> Path | N
     else:
         name = comic.file_name  # original name: often carries Vol./edition/scan details
     return Path(library.path, *folder_parts, name)
+
+
+def _joined_series(db: Session, item: OrganizeItem, comic: Comic) -> Series | None:
+    """The library series a Dump file joins on accept (``existing_series`` with the accept's own target), or None.
+    The proposal and the accept ask the same, so the folder shown is the folder used."""
+    if not (item.series or "").strip():
+        return None
+    with db.no_autoflush:
+        found = existing_series(db, item, comic, target=accept_target(db, item, comic))
+    return db.get(Series, found["id"]) if found and found.get("joins") else None
 
 
 def _key_of(item: OrganizeItem | None, comic: Comic) -> str:
@@ -668,7 +685,7 @@ def _stand_in(db: Session, item: OrganizeItem, comic: Comic):
         fmt = manga_format(fmt, True)
     return SimpleNamespace(
         id=comic.id, format=fmt, number_value=number_value(item.number), cv_volume_id=comic.cv_volume_id,
-        series_name=item.series or comic.series_name, library=library,
+        series_name=item.series or comic.series_name, library=library, collected_json=comic.collected_json,
         language=comic.language, title=item.title if item.title is not None else comic.title,
         year=item.year, volume=comic.volume, creators_json=comic.creators_json)
 
@@ -683,7 +700,7 @@ def _accept_run(db: Session, item: OrganizeItem, comic: Comic, key: str) -> Seri
 
 
 def run_target_series(db: Session, library_id: int, key: str, target: tuple[str, int], *,
-                      issues: bool = False) -> Series | None:
+                      issues: bool = False, comic=None) -> Series | None:
     """The library series an accept target names: the series itself, or the run of this name whose start year
     is that year (None: a new series ``key@year``). ``issues`` (0.46): the frame holds single issues: never
     a run of collected editions the run rule made a series of its own (``library._own_volume_run``; before: a
@@ -691,7 +708,7 @@ def run_target_series(db: Session, library_id: int, key: str, target: tuple[str,
     the user's)."""
     kind, value = target[0], target[1]
     if kind in ("own_year", "owner_own_year"):
-        return own_series(db, library_id, key, value, exclude=own_excluded(target))[0]
+        return own_series(db, library_id, key, value, exclude=own_excluded(target), comic=comic)[0]
     if kind == "series":
         series = db.get(Series, value)
         return series if series is not None and series.library_id == library_id else None
@@ -709,12 +726,26 @@ def own_excluded(target: tuple | None) -> frozenset[int]:
 
 
 def own_series(db: Session, library_id: int, key: str, year: int, *,
-               exclude=frozenset()) -> tuple[Series | None, str]:
+               exclude=frozenset(), comic=None) -> tuple[Series | None, str]:
     """0.44: the series of its own an AI run without evidence goes to: ``key@year`` (then ``key@year-2``, ...),
     the first such key that is free (returned to be created) or holds collected editions only (made by an
-    earlier file of the run: joined). Never a series that holds single issues. 0.45: never one of
+    earlier file of the run: joined). 1.3: a series of single issues of this name that started in that year is the
+    run itself when the edition's own evidence says so (``library._reprinted_run`` of ``comic``: its collected ranges,
+    issue numbers, ComicInfo volume year): it joins it. An AI's start year alone is no such evidence. 0.45: never one of
     ``exclude``, the library runs the run rule kept this run apart from (``_volume_dump_runs``: v01-v03
     of 2012-2016 are no part of ``key@2012`` holding v03/v04 of 2018, whatever its key says)."""
+    from .library import EARLY_SLACK, holds_issues
+
+    # 1.3: the collected editions of a run join the run's own issues: the series of single issues of this name that
+    # started in that year (``EARLY_SLACK``) is the run, unless the run rule kept this run apart from it
+    from .library import _reprinted_run
+
+    issues = [s for s in _library_runs(db, library_id, key)
+              if s.id not in exclude and s.year and abs(s.year - year) <= EARLY_SLACK and holds_issues(db, s)]
+    if issues and comic is not None:
+        best = _reprinted_run(db, comic, issues)
+        if best is not None:
+            return best, best.key
     n = 1
     while True:
         candidate = f"{key}@{year}" if n == 1 else f"{key}@{year}-{n}"
@@ -724,8 +755,6 @@ def own_series(db: Session, library_id: int, key: str, year: int, *,
         if series.id in exclude:
             n += 1
             continue
-        from .library import holds_issues
-
         if not holds_issues(db, series):
             return series, candidate
         n += 1
@@ -749,7 +778,8 @@ def existing_series(db: Session, item: OrganizeItem | None, comic: Comic, *,
     joins = bool(runs)
     if target is not None:  # 0.44: the frame's run (the run rule, the user's start year)
         series = run_target_series(db, item.library_id, key, target,
-                                   issues=(item.format or comic.format) not in VOLUME_FORMATS)
+                                   issues=(item.format or comic.format) not in VOLUME_FORMATS,
+                                   comic=_stand_in(db, item, comic))
         joins = series is not None
         if series is None and comic.cv_volume_id:
             series = db.scalar(select(Series).where(Series.library_id == item.library_id,

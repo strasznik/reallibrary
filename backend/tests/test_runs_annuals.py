@@ -103,3 +103,178 @@ def test_issues_an_owned_omnibus_reprints_are_not_missing():
     # an omnibus in another language holds none of this run's issues
     omnibus.language = "pl"
     assert not [m for m in missing_numbers(series, issues + [omnibus]) if m["source"] == "collected"]
+
+
+# --- collected editions join the run they reprint ---------------------------------------------------------------------
+
+def _series(db, lib, name, key, year):
+    s = Series(library_id=lib.id, name=name, key=key, year=year)
+    db.add(s)
+    db.flush()
+    return s
+
+
+def _issue(db, lib, s, n, year):
+    c = Comic(path=f"/nowhere/qx6/{s.key}-{n}-{year}.cbz", library_id=lib.id, file_name=f"{s.key}-{n}.cbz", file_ext="cbz",
+              series_id=s.id, series_name=s.name, format="issue", number=str(n), number_value=float(n), year=year)
+    db.add(c)
+    db.flush()
+    return c
+
+
+def test_a_collected_edition_joins_the_run_it_reprints(libs):  # noqa: F811
+    import json as _json
+
+    from app.services.library import _pick_run, _reprinted_run
+
+    with session_scope() as db:
+        lib = db.scalar(select(Library).where(Library.name == "Comics"))
+        old = _series(db, lib, "Qx6 Hero", "qx6hero", 1988)
+        new = _series(db, lib, "Qx6 Hero", "qx6hero@2016", 2016)
+        for n in (1, 2, 3):
+            _issue(db, lib, old, n, 1988)
+        for n in (20, 21):
+            _issue(db, lib, new, n, 2017)
+        omni = Comic(path="/nowhere/qx6/omni.cbz", library_id=lib.id, file_name="omni.cbz", file_ext="cbz",
+                     series_name="Qx6 Hero", format="omnibus", number="7", number_value=7.0, year=2024,
+                     collected_json=_json.dumps([{"title": "Qx6 Hero", "start": "18", "end": "23"}]))
+        db.add(omni)
+        db.flush()
+        # by the issue numbers it collects: the 2016 run (never simply the run that started first)
+        assert _pick_run(db, omni, lib, "qx6hero") == new
+        # by the year its list names
+        omni.collected_json = _json.dumps([{"title": "Qx6 Hero", "start": "1", "end": "6", "year": 1988}])
+        assert _reprinted_run(db, omni, [old, new]) == old
+        # a year no run of the library has: no guess by numbers
+        omni.collected_json = _json.dumps([{"title": "Qx6 Hero", "start": "1", "end": "3", "year": 2030}])
+        assert _reprinted_run(db, omni, [old, new]) is None
+        # numbers of issues decades older than the edition, or of a run begun after it, are no evidence
+        omni.collected_json = _json.dumps([{"title": "Qx6 Hero", "start": "1", "end": "3"}])
+        assert _reprinted_run(db, omni, [old, new]) is None  # the 1988 issues, for an edition of 2024
+        omni.year = 1989
+        assert _reprinted_run(db, omni, [old, new]) == old
+        omni.collected_json = _json.dumps([{"title": "Qx6 Hero", "start": "20", "end": "21"}])
+        assert _reprinted_run(db, omni, [old, new]) is None  # the 2016 run began after a 1989 edition
+        omni.year = 2024
+        # no evidence: the latest run begun by the edition's year
+        omni.collected_json = "[]"
+        assert _pick_run(db, omni, lib, "qx6hero") == new
+        omni.year = 1990
+        assert _pick_run(db, omni, lib, "qx6hero") == old
+        db.rollback()
+
+
+def test_an_ai_run_of_collected_editions_joins_its_issues():
+    from app.services.run_info import start_and_info
+
+    # the AI says the run started 1995; its TPBs came out 2008-2010: the run keeps 1995 (the issues' series)
+    assert start_and_info(1995, ["tpb", "tpb"], [2008, 2010]) == (1995, None)
+    assert start_and_info(None, ["tpb"], [2008]) == (2008, None)
+
+
+def test_own_series_is_the_issues_run_of_that_year(libs):  # noqa: F811
+    from app.services.organizer import own_series
+
+    with session_scope() as db:
+        lib = db.scalar(select(Library).where(Library.name == "Comics"))
+        run = _series(db, lib, "Qx7 Hero", "qx7hero@1995", 1995)
+        _issue(db, lib, run, 1, 1995)
+        tpb = Comic(path="/nowhere/qx7/tpb.cbz", library_id=lib.id, file_name="tpb.cbz", file_ext="cbz",
+                    series_name="Qx7 Hero", format="tpb", year=2004,
+                    collected_json='[{"title": "Qx7 Hero", "start": "1", "end": "6", "year": 1995}]')
+        assert own_series(db, lib.id, "qx7hero", 1995, comic=tpb) == (run, run.key)  # its list names the run
+        assert own_series(db, lib.id, "qx7hero", 1995, exclude=frozenset({run.id}), comic=tpb)[0] is None
+        # the AI's start year alone is no evidence: a series of its own (never the issues of that year)
+        tpb.collected_json = "[]"
+        assert own_series(db, lib.id, "qx7hero", 1995, comic=tpb) == (None, "qx7hero@1995-2")
+        db.rollback()
+
+
+def test_the_series_span():
+    from app.services.series_years import span
+
+    assert span(1995, [1995, 1996, 2001], "comic", 2026) == {"end_year": 2001, "ongoing": False}
+    assert span(2019, [2019, 2025], "comic", 2026) == {"end_year": None, "ongoing": True}
+    assert span(1995, [1995], "comic", 2026) == {"end_year": None, "ongoing": False}
+    assert span(1995, [2001], "book", 2026) == {"end_year": None, "ongoing": False}
+    assert span(None, [], "manga", 2026) == {"end_year": None, "ongoing": False}
+
+
+def test_a_dump_file_goes_to_the_folder_of_the_series_it_joins(libs):  # noqa: F811
+    from pathlib import Path
+
+    from app.services import organizer
+
+    with session_scope() as db:
+        lib = db.scalar(select(Library).where(Library.name == "Comics"))
+        first = import_file(db, make_cbz(libs / "Comics" / "The Qx8 Hero" / "The Qx8 Hero 001 (2001).cbz"))
+        assert first.series_id
+        dump = import_file(db, make_cbz(libs / "Dump" / "Qx8 Hero 002 (2001).cbz"))
+        item = organizer.propose(db, dump)
+        item.library_id, item.series, item.number, item.format = lib.id, "Qx8 Hero", "2", "issue"
+        db.flush()
+        assert organizer.existing_series(db, item, dump)["id"] == first.series_id
+        dest = organizer.build_destination(db, item, dump)
+        assert "The Qx8 Hero" in Path(dest).parts
+        db.rollback()
+
+
+# --- "Series to put right" ---------------------------------------------------------------------------------------------
+
+def test_series_fix_proposals_and_their_clicks(libs):  # noqa: F811
+    import json as _json
+
+    from app.main import app
+    from app.services import series_fixes, series_rules
+    from tests.test_delete_tag import H, _client
+
+    with session_scope() as db:
+        lib = db.scalar(select(Library).where(Library.name == "Comics"))
+        mixed = _series(db, lib, "Qx9 Hero Annual", "qx9heroannual", 1994)
+        for y in (1994, 1995):
+            c = _issue(db, lib, mixed, 1, y)
+            c.series_name = mixed.name
+        year = _series(db, lib, "Qx10 Hero Annual", "qx10heroannual", 1990)  # the volume's start, not the annual's
+        _issue(db, lib, year, 1997, None).series_name = year.name  # numbered by its year
+        run = _series(db, lib, "Qx11 Hero", "qx11hero", 2010)
+        for n in (1, 2):
+            _issue(db, lib, run, n, 2010)
+        tpbs = _series(db, lib, "Qx11 Hero", "qx11hero@2014", 2014)
+        series_rules.lock_year(tpbs, 2014, series_rules.RULE)
+        db.add(Comic(path="/nowhere/qx11/tpb1.cbz", library_id=lib.id, file_name="tpb1.cbz", file_ext="cbz",
+                     series_id=tpbs.id, series_name="Qx11 Hero", format="tpb", number="1", number_value=1.0,
+                     year=2014, collected_json=_json.dumps([{"title": "Qx11 Hero", "start": "1", "end": "6"}])))
+        mine = _series(db, lib, "Qx12 Hero Annual", "qx12heroannual", 1990)
+        for y in (1990, 1991, 1999):
+            _issue(db, lib, mine, 1, y).series_name = mine.name
+        series_rules.lock_name(mine, series_rules.OWNER)  # the user's: never proposed
+        db.commit()
+        ids = {"mixed": mixed.id, "year": year.id, "tpbs": tpbs.id, "run": run.id, "mine": mine.id}
+        out = series_fixes.proposals(db)
+        mine_items = {it["id"]: it for it in out["items"] if it["series"]["id"] in ids.values()}
+        assert set(mine_items) == {f"annual_split:{mixed.id}", f"annual_year:{year.id}", f"collected_join:{tpbs.id}"}
+        assert mine_items[f"collected_join:{tpbs.id}"]["target"]["id"] == run.id
+        assert out["skipped_decided"] >= 1
+    admin = _client(app, "fix-admin", admin=True)
+    try:
+        listed = admin.get("/api/series-fixes").json()
+        assert f"annual_split:{ids['mixed']}" in {it["id"] for it in listed["items"]}
+        res = admin.post("/api/series-fixes/apply", json={"id": f"collected_join:{ids['tpbs']}"}, headers=H)
+        assert res.status_code == 200, res.text
+        res = admin.post("/api/series-fixes/apply", json={"id": f"annual_year:{ids['year']}"}, headers=H)
+        assert res.status_code == 200, res.text
+        res = admin.post("/api/series-fixes/apply", json={"id": f"annual_split:{ids['mixed']}"}, headers=H)
+        assert res.status_code == 200, res.text
+        again = admin.post("/api/series-fixes/apply", json={"id": f"annual_split:{ids['mixed']}"}, headers=H)
+        assert again.status_code == 409  # done: gone from the list
+        undo = admin.get("/api/series-fixes").json()["undo"]
+        assert [u["series_id"] for u in undo if u["id"] == f"annual_split:{ids['mixed']}"] == [ids["mixed"]]
+        res = admin.post(f"/api/series-fixes/undo/annual_split:{ids['mixed']}", headers=H)
+        assert res.status_code == 200, res.text
+    finally:
+        admin.__exit__(None, None, None)
+    with session_scope() as db:
+        assert db.get(Series, ids["tpbs"]) is None  # joined into the run of issues
+        assert db.scalar(select(Comic).where(Comic.file_name == "tpb1.cbz")).series_id == ids["run"]
+        assert db.get(Series, ids["year"]).year == 1997
+        assert {c.year for c in db.scalars(select(Comic).where(Comic.series_id == ids["mixed"]))} == {1994, 1995}

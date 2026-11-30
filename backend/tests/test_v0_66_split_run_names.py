@@ -98,14 +98,12 @@ def test_split_keeps_the_frame_name_and_gives_each_run_its_start_year(libs, answ
     with session_scope() as db:
         # the AI panel: the series name the split writes, no note for "Spel (1995)"
         runs = next(a for a in ai_frames.listing(db) if a["id"] == rid)["payload"]["runs"]
-        # 0.66: runs of collected editions start with their first edition; the AI's
-        # year is when the issues came out (information)
+        # 1.3: every run starts in the AI's year (0.66 used the first edition's)
         assert [(r["series"], r["start"], r["issues_from"], r["note"]) for r in runs] == \
-            [("Spel", 2008, 1995, None), ("Spel", 2018, 2017, None), ("Spel", 2025, 2024, None)]
+            [("Spel", 1995, None, None), ("Spel", 2017, None, None), ("Spel", 2024, None, None)]
         out = manage.frame_ai_split(rid, db=db, user=OWNER)
         assert out["applied"] and not out["errors"] and out["edited"] == 8
-    years = {"TPB": 2008, "(2018)": 2018, "(2019)": 2018, "(2025)": 2025, "(2026)": 2025}
-    issues = {2008: 1995, 2018: 2017, 2025: 2024}
+    years = {"TPB": 1995, "(2018)": 2017, "(2019)": 2017, "(2025)": 2024, "(2026)": 2024}  # 1.3: the AI's starts
     with session_scope() as db:
         listed = _listed(db)
         for stem, (item_id, _cid) in files.items():
@@ -113,12 +111,11 @@ def test_split_keeps_the_frame_name_and_gives_each_run_its_start_year(libs, answ
             want = next(y for k, y in years.items() if k in stem)
             assert it.series == "Spel" and it.run_year == want  # never "Spel (1995)"
             assert set(json.loads(it.edited_json)) == {"run_year", "run_own"}  # the series was not touched
-            assert json.loads(it.run_info_json) == {"issues_from": issues[want], "name": f"Spel ({issues[want]})",
-                                                    "collects": "x", "source": "ai_split"}
+            assert it.run_info_json is None
             entry = listed[item_id]
             # what the frame shows: Start year filled, "New series: Spel (1995)", no library series offered
             assert (entry["run_year"], entry["run_year_hint"], entry["new_run_year"]) == (want, want, want)
-            assert entry["run_info"]["issues_from"] == issues[want]
+            assert not entry.get("run_info")
             assert entry["existing_series"] is None
             assert organizer.run_label(entry["group"]) == f"o{want}"
             assert entry["group"].split("|")[2] == "spel"  # the frame's own series key
@@ -127,13 +124,12 @@ def test_split_keeps_the_frame_name_and_gives_each_run_its_start_year(libs, answ
     with session_scope() as db:
         made = {s.key: (s.name, s.year, s.year_locked_by, (run_info.loads(s.run_info_json) or {}).get("issues_from"))
                 for s in db.scalars(select(Series).where(Series.key.like("spel%")))}
-        assert made == {"spel": ("Spel", 2026, None, None), "spel@2008": ("Spel", 2008, "owner", 1995),
-                        "spel@2018": ("Spel", 2018, "owner", 2017), "spel@2025": ("Spel", 2025, "owner", 2024)}
-        # the series page sends it; the start year looks right to the year hint (its first edition)
-        wid = db.scalar(select(Series.id).where(Series.key == "spel@2008"))
+        assert made == {"spel": ("Spel", 2026, None, None), "spel@1995": ("Spel", 1995, "owner", None),
+                        "spel@2017": ("Spel", 2017, "owner", None), "spel@2024": ("Spel", 2024, "owner", None)}
+        # the series page: the run's start year (1.3: the AI's, no separate "issues from")
+        wid = db.scalar(select(Series.id).where(Series.key == "spel@1995"))
         page = library_api.get_series(wid, db=db, user=db.scalar(select(User)))
-        assert page["run_info"]["issues_from"] == 1995 and page["year"] == 2008
-        assert not (page["year_hint"] or {}).get("year")
+        assert not page.get("run_info") and page["year"] == 1995
         assert db.scalar(select(Comic.id).where(Comic.series_id == old)) is not None  # the issue stays
 
 
@@ -164,17 +160,17 @@ def test_a_described_run_never_becomes_a_series_name(libs, answer):  # noqa: F81
     with session_scope() as db:
         runs = next(a for a in ai_frames.listing(db) if a["id"] == rid)["payload"]["runs"]
         assert [(r["series"], r["note"], r["start"], r["issues_from"]) for r in runs] == [
-            ("The Mightier Thud", THUD_NOTE, 2011, 1962), ("The Mightier Thud", None, 2016, 2015)]
+            ("The Mightier Thud", THUD_NOTE, 1962, None), ("The Mightier Thud", None, 2015, None)]
         assert not manage.frame_ai_split(rid, db=db, user=OWNER)["errors"]
     with session_scope() as db:
         assert {db.get(OrganizeItem, i).series for i in item_ids} == {"The Mightier Thud"}
-        assert {db.get(OrganizeItem, i).run_year for i in item_ids} == {2011, 2016}
+        assert {db.get(OrganizeItem, i).run_year for i in item_ids} == {1962, 2015}  # 1.3: the AI's starts
     _accept_all(item_ids)
     with session_scope() as db:
         made = {s.key: (s.name, s.year, s.year_locked_by, len(s.comics))
                 for s in db.scalars(select(Series).where(Series.key.like("%thud%")))}
-        assert made["mightierthud@2011"] == ("The Mightier Thud", 2011, "owner", 2)
-        assert made["mightierthud@2016"] == ("The Mightier Thud", 2016, "owner", 2)
+        assert made["mightierthud@1962"] == ("The Mightier Thud", 1962, "owner", 2)
+        assert made["mightierthud@2015"] == ("The Mightier Thud", 2015, "owner", 2)
         assert made["thud"][3] == 1  # nothing went into "Thud"
         assert not any("tales" in k for k in made)
 
@@ -222,10 +218,9 @@ def test_the_series_page_split_names_runs_after_the_series(libs):  # noqa: F811
         out = run_split.apply_groups(db, series, [
             {"name": "Speld (1995)", "year": 1995, "comic_ids": [ids["Speld Vol 1 TPB (2008)"], ids["Speld Vol 2 TPB (2008)"]]},
             {"name": "Thud (Tales Into Mystery #41 onward)", "year": 2017, "comic_ids": [ids["Speld v01 (2018)"]]}])
-        # 0.66: a run of collected editions starts with its first edition (2018), the AI's 2017 is information
-        assert [(m["name"], m["year"]) for m in out["series"]] == [("Speld", 2018)]
+        # 1.3: the run keeps the AI's start (0.66 used its first edition, 2018)
+        assert [(m["name"], m["year"]) for m in out["series"]] == [("Speld", 2017)]
         moved = db.get(Series, out["series"][0]["id"])
-        assert moved.key == "speld@2018" and moved.year_locked_by == "owner"
-        assert run_info.loads(moved.run_info_json)["issues_from"] == 2017
-        assert run_info.loads(series.run_info_json)["issues_from"] == 1995  # the run that stays: its information
+        assert moved.key == "speld@2017" and moved.year_locked_by == "owner"
+        assert run_info.loads(moved.run_info_json) is None and run_info.loads(series.run_info_json) is None
         assert series.year == 2008  # its start year is not changed

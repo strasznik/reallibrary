@@ -31,7 +31,7 @@ import { readView, writeView, type SeriesView } from "../seriesTable";
 import SeriesRef, { SeriesMeta } from "../components/SeriesRef";
 import WrapInput from "../components/WrapInput";
 import { useRun, useToast } from "../components/Toast";
-import { bytes, cx, languageLabel, numberLabel } from "../util";
+import { bytes, cx, languageLabel, numberLabel, yearSpan } from "../util";
 import { getLang, t } from "../i18n";
 import { useCapability } from "../components/useCapability";
 import WebSources from "../components/WebSources";
@@ -300,7 +300,7 @@ export default function SeriesPage() {
           </div>
           <h1>
             {s.name}
-            {s.year && <span className="muted"> ({s.year})</span>}
+            {s.year && <span className="muted"> ({yearSpan(s)})</span>}
             {s.same_label && <span className="muted"> · #{s.id}</span>}
             {s.brief && <SeriesMeta s={{ ...s.brief, authors: [], comics: undefined, count: undefined }} />}
           </h1>

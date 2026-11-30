@@ -34,7 +34,7 @@ from ..services.comicvine import ComicVine, ComicVineError
 from ..services.coverage import edition_label, issue_notes, series_coverage
 from ..services.filename_parser import natural_key, normalize_number, number_value, series_key
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
-from ..settings_store import get_setting, provider_chain
+from ..settings_store import get_setting, provider_chain, set_setting
 from ..services import book_pages, run_info
 from ..services import series_cover, variants
 from ..services.missing import missing_numbers
@@ -198,6 +198,9 @@ def _series_payload(db: Session, user: User, series_list: list[Series],
 
     clash = same_labels(db, series_list)  # 0.46: two series shown as one "Name (year)": the card adds " · #id"
     noted = _noted(db, user, "series", [s.id for s in series_list])  # 0.90: the user's notes (database only)
+    from ..services import series_years
+
+    libs_kind = dict(db.execute(select(Library.id, Library.kind)).all())
     out = []
     for s in series_list:
         comics = series_order(comics_by_series.get(s.id, []))
@@ -217,6 +220,8 @@ def _series_payload(db: Session, user: User, series_list: list[Series],
             "publisher": publishers.get(s.publisher_id) if s.publisher_id else None,
             "publisher_id": s.publisher_id or 0,
             "year": s.year,
+            # 1.3: "1995–2001" / "2019–ongoing" (services/series_years.py, the card rows only)
+            **series_years.span(s.year, [c.year for c in comics], libs_kind.get(s.library_id)),
             "same_label": s.id in clash,
             "count": len(comics),
             "read_count": read,
@@ -472,6 +477,7 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
         "publisher": s.publisher.name if s.publisher else None,
         "publisher_id": s.publisher_id or 0,
         "year": s.year,
+        **_series_span(s, comics),
         "year_locked": bool(s.year_locked),
         "year_locked_by": s.year_locked_by if s.year_locked else None,
         "same_label": bool(_same_label(db, s)),  # 0.46: another series of the library shows this "Name (year)"
@@ -1240,6 +1246,76 @@ def _join_own_notes(db: Session, series_id: int, user: User) -> None:
         own_files.settle_now(db, own_files.KIND_SERIES, series_id)
 
 
+# --- 1.3: "Series to put right": proposals for series made under older rules (services/series_fixes.py) ---------
+
+SPLIT_LOG = "_series_fix_splits"  # the last annual splits applied here, for their Undo: [{"id", "series_id", "log"}]
+
+
+@router.get("/series-fixes")
+def series_fixes_list(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    from ..services import series_fixes
+
+    out = series_fixes.proposals(db)
+    done = get_setting(db, SPLIT_LOG) or []
+    out["undo"] = [{"id": d["id"], "series_id": d["series_id"], "name": d.get("name")} for d in done
+                   if isinstance(d, dict)][-10:]
+    return out
+
+
+class SeriesFixIn(BaseModel):
+    id: Annotated[str, Field(max_length=64)]
+
+
+@router.post("/series-fixes/apply")
+def series_fix_apply(body: SeriesFixIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """One proposal, the user's click: looked up again first (409 when the series changed), then done by the tool
+    the series page uses (split by runs, the start year, join runs), each with its own undo."""
+    from ..services import series_fixes, series_merge, series_rules
+    from ..services.run_split import apply_groups
+
+    kind, _, raw = body.id.partition(":")
+    if kind not in series_fixes.KINDS or not raw.isdigit():
+        raise HTTPException(400, "Unknown proposal")
+
+    def work(session: Session) -> dict:
+        item = series_fixes.find(session, body.id)
+        series = _series_or_gone(session, int(raw))
+        if kind == series_fixes.ANNUAL_SPLIT:
+            out = apply_groups(session, series, series_fixes.split_groups(session, series))
+            log = out.pop("log", None)
+            if log:
+                done = [d for d in (get_setting(session, SPLIT_LOG) or []) if isinstance(d, dict)][-19:]
+                set_setting(session, SPLIT_LOG, [*done, {"id": body.id, "series_id": series.id,
+                                                                        "name": series.name, "log": log}])
+            return out | {"comic_ids": out.get("comic_ids") or []}
+        if kind == series_fixes.ANNUAL_YEAR:
+            series_rules.lock_year(series, item["year"], series_rules.OWNER)
+            return {"series_id": series.id, "year": item["year"], "comic_ids": []}
+        target = series if kind == series_fixes.ANNUAL_JOIN else _series_or_gone(session, item["target"]["id"])
+        sources = [x["id"] for x in item["sources"]] if kind == series_fixes.ANNUAL_JOIN else [series.id]
+        return series_merge.merge_many(session, target, sources, by=user.username, kind="join")
+
+    return _series_write(db, work)
+
+
+@router.post("/series-fixes/undo/{split_id}")
+def series_fix_undo(split_id: str, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """Takes an annual split made here back (``run_split.undo_groups``); joins are undone under Recent merges."""
+    from ..services.run_split import undo_groups
+
+    done = [d for d in (get_setting(db, SPLIT_LOG) or []) if isinstance(d, dict)]
+    entry = next((d for d in done if d.get("id") == split_id), None)
+    if entry is None:
+        raise HTTPException(404, "Not found")
+
+    def work(session: Session) -> dict:
+        out = undo_groups(session, entry["log"])
+        set_setting(session, SPLIT_LOG, [d for d in done if d.get("id") != split_id])
+        return out | {"comic_ids": out.get("comic_ids") or []}
+
+    return _series_write(db, work)
+
+
 class SeriesMergeManyIn(BaseModel):
     target_id: DbId
     source_ids: IdList
@@ -1665,6 +1741,12 @@ class TagMergeIn(BaseModel):
     members: list[str]
     proposal_id: DbId | None = None  # the AI proposal this merge decides (marked applied)
     kind: Annotated[str | None, Field(pattern="^[a-z]{1,16}$")] = None  # 1.3: the Tags page: "tag" only
+
+
+def _series_span(s: Series, comics) -> dict:
+    from ..services import series_years
+
+    return series_years.span(s.year, [c.year for c in comics if not c.missing], s.library.kind)
 
 
 def _tag_write(db: Session, work):

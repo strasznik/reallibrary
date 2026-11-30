@@ -115,19 +115,16 @@ def test_a_run_without_evidence_becomes_its_own_series(libs, answer):  # noqa: F
         rows = [(db.get(OrganizeItem, i), db.get(OrganizeItem, i).comic) for i in item_ids]
         groups = organizer.dump_group_keys(db, rows)
         labels = {organizer.run_label(groups[c.id]) for _, c in rows}
-        # 0.66: a run of collected editions starts with its first edition (2011,
-        # 2009), the AI's 1991 / 2008 stay as information on the run
-        assert labels == {"o2011", "o2009"}
-        assert all(it.run_year in (2011, 2009) for it, _ in rows)
-        assert {json.loads(it.run_info_json)["issues_from"] for it, _ in rows} == {1991, 2008}
+        # 1.3: every run keeps the AI's start (1991, 2008); without evidence it is never the library's issues
+        assert labels == {"o1991", "o2008"}
+        assert all(it.run_year in (1991, 2008) for it, _ in rows)
     _accept_all(item_ids)
     with session_scope() as db:
         assert db.scalar(select(Comic.id).where(Comic.series_id == old_id, Comic.format == "tpb")) is None
-        own91 = db.scalar(select(Series).where(Series.key == "xaia@2011"))
-        own08 = db.scalar(select(Series).where(Series.key == "xaia@2009"))
-        assert own91 is not None and own91.year == 2011 and own91.id != old_id and own91.year_locked
-        assert json.loads(own91.run_info_json)["issues_from"] == 1991
-        assert own08 is not None and own08.year == 2009
+        own91 = db.scalar(select(Series).where(Series.key == "xaia@1991"))
+        own08 = db.scalar(select(Series).where(Series.key == "xaia@2008"))
+        assert own91 is not None and own91.year == 1991 and own91.id != old_id and own91.year_locked
+        assert own08 is not None and own08.year == 2008
         assert len(list(db.scalars(select(Comic).where(Comic.series_id == own91.id)))) == 2
 
 
@@ -148,7 +145,7 @@ def test_the_same_run_joins_with_a_comicvine_start_year(libs, answer, monkeypatc
     with session_scope() as db:
         joined = list(db.scalars(select(Comic).where(Comic.series_id == old_id, Comic.format == "tpb")))
         assert len(joined) == 2  # the two 1991 collections joined the run that holds their issues
-        assert db.scalar(select(Series).where(Series.key == "xaib@2009")) is not None  # 0.66: its first edition
+        assert db.scalar(select(Series).where(Series.key == "xaib@2008")) is not None  # 1.3: the AI's run start
 
 
 def test_a_one_book_comicvine_volume_is_no_evidence(libs, monkeypatch):  # noqa: F811

@@ -385,6 +385,22 @@ goes to its run by ComicVine volume, by a year in "Series volume", else the late
   single issue whose run start is known joins a collected-editions-only series whose year fits
   (`library._collected_of_run`).
 - Among several possible runs, one sharing a writer wins; a different writer alone never splits.
+- Collected editions belong with their run (1.3, replacing 0.66's "a run of collected editions only starts with its
+  first edition"): a TPB, omnibus or story arc joins the series of the run it reprints, together with that run's
+  single issues and other editions. Among several runs of a name, `library._reprinted_run` decides by the evidence
+  the edition carries, in this order: the years of its collected ranges, the issue numbers it collects that a run
+  holds (the most), its ComicInfo `<Volume>` start year; without evidence (the collected list is often read later),
+  the latest run begun by the edition's own year (`_begun_by`), never simply the run that started first. A run the AI
+  finds keeps the AI's start year whatever its formats (`run_info.start_and_info`), and `organizer.own_series` files
+  it into the series of single issues of that start year when the edition's own evidence names that run
+  (`_reprinted_run`; the AI's year alone is no evidence: then a series of its own; the run rule's repeated volume
+  numbers still keep runs apart, `own_excluded`; the issues' series keeps its own year lock). A Dump file goes to the folder of the series
+  it joins: `build_destination` fills the template with that series' name and publisher, as "Tidy up folders" does
+  (`organizer._joined_series`, the same target the accept uses). Existing series made by the old rule are proposed,
+  never moved: Admin -> Tools -> "Series to put right" (`services/series_fixes.py`).
+- The years a series ran (`services/series_years.py`): its start year, then the year of the latest item held, or
+  "ongoing" when that item is from this year or last year; database only (ComicVine's volume data holds no end
+  year), comic and manga libraries only. Locked start years are shown as they are.
 - Annuals (1.3): every year of an annual series ("annual" as a whole word of the series name, `library.is_annual`) is a
   run of its own, decided before the ComicVine volume (one ComicVine volume often lists every year): `annual_year`
   (the file's year, or a number that is a year, "Annual 1995") picks the run of that start year or starts
@@ -778,8 +794,9 @@ The Dump (inbox):
   (volume order, year spread, unnumbered books, other titles, no writer in common) are asked to an AI with web search;
   "several" becomes a split proposal; the accept asks for an unchecked frame. `services/mixed_runs.py` gives
   deterministic evidence for series of single issues; `services/run_split.py` ("Split by runs", with undo),
-  `services/run_join.py` ("Join runs"), `services/run_info.py` (a run of collected editions starts with its first
-  edition; the AI's earlier issue year is kept as info).
+  `services/run_join.py` ("Join runs"), `services/run_info.py` (a run's start year; until 1.3 a run of collected
+  editions started with its first edition), `services/series_fixes.py` ("Series to put right": click-to-accept
+  proposals for annual series and collected-only series made under older rules; the decided ones left out).
 
 Series, names and tags:
 

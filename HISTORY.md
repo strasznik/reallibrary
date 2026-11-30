@@ -25,6 +25,10 @@ the 0.x versions below are the history before it.
 
 - Collected editions show which issues they reprint next to their format on the card ("#7–12"). On a series page, single issues that an omnibus or TPB you own reprints are no longer counted as missing: their placeholder says where you have them ("You have it in omnibus v02").
 
+- Collected editions belong with their run: a TPB or omnibus joins the series of the run it reprints, next to that run's single issues and its other editions, chosen by the issues it collects (their years and numbers) or its ComicInfo volume year, else the latest run begun by its year. This replaces the earlier rule that put a run made only of collected editions into a series of its own starting in the year of its first edition. A file accepted from the Dump goes to the folder of the series it joins, spelled as that series is.
+- Series show the years they ran: "1995–2001", or "2019–ongoing" while the latest item you have is from this year or last year.
+- Admin → Tools → "Series to put right": a list of series made by older rules, each put right only by your click: annuals of several years split by year (with Undo), an annual's start year, the same annual year filed twice, and collected-edition series joined to the run of issues they reprint. Series you named, dated or merged yourself are left out.
+
 ### Fixes
 - Tags made from every word of a series name ("amazing-spider-man", "daredevil-comics") are no longer added to new items.
 - Renaming or deleting a tag on the Tags page changes only that tag: a ComicVine character, team or story arc of the same name stays, and a deleted tag no longer keeps the character of that name away from later ComicVine matches. Rename and delete are offered only for tags.

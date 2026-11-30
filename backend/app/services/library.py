@@ -778,7 +778,9 @@ def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series |
             # 0.45: a copy of a book a run of collected editions holds goes there, never to the series of
             # single issues ("Omnibus Vol. 2 (2024)" next to the run's undated "Omnibus v02")
             return dupes[0]
-        return min(with_collected or free, key=lambda s: s.year or 9999)
+        # 1.3: a collected edition joins the run it reprints (its issues and its other editions), never simply the
+        # run that started first
+        return _reprinted_run(db, comic, free) or _begun_by(with_collected or free, comic)
     if comic.cv_volume_id:
         same = [s for s in runs if s.cv_volume_id == comic.cv_volume_id]
         if same:
@@ -803,6 +805,68 @@ def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series |
     # the latest run that had begun by then (EARLY_SLACK: a cover date may run a year ahead of the start)
     started = [s for s in fits if (s.year or 0) <= comic.year + EARLY_SLACK]
     return max(started, key=lambda s: s.year or 0) if started else min(fits, key=lambda s: s.year or 9999)
+
+
+REPRINT_SPAN = 10  # 1.3: years between issues and the collected edition that reprints them, for number evidence
+
+
+def _reprinted_run(db: Session, comic, runs: list[Series]) -> Series | None:
+    """1.3: the run a collected edition reprints, by the evidence it carries, in this order: the years of its
+    collected ranges ("Example Hero (1995) #1-6": the run that started then, ``EARLY_SLACK``), the issue numbers it
+    collects that a run of single issues holds (the most of them; a run begun after the edition, and issues more than
+    ``REPRINT_SPAN`` years older than it, do not count), the start year its ComicInfo ``<Volume>`` names.
+    None: no evidence (often while the collected list is still to be read; "Split by runs" / the series clean-up
+    proposals fix a guess later)."""
+    from .coverage import _belongs, _range_numbers
+
+    if getattr(comic, "id", None) is not None:
+        runs = [s for s in runs if not _only_comic(db, s, comic)]  # a series made of this file alone is no evidence
+    if not runs:
+        return None
+    try:
+        ranges = [r for r in json.loads(getattr(comic, "collected_json", None) or "[]") if isinstance(r, dict)]
+    except ValueError:
+        ranges = []
+    name = getattr(comic, "series_name", None) or ""
+    own = [r for r in ranges if r.get("start") is not None and _belongs(r.get("title"), name)]
+    years = {r["year"] for r in own if isinstance(r.get("year"), int) and r["year"] >= 1930}
+    if years:
+        near = [(min(abs(s.year - y) for y in years), s) for s in runs if s.year]
+        near = [(d, s) for d, s in near if d <= EARLY_SLACK]
+        # the list names the run's year: that run or none (another run's equal numbers are no evidence then)
+        return min(near, key=lambda pair: (pair[0], pair[1].year, pair[1].id))[1] if near else None
+    numbers = {n for r in own for n in _range_numbers(r)}
+    edition_year = getattr(comic, "year", None)
+    if numbers:
+        held = {}
+        for s in runs:
+            if edition_year and s.year and s.year > edition_year + EARLY_SLACK:
+                continue  # a run that began after the edition was printed is not what it reprints
+            rows = db.execute(select(Comic.number_value, Comic.year).where(
+                Comic.series_id == s.id, Comic.id != getattr(comic, "id", None), Comic.special.is_(False),
+                Comic.number_value.is_not(None), *_issue_rows())).all()
+            # equal numbers of a run decades older are a coincidence of numbering, not the reprinted issues
+            mine = {n for n, y in rows if not (edition_year and y and y < edition_year - REPRINT_SPAN)}
+            if overlap := len(mine & numbers):
+                held[s.id] = (overlap, s)
+        if held:
+            return max(held.values(), key=lambda pair: (pair[0], pair[1].year or 0))[1]
+    volume = getattr(comic, "volume", None)
+    if volume and volume >= 1930:
+        same = [s for s in runs if s.year and abs(s.year - volume) <= EARLY_SLACK]
+        if same:
+            return min(same, key=lambda s: (abs(s.year - volume), s.id))
+    return None
+
+
+def _begun_by(runs: list[Series], comic) -> Series:
+    """1.3: without evidence of the run it reprints, a collected edition goes to the latest run that had begun by
+    its own year (an edition is printed after the issues it collects), else the earliest one."""
+    year = getattr(comic, "year", None)
+    begun = [s for s in runs if s.year and year and s.year <= year + EARLY_SLACK]
+    if begun:
+        return max(begun, key=lambda s: (s.year, -s.id))
+    return min(runs, key=lambda s: (s.year or 9999, s.id))
 
 
 def _creators(text: str | None) -> dict:
@@ -956,7 +1020,8 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
         # starts in that year, else a new one starting then
         from .organizer import run_target_series
 
-        series = run_target_series(db, library.id, key, target, issues=comic.format not in VOLUME_FORMATS)
+        series = run_target_series(db, library.id, key, target, issues=comic.format not in VOLUME_FORMATS,
+                                   comic=comic)
         if series is None and target[0] in ("year", "owner_year", "own_year", "owner_own_year"):
             start = target[1]
         elif series is None:
@@ -985,16 +1050,18 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
         if target is not None and target[0] in ("own_year", "owner_own_year") and not manual:
             from .organizer import own_excluded, own_series
 
-            new_key = own_series(db, library.id, key, target[1], exclude=own_excluded(target))[1]  # never the plain key
+            new_key = own_series(db, library.id, key, target[1], exclude=own_excluded(target),
+                                 comic=comic)[1]  # never the plain key
         n = 2
         while new_key in taken:  # same name and start year, different ComicVine volume
             new_key, n = f"{key}@{start or 'x'}-{n}", n + 1
         series = Series(library_id=library.id, key=new_key, name=name, year=start)
         db.add(series)
         db.flush()
-    if target is not None and target[0] in ("owner_year", "own_year", "owner_own_year") and not manual:
+    if target is not None and target[0] in ("owner_year", "own_year", "owner_own_year") and not manual \
+            and not (target[0] == "own_year" and holds_issues(db, series)):
         # the user's start year: nothing moves it later; "own_year" is the run rule's own series (0.45), never
-        # over the user's lock (``series_rules.lock_year``)
+        # over the user's lock (``series_rules.lock_year``); 1.3: a run of issues the editions joined keeps its year
         series_rules.lock_year(series, target[1], series_rules.RULE if target[0] == "own_year" else series_rules.OWNER)
     if comic.publisher_name and series.publisher_id is None:
         pub = get_or_create_publisher(db, comic.publisher_name)

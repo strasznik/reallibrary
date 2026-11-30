@@ -43,7 +43,8 @@ def test_each_format_and_run_counts_on_its_own(libs):  # noqa: F811
         a = _add(db, folder, "Two Runs 001 (1963).cbz", 1, fmt="issue", cv_volume=11, year=1963)
         _add(db, folder, "Two Runs 003 (1963).cbz", 3, fmt="issue", cv_volume=11, year=1963)
         _add(db, folder, "Two Runs 002 (2018).cbz", 2, fmt="issue", cv_volume=22, year=2018)
-        _add(db, folder, "Two Runs Omnibus v02 (2019).cbz", 2, fmt="omnibus")
+        # 1.3: an edition without evidence of its run joins the latest run begun by its year: the 1963 one here
+        _add(db, folder, "Two Runs Omnibus v02 (1970).cbz", 2, fmt="omnibus", year=1970)
         db.flush()
         out = get_series(a.series_id, db, _user(db))
         missing = {(m["format"], m["run"], m["number"]) for m in out["missing"]}

@@ -583,6 +583,9 @@ export interface SeriesSummary {
   publisher: string | null;
   publisher_id: number;
   year: number | null;
+  /** 1.3: the year of the latest item (a run that ended), or ongoing (series_years.py) */
+  end_year?: number | null;
+  ongoing?: boolean;
   count: number;
   read_count: number;
   in_progress: boolean;
@@ -639,6 +642,8 @@ export interface SeriesDetail {
   publisher: string | null;
   publisher_id: number;
   year: number | null;
+  end_year?: number | null;
+  ongoing?: boolean;
   /** 0.44: the user set the start year (Dump "Start year", an applied split): no match moves it */
   year_locked?: boolean;
   /** 0.44: the collected editions mix several runs: "Split by runs" is offered */

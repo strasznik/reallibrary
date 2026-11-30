@@ -265,6 +265,7 @@ def _defaults() -> dict[str, Any]:
         # 1.3: once a day the latest release of the app on GitHub (services/update_check.py); off: never asked
         "update_check": True,
         "_update_available": {},  # the last answer of that check: {"version", "url", "checked_at"}
+        "_series_fix_splits": [],  # 1.3: annual splits applied from "Series to put right", for their Undo
         "_cv_deferred": [],  # jobs stopped by the ComicVine limit: [{type, params, after}] (jobs.resume_deferred)
         "_upgrades_dismissed": [],  # update tasks an admin chose to hide (services/upgrades.py)
         "_upgrade_checked_creators": [],  # comics already tried by "fill_creators"

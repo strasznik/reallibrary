@@ -56,25 +56,25 @@ def test_split_keeps_a_run_together_under_its_start_year(libs, answer):  # noqa:
         assert out["applied"] and not out["errors"] and out["edited"] == 3
     with session_scope() as db:
         rows = _rows(db, item_ids)
-        # 0.66: the run of v02 (2007) and v01 (2017) starts with its first edition
-        assert {c.id: it.run_year for it, c in rows} == {comic_ids["v02"]: 2007, comic_ids["v01"]: 2007,
+        # 1.3: every run keeps the AI's start (0.66 used the first edition, 2007)
+        assert {c.id: it.run_year for it, c in rows} == {comic_ids["v02"]: 2006, comic_ids["v01"]: 2006,
                                                         comic_ids["one"]: 2022}
         groups = organizer.dump_group_keys(db, rows)
         assert groups[comic_ids["v01"]] == groups[comic_ids["v02"]] != groups[comic_ids["one"]]
-        assert organizer.run_label(groups[comic_ids["v01"]]) == "o2007"
-        # what the Dump page lists: v01 and v02 in one frame "New series: ... (2007)", issues from 2006
+        assert organizer.run_label(groups[comic_ids["v01"]]) == "o2006"
+        # what the Dump page lists: v01 and v02 in one frame "New series: ... (2006)" (1.3: the AI's run start)
         listed = manage.get_dump(page=1, frames=20, per_page=100, q=None, no_publisher=False, no_proposal=False,
                                  in_library=None, lang=None, db=db, user=OWNER)["items"]
         by_comic = {e["comic"]["id"]: e for e in listed}
         assert by_comic[comic_ids["v01"]]["group"] == by_comic[comic_ids["v02"]]["group"]
-        assert by_comic[comic_ids["v01"]]["new_run_year"] == by_comic[comic_ids["v02"]]["new_run_year"] == 2007
-        assert by_comic[comic_ids["v01"]]["run_info"]["issues_from"] == 2006
+        assert by_comic[comic_ids["v01"]]["new_run_year"] == by_comic[comic_ids["v02"]]["new_run_year"] == 2006
+        assert not by_comic[comic_ids["v01"]].get("run_info")
     _accept_all([item_ids["v01"], item_ids["v02"], item_ids["one"]])  # v01 first, as accepted
     with session_scope() as db:
         series = {k: db.get(Comic, cid).series_id for k, cid in comic_ids.items()}
         assert series["v01"] == series["v02"] != series["one"]
         run = db.get(Series, series["v01"])
-        assert run.year == 2007 and run.year_locked
+        assert run.year == 2006 and run.year_locked
         assert db.get(Series, series["one"]).year == 2022
 
 

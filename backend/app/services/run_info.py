@@ -1,4 +1,6 @@
-"""0.66 (so that TPBs Vol 1-8 of 2008-2010 that an AI split puts into a run "starting 1995" start in the year of
+"""1.3: the 0.66 rule below is replaced: the collected editions of a run belong in the same series as the run's
+issues, so a run the AI found starts in the AI's year whatever its formats (``start_and_info``). Before 1.3:
+(so that TPBs Vol 1-8 of 2008-2010 that an AI split puts into a run "starting 1995" start in the year of
 their first TPB, 2008). A run made only of collected editions (TPB, omnibus, story arc, manga volume) starts in
 the year of its first edition: the earliest of its files' own years, never the year the AI gives for the original
 issue series. Such a run is a series of its own, apart from the issues. A run that holds single issues keeps the
@@ -25,10 +27,10 @@ def editions_only(formats) -> bool:
 
 def start_and_info(ai_start: int | None, formats, years, *, name: str | None = None, collects: str | None = None,
                    joined: bool = False) -> tuple[int | None, dict | None]:
-    """(start year, information) of a run the AI found. A joined library run, or one holding single issues: the
-    AI's start year, no information. Collected editions only: the earliest of the files' own years (none known:
-    the AI's), and, when the AI dates the run earlier, ``{"issues_from", "name", "collects", "source"}``."""
-    if joined or not editions_only(formats):
+    """(start year, information) of a run the AI found. 1.3: the AI's start year for every run, collected editions
+    only included: they belong with the issues of the run they reprint (``organizer.own_series`` joins the series
+    of single issues of that start year). The earliest edition year is used only when the AI gives no start."""
+    if joined or not editions_only(formats) or ai_start:
         return ai_start, None
     known = [y for y in years if isinstance(y, int) and y > 0]
     if not known:

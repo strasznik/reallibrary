@@ -1,7 +1,7 @@
-"""0.66 (after a frame split): a run made only of collected editions starts in the year of its first edition (the
-earliest of its files' own years), not in the year the AI gives for the original issue series; that year, the AI's
-run name and what the run collects stay as information (``run_info``). A run that holds single issues keeps the issue
-run's start. The owner's own start year still wins. The AI is mocked; made-up names only."""
+"""0.66, changed in 1.3: a run the AI found starts in the AI's year whatever its formats (1.3: collected editions belong
+with the issues of the run they reprint, so a run of TPBs only no longer starts with its first edition); the first
+edition's year is used only when the AI gives none. The owner's own start year still wins. The AI is mocked; made-up
+names only."""
 
 import json
 from pathlib import Path
@@ -19,10 +19,10 @@ from tests.test_v0_44_ai_runs import OWNER, _accept_all, _ask, answer  # noqa: F
 
 def test_start_and_info():
     tpb = ["tpb"] * 3
-    assert run_info.start_and_info(1995, tpb, [2009, 2008, 2010], name="W (1995)", collects="W #80-") == \
-        (2008, {"issues_from": 1995, "name": "W (1995)", "collects": "W #80-", "source": "ai_split"})
-    assert run_info.start_and_info(2008, tpb, [2009, 2008]) == (2008, None)  # the AI agrees: nothing to tell
-    assert run_info.start_and_info(2010, tpb, [2009, 2008]) == (2008, None)  # the first edition, always
+    assert run_info.start_and_info(1995, tpb, [2009, 2008, 2010], name="W (1995)", collects="W #80-") == (1995, None)
+    assert run_info.start_and_info(2008, tpb, [2009, 2008]) == (2008, None)
+    assert run_info.start_and_info(2010, tpb, [2009, 2008]) == (2010, None)  # the AI's run start, as for issues
+    assert run_info.start_and_info(None, tpb, [2009, 2008]) == (2008, None)  # no AI year: the first edition
     assert run_info.start_and_info(1995, ["omnibus", "tpb"], [None, None]) == (1995, None)  # no year known
     assert run_info.start_and_info(1995, ["issue", "tpb"], [1995, 2008]) == (1995, None)  # holds issues
     assert run_info.start_and_info(1995, tpb, [2008], joined=True) == (1995, None)  # a verified library run
@@ -53,7 +53,7 @@ def _two_runs(first, second, start1=1995, start2=2017):
 
 
 def test_a_run_with_issues_keeps_the_issue_start(libs):  # noqa: F811
-    """Issues and a TPB in one AI run keep the AI's (the issues') start; a run of TPBs only: its first edition."""
+    """Issues and a TPB in one AI run keep the AI's (the issues') start; 1.3: a run of TPBs only too."""
     with session_scope() as db:
         ids = _frame(db, libs, "Mixa", [("Mixa 001 (1995)", "issue", "1", 1995), ("Mixa 002 (1995)", "issue", "2", 1995),
                                         ("Mixa Vol 1 TPB (2008)", "tpb", "1", 2008),
@@ -68,7 +68,7 @@ def test_a_run_with_issues_keeps_the_issue_start(libs):  # noqa: F811
         planned = ai_frames.split_changes(row, members)
         got = {k: (planned[i].get("run_year"), planned[i].get("run_info")) for k, i in ids.items()}
         assert got["Mixa 001 (1995)"] == got["Mixa Vol 1 TPB (2008)"] == (1995, None)
-        assert got["Mixa v01 (2018)"] == (2018, {"issues_from": 2017, "name": "Run B (2017)", "source": "ai_split"})
+        assert got["Mixa v01 (2018)"] == (2017, None)
 
 
 def test_the_owners_start_year_wins_and_undo_takes_the_information_back(libs, answer):  # noqa: F811
@@ -81,7 +81,7 @@ def test_the_owners_start_year_wins_and_undo_takes_the_information_back(libs, an
     with session_scope() as db:
         manage.frame_ai_split(rid, db=db, user=OWNER)
         tpbs = [ids["Owna Vol 1 TPB (2008)"], ids["Owna Vol 2 TPB (2009)"]]
-        assert {db.get(OrganizeItem, i).run_year for i in tpbs} == {2008}
+        assert {db.get(OrganizeItem, i).run_year for i in tpbs} == {1995}  # 1.3: the AI's run start
         assert manage.frame_ai_undo_split(rid, db=db, user=OWNER)["applied"]
     with session_scope() as db:  # undo: start year and information gone
         assert all(db.get(OrganizeItem, i).run_year is None and db.get(OrganizeItem, i).run_info_json is None
@@ -89,14 +89,13 @@ def test_the_owners_start_year_wins_and_undo_takes_the_information_back(libs, an
     rid = _ask(list(ids.values()))
     with session_scope() as db:
         manage.frame_ai_split(rid, db=db, user=OWNER)
-        # the owner types 1995 himself: his year decides, the information stays
-        manage.edit_frame(manage.FrameEdit(item_ids=tpbs, changes=manage.ItemEdit(run_year=1995)), db=db, user=OWNER)
-        assert {db.get(OrganizeItem, i).run_year for i in tpbs} == {1995}
-        assert all(run_info.loads(db.get(OrganizeItem, i).run_info_json) for i in tpbs)
+        # the owner types 1994 himself: his year decides
+        manage.edit_frame(manage.FrameEdit(item_ids=tpbs, changes=manage.ItemEdit(run_year=1994)), db=db, user=OWNER)
+        assert {db.get(OrganizeItem, i).run_year for i in tpbs} == {1994}
     _accept_all(tpbs)
     with session_scope() as db:
         series = db.get(Series, db.get(Comic, db.get(OrganizeItem, tpbs[0]).comic_id).series_id)
-        assert (series.year, series_rules.year_by(series)) == (1995, series_rules.OWNER)
+        assert (series.year, series_rules.year_by(series)) == (1994, series_rules.OWNER)
 
 
 def test_the_run_rule_and_the_year_hint_agree(libs):  # noqa: F811
@@ -140,5 +139,5 @@ def test_the_series_page_split_keeps_issue_runs_and_dates_tpb_runs(libs):  # noq
             {"name": "Pagea (2016)", "year": 2016, "comic_ids": [made["Pagea 001 (2017)"].id]},
             {"name": "Pagea (2024)", "year": 2024, "comic_ids": [made["Pagea v01 (2025)"].id], "collects": "#1-6"}])
         years = sorted((m["year"], db.get(Series, m["id"]).run_info_json is not None) for m in out["series"])
-        assert years == [(2016, False), (2025, True)]  # issues keep the AI's start, TPBs only: the first edition
+        assert years == [(2016, False), (2024, False)]  # 1.3: every run keeps the AI's start
         assert series.year == 1995 and series.run_info_json is None

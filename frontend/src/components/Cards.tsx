@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, CircleCheck, NotebookPen, Paperclip, Repeat2
 import { Children, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from "react";
 import { Link } from "react-router";
 import { ApiError, type ComicSummary, type MissingVolume, type PublisherSummary, type SearchLink, type SeriesSummary } from "../api";
-import { cx, formatLabel, numberLabel, progressFraction, readState, seriesLabel } from "../util";
+import { cx, formatLabel, numberLabel, progressFraction, readState, seriesLabel, yearSpan } from "../util";
 import { t } from "../i18n";
 import { AuthorLinks } from "./AuthorLinks";
 import BestVersion, { type VersionMarks } from "./BestVersion";
@@ -227,7 +227,7 @@ export function SeriesCard({ series, badge, select, noWriters }: { series: Serie
       <div className="card-text">
         <div className="card-title" title={(series.year ? `${series.name} (${series.year})` : series.name) + (series.same_label ? ` · #${series.id}` : "")}>
           {series.name}
-          {series.year && <span className="muted"> ({series.year})</span>}
+          {series.year && <span className="muted"> ({yearSpan(series)})</span>}
           {series.same_label && <span className="muted"> · #{series.id}</span>}
         </div>
         {!noWriters && series.writers?.length > 0 && (

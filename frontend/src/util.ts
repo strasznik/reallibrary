@@ -83,6 +83,14 @@ export function numberLabel(c: Pick<ComicSummary, "number" | "number_kind" | "fo
 }
 
 /** "Deadpool (1997)": a series name always comes with its start year (two runs can share a name). */
+/** 1.3: the years a series ran: "1995–2001", "2019–ongoing", or its start year alone (backend series_years.py). */
+export function yearSpan(s: { year?: number | null; end_year?: number | null; ongoing?: boolean }): string | null {
+  if (!s.year) return null;
+  if (s.ongoing) return t("{year}–ongoing", { year: s.year });
+  if (s.end_year && s.end_year > s.year) return `${s.year}–${s.end_year}`;
+  return String(s.year);
+}
+
 export function seriesLabel(c: { series_name: string; series_year?: number | null }): string {
   return c.series_year ? `${c.series_name} (${c.series_year})` : c.series_name;
 }

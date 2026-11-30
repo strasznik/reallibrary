@@ -225,7 +225,9 @@ def test_an_unnumbered_edition_of_another_year_is_its_own_series(libs):  # noqa:
         assert again.series_id == old.series_id
         from app.models import Series
         assert new.series_id != old.series_id and db.get(Series, new.series_id).year == 2017
-        assert other.series_id == old.series_id and omni.series_id == old.series_id
+        assert other.series_id == old.series_id
+        # 1.3: an omnibus without evidence of the run it reprints joins the latest run begun by its year
+        assert omni.series_id == new.series_id
         # the Dump says the same before the accept
         dump = import_file(db, make_cbz(libs / "Dump" / "Hollow Lantern (2003) GetComics.INFO.cbz"))
         dump.format, dump.number_value, dump.year = "tpb", None, 2003
