@@ -1080,7 +1080,7 @@ def _apply_sidecar(db: Session, comic: Comic, side: dict) -> None:
             locks = side.get("locked_fields") if isinstance(side.get("locked_fields"), list) else []
             books = comic.library is not None and comic.library.kind == "book"
             auto = {tag_key(n) for n in names if not legacy_manual(n, locks, books=books)}
-        set_tags(db, comic, side["tags"], curated=True, auto_keys=auto)
+        set_tags(db, comic, side["tags"], curated=True, auto_keys=auto, recorded=isinstance(recorded, list))
     col = side.get("collected") or None
     if col and col.get("status") in ("found", "manual"):
         comic.collected_status = col["status"]

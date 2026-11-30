@@ -256,7 +256,9 @@ path upgrades an automatic link it touches, an automatic path never downgrades a
 (`tag_merge.merge`) gives the kept tag `manual` when any merged tag link was manual, else `auto`; `TagMergeEntry.source`
 and `TagCleanupChange.source` keep each removed link's source so the undos put it back as it was. The sidecar lists the
 item's automatic tags in `auto_tags` (written whenever the item has tags, also empty; `tags` keeps its old shape for
-older versions); a sidecar without the key is one of an older version and is read with `tag_links.legacy_manual`.
+older versions; ComicInfo.xml is read first, so a tag the record calls the user's is upgraded to `manual` even when
+the file's `<Tags>` brought it as automatic); a sidecar without the key is one of an older version and is read with
+`tag_links.legacy_manual` (new links only).
 
 Links made before the column are sorted once by the migration (`tag_links.guess`, when the column is added). A tag
 link counts as the user's when (1) the item has a tag lock (`tags`, `default_tags`: the editor, the bulk editor's

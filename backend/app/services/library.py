@@ -120,7 +120,8 @@ def get_or_create_tag(db: Session, kind: str, name: str, cv_id: int | None = Non
 
 def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: bool = False,
              ids: dict[str, dict[str, int]] | None = None, manual: bool = False,
-             applied: list | None = None, curated: bool = False, auto_keys: set[str] | None = None) -> None:
+             applied: list | None = None, curated: bool = False, auto_keys: set[str] | None = None,
+             recorded: bool = False) -> None:
     """Adds tags from a source (ComicInfo.xml, sidecar, ComicVine). Tags an admin deleted from the library
     (`ignored_tags`) are skipped unless `manual` (the user's own edit). A name merged into another tag comes in as
     the kept tag on every path, the user's own edit too (0.38; ``applied`` collects {"from", "to"} for the UI).
@@ -133,8 +134,10 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
 
     Who added a tag (``comic_tags.source``, services/tag_links.py): ``manual`` stamps every tag of the list as the
     user's (also one an automatic source added before); from an automatic source a new tag is automatic and counts
-    towards the limit; ``curated``: a new tag is automatic when its ``tag_key`` is in ``auto_keys``, else the user's.
-    A tag the item carries already keeps its source on the automatic and curated paths."""
+    towards the limit; ``curated``: a new tag is automatic when its ``tag_key`` is in ``auto_keys``, else the user's,
+    and with ``recorded`` (the sidecar says who added each tag) a listed tag the item carries already as automatic
+    (e.g. from ComicInfo.xml, read first) becomes the user's when the record says so. A tag the item carries already
+    otherwise keeps its source on the automatic and curated paths."""
     from . import tag_links
     from .tag_merge import aliases as tag_aliases
     from .tags import clean_tag_name, ignored_keys, is_ignored, tag_key
@@ -205,7 +208,8 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
     elif curated:
         keys = auto_keys or set()
         tag_links.mark(db, comic, [t for t in new if tag_key(t.name) in keys], tag_links.AUTO)
-        tag_links.mark(db, comic, [t for t in new if tag_key(t.name) not in keys], tag_links.MANUAL)
+        mine = [t for t in (listed if recorded else new) if tag_key(t.name) not in keys]
+        tag_links.mark(db, comic, mine, tag_links.MANUAL)  # never the other way: a record upgrades only
     else:
         tag_links.mark(db, comic, new, tag_links.AUTO)
 

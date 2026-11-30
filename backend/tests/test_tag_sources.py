@@ -140,6 +140,28 @@ def test_a_new_file_takes_the_sources_from_its_sidecar(libs):  # noqa: F811
         db.rollback()
 
 
+def test_the_sidecar_record_wins_over_comicinfo_read_first(libs):  # noqa: F811
+    """ComicInfo.xml is read before the sidecar: a universe both name comes in as automatic first, and the sidecar's
+    record of the user's tag makes it theirs again (a rebuilt database keeps the user's tags as theirs)."""
+    import zipfile
+
+    path = make_cbz(libs / "Comics" / "Qx8 Info" / "Qx8 Info 001.cbz")
+    with zipfile.ZipFile(path, "a") as zf:
+        zf.writestr("ComicInfo.xml", "<?xml version='1.0'?><ComicInfo><Series>Qx8 Info</Series><Number>1</Number>"
+                                     "<Tags>Hellboy, Batman</Tags></ComicInfo>")
+    _side(path, ["Batman", "Hellboy"], auto_tags=["Batman"])
+    legacy = make_cbz(libs / "Comics" / "Qx8 Info" / "Qx8 Info 002.cbz")
+    with zipfile.ZipFile(legacy, "a") as zf:
+        zf.writestr("ComicInfo.xml", "<?xml version='1.0'?><ComicInfo><Series>Qx8 Info</Series><Number>2</Number>"
+                                     "<Tags>Hellboy</Tags></ComicInfo>")
+    _side(legacy, ["Hellboy"], locked_fields=["default_tags"])
+    with session_scope() as db:
+        assert _sources(db, import_file(db, path)) == {"Hellboy": MANUAL, "Batman": AUTO}
+        # an older sidecar is no record: what an automatic source brought first stays automatic
+        assert _sources(db, import_file(db, legacy)) == {"Hellboy": AUTO}
+        db.rollback()
+
+
 # --- the migration of a database of an older version ------------------------------------------------------------
 
 def test_the_migration_guesses_who_added_each_tag(tmp_path):
