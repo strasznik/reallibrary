@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
-import { api, type WebSourcesInfo } from "../../api";
+import { api, type AuthStatus, type WebSourcesInfo } from "../../api";
 import { useAiProvider } from "../../components/AiProviderChooser";
 import Modal, { Confirm } from "../../components/Modal";
 import { useRun, useToast } from "../../components/Toast";
@@ -598,9 +598,26 @@ function ProposalReview({ kind, onClose, onChanged }: { kind: ProposalKind; onCl
 }
 
 /** /admin/updates: the gaps left by updates, then the folded Version history ("#history"). */
+/** 1.3: the newer release the daily check found (setting update_check), with its release notes. */
+function NewVersion() {
+  const { data } = useQuery({ queryKey: ["auth"], queryFn: () => api.get<AuthStatus>("/auth/status"), staleTime: 60_000 });
+  const nv = data?.new_version;
+  if (!nv) return null;
+  return (
+    <section className="panel admin-section">
+      <div className="panel-title">{t("A new version is available")}</div>
+      <p>
+        {t("RealLibrary {v} is available (this is {current}).", { v: nv.version, current: data.version })}{" "}
+        <a href={nv.url} target="_blank" rel="noreferrer">{t("Release notes")}</a>
+      </p>
+    </section>
+  );
+}
+
 export default function UpdatesSection() {
   return (
     <>
+      <NewVersion />
       <UpdateTasks />
       <HistorySection />
     </>

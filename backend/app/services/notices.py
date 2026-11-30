@@ -1,7 +1,8 @@
 """The notices admins see above every page can be hidden, per account, until there is something new.
 
-Four notices (the frontend's Layout.tsx): the reader cache disk is missing, the thumbnails disk is missing, values
-or missing data wait in Admin -> Updates, the AI sign-in does not work. "Hide" stores a *signature* of what the
+Five notices (the frontend's Layout.tsx): the reader cache disk is missing, the thumbnails disk is missing, values
+or missing data wait in Admin -> Updates, the AI sign-in does not work, a newer version of the app is released (1.3:
+hidden until a still newer one appears). "Hide" stores a *signature* of what the
 notice said at that moment (table ``notice_dismissals``, one row per user and notice). The notice stays hidden
 while the present signature holds nothing new compared with the stored one:
 
@@ -29,7 +30,8 @@ from ..models import Comic, NoticeDismissal, Proposal
 log = logging.getLogger(__name__)
 
 READER_CACHE, THUMBS, UPDATES, AI_PROBLEM = "reader_cache", "thumbs", "updates", "ai_problem"
-NOTICES = (READER_CACHE, THUMBS, UPDATES, AI_PROBLEM)
+NEW_VERSION = "new_version"  # 1.3: a newer release of the app (services/update_check.py)
+NOTICES = (READER_CACHE, THUMBS, UPDATES, AI_PROBLEM, NEW_VERSION)
 
 
 def disk_signature(preferred, since) -> dict:
@@ -86,6 +88,10 @@ def signatures(db: Session, *, proposals_n: int, tasks: list[dict], ai_problem: 
             out[notice] = updates_signature(proposals_n, _newest_proposal(db) if proposals_n else 0, tasks)
         elif notice == AI_PROBLEM:
             out[notice] = ai_signature(ai_problem)
+        elif notice == NEW_VERSION:
+            from .update_check import available, signature
+
+            out[notice] = signature(available(db))
     return out
 
 

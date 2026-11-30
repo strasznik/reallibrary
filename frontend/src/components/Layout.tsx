@@ -286,6 +286,7 @@ export default function Layout() {
         <ThumbsNotice />
         <UpdatesNotice />
         <AiProblemNotice />
+        <NewVersionNotice />
         <ServiceAlerts />
         {/* 0.36: lazily loaded pages (App.tsx) wait here, the sidebar stays */}
         <ChunkErrorBoundary resetKey={location.pathname}>
@@ -390,6 +391,19 @@ function AiProblemNotice() {
         ? t("AI is set to ChatGPT, but the app is not signed in — AI features will not work until you sign in.")
         : t("The ChatGPT session has expired or was revoked — AI features will not work until you sign in again.")}{" "}
       <NavLink to={{ pathname: "/admin", hash: "#ai" }}>{data.ai_problem.at == null ? t("Sign in") : t("Sign in again")}</NavLink>
+    </NoticeBar>
+  );
+}
+
+/** 1.3: admins: a newer release of the app (the daily check, Admin -> Settings "Tell me when a new version is out"). */
+function NewVersionNotice() {
+  const data = useAuthStatus();
+  const nv = data?.new_version;
+  if (!nv || noticeHidden(data, "new_version")) return null;
+  return (
+    <NoticeBar id="new_version" kind="info">
+      {t("RealLibrary {v} is available (this is {current}).", { v: nv.version, current: data.version })}{" "}
+      <a href={nv.url} target="_blank" rel="noreferrer">{t("Release notes")}</a>
     </NoticeBar>
   );
 }

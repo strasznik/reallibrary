@@ -1509,6 +1509,9 @@ def _scheduler() -> None:
             _queue_unzip()  # 0.31: Dump ZIPs holding comics or books
             link_book_authors()  # 0.56: author links of books changed since the last tick
             _background_tick()  # 0.51: deferred while the user paused background work
+            from .services import update_check
+
+            update_check.run_if_due()  # 1.3: once a day, the latest release of the app (setting update_check)
             if time.time() - last_chatgpt_check > 6 * 3600:  # keep the ChatGPT session alive, notice a revoked one
                 last_chatgpt_check = time.time()
                 chatgpt_keep_alive()

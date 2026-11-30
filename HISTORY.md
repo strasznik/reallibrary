@@ -19,6 +19,8 @@ the 0.x versions below are the history before it.
 - The single-tag page lists the items with that tag; characters, teams and story arcs of the same name with "Show details too" (their chips open it that way).
 - The shared universe list knows about 130 more well-known franchises of comics, manga, games, film, TV and books ("The Crow", "The Mask", "The Boys", "Persona", ...).
 
+- New version notice: once a day the app asks GitHub for its latest release and shows admins a newer version with a link to its release notes (a notice you can hide, and Admin → Updates). It is on by default, also on installs that update to this version, sends nothing about your install and stays quiet without network; Admin → Settings → "Tell me when a new version is out" turns it off.
+
 ### Fixes
 - Tags made from every word of a series name ("amazing-spider-man", "daredevil-comics") are no longer added to new items.
 - Renaming or deleting a tag on the Tags page changes only that tag: a ComicVine character, team or story arc of the same name stays, and a deleted tag no longer keeps the character of that name away from later ComicVine matches. Rename and delete are offered only for tags.

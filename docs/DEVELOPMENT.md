@@ -356,7 +356,12 @@ These are the rules the app is built around. A change that breaks one needs a ve
   the template.
 - **Search links** are plain user-configured links. Built-in defaults stay limited to metadata sites (ComicVine,
   AniList). Do not hardcode other third-party sites, and do not add scraping or download integrations.
-- **No telemetry.** External calls exist only for features the user switched on, with the user's own keys.
+- **No telemetry.** External calls exist only for features the user switched on, with the user's own keys. One
+  deliberate exception, the maintainer's decision of 1.3: the new-version notice (`services/update_check.py`) asks
+  GitHub's public releases API for the app's latest release once a day, on by default (setting `update_check`). It
+  sends nothing about the install (a fixed User-Agent, no version, no id), runs only from the scheduler (never on a
+  request, never during setup), stores the answer for the pages, and an error (offline, a rate limit) is logged at INFO
+  and retried the next day, never an alert. Versions compare by the counter after "1." as a whole number.
 - **Anthropic:** API keys only; consumer subscriptions must not be used (Anthropic's terms).
 - **Footer** on every page: "Designed and built by **real**" (links to the repository) + the version from `VERSION`.
 
@@ -710,8 +715,10 @@ Entry and core:
   `no-cache`.
 - `services/service_alerts.py` - one episode per external service (`ai:<id>`, `comicvine`, `isbn:<source>`,
   `whisper`, ...) shown as an admin banner after repeated failures. A new external call reports there.
+- `services/update_check.py` - the daily new-version check (see *Product rules*, "No telemetry"); its notice is
+  `notices.NEW_VERSION`, Admin -> Updates shows it too.
 - `services/notices.py` - "Hide this notice" for the admins' notices above every page (reader cache disk, thumbnails
-  disk, updates, AI sign-in): a signature of what the notice said is stored per user (`notice_dismissals`), and
+  disk, updates, AI sign-in, a new version): a signature of what the notice said is stored per user (`notice_dismissals`), and
   `/auth/status` lists the hidden ones (`notices_hidden`) while the present signature holds nothing new. A new notice
   of that kind gets an id and a signature there, and a `NoticeBar` in `Layout.tsx`.
 

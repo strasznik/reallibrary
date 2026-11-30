@@ -1,7 +1,7 @@
 // the notices admins see above every page (components/Layout.tsx) can be hidden per account until they say
 // something new; the server decides what "new" is (backend services/notices.py) and lists the hidden ones in
 // /auth/status
-export type NoticeId = "reader_cache" | "thumbs" | "updates" | "ai_problem";
+export type NoticeId = "reader_cache" | "thumbs" | "updates" | "ai_problem" | "new_version";
 
 interface WithHidden {
   notices_hidden?: string[];

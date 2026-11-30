@@ -89,6 +89,7 @@ section the setting is in now; one-off actions are in Admin → Tools (`frontend
 | `comicvine_hourly_total` | `150` (10-190) | Settings → ComicVine → "ComicVine requests per hour" | `comicvine.hourly_total` → `_take_budget` | Budget over all resources per hour, manual requests included | Below ComicVine's own ~200/resource/hour (`HOURLY_BUDGET` 180, code) |
 | `comicvine_window_total` | `25` (3-60) | Settings → ComicVine → "ComicVine requests per 10 minutes" | `comicvine.window_total` | Budget per 10 minutes, spreads the hour | saving it above the hourly value (or the hourly value below it) is refused with a 400 (`admin._check_comicvine_budgets`); a value stored earlier above it is still capped at the hourly one and the summary says so |
 | `track_new_volumes` | `true` | Settings → ComicVine → "Track new manga volumes" (was under "Accounts and OCR") | `jobs.new_volumes_due`, `api/library.py` (releases), `admin.put_settings` | Daily check, series not checked for a week, job `check_new_volumes` | Runs only with `comicvine_auto` + a key; the summary warns when it is on but cannot run |
+| `update_check` | `true` | Settings → Data sources - details → "Tell me when a new version is out" | `services/update_check.py` (`jobs._scheduler`), `api/auth.py` (`new_version`) | 1.3: once a day the latest release on GitHub; a newer one shows as an admin notice and in Admin → Updates | The one external call on by default (README privacy table); state in `_update_available` |
 
 ## Automatic work and files
 
@@ -182,6 +183,7 @@ Not settings for users; listed so the table is complete. `_`-prefixed keys are n
 | `_cv_pause`, `_cv_requests` | `services/comicvine.py` | Pause/ban/rejected key; request times of the last hour (budgets survive a restart) |
 | `_service_alerts` | `services/service_alerts.py`, `GET /api/admin/service-alerts`, `health` | Problems of the external services for the admins' banner: `{service id: {label, kind, kinds, count, message, first_at, last_at, recovered_at, acked_at, fallback}}` (epoch seconds, UTC; message sanitized) |
 | `_upgrades_dismissed`, `_upgrade_checked_creators`, `_upgrade_checked_creators_ai` (and other `_upgrade_checked_<task>`) | `services/upgrades.py` | Admin → Updates state |
+| `_update_available` | `services/update_check.py` | the last answer of the daily new-version check: `{"version", "url", "checked_at"}` |
 | `_startup_passes_done` | `main.py` | One-time start passes (the setup wizard's Finish marks the passes of `services/setup.FRESH_INSTALL_PASSES` done on a fresh install) |
 | `_setup_done` | `app/setup_state.py`, `main.bootstrap`, `api/setup.py` | false = the first-run setup wizard has not finished (fresh install: no default libraries, no folders, no jobs, no scheduler); true = set up. No row (an install made before the wizard): set at start, true when users or libraries exist |
 | `_setup_scan_tonight` | `api/setup.py` (Finish with "tonight"), `jobs._scan_tonight` | When the wizard ended with "scan tonight" (local ISO time): one full scan at the first scheduler tick from the next 3:00 on (`jobs.first_night_due`: a Finish at 3:20 waits for the next night), then cleared |

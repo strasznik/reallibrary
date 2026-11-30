@@ -226,6 +226,8 @@ export interface AuthStatus {
   proposals_pending: number;
   /** admins: the notices above every page this account hid, while they say nothing new (notices.ts) */
   notices_hidden?: string[];
+  /** 1.3: admins: a newer release of the app (the daily check, setting update_check) */
+  new_version?: { version: string; url: string } | null;
   /** admins: the largest upload in GB (Admin -> Settings); bigger files are refused before sending */
   max_upload_gb?: number | null;
   /** signed in: which optional services are set up; an action that needs a missing one is hidden for users and
@@ -1327,6 +1329,8 @@ export interface Settings {
   /** 0.35: deleting a tag asks first; off (default): it goes at once */
   confirm_tag_delete: boolean;
   track_new_volumes: boolean;
+  /** 1.3: once a day the latest release of the app on GitHub (on by default) */
+  update_check?: boolean;
   search_links: SearchLink[];
   /** name of the main search link ("" = the first one that fits) */
   main_search_link: string;

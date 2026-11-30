@@ -67,6 +67,9 @@ files. Use the sample library (`scripts/make_sample_library.py`) or the DEV envi
 - **No telemetry, no content downloads:** external services only for features the user switches on or starts, with the
   user's own keys. The app downloads no library content (comics, books, audio, video); optional, user-triggered lookups
   fetch metadata, covers and, for video lessons, subtitles from YouTube. Do not add scraping or content download
-  features; a new online service gets a row in the README's "Privacy and online services" table.
+  features; a new online service gets a row in the README's "Privacy and online services" table. One deliberate
+  exception (maintainer's decision): the daily new-version check (`services/update_check.py`) is on by default; it
+  sends nothing about the install, has its own switch (`update_check`) and stays quiet offline. Do not add a second
+  one without the same decision.
 - Do not bump `VERSION` in a feature change; releases move the Unreleased entries under a new version heading.
 - Branches: features and fixes go to `next` (topic branches off it are fine); `main` only receives releases.

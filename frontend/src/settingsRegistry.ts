@@ -97,6 +97,7 @@ const ROWS: Row[] = [
   ["isbn_lookup_auto", "Look up books by ISBN online", "Books with an ISBN get empty fields (description, year, publisher, language, tags, cycle, printed pages, a cover where the file has none) from Open Library, Google Books and Biblioteka Narodowa, at most once an hour, politely. Comics with an ISBN get only what ComicVine left empty (year, publisher, printed pages; a description as a proposal), magazines with an ISSN the National Library's publisher, language and description. Your own edits and covers are never changed. Off: only “Fetch by ISBN” on an item's page asks.", "sources"],
   ["google_books_api_key", "Google Books API key", "Without a key Google Books refuses the ISBN lookup (its shared free quota is used up). A key of your own Google Cloud project (Books API switched on) is added to each request; it is never shown again or written to the logs. Empty: Google Books is asked without a key.", "sources"],
   ["cv_series_descriptions", "Fetch series descriptions from ComicVine", "Series linked to a ComicVine volume get its “about the series” text when they have none (one request per series, once). Nothing else: new comics are matched on ComicVine only with “ComicVine first”. Runs only with “Use ComicVine automatically”.", "sources"],
+  ["update_check", "Tell me when a new version is out", "Once a day the app asks GitHub for its latest release (nothing about this install is sent) and shows a newer version with a link to its release notes to the admins. Off: the app never asks.", "sources"],
   ["track_new_volumes", "Track new manga volumes", "Once a day, manga series not checked for a week are asked on ComicVine for volumes newer than yours (Home “New volumes”, the series page). Runs only with “Use ComicVine automatically”; one request per series, your files are not touched.", "sources"],
 
   // --- Advanced: AI - details ---------------------------------------------------------------------------------------------
@@ -220,6 +221,7 @@ export const KEYWORDS: Record<string, string> = {
   google_books_api_key: "api key isbn token klucz api",
   cv_series_descriptions: "comic vine series description summary opis serii streszczenie metadane",
   track_new_volumes: "new releases volumes notifications nowe tomy nowości premiery powiadomienia",
+  update_check: "update new version release github aktualizacja nowa wersja wydanie",
 
   // Advanced: AI details
   ai_ask_provider: "llm artificial intelligence choose pick provider sztuczna inteligencja dostawca wybór pytanie",

@@ -632,6 +632,14 @@ function DataSources({ s, save }: { s: Settings; save: SaveSettings }) {
           qc.invalidateQueries({ queryKey: ["series-detail"] });
         }}
       />
+      <Toggle
+        {...reg("update_check", "sources")}
+        checked={s.update_check !== false}
+        onChange={async (v) => {
+          await save({ update_check: v });
+          qc.invalidateQueries({ queryKey: ["auth"] });
+        }}
+      />
       <div id={bookReg.id} className={cx("toggle-row", booksWhyNot(s, t) && "inactive")}>
         <div>
           <div className="strong">{bookReg.label}</div>

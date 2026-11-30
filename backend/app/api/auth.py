@@ -63,6 +63,12 @@ def _notices_hidden(db: Session, user: User, proposals_pending: int, tasks: list
     return notices.hidden(db, user.id, proposals_n=proposals_pending, tasks=tasks, ai_problem=_ai_state(db))
 
 
+def _new_version(db: Session) -> dict | None:
+    from ..services.update_check import available
+
+    return available(db)
+
+
 def _upload_gb(db: Session) -> int:
     from ..services.upload_guard import limit_gb
 
@@ -96,6 +102,8 @@ def auth_status(db: Session = Depends(get_db), user: User | None = Depends(curre
         "proposals_pending": proposals_pending,
         # admins: the AI provider cannot work (expired / revoked ChatGPT sign-in); settings reads only
         "ai_problem": _ai_problem(db) if user and user.is_admin else None,
+        # 1.3: admins: a newer release of the app ({"version", "url"}; services/update_check.py, the stored answer)
+        "new_version": _new_version(db) if user and user.is_admin else None,
         # admins: the notices above this user hid, while they say nothing new (services/notices.py)
         "notices_hidden": _notices_hidden(db, user, proposals_pending, tasks) if user and user.is_admin else [],
         # admins: the largest upload in GB (Admin -> Settings): the browser refuses bigger files before sending

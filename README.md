@@ -336,11 +336,14 @@ Each library has a mode, chosen in the setup wizard for the libraries it makes a
 
 RealLibrary has **no telemetry**: it never reports anything about you, your library or its use to the authors or
 anyone else. It works fully offline. Everything that talks to a service outside your network is optional, off or
-empty until you set it up, and uses **your own account and keys where the service needs one**. You are responsible for
+empty until you set it up, and uses **your own account and keys where the service needs one**, with one exception:
+the daily check for a new version (first row below) is on by default, sends nothing about your install and has its own
+switch. You are responsible for
 following the terms of each service you switch on. What each feature sends:
 
 | Feature | Service | What is sent | When, and how to switch it off |
 |---|---|---|---|
+| New version notice (**on by default**) | GitHub's public releases API (`api.github.com`), for this repository | One anonymous request a day for the latest release, with a fixed User-Agent ("RealLibrary update check"): no version, no install id, no data of yours; GitHub sees your server's IP address | Admin → Settings → "Tell me when a new version is out" (`update_check`); off: never asked. Offline it stays quiet |
 | Comic metadata, story arcs, new manga volumes | [ComicVine](https://comicvine.gamespot.com/api/) API (your API key) | Series and issue searches, ids, your key. Requests are throttled well below ComicVine's limits | Only with a key. Automatic use (scans, Dump proposals, background checks) has one switch, "Use ComicVine automatically" (`comicvine_auto`); with it off only your own clicks ask |
 | ComicVine match dialog | ComicVine's image server | Your **browser** loads the cover thumbnails of the candidates | Only while you open the dialog |
 | Books and comics by ISBN, magazines by ISSN | [Open Library](https://openlibrary.org) (+ `covers.openlibrary.org`), the Polish National Library (`data.bn.org.pl`), Google Books (only with your API key) | ISBNs (ISSNs for magazines) | Automatic lookup off by default ("Look up books by ISBN online", `isbn_lookup_auto`); with it off only "Fetch by ISBN" ("Fetch by ISSN") on an item's page asks; Google Books only with a key |
