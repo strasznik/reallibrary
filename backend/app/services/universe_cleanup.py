@@ -22,13 +22,15 @@ made before that rule carries many other user tags (kind "tag"): slugs of every 
   know): it becomes the library's spelling of the series of that name, or the slug in title case ("night-courier" ->
   "Night Courier"), a logged merge like the others, and from then on it is the library's own tag.
 
-The user's decisions on a comic are kept: where the user edited the comic's tags (lock "tags" or "default_tags") or
-accepted the suggestion of that tag, a removed tag stays on that comic (merges still re-spell it). Then the default
-tags (``library.default_names``) are added to every comic without such a lock that lacks them after the above. Then
-each such comic keeps at most ``universe_tags.MAX_AUTO_TAGS`` automatic tags (``universe_tags.rank``: its series'
-universe first, then one its title names, then the rest by name) besides the names the user decided (owner, kept,
-user, accepted, a book subject kept), which always stay and are not counted; the others are trimmed (``Plan.trims``, a
-planned add is dropped instead). With ``dismiss_suggestions`` the tag suggestions still waiting for a name that is no
+The user's decisions on a comic are kept: where the user put the tag on it (``comic_tags.source``, see
+services/tag_links.py), edited the comic's tags (lock "tags" or "default_tags") or accepted the suggestion of that tag,
+a removed tag stays on that comic (merges still re-spell it). Then the default tags (``library.default_names``) are
+added to every comic without such a lock that lacks them after the above (as automatic tags). Then each comic keeps at
+most ``universe_tags.MAX_AUTO_TAGS`` automatic tags (``universe_tags.rank``: its series' universe first, then one its
+title names, then the rest by name); the user's own (their links, names they kept, accepted suggestions, a book
+subject kept) always stay and are not counted; the other automatic tags are trimmed (``Plan.trims``, a planned add is
+dropped instead). A merge keeps each link's source (the user's when any merged link was); a name the user ticked to
+keep becomes their own tag. With ``dismiss_suggestions`` the tag suggestions still waiting for a name that is no
 tag any more are dismissed.
 
 ``run`` (job ``tag_universe_cleanup``, the user's click) makes the plan again at its start and does it: every change is
@@ -45,7 +47,7 @@ import logging
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -150,6 +152,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     from .tag_filter import fold, is_slug, junk_reason
     from .tag_merge import alias_of, aliases
     from .tags import ignored_keys, tag_key
+    from .tag_links import AUTO
     from .universe_tags import MAX_AUTO_TAGS, find, rank
 
     options = options or Options()
@@ -163,10 +166,14 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     tags = {t.id: t for t in db.scalars(select(Tag).where(Tag.kind == "tag"))}
     links: dict[int, list[int]] = defaultdict(list)
     per_comic: dict[int, list[int]] = defaultdict(list)
-    for tag_id, comic_id in db.execute(select(comic_tags.c.tag_id, comic_tags.c.comic_id)
-                                       .where(comic_tags.c.tag_id.in_(select(Tag.id).where(Tag.kind == "tag")))):
+    manual: set[tuple[int, int]] = set()  # (comic id, tag id) of the links the user made (services/tag_links.py)
+    for tag_id, comic_id, source in db.execute(
+            select(comic_tags.c.tag_id, comic_tags.c.comic_id, comic_tags.c.source)
+            .where(comic_tags.c.tag_id.in_(select(Tag.id).where(Tag.kind == "tag")))):
         links[tag_id].append(comic_id)
         per_comic[comic_id].append(tag_id)
+        if source != AUTO:
+            manual.add((comic_id, tag_id))
     owner_targets = {tag_key(m.target) for m in db.scalars(select(TagMerge).where(TagMerge.undone_at.is_(None)))
                      if not (m.by or "").startswith(APP_MERGES)}
     accepted = {(s.comic_id, s.tag_key) for s in db.scalars(
@@ -214,7 +221,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
         if d.action == "remove":
             skey = series_key(tag.name)
             d.kept_on = [i for i in ids if i in comics and (_locked(comics[i].locked_fields_json)
-                                                             or (i, skey) in accepted)]
+                                                             or (i, skey) in accepted or (i, tag_id) in manual)]
             if d.kept_on and len(d.kept_on) == len(ids):
                 d.action, d.reason, d.kept_on = "keep", "user", []  # kept on every comic it is on
         decisions.append(d)
@@ -231,7 +238,9 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
             d = by_tag.get(tag_id)
             if d is None:
                 continue
-            decided = (d.own or d.reason in ("owner", "user", "kept") or comic_id in d.kept_on
+            # the user's: a link they made (``comic_tags.source``), a name they ticked or kept on every comic, a
+            # suggestion they accepted; every other link is automatic and counts towards the limit
+            decided = ((comic_id, tag_id) in manual or d.reason in ("user", "kept") or comic_id in d.kept_on
                        or (comic_id, series_key(d.name)) in accepted)
             auto += not decided
             if d.action in ("merge", "rename"):
@@ -270,8 +279,8 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     planned = set(adds)
     for comic_id, names in after.items():
         c = comics.get(comic_id)
-        if c is None or c.missing or _locked(c.locked_fields_json):
-            continue
+        if c is None or c.missing:
+            continue  # a lock does not matter here: the user's own links are not counted and never trimmed
         if auto_before.get(comic_id, 0) > MAX_AUTO_TAGS:
             over["before"] += 1
         auto = [n for n in names if tag_key(n) not in mine[comic_id]]
@@ -368,13 +377,21 @@ def _tag(db: Session, kind: str, name: str, cv_id: int | None = None) -> Tag:
     return get_or_create_tag(db, kind, name, cv_id, raw=True)
 
 
-def _link(db: Session, comic_id: int, tag_id: int) -> bool:
-    """Adds one comic-tag link (core SQL: thousands of comics without loading them). False: it was there."""
+def _link(db: Session, comic_id: int, tag_id: int, source: str | None = None) -> bool:
+    """Adds one comic-tag link (core SQL: thousands of comics without loading them) with who added it
+    (services/tag_links.py; None: the user's). False: it was there."""
+    from .tag_links import MANUAL
+
     if db.execute(select(comic_tags.c.comic_id).where(comic_tags.c.comic_id == comic_id,
                                                       comic_tags.c.tag_id == tag_id)).first():
         return False
-    db.execute(insert(comic_tags).values(comic_id=comic_id, tag_id=tag_id))
+    db.execute(insert(comic_tags).values(comic_id=comic_id, tag_id=tag_id, source=source or MANUAL))
     return True
+
+
+def _source(db: Session, comic_id: int, tag_id: int) -> str | None:
+    return db.scalar(select(comic_tags.c.source).where(comic_tags.c.comic_id == comic_id,
+                                                       comic_tags.c.tag_id == tag_id))
 
 
 def _unlink(db: Session, comic_id: int, tag_id: int) -> bool:
@@ -417,6 +434,7 @@ def run(db: Session, ctx, params: dict) -> str:
     committed in chunks under the Dump lock, logged for ``undo``; then the sidecars of the changed comics."""
     from .. import locks
     from . import tag_merge
+    from .tag_links import AUTO, MANUAL
 
     options = Options.from_raw(params)
     plan = make_plan(db, options)
@@ -428,9 +446,9 @@ def run(db: Session, ctx, params: dict) -> str:
     counts: Counter = Counter()
 
     def change(action: str, comic_id: int | None = None, kind: str | None = None, name: str | None = None,
-               cv_id: int | None = None, suggestion_id: int | None = None) -> None:
+               cv_id: int | None = None, suggestion_id: int | None = None, source: str | None = None) -> None:
         db.add(TagCleanupChange(run_id=run_row.id, action=action, comic_id=comic_id, kind=kind, name=name,
-                                cv_id=cv_id, suggestion_id=suggestion_id))
+                                cv_id=cv_id, suggestion_id=suggestion_id, source=source))
         if comic_id is not None:
             changed.add(comic_id)
 
@@ -449,11 +467,17 @@ def run(db: Session, ctx, params: dict) -> str:
             merge_ids.append(out["merge_id"])
             changed.update(out["comic_ids"])
             counts["merged" if d.action == "merge" else "kept"] += 1
-            for extra in d.targets[1:]:  # a name of two universes: the others too
+            kept = _tag(db, "tag", out["target"])
+            if d.action == "rename":  # a name the user ticked to keep: their own tag from now on
+                db.execute(update(comic_tags).where(comic_tags.c.tag_id == kept.id,
+                                                    comic_tags.c.comic_id.in_(out["comic_ids"]))
+                           .values(source=MANUAL))
+            for extra in d.targets[1:]:  # a name of two universes: the others too (with the merged link's source)
                 tag = _tag(db, "tag", extra)
                 for comic_id in out["comic_ids"]:
-                    if _link(db, comic_id, tag.id):
-                        change("added", comic_id, "tag", extra)
+                    source = _source(db, comic_id, kept.id)
+                    if _link(db, comic_id, tag.id, source):
+                        change("added", comic_id, "tag", extra, source=source)
             run_row.merge_ids_json = json.dumps(merge_ids)
             db.commit()
     db.expire_all()
@@ -467,9 +491,10 @@ def run(db: Session, ctx, params: dict) -> str:
         for n, part in enumerate(_chunks(work)):
             with locks.background_hold():
                 for d, comic_id in part:
+                    source = _source(db, comic_id, d.tag_id)
                     if not _unlink(db, comic_id, d.tag_id):
                         continue
-                    change("removed", comic_id, "tag", d.name)
+                    change("removed", comic_id, "tag", d.name, source=source)
                     counts["removed" if action == "remove" else "to_genre"] += 1
                     if action == "genre":
                         genre = _tag(db, "genre", d.name)
@@ -484,8 +509,10 @@ def run(db: Session, ctx, params: dict) -> str:
         with locks.background_hold():
             for comic_id, name in part:
                 for tag in _tags_of(db, comic_id, name):
+                    if _source(db, comic_id, tag.id) != AUTO:
+                        continue  # the user's own link of the name: never trimmed
                     if _unlink(db, comic_id, tag.id):
-                        change("removed", comic_id, "tag", tag.name, tag.cv_id)
+                        change("removed", comic_id, "tag", tag.name, tag.cv_id, source=AUTO)
                         counts["trimmed"] += 1
                     _drop_unused(db, [tag.id])
             db.commit()
@@ -495,8 +522,8 @@ def run(db: Session, ctx, params: dict) -> str:
     for n, part in enumerate(_chunks(plan.adds)):
         with locks.background_hold():
             for comic_id, name in part:
-                if _link(db, comic_id, _tag(db, "tag", name).id):
-                    change("added", comic_id, "tag", name)
+                if _link(db, comic_id, _tag(db, "tag", name).id, AUTO):
+                    change("added", comic_id, "tag", name, source=AUTO)
                     counts["added"] += 1
             db.commit()
         ctx.update(progress=min(len(plan.adds), (n + 1) * CHUNK))
@@ -555,7 +582,8 @@ def undo(db: Session, ctx, params: dict) -> str:
                     if tag is not None and _unlink(db, ch.comic_id, tag.id):
                         touched.add(ch.comic_id)
                         _drop_unused(db, [tag.id])
-                elif ch.action == "removed" and _link(db, ch.comic_id, _tag(db, ch.kind, ch.name, ch.cv_id).id):
+                elif ch.action == "removed" and _link(db, ch.comic_id, _tag(db, ch.kind, ch.name, ch.cv_id).id,
+                                                      ch.source):
                     touched.add(ch.comic_id)
             db.commit()
         ctx.update(progress=min(len(changes), (n + 1) * CHUNK))

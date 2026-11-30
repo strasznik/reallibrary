@@ -237,18 +237,37 @@ lower case) is kept, suggested and accepted from ComicInfo.xml like a listed uni
 
 **At most `universe_tags.MAX_AUTO_TAGS` (3) automatic tags per item.** Automatic sources (the series name's
 universes, `library.apply_default_tags`; ComicInfo.xml `<Tags>`, `library.set_tags`; a book series' universe,
-`library.tag_series_universe`) add a tag only while the item carries fewer tags than the limit; the user's own tags
-count towards it and are never removed, and the user adds any number by hand (editors, the tag page, an accepted
-suggestion). When more universes are candidates than there is room, `universe_tags.rank` decides, deterministically:
+`library.tag_series_universe`) add a tag only while the item carries fewer automatic tags than the limit; the user
+adds any number by hand (editors, the tag page, an accepted suggestion), and those never count and are never removed. When more universes are candidates than there is room, `universe_tags.rank` decides, deterministically:
 the universes of the item's own series (or a book series' universe) first, then those the title names, then the
 ones more sources agree on, then the sources' order. A new item's series universes keep their places while
-ComicInfo.xml is read before the item is filed (`library._add_universes`). There is no record per tag of who added
-it: "automatic" means not decided by the user, i.e. not on an item with a tag lock (`tags`, `default_tags`), not an
-accepted suggestion (the tag page's "Add comics" records one too), not the target of a merge the user made and not a
-name written with capitals outside Books (`universe_cleanup`). "Tidy tags" keeps at most the limit of automatic tags
-per item besides the user's (which are not counted there) and trims the rest in the same order (`Plan.trims`),
-logged and undoable; nothing else ever removes a tag for the limit. At import the limit counts every tag of the item
-(there is no record of who added a tag yet), so the user's own tags leave less room for automatic ones.
+ComicInfo.xml is read before the item is filed (`library._add_universes`). "Tidy tags" keeps at most the limit of
+automatic tags per item and trims the rest in the same order (`Plan.trims`), logged and undoable; the user's own are
+not counted there either. Nothing else ever removes a tag for the limit.
+
+**Every tag link records who added it** (`comic_tags.source`, `services/tag_links.py`): `manual` (the column default,
+so a path that does not say counts as the user's and is never trimmed) or `auto`. Manual: the item editor (every tag
+of a saved list, also one the app added before: `set_tags(manual=True)`), the bulk editor, a tag page's "Add comics",
+an accepted suggestion (`tag_merge.add_tag`, default source manual), a name the user ticked to keep in "Tidy tags", a
+sidecar's tags it does not list as automatic. Automatic: `apply_default_tags`, the ComicInfo.xml mapping in `set_tags`
+(also a tag that comes in as a merged name's target), `tag_series_universe`, the additions of "Tidy tags". The ORM
+inserts links without the column, so a path that knows the source stamps it after a flush (`tag_links.mark`); a manual
+path upgrades an automatic link it touches, an automatic path never downgrades a manual one. A merge
+(`tag_merge.merge`) gives the kept tag `manual` when any merged tag link was manual, else `auto`; `TagMergeEntry.source`
+and `TagCleanupChange.source` keep each removed link's source so the undos put it back as it was. The sidecar lists the
+item's automatic tags in `auto_tags` (written whenever the item has tags, also empty; `tags` keeps its old shape for
+older versions); a sidecar without the key is one of an older version and is read with `tag_links.legacy_manual`.
+
+Links made before the column are sorted once by the migration (`tag_links.guess`, when the column is added). A tag
+link counts as the user's when (1) the item has a tag lock (`tags`, `default_tags`: the editor, the bulk editor's
+removal, a tag page's "Remove"), (2) the user accepted that tag's suggestion for the item (the tag page's "Add comics"
+records one too), (3) a merge the user made put it on the item (`TagMergeEntry` of a merge not undone, not one of the
+app's own `RealLibrary...` merges, not a "Tidy tags" merge unless the user ticked that name to keep), or (4) the name
+is the user's own spelling (`tag_links.own_name`: written with capitals, not a slug, not a junk marker, not exactly a
+shared-list universe as automatic sources write it) and the item is not in a Books library. Everything else is
+automatic: universes in the list's own spelling, slugs, lower-case names. Known gaps: a tag added with the bulk editor
+before the column leaves no trace and counts as automatic unless rule 1 or 4 applies; a capitalised name an older
+version took from ComicInfo.xml counts as the user's.
 
 **Automatic tags are decided once per item** (`Comic.tags_defaulted`): `library.assign_series` adds the default tags
 of a new file when it is filed (a Dump item gets them for its name in the Dump and again on accept, then it is marked);
@@ -831,7 +850,8 @@ Series, names and tags:
   words of `tag_stop_words.json`, `title_case`), default tags from the series name (`library.default_names`: the
   universes it names; `apply_default_tags` only for a new item, `tag_series_universe` for a book series given a
   universe; not re-added once the user edits a comic's tags). `universe_tags.py` (the shared universe list, the
-  matcher, `MAX_AUTO_TAGS` and `rank`), `universe_cleanup.py` ("Tidy tags": plan with the trims over the limit, job
+  matcher, `MAX_AUTO_TAGS` and `rank`), `tag_links.py` (who added each tag: `comic_tags.source`, the migration's
+  guess), `universe_cleanup.py` ("Tidy tags": plan with the trims over the limit, job
   ``tag_universe_cleanup`` with a log in ``tag_cleanup_runs``/``tag_cleanup_changes``, undo ``tag_universe_undo``).
   The 0.53 rule-based "Tag cleanup proposals" (`tag_cleanup.py`, `TagCleanupMark`, job `tag_review_ai`) were removed in
   1.3; an old database keeps its unused `tag_cleanup_marks` table.

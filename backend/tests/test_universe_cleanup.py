@@ -11,7 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from app import settings_store
 from app.models import (Base, Comic, Library, Series, Tag, TagCleanupRun, TagMerge, TagSuggestion, comic_tags)
-from app.services import universe_cleanup
+from app.services import tag_links, universe_cleanup
 from app.services.filename_parser import series_key
 from app.services.universe_cleanup import Options
 
@@ -97,6 +97,8 @@ def library(db):
                          tag_kind="character"))
     db.add(TagSuggestion(tag_name="Venom", tag_key=series_key("Venom"), comic_id=c["plain"].id))
     db.add(TagMerge(target="Qx Owner Pick", target_kind="tag", members_json='["qx-owner-pick"]', by="admin"))
+    db.commit()
+    tag_links.guess(db)  # a library of an older version: who added each tag, as the migration sorts it
     db.commit()
     return {k: v.id for k, v in c.items()}
 
@@ -237,6 +239,8 @@ def test_automatic_tags_over_the_limit_are_trimmed_and_come_back_on_undo(db):
     mine = _comic(db, lib, "Qx Mine", [("tag", "Qx Mine One"), ("tag", "Qx Mine Two"), ("tag", "Qx Mine Three"),
                                       ("tag", "batman"), ("tag", "superman")])
     locked = _comic(db, lib, "Qx Locked", slugs, locked=["tags"])
+    db.commit()
+    tag_links.guess(db)
     db.commit()
     before = _state(db)
 

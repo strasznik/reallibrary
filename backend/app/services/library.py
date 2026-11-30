@@ -120,7 +120,7 @@ def get_or_create_tag(db: Session, kind: str, name: str, cv_id: int | None = Non
 
 def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: bool = False,
              ids: dict[str, dict[str, int]] | None = None, manual: bool = False,
-             applied: list | None = None, curated: bool = False) -> None:
+             applied: list | None = None, curated: bool = False, auto_keys: set[str] | None = None) -> None:
     """Adds tags from a source (ComicInfo.xml, sidecar, ComicVine). Tags an admin deleted from the library
     (`ignored_tags`) are skipped unless `manual` (the user's own edit). A name merged into another tag comes in as
     the kept tag on every path, the user's own edit too (0.38; ``applied`` collects {"from", "to"} for the UI).
@@ -129,7 +129,13 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
     ComicInfo.xml <Tags> entry) comes in only as the universes it names ("amazing-spider-man" -> "Spider-Man") or as a
     name the library already uses as a tag written by hand (not a slug, not all lower case); anything else is left
     out (the file keeps it). ``curated``: the app's own record of the tags (a sidecar), taken as it is. The other
-    kinds (characters, teams, ...) are details and come in as before."""
+    kinds (characters, teams, ...) are details and come in as before.
+
+    Who added a tag (``comic_tags.source``, services/tag_links.py): ``manual`` stamps every tag of the list as the
+    user's (also one an automatic source added before); from an automatic source a new tag is automatic and counts
+    towards the limit; ``curated``: a new tag is automatic when its ``tag_key`` is in ``auto_keys``, else the user's.
+    A tag the item carries already keeps its source on the automatic and curated paths."""
+    from . import tag_links
     from .tag_merge import aliases as tag_aliases
     from .tags import clean_tag_name, ignored_keys, is_ignored, tag_key
 
@@ -139,6 +145,8 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
     # 0.37: names merged into another tag (services/tag_merge.py) come in as that tag; 0.38: also by hand
     merged = tag_aliases(db) if any(tags.values()) else {}
     existing = {} if replace else {(t.kind, t.name): t for t in comic.tags}
+    before = set(existing)
+    listed: list[Tag] = []  # the tags (kind "tag") the list names, also ones the item carries already
     have = {tag_key(t.name) for t in existing.values()} if merged else set()
     from .tag_filter import junk_reason
     from .universe_tags import find as universe_find
@@ -175,6 +183,8 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
                         and not any(a["from"] == name for a in applied):
                     applied.append({"from": name, "to": alias})
                 if tag_key(alias) in have:
+                    if manual and kind == "tag":
+                        listed += [t for t in existing.values() if t.kind == "tag" and tag_key(t.name) == tag_key(alias)]
                     continue  # the comic carries the merged tag already (of any kind)
                 name, cv_id = alias, None
             if name and name.strip() and (kind, split_cv_id(name)[0]) not in existing:
@@ -182,15 +192,32 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
                 existing[(kind, tag.name)] = tag
                 if merged:
                     have.add(tag_key(tag.name))
+                if kind == "tag":
+                    listed.append(tag)
+            elif name and name.strip() and kind == "tag":
+                listed.append(existing[(kind, split_cv_id(name)[0])])
     if auto:
-        _add_universes(db, comic, auto, existing, merged)
+        _add_universes(db, comic, auto, existing, merged, before=before)
     comic.tags = list(existing.values())
+    new = [t for k, t in existing.items() if k not in before and t.kind == "tag"]
+    if manual:
+        tag_links.mark(db, comic, listed, tag_links.MANUAL)  # the user's list: theirs, whoever added a tag first
+    elif curated:
+        keys = auto_keys or set()
+        tag_links.mark(db, comic, [t for t in new if tag_key(t.name) in keys], tag_links.AUTO)
+        tag_links.mark(db, comic, [t for t in new if tag_key(t.name) not in keys], tag_links.MANUAL)
+    else:
+        tag_links.mark(db, comic, new, tag_links.AUTO)
 
 
-def _add_universes(db: Session, comic: Comic, auto: list[str], existing: dict, merged: dict[str, str]) -> None:
+def _add_universes(db: Session, comic: Comic, auto: list[str], existing: dict, merged: dict[str, str], *,
+                   before: set) -> None:
     """The universes an automatic source names, added to ``existing`` (``set_tags``) most relevant first and only
-    within ``universe_tags.MAX_AUTO_TAGS``. While the item's own default tags are still to come (a new item:
-    ``apply_default_tags`` runs when it is filed), their places are kept for them: the series' universe ranks first."""
+    within ``universe_tags.MAX_AUTO_TAGS`` automatic tags (the user's own do not count: ``tag_links``; ``before``: the
+    keys of ``existing`` the item carried before this source, the others are new and automatic). While the item's own
+    default tags are still to come (a new item: ``apply_default_tags`` runs when it is filed), their places are kept
+    for them: the series' universe ranks first."""
+    from .tag_links import AUTO, sources_of
     from .tags import tag_key
     from .universe_tags import MAX_AUTO_TAGS, rank
 
@@ -198,7 +225,9 @@ def _add_universes(db: Session, comic: Comic, auto: list[str], existing: dict, m
     if not comic.tags_defaulted and not ({"tags", "default_tags"} & locked_fields(comic)):
         reserved = _default_names_of(db, comic, table=merged)
     have = {tag_key(t.name) for t in existing.values() if t.kind == "tag"}
-    space = MAX_AUTO_TAGS - len(have)
+    found = sources_of(db, comic.id)
+    space = MAX_AUTO_TAGS - sum(1 for k, t in existing.items() if t.kind == "tag"
+                                and (k not in before or found.get(t.id) == AUTO))
     wanted = {tag_key(n) for n in auto}
     for name in rank([reserved, auto], series=reserved, title=comic.title):
         if space <= 0:
@@ -228,10 +257,16 @@ def merge_tags_with_cv_ids(db: Session) -> int:
             tag.name, tag.cv_id = name, tag.cv_id or cv_id
             continue
         clean.cv_id = clean.cv_id or cv_id
+        from .tag_links import mark as mark_source
+        from .tag_links import sources_of
+
         # materialized first: the loop changes the same join table the query reads
         for comic in list(db.scalars(select(Comic).join(Comic.tags).where(Tag.id == tag.id))):
             if clean not in comic.tags:
+                source = sources_of(db, comic.id).get(tag.id)  # the link keeps who added it (tag_links)
                 comic.tags.append(clean)
+                if source:
+                    mark_source(db, comic, [clean], source)
             comic.tags.remove(tag)
         db.flush()
         db.delete(tag)
@@ -332,8 +367,10 @@ def _default_names_of(db: Session, comic: Comic, table: dict[str, str] | None = 
 
 def _add_automatic(db: Session, comic: Comic, names: list[str], *, series=()) -> bool:
     """Adds automatic tags to a comic: the most relevant first (``universe_tags.rank`` with ``series`` as its own
-    series' universes), never an ignored one, never past ``universe_tags.MAX_AUTO_TAGS``."""
+    series' universes), never an ignored one, never past ``universe_tags.MAX_AUTO_TAGS`` automatic tags (the user's
+    own tags do not count, services/tag_links.py)."""
     from .tag_filter import fold
+    from .tag_links import AUTO, auto_count
     from .tag_merge import add_tag, aliases
     from .tags import ignored_keys, is_ignored
     from .universe_tags import rank, room
@@ -343,15 +380,17 @@ def _add_automatic(db: Session, comic: Comic, names: list[str], *, series=()) ->
     if missing:
         ignored = ignored_keys(db)  # deleted on the Tags page: not added back from the series name
         missing = [n for n in missing if not is_ignored(n, ignored)]
-    space = room(comic.tags)
-    if not missing or not space:
+    if not missing:
+        return False
+    space = room(auto_count(db, comic))  # the user's own tags do not count
+    if not space:
         return False
     table = aliases(db)
     added = 0
     for name in missing:
         if added >= space:
             break
-        if add_tag(db, comic, "tag", name, table=table, same_kind=True) is not None:
+        if add_tag(db, comic, "tag", name, table=table, same_kind=True, source=AUTO) is not None:
             added += 1
     return added > 0
 

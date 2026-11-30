@@ -235,6 +235,10 @@ comic_tags = Table(
     Base.metadata,
     Column("comic_id", ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True),
     Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True),
+    # who put the tag on the item: "manual" (the user) or "auto" (an automatic source); only automatic tags count
+    # towards universe_tags.MAX_AUTO_TAGS (services/tag_links.py). The ORM inserts links without it (the default
+    # applies), so the paths that know the source stamp it (tag_links.mark)
+    Column("source", String(8), nullable=False, default="manual", server_default="manual"),
 )
 
 
@@ -1200,6 +1204,7 @@ class TagMergeEntry(Base):
     name: Mapped[str] = mapped_column(String(255))
     cv_id: Mapped[int | None] = mapped_column(Integer)
     had_target: Mapped[bool] = mapped_column(Boolean, default=False)
+    source: Mapped[str | None] = mapped_column(String(8))  # the member link's source (services/tag_links.py)
 
 class TagCleanupRun(Base):
     """1.3: one "Tidy tags" run (services/universe_cleanup.py) as it was done, so it can be undone: its options and
@@ -1231,6 +1236,7 @@ class TagCleanupChange(Base):
     name: Mapped[str | None] = mapped_column(String(255))
     cv_id: Mapped[int | None] = mapped_column(Integer)
     suggestion_id: Mapped[int | None] = mapped_column(Integer)
+    source: Mapped[str | None] = mapped_column(String(8))  # a removed tag link's source (services/tag_links.py)
 
 
 class SeriesMerge(Base):

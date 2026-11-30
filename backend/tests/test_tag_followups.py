@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, select, text
 
 from app.db import session_scope
 from app.models import Base, Comic, Library, Series, Tag, TagSuggestion
-from app.services import book_types, scanner, universe_tags
+from app.services import book_types, scanner, tag_links, universe_tags
 from app.services.library import assign_series, save_sidecar, set_tags, tag_series_universe
 from app.services.universe_tags import MAX_AUTO_TAGS, rank
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
@@ -136,15 +136,18 @@ def test_a_book_gets_its_universe_tag_when_the_universe_is_set(libs):  # noqa: F
         db.flush()
         books = [Comic(path=str(libs / "Books F" / f"qx2-{n}.epub"), library_id=lib.id, file_name=f"qx2-{n}.epub",
                        file_ext="epub", format="book", series_id=s.id, series_name="Qx2 Cycle", tags_defaulted=True)
-                 for n in range(3)]
+                 for n in range(4)]
         db.add_all(books)
         db.flush()
         books[1].locked_fields_json = json.dumps(["tags"])  # the user's own tags: never touched
-        books[2].tags = [_row(db, "tag", f"Qx2 Own {n}") for n in range(3)]  # no room
+        books[2].tags = [_row(db, "tag", f"Qx2 Auto {n}") for n in range(3)]  # three automatic tags: no room
+        tag_links.mark(db, books[2], books[2].tags, tag_links.AUTO)
+        books[3].tags = [_row(db, "tag", f"Qx2 Own {n}") for n in range(3)]  # the user's own tags do not count
         s.universe = "Dune"
         db.flush()
-        assert tag_series_universe(db, s) == [books[0]]
+        assert tag_series_universe(db, s) == [books[0], books[3]]
         assert _tags(books[0]) == {"Dune"} and _tags(books[1]) == set() and "Dune" not in _tags(books[2])
+        assert "Dune" in _tags(books[3]) and tag_links.auto_names(db, books[3]) == ["Dune"]
         # a new book of that series gets it when it is filed
         new = Comic(path=str(libs / "Books F" / "qx2-new.epub"), library_id=lib.id, file_name="qx2-new.epub",
                     file_ext="epub", format="book", series_name="Qx2 Cycle")

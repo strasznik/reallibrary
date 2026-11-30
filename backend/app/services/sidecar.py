@@ -77,6 +77,14 @@ def build(comic: Comic, library_kind: str) -> dict:
         "locked_fields": json.loads(comic.locked_fields_json or "[]"),
         "original_mtime": comic.original_mtime,
     }
+    if tags.get("tag"):
+        # who added each tag (services/tag_links.py): the item's automatic tags, the others are the user's. Written
+        # whenever the item has tags, also as an empty list: a sidecar without it is one of an older version
+        session = object_session(comic)
+        if session is not None and comic.id is not None:
+            from .tag_links import SIDECAR_KEY, auto_names
+
+            data[SIDECAR_KEY] = auto_names(session, comic)
     if comic.special:  # 0.29: a special of its series (only when set, so untouched sidecars are not rewritten)
         data["special"] = True
     if comic.isbn:  # 0.31: only when known, so sidecars of comics without one are not rewritten

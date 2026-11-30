@@ -1067,7 +1067,20 @@ def _apply_sidecar(db: Session, comic: Comic, side: dict) -> None:
                                                               hint=comic.file_name) or creators[role]}
         comic.creators_json = json.dumps(creators, ensure_ascii=False)
     if isinstance(side.get("tags"), dict):
-        set_tags(db, comic, side["tags"], curated=True)  # the app's own record: tags as the user kept them
+        # the app's own record: tags as the user kept them, each with who added it (services/tag_links.py); a sidecar
+        # of an older version does not say: the same guess as the migration of a database (tag_links.legacy_manual)
+        from .tag_links import SIDECAR_KEY, legacy_manual
+        from .tags import tag_key
+
+        names = [n for n in side["tags"].get("tag") or [] if isinstance(n, str)]
+        recorded = side.get(SIDECAR_KEY)
+        if isinstance(recorded, list):
+            auto = {tag_key(n) for n in recorded if isinstance(n, str)}
+        else:
+            locks = side.get("locked_fields") if isinstance(side.get("locked_fields"), list) else []
+            books = comic.library is not None and comic.library.kind == "book"
+            auto = {tag_key(n) for n in names if not legacy_manual(n, locks, books=books)}
+        set_tags(db, comic, side["tags"], curated=True, auto_keys=auto)
     col = side.get("collected") or None
     if col and col.get("status") in ("found", "manual"):
         comic.collected_status = col["status"]

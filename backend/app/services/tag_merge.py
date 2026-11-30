@@ -52,10 +52,13 @@ def alias_of(table: dict[str, str], name: str) -> str | None:
 
 
 def add_tag(db: Session, comic: Comic, kind: str, name: str, *, table: dict[str, str] | None = None,
-            applied: list | None = None, same_kind: bool = False) -> Tag | None:
+            applied: list | None = None, same_kind: bool = False, source: str = "manual") -> Tag | None:
     """0.38: adds one tag the way every path does it: a merged name becomes the kept tag (noted in ``applied`` as
     {"from", "to"} so the UI can say so); nothing when the comic carries that tag already (of any kind; 1.3
-    ``same_kind``: of that kind, so the universe tag "Spider-Man" is added next to the ComicVine character)."""
+    ``same_kind``: of that kind, so the universe tag "Spider-Man" is added next to the ComicVine character).
+    ``source`` (services/tag_links.py): the user's by default (the editors, a tag page, an accepted suggestion: a tag
+    the comic carries already from an automatic source becomes the user's too); "auto" for automatic sources."""
+    from . import tag_links
     from .library import get_or_create_tag
 
     table = aliases(db) if table is None else table
@@ -65,12 +68,18 @@ def add_tag(db: Session, comic: Comic, kind: str, name: str, *, table: dict[str,
             applied.append({"from": name, "to": target})
         name = target
     key = tag_key(clean_tag_name(kind, name))  # 0.69: a story arc's quoted prefix goes (tags.clean_arc_name)
-    if any(tag_key(t.name) == key and (not same_kind or t.kind == kind) for t in comic.tags):
-        return None
-    tag = get_or_create_tag(db, kind, name)
-    if tag in comic.tags:
+    found = [t for t in comic.tags if tag_key(t.name) == key and (not same_kind or t.kind == kind)]
+    if not found:
+        tag = get_or_create_tag(db, kind, name)
+        if tag in comic.tags:
+            found = [tag]
+    if found:
+        if source == tag_links.MANUAL and kind == "tag":
+            tag_links.mark(db, comic, [t for t in found if t.kind == "tag"], tag_links.MANUAL)  # the user's choice wins
         return None
     comic.tags.append(tag)
+    if kind == "tag":
+        tag_links.mark(db, comic, [tag], source)
     return tag
 
 def _save_aliases(db: Session, value: dict[str, str]) -> None:
@@ -148,14 +157,33 @@ def merge(db: Session, target: str, members: list[str], *, by: str | None = None
                        comics=len(comics), by=by)
     db.add(log_row)
     db.flush()
+    from . import tag_links
+
+    link_sources: dict[int, dict[int, str]] = defaultdict(dict)  # comic id -> {tag id: source} (tag_links)
+    for comic_id, tag_id, source in db.execute(select(comic_tags.c.comic_id, comic_tags.c.tag_id, comic_tags.c.source)
+                                               .where(comic_tags.c.tag_id.in_(list(sources) + [keep.id]))):
+        link_sources[comic_id][tag_id] = source
+    stamps: list[tuple[Comic, str]] = []
     for comic in comics:
         had = keep in comic.tags
+        mine = link_sources.get(comic.id, {})
+        members = []
         for t in comic.tags:
             if t.id in sources:
                 db.add(TagMergeEntry(merge_id=log_row.id, comic_id=comic.id, kind=t.kind, name=t.name,
-                                     cv_id=t.cv_id, had_target=had))
+                                     cv_id=t.cv_id, had_target=had, source=mine.get(t.id)))
+                if t.kind == "tag":
+                    members.append(mine.get(t.id))
         comic.tags = [t for t in comic.tags if t.id not in sources] + ([] if had else [keep])
+        # the kept tag stands for the merged tags: the user's when any of them was (an automatic link stays
+        # automatic); a detail merged into a tag (no tag among the members) is the user's merge
+        sides = members + ([mine.get(keep.id)] if had and keep.kind == "tag" else [])
+        source = tag_links.manual_wins(*sides) if sides else tag_links.MANUAL
+        if source != (mine.get(keep.id) if had else None):
+            stamps.append((comic, source))
     db.flush()
+    for comic, source in stamps:
+        tag_links.mark(db, comic, [keep], source)
     for t in sources.values():
         db.delete(t)
     # automatic sources bring the target from now on, not a member (and older aliases follow the target)
@@ -194,20 +222,29 @@ def undo(db: Session, merge_id: int, *, sidecars_now: bool = True) -> dict:
     for e in db.scalars(select(TagMergeEntry).where(TagMergeEntry.merge_id == row.id).order_by(TagMergeEntry.id)):
         per_comic[e.comic_id].append(e)
     comics = []
+    restored: list[tuple[Comic, list]] = []
     for comic_id, entries in per_comic.items():
         comic = db.get(Comic, comic_id)
         if comic is None:
             continue  # deleted for good since
         tags = list(comic.tags)
+        back: list[tuple[Tag, str | None]] = []
         for e in entries:
             tag = get_or_create_tag(db, e.kind, e.name, e.cv_id, raw=True)  # 0.69: the name exactly as it was
             if tag not in tags:
                 tags.append(tag)
+                back.append((tag, e.source))
         if target is not None and not entries[0].had_target:
             tags = [t for t in tags if t.id != target.id]
         comic.tags = tags
         comics.append(comic)
+        restored.append((comic, back))
     db.flush()
+    from . import tag_links
+
+    for comic, back in restored:  # each member link with the source it had (the user's when not recorded)
+        for source in tag_links.SOURCES:
+            tag_links.mark(db, comic, [t for t, s in back if (s or tag_links.MANUAL) == source], source)
     table = aliases(db)
     for key, previous in json.loads(row.aliases_json or "{}").items():
         if table.get(key) != row.target:

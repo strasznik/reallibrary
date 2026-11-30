@@ -183,6 +183,10 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("library_move_files", "placeholder_ctime_ns", "BIGINT"),
     # 1.3: automatic tags only for new items; every item of an older version counts as decided
     ("comics", "tags_defaulted", "BOOLEAN NOT NULL DEFAULT 1"),
+    # who put a tag on an item (services/tag_links.py): only automatic tags count towards the limit
+    ("comic_tags", "source", "VARCHAR(8) NOT NULL DEFAULT 'manual'"),
+    ("tag_merge_entries", "source", "VARCHAR(8)"),
+    ("tag_cleanup_changes", "source", "VARCHAR(8)"),
 ]
 
 
@@ -242,6 +246,12 @@ def run(engine: Engine) -> None:
             # 1.3: a Dump item is not filed yet: it gets the default tags of the series it is filed into on accept
             conn.execute(text("UPDATE comics SET tags_defaulted = 0 WHERE library_id IN "
                               "(SELECT id FROM libraries WHERE is_dump = 1)"))
+        if ("comic_tags", "source") in added:
+            # the links made before the column: the user's or automatic, by what the database records of the user's
+            # decisions (services/tag_links.guess); only the automatic ones count towards the limit from now on
+            from .services.tag_links import guess
+
+            guess(conn)
         _year_locked_by(conn)
         _name_locked_by(conn)
         _series_rules(conn)

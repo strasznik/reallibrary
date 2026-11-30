@@ -234,10 +234,10 @@ def is_universe(name: str | None) -> bool:
 # --- the limit of automatic tags ------------------------------------------------------------------------------------
 
 # An item gets at most this many tags (kind "tag") from automatic sources: the series name's universes, ComicInfo.xml
-# <Tags>, a book series' universe. An automatic source adds a tag only while the item carries fewer tags than this
-# (there is no record of who added a tag, so the user's own count here; they are never removed); the user adds any
-# number by hand (the editors, the tag page, an accepted suggestion). "Tidy tags" keeps at most this many automatic
-# tags besides the user's own and trims the rest (services/universe_cleanup.py).
+# <Tags>, a book series' universe. Each comic-tag link records who added it (``comic_tags.source``,
+# services/tag_links.py): an automatic source adds a tag only while the item carries fewer automatic tags than this;
+# the user adds any number by hand (the editors, the tag page, an accepted suggestion), and those never count and are
+# never removed. "Tidy tags" keeps at most this many automatic tags and trims the rest (services/universe_cleanup.py).
 MAX_AUTO_TAGS = 3
 
 
@@ -272,6 +272,7 @@ def rank(sources, *, series=(), title: str | None = None) -> list[str]:
     return [first[k][1] for k in order]
 
 
-def room(tags) -> int:
-    """How many more tags automatic sources may add to an item carrying ``tags`` (its Tag rows)."""
-    return max(0, MAX_AUTO_TAGS - sum(1 for t in tags if t.kind == "tag"))
+def room(auto: int) -> int:
+    """How many more tags automatic sources may add to an item carrying ``auto`` automatic tags
+    (``tag_links.auto_count``; the user's own tags are not counted)."""
+    return max(0, MAX_AUTO_TAGS - auto)
