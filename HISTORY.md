@@ -21,7 +21,7 @@ the 0.x versions below are the history before it.
 
 - New version notice: once a day the app asks GitHub for its latest release and shows admins a newer version with a link to its release notes (a notice you can hide, and Admin → Updates). It is on by default, also on installs that update to this version, sends nothing about your install and stays quiet without network; Admin → Settings → "Tell me when a new version is out" turns it off.
 
-- Annuals: every year of an annual series is a series of its own ("Example Hero Annual (1995)", "(1996)", ...), like a relaunch, also when the annual is numbered by its year ("Annual 1995") and whatever ComicVine volume lists them all. The Dump shows the annuals of different years as separate frames.
+- Annuals: every year of an annual series is a series of its own ("Example Hero Annual (1995)", "(1996)", ...), like a relaunch, also when the annual is numbered by its year ("Annual 1995") and whatever ComicVine volume lists them all. A ComicVine match never moves an annual out of its year series and never changes that series' year to the year the volume started. The Dump shows the annuals of different years as separate frames.
 
 - Collected editions show which issues they reprint next to their format on the card ("#7–12"). On a series page, single issues that an omnibus or TPB you own reprints are no longer counted as missing: their placeholder says where you have them ("You have it in omnibus v02").
 

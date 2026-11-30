@@ -424,13 +424,19 @@ def is_annual(series_name: str | None) -> bool:
     return bool(series_name and _ANNUAL.search(series_name))
 
 
+def annual_issue(comic, library: Library | None = None) -> bool:
+    """A single issue of an annual series in a comic or manga library (``annual_year`` without the year)."""
+    if library is not None and library.kind not in (KIND_COMIC, KIND_MANGA):
+        return False
+    return comic.format not in VOLUME_FORMATS and comic.format != FMT_BOOK \
+        and is_annual(getattr(comic, "series_name", None))
+
+
 def annual_year(comic, library: Library | None = None) -> int | None:
     """1.3: the year of an annual, which is its run (each year of annuals is a series of its own, like a relaunch:
     "Example Hero Annual (1995)", "(1996)"): a single issue of an annual series in a comic or manga library, by its
     own year, else by a number that is a year ("Annual 1995"). None: no annual, or no year known."""
-    if library is not None and library.kind not in (KIND_COMIC, KIND_MANGA):
-        return None
-    if comic.format in VOLUME_FORMATS or comic.format == FMT_BOOK or not is_annual(getattr(comic, "series_name", None)):
+    if not annual_issue(comic, library):
         return None
     year = comic.year
     n = comic.number_value
@@ -940,9 +946,15 @@ def _stays(db: Session, comic: Comic, current: Series, key: str) -> bool:
     rule (``_pick_run``) decides only on a Dump accept (``target``) and the user's actions (series name edit, start
     year, split, join, merge): re-running it on every rescan would move 1991 issues out of a mixed series (the
     same number of 2019 makes ``issue_fits`` reject their own series) and make TPB runs oscillate. Only the comic's ComicVine volume moves it: another run of the name is linked to that volume, or (a
-    single issue) its series is linked to another volume."""
+    single issue) its series is linked to another volume.
+
+    1.3: an annual in a year series of annuals (``annual_year``) always stays: one ComicVine volume often lists every
+    year's annual, so several year series share it, and a match (its volume, its cover date) never moves an annual
+    out of its year; only the user's actions do."""
     if current.key != key and not current.key.startswith(key + "@"):
         return False  # another name: the series of that name decides
+    if current.year is not None and annual_issue(comic, comic.library):
+        return True
     vol = comic.cv_volume_id
     if not vol or current.cv_volume_id == vol:
         return True
@@ -1432,8 +1444,11 @@ def apply_cv(db: Session, comic: Comic, meta: CvMetadata, library: Library, *, o
         if series is not None and series.cv_volume_id in (None, meta.cv_volume_id):
             if meta.volume_issue_count:
                 series.cv_issue_count = meta.volume_issue_count  # "complete run" / "series ended" shelf
-            if meta.volume_start_year and series_rules.year_free(series):  # 0.44: never over a locked start year
-                series.year = meta.volume_start_year  # the run's year, e.g. Deadpool (1997)
+            if meta.volume_start_year and series_rules.year_free(series) and not (
+                    series.year is not None and annual_issue(comic, library)):  # 0.44: never over a locked year
+                # the run's year, e.g. Deadpool (1997); 1.3: a year series of annuals keeps its year (the volume's
+                # start is the first annual's)
+                series.year = meta.volume_start_year
             if meta.volume_summary and not series.description:
                 series.description = meta.volume_summary  # "about the series" (an edited text is kept)
 

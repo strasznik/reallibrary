@@ -405,7 +405,10 @@ goes to its run by ComicVine volume, by a year in "Series volume", else the late
 - Annuals (1.3): every year of an annual series ("annual" as a whole word of the series name, `library.is_annual`) is a
   run of its own, decided before the ComicVine volume (one ComicVine volume often lists every year): `annual_year`
   (the file's year, or a number that is a year, "Annual 1995") picks the run of that start year or starts
-  `key@year`; the volume's start year never replaces an annual series' year; `run_start_year` gives the annual's year,
+  `key@year`; the volume's start year never replaces an annual series' year (neither when the series is filed nor
+  after a match, `apply_cv`); an annual in a year series of its name stays there on every automatic path
+  (`library._stays`: several year series share one ComicVine volume, and a match's cover date may differ from the
+  file's year), only the user's actions move it; `run_start_year` gives the annual's year,
   so a Dump frame of annuals splits by year (`organizer._dump_runs`). Quality versions (`quality.mark_versions`) split
   one number of single issues by years more than `EARLY_SLACK` apart (`quality.by_years`, the Dump's proposal year),
   like the duplicates' "same issue"; collected editions compare their printings whatever the year.

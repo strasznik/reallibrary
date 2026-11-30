@@ -312,3 +312,52 @@ def test_the_reprinted_run_wins_over_the_volume_order(libs):  # noqa: F811
         db.flush()
         assert _pick_run(db, tpb, lib, "qx13hero") == new
         db.rollback()
+
+
+# --- a ComicVine match never moves an annual out of its year series --------------------------------------------------
+
+import pytest  # noqa: E402
+
+from app.services.comicvine import CvMetadata  # noqa: E402
+from app.services.library import apply_cv  # noqa: E402
+
+
+def _annual_meta(issue_id: int, year: int, *, series: str) -> CvMetadata:
+    # one ComicVine volume lists every year's annual: number "1" each, the volume started with the first one
+    return CvMetadata(cv_issue_id=issue_id, cv_volume_id=88001, series=series, number="1", year=year,
+                      volume_start_year=1995, volume_issue_count=6, status="matched")
+
+
+@pytest.mark.parametrize("first", ["1995", "1996"])
+def test_a_comicvine_match_keeps_each_annual_in_its_year_series(libs, first):  # noqa: F811
+    name = f"Qx6{first} Hero Annual"
+    folder = libs / "Comics" / name
+    with session_scope() as db:
+        a95 = import_file(db, make_cbz(folder / f"{name} 001 (1995).cbz"))
+        a96 = import_file(db, make_cbz(folder / f"{name} 001 (1996).cbz"))
+        home = {a95.id: a95.series_id, a96.id: a96.series_id}
+        assert len(set(home.values())) == 2
+        # the 1996 annual's cover date is a year ahead of its file name (1997): no reason to leave its year
+        metas = {a95.id: _annual_meta(7001, 1995, series=name), a96.id: _annual_meta(7002, 1997, series=name)}
+        order = [a95, a96] if first == "1995" else [a96, a95]
+        for _ in range(2):  # a second match (a re-match, a rescan) changes nothing either
+            for comic in order:
+                apply_cv(db, comic, metas[comic.id], comic.library)
+                db.flush()
+            assert {c.id: c.series_id for c in (a95, a96)} == home
+            assert db.get(Series, home[a95.id]).year == 1995 and db.get(Series, home[a96.id]).year == 1996
+        db.rollback()
+
+
+def test_a_match_that_names_another_series_still_moves_an_annual(libs):  # noqa: F811
+    """The rule keeps an annual in its year series of the same name; a match that names another series (the
+    ComicVine volume's own name) files it under that name, by its year."""
+    folder = libs / "Comics" / "Qx7 Hero Annual"
+    with session_scope() as db:
+        a95 = import_file(db, make_cbz(folder / "Qx7 Hero Annual 001 (1995).cbz"))
+        old = a95.series_id
+        apply_cv(db, a95, _annual_meta(7101, 1995, series="Qx7 Heroes Annual"), a95.library)
+        db.flush()
+        moved = db.get(Series, a95.series_id)
+        assert a95.series_id != old and moved.name == "Qx7 Heroes Annual" and moved.year == 1995
+        db.rollback()
