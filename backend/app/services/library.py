@@ -18,6 +18,7 @@ from ..models import (
     FMT_TPB,
     KIND_ARTBOOK,
     KIND_BOOK,
+    KIND_COMIC,
     KIND_MANGA,
     VOLUME_FORMATS,
     Comic,
@@ -415,10 +416,35 @@ def keeps_own_volume_number(comic: Comic, meta: CvMetadata) -> str | None:
     return own if (count is not None and count <= 1) or theirs == 1 else None
 
 
+_ANNUAL = re.compile(r"\bannuals?\b", re.IGNORECASE)
+
+
+def is_annual(series_name: str | None) -> bool:
+    """1.3: a series of annuals ("Example Hero Annual"): "annual" as a whole word of the series name."""
+    return bool(series_name and _ANNUAL.search(series_name))
+
+
+def annual_year(comic, library: Library | None = None) -> int | None:
+    """1.3: the year of an annual, which is its run (each year of annuals is a series of its own, like a relaunch:
+    "Example Hero Annual (1995)", "(1996)"): a single issue of an annual series in a comic or manga library, by its
+    own year, else by a number that is a year ("Annual 1995"). None: no annual, or no year known."""
+    if library is not None and library.kind not in (KIND_COMIC, KIND_MANGA):
+        return None
+    if comic.format in VOLUME_FORMATS or comic.format == FMT_BOOK or not is_annual(getattr(comic, "series_name", None)):
+        return None
+    year = comic.year
+    n = comic.number_value
+    if n is not None and float(n).is_integer() and 1930 <= n <= 2100 and (not year or abs(year - n) <= EARLY_SLACK):
+        return int(n)  # numbered by its year: the number is the year it came out
+    return year or None
+
+
 def run_start_year(db: Session, comic: Comic) -> int | None:
-    """The year a comic's series (run) started: ComicVine's start year when the comic is matched (not when that
-    ComicVine series is one book, `one_book_volume`), the series volume when it is a year ("Deadpool (2026)"),
-    else the comic's own year."""
+    """The year a comic's series (run) started: an annual's own year (``annual_year``: every year of annuals is a run
+    of its own), ComicVine's start year when the comic is matched (not when that ComicVine series is one book,
+    `one_book_volume`), the series volume when it is a year ("Deadpool (2026)"), else the comic's own year."""
+    if (year := annual_year(comic, getattr(comic, "library", None))) is not None:
+        return year
     if comic.cv_volume_id and not cached_one_book(db, comic):
         from .comicvine import cached_volume_start_year
 
@@ -665,6 +691,9 @@ def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series |
 
         return series_of(db, library, key)
     runs = _library_runs(db, library.id, key)
+    if (year := annual_year(comic, library)) is not None:
+        # 1.3: an annual's run is its year, before any ComicVine volume (one volume often lists every year's annual)
+        return next((s for s in runs if s.year == year), None)
     if library.kind == KIND_BOOK and comic.format == FMT_BOOK:
         # the volumes of one book cycle are one series whatever their years: an e-book's year is often its
         # edition's, and the volumes of a cycle came out years apart anyway; the series starts with the earliest
@@ -978,7 +1007,8 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
         series.cv_volume_id = comic.cv_volume_id
         from .comicvine import cached_volume_start_year
 
-        if series_rules.year_free(series):  # 0.44: never over a locked start year
+        if series_rules.year_free(series) and annual_year(comic, library) is None:  # 0.44: never over a locked
+            # start year; 1.3: an annual's series keeps its own year (the volume's start is the first annual's)
             series.year = cached_volume_start_year(db, comic.cv_volume_id) or series.year
     if not series.description and series.cv_volume_id:
         from .comicvine import cached_series_summary

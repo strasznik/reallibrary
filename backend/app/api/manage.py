@@ -421,10 +421,14 @@ def _mark_best_versions(entries: list[dict], comics: list[Comic], items: dict, b
         return quality.version_key(c, number_value=number_value(it.number), title=it.title, fmt=it.format,
                                    use_own=False)
 
+    def year(c: Comic) -> int | None:  # 1.3: the proposal's year (the one the accept files it with)
+        it = items.get(c.id)
+        return (it.year if it is not None else None) or c.year
+
     marks: dict[int, dict] = {}
     for members in frames.values():
         if len(members) > 1:
-            marks.update(quality.mark_versions(members, key))
+            marks.update(quality.mark_versions(members, key, year=year))
     for entry in entries:
         entry.update(marks.get(entry["comic"]["id"]) or {})
 

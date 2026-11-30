@@ -40,7 +40,7 @@ Everything comes from stored columns: no file is read on a request.
 import re
 from dataclasses import dataclass, field
 
-from ..models import FMT_ATTACHMENT, FMT_BOOK, ROLE_ATTACHMENT, ROLE_FORMAT, Comic
+from ..models import FMT_ATTACHMENT, FMT_BOOK, ROLE_ATTACHMENT, ROLE_FORMAT, VOLUME_FORMATS, Comic
 from . import book_pages
 from .formats import own_format
 
@@ -274,20 +274,49 @@ def _smaller(score_: Score, top: Score) -> bool:
     return score_.size < top.size * (1 - SIZE_SAME)
 
 
-def mark_versions(comics: list[Comic], key=version_key) -> dict[int, dict]:
-    """Groups ``comics`` by ``key`` (None: no version) and marks the best of each group of two or more. A
-    lower-quality version also gets ``better_id``, the best one's id (the Dump lists the better
-    file right above the worse one, also when their names differ, so the two can be compared)."""
+def _year_of(comic: Comic) -> int | None:
+    return comic.year
+
+
+def by_years(members: list[Comic], year=_year_of) -> list[list[Comic]]:
+    """1.3: one single issue number in years far apart is two books, never two versions of one (an annual of 1995
+    and of 1996, an issue of a relaunch): members split where sorted years differ by more than ``library.EARLY_SLACK`` (a
+    cover date may run a year ahead), like the duplicates' "same issue" by year. A member without a year joins the
+    only group there is; beside several groups it is a version of none."""
+    from .library import EARLY_SLACK
+
+    dated = sorted((m for m in members if year(m)), key=lambda m: year(m))
+    groups: list[list[Comic]] = []
+    for m in dated:
+        if groups and year(m) - year(groups[-1][-1]) <= EARLY_SLACK:
+            groups[-1].append(m)
+        else:
+            groups.append([m])
+    undated = [m for m in members if not year(m)]
+    if len(groups) <= 1:
+        return [(groups[0] if groups else []) + undated]
+    return groups
+
+
+def mark_versions(comics: list[Comic], key=version_key, year=_year_of) -> dict[int, dict]:
+    """Groups ``comics`` by ``key`` (None: no version) and, within a key, by years (``by_years``: the Dump passes
+    the proposal's year), and marks the best of each group of two or more. A lower-quality version also gets
+    ``better_id``, the best one's id (the Dump lists the better file right above the worse one, also when their
+    names differ, so the two can be compared). An e-book's versions are one book whatever their years."""
     groups: dict[tuple, list[Comic]] = {}
     for c in comics:
         k = key(c)
         if k is not None:
             groups.setdefault(k, []).append(c)
     out: dict[int, dict] = {}
-    for members in groups.values():
-        if len(members) > 1:
-            k = key(members[0])
-            marks = best_of(members, by_size=bool(k) and k[0] == "book")
+    for k, keyed in groups.items():
+        book = bool(k) and k[0] == "book"
+        # collected editions keep one group: their year is the printing's (a reprint of a TPB is the same book)
+        volumes = len(k) > 1 and k[1] in VOLUME_FORMATS
+        for members in ([keyed] if book or volumes else by_years(keyed, year)):
+            if len(members) < 2:
+                continue
+            marks = best_of(members, by_size=book)
             best = next((cid for cid, m in marks.items() if m["best"]), None)
             for m in marks.values():
                 if m["lower_quality"] and best is not None:

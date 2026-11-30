@@ -668,6 +668,7 @@ def _stand_in(db: Session, item: OrganizeItem, comic: Comic):
         fmt = manga_format(fmt, True)
     return SimpleNamespace(
         id=comic.id, format=fmt, number_value=number_value(item.number), cv_volume_id=comic.cv_volume_id,
+        series_name=item.series or comic.series_name, library=library,
         language=comic.language, title=item.title if item.title is not None else comic.title,
         year=item.year, volume=comic.volume, creators_json=comic.creators_json)
 
@@ -1377,6 +1378,13 @@ def _dump_runs(db: Session, members: list[tuple[OrganizeItem | None, Comic]]) ->
             continue
         if stand_in.format in VOLUME_FORMATS:
             volumes.append((item, comic, stand_in))
+            continue
+        from .library import annual_year
+
+        if (annual := annual_year(stand_in, library)) is not None:
+            # 1.3: every year of annuals is a run (and a frame) of its own: never quality versions of each other
+            series = _pick_run(db, stand_in, library, series_key(item.series or ""))
+            runs[comic.id] = f"run{series.id}" if series is not None else f"y{annual}"
             continue
         dated = bool(comic.cv_volume_id or (comic.volume and comic.volume >= 1930))
         if not dated and not stand_in.year:

@@ -21,9 +21,12 @@ the 0.x versions below are the history before it.
 
 - New version notice: once a day the app asks GitHub for its latest release and shows admins a newer version with a link to its release notes (a notice you can hide, and Admin → Updates). It is on by default, also on installs that update to this version, sends nothing about your install and stays quiet without network; Admin → Settings → "Tell me when a new version is out" turns it off.
 
+- Annuals: every year of an annual series is a series of its own ("Example Hero Annual (1995)", "(1996)", ...), like a relaunch, also when the annual is numbered by its year ("Annual 1995") and whatever ComicVine volume lists them all. The Dump shows the annuals of different years as separate frames.
+
 ### Fixes
 - Tags made from every word of a series name ("amazing-spider-man", "daredevil-comics") are no longer added to new items.
 - Renaming or deleting a tag on the Tags page changes only that tag: a ComicVine character, team or story arc of the same name stays, and a deleted tag no longer keeps the character of that name away from later ComicVine matches. Rename and delete are offered only for tags.
+- One issue number in years more than a year apart (two annuals, an issue of a relaunch) is no longer shown as a lower-quality version of the other, in the Dump and on the series page; collected editions keep comparing their printings as before.
 - The old "Tag cleanup proposals" code (hidden since "Tidy tags") is gone; deleting the tags of an AI duplicate proposal uses the Tags page's bulk delete.
 
 ## 1.2 (2026-11-29)

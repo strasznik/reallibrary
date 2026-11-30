@@ -385,6 +385,13 @@ goes to its run by ComicVine volume, by a year in "Series volume", else the late
   single issue whose run start is known joins a collected-editions-only series whose year fits
   (`library._collected_of_run`).
 - Among several possible runs, one sharing a writer wins; a different writer alone never splits.
+- Annuals (1.3): every year of an annual series ("annual" as a whole word of the series name, `library.is_annual`) is a
+  run of its own, decided before the ComicVine volume (one ComicVine volume often lists every year): `annual_year`
+  (the file's year, or a number that is a year, "Annual 1995") picks the run of that start year or starts
+  `key@year`; the volume's start year never replaces an annual series' year; `run_start_year` gives the annual's year,
+  so a Dump frame of annuals splits by year (`organizer._dump_runs`). Quality versions (`quality.mark_versions`) split
+  one number of single issues by years more than `EARLY_SLACK` apart (`quality.by_years`, the Dump's proposal year),
+  like the duplicates' "same issue"; collected editions compare their printings whatever the year.
 - Automatic paths (rescan, ComicVine/AI match, trash restore, variants) keep a comic in its current run
   (`library._stays`); only its ComicVine volume moves it. "Split by runs" shows and moves the rest on the user's yes.
 - A trash restore puts the comic back into the series it left (`TrashItem.snapshot_json["series_id"]`), reviving a
