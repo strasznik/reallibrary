@@ -125,6 +125,10 @@ def test_the_plan_writes_nothing_and_decides_each_tag(db, library):
 
     preview = universe_cleanup.preview(db)
     assert preview["merge"]["tags"] == 2 and preview["remove"]["tags"] == 3 and preview["junk"]["tags"] == 1
+    assert {r["name"]: r["targets"] for r in preview["remove"]["rows"]}["qx-plain"] == ["Qx Plain"]
+    kept = universe_cleanup.preview(db, Options(keep=["qx-plain"]))
+    assert kept["remove"]["tags"] == 2 and [r["name"] for r in kept["kept"]["rows"]] == ["qx-plain"]
+    assert kept["comics_losing_all"] == 0
     assert preview["kept_on_comics"] == 2 and preview["suggestions"] == 1
     assert preview["after"]["tags"] < preview["before"]["tags"]
     assert preview["comics_losing_all"] == 1  # "qx-plain" was the only tag of its comic
@@ -138,9 +142,9 @@ def test_the_plan_writes_nothing_and_decides_each_tag(db, library):
 def test_run_and_undo(db, library):
     before = _state(db)
     ctx = Ctx()
-    out = universe_cleanup.run(db, ctx, {"by": "admin", "books_to_genre": True})
+    out = universe_cleanup.run(db, ctx, {"by": "admin", "books_to_genre": True, "keep": ["qx-plain"]})
     assert not ctx.failed, ctx.failed
-    assert "2 merged into universes" in out
+    assert "2 merged into universes, 1 kept as your tags" in out
     after = _state(db)
     tags = lambda key: {n for k, n in after.get(library[key], set()) if k == "tag"}  # noqa: E731
     assert tags("spidey") == {"Spider-Man"}
@@ -150,7 +154,8 @@ def test_run_and_undo(db, library):
     assert tags("locked") == {"qx-word"} and tags("accepted") == {"qx-word"}
     assert tags("owner") == {"Qx Owner Pick"}
     assert tags("proper") == {"Qx Proper Name", "Mighty Morphin Power Rangers"}
-    assert tags("plain") == set() and tags("hulk") == {"Hulk"} and tags("witcher") == {"The Witcher"}
+    # "qx-plain" names no universe, but the user ticked it: kept under its series' spelling
+    assert tags("plain") == {"Qx Plain"} and tags("hulk") == {"Hulk"} and tags("witcher") == {"The Witcher"}
     assert after[library["book"]] == {("genre", "Fantasy")}
     assert db.scalar(select(Tag).where(Tag.kind == "tag", Tag.name == "qx-plain")) is None  # the tag row went
     pending = {s.tag_name for s in db.scalars(select(TagSuggestion).where(TagSuggestion.status == "pending"))}
@@ -198,15 +203,17 @@ def test_the_api_previews_and_queues_the_job(monkeypatch):
     admin = _client(app, "tidy-admin", admin=True)
     guest = _client(app, "tidy-guest", admin=False)
     try:
-        assert guest.get("/api/tags/universe-cleanup").status_code == 403
-        res = admin.get("/api/tags/universe-cleanup?books_to_genre=true")
+        assert guest.post("/api/tags/universe-cleanup/preview", json={}, headers=H).status_code == 403
+        res = admin.post("/api/tags/universe-cleanup/preview", json={"books_to_genre": True}, headers=H)
         assert res.status_code == 200, res.text
         body = res.json()
-        assert body["options"]["books_to_genre"] is True and {"before", "after", "merge", "remove", "add", "runs"} <= set(body)
-        res = admin.post("/api/tags/universe-cleanup/apply", json={"owner_too": True}, headers=H)
+        assert body["options"]["books_to_genre"] is True
+        assert {"before", "after", "merge", "remove", "kept", "add", "runs"} <= set(body)
+        res = admin.post("/api/tags/universe-cleanup/apply", json={"owner_too": True, "keep": ["qx-x"]}, headers=H)
         assert res.json() == {"job_id": 4242}
-        assert [q for q in queued if q[0] == "tag_universe_cleanup"] == [("tag_universe_cleanup", {"books_to_genre": False, "owner_too": True,
-                                                    "dismiss_suggestions": True, "by": "tidy-admin"})]
+        assert [q for q in queued if q[0] == "tag_universe_cleanup"] == [
+            ("tag_universe_cleanup", {"books_to_genre": False, "owner_too": True, "dismiss_suggestions": True,
+                                      "keep": ["qx-x"], "by": "tidy-admin"})]
         assert admin.post("/api/tags/universe-cleanup/runs/999999/undo", headers=H).status_code == 404
     finally:
         admin.__exit__(None, None, None)

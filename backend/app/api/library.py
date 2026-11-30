@@ -2213,15 +2213,17 @@ class UniverseCleanupIn(BaseModel):
     books_to_genre: bool = False
     owner_too: bool = False
     dismiss_suggestions: bool = True
+    keep: list[Annotated[str, Field(max_length=255)]] = Field(default_factory=list, max_length=5000)
 
 
-@router.get("/tags/universe-cleanup")
-def universe_cleanup_preview(books_to_genre: bool = False, owner_too: bool = False, dismiss_suggestions: bool = True,
-                             db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """What "Tidy tags" would do now (nothing written): counts and the biggest changes of each kind, the last runs."""
+@router.post("/tags/universe-cleanup/preview")
+def universe_cleanup_preview(body: UniverseCleanupIn, db: Session = Depends(get_db),
+                             user: User = Depends(require_admin)):
+    """What "Tidy tags" would do now with these options (nothing written): counts, the changes of each kind, the last
+    runs. A POST only for the size of ``keep`` (the names the user ticked to keep)."""
     from ..services import universe_cleanup
 
-    options = universe_cleanup.Options(books_to_genre, owner_too, dismiss_suggestions)
+    options = universe_cleanup.Options.from_raw(body.model_dump())
     return {**universe_cleanup.preview(db, options), "runs": universe_cleanup.runs(db)}
 
 

@@ -16,7 +16,10 @@ made before that rule carries many other user tags (kind "tag"): slugs of every 
   ComicInfo.xml writes; with ``owner_too`` such a name that spells a universe is merged too); the subjects of books
   ("book_subject": every comic of the tag in a Books library, e.g. "Fantasy" from the book AI; moved to the genres with
   ``books_to_genre``, a change of kind, nothing lost); a name the rules would remove but the user decided to keep on
-  every comic it is on ("user", below).
+  every comic it is on ("user", below);
+* rename: a name to remove the user ticked to keep as a tag (``Options.keep``: a universe the shared list does not
+  know): it becomes the library's spelling of the series of that name, or the slug in title case ("sakamoto-days" ->
+  "Sakamoto Days"), a logged merge like the others, and from then on it is the library's own tag.
 
 The user's decisions on a comic are kept: where the user edited the comic's tags (lock "tags" or "default_tags") or
 accepted the suggestion of that tag, a removed tag stays on that comic (merges still re-spell it). Then the default
@@ -63,25 +66,32 @@ LOCKS = ("tags", "default_tags")  # the user edited this comic's tags
 TOP = 30  # rows of each list in the preview
 
 
+MAX_KEEP = 5000
+
+
 @dataclass
 class Options:
     books_to_genre: bool = False
     owner_too: bool = False
     dismiss_suggestions: bool = True
+    keep: list[str] = field(default_factory=list)  # names to remove the user keeps as tags (re-spelled)
 
     @classmethod
     def from_raw(cls, raw: dict | None) -> Options:
         raw = raw or {}
-        return cls(**{k: bool(raw.get(k, getattr(cls, k))) for k in ("books_to_genre", "owner_too",
-                                                                     "dismiss_suggestions")})
+        flags = {k: bool(raw.get(k, getattr(cls, k))) for k in ("books_to_genre", "owner_too", "dismiss_suggestions")}
+        keep = raw.get("keep") or []
+        keep = [" ".join(str(n).split())[:255] for n in keep if isinstance(n, str) and n.strip()][:MAX_KEEP] \
+            if isinstance(keep, list) else []
+        return cls(**flags, keep=keep)
 
 
 @dataclass
 class Decision:
     tag_id: int
     name: str
-    action: str  # merge | remove | keep | genre
-    reason: str  # universe | junk | other | ok | owner | book_subject
+    action: str  # merge | remove | keep | genre | rename
+    reason: str  # universe | junk | other | ok | owner | user | book_subject | kept
     targets: list[str] = field(default_factory=list)
     comics: int = 0  # comics carrying it (not missing)
     links: list[int] = field(default_factory=list)  # every comic carrying it (also missing ones)
@@ -105,6 +115,23 @@ def _locked(raw: str | None) -> bool:
         return bool(set(json.loads(raw or "[]")) & set(LOCKS))
     except ValueError:
         return False
+
+
+def _nicer(a: str, b: str) -> bool:
+    """"Spider-Man" over "Spider man": more capitals, then a hyphen, then the longer one."""
+    score = lambda n: (sum(ch.isupper() for ch in n), "-" in n, len(n))  # noqa: E731
+    return score(a) > score(b)
+
+
+def proper_name(name: str, series_names: dict[str, str]) -> str:
+    """The name a tag the user keeps gets: the library's series of that name ("sakamoto-days" -> the series' own
+    spelling), else the slug in title case ("usagi-yojimbo" -> "Usagi Yojimbo"); a name written with capitals as it is."""
+    from .tag_cleanup import title_case
+    from .tag_filter import fold, is_slug
+
+    if not is_slug(name) and name != name.lower():
+        return name
+    return series_names.get(fold(name)) or title_case(name)
 
 
 def make_plan(db: Session, options: Options | None = None) -> Plan:
@@ -140,6 +167,14 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     def present(ids):
         return [i for i in ids if i in comics and not comics[i].missing]
 
+    keep = {tag_key(n) for n in options.keep}
+    series_names: dict[str, str] = {}  # fold -> the library's nicest spelling of a series name
+    for (name,) in db.execute(select(Series.name).where(Series.library_id.not_in(
+            [i for i, lib in libraries.items() if lib.is_dump]))):
+        key = fold(name or "")
+        if key and (key not in series_names or _nicer(name, series_names[key])):
+            series_names[key] = name
+
     decisions: list[Decision] = []
     for tag_id, tag in tags.items():
         ids = links.get(tag_id, [])
@@ -165,6 +200,9 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
             d.action, d.reason = ("genre" if options.books_to_genre else "keep"), "book_subject"
         else:
             d.action, d.reason = "remove", "other"
+            d.targets = [proper_name(tag.name, series_names)]  # the spelling "keep as a tag" would give
+            if tag_key(tag.name) in keep:
+                d.action, d.reason = "rename", "kept"
         if d.action == "remove":
             skey = series_key(tag.name)
             d.kept_on = [i for i in ids if i in comics and (_locked(comics[i].locked_fields_json)
@@ -182,7 +220,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
             d = by_tag.get(tag_id)
             if d is None:
                 continue
-            if d.action == "merge":
+            if d.action in ("merge", "rename"):
                 names |= set(d.targets)
             elif d.action == "keep" or (d.action == "remove" and comic_id in d.kept_on):
                 names.add(d.name)
@@ -205,7 +243,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
 
     suggestions: list[int] = []
     if options.dismiss_suggestions:
-        gone = {series_key(d.name) for d in decisions if d.action in ("merge", "remove", "genre")}
+        gone = {series_key(d.name) for d in decisions if d.action in ("merge", "remove", "genre", "rename")}
         vocab = {k for k in vocabulary(db) if k not in gone} | {series_key(n) for names in after.values()
                                                                 for n in names}
         suggestions = [s.id for s in db.scalars(select(TagSuggestion).where(TagSuggestion.status == "pending"))
@@ -231,10 +269,10 @@ def preview(db: Session, options: Options | None = None, top: int = TOP) -> dict
     for d in plan.decisions:
         groups[f"{d.action}:{d.reason}"].append(d)
 
-    def rows(key: str) -> list[dict]:
+    def rows(key: str, limit: int | None = None) -> list[dict]:
         found = sorted(groups.get(key, []), key=lambda d: (-d.comics, d.name.casefold()))
         return [{"name": d.name, "targets": d.targets, "comics": d.comics,
-                 **({"kept_on": len(d.kept_on)} if d.kept_on else {})} for d in found[:top]]
+                 **({"kept_on": len(d.kept_on)} if d.kept_on else {})} for d in found[:limit or top]]
 
     def total(key: str) -> dict:
         found = groups.get(key, [])
@@ -245,12 +283,15 @@ def preview(db: Session, options: Options | None = None, top: int = TOP) -> dict
     for d in plan.decisions:
         if d.action in ("remove", "genre"):
             removed_from.update(i for i in d.links if i not in d.kept_on and i in plan.before_names)
-    merged_on = {i for d in plan.decisions if d.action == "merge" for i in d.links if i in plan.before_names}
+    merged_on = {i for d in plan.decisions if d.action in ("merge", "rename") for i in d.links
+                 if i in plan.before_names}
     return {
         "options": asdict(plan.options),
         "before": plan.before, "after": plan.after,
         "merge": {**total("merge:universe"), "rows": rows("merge:universe")},
-        "remove": {**total("remove:other"), "rows": rows("remove:other")},
+        # every row: the user may tick names to keep as tags (``Options.keep``)
+        "remove": {**total("remove:other"), "rows": rows("remove:other", MAX_KEEP)},
+        "kept": {**total("rename:kept"), "rows": rows("rename:kept", MAX_KEEP)},
         "junk": {**total("remove:junk"), "rows": rows("remove:junk")},
         "owner": {**total("keep:owner"), "rows": rows("keep:owner")},
         "user": {**total("keep:user"), "rows": rows("keep:user")},
@@ -332,7 +373,7 @@ def run(db: Session, ctx, params: dict) -> str:
         if comic_id is not None:
             changed.add(comic_id)
 
-    merges = [d for d in plan.decisions if d.action == "merge"]
+    merges = [d for d in plan.decisions if d.action in ("merge", "rename")]
     ctx.update(total=len(merges), progress=0, message="Merging tags into their universes")
     for i, d in enumerate(merges):
         ctx.update(progress=i, message=d.name)
@@ -346,7 +387,7 @@ def run(db: Session, ctx, params: dict) -> str:
                 continue
             merge_ids.append(out["merge_id"])
             changed.update(out["comic_ids"])
-            counts["merged"] += 1
+            counts["merged" if d.action == "merge" else "kept"] += 1
             for extra in d.targets[1:]:  # a name of two universes: the others too
                 tag = _tag(db, "tag", extra)
                 for comic_id in out["comic_ids"]:
@@ -403,9 +444,10 @@ def run(db: Session, ctx, params: dict) -> str:
     db.expire_all()
     _write_sidecars(db, ctx, changed, "Writing sidecars")
     log.info("Tag cleanup %s: %s", run_row.id, summary)
-    return (f"Tags tidied: {counts['merged']} merged into universes, {counts['removed']} removed from comics, "
-            f"{counts['added']} universe tags added, {counts['to_genre']} moved to the genres, "
-            f"{counts['dismissed']} suggestions dismissed ({len(changed)} comics)")
+    return (f"Tags tidied: {counts['merged']} merged into universes, {counts['kept']} kept as your tags, "
+            f"{counts['removed']} removed from comics, {counts['added']} universe tags added, "
+            f"{counts['to_genre']} moved to the genres, {counts['dismissed']} suggestions dismissed "
+            f"({len(changed)} comics)")
 
 
 def undo(db: Session, ctx, params: dict) -> str:

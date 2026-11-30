@@ -78,7 +78,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "split not applied", // series_run_check
   "split applied", // series_run_check
   "Tag cleanup: {a} merged or renamed, {b} deleted ({c} comics changed)", // tag_cleanup_apply
-  "Tags tidied: {a} merged into universes, {b} removed from comics, {c} universe tags added, {d} moved to the genres, {e} suggestions dismissed ({f} comics)", // tag_universe_cleanup
+  "Tags tidied: {a} merged into universes, {b} kept as your tags, {c} removed from comics, {d} universe tags added, {e} moved to the genres, {f} suggestions dismissed ({g} comics)", // tag_universe_cleanup
   "Tag cleanup taken back ({a} comics)", // tag_universe_undo
   "The AI reviewed {a} of {b} tags ({c} AI calls", // tag_review_ai
   "— see the Tags page", // tag_review_ai

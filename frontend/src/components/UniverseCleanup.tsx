@@ -1,6 +1,6 @@
 // 1.3: "Tidy tags" (admins, Tags page): tags are universes. The preview comes from the server (nothing written);
 // "Apply" is one job that logs every change, each run can be undone. Logic in backend/app/services/universe_cleanup.py.
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
@@ -8,6 +8,8 @@ import { t } from "../i18n";
 import { dateTime } from "../util";
 import { Confirm } from "./Modal";
 import { useRun, useToast } from "./Toast";
+
+const SHOWN = 30; // rows of a list before "Show all"
 
 interface Row {
   name: string;
@@ -38,6 +40,7 @@ export interface UniversePreview {
   after: Counts;
   merge: Group;
   remove: Group;
+  kept: Group;
   junk: Group;
   owner: Group;
   user: Group;
@@ -56,8 +59,18 @@ interface Options {
   dismiss_suggestions: boolean;
 }
 
-function Rows({ title, hint, group, arrow }: { title: string; hint?: string; group: Group; arrow?: boolean }) {
+function Rows({ title, hint, group, arrow, keep, onKeep }: {
+  title: string;
+  hint?: string;
+  group: Group;
+  arrow?: boolean;
+  /** names the user keeps as tags (the "Removed: no universe" list) */
+  keep?: Set<string>;
+  onKeep?: (name: string) => void;
+}) {
+  const [all, setAll] = useState(false);
   if (!group.tags) return null;
+  const shown = all ? group.rows : group.rows.slice(0, SHOWN);
   return (
     <section className="cleanup-group">
       <div className="cleanup-group-head">
@@ -65,14 +78,36 @@ function Rows({ title, hint, group, arrow }: { title: string; hint?: string; gro
       </div>
       {hint && <p className="muted small">{hint}</p>}
       <ul className="cleanup-rows">
-        {group.rows.map((r) => (
-          <li key={r.name}>
-            <span className="mono">{r.name}</span>
-            {arrow && !!r.targets?.length && <> → <b>{r.targets.join(", ")}</b></>}
-            <span className="muted small"> · {r.comics}</span>
-            {!!r.kept_on && <span className="muted small"> · {t("stays on {n} comics you edited", { n: r.kept_on })}</span>}
+        {shown.map((r) => {
+          const kept = !!keep?.has(r.name);
+          const line = (
+            <>
+              <span className="mono">{r.name}</span>
+              {(arrow || kept) && !!r.targets?.length && <> → <b>{r.targets.join(", ")}</b></>}
+              <span className="muted small"> · {r.comics}</span>
+              {!!r.kept_on && <span className="muted small"> · {t("stays on {n} comics you edited", { n: r.kept_on })}</span>}
+            </>
+          );
+          return (
+            <li key={r.name}>
+              {onKeep ? (
+                <label className="check" title={t("Keep as a tag")}>
+                  <input type="checkbox" checked={kept} onChange={() => onKeep(r.name)} />
+                  {line}
+                </label>
+              ) : (
+                line
+              )}
+            </li>
+          );
+        })}
+        {group.rows.length > SHOWN && (
+          <li>
+            <button type="button" className="btn btn-small btn-ghost" onClick={() => setAll(!all)}>
+              {all ? t("Show fewer") : t("Show all ({n})", { n: group.rows.length })}
+            </button>
           </li>
-        ))}
+        )}
         {group.tags > group.rows.length && <li className="muted small">{t("… and {n} more", { n: group.tags - group.rows.length })}</li>}
       </ul>
     </section>
@@ -86,12 +121,21 @@ export default function UniverseCleanup() {
   const qc = useQueryClient();
   const run = useRun();
   const toast = useToast();
-  const query = new URLSearchParams(Object.entries(options).map(([k, v]) => [k, String(v)])).toString();
+  // names of the "no universe" list the user keeps as tags: sent with "Tidy tags", not with every preview
+  const [keep, setKeep] = useState<Set<string>>(new Set());
   const { data, isFetching } = useQuery({
     queryKey: ["universe-cleanup", options],
-    queryFn: () => api.get<UniversePreview>(`/tags/universe-cleanup?${query}`),
+    queryFn: () => api.post<UniversePreview>("/tags/universe-cleanup/preview", options),
     enabled: open,
+    placeholderData: keepPreviousData,
   });
+  const toggleKeep = (name: string) =>
+    setKeep((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
   const option = (key: keyof Options, label: string) => (
     <label className="check">
       <input type="checkbox" checked={options[key]} onChange={() => setOptions({ ...options, [key]: !options[key] })} />
@@ -101,7 +145,8 @@ export default function UniverseCleanup() {
   const nothing = data && !data.merge.tags && !data.remove.tags && !data.junk.tags && !data.add.links && !data.suggestions
     && !(data.books.to_genre && data.books.tags);
   const apply = async () => {
-    await api.post("/tags/universe-cleanup/apply", options);
+    await api.post("/tags/universe-cleanup/apply", { ...options, keep: [...keep] });
+    setKeep(new Set());
     toast(t("Tidying the tags — progress in the jobs panel"), "success");
     qc.invalidateQueries({ queryKey: ["jobs"] });
   };
@@ -148,7 +193,13 @@ export default function UniverseCleanup() {
               group={{ tags: data.add.rows.length, comics: data.add.comics, rows: data.add.rows }}
             />
           )}
-          <Rows title={t("Removed: no universe")} group={data.remove} />
+          <Rows
+            title={t("Removed: no universe")}
+            hint={t("Names the shared list of universes does not know. Tick the ones that are a universe or a franchise for you: they stay as your tags, spelled like their series.")}
+            group={data.remove}
+            keep={keep}
+            onKeep={toggleKeep}
+          />
           <Rows title={t("Removed: markers, issue and scan names, editions")} group={data.junk} />
           <Rows
             title={data.books.to_genre ? t("Moved to the genres: book subjects") : t("Kept: book subjects")}
@@ -191,7 +242,8 @@ export default function UniverseCleanup() {
           title={t("Tidy the tags?")}
           text={
             <p>
-              {t("{a} tags merged into universes, {b} removed, {c} universe tags added, on {d} comics. Sidecars are rewritten; files inside the archives are not. You can undo it here.", { a: data.merge.tags, b: data.remove.tags + data.junk.tags, c: data.add.links, d: data.comics_changed })}
+              {t("{a} tags merged into universes, {b} removed, {c} universe tags added, on {d} comics. Sidecars are rewritten; files inside the archives are not. You can undo it here.", { a: data.merge.tags, b: data.remove.tags - keep.size + data.junk.tags, c: data.add.links, d: data.comics_changed })}
+              {keep.size > 0 && <> {t("Kept as your tags: {n}", { n: keep.size })}</>}
             </p>
           }
           confirmLabel="Tidy tags"

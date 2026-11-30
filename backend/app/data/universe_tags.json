@@ -275,7 +275,7 @@
     {"name": "Terminator"},
     {"name": "RoboCop"},
     {"name": "Indiana Jones"},
-    {"name": "James Bond", "aliases": ["007"]},
+    {"name": "James Bond", "titles": ["007"]},
     {"name": "Planet of the Apes", "aliases": ["Planeta Małp"]},
     {"name": "Jurassic Park", "aliases": ["Jurassic World", "Park Jurajski"]},
     {"name": "Ghostbusters", "aliases": ["Pogromcy duchów"]},
