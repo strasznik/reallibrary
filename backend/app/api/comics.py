@@ -978,8 +978,8 @@ def _bulk_edit(body: BulkEdit, db: Session, user: User, moves: list):
         if remove:
             comic.tags = [t for t in comic.tags if not (t.kind == "tag" and t.name.lower() in remove)]
             lock(comic, "default_tags")
-        for name in add:  # 0.38: a merged name adds the kept tag
-            add_tag(db, comic, "tag", name, table=table, applied=applied)
+        for name in add:  # 0.38: a merged name adds the kept tag; 1.3: a tag also next to a character of that name
+            add_tag(db, comic, "tag", name, table=table, applied=applied, same_kind=True)
         if "book_type" in data and comic.library.kind == "book":  # 0.53: other kinds have no type
             from ..services import book_types
 

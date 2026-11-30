@@ -147,8 +147,9 @@ def test_comicinfo_tags_come_in_as_universes_only(libs):  # noqa: F811
                          "character": ["Qx13 Hero", "Spider-Man"], "genre": ["Horror"]})
         assert _tags(c) == {"Spider-Man", "X-Men"}
         assert _tags(c, "character") == {"Qx13 Hero", "Spider-Man"} and _tags(c, "genre") == {"Horror"}  # details stay
-        # a tag the library already uses as the user writes tags is the library's own vocabulary
-        db.add(Tag(kind="tag", name="Qx13 Sparkle"))
+        # a tag the library already uses on a comic as the user writes tags is the library's own vocabulary
+        other = import_file(db, make_cbz(libs / "Comics" / "Qx13 Other" / "Qx13 Other 001.cbz"))
+        other.tags = [Tag(kind="tag", name="Qx13 Sparkle")]
         db.flush()
         set_tags(db, c, {"tag": ["qx13 sparkle", "Qx13 Sparkle"]})
         assert _tags(c) == {"Spider-Man", "X-Men", "Qx13 Sparkle"}
@@ -223,4 +224,71 @@ def test_suggestions_offer_universes_not_every_character(libs):  # noqa: F811
         vocab = autotag.vocabulary(db)
         assert "qx13villain" not in vocab and vocab["spiderman"] == ("Spider-Man", "tag")
         assert {vocab[k][0] for k in autotag.found_in(c.title, vocab)} == {"Donald Duck"}
+        db.rollback()
+
+
+def test_manual_adds_give_a_tag_next_to_a_character_of_that_name(libs):  # noqa: F811
+    """The Tags page's "add to", the bulk editor and an accepted suggestion add the tag (kind "tag") also to a comic
+    that carries the ComicVine character of that name."""
+    from types import SimpleNamespace
+
+    from app.api.comics import BulkEdit, bulk_edit
+    from app.api.library import SuggestionDecision, _accept_groups
+    from app.models import TagSuggestion, User
+    from app.services import tags as tags_svc
+    from app.services.filename_parser import series_key
+
+    with session_scope() as db:
+        comics = [import_file(db, make_cbz(libs / "Comics" / "Qx14 Mix" / f"Qx14 Mix {n:03d}.cbz")) for n in (1, 2, 3)]
+        hero = _tag_row(db, "character", "Spider-Man")
+        for c in comics:
+            c.tags = [hero]
+        db.flush()
+        tags_svc.add_to(db, "Spider-Man", [comics[0].id])
+        user = db.scalar(select(User)) or SimpleNamespace(username="u", is_admin=True)
+        bulk_edit(BulkEdit(comic_ids=[comics[1].id], add_tags=["Spider-Man"]), db, user)
+        group = series_key("Qx14 Spider-Man")  # an older suggestion of the character
+        db.add(TagSuggestion(tag_name="Spider-Man", tag_key=group, tag_kind="character", comic_id=comics[2].id))
+        db.commit()
+        _accept_groups(db, [SuggestionDecision(key=group)])
+        for c in comics:
+            db.refresh(c)
+            assert _tags(c) == {"Spider-Man"} and _tags(c, "character") == {"Spider-Man"}, c.id
+        for c in comics:
+            c.tags = []
+        db.commit()
+
+
+def _tag_row(db, kind: str, name: str) -> Tag:
+    tag = db.scalar(select(Tag).where(Tag.kind == kind, Tag.name == name))
+    if tag is None:
+        tag = Tag(kind=kind, name=name)
+        db.add(tag)
+        db.flush()
+    return tag
+
+
+def test_book_subjects_are_no_vocabulary_of_comics(libs):  # noqa: F811
+    """"Qx15 Subject" on a book only (a subject from the book AI) is no tag a comic's ComicInfo.xml or title brings;
+    the same name on a comic is the library's own tag."""
+    from app.services.library import own_tag
+
+    with session_scope() as db:
+        lib = db.scalar(select(Library).where(Library.kind == "book", Library.is_dump.is_(False)))
+        if lib is None:
+            lib = Library(name="Books Q", path=str(libs / "Books Q"), kind="book")
+            db.add(lib)
+            db.flush()
+        book = Comic(path=str(libs / "Books Q" / "qx15.epub"), library_id=lib.id, file_name="qx15.epub",
+                     file_ext="epub", format="book", series_name="Qx15 Book")
+        book.tags = [_tag_row(db, "tag", "Qx15 Subject")]
+        db.add(book)
+        comic = import_file(db, make_cbz(libs / "Comics" / "Qx15 Comic" / "Qx15 Comic 001.cbz"))
+        db.flush()
+        assert not own_tag(db, "Qx15 Subject") and "qx15subject" not in autotag.vocabulary(db)
+        set_tags(db, comic, {"tag": ["Qx15 Subject"]})
+        assert "Qx15 Subject" not in _tags(comic)
+        comic.tags = [_tag_row(db, "tag", "Qx15 Subject")]
+        db.flush()
+        assert own_tag(db, "Qx15 Subject") and "qx15subject" in autotag.vocabulary(db)
         db.rollback()

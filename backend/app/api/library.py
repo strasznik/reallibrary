@@ -1935,7 +1935,9 @@ def _accept_groups(db: Session, groups: list[SuggestionDecision]) -> dict:
     for body in groups:
         rows = list(db.scalars(_pending(body)))
         for sug in rows:
-            add_tag(db, sug.comic, sug.tag_kind, sug.tag_name, table=table, applied=applied)  # 0.38: merged -> kept
+            # 0.38: merged -> kept; 1.3: an accepted suggestion is a tag (kind "tag"), also next to a character of
+            # that name (an older suggestion may name a character or a team)
+            add_tag(db, sug.comic, "tag", sug.tag_name, table=table, applied=applied, same_kind=True)
             sug.status = "accepted"
             accepted[sug.comic.id] = sug.comic
             count += 1

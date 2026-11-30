@@ -18,8 +18,8 @@ made before that rule carries many other user tags (kind "tag"): slugs of every 
   ``books_to_genre``, a change of kind, nothing lost); a name the rules would remove but the user decided to keep on
   every comic it is on ("user", below);
 * rename: a name to remove the user ticked to keep as a tag (``Options.keep``: a universe the shared list does not
-  know): it becomes the library's spelling of the series of that name, or the slug in title case ("sakamoto-days" ->
-  "Sakamoto Days"), a logged merge like the others, and from then on it is the library's own tag.
+  know): it becomes the library's spelling of the series of that name, or the slug in title case ("night-courier" ->
+  "Night Courier"), a logged merge like the others, and from then on it is the library's own tag.
 
 The user's decisions on a comic are kept: where the user edited the comic's tags (lock "tags" or "default_tags") or
 accepted the suggestion of that tag, a removed tag stays on that comic (merges still re-spell it). Then the default
@@ -124,8 +124,9 @@ def _nicer(a: str, b: str) -> bool:
 
 
 def proper_name(name: str, series_names: dict[str, str]) -> str:
-    """The name a tag the user keeps gets: the library's series of that name ("sakamoto-days" -> the series' own
-    spelling), else the slug in title case ("usagi-yojimbo" -> "Usagi Yojimbo"); a name written with capitals as it is."""
+    """The name a tag the user keeps gets: the library's series of that name ("night-courier" -> the series' own
+    spelling), else the slug in title case ("night-courier" -> "Night Courier"); a name written with capitals as it
+    is."""
     from .tag_cleanup import title_case
     from .tag_filter import fold, is_slug
 

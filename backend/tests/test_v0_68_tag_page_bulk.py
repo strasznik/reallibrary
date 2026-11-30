@@ -72,7 +72,7 @@ def test_remove_from_selected_only_keeps_the_tag(libs, monkeypatch):  # noqa: F8
     assert sorted(queued[-1]) == sorted(ids[:2])
 
 
-def test_add_to_keeps_kind_maps_aliases_and_accepts_suggestions(libs, monkeypatch):  # noqa: F811
+def test_add_to_adds_a_tag_maps_aliases_and_accepts_suggestions(libs, monkeypatch):  # noqa: F811
     from app.main import app
     from app.services.tag_merge import ALIASES
     from app.settings_store import set_setting
@@ -89,7 +89,8 @@ def test_add_to_keeps_kind_maps_aliases_and_accepts_suggestions(libs, monkeypatc
     admin = _client(app, "tagadd-admin", admin=True)
     try:
         out = admin.post("/api/tags/add-to", json={"name": "Glimtusk", "comic_ids": [*ids, dump]}, headers=H).json()
-        assert out["added"] == 2 and out["skipped"] == 2 and out["tag_aliases"] == []
+        # 1.3: a tag (kind "tag") also next to the character of that name
+        assert out["added"] == 3 and out["skipped"] == 1 and out["tag_aliases"] == []
         out = admin.post("/api/tags/add-to", json={"name": "glimt", "comic_ids": ids}, headers=H).json()
         assert out["added"] == 0 and out["tag_aliases"] == [{"from": "glimt", "to": "Glimtusk"}]
         out = admin.post("/api/tags/add-to", json={"name": "Moonvex", "comic_ids": ids[:1]}, headers=H).json()
@@ -100,7 +101,7 @@ def test_add_to_keeps_kind_maps_aliases_and_accepts_suggestions(libs, monkeypatc
     with session_scope() as db:
         for i in ids:
             kinds = {t.kind for t in db.get(Comic, i).tags if t.name == "Glimtusk"}
-            assert kinds == {"character"}  # the existing kind, not a second "tag" row
+            assert kinds == ({"character", "tag"} if i == ids[0] else {"tag"})  # 1.3: tags are universes
         assert "Moonvex" in _names(db.get(Comic, ids[0]))
         assert "Glimtusk" not in _names(db.get(Comic, dump))  # the Dump is skipped
         assert db.scalar(select(TagSuggestion.status).where(TagSuggestion.comic_id == ids[1])) == "accepted"
@@ -139,7 +140,7 @@ def test_suggestion_groups_in_one_request(libs, monkeypatch):  # noqa: F811
         assert _names(db.get(Comic, ids[2])) == {"Vellumoth"}
         status = {(s.tag_key, s.comic_id): s.status for s in db.scalars(select(TagSuggestion))}
         assert status[("glimtusk", ids[2])] == "dismissed" and status[("brassfen", ids[0])] == "dismissed"
-    assert "Glimtusk" in _sidecar_tags(_path(ids[0]))["character"]
+    assert "Glimtusk" in _sidecar_tags(_path(ids[0]))["tag"]  # 1.3: an accepted suggestion is a tag
 
 
 def _path(comic_id: int) -> Path:

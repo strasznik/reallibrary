@@ -2,7 +2,8 @@
 show up under the "Deadpool" tag.
 
 Vocabulary (1.3: tags are universes, services/universe_tags.py) = the universes of the shared list as this install
-writes them + the tags the library uses as the user writes them (kind "tag", not a slug, not all lower case). Until
+writes them + the tags the library uses as the user writes them (kind "tag", not a slug, not all lower case, on a
+comic outside the Books libraries: a book's subjects are no universe). Until
 1.3 every character, team and short series name was a candidate, which flooded the list with guest appearances. A
 comic gets a suggestion when a vocabulary name, or an alias of a listed universe, appears in its series name or
 title (spelling variants like "Spiderman" / "Spider-Man" match). Nothing is tagged until accepted.
@@ -41,7 +42,7 @@ def _nicer(a: str, b: str) -> bool:
 def vocabulary(db: Session) -> dict[str, tuple[str, str]]:
     """key -> (display name, kind "tag"): the shared list's universes and the library's own tags (see the module
     text). Tags an admin deleted (`ignored_tags`) are left out."""
-    from .tag_filter import is_slug
+    from .library import own_tag_name, own_tags_query
     from .tags import ignored_series_keys
     from .universe_tags import display_names
 
@@ -50,8 +51,8 @@ def vocabulary(db: Session) -> dict[str, tuple[str, str]]:
         key = series_key(name)
         if _usable(key):
             vocab.setdefault(key, (name, "tag"))
-    for name in db.scalars(select(Tag.name).where(Tag.kind == "tag").distinct()):
-        if not name or is_slug(name) or name == name.lower():
+    for name in db.scalars(own_tags_query().distinct()):
+        if not own_tag_name(name):
             continue
         key = series_key(name)
         if _usable(key):

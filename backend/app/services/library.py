@@ -215,15 +215,30 @@ def merge_tags_with_cv_ids(db: Session) -> int:
     return merged
 
 
-def own_tag(db: Session, name: str) -> bool:
-    """1.3: ``name`` is a tag the library already uses as the user writes tags (kind "tag", not a slug, not all
-    lower case): automatic sources may bring it like a universe of the shared list."""
+def own_tags_query():
+    """1.3: the tags the library uses as the user writes tags: kind "tag", on a comic outside the Books libraries
+    (a book's subjects, "Fantasy" or "Historia" from the book AI, are no universe), names only (filter them with
+    ``own_tag_name``)."""
+    books = select(Library.id).where(Library.kind == KIND_BOOK)
+    return (select(Tag.name).join(comic_tags, comic_tags.c.tag_id == Tag.id)
+            .join(Comic, Comic.id == comic_tags.c.comic_id)
+            .where(Tag.kind == "tag", Comic.library_id.not_in(books)))
+
+
+def own_tag_name(name: str | None) -> bool:
+    """A name as the user writes tags: not a slug, not all lower case."""
     from .tag_filter import is_slug
 
     name = (name or "").strip()
-    if not name or is_slug(name) or name == name.lower():
+    return bool(name) and not is_slug(name) and name != name.lower()
+
+
+def own_tag(db: Session, name: str) -> bool:
+    """1.3: ``name`` is one of the library's own tags (``own_tags_query``, ``own_tag_name``): automatic sources may
+    bring it like a universe of the shared list."""
+    if not own_tag_name(name):
         return False
-    return db.scalar(select(Tag.id).where(Tag.kind == "tag", func.lower(Tag.name) == name.lower()).limit(1)) is not None
+    return db.scalar(own_tags_query().where(func.lower(Tag.name) == name.strip().lower()).limit(1)) is not None
 
 
 def is_book_item(comic: Comic) -> bool:
