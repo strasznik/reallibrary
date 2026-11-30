@@ -39,7 +39,7 @@ class Spec:
     overlay: str | None  # the setting with this install's additions
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
-    # of strings: non_publishers)
+    # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py)
     shape: str = "words"
 
 
@@ -58,6 +58,9 @@ SPECS: dict[str, Spec] = {
     # the install's own list once saved (Admin -> Libraries -> Book types), so no overlay
     "book_types_en": Spec("book_types_en.json", None),
     "book_types_pl": Spec("book_types_pl.json", None),
+    # the universes tags name (services/universe_tags.py): structured entries, no overlay yet (an install's own tags
+    # are its own vocabulary: a tag the user writes is kept and matched like a listed one)
+    "universe_tags": Spec("universe_tags.json", None, "keep", "universes"),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
@@ -108,6 +111,13 @@ def _parse(spec: Spec, data) -> object:
         return _strings(spec, data.get("items"), "items")
     if spec.shape == "publishers":
         return _publishers(spec, data.get("publishers"))
+    if spec.shape == "universes":
+        from .universe_tags import ListError, parse
+
+        try:
+            return parse(data.get("universes"))
+        except ListError as exc:
+            raise _problem(spec, str(exc)) from None
     if spec.shape == "sections":
         out_words: list[str] = []
         for key in NON_PUBLISHER_KEYS:
