@@ -15,14 +15,38 @@ names (``filename_parser.default_tags``: "Wedrowiec 01 - Noc w miescie (Polish c
 Automatic sources skip these (``library.set_tags`` without ``manual``, ``library.apply_default_tags``,
 ``filename_parser.default_tags``); the user's own edits never pass through here. ``proper_for_slug`` turns a slug
 equal to a character, team or location the library knows ("iron-man") into that tag ("Iron Man") at import (also a
-user tag or genre written properly, e.g. after the cleanup turned "transformers" into "Transformers"). The
-cleanup proposals (services/tag_cleanup.py) use the same rules on the tags already stored.
+user tag or genre written properly, e.g. after the cleanup turned "transformers" into "Transformers"). "Tidy tags"
+(services/universe_cleanup.py) uses the same rules on the tags already stored. ``generic_words`` (plain words that name
+nothing alone) keep such a word from becoming a tag suggestion (services/autotag.py) or a one-word alias of the shared
+universe list (a test); ``title_case`` spells a slug the user keeps as a tag.
 """
 
 import re
 import unicodedata
 
 MARKER, NUMBERED, COLLECTION = "marker", "numbered", "collection"
+
+
+def generic_words() -> frozenset[str]:
+    """Plain words that name nothing by themselves (seen as slugs of series name parts):
+    ``app/data/tag_stop_words.json`` + the install's ``extra_tag_stop_words``."""
+    from .data_lists import merged_set
+
+    return merged_set("tag_stop_words")
+
+
+# characters named by a plain word: a title starting with it is rarely about them ("death-note", "blade-runner")
+COMMON_NAMES = {"death", "blade", "storm", "shadow", "night", "dark", "ghost", "time", "life", "star", "stars", "sun",
+                "moon", "fire", "ice", "doom", "wolf", "angel", "devil", "hope", "rage", "war", "dream", "sleep",
+                "chaos", "order", "light", "power", "magic", "spirit", "hunter", "hunters", "bishop", "king", "queen",
+                "wonder", "batman beyond"}
+SMALL = {"a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "vs"}
+
+
+def title_case(name: str) -> str:
+    """"usagi-yojimbo" -> "Usagi Yojimbo", "curse-of-the-spawn" -> "Curse of the Spawn"."""
+    parts = [w for w in re.split(r"[-_\s]+", name.strip()) if w]
+    return " ".join(w if i and w in SMALL else w[:1].upper() + w[1:] for i, w in enumerate(parts))
 
 
 def known_markers() -> frozenset[str]:

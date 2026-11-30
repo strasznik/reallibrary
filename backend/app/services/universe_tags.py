@@ -229,3 +229,48 @@ def canonical(name: str | None) -> str | None:
 
 def is_universe(name: str | None) -> bool:
     return canonical(name) is not None
+
+
+# --- the limit of automatic tags ------------------------------------------------------------------------------------
+
+# An item gets at most this many tags (kind "tag") from automatic sources: the series name's universes, ComicInfo.xml
+# <Tags>, the AI. An automatic source adds a tag only while the item carries fewer tags than this (the user's own
+# count too, and are never removed); the user adds any number by hand (the editors, the tag page, an accepted
+# suggestion). "Tidy tags" trims automatic tags beyond it (services/universe_cleanup.py).
+MAX_AUTO_TAGS = 3
+
+
+def rank(sources, *, series=(), title: str | None = None) -> list[str]:
+    """The candidate tags of an item, most relevant first, each once (compared as ``key``), deterministic:
+
+    1. a universe of the item's own series or run (``series``: the names ``default_names`` gives for its series name,
+       or a book series' universe),
+    2. a universe named in the item's title (``find(title)``),
+    3. the rest: named by more of ``sources`` first, then in the order the sources list them (``sources`` in order of
+       trust: the series defaults, ComicInfo.xml's <Tags> in the file's order, the AI).
+
+    ``sources``: lists of tag names, one per source; a name of ``series`` that no source lists is not added."""
+    own = {key(n) for n in series}
+    named = {key(n) for n in find(title)} if title else set()
+    first: dict[tuple[str, ...], tuple[int, str]] = {}  # key -> (first position, spelling)
+    votes: dict[tuple[str, ...], int] = {}
+    position = 0
+    for names in sources:
+        seen: set[tuple[str, ...]] = set()
+        for name in names or ():
+            k = key(name)
+            if not k:
+                continue
+            if k not in first:
+                first[k] = (position, name)
+                position += 1
+            if k not in seen:
+                seen.add(k)
+                votes[k] = votes.get(k, 0) + 1
+    order = sorted(first, key=lambda k: (0 if k in own else 1 if k in named else 2, -votes[k], first[k][0]))
+    return [first[k][1] for k in order]
+
+
+def room(tags) -> int:
+    """How many more tags automatic sources may add to an item carrying ``tags`` (its Tag rows)."""
+    return max(0, MAX_AUTO_TAGS - sum(1 for t in tags if t.kind == "tag"))

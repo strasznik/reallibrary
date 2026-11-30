@@ -98,7 +98,7 @@ def test_canonical_is_a_whole_name_only():
 def test_one_word_spellings_found_anywhere_are_no_plain_words():
     """A one-word alias matched inside any name must be a name, never a word a title uses for something else:
     such names go to 'titles' (whole names only)."""
-    from app.services.tag_cleanup import COMMON_NAMES, generic_words
+    from app.services.tag_filter import COMMON_NAMES, generic_words
 
     plain = set(generic_words()) | {w for w in COMMON_NAMES if " " not in w} | {
         "saga", "invincible", "blade", "storm", "robin", "monster", "alien", "aliens", "predator", "doom", "halo",
@@ -173,12 +173,16 @@ def test_default_tags_are_the_universes_of_the_series_name(libs):  # noqa: F811
         assert _tags(hulk) == {"She-Hulk"}  # not "Hulk"
         team = import_file(db, make_cbz(libs / "Comics" / "Spider-Man & Venom" / "Spider-Man & Venom 001.cbz"))
         assert _tags(team) == {"Spider-Man", "Venom"}
+        assert hulk.tags_defaulted and team.tags_defaulted  # filed: decided, a scan never adds to them again
+        assert apply_default_tags(db, hulk) is False
         team.tags = [t for t in team.tags if t.name != "Venom"]
+        team.tags_defaulted = False  # as a new item would be
         db.add(IgnoredTag(key="venom", name="Venom"))  # deleted on the Tags page: not added back
         db.flush()
         assert apply_default_tags(db, team) is False and _tags(team) == {"Spider-Man"}
         # the ComicVine character of the same name does not stand for the tag
         hulk.tags = [Tag(kind="character", name="She-Hulk")]
+        hulk.tags_defaulted = False
         db.flush()
         assert apply_default_tags(db, hulk) and _tags(hulk) == {"She-Hulk"}
         db.rollback()

@@ -71,7 +71,7 @@ export function FrontLine({ front }: { front?: FrontLineData }) {
         </span>
       )}
       {front.heroes.map((name) => (
-        <Link key={name} className="chip chip-hero" to={`/tags/${encodeURIComponent(name)}`} title={t("Main character")}>
+        <Link key={name} className="chip chip-hero" to={`/tags/${encodeURIComponent(name)}?details=1`} title={t("Main character")}>
           {name}
         </Link>
       ))}
@@ -115,7 +115,7 @@ export function TagGroups({ tags, own, fold }: { tags: Record<string, string[]>;
                   </button>
                 </span>
               ) : (
-                <Link key={tag} className="chip" to={`/tags/${encodeURIComponent(tag)}`}>
+                <Link key={tag} className="chip" to={`/tags/${encodeURIComponent(tag)}${kind === "tag" ? "" : "?details=1"}`}>
                   {tag}
                 </Link>
               ),

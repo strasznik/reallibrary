@@ -205,8 +205,17 @@ def set_universe(body: UniverseSet, db: Session = Depends(get_db), user: User = 
     series_ids = list(dict.fromkeys(body.series_ids))
     rows = list(db.scalars(select(Series).join(Library, Library.id == Series.library_id).where(
         Series.id.in_(series_ids), Library.kind == KIND_BOOK, Library.is_dump.is_(False)))) if series_ids else []
-    changed = sum(book_universes.set_for_series(db, s, name) for s in rows)
+    changed_series = [s for s in rows if book_universes.set_for_series(db, s, name)]
+    changed = len(changed_series)
+    db.flush()
+    from ..services.library import save_sidecar, tag_series_universe
+
+    tagged = [c for s in changed_series for c in tag_series_universe(db, s)]  # 1.3: the books' universe tag now
     db.commit()
+    for c in tagged:
+        save_sidecar(db, c)
+    if tagged:
+        db.commit()
     item_ids = list(dict.fromkeys(body.item_ids))
     items = list(db.scalars(select(OrganizeItem).where(OrganizeItem.id.in_(item_ids)))) if item_ids else []
     trashing = dump_actions.pending_trash(db)

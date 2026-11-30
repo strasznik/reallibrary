@@ -85,54 +85,54 @@ def test_delete_tag_everywhere_and_it_stays_deleted(libs, monkeypatch):  # noqa:
         assert admin.get("/api/tags/usage?name=No%20Such%20Tag").status_code == 404
         assert admin.delete("/api/tags?name=No%20Such%20Tag", headers=H).status_code == 404
 
+        # 1.3: the Tags page counts and deletes the tag (kind "tag") only; the character of the name is a detail
         usage = admin.get("/api/tags/usage?name=ZORBLAX").json()
-        assert usage["comics"] == 3 and usage["series"] == 1 and usage["hidden"] == 1  # one waits in the Dump
-        assert usage["kinds"] == ["character", "tag"]
+        assert usage["comics"] == 1 and usage["series"] == 1 and usage["hidden"] == 0
+        assert usage["kinds"] == ["tag"]
 
-        res = admin.delete("/api/tags?name=zorblax", headers=H)
+        res = admin.delete("/api/tags?name=Zorblax", headers=H)
         assert res.status_code == 200, res.text
-        assert res.json() == {"name": "Zorblax", "tags": 2, "comics": 3}
-        assert sorted(queued[-1]) == sorted(ids)  # same follow-up as an edit (ComicInfo.xml only when enabled)
-        assert [i["name"] for i in admin.get("/api/tags/ignored").json()] == ["Zorblax"]
-        assert all(t["name"].lower() != "zorblax" for t in admin.get("/api/tags").json())
+        assert res.json() == {"name": "zorblax", "tags": 1, "comics": 1}
+        assert queued[-1] == [ids[0]]  # same follow-up as an edit (ComicInfo.xml only when enabled)
+        assert [i["name"] for i in admin.get("/api/tags/ignored").json()] == ["zorblax"]
+        assert all(t["name"].lower() != "zorblax" for t in admin.get("/api/tags?kind=tag").json())
+        listed = {t["name"]: t for t in admin.get("/api/tags").json()}
+        assert listed["Zorblax"]["kinds"] == ["character"]  # the details list still has the character
+        assert admin.delete("/api/tags?name=Zorblax", headers=H).status_code == 404  # no tag of the name left
     finally:
         admin.__exit__(None, None, None)
         guest.__exit__(None, None, None)
 
     with session_scope() as db:
-        assert not db.scalars(select(Tag).where(Tag.name.in_(["Zorblax", "zorblax"]))).all()
+        assert not db.scalars(select(Tag).where(Tag.kind == "tag", Tag.name.in_(["Zorblax", "zorblax"]))).all()
         for cid in ids:
             c = db.get(Comic, cid)
-            assert "Zorblax" not in _names(c) and "Usagi Yojimbo" in _names(c)  # other tags stay
+            assert {"Zorblax", "Usagi Yojimbo"} <= _names(c)  # the character and the other tags stay
+            assert "zorblax" not in _names(c)
     for p in (*paths, dump_path):
         tags = _sidecar_tags(p)
-        assert "Zorblax" not in tags.get("character", []) and "Usagi Yojimbo" in tags["tag"]
-        assert "Captain Plinth" in tags["character"]
-    # the archive itself is untouched: its ComicInfo.xml still lists the character
-    with zipfile.ZipFile(paths[0]) as zf:
-        assert "Zorblax" in zf.read("ComicInfo.xml").decode()
+        assert "zorblax" not in tags.get("tag", []) and "Usagi Yojimbo" in tags["tag"]
+        assert {"Zorblax", "Captain Plinth"} <= set(tags["character"])
 
-    # a rescan after a database loss reads ComicInfo.xml (still has it) and the sidecar: not back
+    # a rescan after a database loss reads ComicInfo.xml and the sidecar: the character comes back as a detail,
+    # the deleted tag does not
     with session_scope() as db:
         db.execute(delete(comic_tags).where(comic_tags.c.comic_id == ids[0]))
         db.execute(delete(Comic).where(Comic.id == ids[0]))
     with session_scope() as db:
         again = import_file(db, paths[0])
-        assert "Zorblax" not in _names(again) and {"Usagi Yojimbo", "Captain Plinth"} <= _names(again)
-        # ComicInfo.xml read without a sidecar (another tool's file) -> still skipped
-        set_tags(db, again, {"character": ["Zorblax [4242]", "Captain Plinth"]})
-        assert "Zorblax" not in _names(again)
-        # ComicVine refresh
+        assert "zorblax" not in _names(again) and {"Zorblax", "Usagi Yojimbo", "Captain Plinth"} <= _names(again)
+        # ComicVine refresh: the ignored list is about tags, never the ComicVine character of the name
+        again.tags = [t for t in again.tags if t.name != "Zorblax"]
         apply_cv(db, again, CvMetadata(status="matched", tags={"character": ["Zorblax"], "team": ["Plinth Corps"]}),
                  again.library, overwrite=False)
-        assert "Zorblax" not in _names(again) and "Plinth Corps" in _names(again)
-        # default tags from the series name: universes only (1.3), "Zorblax" is none
-        again.series_name = "Zorblax & Hellboy"
-        apply_default_tags(db, again)
-        assert "zorblax" not in _names(again) and "Hellboy" in _names(again)
+        assert {"Zorblax", "Plinth Corps"} <= _names(again)
+        # an automatic tag of the name is not added back
+        set_tags(db, again, {"tag": ["zorblax"]})
+        assert not any(t.kind == "tag" and t.name.lower() == "zorblax" for t in again.tags)
         # the user's own edit may still add it
-        set_tags(db, again, {"tag": ["Zorblax"]}, manual=True)
-        assert "Zorblax" in _names(again)
+        set_tags(db, again, {"tag": ["zorblax"]}, manual=True)
+        assert any(t.kind == "tag" and t.name == "zorblax" for t in again.tags)
         db.rollback()
 
 

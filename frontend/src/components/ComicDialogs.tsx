@@ -63,6 +63,7 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
     book_type: comic.book_type ?? "",
     summary: comic.summary ?? "",
     tags: (comic.tags.tag ?? []).join(", "),
+    genres: (comic.tags.genre ?? []).join(", "), // 1.3: a book's themes and the genres of ComicVine and ComicInfo.xml
     collected: comic.collected.issues.map((i) => i.label).join("\n"),
     library_id: String(comic.library_id),
     edition: comic.edition ?? "", // 0.77: a book's edition ("II", "Edycja polska")
@@ -183,6 +184,7 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
     }
     for (const k of ["volume", "year", "month"] as const) if (changed(k)) body[k] = int(form[k]);
     if (changed("tags")) body.tags = list(form.tags, ",");
+    if (changed("genres")) body.genres = list(form.genres, ",");
     if (changed("language")) body.language = form.language || null;
     if (changed("isbn")) {
       body.isbn = form.isbn.trim() || null;
@@ -484,6 +486,10 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
         <label className="field span-4">
           <span>{t("Your tags (comma separated)")}</span>
           <input value={form.tags} onChange={set("tags")} placeholder={t("e.g. favourites, buy in print")} />
+        </label>
+        <label className="field span-4">
+          <span>{t("Genres (comma separated)")}</span>
+          <input value={form.genres} onChange={set("genres")} placeholder={t("e.g. Horror, Fantasy")} />
         </label>
         {collected && (
           <label className="field span-4">

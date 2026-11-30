@@ -13,7 +13,7 @@ from sqlalchemy import select
 from app import install_language, settings_store
 from app.db import session_scope
 from app.models import Comic, Library, Setting
-from app.services import book_classify, book_tags, book_types, data_lists, isbn_lookup, own_files, scanner, tag_cleanup
+from app.services import book_classify, book_tags, book_types, data_lists, isbn_lookup, own_files, scanner
 from tests.test_setup_wizard import FINISH, run_fresh
 from tests.test_trash_and_dump import make_cbz
 
@@ -208,17 +208,12 @@ def test_tag_rules_follow_the_language(polish_install):
     with session_scope() as db:
         assert isbn_lookup.subject_tags(db, ["Science Fiction", "Short stories"], vocab={}) == \
             ["Fantastyka naukowa", "Opowiadania"]
-    tag = tag_cleanup.TagInfo(name="crime fiction", kind="tag", cv_id=None, comics=2, books=2)
-    rule = tag_cleanup.rule_for(tag, {}, set(), tag_cleanup.Evidence.empty())
-    assert rule == {"rule": "polish", "target": "Kryminał"}
 
 
 def test_tag_rules_in_english():
     assert "tags in English" in book_classify.system() and "Science fiction" in book_tags.starter_tags()
     with session_scope() as db:
         assert isbn_lookup.subject_tags(db, ["Science Fiction", "kryminał"], vocab={}) == ["Science fiction", "Crime"]
-    tag = tag_cleanup.TagInfo(name="crime fiction", kind="tag", cv_id=None, comics=2, books=2)
-    assert tag_cleanup.rule_for(tag, {}, set(), tag_cleanup.Evidence.empty()) is None  # no Polish names
 
 
 def test_the_ocr_default_follows_the_language(monkeypatch):

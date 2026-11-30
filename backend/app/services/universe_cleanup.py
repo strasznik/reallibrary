@@ -13,18 +13,23 @@ made before that rule carries many other user tags (kind "tag"): slugs of every 
   ignored list (automatic sources bring universes only since 1.3);
 * keep: a universe already written as this install writes it ("ok"); the user's own ("owner": the target of a merge
   the user made, or a name written with capitals outside Books libraries, which only a person or another tool's
-  ComicInfo.xml writes; with ``owner_too`` such a name that spells a universe is merged too); the subjects of books
-  ("book_subject": every comic of the tag in a Books library, e.g. "Fantasy" from the book AI; moved to the genres with
-  ``books_to_genre``, a change of kind, nothing lost); a name the rules would remove but the user decided to keep on
-  every comic it is on ("user", below);
+  ComicInfo.xml writes; with ``owner_too``, on by default, such a name that spells a universe is merged too:
+  "john Constantine" -> "Constantine"); the subjects of books ("book_subject": every comic of the tag in a Books
+  library, e.g. "Fantasy" from the book AI; moved to the genres with ``books_to_genre``, on by default, a change of
+  kind, nothing lost); a name the rules would remove but the user decided to keep on every comic it is on ("user",
+  below);
 * rename: a name to remove the user ticked to keep as a tag (``Options.keep``: a universe the shared list does not
   know): it becomes the library's spelling of the series of that name, or the slug in title case ("night-courier" ->
   "Night Courier"), a logged merge like the others, and from then on it is the library's own tag.
 
 The user's decisions on a comic are kept: where the user edited the comic's tags (lock "tags" or "default_tags") or
 accepted the suggestion of that tag, a removed tag stays on that comic (merges still re-spell it). Then the default
-tags (``library.default_names``) are added to every comic without such a lock that lacks them after the above, and,
-with ``dismiss_suggestions``, the tag suggestions still waiting for a name that is no tag any more are dismissed.
+tags (``library.default_names``) are added to every comic without such a lock that lacks them after the above. Then
+each such comic keeps at most ``universe_tags.MAX_AUTO_TAGS`` automatic tags (``universe_tags.rank``: its series'
+universe first, then one its title names, then the rest by name); the names the user decided (owner, kept, user,
+accepted, a book subject kept) always stay and count towards the limit; the others are trimmed (``Plan.trims``, a
+planned add is dropped instead). With ``dismiss_suggestions`` the tag suggestions still waiting for a name that is no
+tag any more are dismissed.
 
 ``run`` (job ``tag_universe_cleanup``, the user's click) makes the plan again at its start and does it: every change is
 logged (``TagCleanupRun`` + ``TagCleanupChange``, the merges as ``TagMerge``), the sidecars of the changed comics are
@@ -71,8 +76,8 @@ MAX_KEEP = 5000
 
 @dataclass
 class Options:
-    books_to_genre: bool = False
-    owner_too: bool = False
+    books_to_genre: bool = True
+    owner_too: bool = True
     dismiss_suggestions: bool = True
     keep: list[str] = field(default_factory=list)  # names to remove the user keeps as tags (re-spelled)
 
@@ -96,6 +101,7 @@ class Decision:
     comics: int = 0  # comics carrying it (not missing)
     links: list[int] = field(default_factory=list)  # every comic carrying it (also missing ones)
     kept_on: list[int] = field(default_factory=list)  # comics where the user's decision keeps it (remove only)
+    own: bool = False  # the user's own tag (a merge target of theirs, or written with capitals): never trimmed
 
 
 @dataclass
@@ -108,6 +114,8 @@ class Plan:
     after: dict
     before_names: dict[int, set[str]] = field(default_factory=dict)  # comic id -> user tags now (present comics)
     after_names: dict[int, set[str]] = field(default_factory=dict)  # ... after the plan
+    trims: list[tuple[int, str]] = field(default_factory=list)  # (comic id, tag name) over the limit, removed
+    over_limit: dict = field(default_factory=dict)  # comics with more automatic tags than the limit, before / after
 
 
 def _locked(raw: str | None) -> bool:
@@ -127,8 +135,7 @@ def proper_name(name: str, series_names: dict[str, str]) -> str:
     """The name a tag the user keeps gets: the library's series of that name ("night-courier" -> the series' own
     spelling), else the slug in title case ("night-courier" -> "Night Courier"); a name written with capitals as it
     is."""
-    from .tag_cleanup import title_case
-    from .tag_filter import fold, is_slug
+    from .tag_filter import fold, is_slug, title_case
 
     if not is_slug(name) and name != name.lower():
         return name
@@ -143,7 +150,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     from .tag_filter import fold, is_slug, junk_reason
     from .tag_merge import alias_of, aliases
     from .tags import ignored_keys, tag_key
-    from .universe_tags import find
+    from .universe_tags import MAX_AUTO_TAGS, find, rank
 
     options = options or Options()
     ignored = ignored_keys(db)
@@ -152,7 +159,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     books = {i for i, lib in libraries.items() if lib.kind == KIND_BOOK}
     comics = {r.id: r for r in db.execute(
         select(Comic.id, Comic.library_id, Comic.missing, Comic.locked_fields_json, Comic.series_name, Comic.format,
-               Series.universe).outerjoin(Series, Series.id == Comic.series_id)).all()}
+               Comic.title, Series.universe).outerjoin(Series, Series.id == Comic.series_id)).all()}
     tags = {t.id: t for t in db.scalars(select(Tag).where(Tag.kind == "tag"))}
     links: dict[int, list[int]] = defaultdict(list)
     per_comic: dict[int, list[int]] = defaultdict(list)
@@ -186,7 +193,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
         proper = not is_slug(tag.name) and tag.name != tag.name.lower()
         owner = tag_key(tag.name) in owner_targets or (proper and not books_only)
         targets = [n for n in find(tag.name) if tag_key(n) not in ignored]
-        d = Decision(tag_id, tag.name, "keep", "ok", targets, len(shown), ids)
+        d = Decision(tag_id, tag.name, "keep", "ok", targets, len(shown), ids, own=owner)
         if targets and tag.name not in targets:
             d.action, d.reason = "merge", "universe"
             if owner and not options.owner_too:
@@ -215,18 +222,30 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     # each comic's user tags after the decisions, then the default tags it lacks
     by_tag = {d.tag_id: d for d in decisions}
     after: dict[int, set[str]] = {}
+    mine: dict[int, set[str]] = defaultdict(set)  # tag_key of the names the user decided on each comic
+    auto_before: dict[int, int] = {}  # automatic tags a comic carries now
     for comic_id, tag_ids in per_comic.items():
         names: set[str] = set()
+        auto = 0
         for tag_id in tag_ids:
             d = by_tag.get(tag_id)
             if d is None:
                 continue
+            decided = (d.own or d.reason in ("owner", "user", "kept") or comic_id in d.kept_on
+                       or (comic_id, series_key(d.name)) in accepted)
+            auto += not decided
             if d.action in ("merge", "rename"):
                 names |= set(d.targets)
+                if decided:
+                    mine[comic_id] |= {tag_key(n) for n in d.targets}
             elif d.action == "keep" or (d.action == "remove" and comic_id in d.kept_on):
                 names.add(d.name)
+                if decided or d.reason == "book_subject":
+                    mine[comic_id].add(tag_key(d.name))
         after[comic_id] = names
+        auto_before[comic_id] = auto
     adds: list[tuple[int, str]] = []
+    own_series: dict[int, list[str]] = {}  # the universes of each comic's series name (ranked first when trimming)
     for comic_id, c in comics.items():
         if c.missing or _locked(c.locked_fields_json):
             continue
@@ -234,6 +253,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
         book = library is not None and (library.kind == KIND_BOOK or (c.format == "book"
                                                                     and library.kind != KIND_ARTBOOK))
         names = default_names(c.series_name, book=book, series_universe=c.universe, table=table)
+        own_series[comic_id] = [alias_of(table, n) or n for n in names]
         have = {fold(n) for n in after.get(comic_id, ())}
         for name in names:
             name = alias_of(table, name) or name
@@ -241,6 +261,33 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
                 adds.append((comic_id, name))
                 have.add(fold(name))
                 after.setdefault(comic_id, set()).add(name)
+
+    # at most MAX_AUTO_TAGS automatic tags (``universe_tags.rank``): the user's decided names always stay, the
+    # automatic ones fill the room left, the series' own universe first; the rest is trimmed (a planned add is dropped)
+    trims: list[tuple[int, str]] = []
+    dropped: set[tuple[int, str]] = set()
+    over = {"before": 0, "after": 0, "limit": MAX_AUTO_TAGS}
+    planned = set(adds)
+    for comic_id, names in after.items():
+        c = comics.get(comic_id)
+        if c is None or c.missing or _locked(c.locked_fields_json):
+            continue
+        if auto_before.get(comic_id, 0) > MAX_AUTO_TAGS:
+            over["before"] += 1
+        decided = [n for n in names if tag_key(n) in mine[comic_id]]
+        auto = [n for n in names if tag_key(n) not in mine[comic_id]]
+        ranked = rank([sorted(auto, key=str.casefold)], series=own_series.get(comic_id, ()), title=c.title)
+        keep = ranked[:max(0, MAX_AUTO_TAGS - len(decided))]
+        for name in ranked[len(keep):]:
+            names.discard(name)
+            if (comic_id, name) in planned:
+                dropped.add((comic_id, name))
+            else:
+                trims.append((comic_id, name))
+        if len(keep) > MAX_AUTO_TAGS:
+            over["after"] += 1
+    if dropped:
+        adds = [a for a in adds if a not in dropped]
 
     suggestions: list[int] = []
     if options.dismiss_suggestions:
@@ -260,7 +307,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     before_names = shown({i: {tags[t].name for t in ids} for i, ids in per_comic.items()})
     after_names = shown(after)
     return Plan(options, decisions, adds, suggestions, counts(before_names), counts(after_names), before_names,
-                after_names)
+                after_names, trims, over)
 
 
 def preview(db: Session, options: Options | None = None, top: int = TOP) -> dict:
@@ -284,6 +331,7 @@ def preview(db: Session, options: Options | None = None, top: int = TOP) -> dict
     for d in plan.decisions:
         if d.action in ("remove", "genre"):
             removed_from.update(i for i in d.links if i not in d.kept_on and i in plan.before_names)
+    removed_from.update(i for i, _ in plan.trims)
     merged_on = {i for d in plan.decisions if d.action in ("merge", "rename") for i in d.links
                  if i in plan.before_names}
     return {
@@ -302,6 +350,10 @@ def preview(db: Session, options: Options | None = None, top: int = TOP) -> dict
         "kept_on_comics": sum(len(d.kept_on) for d in plan.decisions),
         "add": {"links": len(plan.adds), "comics": len({i for i, _ in plan.adds}),
                 "rows": [{"name": n, "comics": c} for n, c in added.most_common(top)]},
+        # 1.3: automatic tags over the limit (``universe_tags.MAX_AUTO_TAGS``), the least relevant first
+        "trim": {"links": len(plan.trims), "comics": len({i for i, _ in plan.trims}),
+                 "rows": [{"name": n, "comics": c} for n, c in Counter(n for _, n in plan.trims).most_common(top)]},
+        "over_limit": plan.over_limit,
         "suggestions": len(plan.suggestions),
         "comics_losing": len(removed_from),
         "comics_losing_all": sum(1 for i in plan.before_names if not plan.after_names.get(i)),
@@ -329,6 +381,15 @@ def _link(db: Session, comic_id: int, tag_id: int) -> bool:
 def _unlink(db: Session, comic_id: int, tag_id: int) -> bool:
     return db.execute(delete(comic_tags).where(comic_tags.c.comic_id == comic_id,
                                                comic_tags.c.tag_id == tag_id)).rowcount > 0
+
+
+def _tags_of(db: Session, comic_id: int, name: str) -> list[Tag]:
+    """The comic's tags (kind "tag") of one name, in any spelling of it."""
+    from .tags import tag_key
+
+    key = tag_key(name)
+    return [t for t in db.scalars(select(Tag).join(comic_tags, comic_tags.c.tag_id == Tag.id).where(
+        comic_tags.c.comic_id == comic_id, Tag.kind == "tag")) if tag_key(t.name) == key]
 
 
 def _drop_unused(db: Session, tag_ids) -> None:
@@ -419,6 +480,18 @@ def run(db: Session, ctx, params: dict) -> str:
                 db.commit()
             ctx.update(progress=min(len(work), (n + 1) * CHUNK))
 
+    ctx.update(total=len(plan.trims), progress=0, message="Trimming automatic tags over the limit")
+    for n, part in enumerate(_chunks(plan.trims)):
+        with locks.background_hold():
+            for comic_id, name in part:
+                for tag in _tags_of(db, comic_id, name):
+                    if _unlink(db, comic_id, tag.id):
+                        change("removed", comic_id, "tag", tag.name, tag.cv_id)
+                        counts["trimmed"] += 1
+                    _drop_unused(db, [tag.id])
+            db.commit()
+        ctx.update(progress=min(len(plan.trims), (n + 1) * CHUNK))
+
     ctx.update(total=len(plan.adds), progress=0, message="Adding the universe tags of series names")
     for n, part in enumerate(_chunks(plan.adds)):
         with locks.background_hold():
@@ -446,7 +519,8 @@ def run(db: Session, ctx, params: dict) -> str:
     _write_sidecars(db, ctx, changed, "Writing sidecars")
     log.info("Tag cleanup %s: %s", run_row.id, summary)
     return (f"Tags tidied: {counts['merged']} merged into universes, {counts['kept']} kept as your tags, "
-            f"{counts['removed']} removed from comics, {counts['added']} universe tags added, "
+            f"{counts['removed']} removed from comics, {counts['trimmed']} over the limit trimmed, "
+            f"{counts['added']} universe tags added, "
             f"{counts['to_genre']} moved to the genres, {counts['dismissed']} suggestions dismissed "
             f"({len(changed)} comics)")
 

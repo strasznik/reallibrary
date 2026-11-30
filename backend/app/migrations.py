@@ -181,6 +181,8 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("library_move_files", "placeholder_dev", "BIGINT"),  # a placeholder's identity (library_move)
     ("library_move_files", "placeholder_ino", "BIGINT"),
     ("library_move_files", "placeholder_ctime_ns", "BIGINT"),
+    # 1.3: automatic tags only for new items; every item of an older version counts as decided
+    ("comics", "tags_defaulted", "BOOLEAN NOT NULL DEFAULT 1"),
 ]
 
 
@@ -229,11 +231,17 @@ def _series_rules(conn) -> None:
 
 def run(engine: Engine) -> None:
     with engine.begin() as conn:
+        added: set[tuple[str, str]] = set()
         for table, column, ddl in ADD_COLUMNS:
             existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
             if existing and column not in existing:
                 log.info("Migration: adding %s.%s", table, column)
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+                added.add((table, column))
+        if ("comics", "tags_defaulted") in added:
+            # 1.3: a Dump item is not filed yet: it gets the default tags of the series it is filed into on accept
+            conn.execute(text("UPDATE comics SET tags_defaulted = 0 WHERE library_id IN "
+                              "(SELECT id FROM libraries WHERE is_dump = 1)"))
         _year_locked_by(conn)
         _name_locked_by(conn)
         _series_rules(conn)

@@ -142,17 +142,19 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
     from .tag_filter import junk_reason
     from .universe_tags import find as universe_find
 
+    auto: list[str] = []  # 1.3: the universes the automatic tags name, in their order (added within the limit below)
+    genres_mine = not manual and "genres" in locked_fields(comic)  # 1.3: the user edited the genres
     for kind, names in tags.items():
+        if kind == "genre" and genres_mine:
+            continue
         for name in names:
-            if is_ignored(name, ignored):
-                continue
+            if kind == "tag" and is_ignored(name, ignored):
+                continue  # 1.3: the ignored list (a tag deleted on the Tags page) is about tags, never details
             if not manual and name and junk_reason(split_cv_id(name)[0], kind):
                 continue  # 0.53: a tool's marker, an issue/scan slug, a collected edition (services/tag_filter.py)
             cv_id = (ids or {}).get(kind, {}).get(name)
             clean = clean_tag_name(kind, name) if name else name
             if clean != name:  # 0.69: a story arc's quoted series prefix ('"Avengers" Fear Itself'), see tags.py
-                if is_ignored(clean, ignored):
-                    continue  # the clean name was deleted on the Tags page
                 ckey = tag_key(clean)
                 if any(t.kind == kind and tag_key(clean_tag_name(kind, t.name)) == ckey
                        and not (t.cv_id and cv_id and t.cv_id != cv_id) for t in existing.values()):
@@ -165,15 +167,7 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
                 universes = universe_find(split_cv_id(name)[0])
                 if not universes and own_tag(db, split_cv_id(name)[0]):
                     universes = [split_cv_id(name)[0]]
-                for universe in universes:
-                    if is_ignored(universe, ignored) or any(
-                            t.kind == "tag" and tag_key(t.name) == tag_key(universe) for t in existing.values()):
-                        continue
-                    target = merged.get(tag_key(universe)) if merged else None
-                    tag = get_or_create_tag(db, "tag", target or universe)
-                    existing[("tag", tag.name)] = tag
-                    if merged:
-                        have.add(tag_key(tag.name))
+                auto += [u for u in universes if not is_ignored(u, ignored)]
                 continue
             if alias:
                 if applied is not None and tag_key(alias) != tag_key(name) \
@@ -187,7 +181,37 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
                 existing[(kind, tag.name)] = tag
                 if merged:
                     have.add(tag_key(tag.name))
+    if auto:
+        _add_universes(db, comic, auto, existing, merged)
     comic.tags = list(existing.values())
+
+
+def _add_universes(db: Session, comic: Comic, auto: list[str], existing: dict, merged: dict[str, str]) -> None:
+    """The universes an automatic source names, added to ``existing`` (``set_tags``) most relevant first and only
+    within ``universe_tags.MAX_AUTO_TAGS``. While the item's own default tags are still to come (a new item:
+    ``apply_default_tags`` runs when it is filed), their places are kept for them: the series' universe ranks first."""
+    from .tags import tag_key
+    from .universe_tags import MAX_AUTO_TAGS, rank
+
+    reserved: list[str] = []
+    if not comic.tags_defaulted and not ({"tags", "default_tags"} & locked_fields(comic)):
+        reserved = _default_names_of(db, comic, table=merged)
+    have = {tag_key(t.name) for t in existing.values() if t.kind == "tag"}
+    space = MAX_AUTO_TAGS - len(have)
+    wanted = {tag_key(n) for n in auto}
+    for name in rank([reserved, auto], series=reserved, title=comic.title):
+        if space <= 0:
+            break
+        k = tag_key(name)
+        if k in have:
+            continue
+        space -= 1  # a reserved name keeps its place for apply_default_tags
+        if k not in wanted:
+            continue
+        target = merged.get(k) if merged else None
+        tag = get_or_create_tag(db, "tag", target or name)
+        existing[("tag", tag.name)] = tag
+        have.add(tag_key(tag.name))
 
 
 def merge_tags_with_cv_ids(db: Session) -> int:
@@ -278,33 +302,76 @@ def default_names(series_name: str | None, *, book: bool, series_universe: str |
 
 def apply_default_tags(db: Session, comic: Comic) -> bool:
     """Adds the default tags of the comic's series (``default_names``; 1.3, until then a slug of every series name
-    part). Skipped once the user has edited the comic's own tags (lock "default_tags"), so a removed default tag
-    stays removed; a name deleted on the Tags page is not added back; a merged name gives the kept tag."""
+    part), most relevant first (``universe_tags.rank``) and only while the item has room
+    (``universe_tags.MAX_AUTO_TAGS``). 1.3: only while the item's automatic tags are not decided yet
+    (``Comic.tags_defaulted``: a new file, a Dump item until it is filed; ``assign_series`` marks it): an item of an
+    older version gets universes only from the "Tidy tags" run, and a scan never adds back what its Undo took away.
+    Skipped once the user has edited the comic's own tags (lock "default_tags"), so a removed default tag stays
+    removed; a name deleted on the Tags page is not added back; a merged name gives the kept tag."""
+    if comic.tags_defaulted:
+        return False
     locks = locked_fields(comic)
     if "tags" in locks or "default_tags" in locks:
         return False
-    from .tag_filter import fold
-    from .tag_merge import add_tag, aliases
-    from .tags import ignored_keys, is_ignored
+    names = _default_names_of(db, comic)
+    return _add_automatic(db, comic, names, series=names) if names else False
 
-    table = aliases(db)
+
+def _default_names_of(db: Session, comic: Comic, table: dict[str, str] | None = None) -> list[str]:
+    from .tag_merge import aliases
+
     book = is_book_item(comic)
     # the column, not ``comic.series``: loading the relationship here would keep a stale series while assign_series
     # is moving the comic to another one
     universe = db.scalar(select(Series.universe).where(Series.id == comic.series_id)) \
         if book and comic.series_id else None
-    names = default_names(comic.series_name, book=book, series_universe=universe, table=table)
+    return default_names(comic.series_name, book=book, series_universe=universe,
+                         table=aliases(db) if table is None else table)
+
+
+def _add_automatic(db: Session, comic: Comic, names: list[str], *, series=()) -> bool:
+    """Adds automatic tags to a comic: the most relevant first (``universe_tags.rank`` with ``series`` as its own
+    series' universes), never an ignored one, never past ``universe_tags.MAX_AUTO_TAGS``."""
+    from .tag_filter import fold
+    from .tag_merge import add_tag, aliases
+    from .tags import ignored_keys, is_ignored
+    from .universe_tags import rank, room
+
     have = {fold(t.name) for t in comic.tags if t.kind == "tag"}
-    missing = [n for n in names if fold(n) not in have]
+    missing = [n for n in rank([names], series=series, title=comic.title) if fold(n) not in have]
     if missing:
         ignored = ignored_keys(db)  # deleted on the Tags page: not added back from the series name
         missing = [n for n in missing if not is_ignored(n, ignored)]
-    if not missing:
+    space = room(comic.tags)
+    if not missing or not space:
         return False
-    added = False
+    table = aliases(db)
+    added = 0
     for name in missing:
-        added = add_tag(db, comic, "tag", name, table=table, same_kind=True) is not None or added
-    return added
+        if added >= space:
+            break
+        if add_tag(db, comic, "tag", name, table=table, same_kind=True) is not None:
+            added += 1
+    return added > 0
+
+
+def tag_series_universe(db: Session, series: Series) -> list[Comic]:
+    """1.3: a book series got its universe (the user's choice, a Dump accept): its books get the universe's tag now,
+    not only at the next scan, where they have room for an automatic tag (``universe_tags.MAX_AUTO_TAGS``) and the
+    user did not edit their tags. Returns the books changed (the caller writes their sidecars)."""
+    from .universe_tags import canonical
+
+    if not (series.universe or "").strip():
+        return []
+    name = canonical(series.universe) or " ".join(series.universe.split())
+    changed = []
+    for comic in db.scalars(select(Comic).where(Comic.series_id == series.id, Comic.missing.is_(False))):
+        locks = locked_fields(comic)
+        if "tags" in locks or "default_tags" in locks or not is_book_item(comic):
+            continue
+        if _add_automatic(db, comic, [name], series=[name]):
+            changed.append(comic)
+    return changed
 
 
 def one_book_volume(comic: Comic, issue_count: int | None) -> bool:
@@ -802,6 +869,18 @@ def _folders(comic: Comic, library: Library) -> tuple[str, ...]:
 
 def assign_series(db: Session, comic: Comic, library: Library, manual: bool = False, *,
                   one_book: bool | None = None, target: tuple[str, int] | None = None, back: bool = False) -> None:
+    """``_assign_series``, then the default tags of a new item (``apply_default_tags``: after the series, so a book
+    gets its series' universe): a Dump item gets them for its name in the Dump, a file entering a library for the series
+    it was filed into; from then on its automatic tags are decided (``Comic.tags_defaulted``)."""
+    _assign_series(db, comic, library, manual, one_book=one_book, target=target, back=back)
+    if not comic.tags_defaulted:
+        apply_default_tags(db, comic)
+        if not library.is_dump:
+            comic.tags_defaulted = True
+
+
+def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = False, *,
+                   one_book: bool | None = None, target: tuple[str, int] | None = None, back: bool = False) -> None:
     """Puts the comic into the series (run) its series name resolves to, creating one when none fits.
 
     A series the user pinned (renamed it: `Series.name_locked`) keeps its comics against automatic paths
@@ -822,8 +901,6 @@ def assign_series(db: Session, comic: Comic, library: Library, manual: bool = Fa
         if (name := canonical(db, comic.publisher_name, book=book, listed=not mine,
                               folders=_folders(comic, library))) != comic.publisher_name:
             comic.publisher_name = name  # a merged publisher ("Marvel Comics" -> "Marvel"), whoever named it
-    if library.kind not in (KIND_BOOK, "magazine"):  # hero/universe tags come from comic series names, not book titles
-        apply_default_tags(db, comic)
     if library.kind == "magazine":
         target = None  # magazines have no runs; a Dump frame's run label means nothing there
     if library.is_dump:

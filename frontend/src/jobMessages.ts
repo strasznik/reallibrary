@@ -77,12 +77,9 @@ export const JOB_MESSAGE_PATTERNS = [
   "{a} changed meanwhile", // dump_run_check
   "split not applied", // series_run_check
   "split applied", // series_run_check
-  "Tag cleanup: {a} merged or renamed, {b} deleted ({c} comics changed)", // tag_cleanup_apply
-  "Tags tidied: {a} merged into universes, {b} kept as your tags, {c} removed from comics, {d} universe tags added, {e} moved to the genres, {f} suggestions dismissed ({g} comics)", // tag_universe_cleanup
+  "Tags deleted: {a} ({b} comics changed)", // tag_cleanup_apply
+  "Tags tidied: {a} merged into universes, {b} kept as your tags, {c} removed from comics, {d} over the limit trimmed, {e} universe tags added, {f} moved to the genres, {g} suggestions dismissed ({h} comics)", // tag_universe_cleanup
   "Tag cleanup taken back ({a} comics)", // tag_universe_undo
-  "The AI reviewed {a} of {b} tags ({c} AI calls", // tag_review_ai
-  "— see the Tags page", // tag_review_ai
-  "(decided {a} tags)", // tag_review_ai
   "; the AI step for {a} editions follows (job {b})", // coverage_recalc
   "applied to {a} file(s)", // dump_frame_ai
   "(saved: applied when the Dump is free)", // dump_frame_ai

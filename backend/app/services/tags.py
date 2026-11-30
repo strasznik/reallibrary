@@ -72,18 +72,20 @@ def ignored_series_keys(db: Session) -> set[str]:
     return {series_key(name) for name in db.scalars(select(IgnoredTag.name))}
 
 
-def tags_named(db: Session, name: str) -> list[Tag]:
-    """Every tag row of one name, of any kind (the Tags page shows "Deadpool" the character and "deadpool" the
-    user tag as one tag). Compared in Python: SQLite's lower() knows ASCII only."""
+def tags_named(db: Session, name: str, kind: str | None = None) -> list[Tag]:
+    """Every tag row of one name (case and a ComicVine id ignored), of any kind or of ``kind`` only (1.3: the Tags
+    page changes kind "tag" only: "Spider-Man" the tag, never the ComicVine character of that name). Compared in
+    Python: SQLite's lower() knows ASCII only."""
     key = tag_key(name)
     if not key:
         return []
-    return [t for t in db.scalars(select(Tag)) if tag_key(t.name) == key]  # a few thousand short rows
+    query = select(Tag) if kind is None else select(Tag).where(Tag.kind == kind)
+    return [t for t in db.scalars(query) if tag_key(t.name) == key]  # a few thousand short rows
 
 
-def usage(db: Session, name: str) -> dict | None:
+def usage(db: Session, name: str, kind: str | None = "tag") -> dict | None:
     """How many comics and series carry the tag (for the confirmation). None when no such tag exists."""
-    tags = tags_named(db, name)
+    tags = tags_named(db, name, kind)
     if not tags:
         return None
     ids = [t.id for t in tags]
@@ -106,12 +108,13 @@ def usage(db: Session, name: str) -> dict | None:
     }
 
 
-def delete_tag(db: Session, name: str, *, sidecars_now: bool = True) -> dict | None:
+def delete_tag(db: Session, name: str, *, sidecars_now: bool = True, kind: str | None = "tag") -> dict | None:
     """Removes the tag from every comic and deletes it; remembers the name so automatic sources skip it.
     Rewrites the affected sidecars (files still on disk) like an edit does. The caller commits and queues the
     returned comic ids for `jobs.queue_comicinfo`. None when no such tag exists. ``sidecars_now=False``: the caller
-    writes them (``write_sidecars``) after its commit."""
-    tags = tags_named(db, name)
+    writes them (``write_sidecars``) after its commit. 1.3: only the tags (kind "tag") of that name: a ComicVine
+    character, team or story arc of the same name stays, and the ignored list keeps only tags away."""
+    tags = tags_named(db, name, kind)
     if not tags:
         return None
     ids = {t.id for t in tags}
@@ -175,24 +178,29 @@ def _picked(db: Session, comic_ids) -> list[Comic]:
             if not c.trashed and not c.missing and not c.library.is_dump]
 
 
-def remove_from(db: Session, name: str, comic_ids) -> dict:
-    """Removes the tag (every kind of that name, like the Tags page shows it) from the given comics only. The tag
+def remove_from(db: Session, name: str, comic_ids, kind: str | None = None) -> dict:
+    """Removes the tag (every kind of that name, or of ``kind`` only: what the tag page lists) from the given comics
+    only. The tag
     itself stays, nothing goes to the ignored list. The user reviewed these comics' tags: "default_tags" is locked
     (a removed default tag is not added back) and the tag is not suggested for them again. The caller commits,
     writes the sidecars of ``comic_ids`` after the commit and queues them for ``jobs.queue_comicinfo``."""
     from .library import lock
 
-    tags = tags_named(db, name)
+    tags = tags_named(db, name, kind)
     ids = {t.id for t in tags}
     key = tag_key(name)
     shown = max(tags, key=lambda t: sum(ch.isupper() for ch in t.name)).name if tags else name.strip()
     skey = series_key(shown)
     changed: list[Comic] = []
     picked = _picked(db, comic_ids)
+
+    def hit(t: Tag) -> bool:
+        return t.id in ids or (tag_key(t.name) == key and (kind is None or t.kind == kind))
+
     for comic in picked:
-        if not any(t.id in ids or tag_key(t.name) == key for t in comic.tags):
+        if not any(hit(t) for t in comic.tags):
             continue
-        comic.tags = [t for t in comic.tags if not (t.id in ids or tag_key(t.name) == key)]
+        comic.tags = [t for t in comic.tags if not hit(t)]
         lock(comic, "default_tags")
         changed.append(comic)
     if changed and skey:
@@ -234,10 +242,56 @@ def add_to(db: Session, name: str, comic_ids, *, applied: list | None = None) ->
             changed.append(comic)
     skey = series_key(shown)
     if changed and skey:
-        for sug in db.scalars(select(TagSuggestion).where(
-                TagSuggestion.tag_key == skey, TagSuggestion.status == "pending",
-                TagSuggestion.comic_id.in_([c.id for c in changed]))):
-            sug.status = "accepted"
+        known = {s.comic_id: s for s in db.scalars(select(TagSuggestion).where(
+            TagSuggestion.tag_key == skey, TagSuggestion.comic_id.in_([c.id for c in changed])))}
+        for comic in changed:  # 1.3: the user's own add is kept like an accepted suggestion (never trimmed by Tidy tags)
+            sug = known.get(comic.id)
+            if sug is None:
+                db.add(TagSuggestion(tag_name=shown[:255], tag_key=skey, tag_kind="tag", comic_id=comic.id,
+                                     source="owner", status="accepted"))
+            else:
+                sug.status = "accepted"
     db.flush()
     return {"name": shown, "added": len(changed), "skipped": len(list(dict.fromkeys(comic_ids))) - len(changed),
             "comic_ids": [c.id for c in changed]}
+
+
+# --- 0.62: several tags deleted at once (job ``tag_cleanup_apply``: the Tags page's bulk delete) ---------------------
+
+MAX_DELETE = 20000
+
+
+def delete_names(names) -> list[str]:
+    """The names a bulk delete takes: one line each, every name once."""
+    return list(dict.fromkeys(" ".join(str(n).split())[:255] for n in names or [] if str(n).strip()))
+
+
+def run_delete_many(db: Session, ctx, params: dict) -> str:
+    """The job: each name deleted like the single delete (``delete_tag``: kind "tag" only, remembered as ignored),
+    under the Dump lock one at a time, the sidecars after each commit, ComicInfo.xml through the usual queue. Older
+    queued jobs of this type carry ``items`` ({"name", "action": "delete"}); only deletes are done."""
+    from .. import jobs, locks
+
+    raw = params.get("names")
+    if raw is None:
+        raw = [i.get("name") for i in params.get("items") or [] if isinstance(i, dict) and i.get("action") == "delete"]
+    names = delete_names(raw)[:MAX_DELETE]
+    ctx.update(total=len(names), progress=0)
+    deleted = comics = 0
+    for i, name in enumerate(names):
+        ctx.update(progress=i, message=name)
+        db.commit()
+        with locks.background_hold():  # like DELETE /tags: a scan or an accept may write the same sidecars
+            out = delete_tag(db, name, sidecars_now=False)
+            if out is None:
+                db.rollback()
+                ctx.fail_item(name, "This tag is gone")
+                continue
+            db.commit()
+            ids = out.pop("comic_ids", [])
+            write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(ids)))))
+        jobs.queue_comicinfo(ids)
+        comics += len(ids)
+        deleted += 1
+    ctx.update(progress=len(names))
+    return f"Tags deleted: {deleted} ({comics} comics changed)"

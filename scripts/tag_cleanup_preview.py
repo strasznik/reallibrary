@@ -4,7 +4,7 @@ dry run of the tag cleanup on a COPY of a database, outside the app (no jobs, no
 
     cp -a /path/to/data/reallibrary.db /tmp/tidy/reallibrary.db     # a copy (use sqlite3 .backup on a live one)
     backend/.venv/bin/python scripts/tag_cleanup_preview.py /tmp/tidy --upgrade-copy
-    backend/.venv/bin/python scripts/tag_cleanup_preview.py /tmp/tidy --books-to-genre --top 50
+    backend/.venv/bin/python scripts/tag_cleanup_preview.py /tmp/tidy --top 50 --counts-only
 
 The folder holds ``reallibrary.db``. ``--upgrade-copy`` first brings the copy's schema to this checkout (a database of
 an older version lacks columns the plan reads): it writes to the copy, so never point it at a live database. Nothing
@@ -26,8 +26,10 @@ def main() -> int:
     parser.add_argument("--backend", default=str(Path(__file__).resolve().parents[1] / "backend"),
                         help="backend folder of the version to ask (default: this checkout)")
     parser.add_argument("--upgrade-copy", action="store_true", help="bring the copy's schema up to date first")
-    parser.add_argument("--books-to-genre", action="store_true", help="move book subjects to the genres")
-    parser.add_argument("--owner-too", action="store_true", help="re-spell the user's own tags naming a universe")
+    parser.add_argument("--keep-book-subjects", action="store_true", help="leave book subjects as tags (default: genres)")
+    parser.add_argument("--keep-own-spellings", action="store_true",
+                        help="leave the user's own spellings of a universe as they are (default: re-spelled)")
+    parser.add_argument("--counts-only", action="store_true", help="numbers only, no tag names (safe to share)")
     parser.add_argument("--keep-suggestions", action="store_true", help="do not dismiss waiting suggestions")
     parser.add_argument("--top", type=int, default=30, help="rows of each list")
     args = parser.parse_args()
@@ -50,14 +52,26 @@ def main() -> int:
     db = SessionLocal()
     try:
         install_language.set_current(settings_store.get_setting(db, install_language.SETTING) or "en")
-        options = universe_cleanup.Options(books_to_genre=args.books_to_genre, owner_too=args.owner_too,
+        options = universe_cleanup.Options(books_to_genre=not args.keep_book_subjects,
+                                           owner_too=not args.keep_own_spellings,
                                            dismiss_suggestions=not args.keep_suggestions)
         out = universe_cleanup.preview(db, options, top=args.top)
+        if args.counts_only:
+            out = _counts(out)
     finally:
         db.rollback()
         db.close()
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0
+
+
+def _counts(value):
+    """The preview without names: every "rows" list dropped, numbers kept."""
+    if isinstance(value, dict):
+        return {k: _counts(v) for k, v in value.items() if k not in ("rows", "options")}
+    if isinstance(value, list):
+        return len(value)
+    return value
 
 
 if __name__ == "__main__":

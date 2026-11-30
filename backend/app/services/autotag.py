@@ -31,7 +31,9 @@ def _tokens(text: str) -> list[str]:
 
 
 def _usable(key: str) -> bool:
-    return len(key) >= 4 and key not in STOP and not key.isdigit()
+    from .tag_filter import generic_words
+
+    return len(key) >= 4 and key not in STOP and not key.isdigit() and key not in generic_words()
 
 
 def _nicer(a: str, b: str) -> bool:

@@ -9,12 +9,13 @@ the list (``pick``: case and diacritics ignored); nothing fits = empty, never a 
 on its books; deleting one that books carry needs the admin's choice: move them to another type or clear it.
 The type is kept in the sidecar ("book_type", only when set) so a rescan after a database loss keeps it.
 
-**AI tags of books.** Tags such as Linux, Unix, Windows, Fantasy, Poradnik, Literatura faktu are added
-automatically: the AI's answer for a book (``ai.suggest`` for books, the ``book_classify`` pass) adds up to
-``MAX_AI_TAGS`` tags in the install language (proper names unchanged). ``add_ai_tags``: an existing tag of the same
-name (case, diacritics, spaces and hyphens ignored) is used as written there, a merged name gives the kept tag, a deleted
-(ignored) tag is never added, the book never gets more than ``MAX_AI_TAGS`` user tags from it and nothing is ever
-removed. A book whose tags a user edited (lock "default_tags" or "tags") gets no AI tags.
+**AI themes of books.** Themes such as Linux, Unix, Windows, Fantasy, Poradnik, Literatura faktu are added
+automatically as GENRES (kind "genre"; until 1.3 they were tags, which name universes since 1.3): the AI's answer for a
+book (``ai.suggest`` for books, the ``book_classify`` pass) and the catalogues' subjects (``isbn_lookup``) add up to
+``MAX_AI_TAGS`` genres in the install language (proper names unchanged). ``add_ai_tags``: an existing tag or genre of
+the same name (case, diacritics, spaces and hyphens ignored) is used as written there, a merged name gives the kept
+name, a deleted (ignored) name is never added, the book never gets more than ``MAX_AI_TAGS`` genres from it and nothing
+is ever removed. A book whose genres the user edited (lock "genres") gets none.
 """
 
 import json
@@ -32,7 +33,9 @@ SETTING = "book_types"
 LOCK = "book_type"
 MAX_LEN = 64
 MAX_TYPES = 50
-MAX_AI_TAGS = 5
+MAX_AI_TAGS = 5  # genres a book gets from the AI or a catalogue
+GENRE = "genre"  # 1.3: a book's themes are genres, not tags (tags name universes: services/universe_tags.py)
+GENRE_LOCK = "genres"  # the user edited the item's genres (comic editor)
 MAX_TAG_LEN = 40
 IN_USE_HINT = 150  # tag names of Books the AI sees as "prefer these"
 
@@ -278,16 +281,16 @@ def _shape(name: str) -> str:
 
 def add_ai_tags(db: Session, comic: Comic, names, *, vocab: dict[str, str] | None = None,
                 ignored: set[str] | None = None, table: dict[str, str] | None = None) -> list[str]:
-    """The AI's tags for a book (see the module text). Returns the names added."""
+    """The AI's themes for a book, added as genres (see the module text). Returns the names added."""
     from .library import locked_fields
     from .tag_filter import junk_reason
     from .tag_merge import add_tag, aliases
     from .tags import ignored_keys, tag_key
 
     locked = locked_fields(comic)
-    if "tags" in locked or "default_tags" in locked or not isinstance(names, list):
+    if GENRE_LOCK in locked or not isinstance(names, list):
         return []
-    own = [t for t in comic.tags if t.kind == "tag"]
+    own = [t for t in comic.tags if t.kind == GENRE]
     room = MAX_AI_TAGS - len(own)
     if room <= 0:
         return []
@@ -312,7 +315,7 @@ def add_ai_tags(db: Session, comic: Comic, names, *, vocab: dict[str, str] | Non
         name = vocab.get(key) or _shape(name)
         if tag_key(name) in ignored or fold(name) in ignored_folds:
             continue
-        tag = add_tag(db, comic, "tag", name, table=table)
+        tag = add_tag(db, comic, GENRE, name, table=table, same_kind=True)
         if tag is not None:
             have.add(fold(tag.name))
             added.append(tag.name)
@@ -336,9 +339,16 @@ def wants(comic: Comic, types: list[str]) -> tuple[bool, bool]:
 
     locked = locked_fields(comic)
     want_type = bool(types) and not comic.book_type and LOCK not in locked
-    want_tags = "tags" not in locked and "default_tags" not in locked \
-        and sum(1 for t in comic.tags if t.kind == "tag") < MAX_AI_TAGS
+    want_tags = GENRE_LOCK not in locked and not has_themes(comic)
     return want_type, want_tags
+
+
+def has_themes(comic: Comic) -> bool:
+    """The book has its themes already: a genre, or (a book of an older version, not tidied yet) a tag that names no
+    universe, which was the AI's or a catalogue's theme until 1.3. Such a book is not asked again."""
+    from .universe_tags import is_universe
+
+    return any(t.kind == GENRE or (t.kind == "tag" and not is_universe(t.name)) for t in comic.tags)
 
 
 def sidecar_value(side: dict, types: list[str]) -> str | None:

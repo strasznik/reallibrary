@@ -628,6 +628,8 @@ def list_comics(
     format: str | None = None,
     status: str | None = None,
     tag: str | None = None,
+    # 1.3: only tags of this kind ("tag": the tag page lists universes; its "Show details too" asks for every kind)
+    tag_kind: Annotated[str | None, Query(pattern="^[a-z]{1,16}$")] = None,
     language: str | None = None,
     sort: str = "series",
     offset: Annotated[int, Query(ge=0, le=MAX_ID)] = 0,
@@ -692,6 +694,8 @@ def list_comics(
     if tag:
         # tagged comics + the series of the same name ("Deadpool" tag also shows "Deadpool" #1)
         tagged = select(comic_tags.c.comic_id).join(Tag).where(func.lower(Tag.name) == tag.strip().lower())
+        if tag_kind:
+            tagged = tagged.where(Tag.kind == tag_kind)
         k = series_key(tag)
         same_series = select(Series.id).where(or_(Series.key == k, Series.key.like(k + "@%")))  # every run
         query = query.where(or_(Comic.id.in_(tagged), Comic.series_id.in_(same_series)))
@@ -1102,14 +1106,18 @@ def edit_series(series_id: PathId, body: SeriesEdit, db: Session = Depends(get_d
         from ..services import series_rules
 
         series_rules.lock_year(s, data["year"], series_rules.OWNER)  # the user's year: nothing moves it later
+    touched: list[Comic] = []
     if "universe" in data:
         if s.library.kind == KIND_BOOK:  # a book series: the library's (or built-in) spelling
             from ..services import book_universes
 
-            book_universes.set_for_series(db, s, data["universe"])
+            if book_universes.set_for_series(db, s, data["universe"]):
+                from ..services.library import tag_series_universe
+
+                db.flush()
+                touched.extend(tag_series_universe(db, s))  # 1.3: the books get the universe's tag now
         else:
             s.universe = (data["universe"] or "").strip()[:120] or None
-    touched: list[Comic] = []
     if "description" in data:
         s.description = (data["description"] or "").strip() or None
         s.description_source = "owner"  # 0.53: the bulk descriptions never write over (or into) the user's choice
@@ -1574,8 +1582,10 @@ def list_tags(library_id: int | None = None, limit: Annotated[int, Query(ge=1, l
     rows = db.execute(q.group_by(Tag.id).order_by(func.count(comic_tags.c.comic_id).desc())).all()
     merged: dict[str, dict] = {}  # "Deadpool" (character) and "deadpool" (user tag) are one tag
     for kind, name, count in rows:
-        entry = merged.setdefault(name.lower(), {"kind": kind, "name": name, "count": 0})
+        entry = merged.setdefault(name.lower(), {"kind": kind, "name": name, "count": 0, "kinds": []})
         entry["count"] += count
+        if kind not in entry["kinds"]:
+            entry["kinds"].append(kind)  # 1.3: the Tags page renames and deletes only an entry that is a tag
     found = sorted(merged.values(), key=lambda e: -e["count"])
     from ..services.dump_search import fold  # the Dump search's folding: "Żółć: Spider-Man" -> "zolc spider man"
 
@@ -1587,7 +1597,7 @@ def list_tags(library_id: int | None = None, limit: Annotated[int, Query(ge=1, l
 
 @router.get("/tags/usage")
 def tag_usage(name: str, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """How many comics and series carry a tag (every kind of that name), for the delete confirmation."""
+    """How many comics and series carry a tag (1.3: kind "tag" of that name), for the delete confirmation."""
     from ..services.tags import usage
 
     out = usage(db, name)
@@ -1598,8 +1608,8 @@ def tag_usage(name: str, db: Session = Depends(get_db), user: User = Depends(req
 
 @router.delete("/tags")
 def delete_tag(name: str, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """Deletes a tag (every kind of that name) from all comics and remembers it, so scans, ComicVine, default
-    tags and suggestions do not add it back (services/tags.py). Sidecars are rewritten like after an edit;
+    """Deletes a tag (1.3: kind "tag" of that name; a ComicVine character or team of the name stays) from all
+    comics and remembers it, so scans, default tags and suggestions do not add it back (services/tags.py). Sidecars are rewritten like after an edit;
     archives only through the usual write_comicinfo queue."""
     from .. import jobs
     from ..locks import DUMP_BUSY, DUMP_LOCK, DUMP_LOCK_WAIT, acquire_for_owner
@@ -1625,6 +1635,7 @@ def delete_tag(name: str, db: Session = Depends(get_db), user: User = Depends(re
 class TagComicsIn(BaseModel):
     name: str
     comic_ids: IdList
+    kind: Annotated[str | None, Field(pattern="^[a-z]{1,16}$")] = None  # 1.3: what the tag page lists ("tag")
 
 
 @router.post("/tags/remove-from")
@@ -1633,7 +1644,7 @@ def remove_tag_from(body: TagComicsIn, db: Session = Depends(get_db), user: User
     name); the tag stays and is not ignored. Under DUMP_LOCK like a delete; sidecars after the commit."""
     from ..services.tags import remove_from
 
-    return _tag_write(db, lambda db: remove_from(db, body.name, body.comic_ids))
+    return _tag_write(db, lambda db: remove_from(db, body.name, body.comic_ids, body.kind))
 
 
 @router.post("/tags/add-to")
@@ -1653,6 +1664,7 @@ class TagMergeIn(BaseModel):
     target: str
     members: list[str]
     proposal_id: DbId | None = None  # the AI proposal this merge decides (marked applied)
+    kind: Annotated[str | None, Field(pattern="^[a-z]{1,16}$")] = None  # 1.3: the Tags page: "tag" only
 
 
 def _tag_write(db: Session, work):
@@ -1693,7 +1705,7 @@ def merge_tags(body: TagMergeIn, db: Session = Depends(get_db), user: User = Dep
 
     def work(session: Session) -> dict:
         out = tag_merge.merge(session, body.target, body.members, by=user.username, proposal_id=body.proposal_id,
-                              sidecars_now=False)
+                              sidecars_now=False, of_kind=body.kind)
         if proposal is not None:
             proposal.status, proposal.decided_at = "applied", utcnow()
         return out
@@ -2157,63 +2169,34 @@ def classify_dump_books(db: Session = Depends(get_db), user: User = Depends(requ
     return {"job_id": dump_book_types.queue(db)}
 
 
-# --- 0.53: tag cleanup proposals (services/tag_cleanup.py) ----------------------------------------------------------
+# --- 0.62: several tags deleted at once (the Tags page's selection, the AI duplicates panel) --------------------------
 
-@router.get("/tags/cleanup-proposals")
-def tag_cleanup_proposals(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    from ..services import tag_cleanup
-
-    return tag_cleanup.listing(db)
-
-
-class TagCleanupItems(BaseModel):
-    items: list[dict]
-
-
-class TagCleanupNames(BaseModel):
+class TagNames(BaseModel):
     names: list[str]
 
 
 @router.post("/tags/delete-many")
-def delete_many_tags(body: TagCleanupNames, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+def delete_many_tags(body: TagNames, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     """0.62: the tags ticked on the Tags page deleted at once, as one ``tag_cleanup_apply`` job: each the
-    same as the single delete (gone from every comic and sidecar, remembered in the ignored list)."""
+    same as the single delete (1.3: kind "tag" only; gone from every comic and sidecar, remembered in the ignored
+    list)."""
     from .. import jobs
-    from ..services.tag_cleanup import check_item
+    from ..services.tags import MAX_DELETE, delete_names
 
-    names = list(dict.fromkeys(" ".join(str(n).split()) for n in body.names if str(n).strip()))
+    names = delete_names(body.names)
     if not names:
         raise HTTPException(400, "Nothing selected")
-    if len(names) > 20000:
+    if len(names) > MAX_DELETE:
         raise HTTPException(400, "Too many tags at once")
-    items = [check_item({"name": n, "action": "delete", "owner_pick": True}) for n in names]
-    return {"job_id": jobs.enqueue("tag_cleanup_apply", {"items": items, "by": user.username}, by_owner=True),
-            "items": len(items)}
-
-
-@router.post("/tags/cleanup-proposals/apply")
-def apply_tag_cleanup(body: TagCleanupItems, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """The selected proposals as one job (``tag_cleanup_apply``, main lane, the user's tier)."""
-    from .. import jobs
-    from ..services.tag_cleanup import check_item
-
-    try:
-        items = [check_item(i) for i in body.items]
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from None
-    if not items:
-        raise HTTPException(400, "Nothing selected")
-    if len(items) > 20000:
-        raise HTTPException(400, "Too many tags at once")
-    return {"job_id": jobs.enqueue("tag_cleanup_apply", {"items": items, "by": user.username}, by_owner=True),
-            "items": len(items)}
+    return {"job_id": jobs.enqueue("tag_cleanup_apply", {"names": names, "by": user.username}, by_owner=True),
+            "items": len(names)}
 
 
 # --- 1.3: "Tidy tags": tags are universes (services/universe_cleanup.py) ------------------------------------------
 
 class UniverseCleanupIn(BaseModel):
-    books_to_genre: bool = False
-    owner_too: bool = False
+    books_to_genre: bool = True  # 1.3: a book's themes are genres
+    owner_too: bool = True  # the user's own spelling of a universe becomes the list's name
     dismiss_suggestions: bool = True
     keep: list[Annotated[str, Field(max_length=255)]] = Field(default_factory=list, max_length=5000)
 
@@ -2251,38 +2234,3 @@ def universe_cleanup_undo(run_id: PathId, db: Session = Depends(get_db), user: U
     return {"job_id": jobs.enqueue("tag_universe_undo", {"run_id": run_id, "by": user.username}, by_owner=True)}
 
 
-@router.post("/tags/cleanup-proposals/reject")
-def reject_tag_cleanup(body: TagCleanupNames, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    from ..services import tag_cleanup
-
-    n = tag_cleanup.reject(db, body.names[:20000])
-    db.commit()
-    return {"rejected": n}
-
-
-@router.post("/tags/cleanup-proposals/allow-again")
-def allow_tag_cleanup_again(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    from ..services import tag_cleanup
-
-    n = tag_cleanup.allow_again(db)
-    db.commit()
-    return {"allowed": n}
-
-
-@router.post("/tags/cleanup-proposals/ai")
-def review_tags_with_ai(body: TagCleanupIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """The AI judges the tags the rules keep by default (job ``tag_review_ai``); its answers are proposals."""
-    from .. import jobs
-    from ..services.ai import AIError
-    from ..services.tag_cleanup import review_rows
-
-    try:
-        provider_chain(db, body.provider, body.lang)
-    except AIError as exc:
-        raise HTTPException(400, str(exc)) from None
-    n = len(review_rows(db))
-    if not n:
-        raise HTTPException(400, "Nothing left for the AI to review")
-    job_id = jobs.enqueue("tag_review_ai", {"provider": body.provider, "lang": "pl" if body.lang == "pl" else "en"},
-                          by_owner=True)
-    return {"job_id": job_id, "tags": n}

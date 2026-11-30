@@ -157,7 +157,7 @@ each field). Default `[]`: a fresh install uses the shipped lists alone. A saved
 | Key | Default | UI | Read by | What it changes | Notes |
 |---|---|---|---|---|---|
 | `extra_shop_suffixes` | `[]` | Name recognition lists → "E-book shops at the end of file names" | `books.shop_suffixes` (`read_slug`), `dump_book_frames.name_info` | More shop words a book file name may end in (a URL slug of the shop's page) | Shipped: `shop_suffixes.json`; lower case |
-| `extra_tag_stop_words` | `[]` | same → "Words that are no tag" | `tag_cleanup.generic_words` | More plain words the tag cleanup proposes to delete as a whole tag | Shipped: `tag_stop_words.json`; lower case |
+| `extra_tag_stop_words` | `[]` | same → "Words that are no tag" | `tag_filter.generic_words` | More plain words that name nothing alone: never a tag suggestion | Shipped: `tag_stop_words.json`; lower case |
 | `extra_tag_markers` | `[]` | same → "Markers of other tools" | `tag_filter.known_markers` (`junk_reason`) | More technical markers never kept as a tag or genre | Shipped: `tag_markers.json`; stored upper case |
 | `extra_scan_words` | `[]` | same → "Scan and release words" | `tag_filter.scan_words` (`junk_reason`) | More words that mark a tag as an issue or a scan | Shipped: `scan_words.json`; lower case |
 | `extra_source_tags` | `[]` | same → "Release groups and sites" | `data_lists.source_tags` → `filename_parser.parse_filename` | More group or site names a parenthesised part of a file name is dropped for (as a whole word, also in "Name-Group") | Shipped: `source_tags.json` (groups, patterns, sites, editions); the built-in rules of `filename_parser` stay; an edition text of the file is never dropped by these rules; magazines use only the shipped sites |

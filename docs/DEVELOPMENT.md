@@ -225,6 +225,8 @@ franchise or main character that works across media.
 - **`titles`** are names that are also plain words ("Saga", "Invincible", "Blade", "Fundacja"): they count only as a
   whole series name, its part before a colon, or one name of a team-up ("Deadpool & Cable"). A test refuses a one-word
   alias that is a common word.
+- A name whose words without a leading "The" are plain words ("The Crow", "The Mask", "The Boys") goes into
+  `titles` too: the comparison drops the "The", so as a scan spelling it would match every "crow" or "boys".
 - General public knowledge only: well-known universes, never a name chosen because one library holds it; no
   publishers (a publisher is its own field), no genres, creators or story arcs. Names are compared without case,
   diacritics and punctuation and with a leading "The" ignored, so such variants need no alias; the loader refuses a
@@ -232,6 +234,30 @@ franchise or main character that works across media.
 
 There is no overlay setting: an install's own vocabulary is its own tags. A tag the user writes (not a slug, not all
 lower case) is kept, suggested and accepted from ComicInfo.xml like a listed universe.
+
+**At most `universe_tags.MAX_AUTO_TAGS` (3) automatic tags per item.** Automatic sources (the series name's
+universes, `library.apply_default_tags`; ComicInfo.xml `<Tags>`, `library.set_tags`; a book series' universe,
+`library.tag_series_universe`) add a tag only while the item carries fewer tags than the limit; the user's own tags
+count towards it and are never removed, and the user adds any number by hand (editors, the tag page, an accepted
+suggestion). When more universes are candidates than there is room, `universe_tags.rank` decides, deterministically:
+the universes of the item's own series (or a book series' universe) first, then those the title names, then the
+ones more sources agree on, then the sources' order. A new item's series universes keep their places while
+ComicInfo.xml is read before the item is filed (`library._add_universes`). There is no record per tag of who added
+it: "automatic" means not decided by the user, i.e. not on an item with a tag lock (`tags`, `default_tags`), not an
+accepted suggestion (the tag page's "Add comics" records one too), not the target of a merge the user made and not a
+name written with capitals outside Books (`universe_cleanup`). "Tidy tags" trims automatic tags over the limit in the
+same order (`Plan.trims`), logged and undoable; nothing else ever removes a tag for the limit.
+
+**Automatic tags are decided once per item** (`Comic.tags_defaulted`): `library.assign_series` adds the default tags
+of a new file when it is filed (a Dump item gets them for its name in the Dump and again on accept, then it is marked);
+rescans, ComicVine matches, edits, restores and the end of a scan add nothing to an item already marked. Items of a
+version before the column are marked by the migration (except Dump items), so an upgrade changes no existing tags and
+an undone "Tidy tags" run is not redone by a scan.
+
+**A book's themes are genres.** The AI's themes and the catalogues' subjects (`book_types.add_ai_tags`,
+`isbn_lookup.subject_tags`) are tags of kind `genre`, edited in the item editor (lock `genres`: no automatic source
+adds or replaces genres then). A book counts as having its themes when it has a genre or (an older book, not tidied
+yet) a tag naming no universe (`book_types.has_themes`), so it is not asked again.
 
 ## Product rules
 
@@ -312,7 +338,9 @@ These are the rules the app is built around. A change that breaks one needs a ve
   (`services/universe_tags.py`) and the tags the user already writes; characters, teams, places, story arcs, concepts
   and genres from ComicVine and ComicInfo.xml are details (tags of those kinds), never shown as tags. The user's own
   edits are never filtered, and "Tidy tags" (`services/universe_cleanup.py`) changes existing tags only when the user
-  starts it, keeps what the user wrote or decided, and can be undone.
+  starts it, keeps what the user wrote or decided, and can be undone. Automatic tags come only to new items and at most
+  three of them (*Universes (tags)* above); the Tags page renames and deletes tags (kind "tag") only, never a detail of
+  the same name, and its ignored list keeps only tags away.
 - **One file = one language** (`Comic.language`). A series may hold the same volume in several languages: series runs,
   Dump replacements, duplicates and "Next" ignore a copy in another known language.
 - **Books:** one book can be several formats plus attachments, grouped as ONE book (`services/book_files.py`); up to 3
@@ -758,12 +786,16 @@ Series, names and tags:
   (story-arc files with a `.txt` issue list), `services/coverage.py` + `coverage_recalc.py` (issues vs TPB/omnibus
   map from indicia OCR, ComicVine and AI), `services/collected.py` (indicia parsing + OCR), `services/missing.py`
   (missing volumes as grey placeholders).
-- `services/tags.py`, `tag_merge.py` (AI duplicate-tag proposals, merges with undo, aliases every tag path maps),
-  `tag_filter.py` / `tag_cleanup.py` (junk tags skipped, rule-based clean-up proposals of 0.53; its panel is replaced
-  on the Tags page by "Tidy tags"), default tags from the series name (`library.default_names`: the universes it
-  names; not re-added once the user edits a comic's tags). `universe_tags.py` (the shared universe list and the
-  matcher), `universe_cleanup.py` ("Tidy tags": plan, job ``tag_universe_cleanup`` with a log in
-  ``tag_cleanup_runs``/``tag_cleanup_changes``, undo ``tag_universe_undo``).
+- `services/tags.py` (delete with the ignored list, the tag page's add / remove, the bulk delete job
+  `tag_cleanup_apply`; kind "tag" only since 1.3), `tag_merge.py` (AI duplicate-tag proposals, merges with undo,
+  aliases every tag path maps; `of_kind` for the Tags page's rename), `tag_filter.py` (junk tags skipped, the plain
+  words of `tag_stop_words.json`, `title_case`), default tags from the series name (`library.default_names`: the
+  universes it names; `apply_default_tags` only for a new item, `tag_series_universe` for a book series given a
+  universe; not re-added once the user edits a comic's tags). `universe_tags.py` (the shared universe list, the
+  matcher, `MAX_AUTO_TAGS` and `rank`), `universe_cleanup.py` ("Tidy tags": plan with the trims over the limit, job
+  ``tag_universe_cleanup`` with a log in ``tag_cleanup_runs``/``tag_cleanup_changes``, undo ``tag_universe_undo``).
+  The 0.53 rule-based "Tag cleanup proposals" (`tag_cleanup.py`, `TagCleanupMark`, job `tag_review_ai`) were removed in
+  1.3; an old database keeps its unused `tag_cleanup_marks` table.
 
 Metadata sources:
 

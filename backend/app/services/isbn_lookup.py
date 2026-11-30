@@ -681,6 +681,7 @@ def wanted(db: Session, comic: Comic) -> list[str]:
     """The fields a lookup could still fill: empty and not locked by the user."""
     from .book_authors import book_names
     from .book_cycles import has_cycle
+    from .book_types import has_themes
     from .library import locked_fields
 
     locked = locked_fields(comic)
@@ -695,7 +696,7 @@ def wanted(db: Session, comic: Comic) -> list[str]:
     for field in ("year", "publisher_name", "language"):
         if not getattr(comic, field) and field not in locked:
             out.append(field)
-    if "tags" not in locked and "default_tags" not in locked and not any(t.kind == "tag" for t in comic.tags):
+    if "genres" not in locked and not has_themes(comic):  # 1.3: subjects are genres
         out.append("tags")
     if not book_names(comic) and "creators" not in locked:
         out.append("authors")
@@ -728,8 +729,10 @@ def _wanted_comic(db: Session, comic: Comic, locked: set[str]) -> list[str]:
 
 
 def _wanted_magazine(comic: Comic, locked: set[str]) -> list[str]:
+    from .book_types import has_themes
+
     out = [f for f in ("publisher_name", "language") if not getattr(comic, f) and f not in locked]
-    if "tags" not in locked and "default_tags" not in locked and not any(t.kind == "tag" for t in comic.tags):
+    if "genres" not in locked and not has_themes(comic):  # 1.3: subjects are genres
         out.append("tags")
     if comic.series is not None and not (comic.series.description or "").strip():
         out.append("series_description")
@@ -1161,7 +1164,7 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
         cycle = strip_isbn(" ".join((name or "").split()))[0]
         if "cycle" in set_from_source(db, comic, cycle=cycle, volume=volume, source=values["series"][1]):
             filled["series"] = values["series"][1]
-    if "tags" in want and "tags" in values and "tags" not in locked:
+    if "tags" in want and "tags" in values and "genres" not in locked:
         names = subject_tags(db, list(values["tags"][0]))
         if names and add_ai_tags(db, comic, names):
             filled["tags"] = values["tags"][1]
@@ -1279,7 +1282,7 @@ def _apply_magazine(db: Session, comic: Comic, answer: dict) -> list[str]:
             series.publisher_id = pub.id if pub else None
     if "language" in want and "language" in values and (lang := normalize(str(values["language"][0]))):
         comic.language, comic.language_source, filled["language"] = lang, "isbn", values["language"][1]
-    if "tags" in want and "tags" in values and "tags" not in locked:
+    if "tags" in want and "tags" in values and "genres" not in locked:
         names = subject_tags(db, list(values["tags"][0]))
         if names and add_ai_tags(db, comic, names):
             filled["tags"] = values["tags"][1]

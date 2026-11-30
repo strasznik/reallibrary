@@ -1877,7 +1877,13 @@ def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Libr
 
         book_files.regroup(db, library, dest.parent)  # a file joining a book as another format: the book's series
         db.flush()
-        apply_dump(db, item, book_types.target(db, comic), "universe" in edited)
+        target_book = book_types.target(db, comic)
+        if apply_dump(db, item, target_book, "universe" in edited) and target_book.series_id:
+            from .library import tag_series_universe
+
+            for other in tag_series_universe(db, db.get(Series, target_book.series_id)):  # 1.3: its tag at once
+                if other is not comic:
+                    save_sidecar(db, other)
     if library.kind == KIND_MAGAZINE:  # the other formats of the issue in its folder: one item
         from .magazines import after_accept
 

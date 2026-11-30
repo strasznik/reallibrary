@@ -333,6 +333,10 @@ class Comic(Base):
     language_source: Mapped[str | None] = mapped_column(String(16))
     # Fields the user edited by hand — never overwritten by scans or ComicVine.
     locked_fields_json: Mapped[str] = mapped_column(Text, default="[]")
+    # 1.3: the automatic tags of a new item were decided (``library.apply_default_tags`` on its first filing into a
+    # library). Items of an older version are marked by the migration: their tags change only by the user's hand or
+    # the "Tidy tags" run, never by a scan.
+    tags_defaulted: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # ComicVine linkage
     cv_issue_id: Mapped[int | None] = mapped_column(Integer, index=True)
@@ -1161,25 +1165,6 @@ class TagMergeProposal(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
-
-
-class TagCleanupMark(Base):
-    """0.53 ("tag cleanup"): a decision about one tag of the cleanup proposals (Tags page) that the rules alone
-    do not make: the AI's judgment (``source`` "ai:<provider>", status "pending": shown as a proposal) or the user's
-    "Not this one" (status "rejected": the tag is not proposed again). Keyed by ``tags.tag_key``. Nothing here
-    changes a comic; only "Apply selected" does (services/tag_cleanup.py)."""
-
-    __tablename__ = "tag_cleanup_marks"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    key: Mapped[str] = mapped_column(String(255), unique=True)
-    name: Mapped[str] = mapped_column(String(255))
-    action: Mapped[str] = mapped_column(String(16))  # keep | delete | merge | rename
-    target: Mapped[str | None] = mapped_column(String(255))
-    reason: Mapped[str | None] = mapped_column(String(300))
-    source: Mapped[str | None] = mapped_column(String(64))
-    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending | rejected
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class TagMerge(Base):

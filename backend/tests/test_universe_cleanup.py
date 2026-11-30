@@ -101,9 +101,12 @@ def library(db):
     return {k: v.id for k, v in c.items()}
 
 
+OLD = Options(owner_too=False, books_to_genre=False)  # the defaults before 1.3's follow-ups
+
+
 def test_the_plan_writes_nothing_and_decides_each_tag(db, library):
     before = _state(db)
-    plan = universe_cleanup.make_plan(db)
+    plan = universe_cleanup.make_plan(db, OLD)
     assert _state(db) == before
     by_name = {d.name: (d.action, d.reason, d.targets) for d in plan.decisions}
     assert by_name["amazing-spider-man"] == ("merge", "universe", ["Spider-Man"])
@@ -123,20 +126,21 @@ def test_the_plan_writes_nothing_and_decides_each_tag(db, library):
     names = {db.get(TagSuggestion, i).tag_name for i in plan.suggestions}
     assert names == {"Qx Villain"}
 
-    preview = universe_cleanup.preview(db)
+    preview = universe_cleanup.preview(db, OLD)
     assert preview["merge"]["tags"] == 2 and preview["remove"]["tags"] == 3 and preview["junk"]["tags"] == 1
     assert {r["name"]: r["targets"] for r in preview["remove"]["rows"]}["qx-plain"] == ["Qx Plain"]
-    kept = universe_cleanup.preview(db, Options(keep=["qx-plain"]))
+    kept = universe_cleanup.preview(db, Options(owner_too=False, books_to_genre=False, keep=["qx-plain"]))
     assert kept["remove"]["tags"] == 2 and [r["name"] for r in kept["kept"]["rows"]] == ["qx-plain"]
     assert kept["comics_losing_all"] == 0
     assert preview["kept_on_comics"] == 2 and preview["suggestions"] == 1
     assert preview["after"]["tags"] < preview["before"]["tags"]
     assert preview["comics_losing_all"] == 1  # "qx-plain" was the only tag of its comic
 
-    owner_too = {d.name: d.action for d in universe_cleanup.make_plan(db, Options(owner_too=True)).decisions}
-    assert owner_too["Mighty Morphin Power Rangers"] == "merge" and owner_too["Qx Proper Name"] == "keep"
-    genre = {d.name: d.action for d in universe_cleanup.make_plan(db, Options(books_to_genre=True)).decisions}
-    assert genre["Fantasy"] == "genre"
+    # the defaults since the follow-ups: the user's spelling of a universe is re-spelled, a book's subject is a genre;
+    # a name of the user's that names no universe stays
+    default = {d.name: d.action for d in universe_cleanup.make_plan(db).decisions}
+    assert default["Mighty Morphin Power Rangers"] == "merge" and default["Qx Proper Name"] == "keep"
+    assert default["Fantasy"] == "genre"
 
 
 def test_run_and_undo(db, library):
@@ -144,7 +148,7 @@ def test_run_and_undo(db, library):
     ctx = Ctx()
     out = universe_cleanup.run(db, ctx, {"by": "admin", "books_to_genre": True, "keep": ["qx-plain"]})
     assert not ctx.failed, ctx.failed
-    assert "2 merged into universes, 1 kept as your tags" in out
+    assert "3 merged into universes, 1 kept as your tags" in out
     after = _state(db)
     tags = lambda key: {n for k, n in after.get(library[key], set()) if k == "tag"}  # noqa: E731
     assert tags("spidey") == {"Spider-Man"}
@@ -153,7 +157,7 @@ def test_run_and_undo(db, library):
     assert tags("teamup") == {"Spider-Man", "Deadpool"}
     assert tags("locked") == {"qx-word"} and tags("accepted") == {"qx-word"}
     assert tags("owner") == {"Qx Owner Pick"}
-    assert tags("proper") == {"Qx Proper Name", "Mighty Morphin Power Rangers"}
+    assert tags("proper") == {"Qx Proper Name", "Power Rangers"}  # the user's spelling of a listed universe
     # "qx-plain" names no universe, but the user ticked it: kept under its series' spelling
     assert tags("plain") == {"Qx Plain"} and tags("hulk") == {"Hulk"} and tags("witcher") == {"The Witcher"}
     assert after[library["book"]] == {("genre", "Fantasy")}
@@ -212,9 +216,52 @@ def test_the_api_previews_and_queues_the_job(monkeypatch):
         res = admin.post("/api/tags/universe-cleanup/apply", json={"owner_too": True, "keep": ["qx-x"]}, headers=H)
         assert res.json() == {"job_id": 4242}
         assert [q for q in queued if q[0] == "tag_universe_cleanup"] == [
-            ("tag_universe_cleanup", {"books_to_genre": False, "owner_too": True, "dismiss_suggestions": True,
+            ("tag_universe_cleanup", {"books_to_genre": True, "owner_too": True, "dismiss_suggestions": True,
                                       "keep": ["qx-x"], "by": "tidy-admin"})]
         assert admin.post("/api/tags/universe-cleanup/runs/999999/undo", headers=H).status_code == 404
     finally:
         admin.__exit__(None, None, None)
         guest.__exit__(None, None, None)
+
+
+def test_automatic_tags_over_the_limit_are_trimmed_and_come_back_on_undo(db):
+    """At most ``MAX_AUTO_TAGS`` automatic tags: the series' universe first, then one the title names, then the rest
+    in order; the user's own tags, a user's merge target and a comic with a tag lock are never trimmed."""
+    lib = Library(name="Comics", path="/nowhere/Comics", kind="comic")
+    db.add(lib)
+    db.flush()
+    slugs = [("tag", "batman"), ("tag", "superman"), ("tag", "wonder-woman"), ("tag", "flash"), ("tag", "aquaman")]
+    crowd = _comic(db, lib, "Justice League", slugs)
+    crowd.title = "Qx Aquaman Rises"
+    mine = _comic(db, lib, "Qx Mine", [("tag", "Qx Mine One"), ("tag", "Qx Mine Two"), ("tag", "Qx Mine Three"),
+                                      ("tag", "batman"), ("tag", "superman")])
+    locked = _comic(db, lib, "Qx Locked", slugs, locked=["tags"])
+    db.commit()
+    before = _state(db)
+
+    plan = universe_cleanup.make_plan(db)
+    trimmed = sorted((i, n) for i, n in plan.trims)
+    assert trimmed == sorted([(crowd.id, "Flash"), (crowd.id, "Superman"), (crowd.id, "Wonder Woman"),
+                              (mine.id, "Batman"), (mine.id, "Superman")])
+    assert plan.after_names[crowd.id] == {"Justice League", "Aquaman", "Batman"}
+    assert plan.after_names[mine.id] == {"Qx Mine One", "Qx Mine Two", "Qx Mine Three"}
+    assert len(plan.after_names[locked.id]) == 5  # the user's lock: re-spelled by the merges, never trimmed
+    assert plan.over_limit == {"before": 1, "after": 0, "limit": 3}  # more than 3 automatic: the crowd only
+    preview = universe_cleanup.preview(db)
+    assert preview["trim"]["links"] == 5 and preview["trim"]["comics"] == 2
+    assert preview["over_limit"]["before"] == 1
+
+    ctx = Ctx()
+    out = universe_cleanup.run(db, ctx, {"by": "admin"})
+    assert not ctx.failed, ctx.failed
+    assert "5 over the limit trimmed" in out
+    after = _state(db)
+    for comic_id, names in plan.after_names.items():  # the run does what the preview showed
+        assert {n for k, n in after.get(comic_id, set()) if k == "tag"} == names, comic_id
+    again = universe_cleanup.make_plan(db)
+    assert not again.trims and again.over_limit["before"] == 0
+
+    ctx = Ctx()
+    universe_cleanup.undo(db, ctx, {"run_id": db.scalar(select(TagCleanupRun.id))})
+    assert not ctx.failed, ctx.failed
+    assert _state(db) == before

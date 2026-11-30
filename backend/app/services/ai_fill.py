@@ -305,9 +305,9 @@ def apply_book(comic: Comic, data: dict, provider_id: str) -> list[str]:
                 creators["author"] = fixed
                 comic.creators_json = json.dumps(creators, ensure_ascii=False)
                 filled.append("author order")
-    # 0.53: up to 5 tags from the AI (in the install language), also next to tags the book has (never more than 5
-    # user tags, never one the user deleted, nothing removed): applied by the job (book_types.add_ai_tags needs the session)
-    if data.get("tags") and "tags" not in locked and "default_tags" not in locked:
+    # 0.53: up to 5 themes from the AI (in the install language; 1.3: as genres), never one the user deleted,
+    # nothing removed: applied by the job (book_types.add_ai_tags needs the session)
+    if data.get("tags") and "genres" not in locked:
         filled.append("tags")
     # 0.53: the type only from the user's list (``data["book_type"]`` was checked against it: book_types.pick)
     if data.get("book_type") and "book_type" not in locked and not getattr(comic, "book_type", None):

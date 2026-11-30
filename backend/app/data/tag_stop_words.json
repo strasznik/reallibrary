@@ -1,5 +1,5 @@
 {
-  "_about": "Plain words that name nothing by themselves when they are a whole user tag (often a word of a series name turned into a slug): the tag cleanup proposes to delete such a tag, and a title starting with one of them is not taken for a character's series (services/tag_cleanup.py). Lower case, one word each. To propose an addition, open a pull request that changes only this file and say where the entry is used (see docs/DEVELOPMENT.md, Contributing data). Entries an install needs only for itself go into its overlay setting instead (Admin -> Settings -> Name recognition lists).",
+  "_about": "Plain words that name nothing by themselves when they are a whole user tag (often a word of a series name turned into a slug): such a word alone is never a tag suggestion (services/autotag.py) and never a one-word alias of the universe list (services/tag_filter.py: generic_words). Lower case, one word each. To propose an addition, open a pull request that changes only this file and say where the entry is used (see docs/DEVELOPMENT.md, Contributing data). Entries an install needs only for itself go into its overlay setting instead (Admin -> Settings -> Name recognition lists).",
   "items": [
     "love",
     "white",

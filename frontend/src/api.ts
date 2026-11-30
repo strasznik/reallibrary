@@ -1602,6 +1602,8 @@ export interface Tag {
   kind: string;
   name: string;
   count: number;
+  /** 1.3: every kind the entry stands for ("tag", "character", ...): rename and delete act on "tag" only */
+  kinds?: string[];
 }
 
 // --- reading lists (story arcs from ComicVine) -----------------------------------------

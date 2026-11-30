@@ -52,7 +52,7 @@ KINDS = (KIND_COMIC, KIND_MANGA)  # Books and Artbooks are filed by author, not 
 # 0.46: the AI step of "Recalculate coverage" is the user's request too (and steps aside for the others itself)
 OWNER_AI_JOBS = ("dump_frame_ai", "reading_plan", "reading_plan_recalc", "tag_cleanup", "series_run_check_owner",
                  "plan_tie_ins")
-AI_STEP_JOBS = OWNER_AI_JOBS + ("coverage_recalc_ai", "tag_review_ai",  # 0.53: + "Ask the AI about uncertain tags"
+AI_STEP_JOBS = OWNER_AI_JOBS + ("coverage_recalc_ai",
                                 "audiobook_link_ai",  # "Find with AI" (book <-> audiobook)
                                 "video_link_ai",  # the same for video courses
                                 "dump_book_types")  # "Check the types of Dump books"

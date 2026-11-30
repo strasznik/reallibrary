@@ -93,9 +93,7 @@ export default function TagCleanupPanel() {
   const dropAll = async (p: MergeProposal) => {
     const names = setNames(p).map((m) => m.name);
     if (!names.length) return toast(t("Tick at least one tag"), "error");
-    const res = await api.post<{ items: number }>("/tags/cleanup-proposals/apply", {
-      items: names.map((name) => ({ name, action: "delete" })),
-    });
+    const res = await api.post<{ items: number }>("/tags/delete-many", { names });
     await api.post("/tags/merge-proposals/reject", { ids: [p.id] });
     toast(t("Deleting {n} tags and ignoring them — progress in the jobs panel", { n: res.items }), "success");
     refresh();

@@ -12,9 +12,17 @@ the 0.x versions below are the history before it.
 ### Features
 - Tags are universes: a tag names the universe, the franchise or the main character an item belongs to ("Spider-Man", "Hulk", "Power Rangers", "Star Wars", "Wiedźmin" on a Polish install), the same for comics, manga and books. A shared list of well-known universes with their other spellings, translations and main characters ships with the app (`app/data/universe_tags.json`, open to pull requests). New items get the tags of the universes their series name names ("The Amazing Spider-Man" → Spider-Man, "She-Hulk" stays She-Hulk), books by their series' universe; ComicInfo.xml tags come in as the universes they name or as tags you already use; tag suggestions offer universes and your own tags instead of every character. Characters, teams, places, story arcs and genres from ComicVine and ComicInfo.xml stay as details of each comic, and the Tags page lists tags only ("Show details too" shows the rest).
 - Tags page → "Tidy tags: universes only" (admins): a preview of what the rule changes in the tags you have (merged into their universe, removed, added from series names, kept because you wrote or edited them), with options for book subjects and your own spellings; names the shared list does not know can be ticked to stay as your tags. One job does it, logs every change and can be undone.
+- Automatic tags only for new items: a file gets the universes of its series name when it enters a library (a Dump item when it is filed), never later from a scan, so an update changes no tags of the items you have, and a tidy-up you undid is not done again by the next scan. Existing items get universes only from "Tidy tags".
+- At most 3 tags from automatic sources per item (series names, ComicInfo.xml, a book series' universe): the series' own universe first, then one the title names, then those more sources agree on. You add any number by hand; your tags count towards the limit and are never removed. "Tidy tags" trims automatic tags over the limit (shown in the preview, logged and undoable).
+- Genres can be edited in the item editor. The AI's themes of books and the subjects from the book catalogues ("Fantasy", "Poradnik", ...) are stored as genres, not as tags; "Tidy tags" moves the existing ones to the genres (on by default), and re-spells your own spellings of a listed universe ("batman" → Batman) by default.
+- A book gets its universe's tag as soon as its series has a universe (set by you, in the Dump or in Books → Universes), not at the next scan.
+- The single-tag page lists the items with that tag; characters, teams and story arcs of the same name with "Show details too" (their chips open it that way).
+- The shared universe list knows about 130 more well-known franchises of comics, manga, games, film, TV and books ("The Crow", "The Mask", "The Boys", "Persona", ...).
 
 ### Fixes
 - Tags made from every word of a series name ("amazing-spider-man", "daredevil-comics") are no longer added to new items.
+- Renaming or deleting a tag on the Tags page changes only that tag: a ComicVine character, team or story arc of the same name stays, and a deleted tag no longer keeps the character of that name away from later ComicVine matches. Rename and delete are offered only for tags.
+- The old "Tag cleanup proposals" code (hidden since "Tidy tags") is gone; deleting the tags of an AI duplicate proposal uses the Tags page's bulk delete.
 
 ## 1.2 (2026-11-29)
 

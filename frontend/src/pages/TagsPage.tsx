@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@t
 import UniverseCleanup from "../components/UniverseCleanup";
 import { Check, Pencil, Plus, RotateCcw, Search, Sparkles, SquareCheck, Tag, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { aliasNote, api, type ComicSummary, type SeriesSummary, type Tag as TagRow } from "../api";
 import { useUser } from "../App";
 import { useBulkSelection } from "../components/BulkSelect";
@@ -13,6 +13,10 @@ import { useConfirmTagDelete } from "../components/TagGroups";
 import { useRun, useToast } from "../components/Toast";
 import { t, tn } from "../i18n";
 import { comicTitle, cx, TAG_KIND_LABELS } from "../util";
+
+/** 1.3: a tag (kind "tag") of that name is listed: the Tags page renames, deletes and picks only those (a ComicVine
+ *  character, team or arc of a name is a detail and stays as it is). */
+const isTag = (tg: TagRow) => (tg.kinds ?? [tg.kind]).includes("tag");
 
 interface SuggestionGroup {
   key: string;
@@ -303,7 +307,7 @@ export default function TagsPage() {
     const to = newName.trim().replace(/\s+/g, " ");
     if (!from || !to || to === from) return setRenaming(null);
     const ok = await run(async () => {
-      await api.post("/tags/merge", { target: to, members: [from] });
+      await api.post("/tags/merge", { target: to, members: [from], kind: "tag" });
     }, t("Tag “{from}” is now “{to}” (undo under Duplicate tags → Recent merges)", { from, to }));
     if (ok) {
       setRenaming(null);
@@ -393,7 +397,7 @@ export default function TagsPage() {
         <div className="tag-cloud">
           {visible.map((tg) => (
             <span key={tg.name} className="tag-item" style={{ fontSize: `${0.8 + 0.5 * Math.sqrt(tg.count / max)}rem` }}>
-              {picking && (
+              {picking && isTag(tg) && (
                 <input
                   type="checkbox"
                   className="tag-pick"
@@ -402,10 +406,14 @@ export default function TagsPage() {
                   aria-label={t("Select tag “{tag}”", { tag: tg.name })}
                 />
               )}
-              <Link to={`/tags/${encodeURIComponent(tg.name)}`} className="chip" title={t(TAG_KIND_LABELS[tg.kind] ?? tg.kind)}>
+              <Link
+                to={`/tags/${encodeURIComponent(tg.name)}${isTag(tg) ? "" : "?details=1"}`}
+                className="chip"
+                title={t(TAG_KIND_LABELS[tg.kind] ?? tg.kind)}
+              >
                 {tg.name} <span className="muted small">{tg.count}</span>
               </Link>
-              {user.is_admin && !picking && (
+              {user.is_admin && !picking && isTag(tg) && (
                 <button
                   className="tag-delete"
                   onClick={() => startRename(tg.name)}
@@ -415,7 +423,7 @@ export default function TagsPage() {
                   <Pencil size={13} />
                 </button>
               )}
-              {user.is_admin && !picking && (
+              {user.is_admin && !picking && isTag(tg) && (
                 <button
                   className="tag-delete danger"
                   onClick={() => askDelete(tg.name)}
@@ -519,10 +527,17 @@ export function TagPage() {
   const select = useBulkSelection();
   const [confirming, setConfirming] = useState(false);
   const [adding, setAdding] = useState(false);
+  // 1.3: the comics with the tag (kind "tag"); a character, team or arc of the name only with "Show details too"
+  // (their chips link here with ?details=1)
+  const [params, setParams] = useSearchParams();
+  const details = params.get("details") === "1";
+  const setDetails = (on: boolean) => setParams(on ? { details: "1" } : {}, { replace: true });
   const query = useInfiniteQuery({
-    queryKey: ["comics", "tag", name],
+    queryKey: ["comics", "tag", name, details],
     queryFn: ({ pageParam }) =>
-      api.get<{ total: number; items: ComicSummary[] }>(`/comics?tag=${encodeURIComponent(name)}&sort=series&offset=${pageParam}&limit=60`),
+      api.get<{ total: number; items: ComicSummary[] }>(
+        `/comics?tag=${encodeURIComponent(name)}${details ? "" : "&tag_kind=tag"}&sort=series&offset=${pageParam}&limit=60`,
+      ),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => {
       const loaded = pages.reduce((n, p) => n + p.items.length, 0);
@@ -546,7 +561,11 @@ export function TagPage() {
     for (const k of ["comics", "comic", "tags", "tag-suggestions", "badges"]) qc.invalidateQueries({ queryKey: [k] });
   };
   const removeSelected = async () => {
-    const res = await api.post<{ name: string; removed: number; skipped: number }>("/tags/remove-from", { name, comic_ids: [...select.ids] });
+    const res = await api.post<{ name: string; removed: number; skipped: number }>("/tags/remove-from", {
+      name,
+      comic_ids: [...select.ids],
+      kind: details ? null : "tag",
+    });
     toast(
       res.skipped
         ? t("Tag “{tag}” removed from {n} comic(s); {m} did not carry it (shown for the series name)", { tag: res.name, n: res.removed, m: res.skipped })
@@ -564,6 +583,10 @@ export function TagPage() {
       </div>
       <h1>{name}</h1>
       <div className="muted mb">{tn(query.data?.pages[0]?.total ?? 0, "{n} comic in all libraries", "{n} comics in all libraries")}</div>
+      <label className="check mb" title={t("Characters, teams, places, story arcs and genres from ComicVine and ComicInfo.xml")}>
+        <input type="checkbox" checked={details} onChange={() => setDetails(!details)} />
+        {t("Show details too")}
+      </label>
       {user.is_admin && (
         <div className="toolbar">
           <button className="btn" onClick={() => setAdding(true)} title={t("Search comics and series to give them this tag")}>

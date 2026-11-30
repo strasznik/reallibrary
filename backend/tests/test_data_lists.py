@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from app import settings_store
 from app.db import session_scope
 from app.models import Setting
-from app.services import books, data_lists, dump_book_frames, filename_parser, magazines, tag_cleanup, tag_filter
+from app.services import books, data_lists, dump_book_frames, filename_parser, magazines, tag_filter
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = "https://example.org/zq"  # the page that would confirm a made-up publisher
@@ -174,16 +174,12 @@ def test_markers_and_scan_words_shipped_and_added(overlays):
 
 
 def test_stop_words_shipped_and_added(overlays):
-    ev = tag_cleanup.Evidence.empty()
+    from app.services import autotag
 
-    def rule(name):
-        return tag_cleanup.rule_for(tag_cleanup.TagInfo(name=name, kind="tag", cv_id=None, comics=1, books=0), {},
-                                    set(), ev)
-
-    assert rule("legends") == {"rule": "generic"}
-    assert rule("zzword") != {"rule": "generic"}
+    assert not autotag._usable("legends")  # a plain word is never a tag suggestion
+    assert autotag._usable("zzword")
     overlays("extra_tag_stop_words", ["ZZWord"])
-    assert rule("zzword") == {"rule": "generic"}
+    assert not autotag._usable("zzword")
 
 
 def test_source_tags_shipped_and_added(overlays):

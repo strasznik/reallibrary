@@ -46,6 +46,9 @@ export interface UniversePreview {
   user: Group;
   books: Group & { to_genre: boolean };
   add: { links: number; comics: number; rows: { name: string; comics: number }[] };
+  /** automatic tags over the limit (at most `over_limit.limit` per item), the least relevant first */
+  trim: { links: number; comics: number; rows: { name: string; comics: number }[] };
+  over_limit: { before: number; after: number; limit: number };
   kept_on_comics: number;
   suggestions: number;
   comics_losing: number;
@@ -116,7 +119,7 @@ function Rows({ title, hint, group, arrow, keep, onKeep }: {
 
 export default function UniverseCleanup() {
   const [open, setOpen] = useState(false);
-  const [options, setOptions] = useState<Options>({ books_to_genre: false, owner_too: false, dismiss_suggestions: true });
+  const [options, setOptions] = useState<Options>({ books_to_genre: true, owner_too: true, dismiss_suggestions: true });
   const [confirm, setConfirm] = useState(false);
   const qc = useQueryClient();
   const run = useRun();
@@ -143,7 +146,7 @@ export default function UniverseCleanup() {
     </label>
   );
   const nothing = data && !data.merge.tags && !data.remove.tags && !data.junk.tags && !data.add.links && !data.suggestions
-    && !(data.books.to_genre && data.books.tags);
+    && !data.trim.links && !(data.books.to_genre && data.books.tags);
   const apply = async () => {
     await api.post("/tags/universe-cleanup/apply", { ...options, keep: [...keep] });
     setKeep(new Set());
@@ -191,6 +194,13 @@ export default function UniverseCleanup() {
             <Rows
               title={t("Added from series names")}
               group={{ tags: data.add.rows.length, comics: data.add.comics, rows: data.add.rows }}
+            />
+          )}
+          {!!data.trim.links && (
+            <Rows
+              title={t("Trimmed: more than {n} automatic tags", { n: data.over_limit.limit })}
+              hint={t("An item keeps at most {n} tags from automatic sources: its series' universe first, then one its title names, then the others. Your own tags always stay and count towards the limit. Items over the limit now: {a}; after: {b}.", { n: data.over_limit.limit, a: data.over_limit.before, b: data.over_limit.after })}
+              group={{ tags: data.trim.rows.length, comics: data.trim.comics, rows: data.trim.rows }}
             />
           )}
           <Rows
@@ -243,6 +253,7 @@ export default function UniverseCleanup() {
           text={
             <p>
               {t("{a} tags merged into universes, {b} removed, {c} universe tags added, on {d} comics. Sidecars are rewritten; files inside the archives are not. You can undo it here.", { a: data.merge.tags, b: data.remove.tags - keep.size + data.junk.tags, c: data.add.links, d: data.comics_changed })}
+              {!!data.trim.links && <> {t("Trimmed over the limit: {n}", { n: data.trim.links })}</>}
               {keep.size > 0 && <> {t("Kept as your tags: {n}", { n: keep.size })}</>}
             </p>
           }

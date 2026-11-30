@@ -101,10 +101,9 @@ JOB_LABELS = {
     "publisher_names_pass": "Making book publisher names one",
     "book_authors_pass": "Putting book authors in order",
     "dump_repropose": "Proposing Dump files again with the current rules",
-    "tag_cleanup_apply": "Applying the tag cleanup",
+    "tag_cleanup_apply": "Deleting tags",
     "tag_universe_cleanup": "Tidying the tags into universes",  # 1.3
     "tag_universe_undo": "Taking the tag tidy-up back",
-    "tag_review_ai": "Asking the AI which tags to keep",
     "series_describe": "Writing missing series descriptions",
     "pdf_recount": "Checking the page count of one-page PDFs",
     "author_bio": "Writing author notes with the AI",  # 0.56
@@ -146,7 +145,7 @@ OWNER_JOBS = frozenset({"dump_apply", "dump_actions"})
 AI_LANE = frozenset({"ai_fill", "reading_plan", "reading_plan_recalc", "dump_frame_ai", "tag_cleanup",
                      "dump_publishers", "fill_after_ban", "coverage_recalc_ai", "cv_pending_fill",
                      "dump_run_check", "series_run_check", "series_run_check_owner", "plan_tie_ins",
-                     "book_classify", "tag_review_ai", "series_describe", "author_bio", "audiobook_link_ai",
+                     "book_classify", "series_describe", "author_bio", "audiobook_link_ai",
                      "video_link_ai", "dump_book_types", "book_titles_ai",
                      "video_category_ai"})  # services/video_category_ai.py
 # subtitles from the local Whisper server (services/video_subtitles.py): a lesson takes about its own
@@ -216,7 +215,6 @@ DONE_BEFORE = "done_before"  # 0.46: the counts of the runs before it stepped as
 # row stored at tier 3 by an older version comes back at tier 2 on start (``_recover``).
 OWNER_AI_TYPES = frozenset({"dump_frame_ai", "reading_plan", "reading_plan_recalc", "tag_cleanup",
                             "series_run_check_owner", "plan_tie_ins", "coverage_recalc_ai",
-                            "tag_review_ai",  # 0.53: "Ask the AI about N uncertain tags"
                             "audiobook_link_ai",  # "Find with AI" on an audiobook or a book page
                             "video_link_ai",  # the same for a video course
                             "dump_book_types"})  # "Check the types of Dump books"
@@ -1731,7 +1729,7 @@ AUTO_RESUME = {"scan", "scan_paths", "metadata", "collected", "duplicates", "dum
                "forget_missing", "db_cleanup", "backup", "fill_creators", "ai_fill", "books_ai", "isbn_read",
                "cover_sizes", "dump_frame_ai", "read_retry", "dump_publishers", "page_sizes", "fill_after_ban",
                "cv_pending_fill", "dump_run_check", "series_run_check", "series_run_check_owner", "plan_tie_ins",
-               "book_classify", "tag_review_ai", "series_describe", "pdf_recount", "author_bio",
+               "book_classify", "series_describe", "pdf_recount", "author_bio",
                # 0.56: not send_to_kindle (a mail is never sent twice unasked)
                "convert_book", "fulltext_index", "isbn_lookup", "issn_read", "book_quality",
                "audiobook_link_ai", "video_link_ai", "dump_book_types", "book_titles_ai", "book_titles_pass",
@@ -2458,18 +2456,12 @@ def _backfill_series_years(db) -> int:
 
 
 def _backfill_default_tags(db) -> int:
-    """Default tags for comics imported before the rule existed (and after a series rename); tags written
-    as "Name [ComicVine id]" by other tools are merged into "Name"."""
-    from .services.library import apply_default_tags, merge_tags_with_cv_ids, save_sidecar
+    """Tags written as "Name [ComicVine id]" by other tools are merged into "Name". (Until 1.3 this also added the
+    default tags to every comic after a scan; since 1.3 only new items get them, ``library.assign_series``, and the
+    items of an older version only through "Tidy tags".)"""
+    from .services.library import merge_tags_with_cv_ids
 
-    merge_tags_with_cv_ids(db)
-    changed = 0
-    for comic in db.scalars(select(Comic).where(Comic.missing.is_(False))):
-        if apply_default_tags(db, comic):
-            db.flush()
-            save_sidecar(db, comic)
-            changed += 1
-    return changed
+    return merge_tags_with_cv_ids(db)
 
 
 def _series_missing_text(db) -> bool:
@@ -4422,11 +4414,11 @@ def _audiobook_link_ai(ctx: JobContext, params: dict) -> str:
 
 @handler("tag_cleanup_apply")
 def _tag_cleanup_apply(ctx: JobContext, params: dict) -> str:
-    """0.53: the tag cleanup proposals the user selected (services/tag_cleanup.py)."""
-    from .services import tag_cleanup
+    """0.62: the tags ticked on the Tags page deleted at once (services/tags.run_delete_many)."""
+    from .services import tags
 
     with session_scope() as db:
-        return tag_cleanup.run_apply(db, ctx, params)
+        return tags.run_delete_many(db, ctx, params)
 
 
 @handler("tag_universe_cleanup")
@@ -4445,15 +4437,6 @@ def _tag_universe_undo(ctx: JobContext, params: dict) -> str:
 
     with session_scope() as db:
         return universe_cleanup.undo(db, ctx, params)
-
-
-@handler("tag_review_ai")
-def _tag_review_ai(ctx: JobContext, params: dict) -> str:
-    """0.53: the AI's keep/merge/delete for the tags the cleanup rules cannot decide (proposals only)."""
-    from .services import tag_cleanup
-
-    with session_scope() as db:
-        return tag_cleanup.run_review(db, ctx, params.get("provider"), params.get("lang"))
 
 
 @handler("fill_after_ban")

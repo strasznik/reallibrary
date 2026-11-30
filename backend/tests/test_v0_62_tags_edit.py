@@ -6,7 +6,7 @@ from sqlalchemy import select
 from app.db import session_scope
 from app.jobs import JobContext
 from app.models import Comic, IgnoredTag, Tag
-from app.services import tag_cleanup, tag_merge
+from app.services import tag_merge, tags
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
 
 
@@ -55,32 +55,32 @@ def test_rename_fixes_a_typo_and_a_case(libs):  # noqa: F811
         assert {t.name for t in db.get(Comic, c.id).tags if t.name.lower().startswith("zqcase")} == {"Zqcase Only"}
 
 
-def test_delete_many_deletes_owner_picked_tags_and_ignores_them(libs):  # noqa: F811
+def test_delete_many_deletes_tags_and_ignores_them(libs):  # noqa: F811
     folder = libs / "Comics" / "Zq Bulk"
     with session_scope() as db:
         c = import_file(db, make_cbz(folder / "Zq Bulk 001.cbz"))
         c.tags += [_tag(db, "tag", "Zqnoise"), _tag(db, "character", "Zqhero", 9123), _tag(db, "tag", "Zqkeep")]
         db.commit()
         cid = c.id
-        items = [tag_cleanup.check_item({"name": n, "action": "delete", "owner_pick": True})
-                 for n in ("Zqnoise", "Zqhero")]
         ctx = _Ctx()
-        tag_cleanup.run_apply(db, ctx, {"items": items, "by": "tester"})
+        tags.run_delete_many(db, ctx, {"names": ["Zqnoise", "Zqnoise ", "Zqhero"], "by": "tester"})
         db.commit()
-        assert not ctx.failed
-        assert {t.name for t in db.get(Comic, cid).tags if t.name.startswith("Zq")} == {"Zqkeep"}
+        # 1.3: a tag is deleted, a ComicVine character of a name is never (it is no tag: "gone" for the delete)
+        assert [name for name, _ in ctx.failed] == ["Zqhero"]
+        assert {t.name for t in db.get(Comic, cid).tags if t.name.startswith("Zq")} == {"Zqkeep", "Zqhero"}
         ignored = {r.name for r in db.scalars(select(IgnoredTag).where(IgnoredTag.name.in_(["Zqnoise", "Zqhero"])))}
-        assert ignored == {"Zqnoise", "Zqhero"}
+        assert ignored == {"Zqnoise"}
 
 
-def test_proposals_still_never_touch_comicvine_tags(libs):  # noqa: F811
-    folder = libs / "Comics" / "Zq Guard"
+def test_delete_many_takes_an_older_queued_job(libs):  # noqa: F811
+    folder = libs / "Comics" / "Zq Older"
     with session_scope() as db:
-        c = import_file(db, make_cbz(folder / "Zq Guard 001.cbz"))
-        c.tags.append(_tag(db, "character", "Zqguarded", 9124))
+        c = import_file(db, make_cbz(folder / "Zq Older 001.cbz"))
+        c.tags += [_tag(db, "tag", "Zqolder"), _tag(db, "tag", "Zqmerge")]
         db.commit()
+        cid = c.id
         ctx = _Ctx()
-        tag_cleanup.run_apply(db, ctx, {"items": [tag_cleanup.check_item({"name": "Zqguarded", "action": "delete"})],
-                                        "by": "tester"})
+        tags.run_delete_many(db, ctx, {"items": [{"name": "Zqolder", "action": "delete"},
+                                                 {"name": "Zqmerge", "action": "merge", "target": "X"}]})
         db.commit()
-        assert ctx.failed and "never changed" in ctx.failed[0][1]
+        assert {t.name for t in db.get(Comic, cid).tags if t.name.startswith("Zq")} == {"Zqmerge"}

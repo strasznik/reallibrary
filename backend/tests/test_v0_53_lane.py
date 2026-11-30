@@ -41,13 +41,13 @@ def _finish(*ids) -> None:
 
 
 def test_tiers_and_order(lanes):
-    assert "tag_review_ai" in jobs.OWNER_AI_TYPES
+    assert "tag_cleanup" in jobs.OWNER_AI_TYPES
     for t in ("book_classify", "series_describe"):
         assert t in jobs.BACKGROUND_AI_JOBS and jobs.tier_for(t) == jobs.TIER_BACKGROUND
     assert jobs.tier_for("book_classify", by_owner=True) == jobs.TIER_OWNER
     books = jobs.enqueue("book_classify", {"lane_test": 53})
     series = jobs.enqueue("series_describe", {"lane_test": 53})
-    review = jobs.enqueue("tag_review_ai", {"lane_test": 53}, dedupe=False)  # no by_owner: still tier 2
+    review = jobs.enqueue("tag_cleanup", {"lane_test": 53}, dedupe=False)  # no by_owner: still tier 2
     owner_books = jobs.enqueue("book_classify", {"lane_test": 54}, by_owner=True, dedupe=False)
     assert _drain(lanes) == [review, owner_books, books, series]
     _finish(books, series, review, owner_books)

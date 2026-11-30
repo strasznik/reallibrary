@@ -1,4 +1,4 @@
-"""The language of the AI's book tags and the starter tags it prefers.
+"""The language of the AI's book themes (1.3: stored as genres, not tags) and the starter names it prefers.
 
 Book tags follow the install language (``app/install_language.py``): one install keeps one tag vocabulary, so the
 Tags page never holds "Crime" next to "Kryminał" from two rules. Polish keeps the wording and rules of the
@@ -7,8 +7,7 @@ prompts as they were before the install language existed; English asks for Engli
 The AI is told to prefer, in this order, a tag the library already uses (``tags_in_use``), then a starter tag
 (``starter_tags``: ``app/data/book_tags_<language>.json`` + the install's ``extra_book_tags``), and only then to
 write a new one. Used by the book prompt of ``ai.suggest`` (``ai.book_prompt``), the ``book_classify`` question
-(also for Dump books), the ISBN catalogue subjects (``isbn_lookup.subject_tags``) and the tag cleanup's
-English-to-Polish rule (``tag_cleanup``, Polish installs only).
+(also for Dump books) and the ISBN catalogue subjects (``isbn_lookup.subject_tags``).
 """
 
 from __future__ import annotations

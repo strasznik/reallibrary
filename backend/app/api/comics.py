@@ -652,6 +652,7 @@ class ComicEdit(BaseModel):
     summary: str | None = None
     reading_direction: str | None = None
     tags: list[str] | None = None
+    genres: list[str] | None = None  # 1.3: replaces the item's genres (kind "genre"), locked as the user's
     collected: list[str] | None = None  # free-text labels, e.g. "Saga #1-6"
     library_id: DbId | None = None  # move the file (and its sidecar) into another regular library
     confirm_not_book: bool | None = None  # 0.28: the user confirmed a book going to a library other than Books
@@ -824,6 +825,13 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
         comic.tags = [t for t in comic.tags if t.kind != "tag"]
         set_tags(db, comic, {"tag": [t for t in data["tags"] or [] if t.strip()]}, manual=True, applied=applied)
         lock(comic, "default_tags")  # the user reviewed their tags: a removed default tag is not added back
+    if "genres" in data:
+        # 1.3: the genres (kind "genre": a book's subjects, ComicInfo.xml's and ComicVine's genres) are the user's
+        # from now on: ComicVine, ComicInfo.xml, the AI and the catalogues add none to this comic again
+        comic.tags = [t for t in comic.tags if t.kind != "genre"]
+        set_tags(db, comic, {"genre": [g for g in data["genres"] or [] if isinstance(g, str) and g.strip()][:50]},
+                 manual=True)
+        lock(comic, "genres")
     if "collected" in data:
         labels = [x.strip() for x in data["collected"] or [] if x.strip()]
         entries = []
