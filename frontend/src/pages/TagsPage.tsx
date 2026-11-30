@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import TagCleanupProposals from "../components/TagCleanupProposals";
+import UniverseCleanup from "../components/UniverseCleanup";
 import { Check, Pencil, Plus, RotateCcw, Search, Sparkles, SquareCheck, Tag, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -116,7 +116,7 @@ function Suggestions() {
         <Sparkles size={16} /> {t("Tag suggestions")} <span className="muted small">({groups.length})</span>
       </div>
       <p className="muted small">
-        {t("Names of characters and teams found in series names and titles — e.g. “Spider-Man/Deadpool” and “Deadpool & Cable” for the tag Deadpool. Nothing is tagged until you accept.")}
+        {t("Universes and your own tags found in series names and titles — e.g. “Spider-Man/Deadpool” and “Deadpool & Cable” for the tag Deadpool. Nothing is tagged until you accept.")}
       </p>
       <div className="row gap-s wrap center-v mb suggestion-bulk">
         <label className="row gap-s center-v">
@@ -243,11 +243,14 @@ export default function TagsPage() {
     const id = window.setTimeout(() => setSearch(q.trim()), 300);
     return () => window.clearTimeout(id);
   }, [q]);
+  // 1.3: tags are universes (kind "tag"); characters, teams and the other details of ComicVine and ComicInfo.xml
+  // only on request
+  const [details, setDetails] = useState(false);
   const tagsQuery = useInfiniteQuery({
-    queryKey: ["tags", "page", search],
+    queryKey: ["tags", "page", search, details],
     queryFn: ({ pageParam }) =>
       api.get<{ items: TagRow[]; total: number; offset: number }>(
-        `/tags?with_total=true&limit=${TAG_PAGE}&offset=${pageParam}${search ? `&q=${encodeURIComponent(search)}` : ""}`,
+        `/tags?with_total=true&limit=${TAG_PAGE}&offset=${pageParam}${details ? "" : "&kind=tag"}${search ? `&q=${encodeURIComponent(search)}` : ""}`,
       ),
     initialPageParam: 0,
     getNextPageParam: (last) => (last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined),
@@ -328,7 +331,7 @@ export default function TagsPage() {
     <div className="page">
       <h1>{t("Tags")}</h1>
       <Suggestions />
-      {user.is_admin && <TagCleanupProposals />}
+      {user.is_admin && <UniverseCleanup />}
       {!!inDump?.comics && (
         <p className="muted small">
           {t("{n} comics in the Dump already have tags. They appear here once you accept them into a library; until then the tags are on each comic's page.", { n: inDump.comics })}{" "}
@@ -340,6 +343,10 @@ export default function TagsPage() {
           <Search size={16} />
           <input placeholder={t("Filter tags…")} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
+        <label className="check" title={t("Characters, teams, places, story arcs and genres from ComicVine and ComicInfo.xml")}>
+          <input type="checkbox" checked={details} onChange={() => setDetails(!details)} />
+          {t("Show details too")}
+        </label>
         {user.is_admin && !!visible.length && (
           <button
             className={cx("btn", picking && "active")}

@@ -86,12 +86,14 @@ def _shown(tags: list[Tag]) -> str:
 # --- the merge and its undo ---------------------------------------------------------------------------
 
 def merge(db: Session, target: str, members: list[str], *, by: str | None = None, proposal_id: int | None = None,
-          sidecars_now: bool = True, kind: str | None = None) -> dict:
+          sidecars_now: bool = True, kind: str | None = None, new_aliases: bool = True) -> dict:
     """Merges the member tags (every kind of each name) into ``target``. ValueError with the reason when the
     target is an ignored name or nothing is on a comic. The caller commits, writes the sidecars (``sidecars_now``
     False) and queues the returned comic ids for ``jobs.queue_comicinfo``. ``kind`` (0.69, the story arc names at
     start): only the tags of that kind with exactly these names (target and members), other kinds and spellings of
-    the names stay as they are; the kept tag gets the members' ComicVine id when it has none."""
+    the names stay as they are; the kept tag gets the members' ComicVine id when it has none. ``new_aliases=False``
+    (1.3, the universe cleanup): the members' names are not put on the alias list (the shared universe list maps them
+    already, and an alias applies to every kind), older aliases of a member still follow the target."""
     from .library import split_cv_id
 
     target = " ".join(split_cv_id(target or "")[0].split())[:255]
@@ -158,7 +160,7 @@ def merge(db: Session, target: str, members: list[str], *, by: str | None = None
     added: dict[str, str | None] = {}
     for t in sources.values():
         key = tag_key(t.name)
-        if key != tkey and table.get(key) != keep.name:
+        if new_aliases and key != tkey and table.get(key) != keep.name:
             added.setdefault(key, table.get(key))
             table[key] = keep.name
     member_keys = {tag_key(t.name) for t in sources.values()}

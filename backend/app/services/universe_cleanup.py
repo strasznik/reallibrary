@@ -1,0 +1,469 @@
+"""1.3: "Tidy tags" (Tags page, admins): the tags a library has, brought to the rule that tags are universes.
+
+Tags name the universe, the franchise or the main character an item belongs to (services/universe_tags.py). A library
+made before that rule carries many other user tags (kind "tag"): slugs of every series name part ("amazing-spider-man",
+"daredevil-comics"), markers of other tools, words of titles. ``plan`` reads the library and decides each user tag
+(nothing written: the Tags page's preview, and ``scripts/tag_cleanup_preview.py`` on a copy of a database):
+
+* merge: it names universes of the shared list in another spelling ("amazing-spider-man" -> "Spider-Man"; a name of
+  two universes -> the first, the others added to its comics): ``tag_merge.merge(kind="tag", new_aliases=False)``, so
+  each is a "Recent merges" row with its own Undo;
+* remove: it names no universe: a tool's marker, an issue or scan slug, a collected edition (``tag_filter.junk_reason``,
+  reason "junk") or any other name (reason "other"). It leaves the comics and the tag goes; it is not put on the
+  ignored list (automatic sources bring universes only since 1.3);
+* keep: a universe already written as this install writes it ("ok"); the user's own ("owner": the target of a merge
+  the user made, or a name written with capitals outside Books libraries, which only a person or another tool's
+  ComicInfo.xml writes; with ``owner_too`` such a name that spells a universe is merged too); the subjects of books
+  ("book_subject": every comic of the tag in a Books library, e.g. "Fantasy" from the book AI; moved to the genres with
+  ``books_to_genre``, a change of kind, nothing lost); a name the rules would remove but the user decided to keep on
+  every comic it is on ("user", below).
+
+The user's decisions on a comic are kept: where the user edited the comic's tags (lock "tags" or "default_tags") or
+accepted the suggestion of that tag, a removed tag stays on that comic (merges still re-spell it). Then the default
+tags (``library.default_names``) are added to every comic without such a lock that lacks them after the above, and,
+with ``dismiss_suggestions``, the tag suggestions still waiting for a name that is no tag any more are dismissed.
+
+``run`` (job ``tag_universe_cleanup``, the user's click) makes the plan again at its start and does it: every change is
+logged (``TagCleanupRun`` + ``TagCleanupChange``, the merges as ``TagMerge``), the sidecars of the changed comics are
+rewritten after the commits (ComicInfo.xml inside the archives is not: the files keep their own metadata), and
+``undo`` (job ``tag_universe_undo``) takes one run back. Characters, teams, places, story arcs, concepts and genres
+from ComicVine and ComicInfo.xml are details, not tags: never touched here.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass, field
+
+from sqlalchemy import delete, insert, select
+from sqlalchemy.orm import Session
+
+from ..models import (
+    KIND_ARTBOOK,
+    KIND_BOOK,
+    Comic,
+    Library,
+    Series,
+    Tag,
+    TagCleanupChange,
+    TagCleanupRun,
+    TagMerge,
+    TagSuggestion,
+    comic_tags,
+    utcnow,
+)
+
+log = logging.getLogger(__name__)
+
+APP_MERGES = "RealLibrary"  # TagMerge.by of the app's own merges ("RealLibrary: story arc names") starts with it
+CHUNK = 500  # changes per commit (and per hold of the Dump lock)
+LOCKS = ("tags", "default_tags")  # the user edited this comic's tags
+TOP = 30  # rows of each list in the preview
+
+
+@dataclass
+class Options:
+    books_to_genre: bool = False
+    owner_too: bool = False
+    dismiss_suggestions: bool = True
+
+    @classmethod
+    def from_raw(cls, raw: dict | None) -> Options:
+        raw = raw or {}
+        return cls(**{k: bool(raw.get(k, getattr(cls, k))) for k in ("books_to_genre", "owner_too",
+                                                                     "dismiss_suggestions")})
+
+
+@dataclass
+class Decision:
+    tag_id: int
+    name: str
+    action: str  # merge | remove | keep | genre
+    reason: str  # universe | junk | other | ok | owner | book_subject
+    targets: list[str] = field(default_factory=list)
+    comics: int = 0  # comics carrying it (not missing)
+    links: list[int] = field(default_factory=list)  # every comic carrying it (also missing ones)
+    kept_on: list[int] = field(default_factory=list)  # comics where the user's decision keeps it (remove only)
+
+
+@dataclass
+class Plan:
+    options: Options
+    decisions: list[Decision]
+    adds: list[tuple[int, str]]  # (comic id, tag name)
+    suggestions: list[int]  # pending suggestion ids to dismiss
+    before: dict
+    after: dict
+    before_names: dict[int, set[str]] = field(default_factory=dict)  # comic id -> user tags now (present comics)
+    after_names: dict[int, set[str]] = field(default_factory=dict)  # ... after the plan
+
+
+def _locked(raw: str | None) -> bool:
+    try:
+        return bool(set(json.loads(raw or "[]")) & set(LOCKS))
+    except ValueError:
+        return False
+
+
+def make_plan(db: Session, options: Options | None = None) -> Plan:
+    """What the cleanup would do now (see the module text). Reads only."""
+    from .autotag import vocabulary
+    from .filename_parser import series_key
+    from .library import default_names
+    from .tag_filter import fold, is_slug, junk_reason
+    from .tag_merge import alias_of, aliases
+    from .tags import ignored_keys, tag_key
+    from .universe_tags import find
+
+    options = options or Options()
+    ignored = ignored_keys(db)
+    table = aliases(db)
+    libraries = {lib.id: lib for lib in db.scalars(select(Library))}
+    books = {i for i, lib in libraries.items() if lib.kind == KIND_BOOK}
+    comics = {r.id: r for r in db.execute(
+        select(Comic.id, Comic.library_id, Comic.missing, Comic.locked_fields_json, Comic.series_name, Comic.format,
+               Series.universe).outerjoin(Series, Series.id == Comic.series_id)).all()}
+    tags = {t.id: t for t in db.scalars(select(Tag).where(Tag.kind == "tag"))}
+    links: dict[int, list[int]] = defaultdict(list)
+    per_comic: dict[int, list[int]] = defaultdict(list)
+    for tag_id, comic_id in db.execute(select(comic_tags.c.tag_id, comic_tags.c.comic_id)
+                                       .where(comic_tags.c.tag_id.in_(select(Tag.id).where(Tag.kind == "tag")))):
+        links[tag_id].append(comic_id)
+        per_comic[comic_id].append(tag_id)
+    owner_targets = {tag_key(m.target) for m in db.scalars(select(TagMerge).where(TagMerge.undone_at.is_(None)))
+                     if not (m.by or "").startswith(APP_MERGES)}
+    accepted = {(s.comic_id, s.tag_key) for s in db.scalars(
+        select(TagSuggestion).where(TagSuggestion.status == "accepted"))}
+
+    def present(ids):
+        return [i for i in ids if i in comics and not comics[i].missing]
+
+    decisions: list[Decision] = []
+    for tag_id, tag in tags.items():
+        ids = links.get(tag_id, [])
+        if not ids:
+            continue
+        shown = present(ids)
+        books_only = bool(shown) and all(comics[i].library_id in books for i in shown)
+        proper = not is_slug(tag.name) and tag.name != tag.name.lower()
+        owner = tag_key(tag.name) in owner_targets or (proper and not books_only)
+        targets = [n for n in find(tag.name) if tag_key(n) not in ignored]
+        d = Decision(tag_id, tag.name, "keep", "ok", targets, len(shown), ids)
+        if targets and tag.name not in targets:
+            d.action, d.reason = "merge", "universe"
+            if owner and not options.owner_too:
+                d.action, d.reason = "keep", "owner"
+        elif targets:
+            pass  # a universe already as this install writes it
+        elif junk_reason(tag.name, "tag"):
+            d.action, d.reason = "remove", "junk"
+        elif owner:
+            d.action, d.reason = "keep", "owner"
+        elif books_only:
+            d.action, d.reason = ("genre" if options.books_to_genre else "keep"), "book_subject"
+        else:
+            d.action, d.reason = "remove", "other"
+        if d.action == "remove":
+            skey = series_key(tag.name)
+            d.kept_on = [i for i in ids if i in comics and (_locked(comics[i].locked_fields_json)
+                                                             or (i, skey) in accepted)]
+            if d.kept_on and len(d.kept_on) == len(ids):
+                d.action, d.reason, d.kept_on = "keep", "user", []  # kept on every comic it is on
+        decisions.append(d)
+
+    # each comic's user tags after the decisions, then the default tags it lacks
+    by_tag = {d.tag_id: d for d in decisions}
+    after: dict[int, set[str]] = {}
+    for comic_id, tag_ids in per_comic.items():
+        names: set[str] = set()
+        for tag_id in tag_ids:
+            d = by_tag.get(tag_id)
+            if d is None:
+                continue
+            if d.action == "merge":
+                names |= set(d.targets)
+            elif d.action == "keep" or (d.action == "remove" and comic_id in d.kept_on):
+                names.add(d.name)
+        after[comic_id] = names
+    adds: list[tuple[int, str]] = []
+    for comic_id, c in comics.items():
+        if c.missing or _locked(c.locked_fields_json):
+            continue
+        library = libraries.get(c.library_id)
+        book = library is not None and (library.kind == KIND_BOOK or (c.format == "book"
+                                                                    and library.kind != KIND_ARTBOOK))
+        names = default_names(c.series_name, book=book, series_universe=c.universe, table=table)
+        have = {fold(n) for n in after.get(comic_id, ())}
+        for name in names:
+            name = alias_of(table, name) or name
+            if fold(name) not in have and tag_key(name) not in ignored:
+                adds.append((comic_id, name))
+                have.add(fold(name))
+                after.setdefault(comic_id, set()).add(name)
+
+    suggestions: list[int] = []
+    if options.dismiss_suggestions:
+        gone = {series_key(d.name) for d in decisions if d.action in ("merge", "remove", "genre")}
+        vocab = {k for k in vocabulary(db) if k not in gone} | {series_key(n) for names in after.values()
+                                                                for n in names}
+        suggestions = [s.id for s in db.scalars(select(TagSuggestion).where(TagSuggestion.status == "pending"))
+                       if s.tag_key not in vocab]
+
+    def shown(names_per_comic: dict[int, set[str]]) -> dict[int, set[str]]:
+        return {i: n for i, n in names_per_comic.items() if n and i in comics and not comics[i].missing}
+
+    def counts(names_per_comic: dict[int, set[str]]) -> dict:
+        return {"tags": len({tag_key(n) for names in names_per_comic.values() for n in names}),
+                "links": sum(len(n) for n in names_per_comic.values()), "comics": len(names_per_comic)}
+
+    before_names = shown({i: {tags[t].name for t in ids} for i, ids in per_comic.items()})
+    after_names = shown(after)
+    return Plan(options, decisions, adds, suggestions, counts(before_names), counts(after_names), before_names,
+                after_names)
+
+
+def preview(db: Session, options: Options | None = None, top: int = TOP) -> dict:
+    """The plan as the Tags page shows it: counts, the biggest merges, removals and additions, what stays and why."""
+    plan = make_plan(db, options)
+    groups: dict[str, list[Decision]] = defaultdict(list)
+    for d in plan.decisions:
+        groups[f"{d.action}:{d.reason}"].append(d)
+
+    def rows(key: str) -> list[dict]:
+        found = sorted(groups.get(key, []), key=lambda d: (-d.comics, d.name.casefold()))
+        return [{"name": d.name, "targets": d.targets, "comics": d.comics,
+                 **({"kept_on": len(d.kept_on)} if d.kept_on else {})} for d in found[:top]]
+
+    def total(key: str) -> dict:
+        found = groups.get(key, [])
+        return {"tags": len(found), "comics": sum(d.comics for d in found)}
+
+    added = Counter(name for _, name in plan.adds)
+    removed_from: Counter = Counter()  # present comics a tag leaves for good (not a re-spelling)
+    for d in plan.decisions:
+        if d.action in ("remove", "genre"):
+            removed_from.update(i for i in d.links if i not in d.kept_on and i in plan.before_names)
+    merged_on = {i for d in plan.decisions if d.action == "merge" for i in d.links if i in plan.before_names}
+    return {
+        "options": asdict(plan.options),
+        "before": plan.before, "after": plan.after,
+        "merge": {**total("merge:universe"), "rows": rows("merge:universe")},
+        "remove": {**total("remove:other"), "rows": rows("remove:other")},
+        "junk": {**total("remove:junk"), "rows": rows("remove:junk")},
+        "owner": {**total("keep:owner"), "rows": rows("keep:owner")},
+        "user": {**total("keep:user"), "rows": rows("keep:user")},
+        "books": {**total("genre:book_subject" if plan.options.books_to_genre else "keep:book_subject"),
+                  "rows": rows("genre:book_subject" if plan.options.books_to_genre else "keep:book_subject"),
+                  "to_genre": plan.options.books_to_genre},
+        "kept_on_comics": sum(len(d.kept_on) for d in plan.decisions),
+        "add": {"links": len(plan.adds), "comics": len({i for i, _ in plan.adds}),
+                "rows": [{"name": n, "comics": c} for n, c in added.most_common(top)]},
+        "suggestions": len(plan.suggestions),
+        "comics_losing": len(removed_from),
+        "comics_losing_all": sum(1 for i in plan.before_names if not plan.after_names.get(i)),
+        "comics_changed": len(set(removed_from) | merged_on | {i for i, _ in plan.adds}),
+    }
+
+
+# --- doing it (job ``tag_universe_cleanup``) and taking it back (job ``tag_universe_undo``) --------------------------
+
+def _tag(db: Session, kind: str, name: str, cv_id: int | None = None) -> Tag:
+    from .library import get_or_create_tag
+
+    return get_or_create_tag(db, kind, name, cv_id, raw=True)
+
+
+def _link(db: Session, comic_id: int, tag_id: int) -> bool:
+    """Adds one comic-tag link (core SQL: thousands of comics without loading them). False: it was there."""
+    if db.execute(select(comic_tags.c.comic_id).where(comic_tags.c.comic_id == comic_id,
+                                                      comic_tags.c.tag_id == tag_id)).first():
+        return False
+    db.execute(insert(comic_tags).values(comic_id=comic_id, tag_id=tag_id))
+    return True
+
+
+def _unlink(db: Session, comic_id: int, tag_id: int) -> bool:
+    return db.execute(delete(comic_tags).where(comic_tags.c.comic_id == comic_id,
+                                               comic_tags.c.tag_id == tag_id)).rowcount > 0
+
+
+def _drop_unused(db: Session, tag_ids) -> None:
+    for tag_id in set(tag_ids):
+        if not db.execute(select(comic_tags.c.comic_id).where(comic_tags.c.tag_id == tag_id).limit(1)).first():
+            db.execute(delete(Tag).where(Tag.id == tag_id))
+
+
+def _chunks(items: list, size: int = CHUNK):
+    for start in range(0, len(items), size):
+        yield items[start:start + size]
+
+
+def _write_sidecars(db: Session, ctx, comic_ids: set[int], message: str) -> None:
+    from .tags import write_sidecars
+
+    ids = sorted(comic_ids)
+    ctx.update(message=message, total=len(ids), progress=0)
+    for n, part in enumerate(_chunks(ids, 200)):
+        write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(part)))))
+        ctx.update(progress=min(len(ids), (n + 1) * 200))
+
+
+def run(db: Session, ctx, params: dict) -> str:
+    """The job: the plan made now, done step by step (merges, removals, moves to the genres, default tags, suggestions),
+    committed in chunks under the Dump lock, logged for ``undo``; then the sidecars of the changed comics."""
+    from .. import locks
+    from . import tag_merge
+
+    options = Options.from_raw(params)
+    plan = make_plan(db, options)
+    run_row = TagCleanupRun(by=params.get("by"), options_json=json.dumps(asdict(options)))
+    db.add(run_row)
+    db.commit()
+    changed: set[int] = set()
+    merge_ids: list[int] = []
+    counts: Counter = Counter()
+
+    def change(action: str, comic_id: int | None = None, kind: str | None = None, name: str | None = None,
+               cv_id: int | None = None, suggestion_id: int | None = None) -> None:
+        db.add(TagCleanupChange(run_id=run_row.id, action=action, comic_id=comic_id, kind=kind, name=name,
+                                cv_id=cv_id, suggestion_id=suggestion_id))
+        if comic_id is not None:
+            changed.add(comic_id)
+
+    merges = [d for d in plan.decisions if d.action == "merge"]
+    ctx.update(total=len(merges), progress=0, message="Merging tags into their universes")
+    for i, d in enumerate(merges):
+        ctx.update(progress=i, message=d.name)
+        with locks.background_hold():
+            try:
+                out = tag_merge.merge(db, d.targets[0], [d.name], by=params.get("by"), kind="tag", new_aliases=False,
+                                      sidecars_now=False)
+            except ValueError as exc:
+                db.rollback()
+                ctx.fail_item(d.name, str(exc))
+                continue
+            merge_ids.append(out["merge_id"])
+            changed.update(out["comic_ids"])
+            counts["merged"] += 1
+            for extra in d.targets[1:]:  # a name of two universes: the others too
+                tag = _tag(db, "tag", extra)
+                for comic_id in out["comic_ids"]:
+                    if _link(db, comic_id, tag.id):
+                        change("added", comic_id, "tag", extra)
+            run_row.merge_ids_json = json.dumps(merge_ids)
+            db.commit()
+    db.expire_all()
+
+    for action in ("remove", "genre"):
+        work = [(d, comic_id) for d in plan.decisions if d.action == action for comic_id in d.links
+                if comic_id not in d.kept_on]
+        ctx.update(total=len(work), progress=0,
+                   message="Removing tags that name no universe" if action == "remove" else "Moving book subjects "
+                                                                                            "to the genres")
+        for n, part in enumerate(_chunks(work)):
+            with locks.background_hold():
+                for d, comic_id in part:
+                    if not _unlink(db, comic_id, d.tag_id):
+                        continue
+                    change("removed", comic_id, "tag", d.name)
+                    counts["removed" if action == "remove" else "to_genre"] += 1
+                    if action == "genre":
+                        genre = _tag(db, "genre", d.name)
+                        if _link(db, comic_id, genre.id):
+                            change("added", comic_id, "genre", d.name)
+                _drop_unused(db, [d.tag_id for d, _ in part])
+                db.commit()
+            ctx.update(progress=min(len(work), (n + 1) * CHUNK))
+
+    ctx.update(total=len(plan.adds), progress=0, message="Adding the universe tags of series names")
+    for n, part in enumerate(_chunks(plan.adds)):
+        with locks.background_hold():
+            for comic_id, name in part:
+                if _link(db, comic_id, _tag(db, "tag", name).id):
+                    change("added", comic_id, "tag", name)
+                    counts["added"] += 1
+            db.commit()
+        ctx.update(progress=min(len(plan.adds), (n + 1) * CHUNK))
+
+    if plan.suggestions:
+        with locks.background_hold():
+            for sug in db.scalars(select(TagSuggestion).where(TagSuggestion.id.in_(plan.suggestions),
+                                                              TagSuggestion.status == "pending")):
+                sug.status = "dismissed"
+                change("dismissed", suggestion_id=sug.id)
+                counts["dismissed"] += 1
+            db.commit()
+
+    summary = dict(counts, comics=len(changed))
+    run_row.summary_json = json.dumps(summary)
+    run_row.merge_ids_json = json.dumps(merge_ids)
+    db.commit()
+    db.expire_all()
+    _write_sidecars(db, ctx, changed, "Writing sidecars")
+    log.info("Tag cleanup %s: %s", run_row.id, summary)
+    return (f"Tags tidied: {counts['merged']} merged into universes, {counts['removed']} removed from comics, "
+            f"{counts['added']} universe tags added, {counts['to_genre']} moved to the genres, "
+            f"{counts['dismissed']} suggestions dismissed ({len(changed)} comics)")
+
+
+def undo(db: Session, ctx, params: dict) -> str:
+    """The job: one run taken back, newest change first: added tags go, removed ones come back, dismissed suggestions
+    wait again, then its merges are undone (``tag_merge.undo``). A comic deleted since is skipped."""
+    from .. import locks
+    from . import tag_merge
+
+    row = db.get(TagCleanupRun, int(params.get("run_id") or 0))
+    if row is None:
+        raise ValueError("This tag cleanup is not known")
+    if row.undone_at is not None:
+        raise ValueError("This tag cleanup was undone already")
+    known = {i for i in db.scalars(select(Comic.id))}
+    changes = list(db.scalars(select(TagCleanupChange).where(TagCleanupChange.run_id == row.id)
+                              .order_by(TagCleanupChange.id.desc())))
+    touched: set[int] = set()
+    ctx.update(total=len(changes), progress=0, message="Taking the tag cleanup back")
+    for n, part in enumerate(_chunks(changes)):
+        with locks.background_hold():
+            for ch in part:
+                if ch.action == "dismissed":
+                    sug = db.get(TagSuggestion, ch.suggestion_id) if ch.suggestion_id else None
+                    if sug is not None and sug.status == "dismissed":
+                        sug.status = "pending"
+                    continue
+                if ch.comic_id not in known or not ch.kind or not ch.name:
+                    continue
+                if ch.action == "added":
+                    tag = db.scalar(select(Tag).where(Tag.kind == ch.kind, Tag.name == ch.name))
+                    if tag is not None and _unlink(db, ch.comic_id, tag.id):
+                        touched.add(ch.comic_id)
+                        _drop_unused(db, [tag.id])
+                elif ch.action == "removed" and _link(db, ch.comic_id, _tag(db, ch.kind, ch.name, ch.cv_id).id):
+                    touched.add(ch.comic_id)
+            db.commit()
+        ctx.update(progress=min(len(changes), (n + 1) * CHUNK))
+    db.expire_all()
+    for merge_id in reversed(json.loads(row.merge_ids_json or "[]")):
+        with locks.background_hold():
+            try:
+                out = tag_merge.undo(db, merge_id, sidecars_now=False)
+            except ValueError as exc:  # undone by hand already
+                db.rollback()
+                ctx.fail_item(str(merge_id), str(exc))
+                continue
+            touched.update(out["comic_ids"])
+            db.commit()
+    row.undone_at = utcnow()
+    db.commit()
+    db.expire_all()
+    _write_sidecars(db, ctx, touched, "Writing sidecars")
+    return f"Tag cleanup taken back ({len(touched)} comics)"
+
+
+def runs(db: Session, limit: int = 10) -> list[dict]:
+    return [{"id": r.id, "by": r.by, "options": json.loads(r.options_json or "{}"),
+             "summary": json.loads(r.summary_json or "{}"),
+             "created_at": r.created_at.isoformat() if r.created_at else None,
+             "undone_at": r.undone_at.isoformat() if r.undone_at else None}
+            for r in db.scalars(select(TagCleanupRun).order_by(TagCleanupRun.id.desc()).limit(limit))]

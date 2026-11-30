@@ -29,7 +29,8 @@ four questions, in this order:
   dark, palettes). `frontend/scripts/test-*.mjs` - small Node checks of pure frontend logic.
 - `scripts/` - sample data generators (`make_sample_library.py`, `bookfiles.py`, `audiofiles.py`,
   `videofiles.py`, `scripts/fixtures/`), end-to-end checks (`smoke_api.py`, `ui_smoke.py`, `ui_*.py`) and timing
-  scripts (`measure_*.py`, each with `--backend <dir>` to measure another version).
+  scripts (`measure_*.py`, each with `--backend <dir>` to measure another version), `tag_cleanup_preview.py` (the
+  "Tidy tags" dry run on a copy of a database).
 - `dev/` - the DEV environment: a placeholder collection built from a manifest (see [`dev/README.md`](../dev/README.md)).
 - `docs/` - user and developer documentation. `HISTORY.md` - the changelog (shipped in the image, see *Versioning*).
   `VERSION` - the single source of the version shown in the UI footer and the API.
@@ -127,7 +128,7 @@ sites, scene words, tool markers, genres. To propose an addition:
 2. Say in the pull request where such names occur (an example file name made up for it, never a real one from your
    collection) and why the entry is not specific to one library. A publisher entry gives its `source` page (see
    *Publishers* below); the reviewer checks the facts on it.
-3. Run `cd backend && .venv/bin/python -m pytest -q tests/test_data_lists.py tests/test_publisher_list.py`: the loader checks every file (valid
+3. Run `cd backend && .venv/bin/python -m pytest -q tests/test_data_lists.py tests/test_publisher_list.py tests/test_universe_tags.py`: the loader checks every file (valid
    JSON, an `_about`, no repeated entries, regular expressions that compile).
 
 What only your own files need (a private tag, a folder marker of your own, a shop nobody else uses) goes into the
@@ -205,6 +206,33 @@ one publisher per line: `Name to use: other spelling, other spelling`. A line wi
 spellings it names: with a shipped name it adds spellings, with a new name it is a new publisher (also a way to keep an
 imprint under its parent on that install). "Values that are no publisher" adds to `non_publishers.json`.
 
+### Universes (tags)
+
+`universe_tags.json` is the shared list of what tags name (`services/universe_tags.py`): one object per universe,
+franchise or main character that works across media.
+
+```json
+{"name": "The Witcher", "pl": "Wiedźmin", "aliases": ["Saga o Wiedźminie", "Geralt of Rivia"]}
+{"name": "Saga", "titles": ["Saga"]}
+```
+
+- **The name** is the one the franchise uses itself ("Spider-Man", "Power Rangers", "The Walking Dead"); `pl` is the
+  name a Polish install writes, only where Polish editions use another name ("Wiedźmin", "Diuna", "Kaczor Donald").
+  `book_universes.BUILT_IN` (the book "Universe" field) uses the same names: a test ties the two together.
+- **`aliases`** are other spellings, translations, sub-series and main characters, found as whole words anywhere in a
+  series name, a title or a tag ("Amazing Spider-Man" -> Spider-Man, "X-Force" -> X-Men). A longer name wins over a
+  shorter one inside it, so a spin-off with its own entry stays apart ("She-Hulk", "Spider-Woman", "Iron Fist").
+- **`titles`** are names that are also plain words ("Saga", "Invincible", "Blade", "Fundacja"): they count only as a
+  whole series name, its part before a colon, or one name of a team-up ("Deadpool & Cable"). A test refuses a one-word
+  alias that is a common word.
+- General public knowledge only: well-known universes, never a name chosen because one library holds it; no
+  publishers (a publisher is its own field), no genres, creators or story arcs. Names are compared without case,
+  diacritics and punctuation and with a leading "The" ignored, so such variants need no alias; the loader refuses a
+  spelling that belongs to two universes or is listed twice.
+
+There is no overlay setting: an install's own vocabulary is its own tags. A tag the user writes (not a slug, not all
+lower case) is kept, suggested and accepted from ComicInfo.xml like a listed universe.
+
 ## Product rules
 
 These are the rules the app is built around. A change that breaks one needs a very good reason.
@@ -279,6 +307,12 @@ These are the rules the app is built around. A change that breaks one needs a ve
   silently re-scanning or re-matching. Admins see it in Admin → Updates; nothing runs until they press "Fill in".
 - **Never leave the user guessing:** anything slow runs as a job (jobs dock, progress, ETA) or shows a progress
   indicator. Long work must not block a request without feedback.
+- **Tags are universes.** A tag (`Tag.kind == "tag"`) names the universe, the franchise or the main character an item
+  belongs to, for every kind of item: few and general. Automatic sources add only the universes of the shared list
+  (`services/universe_tags.py`) and the tags the user already writes; characters, teams, places, story arcs, concepts
+  and genres from ComicVine and ComicInfo.xml are details (tags of those kinds), never shown as tags. The user's own
+  edits are never filtered, and "Tidy tags" (`services/universe_cleanup.py`) changes existing tags only when the user
+  starts it, keeps what the user wrote or decided, and can be undone.
 - **One file = one language** (`Comic.language`). A series may hold the same volume in several languages: series runs,
   Dump replacements, duplicates and "Next" ignore a copy in another known language.
 - **Books:** one book can be several formats plus attachments, grouped as ONE book (`services/book_files.py`); up to 3
@@ -725,8 +759,11 @@ Series, names and tags:
   map from indicia OCR, ComicVine and AI), `services/collected.py` (indicia parsing + OCR), `services/missing.py`
   (missing volumes as grey placeholders).
 - `services/tags.py`, `tag_merge.py` (AI duplicate-tag proposals, merges with undo, aliases every tag path maps),
-  `tag_filter.py` / `tag_cleanup.py` (junk tags skipped, rule-based clean-up proposals), default tags from the series
-  name (not re-added once the user edits a comic's tags).
+  `tag_filter.py` / `tag_cleanup.py` (junk tags skipped, rule-based clean-up proposals of 0.53; its panel is replaced
+  on the Tags page by "Tidy tags"), default tags from the series name (`library.default_names`: the universes it
+  names; not re-added once the user edits a comic's tags). `universe_tags.py` (the shared universe list and the
+  matcher), `universe_cleanup.py` ("Tidy tags": plan, job ``tag_universe_cleanup`` with a log in
+  ``tag_cleanup_runs``/``tag_cleanup_changes``, undo ``tag_universe_undo``).
 
 Metadata sources:
 

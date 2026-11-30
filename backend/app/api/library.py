@@ -1553,10 +1553,12 @@ def describe_series_issues(series_id: PathId, db: Session = Depends(get_db), use
 @router.get("/tags")
 def list_tags(library_id: int | None = None, limit: Annotated[int, Query(ge=1, le=100000)] = 200,
               search: Annotated[str | None, Query(alias="q", max_length=200)] = None, offset: Annotated[int, Query(ge=0)] = 0,
-              with_total: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user)):
+              with_total: bool = False, kind: Annotated[str | None, Query(pattern="^[a-z]{1,16}$")] = None,
+              db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Tags by use, most used first. 0.73: ``q`` filters on the server (case, diacritics and
     punctuation ignored, every word must appear: "zolc" finds "Żółć"), ``offset`` pages; ``with_total`` answers
-    ``{"items", "total", "offset"}`` (total = all tags matching), otherwise the plain list as before."""
+    ``{"items", "total", "offset"}`` (total = all tags matching), otherwise the plain list as before. 1.3: ``kind``
+    lists one kind only (the Tags page asks for "tag": tags are universes, the other kinds are details)."""
     q = (
         select(Tag.kind, Tag.name, func.count(comic_tags.c.comic_id).label("n"))
         .join(comic_tags, comic_tags.c.tag_id == Tag.id)
@@ -1565,6 +1567,8 @@ def list_tags(library_id: int | None = None, limit: Annotated[int, Query(ge=1, l
     )
     if library_id:
         q = q.where(Comic.library_id == library_id)
+    if kind:
+        q = q.where(Tag.kind == kind)
     dump_ids = hidden_library_ids()  # the Dump and libraries switched off
     q = q.where(Comic.library_id.not_in(dump_ids))
     rows = db.execute(q.group_by(Tag.id).order_by(func.count(comic_tags.c.comic_id).desc())).all()
@@ -2201,6 +2205,46 @@ def apply_tag_cleanup(body: TagCleanupItems, db: Session = Depends(get_db), user
         raise HTTPException(400, "Too many tags at once")
     return {"job_id": jobs.enqueue("tag_cleanup_apply", {"items": items, "by": user.username}, by_owner=True),
             "items": len(items)}
+
+
+# --- 1.3: "Tidy tags": tags are universes (services/universe_cleanup.py) ------------------------------------------
+
+class UniverseCleanupIn(BaseModel):
+    books_to_genre: bool = False
+    owner_too: bool = False
+    dismiss_suggestions: bool = True
+
+
+@router.get("/tags/universe-cleanup")
+def universe_cleanup_preview(books_to_genre: bool = False, owner_too: bool = False, dismiss_suggestions: bool = True,
+                             db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """What "Tidy tags" would do now (nothing written): counts and the biggest changes of each kind, the last runs."""
+    from ..services import universe_cleanup
+
+    options = universe_cleanup.Options(books_to_genre, owner_too, dismiss_suggestions)
+    return {**universe_cleanup.preview(db, options), "runs": universe_cleanup.runs(db)}
+
+
+@router.post("/tags/universe-cleanup/apply")
+def universe_cleanup_apply(body: UniverseCleanupIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """The tidy-up as one job (``tag_universe_cleanup``): the plan made again when it starts, every change logged."""
+    from .. import jobs
+
+    return {"job_id": jobs.enqueue("tag_universe_cleanup", {**body.model_dump(), "by": user.username},
+                                   by_owner=True)}
+
+
+@router.post("/tags/universe-cleanup/runs/{run_id}/undo")
+def universe_cleanup_undo(run_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    from .. import jobs
+    from ..models import TagCleanupRun
+
+    row = db.get(TagCleanupRun, run_id)
+    if row is None:
+        raise HTTPException(404, "This tag cleanup is not known")
+    if row.undone_at is not None:
+        raise HTTPException(400, "This tag cleanup was undone already")
+    return {"job_id": jobs.enqueue("tag_universe_undo", {"run_id": run_id, "by": user.username}, by_owner=True)}
 
 
 @router.post("/tags/cleanup-proposals/reject")

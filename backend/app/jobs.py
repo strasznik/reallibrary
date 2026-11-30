@@ -102,6 +102,8 @@ JOB_LABELS = {
     "book_authors_pass": "Putting book authors in order",
     "dump_repropose": "Proposing Dump files again with the current rules",
     "tag_cleanup_apply": "Applying the tag cleanup",
+    "tag_universe_cleanup": "Tidying the tags into universes",  # 1.3
+    "tag_universe_undo": "Taking the tag tidy-up back",
     "tag_review_ai": "Asking the AI which tags to keep",
     "series_describe": "Writing missing series descriptions",
     "pdf_recount": "Checking the page count of one-page PDFs",
@@ -4425,6 +4427,24 @@ def _tag_cleanup_apply(ctx: JobContext, params: dict) -> str:
 
     with session_scope() as db:
         return tag_cleanup.run_apply(db, ctx, params)
+
+
+@handler("tag_universe_cleanup")
+def _tag_universe_cleanup(ctx: JobContext, params: dict) -> str:
+    """1.3: "Tidy tags": the library's tags brought to the rule that tags are universes (services/universe_cleanup.py)."""
+    from .services import universe_cleanup
+
+    with session_scope() as db:
+        return universe_cleanup.run(db, ctx, params)
+
+
+@handler("tag_universe_undo")
+def _tag_universe_undo(ctx: JobContext, params: dict) -> str:
+    """1.3: one "Tidy tags" run taken back."""
+    from .services import universe_cleanup
+
+    with session_scope() as db:
+        return universe_cleanup.undo(db, ctx, params)
 
 
 @handler("tag_review_ai")

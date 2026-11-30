@@ -1215,6 +1215,38 @@ class TagMergeEntry(Base):
     cv_id: Mapped[int | None] = mapped_column(Integer)
     had_target: Mapped[bool] = mapped_column(Boolean, default=False)
 
+class TagCleanupRun(Base):
+    """1.3: one "Tidy tags" run (services/universe_cleanup.py) as it was done, so it can be undone: its options and
+    counts, the tag merges it made (``merge_ids_json``: ``TagMerge`` rows, undone with it) and each other change
+    (``TagCleanupChange``)."""
+
+    __tablename__ = "tag_cleanup_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    by: Mapped[str | None] = mapped_column(String(64))
+    options_json: Mapped[str] = mapped_column(Text, default="{}")
+    summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    merge_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class TagCleanupChange(Base):
+    """One change of a ``TagCleanupRun`` besides its merges: a tag ``removed`` from or ``added`` to a comic (a move
+    to the genres is both), or a tag suggestion ``dismissed`` (``suggestion_id``)."""
+
+    __tablename__ = "tag_cleanup_changes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("tag_cleanup_runs.id", ondelete="CASCADE"), index=True)
+    action: Mapped[str] = mapped_column(String(16))  # removed | added | dismissed
+    comic_id: Mapped[int | None] = mapped_column(Integer)  # no foreign key: a comic deleted since is skipped
+    kind: Mapped[str | None] = mapped_column(String(16))
+    name: Mapped[str | None] = mapped_column(String(255))
+    cv_id: Mapped[int | None] = mapped_column(Integer)
+    suggestion_id: Mapped[int | None] = mapped_column(Integer)
+
+
 class SeriesMerge(Base):
     """0.42: one "Merge series" as it was done, so it can be undone once: the source series as it was (``source_json``,
     recreated under its old id and key), the comics moved with their old series names (``comics_json``: [[id, name]]),

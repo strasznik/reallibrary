@@ -226,32 +226,45 @@ def own_tag(db: Session, name: str) -> bool:
     return db.scalar(select(Tag.id).where(Tag.kind == "tag", func.lower(Tag.name) == name.lower()).limit(1)) is not None
 
 
-def default_universes(comic: Comic) -> list[str]:
-    """1.3: the universe tags an item's series names (services/universe_tags.py): a comic, a manga, a magazine or an
-    artbook by the universes its series name names ("The Amazing Spider-Man" -> "Spider-Man", "Spider-Man/Deadpool"
-    -> both); a book by its series' universe ("Wiedźmin", as the user set it) and a cycle named like a universe as a
-    whole ("Saga o Wiedźminie"), never a word of a book title."""
+def is_book_item(comic: Comic) -> bool:
+    """A book for the default tags: an e-book format or anything in a Books library; an artbook is not (its format is
+    "book" since 0.28, but its series name still names heroes)."""
+    library = comic.library
+    if library is not None and library.kind == KIND_ARTBOOK:
+        return False
+    return comic.format == "book" or (library is not None and library.kind == KIND_BOOK)
+
+
+def default_names(series_name: str | None, *, book: bool, series_universe: str | None = None,
+                  table: dict[str, str] | None = None) -> list[str]:
+    """1.3: the default tags of an item (pure; ``apply_default_tags`` and the universe cleanup): a comic, a manga, a
+    magazine or an artbook gets the universes its series name names ("The Amazing Spider-Man" -> "Spider-Man",
+    "Spider-Man/Deadpool" -> both) and, through ``table`` (the user's merges, ``tag_merge.aliases``), the tag a name
+    of the series was merged into ("zapster" -> "Zap Hero"); a book gets its series' universe ("Wiedźmin", as the
+    user set it) and a cycle named like a universe as a whole ("Saga o Wiedźminie"), never a word of a book title."""
     from .universe_tags import canonical, find
 
-    book = comic.format == "book" or (comic.library is not None and comic.library.kind == KIND_BOOK)
-    if comic.library is not None and comic.library.kind == KIND_ARTBOOK:
-        book = False  # an artbook's format is "book" since 0.28, but its series name still names heroes
     if not book:
-        return find(comic.series_name)
-    out: list[str] = []
-    series = comic.series
-    if series is not None and (series.universe or "").strip():
-        out.append(canonical(series.universe) or " ".join(series.universe.split()))
-    cycle = canonical(comic.series_name)
+        out = find(series_name)
+        if table:
+            from .filename_parser import default_tags
+            from .tag_merge import alias_of
+
+            out += [t for t in (alias_of(table, slug) for slug in default_tags(series_name)) if t]
+        return list(dict.fromkeys(out))
+    out = []
+    if (series_universe or "").strip():
+        out.append(canonical(series_universe) or " ".join(series_universe.split()))
+    cycle = canonical(series_name)
     if cycle:
         out.append(cycle)
     return list(dict.fromkeys(out))
 
 
 def apply_default_tags(db: Session, comic: Comic) -> bool:
-    """Adds the universe tags of the comic's series name (``default_universes``; 1.3, until then a slug of every
-    series name part). Skipped once the user has edited the comic's own tags (lock "default_tags"), so a removed
-    default tag stays removed; a name deleted on the Tags page is not added back; a merged name gives the kept tag."""
+    """Adds the default tags of the comic's series (``default_names``; 1.3, until then a slug of every series name
+    part). Skipped once the user has edited the comic's own tags (lock "default_tags"), so a removed default tag
+    stays removed; a name deleted on the Tags page is not added back; a merged name gives the kept tag."""
     locks = locked_fields(comic)
     if "tags" in locks or "default_tags" in locks:
         return False
@@ -260,15 +273,14 @@ def apply_default_tags(db: Session, comic: Comic) -> bool:
     from .tags import ignored_keys, is_ignored
 
     table = aliases(db)
-    names = default_universes(comic)
-    if table and not (comic.format == "book" or (comic.library is not None and comic.library.kind == KIND_BOOK)):
-        # a name of the series the user merged into a tag of theirs ("zapster" -> "Zap Hero") gives that tag
-        from .filename_parser import default_tags
-        from .tag_merge import alias_of
-
-        names += [t for t in (alias_of(table, slug) for slug in default_tags(comic.series_name)) if t]
+    book = is_book_item(comic)
+    # the column, not ``comic.series``: loading the relationship here would keep a stale series while assign_series
+    # is moving the comic to another one
+    universe = db.scalar(select(Series.universe).where(Series.id == comic.series_id)) \
+        if book and comic.series_id else None
+    names = default_names(comic.series_name, book=book, series_universe=universe, table=table)
     have = {fold(t.name) for t in comic.tags if t.kind == "tag"}
-    missing = [n for n in dict.fromkeys(names) if fold(n) not in have]
+    missing = [n for n in names if fold(n) not in have]
     if missing:
         ignored = ignored_keys(db)  # deleted on the Tags page: not added back from the series name
         missing = [n for n in missing if not is_ignored(n, ignored)]

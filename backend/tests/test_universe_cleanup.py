@@ -1,0 +1,213 @@
+"""1.3: "Tidy tags" (services/universe_cleanup.py): the plan (nothing written), the run with its log, the undo. On a
+database of its own (in memory), so the run never touches the tags other test files left in the shared one. Made-up
+names ("Qx ...") next to public universes of the shared list."""
+
+import json
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app import settings_store
+from app.models import (Base, Comic, Library, Series, Tag, TagCleanupRun, TagMerge, TagSuggestion, comic_tags)
+from app.services import universe_cleanup
+from app.services.filename_parser import series_key
+from app.services.universe_cleanup import Options
+
+
+class Ctx:
+    def __init__(self):
+        self.failed = []
+
+    def update(self, **kw):
+        pass
+
+    def fail_item(self, item, error):
+        self.failed.append((item, error))
+
+
+@pytest.fixture
+def db():
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        settings_store.set_setting(session, "write_sidecars", False)  # no files: this database has none
+        yield session
+    engine.dispose()
+
+
+def _tag(db, kind, name):
+    tag = db.scalar(select(Tag).where(Tag.kind == kind, Tag.name == name))
+    if tag is None:
+        tag = Tag(kind=kind, name=name)
+        db.add(tag)
+        db.flush()
+    return tag
+
+
+def _comic(db, lib, series, tags=(), *, locked=None, n=[0]):  # noqa: B006 (a counter for unique paths)
+    n[0] += 1
+    s = db.scalar(select(Series).where(Series.library_id == lib.id, Series.name == series))
+    if s is None:
+        s = Series(library_id=lib.id, name=series, key=series_key(series))
+        db.add(s)
+        db.flush()
+    c = Comic(path=f"/nowhere/{lib.name}/{n[0]}.cbz", library_id=lib.id, file_name=f"{n[0]}.cbz", file_ext="cbz",
+              series_id=s.id, series_name=series, format="book" if lib.kind == "book" else "issue",
+              locked_fields_json=json.dumps(locked or []))
+    c.tags = [_tag(db, kind, name) for kind, name in tags]
+    db.add(c)
+    db.flush()
+    return c
+
+
+def _state(db) -> dict[int, set[tuple[str, str]]]:
+    db.expire_all()
+    out: dict[int, set] = {}
+    for comic_id, kind, name in db.execute(select(comic_tags.c.comic_id, Tag.kind, Tag.name)
+                                           .join(Tag, Tag.id == comic_tags.c.tag_id)):
+        out.setdefault(comic_id, set()).add((kind, name))
+    return out
+
+
+@pytest.fixture
+def library(db):
+    comics = Library(name="Comics", path="/nowhere/Comics", kind="comic")
+    books = Library(name="Books", path="/nowhere/Books", kind="book")
+    db.add_all([comics, books])
+    db.flush()
+    c = {
+        "spidey": _comic(db, comics, "The Amazing Spider-Man", [("tag", "amazing-spider-man"), ("tag", "qx-word"),
+                                                               ("tag", "HYBRID"), ("character", "Spider-Man"),
+                                                               ("character", "Qx Villain")]),
+        "teamup": _comic(db, comics, "Qx Teamup", [("tag", "spider-man-deadpool")]),
+        "locked": _comic(db, comics, "Qx Locked", [("tag", "qx-word")], locked=["default_tags"]),
+        "accepted": _comic(db, comics, "Qx Accepted", [("tag", "qx-word")]),
+        "owner": _comic(db, comics, "Qx Owner", [("tag", "Qx Owner Pick"), ("tag", "qx-owner-slug")]),
+        "proper": _comic(db, comics, "Qx Proper", [("tag", "Qx Proper Name"), ("tag", "Mighty Morphin Power Rangers")]),
+        "plain": _comic(db, comics, "Qx Plain", [("tag", "qx-plain")]),
+        "hulk": _comic(db, comics, "The Incredible Hulk", []),
+        "book": _comic(db, books, "Qx Cycle", [("tag", "Fantasy")]),
+        "witcher": _comic(db, books, "Saga o Wiedźminie", []),
+    }
+    db.add(TagSuggestion(tag_name="qx-word", tag_key=series_key("qx-word"), comic_id=c["accepted"].id,
+                         status="accepted"))
+    db.add(TagSuggestion(tag_name="Qx Villain", tag_key=series_key("Qx Villain"), comic_id=c["plain"].id,
+                         tag_kind="character"))
+    db.add(TagSuggestion(tag_name="Venom", tag_key=series_key("Venom"), comic_id=c["plain"].id))
+    db.add(TagMerge(target="Qx Owner Pick", target_kind="tag", members_json='["qx-owner-pick"]', by="admin"))
+    db.commit()
+    return {k: v.id for k, v in c.items()}
+
+
+def test_the_plan_writes_nothing_and_decides_each_tag(db, library):
+    before = _state(db)
+    plan = universe_cleanup.make_plan(db)
+    assert _state(db) == before
+    by_name = {d.name: (d.action, d.reason, d.targets) for d in plan.decisions}
+    assert by_name["amazing-spider-man"] == ("merge", "universe", ["Spider-Man"])
+    assert by_name["spider-man-deadpool"] == ("merge", "universe", ["Spider-Man", "Deadpool"])
+    assert by_name["HYBRID"][:2] == ("remove", "junk")
+    assert by_name["qx-word"][:2] == ("remove", "other") and by_name["qx-plain"][:2] == ("remove", "other")
+    assert by_name["Qx Owner Pick"][:2] == ("keep", "owner")  # a merge the user made
+    assert by_name["Qx Proper Name"][:2] == ("keep", "owner")  # written with capitals: a person's
+    assert by_name["Mighty Morphin Power Rangers"][:2] == ("keep", "owner")  # theirs: re-spelled only when asked
+    assert by_name["Fantasy"][:2] == ("keep", "book_subject")
+    word = next(d for d in plan.decisions if d.name == "qx-word")
+    assert sorted(word.kept_on) == sorted([library["locked"], library["accepted"]])  # the user's decisions stay
+    # the series' universes are added where missing; a book by its cycle named like a universe, as a whole
+    assert (library["hulk"], "Hulk") in plan.adds and (library["witcher"], "The Witcher") in plan.adds
+    assert not any(comic_id == library["spidey"] for comic_id, _ in plan.adds)  # gets Spider-Man by the merge
+    # the pending suggestion of a character is dismissed, the one of a universe waits
+    names = {db.get(TagSuggestion, i).tag_name for i in plan.suggestions}
+    assert names == {"Qx Villain"}
+
+    preview = universe_cleanup.preview(db)
+    assert preview["merge"]["tags"] == 2 and preview["remove"]["tags"] == 3 and preview["junk"]["tags"] == 1
+    assert preview["kept_on_comics"] == 2 and preview["suggestions"] == 1
+    assert preview["after"]["tags"] < preview["before"]["tags"]
+    assert preview["comics_losing_all"] == 1  # "qx-plain" was the only tag of its comic
+
+    owner_too = {d.name: d.action for d in universe_cleanup.make_plan(db, Options(owner_too=True)).decisions}
+    assert owner_too["Mighty Morphin Power Rangers"] == "merge" and owner_too["Qx Proper Name"] == "keep"
+    genre = {d.name: d.action for d in universe_cleanup.make_plan(db, Options(books_to_genre=True)).decisions}
+    assert genre["Fantasy"] == "genre"
+
+
+def test_run_and_undo(db, library):
+    before = _state(db)
+    ctx = Ctx()
+    out = universe_cleanup.run(db, ctx, {"by": "admin", "books_to_genre": True})
+    assert not ctx.failed, ctx.failed
+    assert "2 merged into universes" in out
+    after = _state(db)
+    tags = lambda key: {n for k, n in after.get(library[key], set()) if k == "tag"}  # noqa: E731
+    assert tags("spidey") == {"Spider-Man"}
+    assert ("character", "Spider-Man") in after[library["spidey"]]  # details stay
+    assert ("character", "Qx Villain") in after[library["spidey"]]
+    assert tags("teamup") == {"Spider-Man", "Deadpool"}
+    assert tags("locked") == {"qx-word"} and tags("accepted") == {"qx-word"}
+    assert tags("owner") == {"Qx Owner Pick"}
+    assert tags("proper") == {"Qx Proper Name", "Mighty Morphin Power Rangers"}
+    assert tags("plain") == set() and tags("hulk") == {"Hulk"} and tags("witcher") == {"The Witcher"}
+    assert after[library["book"]] == {("genre", "Fantasy")}
+    assert db.scalar(select(Tag).where(Tag.kind == "tag", Tag.name == "qx-plain")) is None  # the tag row went
+    pending = {s.tag_name for s in db.scalars(select(TagSuggestion).where(TagSuggestion.status == "pending"))}
+    assert pending == {"Venom"}
+    from app.services.tag_merge import aliases
+
+    assert "amazing-spider-man" not in aliases(db)  # the shared list maps it: no alias for every kind
+    run_row = db.scalar(select(TagCleanupRun))
+    assert run_row.summary_json and json.loads(run_row.merge_ids_json)
+
+    # a second run finds nothing more to do
+    again = universe_cleanup.preview(db, Options(books_to_genre=True))
+    assert again["merge"]["tags"] == again["remove"]["tags"] == again["junk"]["tags"] == again["add"]["links"] == 0
+    assert [r["name"] for r in again["user"]["rows"]] == ["qx-word"]  # kept where the user decided so
+
+    ctx = Ctx()
+    universe_cleanup.undo(db, ctx, {"run_id": run_row.id})
+    assert not ctx.failed, ctx.failed
+    assert _state(db) == before
+    pending = {s.tag_name for s in db.scalars(select(TagSuggestion).where(TagSuggestion.status == "pending"))}
+    assert pending == {"Venom", "Qx Villain"}
+    with pytest.raises(ValueError, match="undone already"):
+        universe_cleanup.undo(db, Ctx(), {"run_id": run_row.id})
+
+
+def test_an_ignored_universe_is_neither_a_target_nor_added(db, library):
+    from app.models import IgnoredTag
+
+    db.add(IgnoredTag(key="hulk", name="Hulk"))
+    db.add(IgnoredTag(key="deadpool", name="Deadpool"))
+    db.commit()
+    plan = universe_cleanup.make_plan(db)
+    assert (library["hulk"], "Hulk") not in plan.adds
+    assert next(d for d in plan.decisions if d.name == "spider-man-deadpool").targets == ["Spider-Man"]
+
+
+def test_the_api_previews_and_queues_the_job(monkeypatch):
+    """Admins only; the preview answers without writing, "Apply" queues the job with the options."""
+    from app import jobs
+    from app.main import app
+    from tests.test_delete_tag import H, _client
+
+    queued = []
+    monkeypatch.setattr(jobs, "enqueue", lambda kind, params=None, **kw: queued.append((kind, params)) or 4242)
+    admin = _client(app, "tidy-admin", admin=True)
+    guest = _client(app, "tidy-guest", admin=False)
+    try:
+        assert guest.get("/api/tags/universe-cleanup").status_code == 403
+        res = admin.get("/api/tags/universe-cleanup?books_to_genre=true")
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["options"]["books_to_genre"] is True and {"before", "after", "merge", "remove", "add", "runs"} <= set(body)
+        res = admin.post("/api/tags/universe-cleanup/apply", json={"owner_too": True}, headers=H)
+        assert res.json() == {"job_id": 4242}
+        assert [q for q in queued if q[0] == "tag_universe_cleanup"] == [("tag_universe_cleanup", {"books_to_genre": False, "owner_too": True,
+                                                    "dismiss_suggestions": True, "by": "tidy-admin"})]
+        assert admin.post("/api/tags/universe-cleanup/runs/999999/undo", headers=H).status_code == 404
+    finally:
+        admin.__exit__(None, None, None)
+        guest.__exit__(None, None, None)
