@@ -5752,6 +5752,7 @@ export const pl: Record<string, string> = {
   "This tag cleanup was undone already": "Te porządki w tagach zostały już cofnięte",
   "Tags tidied: {a} merged into universes, {b} kept as your tags, {c} removed from comics, {d} universe tags added, {e} moved to the genres, {f} suggestions dismissed ({g} comics)": "Tagi uporządkowane: scalone w uniwersa: {a}, zachowane jako Twoje tagi: {b}, usunięte z komiksów: {c}, dodane tagi uniwersów: {d}, przeniesione do gatunków: {e}, odrzucone podpowiedzi: {f} (komiksy: {g})",
   "Keep as a tag": "Zachowaj jako tag",
+  "Tidy tags undo": "Cofnięcie porządków w tagach",
   "Show fewer": "Pokaż mniej",
   "Show all ({n})": "Pokaż wszystkie ({n})",
   "Names the shared list of universes does not know. Tick the ones that are a universe or a franchise for you: they stay as your tags, spelled like their series.": "Nazwy, których nie zna wspólna lista uniwersów. Zaznacz te, które są dla Ciebie uniwersum albo marką: zostaną jako Twoje tagi, zapisane jak ich seria.",

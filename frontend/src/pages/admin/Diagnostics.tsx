@@ -258,6 +258,8 @@ const IO_SOURCE_LABELS: Record<string, string> = {
   book_authors_pass: "Book authors",
   dump_repropose: "Refresh Dump proposals",
   tag_cleanup_apply: "Tag cleanup",
+  tag_universe_cleanup: "Tidy tags",
+  tag_universe_undo: "Tidy tags undo",
   tag_review_ai: "Tag review (AI)",
   series_describe: "Series descriptions (AI)",
   pdf_recount: "Page count of one-page PDFs",

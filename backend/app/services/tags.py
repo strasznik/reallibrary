@@ -214,7 +214,7 @@ def add_to(db: Session, name: str, comic_ids, *, applied: list | None = None) ->
     """Adds the tag by hand to the given comics (an ignored name too: the user's own edit). 1.3: always as a tag
     (kind "tag", tags are universes), in the best spelling the library has of that name (most capitals), also on a comic
     that carries a character or a team of that name (until 1.3 the existing row's kind was kept, so "Deadpool" added
-    the character); a merged name adds the kept tag (``applied``). Comics that carry the tag already are skipped.
+    the character; a name that is only a story arc stays an arc); a merged name adds the kept tag (``applied``). Comics that carry the tag already are skipped.
     Pending suggestions of it on these comics are accepted. The caller commits, writes the sidecars and queues the
     comic ids, like ``remove_from``."""
     from .library import split_cv_id
@@ -225,10 +225,12 @@ def add_to(db: Session, name: str, comic_ids, *, applied: list | None = None) ->
         raise ValueError("No tag name")
     tags = tags_named(db, clean)
     shown = max(tags, key=lambda t: sum(ch.isupper() for ch in t.name)).name if tags else clean
+    # a story arc stays a story arc (its page lists the arc's issues by its ComicVine id)
+    kind = ARC_KIND if tags and all(t.kind == ARC_KIND for t in tags) else "tag"
     table = aliases(db)
     changed: list[Comic] = []
     for comic in _picked(db, comic_ids):
-        if add_tag(db, comic, "tag", shown, table=table, applied=applied, same_kind=True) is not None:
+        if add_tag(db, comic, kind, shown, table=table, applied=applied, same_kind=kind == "tag") is not None:
             changed.append(comic)
     skey = series_key(shown)
     if changed and skey:
