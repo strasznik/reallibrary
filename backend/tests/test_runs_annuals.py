@@ -76,3 +76,30 @@ def test_a_dump_frame_of_annuals_splits_by_year(libs):  # noqa: F811
         runs = organizer._dump_runs(db, members)
         assert runs[files[0].id] != runs[files[1].id]
         db.rollback()
+
+
+# --- collected editions: the card's reprint range, issues they hold are not missing ---------------------------------
+
+def test_issues_an_owned_omnibus_reprints_are_not_missing():
+    import json as _json
+
+    from app.models import Series as S
+    from app.services.coverage import reprints
+    from app.services.missing import missing_numbers
+
+    series = S(id=1, name="Qx5 Hero", key="qx5hero")
+    issues = [Comic(id=10 + n, format="issue", number=str(n), number_value=float(n), language="en", series_id=1,
+                    missing=False, cv_volume_id=None) for n in (1, 2, 9)]
+    omnibus = Comic(id=50, format="omnibus", number="7", number_value=7.0, language="en", series_id=1, missing=False,
+                    collected_json=_json.dumps([{"title": "Qx5 Hero", "start": "3", "end": "6", "label": "x"}]),
+                    cv_volume_id=None)
+    out = missing_numbers(series, issues + [omnibus])
+    covered = [m for m in out if m["source"] == "collected"]
+    assert covered == [{**covered[0], "first": 3, "last": 6, "label": "#3–6", "in_format": "omnibus", "in_number": "7"}]
+    gaps = sorted(m["number_value"] for m in out if m["format"] == "issue" and m["source"] == "gap")
+    assert gaps == [7.0, 8.0]  # 3-6 are in the omnibus
+    assert reprints(omnibus, "Qx5 Hero") == "#3–6"
+    assert reprints(issues[0], "Qx5 Hero") is None
+    # an omnibus in another language holds none of this run's issues
+    omnibus.language = "pl"
+    assert not [m for m in missing_numbers(series, issues + [omnibus]) if m["source"] == "collected"]

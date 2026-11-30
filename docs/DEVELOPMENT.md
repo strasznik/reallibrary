@@ -801,7 +801,9 @@ Series, names and tags:
   dropped onto a series: specials, variant covers in `<series folder>/Variant covers/`), `services/story_arc.py`
   (story-arc files with a `.txt` issue list), `services/coverage.py` + `coverage_recalc.py` (issues vs TPB/omnibus
   map from indicia OCR, ComicVine and AI), `services/collected.py` (indicia parsing + OCR), `services/missing.py`
-  (missing volumes as grey placeholders).
+  (missing volumes as grey placeholders; 1.3: issues an owned collected edition reprints are a placeholder of source
+  "collected", not missing), `coverage.reprints` (a collected edition's "#7–12" on its card, from
+  `collected_json`, a `SUMMARY_COLS` column).
 - `services/tags.py` (delete with the ignored list, the tag page's add / remove, the bulk delete job
   `tag_cleanup_apply`; kind "tag" only since 1.3), `tag_merge.py` (AI duplicate-tag proposals, merges with undo,
   aliases every tag path maps; `of_kind` for the Tags page's rename), `tag_filter.py` (junk tags skipped, the plain

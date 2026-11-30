@@ -461,6 +461,7 @@ SUMMARY_COLS = (
     Comic.special, Comic.creators_json, Comic.cv_volume_id, Comic.missing, Comic.trashed, Comic.book_id,
     Comic.read_reason, Comic.read_stamp, Comic.cover_source,  # 0.56: cover_source is part of the cover address
     Comic.text_chars,  # an e-book's estimated pages (services/book_pages.py)
+    Comic.collected_json,  # 1.3: a collected edition's card names the issues it reprints (coverage.reprints)
 )
 # the big text columns no page of a series shows
 DETAIL_DEFER = (Comic.pages_json, Comic.collected_raw, Comic.content_extras_json)

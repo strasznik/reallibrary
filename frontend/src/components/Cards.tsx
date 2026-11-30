@@ -1,5 +1,5 @@
 import { coverDate } from "../magazine";
-import { ChevronLeft, ChevronRight, CircleCheck, NotebookPen, Paperclip, Search, Square, SquareCheck, TriangleAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleCheck, NotebookPen, Paperclip, Repeat2, Search, Square, SquareCheck, TriangleAlert } from "lucide-react";
 import { Children, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from "react";
 import { Link } from "react-router";
 import { ApiError, type ComicSummary, type MissingVolume, type PublisherSummary, type SearchLink, type SeriesSummary } from "../api";
@@ -106,6 +106,12 @@ export function ComicCard({
             <span className="fmt fmt-filetype">{(comic.file_name.match(/\.([^.]+)$/)?.[1] ?? "").toUpperCase()}</span>
           ) : (
             <FormatBadge format={comic.format} kind={comic.library_kind} />
+          )}
+          {comic.reprints && (
+            // 1.3: a collected edition: which issues it reprints
+            <span className="fmt fmt-reprint" title={t("Reprints {list}", { list: comic.reprints })}>
+              <Repeat2 size={11} aria-hidden /> {comic.reprints}
+            </span>
           )}
           {!!attachments && (
             <span className="fmt" title={t("{n} attachments", { n: attachments })}>
@@ -393,7 +399,28 @@ export function LoadFailed({ error }: { error: unknown }) {
 }
 
 /** A volume the series lacks: a grey cover with its number; a click searches for it on the main search engine. */
+/** 1.3: "you have it in omnibus v02": the owned collected edition that reprints issues a run lacks. */
+export function inEditionLabel(format: string | undefined, number: string | null | undefined): string {
+  const v = number ? `v${number.padStart(2, "0")}` : "";
+  if (format === "omnibus") return v ? t("You have it in omnibus {v}", { v }) : t("You have it in an omnibus");
+  if (format === "tpb") return v ? t("You have it in TPB {v}", { v }) : t("You have it in a TPB");
+  return t("You have it in a collected edition");
+}
+
 export function MissingCard({ missing, link, url }: { missing: MissingVolume; link: SearchLink | null; url: string | null }) {
+  if (missing.source === "collected") {
+    return (
+      <div className="card is-missing is-covered" title={inEditionLabel(missing.in_format, missing.in_number)}>
+        <div className="card-cover missing-cover">
+          <div className="missing-number">{missing.label}</div>
+        </div>
+        <div className="card-text">
+          <div className="card-title">{missing.label}</div>
+          <div className="card-sub">{inEditionLabel(missing.in_format, missing.in_number)}</div>
+        </div>
+      </div>
+    );
+  }
   const source =
     missing.source === "comicvine"
       ? t("ComicVine lists it")

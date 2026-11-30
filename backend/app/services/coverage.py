@@ -73,6 +73,25 @@ def compress(numbers) -> list[str]:
     return out
 
 
+def reprints(c: Comic, series_name: str | None) -> str | None:
+    """1.3: the issues a collected edition reprints, for its card ("#7–12", "#1–6, #8"): its stored ranges of its
+    own series (``_belongs``), else of the one series it names; None for a single issue or an unknown list."""
+    if c.format not in COLLECTED_FORMATS or not c.collected_json or c.collected_json == "[]":
+        return None
+    try:
+        ranges = [r for r in json.loads(c.collected_json) if isinstance(r, dict) and r.get("start") is not None]
+    except ValueError:
+        return None
+    own = [r for r in ranges if _belongs(r.get("title"), series_name or "")]
+    if not own and len({series_key(r.get("title") or "") for r in ranges}) == 1:
+        own = ranges
+    numbers = [n for r in own for n in _range_numbers(r)]
+    if not numbers:
+        return None
+    return ", ".join("#" + part.replace("-", "–") for part in compress(numbers)[:4]) + (
+        " …" if len(compress(numbers)) > 4 else "")
+
+
 def apart(a: Comic, b: Comic) -> bool:
     """Two files that never repeat each other: another language (both known), or two single issues of two
     different ComicVine volumes (two runs of one name in one series)."""

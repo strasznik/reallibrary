@@ -111,8 +111,16 @@ def comic_summary(c: Comic, progress: ReadProgress | None = None) -> dict:
         "file_name": c.file_name,
         "error": c.error,
         "special": bool(c.special),
+        # 1.3: a collected edition: the issues it reprints ("#7–12"), shown next to its format on the card
+        "reprints": _reprints(c),
         "progress": progress_dict(progress),
     }
+
+
+def _reprints(c: Comic) -> str | None:
+    from ..services.coverage import reprints
+
+    return reprints(c, c.series.name if c.series is not None else c.series_name)
 
 
 def original_date(c: Comic) -> str | None:

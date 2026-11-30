@@ -23,6 +23,8 @@ the 0.x versions below are the history before it.
 
 - Annuals: every year of an annual series is a series of its own ("Example Hero Annual (1995)", "(1996)", ...), like a relaunch, also when the annual is numbered by its year ("Annual 1995") and whatever ComicVine volume lists them all. The Dump shows the annuals of different years as separate frames.
 
+- Collected editions show which issues they reprint next to their format on the card ("#7–12"). On a series page, single issues that an omnibus or TPB you own reprints are no longer counted as missing: their placeholder says where you have them ("You have it in omnibus v02").
+
 ### Fixes
 - Tags made from every word of a series name ("amazing-spider-man", "daredevil-comics") are no longer added to new items.
 - Renaming or deleting a tag on the Tags page changes only that tag: a ComicVine character, team or story arc of the same name stays, and a deleted tag no longer keeps the character of that name away from later ComicVine matches. Rename and delete are offered only for tags.

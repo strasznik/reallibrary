@@ -170,7 +170,8 @@ export default function SeriesPage() {
   const started = next?.progress && next.progress.page > 0;
 
   const mainLink = mainSearchLink(links, s.library_kind);
-  const missingCount = (s.missing ?? []).reduce((n, m) => n + (m.count ?? 1), 0);
+  // 1.3: issues an owned collected edition reprints are shown, not counted as missing
+  const missingCount = (s.missing ?? []).filter((m) => m.source !== "collected").reduce((n, m) => n + (m.count ?? 1), 0);
   // languages of the items ("?" = unknown), when the series has the same volume in more than one
   const languages = Array.from(new Set(s.comics.map((c) => c.language ?? "?"))).sort();
   const sections = new Map<string, SeriesDetail["comics"]>();

@@ -2855,6 +2855,14 @@ textarea.mono {
 .fmt-lang {
   letter-spacing: 0.06em;
 }
+/* 1.3: a collected edition's reprinted issues next to its format (Cards) */
+.card-badges .fmt-reprint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  background: rgb(255 255 255 / 0.9);
+  color: #111;
+}
 /* 0.90: the user's own notes or files exist (Cards.NotesMark) */
 .card-badges .fmt-notes {
   display: inline-flex;
@@ -4651,6 +4659,11 @@ tr.clickable {
 }
 .card.is-missing .card-title {
   color: var(--fg-muted);
+}
+/* 1.3: an issue an owned collected edition reprints: not missing, a solid frame */
+.card.is-covered .missing-cover {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
 
 /* the file with the newest own date among compared copies (duplicates, Dump) */

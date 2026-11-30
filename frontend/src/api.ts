@@ -313,6 +313,8 @@ export interface Progress {
 export interface ComicSummary {
   /** 0.90: the user's own notes or files exist (admins; database only) */
   has_notes?: boolean;
+  /** 1.3: a collected edition: the issues it reprints ("#7–12") */
+  reprints?: string | null;
   id: number;
   /** 0.43: several comics of one number on a series page / in a duplicates group (services/quality.py) */
   best?: boolean;
@@ -1521,7 +1523,11 @@ export interface MissingVolume {
   count?: number;
   label: string;
   query: string;
-  source: "gap" | "comicvine" | "range";
+  /** "collected" (1.3): not missing, an owned collected edition reprints it (in_format, in_number) */
+  source: "gap" | "comicvine" | "range" | "collected";
+  in_format?: Format;
+  in_number?: string | null;
+  in_comic?: number;
 }
 
 export interface ReleaseIssue {
