@@ -57,7 +57,8 @@ def test_a_merged_name_gives_the_kept_tag_everywhere(libs, monkeypatch):  # noqa
         c2 = db.get(Comic, ids[2])
         set_tags(db, c2, {"character": ["Zapster"]})
         apply_cv(db, c2, CvMetadata(status="matched", tags={"character": ["ZAPSTER"]}), c2.library, overwrite=False)
-        assert [t.name for t in c2.tags] == ["Zap Hero"]
+        # 1.3: the series' default tag "Zap Hero" (kind "tag") sits next to the character of that name
+        assert {t.name for t in c2.tags} == {"Zap Hero"} and any(t.kind == "tag" for t in c2.tags)
         # tag suggestions: a series named like the merged tag suggests the kept one
         autotag.suggest(db)
         sugs = db.scalars(select(TagSuggestion).where(TagSuggestion.comic_id == oid)).all()

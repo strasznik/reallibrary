@@ -91,7 +91,7 @@ def parse(items) -> tuple[Universe, ...]:
         where = f"universe {name!r}"
         unknown = set(item) - FIELDS
         if unknown:
-            raise ListError(f"{where}: unknown field {sorted(unknown)[0]!r}")
+            raise ListError(f"{where}: unknown field {min(unknown)!r}")
         pl = item.get("pl")
         if pl is not None and (not isinstance(pl, str) or not pl.strip()):
             raise ListError(f"{where}: 'pl' must be a name")
@@ -175,18 +175,18 @@ def display_names() -> list[str]:
 
 
 _BRACKETS = re.compile(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}")
-_HEAD = re.compile(r"\s*(?::|\s[-–—]\s|/)\s*")
+_HEAD = re.compile(r"\s*(?::|\s[-–—]\s)\s*")
+_TEAM_UP = re.compile(r"\s*(?:&|/|\+|\bvs\.?(?=\s)|\bversus\b|\band\b)\s*", re.IGNORECASE)
 
 
 def _whole_keys(text: str) -> list[tuple[str, ...]]:
-    """The whole name and its part before a colon or a dash, without brackets ("Blade: Vampire Hunter (1994)" ->
-    ("blade", "vampire", "hunter"), ("blade",))."""
+    """The keys a name counts as a whole name with: the name without brackets, its part before a colon or a dash,
+    and each name of a team-up in that part ("Blade: Vampire Hunter (1994)" -> blade vampire hunter, blade;
+    "Deadpool & Cable" -> deadpool cable, deadpool, cable)."""
     base = " ".join(_BRACKETS.sub(" ", text or "").split())
-    out = [key(base)]
     head = _HEAD.split(base, maxsplit=1)[0]
-    if head != base:
-        out.append(key(head))
-    return [k for k in out if k]
+    parts = [base, head, *_TEAM_UP.split(head)]
+    return [k for k in dict.fromkeys(key(p) for p in parts) if k]
 
 
 def lookup(text: str | None) -> list[Universe]:
@@ -222,8 +222,8 @@ def find(text: str | None) -> list[str]:
 
 def canonical(name: str | None) -> str | None:
     """The tag name of the universe a whole name is a spelling of ("amazing spider-man" is not one: see ``find``)."""
-    keys = _whole_keys(name or "")
-    u = index()["whole"].get(keys[0]) if keys else None
+    k = key(" ".join(_BRACKETS.sub(" ", name or "").split()))
+    u = index()["whole"].get(k) if k else None
     return display(u) if u is not None else None
 
 

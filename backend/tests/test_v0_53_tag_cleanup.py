@@ -15,7 +15,7 @@ from app.services import tag_cleanup, tag_merge
 from app.services.filename_parser import default_tags
 from app.services.library import apply_default_tags, set_tags
 from app.services.tag_cleanup import Evidence, TagInfo, propose
-from app.services.tag_filter import junk_reason, proper_for_slug
+from app.services.tag_filter import junk_reason
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src"
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture: the shared libraries exist first)
@@ -145,20 +145,24 @@ def tagged(libs, tmp_path, monkeypatch):  # noqa: F811
         db.execute(delete(TagCleanupMark).where(TagCleanupMark.key.like("zz%")))
 
 
-def test_import_filter_and_slug_to_character(tagged):
+def test_import_filter_and_universes(tagged):
+    """1.3: an automatic tag is a universe of the shared list (services/universe_tags.py): a slug naming one becomes
+    its name, other slugs and markers stay out; a ComicVine character of the same name is no tag."""
     with session_scope() as db:
-        assert proper_for_slug(db, "zz053-blorp") == ("character", "Zz053 Blorp")
         c = db.get(Comic, tagged[1])
         c.tags = []
-        set_tags(db, c, {"tag": ["HYBRID", "zz053-blorp", "zz053-x-by-someone"], "genre": ["CVDB123"]})
-        assert {(t.kind, t.name) for t in c.tags} == {("character", "Zz053 Blorp")}
+        set_tags(db, c, {"tag": ["HYBRID", "zz053-blorp", "zz053-x-by-someone", "amazing-spider-man"],
+                         "genre": ["CVDB123"]})
+        assert {(t.kind, t.name) for t in c.tags} == {("tag", "Spider-Man")}
         c.tags = []
         set_tags(db, c, {"tag": ["HYBRID"]}, manual=True)  # the owner's own edit is never filtered
         assert [t.name for t in c.tags] == ["HYBRID"]
         c.tags = []
-        c.series_name = "Zz053 Blorp"
+        c.series_name = "Zz053 Blorp"  # a ComicVine character, no universe: no tag
+        assert apply_default_tags(db, c) is False and not c.tags
+        c.series_name = "The Amazing Spider-Man"
         apply_default_tags(db, c)
-        assert {(t.kind, t.name) for t in c.tags} == {("character", "Zz053 Blorp")}
+        assert {(t.kind, t.name) for t in c.tags} == {("tag", "Spider-Man")}
         assert apply_default_tags(db, c) is False  # nothing added twice
         db.rollback()
 

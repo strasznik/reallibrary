@@ -1,9 +1,11 @@
 """Automatic tag suggestions: "Spider-Man/Deadpool" and "Deadpool & Cable" should both
 show up under the "Deadpool" tag.
 
-Vocabulary = existing character/team/user tags + simple series names. A comic gets
-a suggestion when a vocabulary name appears in its series name or title (spelling
-variants like "Spiderman" / "Spider-Man" match). Nothing is tagged until accepted.
+Vocabulary (1.3: tags are universes, services/universe_tags.py) = the universes of the shared list as this install
+writes them + the tags the library uses as the user writes them (kind "tag", not a slug, not all lower case). Until
+1.3 every character, team and short series name was a candidate, which flooded the list with guest appearances. A
+comic gets a suggestion when a vocabulary name, or an alias of a listed universe, appears in its series name or
+title (spelling variants like "Spiderman" / "Spider-Man" match). Nothing is tagged until accepted.
 """
 
 import re
@@ -37,26 +39,43 @@ def _nicer(a: str, b: str) -> bool:
 
 
 def vocabulary(db: Session) -> dict[str, tuple[str, str]]:
-    """key -> (display name, kind). Tags an admin deleted (`ignored_tags`) are left out."""
+    """key -> (display name, kind "tag"): the shared list's universes and the library's own tags (see the module
+    text). Tags an admin deleted (`ignored_tags`) are left out."""
+    from .tag_filter import is_slug
     from .tags import ignored_series_keys
+    from .universe_tags import display_names
 
     vocab: dict[str, tuple[str, str]] = {}
-    for tag in db.scalars(select(Tag).where(Tag.kind.in_(["character", "team", "tag"]))):
-        key = series_key(tag.name)
+    for name in display_names():
+        key = series_key(name)
         if _usable(key):
-            vocab.setdefault(key, (tag.name, tag.kind))
-    dump_ids = select(Library.id).where(Library.is_dump.is_(True))
-    for s in db.scalars(select(Series).where(Series.library_id.not_in(dump_ids))):
-        if len(s.name.split()) <= 3 and not SEPARATORS.search(s.name) and not re.search(r"\d", s.name):
-            key = series_key(s.name)
-            if _usable(key):
-                current = vocab.get(key)
-                # prefer the nicest spelling: "Spider-Man" over "Spider man"
-                if current is None or (current[1] == "character" and _nicer(s.name, current[0])):
-                    vocab[key] = (s.name, current[1] if current else "character")
+            vocab.setdefault(key, (name, "tag"))
+    for name in db.scalars(select(Tag.name).where(Tag.kind == "tag").distinct()):
+        if not name or is_slug(name) or name == name.lower():
+            continue
+        key = series_key(name)
+        if _usable(key):
+            vocab.setdefault(key, (name, "tag"))
+    from .tag_merge import aliases
+
+    own = {n.casefold() for n in db.scalars(select(Tag.name).where(Tag.kind == "tag").distinct()) if n}
+    for member, target in aliases(db).items():  # a name the user merged into a tag of theirs suggests that tag
+        key = series_key(member)
+        if target and target.casefold() in own and _usable(key):
+            vocab.setdefault(key, (target, "tag"))
     for key in ignored_series_keys(db):
         vocab.pop(key, None)
     return vocab
+
+
+def found_in(text: str, vocab: dict[str, tuple[str, str]]) -> set[str]:
+    """Vocabulary keys a text names: the names themselves (``matches``) and the listed universes' aliases
+    ("Kaczor Donald", "Peter Parker")."""
+    from .universe_tags import find
+
+    keys = matches(text, vocab)
+    keys |= {k for k in (series_key(n) for n in find(text)) if k in vocab}
+    return keys
 
 
 def matches(text: str, vocab: dict[str, tuple[str, str]]) -> set[str]:
@@ -85,12 +104,12 @@ def suggest(db: Session) -> int:
     dump_ids = select(Library.id).where(Library.is_dump.is_(True))
     created = 0
     for comic in db.scalars(select(Comic).where(Comic.missing.is_(False), Comic.library_id.not_in(dump_ids))):
-        has = {series_key(t.name) for t in comic.tags}
+        has = {series_key(t.name) for t in comic.tags if t.kind == "tag"}
         own_series = series_key(comic.series.name if comic.series else comic.series_name or "")
         for source, text in (("series", comic.series.name if comic.series else comic.series_name), ("title", comic.title)):
             if not text:
                 continue
-            for key in matches(text, vocab):
+            for key in found_in(text, vocab):
                 # "Deadpool" #1 needs no "Deadpool" tag — the series already says so
                 if key in has or (key, comic.id) in known or key == own_series:
                     continue

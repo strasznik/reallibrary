@@ -2,10 +2,15 @@
 matching of series names, titles and tags."""
 
 import pytest
+from sqlalchemy import select
 
 from app import install_language
-from app.services import data_lists, universe_tags
+from app.db import session_scope
+from app.models import Comic, IgnoredTag, Library, Series, Tag
+from app.services import autotag, data_lists, universe_tags
+from app.services.library import apply_default_tags, set_tags
 from app.services.universe_tags import ListError, find, parse
+from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
 
 
 @pytest.fixture
@@ -126,3 +131,96 @@ def test_a_name_may_be_its_own_title():
     """'Saga' as name and title: matched only as a whole name."""
     (u,) = parse([{"name": "Saga", "titles": ["Saga"]}])
     assert u.titles == ("Saga",)
+
+
+# --- the automatic sources (library.set_tags, library.apply_default_tags, autotag) -----------------------------------
+
+def _tags(c: Comic, kind: str = "tag") -> set[str]:
+    return {t.name for t in c.tags if t.kind == kind}
+
+
+def test_comicinfo_tags_come_in_as_universes_only(libs):  # noqa: F811
+    with session_scope() as db:
+        c = import_file(db, make_cbz(libs / "Comics" / "Qx13 Glow" / "Qx13 Glow 001.cbz"))
+        assert not _tags(c)  # "Qx13 Glow" names no universe
+        set_tags(db, c, {"tag": ["Amazing Spider-Man", "Qx13 Sparkle", "x-force", "Spooky", "HYBRID"],
+                         "character": ["Qx13 Hero", "Spider-Man"], "genre": ["Horror"]})
+        assert _tags(c) == {"Spider-Man", "X-Men"}
+        assert _tags(c, "character") == {"Qx13 Hero", "Spider-Man"} and _tags(c, "genre") == {"Horror"}  # details stay
+        # a tag the library already uses as the user writes tags is the library's own vocabulary
+        db.add(Tag(kind="tag", name="Qx13 Sparkle"))
+        db.flush()
+        set_tags(db, c, {"tag": ["qx13 sparkle", "Qx13 Sparkle"]})
+        assert _tags(c) == {"Spider-Man", "X-Men", "Qx13 Sparkle"}
+        # a sidecar is the app's own record: its tags come in as they are
+        c.tags = []
+        set_tags(db, c, {"tag": ["Qx13 Favourite"]}, curated=True)
+        assert _tags(c) == {"Qx13 Favourite"}
+        # an ignored universe is not added by an automatic source; the user's own edit may add it
+        db.add(IgnoredTag(key="venom", name="Venom"))
+        db.flush()
+        set_tags(db, c, {"tag": ["Venom"]})
+        assert "Venom" not in _tags(c)
+        set_tags(db, c, {"tag": ["Venom"]}, manual=True)
+        assert "Venom" in _tags(c)
+        db.rollback()
+
+
+def test_default_tags_are_the_universes_of_the_series_name(libs):  # noqa: F811
+    with session_scope() as db:
+        hulk = import_file(db, make_cbz(libs / "Comics" / "She-Hulk" / "She-Hulk 001.cbz"))
+        assert _tags(hulk) == {"She-Hulk"}  # not "Hulk"
+        team = import_file(db, make_cbz(libs / "Comics" / "Spider-Man & Venom" / "Spider-Man & Venom 001.cbz"))
+        assert _tags(team) == {"Spider-Man", "Venom"}
+        team.tags = [t for t in team.tags if t.name != "Venom"]
+        db.add(IgnoredTag(key="venom", name="Venom"))  # deleted on the Tags page: not added back
+        db.flush()
+        assert apply_default_tags(db, team) is False and _tags(team) == {"Spider-Man"}
+        # the ComicVine character of the same name does not stand for the tag
+        hulk.tags = [Tag(kind="character", name="She-Hulk")]
+        db.flush()
+        assert apply_default_tags(db, hulk) and _tags(hulk) == {"She-Hulk"}
+        db.rollback()
+
+
+def test_books_get_the_universe_of_their_series(libs, polish):  # noqa: F811
+    with session_scope() as db:
+        lib = db.scalar(select(Library).where(Library.kind == "book", Library.is_dump.is_(False)))
+        if lib is None:
+            lib = Library(name="Books U", path=str(libs / "Books U"), kind="book")
+            db.add(lib)
+            db.flush()
+        from app.services.filename_parser import series_key
+
+        def series(name: str, **kw) -> Series:
+            return Series(library_id=lib.id, name=name, key=series_key(name), **kw)
+
+        cycle = series("Qx13 Opowiadania", universe="witcher")
+        lone = series("Qx13 Saga Wiedźmina Rodu")
+        named = series("Saga o Wiedźminie")
+        db.add_all([cycle, lone, named])
+        db.flush()
+        books = []
+        for s in (cycle, lone, named):
+            c = Comic(path=str(libs / "Books U" / f"{s.name}.epub"), library_id=lib.id, file_name=f"{s.name}.epub",
+                      file_ext="epub", format="book", series_id=s.id, series_name=s.name)
+            db.add(c)
+            books.append(c)
+        db.flush()
+        for c in books:
+            apply_default_tags(db, c)
+        # the user's universe (in the list's spelling), a cycle named like a universe; never a word of a title
+        assert [_tags(c) for c in books] == [{"Wiedźmin"}, set(), {"Wiedźmin"}]
+        db.rollback()
+
+
+def test_suggestions_offer_universes_not_every_character(libs):  # noqa: F811
+    with session_scope() as db:
+        c = import_file(db, make_cbz(libs / "Comics" / "Qx13 Crossover" / "Qx13 Crossover 001.cbz"))
+        c.title = "Qx13 Villain meets Kaczor Donald"
+        db.add(Tag(kind="character", name="Qx13 Villain"))
+        db.flush()
+        vocab = autotag.vocabulary(db)
+        assert "qx13villain" not in vocab and vocab["spiderman"] == ("Spider-Man", "tag")
+        assert {vocab[k][0] for k in autotag.found_in(c.title, vocab)} == {"Donald Duck"}
+        db.rollback()

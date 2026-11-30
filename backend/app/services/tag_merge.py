@@ -52,9 +52,10 @@ def alias_of(table: dict[str, str], name: str) -> str | None:
 
 
 def add_tag(db: Session, comic: Comic, kind: str, name: str, *, table: dict[str, str] | None = None,
-            applied: list | None = None) -> Tag | None:
+            applied: list | None = None, same_kind: bool = False) -> Tag | None:
     """0.38: adds one tag the way every path does it: a merged name becomes the kept tag (noted in ``applied`` as
-    {"from", "to"} so the UI can say so); nothing when the comic carries that tag already (of any kind)."""
+    {"from", "to"} so the UI can say so); nothing when the comic carries that tag already (of any kind; 1.3
+    ``same_kind``: of that kind, so the universe tag "Spider-Man" is added next to the ComicVine character)."""
     from .library import get_or_create_tag
 
     table = aliases(db) if table is None else table
@@ -64,7 +65,7 @@ def add_tag(db: Session, comic: Comic, kind: str, name: str, *, table: dict[str,
             applied.append({"from": name, "to": target})
         name = target
     key = tag_key(clean_tag_name(kind, name))  # 0.69: a story arc's quoted prefix goes (tags.clean_arc_name)
-    if any(tag_key(t.name) == key for t in comic.tags):
+    if any(tag_key(t.name) == key and (not same_kind or t.kind == kind) for t in comic.tags):
         return None
     tag = get_or_create_tag(db, kind, name)
     if tag in comic.tags:

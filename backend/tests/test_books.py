@@ -135,7 +135,8 @@ def test_scan_books_library(libs):  # noqa: F811
         assert not c.tags  # no hero tags guessed from a book title
         from app.services.library import apply_default_tags
 
-        assert apply_default_tags(db, c) is False and not c.tags  # also not by the scan job's backfill
+        # 1.3: the scan job's backfill tags a book by its cycle only when the cycle is a universe as a whole
+        assert apply_default_tags(db, c) is True and [(t.kind, t.name) for t in c.tags] == [("tag", "Discworld")]
 
         c2 = scanner.process_file(db, lib, lone, lone.stat())
         assert c2.series_name == "Lonely Book" and c2.number is None  # its own series, like a one-shot

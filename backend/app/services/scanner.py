@@ -1067,7 +1067,7 @@ def _apply_sidecar(db: Session, comic: Comic, side: dict) -> None:
                                                               hint=comic.file_name) or creators[role]}
         comic.creators_json = json.dumps(creators, ensure_ascii=False)
     if isinstance(side.get("tags"), dict):
-        set_tags(db, comic, side["tags"])
+        set_tags(db, comic, side["tags"], curated=True)  # the app's own record: tags as the user kept them
     col = side.get("collected") or None
     if col and col.get("status") in ("found", "manual"):
         comic.collected_status = col["status"]

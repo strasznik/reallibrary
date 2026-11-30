@@ -119,10 +119,16 @@ def get_or_create_tag(db: Session, kind: str, name: str, cv_id: int | None = Non
 
 def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: bool = False,
              ids: dict[str, dict[str, int]] | None = None, manual: bool = False,
-             applied: list | None = None) -> None:
+             applied: list | None = None, curated: bool = False) -> None:
     """Adds tags from a source (ComicInfo.xml, sidecar, ComicVine). Tags an admin deleted from the library
     (`ignored_tags`) are skipped unless `manual` (the user's own edit). A name merged into another tag comes in as
-    the kept tag on every path, the user's own edit too (0.38; ``applied`` collects {"from", "to"} for the UI)."""
+    the kept tag on every path, the user's own edit too (0.38; ``applied`` collects {"from", "to"} for the UI).
+
+    1.3: tags are universes (services/universe_tags.py). From an automatic source a tag (kind "tag", e.g. a
+    ComicInfo.xml <Tags> entry) comes in only as the universes it names ("amazing-spider-man" -> "Spider-Man") or as a
+    name the library already uses as a tag written by hand (not a slug, not all lower case); anything else is left
+    out (the file keeps it). ``curated``: the app's own record of the tags (a sidecar), taken as it is. The other
+    kinds (characters, teams, ...) are details and come in as before."""
     from .tag_merge import aliases as tag_aliases
     from .tags import clean_tag_name, ignored_keys, is_ignored, tag_key
 
@@ -133,7 +139,8 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
     merged = tag_aliases(db) if any(tags.values()) else {}
     existing = {} if replace else {(t.kind, t.name): t for t in comic.tags}
     have = {tag_key(t.name) for t in existing.values()} if merged else set()
-    from .tag_filter import junk_reason, proper_for_slug
+    from .tag_filter import junk_reason
+    from .universe_tags import find as universe_find
 
     for kind, names in tags.items():
         for name in names:
@@ -153,16 +160,20 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
             alias = merged.get(tag_key(name)) if merged and name else None
             if merged and clean != name and (alias is None or tag_key(alias) == tag_key(clean)):
                 alias = merged.get(tag_key(clean))  # the prefix goes anyway: only the clean name's own merge counts
-            if not manual and kind == "tag" and name and (proper := proper_for_slug(db, name)):
-                # 0.53: "iron-man" from a series name or an old ComicInfo.xml is the character "Iron Man"
-                if is_ignored(proper[1], ignored) or any(tag_key(t.name) == tag_key(proper[1])
-                                                         for t in existing.values()):
-                    continue
-                kind_now, name = proper
-                tag = get_or_create_tag(db, kind_now, name)
-                existing[(kind_now, tag.name)] = tag
-                if merged:
-                    have.add(tag_key(tag.name))
+            if not manual and not curated and kind == "tag" and name and not alias:
+                # 1.3: an automatic tag is a universe (services/universe_tags.py) or a tag the user writes
+                universes = universe_find(split_cv_id(name)[0])
+                if not universes and own_tag(db, split_cv_id(name)[0]):
+                    universes = [split_cv_id(name)[0]]
+                for universe in universes:
+                    if is_ignored(universe, ignored) or any(
+                            t.kind == "tag" and tag_key(t.name) == tag_key(universe) for t in existing.values()):
+                        continue
+                    target = merged.get(tag_key(universe)) if merged else None
+                    tag = get_or_create_tag(db, "tag", target or universe)
+                    existing[("tag", tag.name)] = tag
+                    if merged:
+                        have.add(tag_key(tag.name))
                 continue
             if alias:
                 if applied is not None and tag_key(alias) != tag_key(name) \
@@ -204,40 +215,68 @@ def merge_tags_with_cv_ids(db: Session) -> int:
     return merged
 
 
-def apply_default_tags(db: Session, comic: Comic) -> bool:
-    """Adds the default tags of the comic's series name ("deadpool", "cable") as user tags. Skipped once the
-    user has edited the comic's own tags (lock "default_tags"), so a removed default tag stays removed."""
-    from .filename_parser import default_tags
+def own_tag(db: Session, name: str) -> bool:
+    """1.3: ``name`` is a tag the library already uses as the user writes tags (kind "tag", not a slug, not all
+    lower case): automatic sources may bring it like a universe of the shared list."""
+    from .tag_filter import is_slug
 
+    name = (name or "").strip()
+    if not name or is_slug(name) or name == name.lower():
+        return False
+    return db.scalar(select(Tag.id).where(Tag.kind == "tag", func.lower(Tag.name) == name.lower()).limit(1)) is not None
+
+
+def default_universes(comic: Comic) -> list[str]:
+    """1.3: the universe tags an item's series names (services/universe_tags.py): a comic, a manga, a magazine or an
+    artbook by the universes its series name names ("The Amazing Spider-Man" -> "Spider-Man", "Spider-Man/Deadpool"
+    -> both); a book by its series' universe ("Wiedźmin", as the user set it) and a cycle named like a universe as a
+    whole ("Saga o Wiedźminie"), never a word of a book title."""
+    from .universe_tags import canonical, find
+
+    book = comic.format == "book" or (comic.library is not None and comic.library.kind == KIND_BOOK)
+    if comic.library is not None and comic.library.kind == KIND_ARTBOOK:
+        book = False  # an artbook's format is "book" since 0.28, but its series name still names heroes
+    if not book:
+        return find(comic.series_name)
+    out: list[str] = []
+    series = comic.series
+    if series is not None and (series.universe or "").strip():
+        out.append(canonical(series.universe) or " ".join(series.universe.split()))
+    cycle = canonical(comic.series_name)
+    if cycle:
+        out.append(cycle)
+    return list(dict.fromkeys(out))
+
+
+def apply_default_tags(db: Session, comic: Comic) -> bool:
+    """Adds the universe tags of the comic's series name (``default_universes``; 1.3, until then a slug of every
+    series name part). Skipped once the user has edited the comic's own tags (lock "default_tags"), so a removed
+    default tag stays removed; a name deleted on the Tags page is not added back; a merged name gives the kept tag."""
     locks = locked_fields(comic)
     if "tags" in locks or "default_tags" in locks:
         return False
-    if comic.library is not None and comic.library.kind == KIND_ARTBOOK:
-        pass  # an artbook's format is "book" since 0.28, but its series name still names heroes
-    elif comic.format == "book" or (comic.library is not None and comic.library.kind == KIND_BOOK):
-        return False  # a book title is not a comic series: no hero/universe tags
+    from .tag_filter import fold
+    from .tag_merge import add_tag, aliases
     from .tags import ignored_keys, is_ignored
 
-    from .tag_merge import add_tag, aliases
+    table = aliases(db)
+    names = default_universes(comic)
+    if table and not (comic.format == "book" or (comic.library is not None and comic.library.kind == KIND_BOOK)):
+        # a name of the series the user merged into a tag of theirs ("zapster" -> "Zap Hero") gives that tag
+        from .filename_parser import default_tags
+        from .tag_merge import alias_of
 
-    from .tag_filter import fold
-
-    have = {t.name.lower() for t in comic.tags} | {fold(t.name) for t in comic.tags}  # 0.53: "Iron Man" has it
-    missing = [n for n in default_tags(comic.series_name, comic.publisher_name)
-               if n not in have and fold(n) not in have]
+        names += [t for t in (alias_of(table, slug) for slug in default_tags(comic.series_name)) if t]
+    have = {fold(t.name) for t in comic.tags if t.kind == "tag"}
+    missing = [n for n in dict.fromkeys(names) if fold(n) not in have]
     if missing:
         ignored = ignored_keys(db)  # deleted on the Tags page: not added back from the series name
         missing = [n for n in missing if not is_ignored(n, ignored)]
-    table = aliases(db) if missing else {}
+    if not missing:
+        return False
     added = False
-    from .tag_filter import proper_for_slug
-
-    for name in missing:  # 0.38: a merged name gives the kept tag
-        proper = proper_for_slug(db, name)  # 0.53: "iron-man" is the character "Iron Man" the library knows
-        if proper is not None and not is_ignored(proper[1], ignored):
-            added = add_tag(db, comic, proper[0], proper[1], table=table) is not None or added
-            continue
-        added = add_tag(db, comic, "tag", name, table=table) is not None or added
+    for name in missing:
+        added = add_tag(db, comic, "tag", name, table=table, same_kind=True) is not None or added
     return added
 
 

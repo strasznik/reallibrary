@@ -1,6 +1,6 @@
 """Deleting a tag on the Tags page: gone from every comic and from the tags table, sidecars rewritten, and it does
 not come back from ComicInfo.xml / sidecars on a rescan, ComicVine, default tags, tag suggestions or the AI's
-proposal. Made-up names only ("Zorblax", "Spooky Glow")."""
+proposal. Made-up names ("Zorblax"), and public universes of the shared tag list ("Usagi Yojimbo")."""
 
 import json
 import zipfile
@@ -21,7 +21,7 @@ H = {"X-Requested-With": "RealLibrary"}
 
 COMICINFO = """<?xml version="1.0"?>
 <ComicInfo><Series>{series}</Series><Number>{number}</Number>
-<Characters>Zorblax, Captain Plinth</Characters><Tags>Spooky Glow</Tags></ComicInfo>"""
+<Characters>Zorblax, Captain Plinth</Characters><Tags>Usagi Yojimbo</Tags></ComicInfo>"""
 
 
 def _comic_with_info(folder: Path, series: str, number: str) -> Path:
@@ -72,7 +72,7 @@ def test_delete_tag_everywhere_and_it_stays_deleted(libs, monkeypatch):  # noqa:
         for c in comics:
             save_sidecar(db, c)
         ids = [c.id for c in comics]
-        assert all({"Zorblax", "Spooky Glow"} <= _names(c) for c in comics)
+        assert all({"Zorblax", "Usagi Yojimbo"} <= _names(c) for c in comics)
     assert "Zorblax" in _sidecar_tags(paths[0])["character"]
 
     admin = _client(app, "tagdel-admin", admin=True)
@@ -103,10 +103,10 @@ def test_delete_tag_everywhere_and_it_stays_deleted(libs, monkeypatch):  # noqa:
         assert not db.scalars(select(Tag).where(Tag.name.in_(["Zorblax", "zorblax"]))).all()
         for cid in ids:
             c = db.get(Comic, cid)
-            assert "Zorblax" not in _names(c) and "Spooky Glow" in _names(c)  # other tags stay
+            assert "Zorblax" not in _names(c) and "Usagi Yojimbo" in _names(c)  # other tags stay
     for p in (*paths, dump_path):
         tags = _sidecar_tags(p)
-        assert "Zorblax" not in tags.get("character", []) and "Spooky Glow" in tags["tag"]
+        assert "Zorblax" not in tags.get("character", []) and "Usagi Yojimbo" in tags["tag"]
         assert "Captain Plinth" in tags["character"]
     # the archive itself is untouched: its ComicInfo.xml still lists the character
     with zipfile.ZipFile(paths[0]) as zf:
@@ -118,7 +118,7 @@ def test_delete_tag_everywhere_and_it_stays_deleted(libs, monkeypatch):  # noqa:
         db.execute(delete(Comic).where(Comic.id == ids[0]))
     with session_scope() as db:
         again = import_file(db, paths[0])
-        assert "Zorblax" not in _names(again) and {"Spooky Glow", "Captain Plinth"} <= _names(again)
+        assert "Zorblax" not in _names(again) and {"Usagi Yojimbo", "Captain Plinth"} <= _names(again)
         # ComicInfo.xml read without a sidecar (another tool's file) -> still skipped
         set_tags(db, again, {"character": ["Zorblax [4242]", "Captain Plinth"]})
         assert "Zorblax" not in _names(again)
@@ -126,10 +126,10 @@ def test_delete_tag_everywhere_and_it_stays_deleted(libs, monkeypatch):  # noqa:
         apply_cv(db, again, CvMetadata(status="matched", tags={"character": ["Zorblax"], "team": ["Plinth Corps"]}),
                  again.library, overwrite=False)
         assert "Zorblax" not in _names(again) and "Plinth Corps" in _names(again)
-        # default tags from the series name ("Zorblax Tales" -> zorblax-tales; a "Zorblax & Friends" -> zorblax)
-        again.series_name = "Zorblax & Glimmer"
+        # default tags from the series name: universes only (1.3), "Zorblax" is none
+        again.series_name = "Zorblax & Hellboy"
         apply_default_tags(db, again)
-        assert "zorblax" not in _names(again) and "glimmer" in _names(again)
+        assert "zorblax" not in _names(again) and "Hellboy" in _names(again)
         # the user's own edit may still add it
         set_tags(db, again, {"tag": ["Zorblax"]}, manual=True)
         assert "Zorblax" in _names(again)
@@ -137,32 +137,32 @@ def test_delete_tag_everywhere_and_it_stays_deleted(libs, monkeypatch):  # noqa:
 
 
 def test_suggestions_skip_a_deleted_tag(libs):  # noqa: F811
-    folder = libs / "Comics" / "Glimmerwolf"
+    folder = libs / "Comics" / "Usagi Yojimbo"
     with session_scope() as db:
         lib = db.scalar(select(Library).where(Library.name == "Comics"))
-        solo = import_file(db, make_cbz(folder / "Glimmerwolf 001.cbz"))
-        team = import_file(db, make_cbz(libs / "Comics" / "Glimmerwolf & Plinth" / "Glimmerwolf & Plinth 001.cbz"))
-        assert solo.library_id == lib.id and team.series_name == "Glimmerwolf & Plinth"
-        team.tags = [t for t in team.tags if t.name.lower() != "glimmerwolf"]
+        solo = import_file(db, make_cbz(folder / "Usagi Yojimbo 001.cbz"))
+        team = import_file(db, make_cbz(libs / "Comics" / "Usagi Yojimbo & Plinth" / "Usagi Yojimbo & Plinth 001.cbz"))
+        assert solo.library_id == lib.id and team.series_name == "Usagi Yojimbo & Plinth"
+        team.tags = [t for t in team.tags if t.name != "Usagi Yojimbo"]
         db.flush()
-        assert "glimmerwolf" in autotag.vocabulary(db)
+        assert "usagiyojimbo" in autotag.vocabulary(db)
         autotag.suggest(db)
-        assert db.scalar(select(TagSuggestion).where(TagSuggestion.tag_key == "glimmerwolf",
+        assert db.scalar(select(TagSuggestion).where(TagSuggestion.tag_key == "usagiyojimbo",
                                                      TagSuggestion.comic_id == team.id,
                                                      TagSuggestion.status == "pending")) is not None
         from app.services.tags import allow_again, delete_tag
 
-        assert delete_tag(db, "Glimmerwolf") is not None
+        assert delete_tag(db, "Usagi Yojimbo") is not None
         db.commit()
         # the pending suggestion is dismissed and the name is not proposed again (series named after it or not)
-        assert db.scalar(select(TagSuggestion).where(TagSuggestion.tag_key == "glimmerwolf",
+        assert db.scalar(select(TagSuggestion).where(TagSuggestion.tag_key == "usagiyojimbo",
                                                      TagSuggestion.status == "pending")) is None
-        assert "glimmerwolf" not in autotag.vocabulary(db)
+        assert "usagiyojimbo" not in autotag.vocabulary(db)
         # "allow again" lifts it
-        assert allow_again(db, "glimmerwolf") and not allow_again(db, "glimmerwolf")
+        assert allow_again(db, "Usagi Yojimbo") and not allow_again(db, "usagi yojimbo")
         db.commit()
-        assert db.scalar(select(IgnoredTag).where(IgnoredTag.key == "glimmerwolf")) is None
-        assert "glimmerwolf" in autotag.vocabulary(db)
+        assert db.scalar(select(IgnoredTag).where(IgnoredTag.key == "usagi yojimbo")) is None
+        assert "usagiyojimbo" in autotag.vocabulary(db)
 
 
 def test_ai_proposal_leaves_out_a_deleted_tag(libs, monkeypatch):  # noqa: F811

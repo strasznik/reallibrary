@@ -60,9 +60,10 @@ def test_bulk_edit_locks_fields_and_edits_tags(libs):  # noqa: F811
             c = db.get(Comic, cid)
             assert c.publisher_name == "Egmont" and c.language == "pl" and c.reading_direction == "rtl"
             assert {"publisher_name", "language", "reading_direction"} <= set(json.loads(c.locked_fields_json))
-            assert {t.name for t in c.tags if t.kind == "tag"} == {"kupione", "x", "bulk"}  # + the series default tag
+            # 1.3: no default tag ("Bulk" names no universe)
+            assert {t.name for t in c.tags if t.kind == "tag"} == {"kupione", "x"}
         bulk_edit(BulkEdit(comic_ids=ids, remove_tags=["X"]), db, _user(db))  # case-insensitive removal
-        assert {t.name for t in db.get(Comic, ids[0]).tags if t.kind == "tag"} == {"kupione", "bulk"}
+        assert {t.name for t in db.get(Comic, ids[0]).tags if t.kind == "tag"} == {"kupione"}
 
 
 def test_story_arc_reading_list_and_order(libs):  # noqa: F811
@@ -585,10 +586,10 @@ def test_default_tags_are_added_once_and_a_removal_sticks(libs):  # noqa: F811
     path = make_cbz(libs / "Comics" / "Deadpool & Cable" / "Deadpool & Cable 001.cbz")
     with session_scope() as db:
         comic = import_file(db, path)
-        assert {"deadpool", "cable"} <= {t.name for t in comic.tags if t.kind == "tag"}
-        edit_comic(comic.id, ComicEdit(tags=["deadpool", "favourite"]), db, _user(db))  # the user drops "cable"
+        assert {"Deadpool", "Cable"} <= {t.name for t in comic.tags if t.kind == "tag"}  # 1.3: universe tags
+        edit_comic(comic.id, ComicEdit(tags=["Deadpool", "favourite"]), db, _user(db))  # the user drops "Cable"
         assert not apply_default_tags(db, comic)
-        assert {t.name for t in comic.tags if t.kind == "tag"} == {"deadpool", "favourite"}
+        assert {t.name for t in comic.tags if t.kind == "tag"} == {"Deadpool", "favourite"}
 
 
 
