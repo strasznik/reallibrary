@@ -23,7 +23,7 @@ from ..locks import (BEING_MOVED, DUMP_BUSY, DUMP_LOCK, DUMP_LOCK_WAIT, BeingMov
 from ..models import Comic, DuplicateGroup, Job, Library, OrganizeItem, TrashItem, User, utcnow
 from ..security import current_user, require_admin
 from ..services.comicvine import ComicVine, ComicVineError
-from ..services import book_pages, dump_actions, dump_attachments, dump_cache, dump_extras, hashes, magazines
+from ..services import book_pages, dump_actions, dump_attachments, dump_cache, dump_extras, hashes, magazines, text_pdf
 from ..services.safe_move import file_name_limit, fit_name
 from ..services.organizer import (
     BOOK_TYPE_AI,
@@ -134,6 +134,8 @@ def _item_dict(item: OrganizeItem | None, comic: Comic, db: Session | None = Non
         "book_attachment": dump_attachments.card(db, item, comic) if db is not None else None,
         # a proposal going to Magazines: {hint (by its name only: confirmed on accept), special, month}
         "magazine": magazines.card(db, item, comic),
+        # 1.3: why a lone Dump PDF is proposed as a book ("text_pdf": text on its pages; services/text_pdf.py)
+        "book_reason": text_pdf.card(db, item, comic) if db is not None else None,
         "covers": item.covers if item else None,
         # 0.43: the pages the AI's web search cited for the publisher (the card's hint), when it searched
         "publisher_sources": _publisher_sources(db, item, comic),

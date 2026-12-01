@@ -134,6 +134,8 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("audiobooks", "series_index", "FLOAT"),
     ("variant_covers", "origin", "VARCHAR(16)"),  # "dump" = from a Dump Covers folder
     ("comics", "text_chars", "INTEGER"),  # an e-book's text length: its estimated pages (services/book_pages.py)
+    ("comics", "pdf_page_chars", "INTEGER"),  # 1.3: a sampled Dump PDF's text layer (services/text_pdf.py)
+    ("comics", "pdf_page_images", "INTEGER"),
     ("trash_items", "video_id", "INTEGER"),  # a video course or one of its attachments in the trash
     ("organize_items", "book_type_asked_at", "DATETIME"),  # services/dump_book_types.py
     # 0.76: the series cover chosen by hand (services/series_cover.py); SQLite takes a REFERENCES clause on

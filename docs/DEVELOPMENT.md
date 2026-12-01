@@ -471,7 +471,12 @@ rows named title + issue + cover date, no runs, no ComicVine). Podcast is an OPT
 `setup.DEFAULT_LIBRARIES` (the wizard offers it unticked, `setup.OPTIONAL_LIBRARIES`), and its Dump folder
 (`library.OPTIONAL_DUMP_HINTS`: `Dump/Podcasts`) is made only while a podcast library exists or is being created. `scanner.library_exts()` decides which file types a library
 holds (the Dump takes all); `content_kind()` reads the Dump hint folders (Comics/Manga/Artbooks/Books/Magazines/
-Audiobooks/Videos). `models.KIND_FORMATS` lists the formats per kind; `COLLECTED_FORMATS` (tpb, omnibus: issues
+Audiobooks/Videos). It reads paths only; a PDF it leaves as "comic" (Dump root or a series folder, no artbook words) is
+sampled when the scanner opens it (`services/text_pdf.py`: a few pages spread over the file, median characters and
+image objects stored in `comics.pdf_page_chars` / `pdf_page_images`): a real text layer without a magazine-like
+layout or an issue name is read as a book and proposed for Books, with the reason on the Dump card; scanned PDFs stay
+comics, library files are never sampled, and the user's library choice on the card wins (a heuristic, so no
+"confirm the book" question, unlike `organizer.evident_book`). `models.KIND_FORMATS` lists the formats per kind; `COLLECTED_FORMATS` (tpb, omnibus: issues
 inside → OCR, coverage) vs `VOLUME_FORMATS` (+ manga). `NO_COMICVINE_KINDS` = artbook, book, audiobook, video,
 magazine. Libraries can be switched off (`Library.enabled`: hidden everywhere, not scanned, not watched, not a Dump
 target); the Dump cannot. A kind switch to or from `book` forces a rescan.
@@ -810,6 +815,7 @@ The Dump (inbox):
   series), `services/dump_attachments.py` (a ZIP/RAR/7Z next to a Dump book is its attachment; marker words),
   `services/dump_book_frames.py` (every Dump file of ONE book - formats, versions, attachments - is one frame:
   union-find over name and metadata links, with guards for other editions, languages and volume numbers),
+  `services/text_pdf.py` (a lone Dump PDF with text on its pages is read and proposed as a book),
   `services/dump_book_folders.py` (a book's folder name as its cycle when it reads like one), `services/dump_books.py`
   (formats of one book share a name; a Dump book that IS a library book joins it), `services/dump_publishers.py` (AI
   publisher lookup for frames without one).

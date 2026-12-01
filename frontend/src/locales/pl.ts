@@ -4029,6 +4029,8 @@ export const pl: Record<string, string> = {
   "Magazines": "Magazyny",
   "Magazine": "Magazyn",
   "Magazine?": "Magazyn?",
+  "PDF with text on its pages - looks like a book": "PDF z tekstem na stronach - wygląda na książkę",
+  "Proposed as a book because its pages hold text (a scanned comic has none): accept it, or choose another library": "Zaproponowany jako książka, bo na stronach jest tekst (skan komiksu go nie ma): przyjmij albo wybierz inną bibliotekę",
   "Magazine issues": "Numery",
   "A magazine issue": "Numer czasopisma",
   "Proposed as a magazine issue because of its name: accept it, or send it back to Books": "Zaproponowany jako numer czasopisma na podstawie nazwy: przyjmij go albo odeślij do Książek",

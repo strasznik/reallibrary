@@ -971,6 +971,8 @@ export interface DumpItem {
   book_attachment?: DumpBookAttachment | null;
   /** a proposal going to Magazines; ``hint``: by its name only (confirmed on accept) */
   magazine?: { hint: boolean; special: boolean; month: number | null } | null;
+  /** 1.3: why the proposal is a book: "text_pdf" = a lone PDF with text on its pages (backend services/text_pdf.py) */
+  book_reason?: "text_pdf" | null;
   /** images in the series folder's "Covers": the series' variant covers after the accept */
   covers?: number | null;
   /** the comic is already in a library (api/manage._match_dict): the Dump page offers trash / replace / keep both */

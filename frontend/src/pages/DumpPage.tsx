@@ -18,7 +18,7 @@ import CoverZoom from "../components/CoverZoom";
 import ComboInput, { useSuggestions } from "../components/ComboInput";
 import { Confirm, TrashNote } from "../components/Modal";
 import RunInfoLine from "../components/RunInfo";
-import { AttachmentChip, BookAttachmentChip, BookAttachmentNote, DumpExtrasNote } from "../components/DumpExtras";
+import { AttachmentChip, BookAttachmentChip, BookAttachmentNote, BookReasonChip, DumpExtrasNote } from "../components/DumpExtras";
 import { MagazineChip, MagazineNote } from "../components/DumpMagazine";
 import { booksLibraryId } from "../magazine";
 import { useRun, useToast } from "../components/Toast";
@@ -855,7 +855,7 @@ export default function DumpPage() {
         <div className="dump-body">
           <div className="dump-file">
             <span className="strong break">
-              {item.comic.file_name} <AttachmentChip item={item} /> <BookAttachmentChip item={item} /> <MagazineChip item={item} /> <BestVersion marks={item} />
+              {item.comic.file_name} <AttachmentChip item={item} /> <BookAttachmentChip item={item} /> <MagazineChip item={item} /> <BookReasonChip item={item} /> <BestVersion marks={item} />
             </span>
             <span className="muted small" title={item.sha256 ? `SHA-256 ${item.sha256}` : undefined}>
               {bytes(item.comic.file_size)}
@@ -1473,7 +1473,7 @@ export default function DumpPage() {
                 </button>
                 <div className={cx("dump-member-main", m.lower_quality && "lower-quality")}>
                   <span className="break small">
-                    {m.comic.file_name} <AttachmentChip item={m} /> <BookAttachmentChip item={m} /> <MagazineChip item={m} /> <BestVersion marks={m} />
+                    {m.comic.file_name} <AttachmentChip item={m} /> <BookAttachmentChip item={m} /> <MagazineChip item={m} /> <BookReasonChip item={m} /> <BestVersion marks={m} />
                   </span>
                   <span className="muted small">
                     {bytes(m.comic.file_size)}

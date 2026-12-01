@@ -1,7 +1,7 @@
 // a Dump series folder's "Covers" (alternate covers) and "Attachments" (extras) for comics and
 // manga (backend services/dump_extras.py). The covers become the series' variant covers on accept, linked to their
 // volume when the file name says it; an attachment joins the series as a special, outside the numbering.
-import { Images, Paperclip } from "lucide-react";
+import { BookOpen, Images, Paperclip } from "lucide-react";
 import { Link } from "react-router";
 import type { DumpItem } from "../api";
 import { t, tn } from "../i18n";
@@ -53,6 +53,17 @@ export function BookAttachmentChip({ item }: { item: Pick<DumpItem, "book_attach
       ? t("Goes with a book of the library: the accept files it next to that book")
       : t("Goes with the book of the same name in this folder: accepted with it, filed next to it")}>
       <Paperclip size={12} aria-hidden /> {t("Attachment")}
+    </span>
+  );
+}
+
+/** 1.3: why a lone Dump PDF is proposed as a book (backend services/text_pdf.py): its pages hold text, a scanned
+ * comic's do not. Shown only while the proposal goes to Books on its own (never over the user's library choice). */
+export function BookReasonChip({ item }: { item: Pick<DumpItem, "book_reason"> }) {
+  if (item.book_reason !== "text_pdf") return null;
+  return (
+    <span className="chip chip-small chip-warn" title={t("Proposed as a book because its pages hold text (a scanned comic has none): accept it, or choose another library")}>
+      <BookOpen size={12} aria-hidden /> {t("PDF with text on its pages - looks like a book")}
     </span>
   );
 }

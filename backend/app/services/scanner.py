@@ -27,7 +27,7 @@ from . import (audiobooks, book_files, hashes, images, isbn_lookup, magazines, p
                unreadable, videos)
 from . import isbn as isbn_svc
 from . import issn as issn_svc
-from . import unzip
+from . import text_pdf, unzip
 from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
 from .books import (ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, bracket_year, file_ext, file_stem, is_book_archive_name,
                     normalize_isbn, parse_book_filename,
@@ -598,6 +598,8 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
             pdf_meta = container.metadata()
             pdf_text = " ".join(container.page_text(i) for i in range(min(4, count)))
             hashes.clear_content(comic)
+            if text_pdf.wants_sample(library, path):  # 1.3: a lone Dump PDF may be a book (services/text_pdf.py)
+                comic.pdf_page_chars, comic.pdf_page_images = text_pdf.measure(container)
         else:
             names = container.page_names()
             count = len(names)
@@ -690,6 +692,8 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
     if parsed.month:  # "Title_001_195211": the cover month (only a name that says one sets it)
         values["month"] = parsed.month
     kind = content_kind(library, path)
+    if kind == "comic" and text_pdf.scanned_as_book(library, path, comic):
+        kind = KIND_BOOK  # 1.3: a Dump PDF with text on its pages reads like a book (services/text_pdf.py)
     book_author = None
     if kind == KIND_BOOK:  # 0.51: a book in a comic archive is named like a book (author, title), not like an issue
         named = parse_book_filename(file_stem(path.name))

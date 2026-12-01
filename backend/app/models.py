@@ -446,6 +446,10 @@ class Comic(Base):
     # series name (``books.clean_book_title``, a shop slug's "wydanie-2"; services/book_titles.py); two books with
     # different editions are never one book (``book_duplicates.other_edition``)
     edition: Mapped[str | None] = mapped_column(String(64))
+    # 1.3: a Dump PDF outside the hint folders, sampled when it is read (services/text_pdf.py): the median characters
+    # of text and image objects on a few pages spread over the file. None = not sampled (any other file)
+    pdf_page_chars: Mapped[int | None] = mapped_column(Integer)
+    pdf_page_images: Mapped[int | None] = mapped_column(Integer)
 
     library: Mapped[Library] = relationship(lazy="joined")
     series: Mapped[Series | None] = relationship(back_populates="comics", foreign_keys="Comic.series_id")

@@ -757,6 +757,29 @@ class PdfContainer(ComicContainer):
             finally:
                 page.close()
 
+    def page_layout(self, index: int) -> tuple[int, int] | None:
+        """(characters of the page's text layer, image objects drawn on it) of one page; None when the page cannot
+        be read. Nothing is rendered: only the page's objects are walked (services/text_pdf.py)."""
+        import pypdfium2.raw as pdfium_c
+
+        with PDF_LOCK:
+            try:
+                page = self._pdf[index]
+            except Exception:  # noqa: BLE001 - a broken page is "unknown", never a scan error
+                return None
+            try:
+                textpage = page.get_textpage()
+                try:
+                    chars = max(textpage.count_chars(), 0)
+                finally:
+                    textpage.close()
+                images = sum(1 for _ in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE], max_depth=2))
+                return chars, images
+            except Exception:  # noqa: BLE001
+                return None
+            finally:
+                page.close()
+
     def metadata(self) -> dict[str, str]:
         """PDF document info (Title, Author, CreationDate, ...); empty values dropped."""
         with PDF_LOCK:
