@@ -19,6 +19,7 @@ import {
 } from "../setupFlow";
 import WebSearchService, { BraveHowTo, SearxngHowTo } from "../components/WebSearchService";
 import { setPreviewPalette, type Palette } from "../theme";
+import { KIND_VOTE_MODES, kindVoteLabel } from "../settingsSummary";
 import { bytes, cx } from "../util";
 
 const DRAFT_KEY = "rl-setup-draft";
@@ -178,6 +179,14 @@ function folderOf(d: Draft | null): { path: string; root?: string; screen: boole
 const gb = (n: number | null | undefined) => (n ? `${(n / 1024 ** 3).toFixed(1)} GB` : "?");
 
 /** One question's answers as big radio cards. */
+/** 1.4: the hint under each mode of "AI checks what a Dump file is" */
+function kindVoteHint(v: (typeof KIND_VOTE_MODES)[number]): string {
+  if (v === "always") return t("Every new Dump file outside the hint folders: one short question each.");
+  if (v === "unsure") return t("Only when ComicVine and the ISBN catalogue leave it open or disagree (recommended).");
+  if (v === "click") return t("Only when you press “Ask the AI” on a Dump card.");
+  return t("Never; the other sources and your choice decide.");
+}
+
 function Choice<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; label: string; options: { value: T; label: string; hint?: string; disabled?: boolean; badge?: ReactNode }[] }) {
   return (
     <div className="setup-choices" role="radiogroup" aria-label={label}>
@@ -673,6 +682,7 @@ export default function SetupWizard() {
         title: t("Should an AI help fill in the details?"),
         text: t("An AI can read names and covers and propose series, numbers and descriptions. You always confirm."),
         body: (
+          <>
           <Choice
             label={t("Should an AI help fill in the details?")}
             value={d.aiType}
@@ -683,6 +693,18 @@ export default function SetupWizard() {
               { value: "local", label: t("My own AI at home"), hint: t("Ollama or LM Studio; nothing leaves your network.") },
             ]}
           />
+          {d.aiType !== "none" && (
+            <>
+              <p className="strong">{t("When should the AI check what a Dump file is (a book, a comic, a manga)?")}</p>
+              <Choice
+                label={t("When should the AI check what a Dump file is (a book, a comic, a manga)?")}
+                value={d.aiKindVote}
+                onChange={(v) => set({ aiKindVote: v })}
+                options={KIND_VOTE_MODES.map((v) => ({ value: v, label: kindVoteLabel(v, t), hint: kindVoteHint(v) }))}
+              />
+            </>
+          )}
+          </>
         ),
         more: <p>{t("What is sent to the AI: the file name, the folder, the page count, the metadata already known and, if you allow it, the cover image.")}</p>,
       };

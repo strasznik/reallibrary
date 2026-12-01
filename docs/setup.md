@@ -104,6 +104,8 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
     sent (file name, folder, page count, known metadata, optionally the cover). "No AI for now" also switches the
     automatic AI work off (filling new items, Dump publishers, the run check), so Admin -> Settings shows a named choice
     ("Off" or "ISBN lookup only"); after adding a provider later, pick "AI only" or "AI + ComicVine" there.
+    1.4: with an AI, the same screen asks when the AI checks what a Dump file is (`ai_kind_vote`: always, when the other
+    sources are unsure (default), only on a click, never); "No AI for now" stores "never".
 15. **Which service?** (only if online) OpenAI, Anthropic (Claude), OpenRouter, Azure AI Foundry, ChatGPT subscription
     (experimental).
 16. **Do you already have a local AI?** (only if at home) "I already have one" or "Create one for me".

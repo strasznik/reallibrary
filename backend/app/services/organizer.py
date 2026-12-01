@@ -107,12 +107,15 @@ def proposed_kind(db: Session, comic: Comic) -> str:
     from .text_pdf import verdict
 
     # 1.3: a lone Dump PDF: the ISBN's catalogue record, else its text layer (services/text_pdf.py); a book the
-    # file's own evidence shows stays one
+    # file's own evidence shows stays one. 1.4: the strong votes of ComicVine, the catalogue and the AI first, for
+    # PDFs, EPUBs and comic archives outside the hint folders (services/kind_evidence.py)
     said = verdict(db, comic)[0]
     if said in (KIND_COMIC, KIND_MANGA) and not evident_book(db, comic, FMT_BOOK):
         return KIND_MANGA if said == KIND_MANGA or looks_like_manga(db, comic) else "comic"
     if said == KIND_BOOK:
         return "book"
+    if said in (KIND_ARTBOOK, KIND_MAGAZINE):
+        return said
     if comic.format == "book" or kind == "book" or evident_book(db, comic):
         return "book"
     return KIND_MANGA if looks_like_manga(db, comic) else "comic"
@@ -163,7 +166,12 @@ def evident_book(db: Session, comic: Comic, fmt: str | None = None, *, owner_for
         from .books import BOOK_ARCHIVE_EXTS
 
         if kind == KIND_BOOK and ext in {".epub", ".kepub", ".pdf"} | BOOK_ARCHIVE_EXTS:
-            return True  # an EPUB outside the comic hint folders, anything in Dump/Books (0.51: a CBZ book too)
+            from .kind_evidence import contested, hint_folder
+
+            # an EPUB outside the comic hint folders, anything in Dump/Books (0.51: a CBZ book too); 1.4: an EPUB the
+            # strong votes call a comic, or argue about, is no evident book (services/kind_evidence.py)
+            if hint_folder(library, Path(comic.path)) is not None or not contested(db, comic):
+                return True
         if kind == KIND_ARTBOOK:
             return False
         if owner_format and fmt == FMT_BOOK:
@@ -834,6 +842,14 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     want_kind = proposed_kind(db, comic)
     target = next((lib for lib in libs if lib.kind == want_kind), None) \
         or next((lib for lib in libs if lib.kind == "comic"), libs[0] if libs else None)
+    if item.library_id and "library_id" not in edited:
+        from .kind_evidence import decide
+
+        # 1.4: strong votes of different kinds decide nothing: the proposal keeps the library it has and the card
+        # offers the kinds to pick (services/kind_evidence.py)
+        kept = next((lib for lib in libs if lib.id == item.library_id), None)
+        if kept is not None and kept.kind != want_kind and decide(db, comic).conflict:
+            target = kept
     own_series = comic.series_name or Path(comic.file_name).stem
     typed = "series_name" in locked_fields(comic)  # the user typed the comic's series name: their spelling
     named = not (target is not None and target.kind not in NAMED_KINDS)

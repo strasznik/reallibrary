@@ -96,6 +96,7 @@ JOB_LABELS = {
     "plan_tie_ins": "Asking the AI with web search for tie-ins and the reading order",
     "book_classify": "Asking the AI for book types and tags",
     "dump_book_types": "Asking the AI for the book types of Dump books",
+    "dump_kind_check": "Asking ComicVine and the AI what Dump files are",
     "book_titles_ai": "Asking the AI for the real names and cycles of books",
     "book_titles_pass": "Fixing book names and cycles",
     "publisher_names_pass": "Making book publisher names one",
@@ -147,7 +148,8 @@ AI_LANE = frozenset({"ai_fill", "reading_plan", "reading_plan_recalc", "dump_fra
                      "dump_run_check", "series_run_check", "series_run_check_owner", "plan_tie_ins",
                      "book_classify", "series_describe", "author_bio", "audiobook_link_ai",
                      "video_link_ai", "dump_book_types", "book_titles_ai",
-                     "video_category_ai"})  # services/video_category_ai.py
+                     "video_category_ai",  # services/video_category_ai.py
+                     "dump_kind_check"})  # 1.4: ComicVine and the AI on what a Dump file is (services/dump_kind_check.py)
 # subtitles from the local Whisper server (services/video_subtitles.py): a lesson takes about its own
 # length on a CPU, so a course takes hours. A lane of its own: one transcription at a time, never in front of or behind
 # the main lane's file work or the AI lane's LM Studio questions (another server)
@@ -165,7 +167,8 @@ BACKGROUND_MEDIA_JOBS = frozenset({"video_thumbs"})
 BACKGROUND_AI_JOBS = frozenset({"ai_fill", "fill_after_ban", "dump_publishers", "cv_pending_fill",
                                 "dump_run_check", "series_run_check", "book_classify", "series_describe",
                                 "author_bio", "book_titles_ai",
-                                "video_category_ai"})  # tier 3 after a Dump scan; the user's batch is tier 2
+                                "video_category_ai",  # tier 3 after a Dump scan; the user's batch is tier 2
+                                "dump_kind_check"})  # 1.4: tier 3 from the scheduler; the card's button is tier 2
 # Jobs that never run while an accept moves files out of the Dump, and the other way round (DUMP_LOCK for the
 # whole job): scans would find a moved file before the database knows where it went (a second row for it), a
 # restore swaps the database, VACUUM locks it for longer than SQLite's busy timeout. Jobs that only read or
@@ -1419,6 +1422,7 @@ def _queue_background_passes() -> None:
     _queue_cv_pending()  # 0.46: comics the AI fill left open for ComicVine, one small run an hour
     _queue_book_classify()  # 0.53: books without a type / AI tags, at most one run an hour
     _queue_isbn_lookup()  # 0.56: books with an ISBN not looked up online yet, at most one run an hour
+    _queue_dump_kind_check()  # 1.4: ComicVine / the AI on Dump files whose kind is open, at most one run an hour
     _queue_audiobook_covers()  # audiobooks without a cover, at most every 10 minutes
     _queue_series_describe()  # 0.53: the bulk series descriptions the user started, day by day
     _queue_author_bio()  # 0.56: author notes for book authors, within the daily cap
@@ -1620,6 +1624,15 @@ def _queue_isbn_lookup() -> None:
     from .services.isbn_lookup import queue_if_due
 
     queue_if_due()
+
+
+def _queue_dump_kind_check() -> None:
+    from .services.dump_kind_check import queue_if_due
+
+    try:
+        queue_if_due()
+    except Exception:  # noqa: BLE001 - the next tick looks again
+        log.exception("Dump kinds: cannot look for Dump files to check")
 
 
 def _queue_audiobook_covers() -> None:
@@ -3476,6 +3489,19 @@ def _isbn_lookup(ctx: JobContext, params: dict) -> str:
                 outcome.clear()
                 if not _fresh(db, comic) or isbn_lookup.lookup_id(comic) != isbn or comic.trashed or comic.missing:
                     return
+                if isbn_lookup.kind_only(comic):
+                    # 1.4: a Dump comic (or any file not proposed as a book): the records are its kind vote only
+                    # (services/kind_evidence.py); a record re-proposes it, nothing is filled
+                    isbn_lookup.note_kind_checked(comic, isbn, answer)
+                    outcome["filled"] = []
+                    if answer["records"]:
+                        from .services.organizer import propose
+
+                        with db.no_autoflush:
+                            propose(db, comic)
+                    return
+                if answer["records"]:
+                    comic.kind_checked = False  # 1.4: a new vote: dump_kind_check looks at it again
                 outcome["filled"] = isbn_lookup.apply(db, comic, answer)  # a new cycle moves the book itself
                 if outcome["filled"]:
                     for other in ai_fill.share_with_formats(db, comic):
@@ -4161,6 +4187,19 @@ def _book_classify(ctx: JobContext, params: dict) -> str:
 
     with session_scope() as db:
         return book_classify.run(db, ctx, params)
+
+
+@handler("dump_kind_check")
+def _dump_kind_check(ctx: JobContext, params: dict) -> str:
+    """1.4: ComicVine and the AI vote on what a Dump file is when the other sources leave it open
+    (services/dump_kind_check.py)."""
+    from .services import dump_kind_check
+
+    with session_scope() as db:
+        return dump_kind_check.run(db, ctx, params)
+
+
+AUTO_RESUME.add("dump_kind_check")
 
 
 @handler("dump_book_types")

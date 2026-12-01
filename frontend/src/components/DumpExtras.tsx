@@ -1,10 +1,12 @@
 // a Dump series folder's "Covers" (alternate covers) and "Attachments" (extras) for comics and
 // manga (backend services/dump_extras.py). The covers become the series' variant covers on accept, linked to their
 // volume when the file name says it; an attachment joins the series as a special, outside the numbering.
-import { BookOpen, Images, Paperclip } from "lucide-react";
+import { BadgeCheck, Images, Paperclip, Sparkles, TriangleAlert } from "lucide-react";
 import { Link } from "react-router";
 import type { DumpItem } from "../api";
 import { t, tn } from "../i18n";
+import { certainty, conflictTargets, showsEvidence, tentative, visibleVotes, type KindVote } from "../kindEvidence";
+import { cx } from "../util";
 
 /** The alternate covers waiting in the folder's "Covers" (the most any member saw: they share the folder). */
 export function coversOf(items: Pick<DumpItem, "covers">[]): number {
@@ -57,23 +59,87 @@ export function BookAttachmentChip({ item }: { item: Pick<DumpItem, "book_attach
   );
 }
 
-/** 1.3: why a lone Dump PDF is proposed as a book or a comic (backend services/text_pdf.py): the catalogue record
- * of its ISBN, else the text on its pages (a scanned comic has none). Shown only while the proposal goes there on its
- * own (never over the user's library or format choice). */
-export function BookReasonChip({ item }: { item: Pick<DumpItem, "book_reason"> }) {
-  const reason = item.book_reason;
-  if (!reason) return null;
-  const isbn = reason === "isbn_book" || reason === "isbn_comic";
-  const label = reason === "isbn_book" ? t("ISBN: the catalogue says book")
-    : reason === "isbn_comic" ? t("ISBN: the catalogue says comic")
-    : t("PDF with text on its pages - looks like a book");
-  const title = isbn
-    ? t("The book catalogue's record of its ISBN files it this way (comics carry ISBNs too, so the catalogue's category decides): accept it, or choose another library")
-    : t("Proposed as a book because its pages hold text (a scanned comic has none): accept it, or choose another library");
+const KIND_WORDS: Record<string, () => string> = {
+  book: () => t("book"),
+  comic: () => t("comic"),
+  manga: () => t("manga"),
+  artbook: () => t("artbook"),
+  magazine: () => t("magazine"),
+};
+
+function sourceLabel(source: string): string {
+  if (source === "comicvine") return "ComicVine";
+  if (source === "isbn") return t("ISBN");
+  if (source === "ai") return t("AI");
+  return t("File");
+}
+
+function verdict(v: KindVote): string {
+  if (v.reason === "file_text") return t("text on its pages");
+  if (v.reason === "file_scanned") return t("pictures only");
+  if (v.reason === "isbn_no_subjects") return t("no category");
+  if (v.reason === "cv_none") return t("not found");
+  if (!v.kind) return t("cannot tell");
+  const word = KIND_WORDS[v.kind]?.() ?? v.kind;
+  return tentative(v) ? `${word}?` : word;
+}
+
+function voteHint(v: KindVote): string {
+  if (v.reason === "cv_issue" || v.reason === "cv_volume") return t("Linked to a ComicVine issue or series: a comic");
+  if (v.reason === "cv_found") return t("ComicVine has a series of this name that its publisher or an issue of its number and year confirms");
+  if (v.reason === "cv_name") return t("ComicVine has a series of this name, but nothing else confirms it (novels and their comic adaptations share titles)");
+  if (v.reason === "cv_none") return t("ComicVine has no series of this name");
+  if (v.reason === "isbn_no_subjects") return t("The book catalogue knows the ISBN but files it under no category");
+  if (v.source === "isbn") return t("The book catalogue's category of its ISBN (comics carry ISBNs too, so the category decides)");
+  if (v.source === "ai") return v.strength === "strong" ? t("The AI's answer, given with high confidence") : t("The AI's answer, not sure enough to decide");
+  if (v.reason === "file_text") return t("Its pages hold text, like a book (a scanned comic has none)");
+  if (v.reason === "file_scanned") return t("Its pages are pictures only, like a scanned comic");
+  return "";
+}
+
+/** 1.4: what each source says the file is (backend services/kind_evidence.py) and how sure the proposal is; a conflict
+ * of strong sources offers its kinds as buttons (an ordinary library choice), "Ask the AI" a short AI question. Shown
+ * only until the user chooses the library or the format. */
+export function KindEvidenceRow({ item, libraries, onPick, onAskAi }: {
+  item: Pick<DumpItem, "kind_evidence">;
+  libraries: { id: number; kind: string }[];
+  onPick: (libraryId: number) => void;
+  onAskAi?: () => void;
+}) {
+  const e = item.kind_evidence;
+  if (!showsEvidence(e) || !e) return null;
+  const level = certainty(e.decision);
+  const targets = conflictTargets(e.decision, libraries);
   return (
-    <span className="chip chip-small chip-warn" title={title}>
-      <BookOpen size={12} aria-hidden /> {label}
-    </span>
+    <div className="row gap-s center-v wrap small kind-evidence">
+      {visibleVotes(e).map((v) => (
+        <span key={`${v.source}-${v.reason}`} className={cx("chip chip-small", v.strength === "strong" && "chip-strong")} title={voteHint(v)}>
+          {sourceLabel(v.source)}: {verdict(v)}
+        </span>
+      ))}
+      {level === "certain" && (
+        <span className="chip chip-small chip-ok" title={t("How many of the three sources (ComicVine, ISBN, AI) agree on what this file is")}>
+          <BadgeCheck size={12} aria-hidden /> {t("certain {n}/{of}", { n: e.decision.certainty, of: e.decision.of })}
+        </span>
+      )}
+      {level === "conflict" && (
+        <>
+          <span className="chip chip-small chip-warn" title={t("The sources disagree: the proposal stays where it was until you choose")}>
+            <TriangleAlert size={12} aria-hidden /> {t("conflict")}
+          </span>
+          {targets.map((target) => (
+            <button key={target.libraryId} type="button" className="btn btn-small" onClick={() => onPick(target.libraryId)}>
+              {t("It is a {kind}", { kind: KIND_WORDS[target.kind]?.() ?? target.kind })}
+            </button>
+          ))}
+        </>
+      )}
+      {e.ask_ai && onAskAi && (
+        <button type="button" className="btn btn-small" onClick={onAskAi} title={t("One short question to the AI about what this file is; its answer is one more vote")}>
+          <Sparkles size={12} aria-hidden /> {t("Ask the AI")}
+        </button>
+      )}
+    </div>
   );
 }
 

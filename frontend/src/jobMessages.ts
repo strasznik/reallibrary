@@ -48,6 +48,10 @@ export const JOB_MESSAGE_PATTERNS = [
   "Web check of comics filled without ComicVine: {a} filled, {b} unsure or nothing new, {c} with no empty field", // fill_after_ban
   "{a} with web sources", // fill_after_ban
   "Book types and tags: {a} books asked, {b} got a type, {c} got tags", // book_classify
+  "Dump kinds: {a} files looked at, {b} decided already, {c} searched on ComicVine, {d} asked the AI, {e} proposed again", // dump_kind_check
+  "the daily limit of {a} AI questions is reached", // dump_kind_check
+  "{name} is unavailable ({reason})", // dump_kind_check (after "the AI stopped:")
+  "the AI stopped: {reason}", // dump_kind_check
   "{a} needed nothing", // book_classify
   "Dump book types: {a} books asked, {b} got a type from the AI", // dump_book_types
   "({a} replaced an earlier AI type)", // dump_book_types

@@ -52,6 +52,10 @@ const body = finishBody({ ...secret, aiType: "api", kinds: ["comic", "book"], co
 assert.deepEqual(body.libraries.map((l) => [l.kind, l.path]), [["comic", "/library/Comics"], ["book", "/library/Books"]]);
 assert.equal(body.sources.comicvine_key, "cv-secret");
 assert.equal(body.sources.google_books_key, ""); // "no" sends no key
+// 1.4: "AI checks what a Dump file is" goes with an AI only, "when unsure" unless chosen
+assert.equal(finishBody({ ...d, aiType: "none" }).sources.ai_kind_vote, undefined);
+assert.equal(finishBody({ ...d, aiType: "api" }).sources.ai_kind_vote, "unsure");
+assert.equal(finishBody({ ...d, aiType: "local", aiKindVote: "click" }).sources.ai_kind_vote, "click");
 assert.equal(body.scan_now, false);
 assert.equal(body.palette, "sage");
 assert.deepEqual(body.ai_providers, [{ kind: "openai", label: "OpenAI", model: "m", enabled: true, api_key: "sk-secret" }]);

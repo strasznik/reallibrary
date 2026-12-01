@@ -9,6 +9,12 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- The Dump decides whether a file is a book, a comic, a manga, an artbook or a magazine from every source together. ComicVine, the ISBN's book catalogue and the AI each give a vote, whatever the first guess was: a file linked to a ComicVine issue or series is a comic (a manga by its publisher), a catalogue category says book or comic, and a confident AI answer counts too. Each of them alone is enough; when several agree the card says how sure it is ("certain 2/3"), and when they disagree nothing moves: the proposal stays where it was and the card offers "It is a book" / "It is a comic" to pick. The file's own signs (text on the pages of a PDF, the file type, a hint folder, artbook and magazine names) are shown too and decide as before when no source says more. Hint folders, e-book-only file types and your own library or format choice always win, and the chips go away once you chose.
+- The ISBN lookup asks about every Dump file with an ISBN, also the ones proposed as comics, to tell a book from a comic; a comic's catalogue answer fills nothing in the Dump. A "book" answer for a comic archive (CBZ, CBR) only counts as a hint, as catalogues often file collected comics under their genre alone.
+- A Dump file that looks like a book is searched on ComicVine by its name when the other sources leave its kind open or disagree (with "Use ComicVine automatically", a few files an hour, through the usual limits and cache; nothing of ComicVine is written to the file). A series of the same name only counts as a hint unless its publisher or an issue of the file's number and year confirms it, as novels and their comic adaptations share titles.
+- New setting "AI checks what a Dump file is" (Admin → Settings → Where the data comes from, and the setup wizard's AI step): always, when unsure (the default with an AI: only when ComicVine and the catalogue leave it open or disagree), only on a click ("Ask the AI" on the Dump card) or off. One short question from what the app already knows about the file (names, numbers, the catalogue's categories, the text-layer measure, the ComicVine series found); no file is read and no cover is sent, at most 200 background questions a day, each counted in AI usage and cost. A new vote proposes the file again at once.
+
 ## 1.3 (2026-12-01)
 
 ### Features

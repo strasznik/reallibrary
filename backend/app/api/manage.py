@@ -23,7 +23,7 @@ from ..locks import (BEING_MOVED, DUMP_BUSY, DUMP_LOCK, DUMP_LOCK_WAIT, BeingMov
 from ..models import Comic, DuplicateGroup, Job, Library, OrganizeItem, TrashItem, User, utcnow
 from ..security import current_user, require_admin
 from ..services.comicvine import ComicVine, ComicVineError
-from ..services import book_pages, dump_actions, dump_attachments, dump_cache, dump_extras, hashes, magazines, text_pdf
+from ..services import book_pages, dump_actions, dump_attachments, dump_cache, dump_extras, hashes, magazines
 from ..services.safe_move import file_name_limit, fit_name
 from ..services.organizer import (
     BOOK_TYPE_AI,
@@ -134,9 +134,10 @@ def _item_dict(item: OrganizeItem | None, comic: Comic, db: Session | None = Non
         "book_attachment": dump_attachments.card(db, item, comic) if db is not None else None,
         # a proposal going to Magazines: {hint (by its name only: confirmed on accept), special, month}
         "magazine": magazines.card(db, item, comic),
-        # 1.3: why a lone Dump PDF is proposed as a book or a comic: "text_pdf" (text on its pages), "isbn_book" /
-        # "isbn_comic" (the catalogue record of its ISBN; services/text_pdf.py)
-        "book_reason": text_pdf.card(db, item, comic) if db is not None else None,
+        # 1.4 (1.3's "book_reason"): what each source says the file is, the decision and its certainty, and whether
+        # the card offers "Ask the AI" ({votes, decision, ask_ai}); None once the user chose the library or the
+        # format (services/kind_evidence.py)
+        "kind_evidence": _kind_evidence(db, item, comic) if db is not None else None,
         "covers": item.covers if item else None,
         # 0.43: the pages the AI's web search cited for the publisher (the card's hint), when it searched
         "publisher_sources": _publisher_sources(db, item, comic),
@@ -679,6 +680,30 @@ def _frame_changes(item: OrganizeItem, changes: dict) -> dict:
     if item.comic is not None and item.comic.format == FMT_ATTACHMENT:
         return {k: v for k, v in changes.items() if k in ATTACHMENT_FRAME_FIELDS}
     return changes
+
+
+def _kind_evidence(db: Session, item: OrganizeItem | None, comic: Comic) -> dict | None:
+    from ..services import dump_kind_check, kind_evidence
+
+    out = kind_evidence.card(db, item, comic)
+    if out is not None:  # the button: always in the "click" mode, else to settle a conflict
+        mode = dump_kind_check.ai_mode_cached(db)
+        out["ask_ai"] = mode == "click" or (mode != "off" and out["decision"]["conflict"])
+    return out
+
+
+@router.post("/dump/items/{comic_id}/kind-ai")
+def kind_ai(comic_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """1.4: "Ask the AI" on a Dump card: one short question about what the file is (job ``dump_kind_check``, the
+    user's tier on the AI lane); the answer is a vote on the card and the file is proposed again."""
+    from ..services import dump_kind_check
+
+    try:
+        return {"job_id": dump_kind_check.queue_click(db, [comic_id])}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 # --- 0.37: AI proposals for a whole frame (services/ai_frames.py) -------------------------------------

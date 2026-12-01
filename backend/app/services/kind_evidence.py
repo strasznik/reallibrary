@@ -1,0 +1,335 @@
+"""1.4: what a Dump file is (a book, a comic, a manga, an artbook, a magazine), decided from every source the app
+has, each one checking the others.
+
+Until 1.3 the Dump decided a file's kind from the file alone (the hint folders, the file type, the text layer of a
+lone PDF, ``text_pdf.py``) and every other source only ran after that guess: the ISBN lookup only for files already
+proposed as books, ComicVine only for comics, the AI's book questions only for books. So they never checked each
+other. Here every source gives a *vote*: ``Vote(source, kind, strength, reason)``.
+
+Strong votes (each one alone is enough):
+
+* **ComicVine** (``comicvine``): the file is linked to a concrete ComicVine issue or volume (``Comic.cv_issue_id``, a
+  matched ``cv_volume_id``: the ``metadata`` job, a sidecar, ComicInfo.xml), or the search of a book-looking file
+  (``services/dump_kind_check.py``) found a volume of its name that the file's publisher or an issue of its number
+  and year confirms. A comic, or a manga when the volume's publisher is one of the manga publishers (setting
+  ``manga_publishers``). A name alone is only a weak vote: novels and their comic adaptations share titles.
+* **The ISBN's catalogue record** (``isbn``): comic or manga subjects say comic or manga, other subjects say book
+  (``text_pdf.catalog_kind``, stored answers only). A record without subjects is a weak vote of no kind.
+* **The AI** (``ai``): one short question about the file (``dump_kind_check``); strong from ``AI_STRONG``
+  confidence on.
+
+Weak votes (shown, never deciding more than the rules before 1.4 did): the file's own evidence (the text layer of a
+sampled PDF, ``text_pdf.reads_as_book``; the file type), the Dump hint folder, artbook words and magazine-like names.
+
+``combine``: strong votes that agree decide, and the certainty is how many strong sources agree (1 to 3 of
+``STRONG_SOURCES``); comic and manga agree (a catalogue often files a manga under comics: manga wins when a strong
+source says manga). Strong votes of different kinds are a *conflict*: no automatic decision, the proposal keeps the
+library it has (``organizer.propose``) and the Dump card offers the kinds to pick. Only weak votes: the rules of
+1.3 decide, unchanged.
+
+Where votes may decide (``applies``): a file in the Dump outside the hint folders and a series folder's extras, of
+a type both a comic and a book can have (PDF, EPUB, comic archives), without artbook words, whose format the user
+did not lock. A hint folder, a book-only file type (MOBI, AZW3, FB2, ...) and the user's library or format choice
+on the card keep their priority: the votes are not shown on such a card (``card``). Everything here reads the
+database only; the network sources store their answers first (``isbn_cache``, ``Comic.kind_votes_json``).
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from ..models import KIND_ARTBOOK, KIND_BOOK, KIND_COMIC, KIND_MAGAZINE, KIND_MANGA, Comic, Library, OrganizeItem
+
+STRONG, WEAK = "strong", "weak"
+STRONG_SOURCES = ("comicvine", "isbn", "ai")
+KINDS = (KIND_BOOK, KIND_COMIC, KIND_MANGA, KIND_ARTBOOK, KIND_MAGAZINE)
+AI_STRONG = 0.8  # the AI's confidence from which its answer decides on its own
+
+# reason codes (the Dump card's chips: frontend components/DumpExtras.tsx, KindEvidence)
+CV_ISSUE = "cv_issue"  # linked to a ComicVine issue
+CV_VOLUME = "cv_volume"  # linked to a ComicVine volume
+CV_FOUND = "cv_found"  # the search found a volume its publisher or an issue confirms
+CV_NAME = "cv_name"  # the search found a volume of the name only (weak)
+CV_NONE = "cv_none"  # the search found nothing (no vote; shown so the user knows it was asked)
+ISBN_SUBJECTS = "isbn_subjects"  # the catalogue's category
+ISBN_NO_SUBJECTS = "isbn_no_subjects"  # a record without a category (weak, no kind)
+AI_ANSWER = "ai"
+FILE_TEXT = "file_text"  # text on the pages of a PDF
+FILE_SCANNED = "file_scanned"  # pictures only on the pages of a PDF
+FILE_EBOOK = "file_ebook"  # an EPUB (or another e-book type)
+FILE_ARCHIVE = "file_archive"  # a comic archive (CBZ, CBR, CB7, CBT)
+FOLDER = "folder"  # a Dump hint folder
+NAME_ARTBOOK = "name_artbook"
+NAME_MAGAZINE = "name_magazine"
+
+AMBIGUOUS_EXTS = frozenset({".pdf", ".epub", ".kepub", ".cbz", ".cbr", ".cb7", ".cbt"})
+COMIC_ARCHIVE_EXTS = frozenset({".cbz", ".cbr", ".cb7", ".cbt", ".zip", ".rar", ".7z", ".tar"})
+
+
+@dataclass(frozen=True)
+class Vote:
+    source: str  # comicvine | isbn | ai | file | folder | name
+    kind: str | None  # one of KINDS, or None (a source that answered without a kind)
+    strength: str  # STRONG | WEAK
+    reason: str
+
+    def as_dict(self) -> dict:
+        return {"source": self.source, "kind": self.kind, "strength": self.strength, "reason": self.reason}
+
+
+@dataclass(frozen=True)
+class Decision:
+    kind: str | None = None  # the decided kind (None: no strong vote, or a conflict)
+    certainty: int = 0  # strong sources that agree
+    conflict: bool = False
+    kinds: tuple[str, ...] = ()  # a conflict's kinds (comic and manga as one, the more specific named)
+    sources: tuple[str, ...] = field(default=())  # the strong sources behind ``kind``
+
+    @property
+    def reason(self) -> str | None:
+        return self.sources[0] if self.sources else None
+
+    def as_dict(self) -> dict:
+        return {"kind": self.kind, "certainty": self.certainty, "of": len(STRONG_SOURCES), "conflict": self.conflict,
+                "kinds": list(self.kinds)}
+
+
+def family(kind: str | None) -> str | None:
+    """Comic and manga are one family: a strong comic vote and a strong manga vote agree."""
+    return KIND_COMIC if kind == KIND_MANGA else kind
+
+
+def combine(votes: list[Vote]) -> Decision:
+    """The decision of a file's votes: strong ones that agree decide (certainty = how many strong sources agree),
+    strong ones of different kinds are a conflict, weak ones decide nothing here."""
+    strong = [v for v in votes if v.strength == STRONG and v.kind in KINDS]
+    if not strong:
+        return Decision()
+    by_family: dict[str, list[Vote]] = {}
+    for vote in strong:
+        by_family.setdefault(family(vote.kind), []).append(vote)
+    if len(by_family) > 1:
+        kinds = []
+        for fam, group in by_family.items():
+            kinds.append(KIND_MANGA if any(v.kind == KIND_MANGA for v in group) else fam)
+        order = {k: i for i, k in enumerate(KINDS)}
+        return Decision(conflict=True, kinds=tuple(sorted(kinds, key=lambda k: order.get(k, 99))))
+    fam, group = next(iter(by_family.items()))
+    kind = KIND_MANGA if any(v.kind == KIND_MANGA for v in group) else fam
+    sources = tuple(dict.fromkeys(v.source for v in group))
+    return Decision(kind=kind, certainty=len(sources), sources=sources)
+
+
+# --- where votes may decide ---------------------------------------------------------------------------------------
+
+def _parts(library: Library, path: Path) -> tuple[str, ...] | None:
+    try:
+        return path.relative_to(library.path).parts
+    except ValueError:
+        return None
+
+
+def hint_folder(library: Library | None, path: Path) -> str | None:
+    """The kind a Dump hint folder (Dump/Books, Dump/Comics, ...) gives the file, else None."""
+    from .scanner import DUMP_KIND_FOLDERS
+
+    if library is None or not library.is_dump:
+        return None
+    parts = _parts(library, path)
+    if parts and len(parts) > 1 and parts[0].lower() in DUMP_KIND_FOLDERS:
+        return DUMP_KIND_FOLDERS[parts[0].lower()]
+    return None
+
+
+def applies(comic: Comic, path: Path | None = None) -> bool:
+    """Whether the votes may decide this file's kind (the module text): a Dump file outside the hint folders and a
+    series folder's extras, of a type both comics and books have, no artbook words, no format locked by the user,
+    not an attachment."""
+    from .books import file_ext
+    from .library import locked_fields
+    from .scanner import ARTBOOK_WORDS, ATTACHMENT_DIRS
+
+    library = comic.library
+    path = path or Path(comic.path)
+    if library is None or not library.is_dump or comic.file_role == "attachment" or comic.format == "attachment":
+        return False
+    if file_ext(path.name) not in AMBIGUOUS_EXTS:
+        return False
+    parts = _parts(library, path)
+    if parts is None or hint_folder(library, path) is not None:
+        return False
+    if any(part.lower() in ATTACHMENT_DIRS for part in parts[:-1]):
+        return False  # a series folder's extra stays with its series (dump_extras.py)
+    if ARTBOOK_WORDS.search(path.stem):
+        return False
+    return "format" not in locked_fields(comic)
+
+
+# --- the votes ----------------------------------------------------------------------------------------------------
+
+def stored(comic: Comic) -> dict:
+    """What the network sources stored on the file (``Comic.kind_votes_json``): {"comicvine": {...}, "ai": {...},
+    "isbn_checked": "<isbn>"}."""
+    try:
+        data = json.loads(comic.kind_votes_json or "{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def store(comic: Comic, **values) -> None:
+    """Merges ``values`` into ``Comic.kind_votes_json`` (None removes a key)."""
+    data = stored(comic)
+    for key, value in values.items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    comic.kind_votes_json = json.dumps(data, sort_keys=True) if data else None
+
+
+def _manga_publisher(db: Session, name: str | None) -> bool:
+    from ..settings_store import get_setting
+    from .filename_parser import series_key
+
+    if not name:
+        return False
+    return series_key(name) in {series_key(p) for p in get_setting(db, "manga_publishers") or []}
+
+
+def comicvine_vote(db: Session, comic: Comic) -> Vote | None:
+    """The file's ComicVine link (a match, a sidecar, ComicInfo.xml), else the stored search of
+    ``dump_kind_check``."""
+    from .comicvine import cached_volume_publisher
+
+    if comic.cv_issue_id or (comic.cv_volume_id and comic.meta_status in ("matched", "volume")):
+        reason = CV_ISSUE if comic.cv_issue_id else CV_VOLUME
+        publisher = cached_volume_publisher(db, comic.cv_volume_id) if comic.cv_volume_id else None
+        kind = KIND_MANGA if _manga_publisher(db, publisher) else KIND_COMIC
+        return Vote("comicvine", kind, STRONG, reason)
+    probe = stored(comic).get("comicvine")
+    if not isinstance(probe, dict):
+        return None
+    kind = probe.get("kind")
+    if kind not in KINDS:
+        return Vote("comicvine", None, WEAK, CV_NONE)
+    return Vote("comicvine", kind, STRONG if probe.get("strong") else WEAK,
+                CV_FOUND if probe.get("strong") else CV_NAME)
+
+
+def isbn_vote(db: Session, isbn: str | None, ext: str = "") -> Vote | None:
+    """The catalogue records stored for the ISBN (``isbn_cache``, filled only by the user's ISBN lookup). A "book"
+    for a comic archive (``ext``) is weak: catalogues often file collected comics under their genre only (no comic
+    subject), and the archive's pages are pictures, so a missing comic subject proves little there; a comic subject
+    stays strong."""
+    from .text_pdf import catalog_kind, has_record
+
+    if not isbn:
+        return None
+    kind = catalog_kind(db, isbn)
+    if kind == KIND_BOOK and ext in COMIC_ARCHIVE_EXTS:
+        return Vote("isbn", kind, WEAK, ISBN_SUBJECTS)
+    if kind is not None:
+        return Vote("isbn", kind, STRONG, ISBN_SUBJECTS)
+    if has_record(db, isbn):
+        return Vote("isbn", None, WEAK, ISBN_NO_SUBJECTS)
+    return None
+
+
+def ai_vote(comic: Comic) -> Vote | None:
+    answer = stored(comic).get("ai")
+    if not isinstance(answer, dict):
+        return None
+    kind = answer.get("kind")
+    try:
+        confidence = float(answer.get("confidence") or 0)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    if kind not in KINDS:
+        return Vote("ai", None, WEAK, AI_ANSWER)
+    return Vote("ai", kind, STRONG if confidence >= AI_STRONG else WEAK, AI_ANSWER)
+
+
+def file_votes(comic: Comic, path: Path) -> list[Vote]:
+    """What the file itself says (weak): its pages' text layer, its type, its folder, its name."""
+    from .books import file_ext
+    from .scanner import ARTBOOK_WORDS
+    from .text_pdf import TEXT_PAGE_CHARS, _magazine_name, reads_as_book
+
+    out: list[Vote] = []
+    folder = hint_folder(comic.library, path)
+    if folder is not None:
+        out.append(Vote("folder", folder, WEAK, FOLDER))
+    ext = file_ext(path.name)
+    if ext == ".pdf" and comic.pdf_page_chars is not None:
+        if reads_as_book(comic.pdf_page_chars, comic.pdf_page_images, path.name):
+            out.append(Vote("file", KIND_BOOK, WEAK, FILE_TEXT))
+        elif comic.pdf_page_chars < TEXT_PAGE_CHARS:
+            out.append(Vote("file", KIND_COMIC, WEAK, FILE_SCANNED))
+    elif ext in COMIC_ARCHIVE_EXTS:
+        out.append(Vote("file", KIND_COMIC, WEAK, FILE_ARCHIVE))
+    elif ext != ".pdf":
+        out.append(Vote("file", KIND_BOOK, WEAK, FILE_EBOOK))
+    if ARTBOOK_WORDS.search(path.stem):
+        out.append(Vote("name", KIND_ARTBOOK, WEAK, NAME_ARTBOOK))
+    elif _magazine_name(path.name):
+        out.append(Vote("name", KIND_MAGAZINE, WEAK, NAME_MAGAZINE))
+    return out
+
+
+def votes(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | None = None) -> list[Vote]:
+    """Every vote of a Dump file, strong sources first. ``isbn``: the ISBN to judge by (the scanner's, found
+    before it is stored), else the file's. Database only. [] for a file outside the Dump."""
+    if comic.library is None or not comic.library.is_dump:
+        return []
+    from .books import file_ext
+
+    path = path or Path(comic.path)
+    found = [comicvine_vote(db, comic), isbn_vote(db, isbn or comic.isbn, file_ext(path.name)), ai_vote(comic)]
+    return [v for v in found if v is not None] + file_votes(comic, path)
+
+
+def decide(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | None = None) -> Decision:
+    """The votes' decision where they may decide (``applies``), else no decision (the rules before 1.4)."""
+    path = path or Path(comic.path)
+    if not applies(comic, path):
+        return Decision()
+    return combine(votes(db, comic, path, isbn=isbn))
+
+
+def contested(db: Session, comic: Comic) -> bool:
+    """A file the votes call a comic or manga, or argue about: the file type alone (an EPUB outside the hint
+    folders) no longer makes it an evident book (``organizer.evident_book``)."""
+    decision = decide(db, comic)
+    return decision.conflict or family(decision.kind) == KIND_COMIC
+
+
+def owner_chose(item: OrganizeItem | None) -> bool:
+    """The user picked the library or the format on the card: their choice wins and the votes are not shown."""
+    if item is None:
+        return False
+    try:
+        edited = set(json.loads(item.edited_json or "[]"))
+    except ValueError:
+        return False
+    return bool(edited & {"library_id", "format"})
+
+
+def card(db: Session, item: OrganizeItem | None, comic: Comic) -> dict | None:
+    """The Dump card's evidence: {"votes": [...], "decision": {...}} while the votes may decide and the user has
+    not chosen the library or the format; None otherwise. The card shows chips only when a source beyond the file
+    type said something (frontend ``kindEvidence.ts``). Database only."""
+    if item is None or owner_chose(item) or not applies(comic):
+        return None
+    found = votes(db, comic)
+    decision = combine(found)
+    out = {"votes": [v.as_dict() for v in found], "decision": decision.as_dict()}
+    if decision.kind is not None:
+        # the proposal goes where the votes say (not elsewhere by a sibling's lead or a stale proposal): only then
+        # the card claims the certainty
+        library = db.get(Library, item.library_id) if item.library_id else None
+        out["decision"]["followed"] = library is not None and family(library.kind) == family(decision.kind)
+    return out

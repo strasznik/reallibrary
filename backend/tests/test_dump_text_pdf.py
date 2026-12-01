@@ -205,7 +205,9 @@ def test_a_lone_text_pdf_is_proposed_as_a_book_with_the_reason(libs):  # noqa: F
         assert text_pdf.card(db, item, comic) == text_pdf.REASON_TEXT
         from app.api.manage import _item_dict
 
-        assert _item_dict(item, comic, db)["book_reason"] == "text_pdf"
+        evidence = _item_dict(item, comic, db)["kind_evidence"]
+        assert {"source": "file", "kind": "book", "strength": "weak", "reason": "file_text"} in evidence["votes"]
+        assert evidence["decision"]["kind"] is None  # a weak vote: the 1.3 rule decides, no certainty claimed
 
 
 def test_a_scanned_pdf_stays_a_comic(libs):  # noqa: F811

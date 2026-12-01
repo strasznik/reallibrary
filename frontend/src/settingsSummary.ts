@@ -85,6 +85,28 @@ export function aiProvidersWhyNot(s: Settings, t: Translate): string {
   return providersWhyNot(s, t);
 }
 
+export const KIND_VOTE_MODES = ["always", "unsure", "click", "off"] as const;
+
+/** 1.4: the modes of "AI checks what a Dump file is" (Admin -> Settings and the setup wizard's AI step) */
+export function kindVoteLabel(v: (typeof KIND_VOTE_MODES)[number], t: Translate): string {
+  if (v === "always") return t("Always");
+  if (v === "unsure") return t("When unsure");
+  if (v === "click") return t("Only on a click");
+  return t("Off");
+}
+
+/** 1.4: why "AI checks what a Dump file is" asks nobody, or only on a click ("" = it works as chosen) */
+export function kindVoteWhyNot(s: Settings, t: Translate): string {
+  const mode = s.ai_kind_vote ?? "unsure";
+  if (mode === "off") return "";
+  const none = providersWhyNot(s, t);
+  if (none) return none;
+  if ((mode === "always" || mode === "unsure") && !s.auto_ai_fill) {
+    return t("“AI fills new comics, manga and books” is off: only the button on a Dump card asks");
+  }
+  return "";
+}
+
 /** 0.46: why "ComicVine may overwrite metadata from the files" does nothing ("" = it applies) */
 export function overwriteWhyNot(s: Settings, t: Translate): string {
   if ((s.metadata_order ?? "ai_first") !== "comicvine_first") return t("it applies only with “ComicVine first”");

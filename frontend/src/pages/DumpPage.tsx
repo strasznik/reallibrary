@@ -18,7 +18,7 @@ import CoverZoom from "../components/CoverZoom";
 import ComboInput, { useSuggestions } from "../components/ComboInput";
 import { Confirm, TrashNote } from "../components/Modal";
 import RunInfoLine from "../components/RunInfo";
-import { AttachmentChip, BookAttachmentChip, BookAttachmentNote, BookReasonChip, DumpExtrasNote } from "../components/DumpExtras";
+import { AttachmentChip, BookAttachmentChip, BookAttachmentNote, DumpExtrasNote, KindEvidenceRow } from "../components/DumpExtras";
 import { MagazineChip, MagazineNote } from "../components/DumpMagazine";
 import { booksLibraryId } from "../magazine";
 import { useRun, useToast } from "../components/Toast";
@@ -597,6 +597,17 @@ export default function DumpPage() {
     }
   };
 
+  // 1.4: "Ask the AI" on a card: one short question about what the file is (job dump_kind_check); the answer comes
+  // back as a vote and a new proposal when the job ends (jobRefresh)
+  const askKindAi = async (item: DumpItem) => {
+    try {
+      await api.post(`/dump/items/${item.comic.id}/kind-ai`, {});
+      toast(t("The AI is asked what this file is; its answer shows up on the card"));
+    } catch (err) {
+      toast(err instanceof ApiError ? serverText(err.message) : t("Save failed"), "error");
+    }
+  };
+
   // a shared field edited on a group frame: exactly the frame's members get the change (their ids are sent), so
   // each counts as edited by the user and nothing outside the frame (another language, another run) follows
   const patchGroup = async (key: string, members: DumpItem[], changes: Partial<DumpItem> & { keep_library?: boolean }): Promise<boolean> => {
@@ -855,8 +866,9 @@ export default function DumpPage() {
         <div className="dump-body">
           <div className="dump-file">
             <span className="strong break">
-              {item.comic.file_name} <AttachmentChip item={item} /> <BookAttachmentChip item={item} /> <MagazineChip item={item} /> <BookReasonChip item={item} /> <BestVersion marks={item} />
+              {item.comic.file_name} <AttachmentChip item={item} /> <BookAttachmentChip item={item} /> <MagazineChip item={item} /> <BestVersion marks={item} />
             </span>
+            <KindEvidenceRow item={item} libraries={data?.libraries ?? []} onPick={(id) => void patch(item, { library_id: id }, true)} onAskAi={() => void askKindAi(item)} />
             <span className="muted small" title={item.sha256 ? `SHA-256 ${item.sha256}` : undefined}>
               {bytes(item.comic.file_size)}
               {pagesLabel(item.comic) && <> · <span title={pagesHint(item.comic)}>{pagesLabel(item.comic)}</span></>}
@@ -1473,8 +1485,9 @@ export default function DumpPage() {
                 </button>
                 <div className={cx("dump-member-main", m.lower_quality && "lower-quality")}>
                   <span className="break small">
-                    {m.comic.file_name} <AttachmentChip item={m} /> <BookAttachmentChip item={m} /> <MagazineChip item={m} /> <BookReasonChip item={m} /> <BestVersion marks={m} />
+                    {m.comic.file_name} <AttachmentChip item={m} /> <BookAttachmentChip item={m} /> <MagazineChip item={m} /> <BestVersion marks={m} />
                   </span>
+                  <KindEvidenceRow item={m} libraries={data?.libraries ?? []} onPick={(id) => void patch(m, { library_id: id }, true)} onAskAi={() => void askKindAi(m)} />
                   <span className="muted small">
                     {bytes(m.comic.file_size)}
                     {pagesLabel(m.comic) && <> · <span title={pagesHint(m.comic)}>{pagesLabel(m.comic)}</span></>}

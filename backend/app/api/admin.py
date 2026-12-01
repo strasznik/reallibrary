@@ -316,6 +316,11 @@ def save_settings(body: dict, db: Session, request: Request | None = None) -> di
 
             if value not in MODES:
                 raise HTTPException(400, "description_language_mode: app or publication")
+        if key == "ai_kind_vote":  # 1.4: when the AI is asked what a Dump file is
+            from ..services.dump_kind_check import MODES
+
+            if value not in MODES:
+                raise HTTPException(400, "ai_kind_vote: always, unsure, click or off")
         if key == "metadata_order":  # 0.46: who fills new comics first
             from ..services.ai_fill import ORDERS
 
@@ -369,6 +374,12 @@ def after_settings_saved(db: Session, body: dict, before: dict) -> None:
         from ..services.client_ip import forget_proxies
 
         forget_proxies()  # 0.70: the saved list counts at once
+    if {"ai_kind_vote", "auto_ai_fill", "comicvine_auto", "comicvine_api_key", "ai_providers"} & set(body):
+        from ..services import dump_kind_check
+
+        dump_kind_check.forget_mode()
+        dump_kind_check.reset(db)  # 1.4: other sources may be asked now: the Dump files are looked at again
+        db.commit()
     if body.get("dump_accept_follow_up") is True:
         jobs.run_held_follow_up(db)  # 0.70: switched back on: what waited for the night is queued now
 

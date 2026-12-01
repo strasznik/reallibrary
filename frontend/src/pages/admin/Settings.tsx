@@ -12,7 +12,7 @@ import { Confirm } from "../../components/Modal";
 import { useRun, useToast } from "../../components/Toast";
 import { locale, t, tn } from "../../i18n";
 import { bytes, cx, dateTime, LANGUAGES } from "../../util";
-import { aiProvidersWhyNot, automaticWork, booksWhyNot, comicvineWhyNot, orderWhyNot, overwriteWhyNot, settingsSummary, statusChips, webSearchWhyNot } from "../../settingsSummary";
+import { aiProvidersWhyNot, automaticWork, booksWhyNot, comicvineWhyNot, KIND_VOTE_MODES, kindVoteLabel, kindVoteWhyNot, orderWhyNot, overwriteWhyNot, settingsSummary, statusChips, webSearchWhyNot } from "../../settingsSummary";
 import { currentPreset, presetChanges, PRESETS, type PresetId } from "../../settingsPresets";
 import { createSerial } from "../../serial";
 import { ADVANCED_GROUPS, anchorTarget, entry, groupStats, SETTINGS, type Section } from "../../settingsRegistry";
@@ -560,6 +560,8 @@ function DataSources({ s, save }: { s: Settings; save: SaveSettings }) {
   const langReg = reg("auto_ai_language", "sources");
   const modeReg = reg("description_language_mode", "sources");
   const descMode = s.description_language_mode ?? "app";
+  const kindReg = reg("ai_kind_vote", "sources");
+  const kindVote = s.ai_kind_vote ?? "unsure";
   return (
     <>
       <p className="muted small">
@@ -589,6 +591,21 @@ function DataSources({ s, save }: { s: Settings; save: SaveSettings }) {
       <Toggle className="sub-setting" {...reg("cv_overwrite", "sources")} checked={s.cv_overwrite} onChange={(v) => save({ cv_overwrite: v })} inactive={overwriteWhyNot(s, t)} />
       <Toggle {...reg("auto_ai_fill", "sources")} checked={s.auto_ai_fill} onChange={(v) => save({ auto_ai_fill: v })} inactive={s.auto_ai_fill ? aiProvidersWhyNot(s, t) : ""} />
       <Toggle {...reg("auto_ai_publishers", "sources")} checked={s.auto_ai_publishers} onChange={(v) => save({ auto_ai_publishers: v })} inactive={s.auto_ai_publishers ? aiProvidersWhyNot(s, t) : ""} />
+      {/* 1.4: when the AI votes on what a Dump file is (services/dump_kind_check.py) */}
+      <div id={kindReg.id} className={cx("toggle-row", kindVoteWhyNot(s, t) && "inactive")}>
+        <div>
+          <div className="strong">{kindReg.label}</div>
+          <div className="muted small">{kindReg.hint}</div>
+          <InactiveReason why={kindVoteWhyNot(s, t)} />
+        </div>
+        <div className="segmented small" role="radiogroup" aria-label={kindReg.label}>
+          {KIND_VOTE_MODES.map((v) => (
+            <button key={v} type="button" role="radio" aria-checked={kindVote === v} className={cx(kindVote === v && "active")} onClick={() => save({ ai_kind_vote: v })}>
+              {kindVoteLabel(v, t)}
+            </button>
+          ))}
+        </div>
+      </div>
       <Toggle
         {...reg("auto_ai_run_check", "sources")}
         checked={s.auto_ai_run_check ?? true}

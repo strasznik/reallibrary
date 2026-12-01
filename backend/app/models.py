@@ -450,6 +450,11 @@ class Comic(Base):
     # of text and image objects on a few pages spread over the file. None = not sampled (any other file)
     pdf_page_chars: Mapped[int | None] = mapped_column(Integer)
     pdf_page_images: Mapped[int | None] = mapped_column(Integer)
+    # 1.4: what the network sources said about a Dump file's kind (services/kind_evidence.py, dump_kind_check.py):
+    # {"comicvine": {kind, strong, volume}, "ai": {kind, confidence}, "isbn_checked": isbn}; None = nothing yet
+    kind_votes_json: Mapped[str | None] = mapped_column(Text)
+    # 1.4: the job dump_kind_check has looked at this Dump file with the sources the settings allowed then
+    kind_checked: Mapped[bool] = mapped_column(Boolean, default=False)
 
     library: Mapped[Library] = relationship(lazy="joined")
     series: Mapped[Series | None] = relationship(back_populates="comics", foreign_keys="Comic.series_id")

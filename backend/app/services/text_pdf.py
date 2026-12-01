@@ -46,6 +46,8 @@ SAMPLE_AT = (0.2, 0.5, 0.8)  # where the sampled pages lie in the file
 REASON_TEXT = "text_pdf"  # text on its pages: a book
 REASON_ISBN_BOOK = "isbn_book"  # the ISBN's catalogue record files it as a book
 REASON_ISBN_COMIC = "isbn_comic"  # the ISBN's catalogue record files it as a comic or manga
+REASON_CONFLICT = "conflict"  # 1.4: strong votes of different kinds (services/kind_evidence.py)
+# 1.4: a decision of the other strong sources carries their name: "comicvine", "ai" (services/kind_evidence.py)
 
 # Catalogue subjects and categories that file a book as a comic: BISAC "Comics & Graphic Novels" (Google Books
 # categories, Open Library subjects) and its CGN codes, Library of Congress headings ("Comic books, strips, etc.",
@@ -149,22 +151,45 @@ def catalog_kind(db: Session, isbn: str | None) -> str | None:
     return None
 
 
+def has_record(db: Session, isbn: str | None) -> bool:
+    """1.4: a catalogue found a record of ``isbn`` (stored in ``isbn_cache``), with or without subjects."""
+    from .isbn_lookup import SOURCES
+
+    if not isbn:
+        return False
+    for source in SOURCES:
+        row = db.get(IsbnCache, f"{source}:{isbn}")
+        if row is None:
+            continue
+        try:
+            payload = json.loads(row.payload)
+        except ValueError:
+            continue
+        if isinstance(payload, dict) and not payload.get("none"):
+            return True
+    return False
+
+
 def verdict(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | None = None) \
         -> tuple[str | None, str | None]:
-    """(kind, reason) for a Dump PDF outside the hint folders: the catalogue's word on its ISBN first, then its text
-    layer; (None, None) when neither says anything (or the file is not such a PDF, or the user locked its format):
-    the other rules decide, as before. ``isbn``: the ISBN to judge by (the scanner's, found before it is stored),
-    else the comic's."""
+    """(kind, reason) for a Dump file outside the hint folders: 1.4: the strong votes that agree
+    (``kind_evidence``: ComicVine, the ISBN's catalogue record, the AI) first, then, for a lone PDF, its text layer;
+    (None, None) when nothing decides (or the file is not such a file, or the user locked its format): the other rules
+    decide, as before. A conflict of strong votes decides nothing either (``REASON_CONFLICT``). ``isbn``: the ISBN to
+    judge by (the scanner's, found before it is stored), else the comic's."""
+    from .kind_evidence import decide
     from .library import locked_fields
 
     path = path or Path(comic.path)
+    decision = decide(db, comic, path, isbn=isbn)
+    if decision.conflict:
+        return None, REASON_CONFLICT
+    if decision.kind is not None:
+        if decision.reason == "isbn":
+            return decision.kind, REASON_ISBN_BOOK if decision.kind == KIND_BOOK else REASON_ISBN_COMIC
+        return decision.kind, decision.reason
     if not wants_sample(comic.library, path) or "format" in locked_fields(comic):
         return None, None
-    said = catalog_kind(db, isbn or comic.isbn)
-    if said == KIND_BOOK:
-        return KIND_BOOK, REASON_ISBN_BOOK
-    if said in (KIND_COMIC, KIND_MANGA):
-        return said, REASON_ISBN_COMIC
     if reads_as_book(comic.pdf_page_chars, comic.pdf_page_images, path.name):
         return KIND_BOOK, REASON_TEXT
     return None, None

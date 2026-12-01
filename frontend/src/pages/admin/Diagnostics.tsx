@@ -252,6 +252,7 @@ const IO_SOURCE_LABELS: Record<string, string> = {
   plan_tie_ins: "Tie-ins for a reading plan (AI)",
   book_classify: "Book types and tags (AI)",
   dump_book_types: "Dump book types (AI)",
+  dump_kind_check: "Dump kinds (ComicVine, AI)",
   book_titles_ai: "Book names (AI)",
   book_titles_pass: "Book names",
   publisher_names_pass: "Publisher names",

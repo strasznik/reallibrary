@@ -136,6 +136,8 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("comics", "text_chars", "INTEGER"),  # an e-book's text length: its estimated pages (services/book_pages.py)
     ("comics", "pdf_page_chars", "INTEGER"),  # 1.3: a sampled Dump PDF's text layer (services/text_pdf.py)
     ("comics", "pdf_page_images", "INTEGER"),
+    ("comics", "kind_votes_json", "TEXT"),  # 1.4: a Dump file's kind votes (services/kind_evidence.py)
+    ("comics", "kind_checked", "BOOLEAN DEFAULT 0"),  # 1.4: looked at by dump_kind_check
     ("trash_items", "video_id", "INTEGER"),  # a video course or one of its attachments in the trash
     ("organize_items", "book_type_asked_at", "DATETIME"),  # services/dump_book_types.py
     # 0.76: the series cover chosen by hand (services/series_cover.py); SQLite takes a REFERENCES clause on

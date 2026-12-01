@@ -72,6 +72,8 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   book_classify: [...LIBRARY, "book-types", "ai-usage"],
   // the AI's type on Dump books
   dump_book_types: [...DUMP, "book-types", "ai-usage"],
+  // 1.4: ComicVine's and the AI's votes on what a Dump file is (the card's chips, a new proposal)
+  dump_kind_check: [...DUMP, "ai-usage"],
   // the AI's book names and cycles (Dump proposals, library books)
   book_titles_ai: [...LIBRARY, ...DUMP, "ai-usage"],
   // the one-time book names pass, now a background job
@@ -109,7 +111,8 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   // 0.56: the index of book texts (search page) and the stats' e-book page estimates
   fulltext_index: ["fulltext", "fulltext-status", "reading-stats"],
   // 0.56: metadata and covers of books from the online catalogues
-  isbn_lookup: LIBRARY,
+  // 1.4: a record re-proposes a Dump file (its kind vote)
+  isbn_lookup: [...LIBRARY, ...DUMP],
   // 0.59: the quality labels of a book's versions (the book page)
   book_quality: ["comic", "duplicates"],
   reading_plan: ["plans", "plan", "plan-universes", "ai-usage"],

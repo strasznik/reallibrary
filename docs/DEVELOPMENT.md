@@ -479,7 +479,31 @@ characters and image objects in `comics.pdf_page_chars` / `pdf_page_images`: a r
 magazine-like layout or an issue name is a book). A book verdict is read as a book and proposed for Books, with the
 reason on the Dump card; scanned PDFs stay comics, library files are never sampled, and the user's library or format
 choice on the card wins (`text_pdf.follow_format`; a heuristic, so no "confirm the book" question, unlike
-`organizer.evident_book`). The ISBN lookup re-proposes a Dump file whenever it found a record. `models.KIND_FORMATS` lists the formats per kind; `COLLECTED_FORMATS` (tpb, omnibus: issues
+`organizer.evident_book`). The ISBN lookup re-proposes a Dump file whenever it found a record.
+
+**One evidence model for the Dump's kind (1.4, `services/kind_evidence.py`).** Every source votes on what a Dump file
+is (`Vote(source, kind, strength, reason)`), and the sources run whatever the current guess is, so they check each
+other. Strong votes, each enough alone: ComicVine (the file is linked to a ComicVine issue or volume; or the search of
+a book-looking file found a volume of its name that its publisher or an issue of its number and year confirms: a name
+alone is weak, novels and their comic adaptations share titles), the ISBN's catalogue record with a category (a
+"book" is weak for a comic archive: catalogues often file collected comics under their genre only), the AI's answer
+from `AI_STRONG` confidence. Weak votes (chips only, they decide what 1.3 decided): the text layer, the file type,
+the hint folder, artbook and magazine names. `combine`: strong votes that agree decide, the certainty is how many of
+the three strong sources agree (comic and manga agree; manga wins when one says it); strong votes of different kinds
+are a conflict: nothing is decided, the proposal keeps the library it has (`organizer.propose`), an EPUB is then no
+evident book (`organizer.evident_book`), and the card offers the kinds as buttons (an ordinary library edit). Votes
+decide only where `applies` (a Dump file outside the hint folders and a series folder's extras, a PDF, EPUB or comic
+archive, no artbook words, no format the user locked); hint folders, book-only file types and the user's library or
+format choice keep their priority, and the card hides the chips once the user chose. The network sources store their
+answers first: the ISBN lookup asks every Dump file with an ISBN (a file not proposed as a book only for its records,
+`isbn_lookup.kind_only`: nothing filled, `Comic.isbn_lookup` untouched), the job `dump_kind_check` (AI lane, hourly
+from the scheduler, `Comic.kind_checked`) searches ComicVine for a book-looking file only when the other votes leave it
+open or argue (a capped number per run, through the client's budget, pauses and cache, nothing applied to the file)
+and then asks the AI by the setting `ai_kind_vote` (always / unsure, the default / click / off; the background modes
+only while `auto_ai_fill` is on, like the other background AI questions, else only the card's button; a daily cap for
+the background questions, no file read, no cover). A new vote re-proposes the file. This changes 0.28's "books never use
+ComicVine" for one thing only: a search by name to tell a book-looking Dump file from a comic.
+`models.KIND_FORMATS` lists the formats per kind; `COLLECTED_FORMATS` (tpb, omnibus: issues
 inside → OCR, coverage) vs `VOLUME_FORMATS` (+ manga). `NO_COMICVINE_KINDS` = artbook, book, audiobook, video,
 magazine. Libraries can be switched off (`Library.enabled`: hidden everywhere, not scanned, not watched, not a Dump
 target); the Dump cannot. A kind switch to or from `book` forces a rescan.
@@ -818,7 +842,10 @@ The Dump (inbox):
   series), `services/dump_attachments.py` (a ZIP/RAR/7Z next to a Dump book is its attachment; marker words),
   `services/dump_book_frames.py` (every Dump file of ONE book - formats, versions, attachments - is one frame:
   union-find over name and metadata links, with guards for other editions, languages and volume numbers),
-  `services/text_pdf.py` (a lone Dump PDF: book or comic by its ISBN's catalogue record, else by the text on its pages),
+  `services/text_pdf.py` (a lone Dump PDF: book or comic by the strong votes, else by the text on its pages),
+  `services/kind_evidence.py` (1.4: the votes of every source on what a Dump file is, `combine`, the card's chips),
+  `services/dump_kind_check.py` (1.4: the job `dump_kind_check`: a ComicVine search of book-looking Dump files and the
+  AI's kind question, setting `ai_kind_vote`),
   `services/dump_book_folders.py` (a book's folder name as its cycle when it reads like one), `services/dump_books.py`
   (formats of one book share a name; a Dump book that IS a library book joins it), `services/dump_publishers.py` (AI
   publisher lookup for frames without one).
@@ -900,7 +927,8 @@ Metadata sources:
 - `services/isbn.py` (ISBNs read from the files, check digit verified, ISBN-13), `isbn_names.py`, `issn.py` (a
   magazine's ISSN from its file), `isbn_lookup.py` (online lookups - Open Library, Google Books with the user's key,
   the Polish National Library - one request at a time per source, a pause on 403/429/5xx, cache `isbn_cache`; fills
-  empty unlocked fields only; covers kept in `<data>/isbn_covers/`; off by default).
+  empty unlocked fields only; covers kept in `<data>/isbn_covers/`; off by default; 1.4: every Dump file with an ISBN
+  is asked too, a file not proposed as a book only for its records, the kind vote: `kind_only`, `kind_waiting`).
 - `services/language.py` + `detect_language` job - language from metadata, names, publisher, EPUB text and OCR.
 - `services/releases.py` - new manga volumes from ComicVine, stored on the series; pages read the DB only.
 

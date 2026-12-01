@@ -1,4 +1,5 @@
 // Thin fetch wrapper + API types shared by all pages.
+import type { KindEvidence } from "./kindEvidence";
 import type { PagesKind } from "./bookPages";
 import type { RunInfo } from "./components/RunInfo";
 import { t } from "./i18n";
@@ -971,9 +972,9 @@ export interface DumpItem {
   book_attachment?: DumpBookAttachment | null;
   /** a proposal going to Magazines; ``hint``: by its name only (confirmed on accept) */
   magazine?: { hint: boolean; special: boolean; month: number | null } | null;
-  /** 1.3: why a lone Dump PDF is proposed as a book or a comic (backend services/text_pdf.py): "text_pdf" = text on
-   * its pages, "isbn_book" / "isbn_comic" = the catalogue record of its ISBN */
-  book_reason?: "text_pdf" | "isbn_book" | "isbn_comic" | null;
+  /** 1.4 (was 1.3's book_reason): what each source says the file is, the decision and its certainty, and whether
+   * the card offers "Ask the AI" (backend services/kind_evidence.py); null once the user chose library or format */
+  kind_evidence?: KindEvidence | null;
   /** images in the series folder's "Covers": the series' variant covers after the accept */
   covers?: number | null;
   /** the comic is already in a library (api/manage._match_dict): the Dump page offers trash / replace / keep both */
@@ -1297,6 +1298,8 @@ export interface Settings {
   comicvine_auto: boolean;
   /** 0.46: who fills new comics and manga first (every format alike) */
   metadata_order?: "ai_first" | "comicvine_first";
+  /** 1.4: when the AI is asked what a Dump file is (backend services/dump_kind_check.py) */
+  ai_kind_vote?: "always" | "unsure" | "click" | "off";
   /** books (0.46: was metadata_source.book until 0.73) */
   book_source: "filename_ai" | "filename";
   cv_overwrite: boolean;

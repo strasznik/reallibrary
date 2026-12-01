@@ -269,7 +269,9 @@ def _finish(body: FinishIn, request: Request, db: Session, user: User, created: 
     elif not settings_store.get_setting(db, "ai_providers"):
         # "No AI for now": the automatic AI work is switched off too, so Admin -> Settings shows a named choice
         # ("Off" / "ISBN lookup only") instead of switches that wait for a provider; a preset turns it on later
-        settings.update(auto_ai_fill=False, auto_ai_publishers=False, auto_ai_run_check=False)
+        settings.update(auto_ai_fill=False, auto_ai_publishers=False, auto_ai_run_check=False, ai_kind_vote="off")
+    if "ai_kind_vote" in body.sources and (body.ai_providers or settings_store.get_setting(db, "ai_providers")):
+        settings["ai_kind_vote"] = body.sources["ai_kind_vote"]  # 1.4: checked by the panel's save below
     settings.update(extras["settings"])
     # the panel's checks (400 on a bad value, the session then rolled back), stored without a commit
     before = admin.save_settings(settings, db, request)

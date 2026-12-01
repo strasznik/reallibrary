@@ -1308,11 +1308,11 @@ r = client.post("/api/setup/finish", json=finish_body(ai_providers=[], sources={
 result["finish"] = r.status_code
 with session_scope() as db:
     result["settings"] = {k: settings_store.get_setting(db, k) for k in ("auto_ai_fill", "auto_ai_publishers",
-        "auto_ai_run_check", "comicvine_auto", "isbn_lookup_auto")}
+        "auto_ai_run_check", "comicvine_auto", "isbn_lookup_auto", "ai_kind_vote")}
 ''')
     assert out["finish"] == 200
     assert out["settings"] == {"auto_ai_fill": False, "auto_ai_publishers": False, "auto_ai_run_check": False,
-                               "comicvine_auto": False, "isbn_lookup_auto": True}
+                               "comicvine_auto": False, "isbn_lookup_auto": True, "ai_kind_vote": "off"}
 
 
 def test_finish_with_an_ai_keeps_the_automatic_ai_work_on(tmp_path):
@@ -1320,12 +1320,21 @@ def test_finish_with_an_ai_keeps_the_automatic_ai_work_on(tmp_path):
 client.post("/api/setup/account", json={"username": "admin", "password": "password123"}, headers=H)
 provider = {"kind": "local", "label": "Local model", "model": "zz-model", "base_url": "http://127.0.0.1:9/v1",
             "enabled": True}
-r = client.post("/api/setup/finish", json=finish_body(ai_providers=[provider]), headers=H)
+sources = {"comicvine_auto": False, "isbn_lookup_auto": False, "audiobook_web_covers": True}
+r = client.post("/api/setup/finish", json=finish_body(ai_providers=[provider],
+                sources=sources | {"ai_kind_vote": "sometimes"}), headers=H)
+result["bad_kind_vote"] = r.status_code
+with session_scope() as db:
+    result["default_kind_vote"] = settings_store.get_setting(db, "ai_kind_vote")
+r = client.post("/api/setup/finish", json=finish_body(ai_providers=[provider],
+                sources=sources | {"ai_kind_vote": "click"}), headers=H)
 result["finish"] = [r.status_code, r.text[:300]]
 with session_scope() as db:
     result["settings"] = {k: settings_store.get_setting(db, k) for k in ("auto_ai_fill", "auto_ai_publishers",
-        "auto_ai_run_check")}
+        "auto_ai_run_check", "ai_kind_vote")}
 ''')
+    assert out["bad_kind_vote"] == 400 and out["default_kind_vote"] == "unsure"  # 1.4: "when unsure" by default
     assert out["finish"][0] == 200, out["finish"]
-    assert out["settings"] == {"auto_ai_fill": True, "auto_ai_publishers": True, "auto_ai_run_check": True}
+    assert out["settings"] == {"auto_ai_fill": True, "auto_ai_publishers": True, "auto_ai_run_check": True,
+                               "ai_kind_vote": "click"}
 

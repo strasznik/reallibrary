@@ -137,6 +137,10 @@ def _defaults() -> dict[str, Any]:
         "auto_ai_fill": True,
         # "AI looks up Dump publishers": the publishers of Dump frames without one (job dump_publishers)
         "auto_ai_publishers": True,
+        # 1.4: when the AI is asked what a Dump file is (a book, a comic, a manga, ...; services/dump_kind_check.py):
+        # "always", "unsure" (only when ComicVine and the ISBN's catalogue leave it open or disagree), "click" (the
+        # button on the Dump card), "off". No switched-on provider = off whatever is stored
+        "ai_kind_vote": "unsure",
         # the language of the descriptions (starts from the setup wizard's language; the admin may change it)
         "auto_ai_language": "en",
         # the install language: names of the folders the app writes (own notes and files) and the AI's book-tag

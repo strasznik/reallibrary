@@ -988,6 +988,51 @@ COMIC_BATCH = 40
 MAGAZINE_BATCH = 40
 
 
+def dump_kind_query():
+    """1.4: the other Dump files with an ISBN (comics, manga, anything not proposed as a book: TPBs, albums, manga
+    volumes, PDFs): their catalogue records are asked for only to vote on what the file is
+    (services/kind_evidence.py), nothing is filled from them in the Dump (``kind_only``)."""
+    return (select(Comic).join(Library, Library.id == Comic.library_id)
+            .where(Library.is_dump.is_(True), Comic.format != "book", Comic.format != "attachment",
+                   Comic.book_id.is_(None), Comic.file_role != "attachment", Comic.missing.is_(False),
+                   Comic.trashed.is_(False), Comic.isbn.is_not(None)))
+
+
+def kind_only(comic: Comic) -> bool:
+    """1.4: a Dump file not proposed as a book: its lookup only stores the catalogue records (the kind vote); the
+    book fields are filled once it is a book (the Dump's books, the Books library), the comic fields in a comic
+    library after ComicVine's turn (``comics_query``), so ``Comic.isbn_lookup`` stays as it is."""
+    return comic.library is not None and comic.library.is_dump and comic.format != "book"
+
+
+def kind_waiting(db: Session) -> list[int]:
+    """1.4: Dump files of ``dump_kind_query`` whose ISBN was not asked yet for the kind vote, where the votes may
+    decide (``kind_evidence.applies``: not in a hint folder, a type both comics and books have) and the user has not
+    chosen the library or the format on the card. Oldest first."""
+    from ..models import OrganizeItem
+    from .kind_evidence import applies, owner_chose, stored
+
+    comics = [c for c in db.scalars(dump_kind_query().order_by(Comic.id))
+              if stored(c).get("isbn_checked") != c.isbn and applies(c)]
+    if not comics:
+        return []
+    items = {it.comic_id: it for it in db.scalars(
+        select(OrganizeItem).where(OrganizeItem.comic_id.in_([c.id for c in comics])))}
+    return [c.id for c in comics if not owner_chose(items.get(c.id))]
+
+
+def note_kind_checked(comic: Comic, isbn: str, answer: dict) -> None:
+    """1.4: the ISBN of a ``kind_only`` file was asked. Marked as asked only when every catalogue answered (one that
+    could not be asked, a pause, is asked again by a later run); a record found makes ``dump_kind_check`` look again
+    (it may settle a file the other sources left open, or start a conflict)."""
+    from .kind_evidence import store
+
+    if "unavailable" not in answer["outcomes"].values():
+        store(comic, isbn_checked=isbn)
+    if answer["records"]:
+        comic.kind_checked = False
+
+
 def comics_query():
     """Library comics and manga (own rows, enabled libraries, not in the trash) with an ISBN, ComicVine's turn over."""
     return (select(Comic).join(Library, Library.id == Comic.library_id)
@@ -1008,7 +1053,8 @@ def magazines_query():
 def waiting_ids(db: Session) -> list[int]:
     """Items not looked up yet, less the ones that wait for a pause to end (``waits_for_pause``): library books
     first, then up to ``DUMP_BATCH`` Dump books that have an ISBN (oldest first), then up to ``MAGAZINE_BATCH``
-    magazine issues with an ISSN and ``COMIC_BATCH`` library comics with an ISBN."""
+    magazine issues with an ISSN and ``COMIC_BATCH`` library comics with an ISBN. 1.4: the Dump batch is filled up
+    with the other Dump files that have an ISBN (``kind_waiting``)."""
     cols = (Comic.id, Comic.isbn, Comic.isbn_meta_json)
     library = [cid for cid, isbn, meta in db.execute(
         books_query().where(Comic.isbn_lookup.is_(None)).with_only_columns(*cols).order_by(Comic.id))
@@ -1016,6 +1062,8 @@ def waiting_ids(db: Session) -> list[int]:
     dump = [cid for cid, isbn, meta in db.execute(
         dump_books_query().where(Comic.isbn_lookup.is_(None)).with_only_columns(*cols).order_by(Comic.id))
         if not waits_for_pause(isbn, meta)]
+    if len(dump) < DUMP_BATCH:  # 1.4: then the other Dump files with an ISBN (the kind vote), in the same batch
+        dump += kind_waiting(db)[:DUMP_BATCH - len(dump)]
     magazines = [cid for cid, issn, meta in db.execute(
         magazines_query().where(Comic.isbn_lookup.is_(None))
         .with_only_columns(Comic.id, Comic.issn, Comic.isbn_meta_json).order_by(Comic.id))
@@ -1045,11 +1093,13 @@ def ask(db: Session, comic: Comic, *, fresh: bool = False) -> dict:
     """Asks the sources for ``comic``'s ISBN (no write to the comic; the cache rows are written in their own
     session). Returns {"records": {source: record}, "outcomes": {source: found|none|unavailable|skipped},
     "wanted": [...], "cover": (bytes, size, source) | None, "paused": [sources not asked: paused]}. Commit before
-    calling it: it holds no write."""
+    calling it: it holds no write. 1.4: a Dump file is asked also with nothing left to fill (its records are the
+    kind vote, services/kind_evidence.py); a ``kind_only`` file wants nothing (no cover either)."""
     isbn = lookup_id(comic)
-    want = wanted(db, comic)
+    in_dump = comic.library is not None and comic.library.is_dump
+    want = [] if kind_only(comic) else wanted(db, comic)
     out = {"records": {}, "outcomes": {}, "wanted": want, "cover": None, "paused": []}
-    if not isbn or not want:
+    if not isbn or (not want and not in_dump):
         return out
     sources = sources_for(comic)
     keyless = "google" in sources and not _google_key()

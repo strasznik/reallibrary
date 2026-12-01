@@ -8338,3 +8338,22 @@ select {
     transition: none;
   }
 }
+
+/* 1.4: what each source says a Dump file is (components/DumpExtras.tsx, KindEvidenceRow) */
+.kind-evidence {
+  margin-top: 0.25rem;
+  min-width: 0;
+}
+.dump-file > .kind-evidence {
+  flex-basis: 100%;
+}
+.kind-evidence .chip {
+  overflow-wrap: anywhere;
+}
+.chip.chip-strong {
+  font-weight: 600;
+}
+.chip.chip-ok {
+  color: var(--ok);
+  border-color: var(--ok);
+}
