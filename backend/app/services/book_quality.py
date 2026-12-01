@@ -18,7 +18,7 @@ EPUB (the package document and up to ``TEXT_SAMPLE`` characters of the text):
   with digits inside a word ("l0ve", "c1ean"), paragraphs cut in the middle of a sentence (one ending without
   punctuation and the next starting in lower case: page lines turned into paragraphs);
 * ``converted``: conversion marks (calibre's split files "index_split_000.html", ``page_styles.css``, its
-  ``class="calibre..."`` styling) or a thin structure (no cover, or a table of contents of fewer than 2 entries
+  ``class="calibre..."`` styling, the generator mark of the app's own EPUB copy of a PDF) or a thin structure (no cover, or a table of contents of fewer than 2 entries
   in a book of 4 or more content documents);
 * ``retail``: everything else (cover, contents, own styling, as a publisher's file comes);
 * a picture book (fixed layout, or at least as many pictures as content documents with little text) is labelled
@@ -62,6 +62,7 @@ _NS = {"c": "urn:oasis:names:tc:opendocument:xmlns:container", "opf": "http://ww
 _OCR_MARK = re.compile(rb"abbyy|finereader|tesseract|omnipage|readiris|ocrmypdf", re.I)
 _SPLIT_FILE = re.compile(r"_split_\d+\.x?html?$", re.I)
 _CALIBRE_CLASS = re.compile(rb"class=\"calibre\d*\b", re.I)
+_PDF_COPY = re.compile(rb'<meta name="generator" content="RealLibrary PDF to EPUB"')
 _TAGS = re.compile(r"<[^>]+>")
 _PARA = re.compile(rb"<p\b[^>]*>(.*?)</p>", re.I | re.S)
 _WORD = re.compile(r"\w+", re.U)
@@ -244,6 +245,8 @@ def measure_epub(path: Path) -> tuple[str | None, dict]:
             markers.append("split_files")
         if any(PurePosixPath(n).name.lower() == "page_styles.css" for n in names):
             markers.append("page_styles")
+        if _PDF_COPY.search(raw_opf):
+            markers.append("pdf_copy")  # 1.4: RealLibrary's own EPUB copy of a PDF (services/pdf_epub.py)
         ocr_marker = bool(_OCR_MARK.search(raw_opf))
         paragraphs: list[str] = []
         total = 0

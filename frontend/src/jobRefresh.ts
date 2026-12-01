@@ -115,6 +115,9 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   isbn_lookup: [...LIBRARY, ...DUMP],
   // 0.59: the quality labels of a book's versions (the book page)
   book_quality: ["comic", "duplicates"],
+  // 1.4: an EPUB copy of a PDF: a new file of the book (the book page, its files, the lists)
+  pdf_epub: [...LIBRARY, "epub-copy"],
+  pdf_epub_ai: [...LIBRARY, "epub-copy", "ai-usage"],
   reading_plan: ["plans", "plan", "plan-universes", "ai-usage"],
   reading_plan_recalc: ["plans", "plan", "plan-universes", "ai-usage"],
   backup: ["backups"],

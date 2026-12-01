@@ -25,6 +25,7 @@ import { api, type BookFile, type BookFiles as BookFilesInfo, type VersionFamily
 import { basisText, formatGroups, OWNER_CHOICES, qualityChips, qualityName, tone } from "../bookVersions";
 import { t } from "../i18n";
 import { bytes, cx } from "../util";
+import { EpubCopyButton } from "./EpubCopy";
 import Modal from "./Modal";
 import { useRun } from "./Toast";
 
@@ -96,7 +97,7 @@ export function QualityBadge({ file }: { file: BookFile }) {
  * A book in the Books library can be several files: other formats of the same book and attachments
  * (extras ZIP, maps PDF, audio). Lists show the book once; this panel shows all its files.
  */
-export default function BookFiles({ comicId, fileExt, info, isAdmin }: { comicId: number; fileExt: string; info: BookFilesInfo; isAdmin: boolean }) {
+export default function BookFiles({ comicId, fileExt, info, isAdmin, canAddFiles = true }: { comicId: number; fileExt: string; info: BookFilesInfo; isAdmin: boolean; canAddFiles?: boolean }) {
   const qc = useQueryClient();
   const run = useRun();
   const [dialog, setDialog] = useState<null | "files" | "books" | { label: BookFile }>(null);
@@ -131,6 +132,7 @@ export default function BookFiles({ comicId, fileExt, info, isAdmin }: { comicId
         <a className="btn btn-small" href={`/api/comics/${f.id}/file`} download title={bytes(f.file_size)}>
           <Download size={14} /> {t("Download {type}", { type: typeLabel(f) })}
         </a>
+        {isAdmin && canAddFiles && f.role !== "attachment" && f.file_ext === ".pdf" && <EpubCopyButton pdfId={f.id} />}
         {isAdmin && f.role === "attachment" && (
           <button className="btn btn-small" onClick={() => setDialog({ label: f })} title={t("Name this attachment")}>
             <Pencil size={14} />
@@ -217,6 +219,7 @@ export default function BookFiles({ comicId, fileExt, info, isAdmin }: { comicId
                   info={g.info!}
                   comicId={comicId}
                   isAdmin={isAdmin}
+                  canAddFiles={canAddFiles}
                   onRead={async (f) => {
                     await run(() => api.post(`/comics/${f.id}/version/choose`));
                     refresh();
@@ -275,6 +278,7 @@ function VersionGroup({
   info,
   comicId,
   isAdmin,
+  canAddFiles,
   onRead,
   act,
 }: {
@@ -282,6 +286,7 @@ function VersionGroup({
   info: VersionFamily;
   comicId: number;
   isAdmin: boolean;
+  canAddFiles: boolean;
   onRead: (f: BookFile) => void;
   act: (fn: () => Promise<unknown>, msg: string) => Promise<void>;
 }) {
@@ -328,6 +333,7 @@ function VersionGroup({
                 <a className="btn btn-small" href={`/api/comics/${f.id}/file`} download title={t("Download {type}", { type: typeLabel(f) })}>
                   <Download size={14} />
                 </a>
+                {isAdmin && canAddFiles && f.file_ext === ".pdf" && <EpubCopyButton pdfId={f.id} />}
                 {isAdmin && !(isDefault && !info.auto_default) && (
                   <button className="btn btn-small" onClick={() => act(() => api.post(`/comics/${f.id}/version/default`, { on: true }), t("Default version set"))}>
                     <Star size={14} /> {t("Set as default")}

@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -334,6 +334,39 @@ def measure_versions(comic_id: PathId, db: Session = Depends(get_db), user: User
         c.quality_stamp = None  # measured again even when the file did not change
     db.commit()
     return {"job_id": book_versions.queue_measure(ids, by_owner=True)}
+
+
+# --- 1.4: an EPUB copy of a book's PDF (services/pdf_epub.py) -------------------------------------------------------
+
+@router.get("/{comic_id}/epub-copy")
+def epub_copy_state(comic_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """What "Make an EPUB copy" would do for this PDF (database only), the job making one and the last one's result."""
+    from ..services import pdf_epub
+
+    return pdf_epub.state(db, _get(db, comic_id))
+
+
+class EpubCopyIn(BaseModel):
+    ai: bool = False  # "Improve the structure with AI" (a second job on the AI lane)
+    provider: str | None = Field(default=None, max_length=64)
+    as_version: bool = False  # the book has an EPUB: the user agreed to another quality version
+
+
+@router.post("/{comic_id}/epub-copy")
+def make_epub_copy(comic_id: PathId, body: EpubCopyIn, db: Session = Depends(get_db),
+                   user: User = Depends(require_admin)):
+    """Queues the EPUB copy (the user's tier). 400 with the reason when this PDF cannot get one (not a book's PDF, an
+    in-place library, a known scan, no room for another format or version, an EPUB exists and ``as_version`` is not
+    set, AI asked but not configured); 409 while one is being made."""
+    from ..services import pdf_epub
+
+    comic = _get(db, comic_id)
+    try:
+        job_id = pdf_epub.start(db, comic, ai=body.ai, provider=body.provider, as_version=body.as_version,
+                                by=user.username)
+    except pdf_epub.PdfEpubError as exc:
+        raise HTTPException(409 if str(exc) == pdf_epub.RUNNING else 400, str(exc)) from None
+    return {"job_id": job_id}
 
 
 class SuggestionIn(BaseModel):

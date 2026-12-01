@@ -8357,3 +8357,42 @@ select {
   color: var(--ok);
   border-color: var(--ok);
 }
+/* 1.4: an EPUB copy of a book's PDF (components/EpubCopy.tsx) */
+.epub-copy {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+  min-width: 0;
+}
+.epub-copy-reason {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.epub-copy-job {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  max-width: 32rem;
+}
+.epub-copy-result {
+  max-width: 40rem;
+  overflow-wrap: anywhere;
+}
+.epub-copy-ok {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  font-size: 0.9rem;
+}
+.epub-copy-ok span {
+  min-width: 0;
+}
+.epub-copy-ok-icon {
+  color: var(--ok);
+  flex: none;
+}

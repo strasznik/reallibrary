@@ -23,6 +23,7 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import audiofiles  # noqa: E402
 import bookfiles  # noqa: E402
+import layoutpdf  # noqa: E402
 import videofiles  # noqa: E402
 import write_guard  # noqa: E402
 
@@ -156,6 +157,13 @@ def main(root: Path) -> None:
     bookfiles.make_mobi(books / "Sample Author" / "Sample Stories.mobi", "Sample Stories", "Sample Author", publisher="Sample House", year=1990)
     bookfiles.make_fb2(books / "Classics" / "Sample Classic.fb2", "Sample Classic", [("Sam", "Classic")], series="Sample Classics", index="1", year=1920)
     pdf(books / "Manuals" / "Sample Manual.pdf", "Sample Manual", 6, PALETTE[2], title="Sample Manual", author="Doc Sample")
+    # 1.4: a typeset text PDF (headers, page numbers, hyphenated words, footnotes, a figure) for "Make an EPUB copy"
+    layoutpdf.typeset_book(books / "Sample Author" / "A Typeset Novel" / "A Typeset Novel.pdf", title="A Typeset Novel",
+                           author="Sample Author", chapters=[
+                               {"heading": f"Chapter {n}", "subtitle": f"Part of the sample {n}",
+                                "paragraphs": [layoutpdf.filler(n * 7 + k, 6) + (" A footnote here[1]." if k == 1 else "")
+                                               for k in range(7)] + (["***", layoutpdf.filler(n, 4)] if n == 2 else []),
+                                "notes": {"1": f"A footnote of chapter {n}."}} for n in range(1, 5)])
     # one book, three files (EPUB + PDF + ZIP attachment, linked by the shared name) with a long name: the book
     # page's file list must stay readable on a phone
     many = books / "Longname Authorson" / "Authorson Longname - The Considerably Lengthy Sample Novel"

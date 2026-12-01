@@ -44,7 +44,7 @@ def run_child(tmp_path: Path, body: str, timeout: int = 900) -> dict:
 TOOLS = r'''
 import logging, shutil, stat, time, traceback
 sys.path.insert(0, ''' + repr(str(SCRIPTS)) + r''')
-import audiofiles, bookfiles, videofiles
+import audiofiles, bookfiles, layoutpdf, videofiles
 from make_sample_library import cbz
 problems = []
 blocked = []
@@ -88,6 +88,10 @@ def make_tree(root):
     (comics / ".DS_Store").write_bytes(b"junk the cleanup would delete")
     (comics / "Empty folder").mkdir()
     bookfiles.make_epub(root / "Books" / "Some Author" / "A Novel.epub", "A Novel", ["Some Author"])
+    # 1.4: a text PDF ("Make an EPUB copy" adds no file here)
+    layoutpdf.typeset_book(root / "Books" / "Some Author" / "A Report" / "A Report.pdf", title="A Report",
+                           author="Some Author", chapters=[{"heading": "Chapter 1",
+                                                           "paragraphs": [layoutpdf.filler(1, 8)]}])
     audiofiles.make_mp3(root / "Audiobooks" / "Some Narrator" / "Talking Book" / "01.mp3", title="Talking Book 1",
                         artist="Tag Author", album="Talking Book")
     audiofiles.make_mp3(root / "Audiobooks" / "Some Narrator" / "Talking Book" / "02.mp3", title="Talking Book 2",
@@ -282,6 +286,21 @@ result["restore_media"] = [client.post(f"/api/trash/{i}/restore", headers=H).sta
 with session_scope() as db:
     result["shown_media"] = sorted(bool(x.trashed) for x in (db.query(Audiobook).first(), db.query(VideoCourse).first(),
                                                              db.query(Podcast).first()))
+# 1.4: "Make an EPUB copy" of a PDF: refused, and the filing step itself is blocked by the guard
+from app.services import pdf_epub
+with session_scope() as db:
+    report = db.query(Comic).filter(Comic.file_name == "A Report.pdf").first()
+    report_id = report.id if report else 0
+r = client.post(f"/api/comics/{report_id}/epub-copy", json={}, headers=H)
+result["epub_copy"] = [r.status_code, r.text[:300]]
+spare = Path(os.environ["RC_DATA_DIR"]) / "spare.epub"
+spare.write_bytes(b"not filed")
+with session_scope() as db:
+    try:
+        pdf_epub.place(db, report_id, spare, as_version=False)
+        result["epub_place"] = "filed"
+    except Exception as exc:
+        result["epub_place"] = type(exc).__name__
 main.bootstrap()
 after = listing(root)
 result["changed"] = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))[:50]
@@ -326,6 +345,8 @@ def test_in_place_library_is_never_changed(tmp_path, read_only):
         assert out["hide_audiobook"] == 200 and out["hide_course"] == 200 and out["hide_podcast"] == 200
         assert out["hidden_media"] == [True, True, True] and out["media_rows"] == [1, 1, 1]  # no second rows (4 hidden: these 3 and the duplicate)
         assert set(out["restore_media"]) == {200} and len(out["restore_media"]) == 4 and out["shown_media"] == [False, False, False]
+        assert out["epub_copy"][0] == 400 and "read-only" in out["epub_copy"][1], out["epub_copy"]
+        assert out["epub_place"] in ("PdfEpubError", "WriteBlocked"), out["epub_place"]
         assert out["data_own"], out["data_own"]  # the note lives in the data folder
         assert out["data_extras"], out["data_extras"]  # the subtitles and the cover live in the data folder
     except AssertionError:

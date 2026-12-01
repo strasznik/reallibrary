@@ -131,6 +131,10 @@ player and an honest picture of what you own, *without ever taking anything away
 - **Now reading API** for Home Assistant or an e-paper screen: what you read now, how far, and its cover
   ([docs/NOW_READING.md](docs/NOW_READING.md)).
 - **Download** the original file.
+- **EPUB copy of a PDF book** on your click: paragraphs, chapters and a table of contents, footnotes as end notes,
+  pictures and the cover rebuilt from the PDF's text into a reflowing e-book, saved next to the PDF as another format
+  of the book (the PDF stays as it is). Scans without a text layer are refused; an optional AI pass only marks
+  headings and paragraphs.
 
 **Audiobooks**
 
@@ -350,6 +354,7 @@ following the terms of each service you switch on. What each feature sends:
 | Covers found by the ISBN lookup | The image host a catalogue answer names (e.g. Open Library covers, Google's book images) | A plain image download, nothing of yours | Only when a lookup above finds a cover for an item without one |
 | Audiobook covers | iTunes Search (`itunes.apple.com`) and the Apple image host its answer names, Open Library, Google Books (with your key) | Audiobook title and author | Automatic search off by default ("Find covers of audiobooks online", `audiobook_web_covers`); with it off only "Find a cover online" asks |
 | AI assist | The providers you add: OpenAI, Anthropic, Azure AI Foundry, OpenRouter, or a local Ollama / LM Studio | File names, metadata and text read from the files where a feature needs it, and the cover image if "Send the cover image" is on for that provider | Only with a provider set up. Whether the AI is asked what a Dump file is: "AI checks what a Dump file is" (`ai_kind_vote`) |
+| EPUB copy: "Improve the structure with AI" | The AI providers you add (as above) | Short excerpts of the book's text (the start and the end of each paragraph and heading), to mark headings and paragraphs | Only when you tick it for one EPUB copy |
 | ChatGPT plan sign-in (**experimental**) | OpenAI (`auth.openai.com`, `api.openai.com`), with your own ChatGPT account | As for AI assist. Never verified against a real account: it may not work, and whether it is allowed is between you and OpenAI | Only after you sign in; sign out to stop |
 | Local AI models | Your own Ollama server; when you press "Download" in the setup wizard, that server fetches the model from Ollama's registry | The model name | Only on that click |
 | AI web search | The provider's own search, or a search service you set up (Brave Search with your key, or your own SearXNG) | Search queries the AI writes | Off until switched on for a provider (or a search service is set up) in the AI settings |

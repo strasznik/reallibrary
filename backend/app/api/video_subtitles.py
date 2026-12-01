@@ -110,12 +110,13 @@ def _job_dict(job: Job | None) -> dict | None:
 def stop_job(job_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     """A queued job ends now; a running one at its next check (it kills its ffmpeg or yt-dlp run, a Whisper request is
     abandoned). What it wrote stays; it ends as "stopped" and never comes back on its own after a restart. 400 for a
-    job that is not a media-lane job, 409 for one that is not queued or running."""
+    job that cannot be stopped (``jobs.STOPPABLE``: the media lane, a library move, an EPUB copy of a PDF), 409 for one
+    that is not queued or running."""
     job = db.get(Job, job_id)
     if job is None:
         raise HTTPException(404, "Job not found")
     if job.type not in jobs.STOPPABLE:
-        raise HTTPException(400, "Only subtitle and video thumbnail jobs can be stopped")
+        raise HTTPException(400, "This job cannot be stopped")
     db.rollback()
     outcome = jobs.request_stop(job_id)
     if outcome is None:

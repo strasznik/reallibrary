@@ -45,6 +45,7 @@ import { BookAudiobookLinks } from "../components/Audiobooks";
 import { BookVideoLinks } from "../components/Videos";
 import HighlightsPanel from "../components/HighlightsPanel";
 import SendToReader from "../components/SendToReader";
+import { EpubCopyPanel } from "../components/EpubCopy";
 import { ShelfPicker } from "../components/Shelves";
 import { ListButtons } from "../components/Lists";
 import { IsbnLookupRow } from "../components/IsbnLookup";
@@ -225,6 +226,9 @@ export default function ComicPage() {
   const caps = c.capabilities ?? MANAGED;
   const hides = isInPlace(caps);
   const bookDrop = user.is_admin && !c.is_dump && caps.can_add_files && !!c.book_files && !!mainBook && c.book_files.role !== "attachment";
+  // 1.4: "Make an EPUB copy" of the book's PDF (this file, else the book's PDF format): admins, managed Books library
+  const bookPdf = c.file_ext === ".pdf" && !isAttachment ? c.id : c.book_files?.files.find((f) => f.file_ext === ".pdf" && f.role !== "attachment")?.id;
+  const epubCopy = user.is_admin && !c.is_dump && caps.can_add_files && c.library_kind === "book" && !!bookPdf;
   // real pages; an e-book: "~312 pages" estimated from its text, else an EPUB's chapters, else nothing
   const pagesText = isAttachment ? "" : pagesLabel(c);
   // 0.35: the main writer/author opens the author page; the rest of the line is plain text
@@ -314,7 +318,8 @@ export default function ComicPage() {
           </div>
           )}
           {isBook && !isAttachment && !c.is_dump && <ShelfPicker comicId={c.id} />}
-          {c.book_files && !c.is_dump && <BookFiles comicId={c.id} fileExt={c.file_ext} info={c.book_files} isAdmin={user.is_admin} />}
+          {c.book_files && !c.is_dump && <BookFiles comicId={c.id} fileExt={c.file_ext} info={c.book_files} isAdmin={user.is_admin} canAddFiles={caps.can_add_files} />}
+          {epubCopy && bookPdf && <EpubCopyPanel pdfId={bookPdf} />}
           {isBook && !isAttachment && !c.is_dump && c.library_kind === "book" && <SendToReader comicId={c.id} />}
           {isBook && !isAttachment && !c.is_dump && c.library_kind === "book" && (c.book_files?.role ?? "book") === "book" && (
             <BookAudiobookLinks comicId={c.id} isAdmin={user.is_admin} />

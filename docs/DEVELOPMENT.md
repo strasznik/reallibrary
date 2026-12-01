@@ -27,8 +27,8 @@ four questions, in this order:
   temporary directory). `backend/requirements.in` / `requirements.txt` - pinned dependencies (compiled with uv).
 - `frontend/src/` - React 19 + TanStack Query + react-router 7, plain CSS in `styles.css` (colour tokens for light and
   dark, palettes). `frontend/scripts/test-*.mjs` - small Node checks of pure frontend logic.
-- `scripts/` - sample data generators (`make_sample_library.py`, `bookfiles.py`, `audiofiles.py`,
-  `videofiles.py`, `scripts/fixtures/`), end-to-end checks (`smoke_api.py`, `ui_smoke.py`, `ui_*.py`) and timing
+- `scripts/` - sample data generators (`make_sample_library.py`, `bookfiles.py`, `layoutpdf.py` (typeset text
+  PDFs), `audiofiles.py`, `videofiles.py`, `scripts/fixtures/`), end-to-end checks (`smoke_api.py`, `ui_smoke.py`, `ui_*.py`) and timing
   scripts (`measure_*.py`, each with `--backend <dir>` to measure another version), `tag_cleanup_preview.py` (the
   "Tidy tags" dry run on a copy of a database).
 - `dev/` - the DEV environment: a placeholder collection built from a manifest (see [`dev/README.md`](../dev/README.md)).
@@ -556,7 +556,8 @@ while the handler's session holds a write transaction.
 - **Pause background work** (`services/background_pause.py`): main-lane tier 3 and the automatic AI jobs
   (`BACKGROUND_AI_JOBS`) are held; a new automatic AI job joins that set and checks `jobs.held_by_pause` between items.
 - **Stop.** On shutdown every job steps aside at its next yield point and the lanes are joined for 15 s. The user's
-  Stop on a media job gives status `stopped` (never auto-resumed).
+  Stop on a media job gives status `stopped` (never auto-resumed); also on a library move and an EPUB copy of a PDF
+  (`jobs.STOPPABLE`).
 - **ETA** (`services/job_eta.py`): progress samples in memory, history medians per type, `starts_in` per lane.
 
 ### Moving a library
@@ -953,6 +954,19 @@ Books:
 - `services/send_reader.py` - "Send to Kindle" through the admin's SMTP server; "Download for Kobo" via kepubify;
   calibre's `ebook-convert` only when it is on PATH. `services/highlights.py` + `highlight_parsers.py` - highlights
   from KOReader and Kindle "My Clippings" (a data-only Lua reader, nothing executed).
+- 1.4: "Make an EPUB copy" of a book's PDF: `services/pdf_epub.py` (the plan, the jobs `pdf_epub` (main lane: it reads
+  the PDF) and `pdf_epub_ai` (AI lane, only with "Improve the structure with AI"; it gets the rebuilt text as JSON in
+  `<data>/pdf-epub/job-<id>/`, never reads the library), the filing under `FILES_LOCK` + `DUMP_LOCK` through
+  `safe_move.move_file` + `scanner.process_file` + `book_files.link`, the book row locked so the name rules keep it the
+  book; a failure after the move removes the new file again), `services/pdf_text.py` (PDFium per character: lines with
+  their place, size, bold/italic from the font, raised note markers, PDFium's line-end hyphens; pictures; `PDF_LOCK`
+  per page), `services/pdf_reflow.py` (pure: body size and leading, running headers/footers/page numbers/dotted
+  contents lines out, footnotes to end notes, headings by size/"Rozdział"/bold, paragraphs by indent/gap/short line,
+  hyphenation decided by the book's own vocabulary), `services/epub_writer.py` (EPUB 3: mimetype first, OPF with the
+  book's metadata and the `GENERATOR` mark `book_quality` labels "converted", nav + NCX, one file per chapter, end
+  notes, cover). The AI only answers roles per block id (`apply_roles`): it cannot change the text. Test PDFs are typeset
+  by `scripts/layoutpdf.py` (base-14 fonts with a Polish encoding, justified lines, headers, notes, a figure).
+  `jobs.JobRefused` ends a job "failed" with a message for the user and no traceback (a scan has no text layer).
 
 Audiobooks, videos, magazines, notes:
 

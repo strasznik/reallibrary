@@ -115,6 +115,9 @@ JOB_LABELS = {
     # 0.56: send to reader (services/send_reader.py)
     "send_to_kindle": "Sending a book to Kindle",
     "convert_book": "Converting a book for an e-reader",
+    # 1.4: an EPUB copy of a book's PDF (services/pdf_epub.py)
+    "pdf_epub": "Making an EPUB copy of a PDF",
+    "pdf_epub_ai": "Asking the AI about the structure of an EPUB copy",
     "fulltext_index": "Indexing the text of books for search",
     "book_quality": "Measuring the quality of book versions",
     "isbn_lookup": "Looking up books by ISBN (Open Library, Google Books, Biblioteka Narodowa)",
@@ -149,7 +152,8 @@ AI_LANE = frozenset({"ai_fill", "reading_plan", "reading_plan_recalc", "dump_fra
                      "book_classify", "series_describe", "author_bio", "audiobook_link_ai",
                      "video_link_ai", "dump_book_types", "book_titles_ai",
                      "video_category_ai",  # services/video_category_ai.py
-                     "dump_kind_check"})  # 1.4: ComicVine and the AI on what a Dump file is (services/dump_kind_check.py)
+                     "dump_kind_check",  # 1.4: ComicVine and the AI on what a Dump file is (services/dump_kind_check.py)
+                     "pdf_epub_ai"})  # 1.4: the AI's roles over the text of a PDF's EPUB copy (services/pdf_epub.py)
 # subtitles from the local Whisper server (services/video_subtitles.py): a lesson takes about its own
 # length on a CPU, so a course takes hours. A lane of its own: one transcription at a time, never in front of or behind
 # the main lane's file work or the AI lane's LM Studio questions (another server)
@@ -220,7 +224,8 @@ OWNER_AI_TYPES = frozenset({"dump_frame_ai", "reading_plan", "reading_plan_recal
                             "series_run_check_owner", "plan_tie_ins", "coverage_recalc_ai",
                             "audiobook_link_ai",  # "Find with AI" on an audiobook or a book page
                             "video_link_ai",  # the same for a video course
-                            "dump_book_types"})  # "Check the types of Dump books"
+                            "dump_book_types",  # "Check the types of Dump books"
+                            "pdf_epub_ai"})  # "Improve the structure with AI" of an EPUB copy
 
 
 def tier_for(job_type: str, by_owner: bool = False) -> int:
@@ -302,7 +307,8 @@ class PriorityLane:
 STOPPED_BY_OWNER = "Stopped by you"
 STOP_REQUESTED = "Stopping…"  # the row's message while a running job finishes its current step
 # a library move's copy can be stopped too: what is copied stays verified, "Continue" finishes the rest
-STOPPABLE = MEDIA_LANE | {"library_move", "library_move_scan"}
+# 1.4: an EPUB copy of a PDF: nothing is added to the library when it is stopped (services/pdf_epub.py)
+STOPPABLE = MEDIA_LANE | {"library_move", "library_move_scan", "pdf_epub", "pdf_epub_ai"}
 _stop_requests: set[int] = set()
 _stop_lock = threading.Lock()
 
@@ -350,6 +356,11 @@ def check_stop(ctx, message: str | None = None) -> None:
     """0.90: raises JobStopped when the user stopped the job (``message``: the result so far)."""
     if stop_requested(ctx):
         raise JobStopped(message or STOPPED_BY_OWNER)
+
+
+class JobRefused(Exception):
+    """1.4: the job cannot do what it was asked for a reason the user should read (a scanned PDF has no text to make
+    an EPUB from): it ends "failed" with this message, logged without a traceback (nothing is broken)."""
 
 
 class JobYielded(Exception):
@@ -420,6 +431,7 @@ class JobContext:
         if job_type:
             self.state["type"] = job_type
         self.failed: list[dict] = []  # per-item failures -> "retry failed items"
+        self.result_extra: dict = {}  # more of the result for the page that started it (stored in result_json)
         self.done_before: dict[str, int] = {}  # 0.46: counts of the runs before it stepped aside
 
     def tally(self, **counts: int) -> dict[str, int]:
@@ -1042,6 +1054,9 @@ def _run_claimed_files(job_id: int, job_type: str, params, tier: int, ctx: "JobC
             yielded_why = exc.message
             log.info("Job %s (%s) stepped aside (%s); %s items left", job_id, job_type, exc.message,
                      len(exc.params.get(REST_IDS) or []))
+    except JobRefused as exc:
+        log.info("Job %s (%s) refused: %s", job_id, job_type, exc)
+        status, message = "failed", str(exc)[:1000]
     except Exception as exc:  # noqa: BLE001
         log.exception("Job %s (%s) failed", job_id, job_type)
         status, message = "failed", str(exc)[:1000]
@@ -1060,7 +1075,8 @@ def _run_claimed_files(job_id: int, job_type: str, params, tier: int, ctx: "JobC
                      "message": yielded_why, "progress": 0, "total": 0,
                      "result_json": json.dumps({"failed": ctx.failed}) if ctx.failed else None}
         else:
-            final = {"status": status, "result_json": json.dumps({"failed": ctx.failed}) if ctx.failed else None,
+            result = ({"failed": ctx.failed} if ctx.failed else {}) | ctx.result_extra
+            final = {"status": status, "result_json": json.dumps(result) if result else None,
                      "message": message or state.get("message"), "progress": state.get("progress", 0),
                      "total": state.get("total", 0), "finished_at": utcnow()}
         _unfinished[job_id] = final  # kept for the lane's retry until it is written (_settle_orphan)
@@ -5131,6 +5147,32 @@ def _send_to_kindle(ctx: JobContext, params: dict) -> str:
 
     with session_scope() as db:
         return send_reader.run_send_kindle(db, ctx, params)
+
+
+@handler("pdf_epub")
+def _pdf_epub(ctx: JobContext, params: dict) -> str:
+    """1.4: an EPUB copy of a book's PDF (services/pdf_epub.py); main lane (it reads the PDF), the user's tier. With
+    "Improve the structure with AI" it hands the rebuilt text to ``pdf_epub_ai`` instead of filing the EPUB."""
+    from .services import pdf_epub
+
+    with session_scope() as db:
+        try:
+            return pdf_epub.run(db, ctx, params)
+        except pdf_epub.PdfEpubError as exc:
+            raise JobRefused(str(exc)) from None
+
+
+@handler("pdf_epub_ai")
+def _pdf_epub_ai(ctx: JobContext, params: dict) -> str:
+    """1.4: the AI's roles (paragraph, heading, joins the one before) over the rebuilt text of a PDF, then the EPUB is
+    written and filed (services/pdf_epub.py); AI lane, the user's tier."""
+    from .services import pdf_epub
+
+    with session_scope() as db:
+        try:
+            return pdf_epub.run_ai(db, ctx, params)
+        except pdf_epub.PdfEpubError as exc:
+            raise JobRefused(str(exc)) from None
 
 
 @handler("convert_book")

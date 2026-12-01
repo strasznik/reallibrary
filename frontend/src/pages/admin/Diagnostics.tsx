@@ -278,6 +278,8 @@ const IO_SOURCE_LABELS: Record<string, string> = {
   fulltext_index: "Text of books for search",
   isbn_lookup: "Books by ISBN (online catalogues)",
   book_quality: "Quality of book versions",
+  pdf_epub: "EPUB copies of PDFs",
+  pdf_epub_ai: "AI structure of EPUB copies",
 };
 
 /** Reads and writes that touched the library disks — the budget the app tries to keep small. */

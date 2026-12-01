@@ -106,6 +106,13 @@ export const JOB_MESSAGE_PATTERNS = [
   "Measured {a} book file(s)", // book_quality
   "Sent to Kindle: {title} ({a} MB)", // send_to_kindle
   "Ready for Kobo: {name} ({a} MB)", // convert_book
+  // 1.4: an EPUB copy of a PDF (services/pdf_epub.py)
+  "EPUB made: {name} ({a} headings, {b} notes, {c} pictures)", // pdf_epub, pdf_epub_ai
+  "Read {a} pages; the AI checks the structure next", // pdf_epub with the AI
+  "AI: {a} parts checked, {b} blocks changed", // pdf_epub_ai
+  "stopped asking after 3 errors in a row", // pdf_epub_ai
+  "stopped asking: {reason}", // pdf_epub_ai
+  "added as another quality version", // pdf_epub
   // video subtitles (services/video_subtitles.py)
   "Subtitles: {a} extracted from the files, {b} made by Whisper, {c} skipped (they have subtitles), {d} kept (your own files), {e} without speech, {f} failed", // video_subtitles
   "YouTube subtitles: {a} from the author, {b} automatic (YT auto), {c} translated (YT translation), {d} skipped (they have subtitles), {e} kept (your own files), {f} without subtitles in this language, {g} without a chosen video, {h} failed", // video_youtube_subs
