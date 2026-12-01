@@ -149,16 +149,18 @@ def catalog_kind(db: Session, isbn: str | None) -> str | None:
     return None
 
 
-def verdict(db: Session, comic: Comic, path: Path | None = None) -> tuple[str | None, str | None]:
+def verdict(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | None = None) \
+        -> tuple[str | None, str | None]:
     """(kind, reason) for a Dump PDF outside the hint folders: the catalogue's word on its ISBN first, then its text
     layer; (None, None) when neither says anything (or the file is not such a PDF, or the user locked its format):
-    the other rules decide, as before."""
+    the other rules decide, as before. ``isbn``: the ISBN to judge by (the scanner's, found before it is stored),
+    else the comic's."""
     from .library import locked_fields
 
     path = path or Path(comic.path)
     if not wants_sample(comic.library, path) or "format" in locked_fields(comic):
         return None, None
-    said = catalog_kind(db, comic.isbn)
+    said = catalog_kind(db, isbn or comic.isbn)
     if said == KIND_BOOK:
         return KIND_BOOK, REASON_ISBN_BOOK
     if said in (KIND_COMIC, KIND_MANGA):
@@ -168,9 +170,15 @@ def verdict(db: Session, comic: Comic, path: Path | None = None) -> tuple[str | 
     return None, None
 
 
-def scanned_as_book(db: Session, library: Library | None, path: Path, comic: Comic) -> bool:
-    """The scanner: this Dump PDF, sampled just now, is read as a book."""
-    return library is not None and library.is_dump and verdict(db, comic, path)[0] == KIND_BOOK
+def scanned_as_book(db: Session, library: Library | None, path: Path, comic: Comic, pdf_text: str = "") -> bool:
+    """The scanner: this Dump PDF, sampled just now, is read as a book. ``pdf_text``: its first pages' text, read
+    anyway; an ISBN there counts before the scan stores it (so the scan and the proposal agree)."""
+    if library is None or not library.is_dump:
+        return False
+    from .isbn import find_all
+
+    found = None if comic.isbn else next(iter(find_all(pdf_text)), None)
+    return verdict(db, comic, path, isbn=found)[0] == KIND_BOOK
 
 
 def _edited(item: OrganizeItem) -> set[str]:

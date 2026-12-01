@@ -62,9 +62,10 @@ def _pdf(path: Path, pages: list[tuple[int, int]], marker: str = "") -> Path:
     return path
 
 
-def _novel(path: Path, lines: int = 20, images: int = 0) -> Path:
-    """A book exported to PDF: a cover and thin front matter, then full pages of text."""
-    return _pdf(path, [(0, 1), (1, 0), (2, 0), (0, 0)] + [(lines, images)] * 12, marker=path.stem)
+def _novel(path: Path, lines: int = 20, images: int = 0, front: str = "") -> Path:
+    """A book exported to PDF: a cover and thin front matter (``front``: more text on its first page, e.g. an
+    ISBN), then full pages of text."""
+    return _pdf(path, [(0, 1), (1, 0), (2, 0), (0, 0)] + [(lines, images)] * 12, marker=f"{path.stem} {front}")
 
 
 def _scanned(path: Path, pages: int = 8) -> Path:
@@ -372,3 +373,38 @@ def test_the_isbn_lookup_job_reproposes_a_dump_pdf_its_record_settles(libs, clea
     with session_scope() as db:
         item = db.get(type(item), item_id)
         assert _kind(db, item) == "comic"
+
+
+def test_a_fresh_text_pdf_with_an_isbn_reaches_the_lookup_and_its_record(libs, clean_cache, monkeypatch):  # noqa: F811
+    from app import jobs
+    from app.models import OrganizeItem
+    from app.services import isbn_lookup
+    from tests.test_v0_56_isbn_lookup import Ctx
+
+    path = _novel(_dump(libs, "Lea Fox - North Lights.pdf"), front="ISBN 978-0-306-40615-7")
+    with session_scope() as db:
+        comic, item = _propose(db, path)
+        assert comic.isbn == ISBN and comic.format == "book" and comic.isbn_lookup is None
+        # the existing lookup of Dump books asks for it (no lookup of its own here)
+        assert comic.id in set(db.scalars(isbn_lookup.dump_books_query().with_only_columns(Comic.id)))
+        cid, item_id = comic.id, item.id
+    record = {"title": "North Lights", "subjects": ["Comics & Graphic Novels / Science Fiction"]}
+
+    def fetched(db, source, isbn, *, fresh=False):  # the catalogue's answer, stored as record() stores it
+        if source != "openlibrary":
+            return None
+        _record(db, isbn, source, record)
+        return record
+
+    monkeypatch.setattr(isbn_lookup, "record", fetched)
+    jobs.HANDLERS["isbn_lookup"](Ctx(), {"comic_ids": [cid]})  # the real ask and apply
+    with session_scope() as db:
+        item, comic = db.get(OrganizeItem, item_id), db.get(Comic, cid)
+        assert comic.isbn_lookup == "found"
+        assert _kind(db, item) == "comic" and item.format != "book"
+        assert text_pdf.card(db, item, comic) == text_pdf.REASON_ISBN_COMIC
+    # another file of that ISBN: its scan already reads the stored record, so scan and proposal agree
+    other = _novel(_dump(libs, "Lea Fox - North Lights (2nd copy).pdf"), front="ISBN 978-0-306-40615-7")
+    with session_scope() as db:
+        comic, item = _propose(db, other)
+        assert comic.format != "book" and _kind(db, item) == "comic"

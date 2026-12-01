@@ -692,7 +692,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
     if parsed.month:  # "Title_001_195211": the cover month (only a name that says one sets it)
         values["month"] = parsed.month
     kind = content_kind(library, path)
-    if kind == "comic" and text_pdf.scanned_as_book(db, library, path, comic):
+    if kind == "comic" and text_pdf.scanned_as_book(db, library, path, comic, pdf_text):
         kind = KIND_BOOK  # 1.3: a Dump PDF with text on its pages, or a catalogue's book (services/text_pdf.py)
     book_author = None
     if kind == KIND_BOOK:  # 0.51: a book in a comic archive is named like a book (author, title), not like an issue
