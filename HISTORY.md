@@ -35,6 +35,7 @@ the 0.x versions below are the history before it.
 - Renaming or deleting a tag on the Tags page changes only that tag: a ComicVine character, team or story arc of the same name stays, and a deleted tag no longer keeps the character of that name away from later ComicVine matches. Rename and delete are offered only for tags.
 - One issue number in years more than a year apart (two annuals, an issue of a relaunch) is no longer shown as a lower-quality version of the other, in the Dump and on the series page; collected editions keep comparing their printings as before.
 - The old "Tag cleanup proposals" code (hidden since "Tidy tags") is gone; deleting the tags of an AI duplicate proposal uses the Tags page's bulk delete.
+- Dependency updates: the backend (FastAPI 0.165, SQLAlchemy 2.1.9, httpx 0.29, the Anthropic SDK 2.14, pydantic-settings, pypdfium2 and yt-dlp 2026.11.23 for YouTube subtitles), the frontend (Tiptap 3.35, TanStack Query, lucide-react, Vite 8.4 and the React plugin) and the actions that build the Docker image.
 
 ## 1.2 (2026-11-29)
 

@@ -698,10 +698,16 @@ def test_lookups_and_downloads_never_run_on_their_own(libs, fake, monkeypatch): 
 
 
 def test_the_ytdlp_module_runs_as_a_subprocess_without_the_network():
-    """The pinned yt-dlp is installed and runs as ``python -m yt_dlp`` (``--version``: no request)."""
+    """The pinned yt-dlp is installed and runs as ``python -m yt_dlp`` (``--version``: no request).
+
+    The pin is read from requirements.in, so a dependency update only has to change it there."""
     code, out, _err = yt._subprocess(["--version"], 60, None)
     assert code == 0 and out.decode().strip() == yt.version()
-    assert yt.version() == "2026.10.26"
+    requirements = (Path(__file__).resolve().parents[1] / "requirements.in").read_text(encoding="utf-8")
+    pins = [line.split("#", 1)[0].split("==", 1)[1].strip() for line in requirements.splitlines()
+            if line.startswith("yt-dlp") and "==" in line]
+    assert len(pins) == 1, "requirements.in pins yt-dlp exactly once"
+    assert yt.version() == pins[0]
 
 
 def test_one_ytdlp_run_at_a_time(fake, monkeypatch):
