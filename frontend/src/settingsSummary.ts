@@ -99,12 +99,7 @@ export function kindVoteLabel(v: (typeof KIND_VOTE_MODES)[number], t: Translate)
 export function kindVoteWhyNot(s: Settings, t: Translate): string {
   const mode = s.ai_kind_vote ?? "unsure";
   if (mode === "off") return "";
-  const none = providersWhyNot(s, t);
-  if (none) return none;
-  if ((mode === "always" || mode === "unsure") && !s.auto_ai_fill) {
-    return t("“AI fills new comics, manga and books” is off: only the button on a Dump card asks");
-  }
-  return "";
+  return providersWhyNot(s, t);
 }
 
 /** 0.46: why "ComicVine may overwrite metadata from the files" does nothing ("" = it applies) */

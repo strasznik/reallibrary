@@ -499,9 +499,9 @@ answers first: the ISBN lookup asks every Dump file with an ISBN (a file not pro
 `isbn_lookup.kind_only`: nothing filled, `Comic.isbn_lookup` untouched), the job `dump_kind_check` (AI lane, hourly
 from the scheduler, `Comic.kind_checked`) searches ComicVine for a book-looking file only when the other votes leave it
 open or argue (a capped number per run, through the client's budget, pauses and cache, nothing applied to the file)
-and then asks the AI by the setting `ai_kind_vote` (always / unsure, the default / click / off; the background modes
-only while `auto_ai_fill` is on, like the other background AI questions, else only the card's button; a daily cap for
-the background questions, no file read, no cover). A new vote re-proposes the file. This changes 0.28's "books never use
+and then asks the AI by the setting `ai_kind_vote` (always / unsure, the default: only a PDF or an EPUB left open, or
+a file whose votes argue, never a plain comic archive / click / off; the setting alone decides, with a provider; a daily
+cap for the background questions and "Pause background work", no file read, no cover). A new vote re-proposes the file. This changes 0.28's "books never use
 ComicVine" for one thing only: a search by name to tell a book-looking Dump file from a comic.
 `models.KIND_FORMATS` lists the formats per kind; `COLLECTED_FORMATS` (tpb, omnibus: issues
 inside → OCR, coverage) vs `VOLUME_FORMATS` (+ manga). `NO_COMICVINE_KINDS` = artbook, book, audiobook, video,

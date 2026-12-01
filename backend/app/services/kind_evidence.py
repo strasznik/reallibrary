@@ -123,6 +123,12 @@ def combine(votes: list[Vote]) -> Decision:
     return Decision(kind=kind, certainty=len(sources), sources=sources)
 
 
+def weak_disagree(votes: list[Vote]) -> bool:
+    """Votes of different kinds among the weak ones (comic and manga agree): the file's evidence argues."""
+    kinds = {family(v.kind) for v in votes if v.strength == WEAK and v.kind in KINDS}
+    return len(kinds) > 1
+
+
 # --- where votes may decide ---------------------------------------------------------------------------------------
 
 def _parts(library: Library, path: Path) -> tuple[str, ...] | None:

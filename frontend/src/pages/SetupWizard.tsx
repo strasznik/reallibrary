@@ -182,7 +182,7 @@ const gb = (n: number | null | undefined) => (n ? `${(n / 1024 ** 3).toFixed(1)}
 /** 1.4: the hint under each mode of "AI checks what a Dump file is" */
 function kindVoteHint(v: (typeof KIND_VOTE_MODES)[number]): string {
   if (v === "always") return t("Every new Dump file outside the hint folders: one short question each.");
-  if (v === "unsure") return t("Only when ComicVine and the ISBN catalogue leave it open or disagree (recommended).");
+  if (v === "unsure") return t("PDF and EPUB files that ComicVine and the ISBN catalogue leave open, and files whose sources disagree; not plain CBZ comics (recommended).");
   if (v === "click") return t("Only when you press “Ask the AI” on a Dump card.");
   return t("Never; the other sources and your choice decide.");
 }

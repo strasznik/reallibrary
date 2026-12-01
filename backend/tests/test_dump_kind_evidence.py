@@ -319,7 +319,7 @@ def _setup_sources(db, *, mode="unsure", cv=True):
                                                      "enabled": True}])
     settings_store.set_setting(db, "comicvine_api_key", "test-key" if cv else "")
     settings_store.set_setting(db, "comicvine_auto", cv)
-    settings_store.set_setting(db, "auto_ai_fill", True)
+    settings_store.set_setting(db, "auto_ai_fill", False)  # not needed: ai_kind_vote alone decides
 
 
 class JobCtx:
@@ -440,10 +440,10 @@ def test_the_modes_of_the_ai_question(libs, monkeypatch):  # noqa: F811
         dump_kind_check.forget_mode()
         _result, asked = _run(monkeypatch, None, ids=[cid])
         assert asked == [], mode
-    with session_scope() as db:  # the automatic AI off: only the card's button
+    with session_scope() as db:  # the setting alone decides, also with the automatic AI fill off
         settings_store.set_setting(db, "ai_kind_vote", "always")
         settings_store.set_setting(db, "auto_ai_fill", False)
-        assert dump_kind_check.ai_mode(db) == "click"
+        assert dump_kind_check.ai_mode(db) == "always"
     with session_scope() as db:  # no provider: off whatever is stored
         settings_store.set_setting(db, "ai_kind_vote", "always")
         settings_store.set_setting(db, "ai_providers", [])
@@ -548,3 +548,32 @@ def test_the_card_claims_the_certainty_only_where_the_proposal_goes(libs):  # no
         organizer.propose(db, comic)
         db.flush()
         assert ke.card(db, item, comic)["decision"]["followed"] is True
+
+
+def test_unsure_asks_about_pdfs_and_arguing_files_never_a_plain_comic_archive(libs, monkeypatch):  # noqa: F811
+    plain = make_cbz(_dump(libs, "Moss Harbour 004 (2020).cbz"))
+    arguing = make_cbz(_dump(libs, "Moss Harbour 005 (2021).cbz"))
+    with session_scope() as db:
+        _setup_sources(db, mode="unsure", cv=False)
+        a, _ = _propose(db, plain)
+        b, _ = _propose(db, arguing)
+        b.isbn = ISBN  # a catalogue "book" for a comic archive: weak, but it argues with the archive's pictures
+        _record(db, ISBN, "openlibrary", {"title": "x", "subjects": ["Fiction"]})
+        assert not dump_kind_check.asks_when_unsure(db, a, ke.decide(db, a))
+        assert ke.weak_disagree(ke.votes(db, b)) and dump_kind_check.asks_when_unsure(db, b, ke.decide(db, b))
+        ids = [a.id, b.id]
+    _result, asked = _run(monkeypatch, None, [{"kind": "comic", "confidence": 0.9}], ids=ids)
+    assert [x["file_name"] for x in asked] == ["Moss Harbour 005 (2021).cbz"]
+    with session_scope() as db:
+        assert db.get(Comic, ids[0]).kind_checked and "ai" not in ke.stored(db.get(Comic, ids[0]))
+        settings_store.set_setting(db, "ai_kind_vote", "always")
+        db.get(Comic, ids[0]).kind_checked = False
+    dump_kind_check.forget_mode()
+    _result, asked = _run(monkeypatch, None, [{"kind": "comic", "confidence": 0.9}], ids=[ids[0]])
+    assert len(asked) == 1  # "always" asks about every such file
+
+
+def test_weak_votes_disagree():
+    assert not ke.weak_disagree([v("file", "comic", W), v("ai", "manga", W), v("isbn", None, W)])
+    assert ke.weak_disagree([v("file", "comic", W), v("isbn", "book", W)])
+    assert not ke.weak_disagree([v("file", "comic", W), v("isbn", "book", S)])

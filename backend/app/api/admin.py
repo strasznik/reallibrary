@@ -374,7 +374,7 @@ def after_settings_saved(db: Session, body: dict, before: dict) -> None:
         from ..services.client_ip import forget_proxies
 
         forget_proxies()  # 0.70: the saved list counts at once
-    if {"ai_kind_vote", "auto_ai_fill", "comicvine_auto", "comicvine_api_key", "ai_providers"} & set(body):
+    if {"ai_kind_vote", "comicvine_auto", "comicvine_api_key", "ai_providers"} & set(body):
         from ..services import dump_kind_check
 
         dump_kind_check.forget_mode()

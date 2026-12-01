@@ -14,8 +14,9 @@ cheapest first, each source once:
    is a strong vote only when the file's publisher or an issue of its number and year confirms it (novels and their
    comic adaptations share titles); nothing is applied to the file (no ``apply_cv``, no sidecar).
 3. **The AI** (``ask``), by the setting ``ai_kind_vote``: "always" (every such file), "unsure" (default: only when
-   the steps above leave it open or argue), "click" (only the user's button on the card), "off"; the two background
-   modes only while "AI fills new comics, manga and books" is on (else only the button). One short question
+   the steps above leave it open and the file is a PDF or an EPUB, or its votes argue: a comic archive with nothing
+   against it is not asked, ``asks_when_unsure``), "click" (only the user's button on the card), "off"; the setting
+   alone decides, with a switched-on provider, the daily limit and "Pause background work". One short question
    from what the database knows (names, folder, numbers, the catalogue's subjects, the text-layer measures, the
    ComicVine volume found): no file is read, no cover, no web search. At most ``AI_DAILY`` background questions a day;
    every call leaves its AI usage row (the job type and the file). Needs a switched-on provider.
@@ -56,19 +57,14 @@ NOT_IN_DUMP = "This file is not waiting in the Dump"
 
 
 def ai_mode(db: Session) -> str:
-    """The mode in effect: "off" when no AI provider is switched on; the background modes ("always", "unsure") only
-    while the automatic AI is on ("AI fills new comics, manga and books", ``auto_ai_fill``, the switch the other
-    background AI questions follow), else only the card's button ("click")."""
+    """The mode in effect: the setting alone decides (also with "AI fills new comics, manga and books" off); "off"
+    when no AI provider is switched on."""
     from ..settings_store import get_setting
     from .ai_fill import providers_for
 
     mode = get_setting(db, SETTING)
     mode = mode if mode in MODES else DEFAULT_MODE
-    if mode == "off" or not providers_for(db):
-        return "off"
-    if mode in ("always", "unsure") and not get_setting(db, "auto_ai_fill"):
-        return "click"
-    return mode
+    return "off" if mode == "off" or not providers_for(db) else mode
 
 
 _mode_cache: tuple[float, str] = (0.0, "off")
@@ -321,6 +317,22 @@ def answer_of(data) -> dict:
 
 # --- the job ------------------------------------------------------------------------------------------------------
 
+UNSURE_EXTS = (".pdf", ".epub", ".kepub")  # file types both books and comics often come as
+
+
+def asks_when_unsure(db: Session, comic: Comic, decision: ke.Decision) -> bool:
+    """The "unsure" mode asks the AI when no strong vote decides and either the file is a PDF or an EPUB, or its
+    votes argue (strong ones in conflict, weak ones of different kinds). A comic archive (CBZ, CBR, CB7, CBT) with
+    nothing against it is not asked: its pictures are its own evidence."""
+    from .books import file_ext
+
+    if decision.conflict:
+        return True
+    if decision.kind is not None:
+        return False
+    return file_ext(comic.file_name) in UNSURE_EXTS or ke.weak_disagree(ke.votes(db, comic))
+
+
 def _book_looking(db: Session, item: OrganizeItem | None, comic: Comic) -> bool:
     library = db.get(Library, item.library_id) if item is not None and item.library_id else None
     return (library is not None and library.kind == KIND_BOOK) or comic.format == KIND_BOOK
@@ -400,7 +412,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
                 decision = ke.decide(db, comic)
         has_ai = "ai" in ke.stored(comic)
         want_ai = clicked or (mode == "always" and not has_ai) or (
-            mode == "unsure" and not has_ai and decision.kind is None)
+            mode == "unsure" and not has_ai and asks_when_unsure(db, comic, decision))
         if want_ai and done and chain is not None:
             if ai_left is not None and ai_left <= 0:
                 ai_stop = f"the daily limit of {AI_DAILY} AI questions is reached"
