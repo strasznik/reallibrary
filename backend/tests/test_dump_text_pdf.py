@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db import session_scope
 from app.models import KIND_MAGAZINE, Comic, IsbnCache, Library, utcnow
@@ -60,6 +60,23 @@ def _pdf(path: Path, pages: list[tuple[int, int]], marker: str = "") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(out.getvalue())
     return path
+
+
+@pytest.fixture(autouse=True)
+def _forget_rows(libs):  # noqa: F811
+    """The test database is shared by the whole run: the rows and files these tests made go again, so the Dump of
+    later tests does not grow (a listing capped at a few hundred items would miss their own files)."""
+    from app.models import OrganizeItem
+
+    with session_scope() as db:
+        last = db.scalar(select(func.max(Comic.id))) or 0
+    yield
+    with session_scope() as db:
+        for comic in db.scalars(select(Comic).where(Comic.id > last)):
+            for item in db.scalars(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id)):
+                db.delete(item)
+            Path(comic.path).unlink(missing_ok=True)
+            db.delete(comic)
 
 
 def _novel(path: Path, lines: int = 20, images: int = 0, front: str = "") -> Path:
