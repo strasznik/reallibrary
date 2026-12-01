@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.3 (2026-12-01)
+
 ### Features
 - Tags are universes: a tag names the universe, the franchise or the main character an item belongs to ("Spider-Man", "Hulk", "Power Rangers", "Star Wars", "Wiedźmin" on a Polish install), the same for comics, manga and books. A shared list of well-known universes with their other spellings, translations and main characters ships with the app (`app/data/universe_tags.json`, open to pull requests). New items get the tags of the universes their series name names ("The Amazing Spider-Man" → Spider-Man, "She-Hulk" stays She-Hulk), books by their series' universe; ComicInfo.xml tags come in as the universes they name or as tags you already use; tag suggestions offer universes and your own tags instead of every character. Characters, teams, places, story arcs and genres from ComicVine and ComicInfo.xml stay as details of each comic, and the Tags page lists tags only ("Show details too" shows the rest).
 - Tags page → "Tidy tags: universes only" (admins): a preview of what the rule changes in the tags you have (merged into their universe, removed, added from series names, kept because you wrote or edited them), with options for book subjects and your own spellings; names the shared list does not know can be ticked to stay as your tags. One job does it, logs every change and can be undone.
