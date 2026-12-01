@@ -104,6 +104,15 @@ def proposed_kind(db: Session, comic: Comic) -> str:
         return KIND_MAGAZINE
     if kind == "artbook" or comic.format == "artbook":  # an artbook's format is "book" too since 0.28: kind first
         return "artbook"
+    from .text_pdf import verdict
+
+    # 1.3: a lone Dump PDF: the ISBN's catalogue record, else its text layer (services/text_pdf.py); a book the
+    # file's own evidence shows stays one
+    said = verdict(db, comic)[0]
+    if said in (KIND_COMIC, KIND_MANGA) and not evident_book(db, comic, FMT_BOOK):
+        return KIND_MANGA if said == KIND_MANGA or looks_like_manga(db, comic) else "comic"
+    if said == KIND_BOOK:
+        return "book"
     if comic.format == "book" or kind == "book" or evident_book(db, comic):
         return "book"
     return KIND_MANGA if looks_like_manga(db, comic) else "comic"
@@ -1025,6 +1034,9 @@ def fit_format_to_library(db: Session, item: OrganizeItem) -> None:
     one), whatever a series lead, a sibling or an earlier edit said (tpb, issue, ...). The
     other way round (0.27): a "book" going to Comics or Manga gets the format detection gives the file, and so
     does a story arc going to Manga (0.28)."""
+    from .text_pdf import follow_format
+
+    follow_format(db, item)  # 1.3: the user's comic format first, over a book proposal of the lone-PDF rule
     library = db.get(Library, item.library_id) if item.library_id else None
     if library is not None and library.kind == KIND_MAGAZINE:  # the file type decides
         from .magazines import magazine_format

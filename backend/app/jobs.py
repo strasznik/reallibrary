@@ -3481,11 +3481,13 @@ def _isbn_lookup(ctx: JobContext, params: dict) -> str:
                     for other in ai_fill.share_with_formats(db, comic):
                         save_sidecar(db, other)
                     save_sidecar(db, comic)
-                    if comic.library.is_dump:  # the Dump card shows it (author folder, publisher, year)
-                        from .services.organizer import propose
+                # the Dump card shows it (author folder, publisher, year); 1.3: a record found also says whether a
+                # lone Dump PDF is a book or a comic (services/text_pdf.py), even when it filled nothing
+                if comic.library.is_dump and (outcome["filled"] or answer["records"]):
+                    from .services.organizer import propose
 
-                        with db.no_autoflush:
-                            propose(db, comic)
+                    with db.no_autoflush:
+                        propose(db, comic)
 
             try:
                 with dump_guard(db, comic):  # a Dump book: an accept cannot move it meanwhile

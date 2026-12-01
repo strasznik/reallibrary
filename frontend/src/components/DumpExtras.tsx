@@ -57,13 +57,22 @@ export function BookAttachmentChip({ item }: { item: Pick<DumpItem, "book_attach
   );
 }
 
-/** 1.3: why a lone Dump PDF is proposed as a book (backend services/text_pdf.py): its pages hold text, a scanned
- * comic's do not. Shown only while the proposal goes to Books on its own (never over the user's library choice). */
+/** 1.3: why a lone Dump PDF is proposed as a book or a comic (backend services/text_pdf.py): the catalogue record
+ * of its ISBN, else the text on its pages (a scanned comic has none). Shown only while the proposal goes there on its
+ * own (never over the user's library or format choice). */
 export function BookReasonChip({ item }: { item: Pick<DumpItem, "book_reason"> }) {
-  if (item.book_reason !== "text_pdf") return null;
+  const reason = item.book_reason;
+  if (!reason) return null;
+  const isbn = reason === "isbn_book" || reason === "isbn_comic";
+  const label = reason === "isbn_book" ? t("ISBN: the catalogue says book")
+    : reason === "isbn_comic" ? t("ISBN: the catalogue says comic")
+    : t("PDF with text on its pages - looks like a book");
+  const title = isbn
+    ? t("The book catalogue's record of its ISBN files it this way (comics carry ISBNs too, so the catalogue's category decides): accept it, or choose another library")
+    : t("Proposed as a book because its pages hold text (a scanned comic has none): accept it, or choose another library");
   return (
-    <span className="chip chip-small chip-warn" title={t("Proposed as a book because its pages hold text (a scanned comic has none): accept it, or choose another library")}>
-      <BookOpen size={12} aria-hidden /> {t("PDF with text on its pages - looks like a book")}
+    <span className="chip chip-small chip-warn" title={title}>
+      <BookOpen size={12} aria-hidden /> {label}
     </span>
   );
 }
