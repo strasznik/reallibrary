@@ -260,6 +260,12 @@ export default function ComicPage() {
             {" / "}
             <Link to={`/series/${c.series_id}`}>{seriesLabel(c)}</Link>
             {c.series_brief && <SeriesMeta s={c.series_brief} marks={false} />}
+            {c.edition_line && (
+              <span className="muted small" title={t("The edition line this file belongs to; its series is the run it reprints")}>
+                {" · "}
+                {t("line: {name}", { name: c.edition_line })}
+              </span>
+            )}
           </>
         )}
       </div>

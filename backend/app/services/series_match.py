@@ -571,8 +571,8 @@ def _issue(rec: Rec, runs: list[RunInfo], line: Line) -> Decision:
         # possible, but early or late for a run nobody holds an issue of: it may be a run nobody listed
         return Decision("abstain", None, run.start, "none", [f"its year is off the usual pace of the {run.start} run"],
                         candidates)
-    return _to_run(rec, runs, run.start, "medium", [f"its number and year fit the {run.start or 'held'} run"], line,
-                   run)
+    why = f"its number and year fit the {run.start} run" if run.start else "its number and year fit the issues held"
+    return _to_run(rec, runs, run.start, "medium", [why], line, run)
 
 
 def _issue_gap(rec: Rec, run: RunInfo) -> float | None:
@@ -623,7 +623,8 @@ def check(rec: Rec, run: RunInfo) -> tuple[str | None, list[str]]:
             return None, []
         if _issue_gap(rec, run) is None:
             what = f"#{rec.number:g} of {rec.year}" if rec.number is not None else f"an issue of {rec.year}"
-            return "impossible", [f"{what} cannot be an issue of the {run.start or 'held'} run"]
+            return "impossible", [f"{what} cannot be an issue of the {run.start} run" if run.start
+                                  else f"{what} does not fit the issues this series holds"]
         return None, []
     year = _range_year(rec, line.head)
     if year is not None and run.start is not None and abs(year - run.start) > EARLY_SLACK:

@@ -18,6 +18,7 @@ import CoverZoom from "../components/CoverZoom";
 import ComboInput, { useSuggestions } from "../components/ComboInput";
 import { Confirm, TrashNote } from "../components/Modal";
 import RunInfoLine from "../components/RunInfo";
+import RunMatchLine, { runGate } from "../components/RunMatch";
 import { AttachmentChip, BookAttachmentChip, BookAttachmentNote, DumpExtrasNote, KindEvidenceRow } from "../components/DumpExtras";
 import { MagazineChip, MagazineNote } from "../components/DumpMagazine";
 import { booksLibraryId } from "../magazine";
@@ -579,7 +580,7 @@ export default function DumpPage() {
   // 0.50 item A: accepting frames the AI has not checked for series runs asks first
   const [uncheckedConfirm, setUncheckedConfirm] = useState<{ ids: number[]; allow: number[]; frames: number; versions?: string[]; owner?: boolean } | null>(null);
   // true when the server took the change: a field that failed goes back to the server's value
-  const patch = async (item: DumpItem, changes: Partial<DumpItem> & { keep_library?: boolean; own_book?: boolean }, alone = false): Promise<boolean> => {
+  const patch = async (item: DumpItem, changes: Partial<DumpItem> & { keep_library?: boolean; own_book?: boolean; run_choice?: string }, alone = false): Promise<boolean> => {
     if (analysing(item)) {
       toast(t("This file is still being analysed; edit it once its proposal is shown"), "error");
       return false;
@@ -708,6 +709,21 @@ export default function DumpPage() {
   /** ``asVersions`` (0.59): "itemId:bookId": the file joins that library book as another quality version */
   // 0.79 (an unneeded question): a magazine name hint is no extra question on accept; the card's chip shows it
   const apply = (ids: number[], allowDuplicates: number[] = [], uncheckedOk = false, asVersions: string[] = []) => {
+    // a series is a run: a file whose run is uncertain waits for the pick on its card; one that cannot belong to
+    // the run of its target series is accepted only after "accept anyway"
+    const gate = runGate(ids.map((id) => data?.items.find((i) => i.id === id)).filter((i): i is DumpItem => !!i));
+    if (gate.waiting.length) {
+      toast(t("{n} file(s) wait for your choice of run: pick the series on their cards", { n: gate.waiting.length }), "error");
+      const wait = new Set(gate.waiting.map((i) => i.id));
+      ids = ids.filter((id) => !wait.has(id));
+      if (!ids.length) return;
+    }
+    const allowRuns = gate.impossible.map((i) => i.id);
+    if (allowRuns.length) {
+      const first = gate.impossible[0];
+      const why = (first.match?.check?.reasons ?? []).map((r) => serverText(r)).join("; ");
+      if (!window.confirm(t("{n} file(s) cannot belong to the run of the series they go to ({file}: {reason}). Accept anyway?", { n: allowRuns.length, file: first.comic.file_name, reason: why }))) return;
+    }
     if (!uncheckedOk) {
       const unchecked = uncheckedFrames(ids);
       if (unchecked.length) {
@@ -726,7 +742,7 @@ export default function DumpPage() {
       ids,
       hide: ids.map((id) => data?.items.find((i) => i.id === id)?.comic.id).filter((c): c is number => c != null),
       url: "/dump/apply",
-      body: { item_ids: ids, write_comicinfo_items: embedIds, allow_duplicates: allowDuplicates, unchecked_ok: uncheckedOk, as_versions: asVersions },
+      body: { item_ids: ids, write_comicinfo_items: embedIds, allow_duplicates: allowDuplicates, unchecked_ok: uncheckedOk, as_versions: asVersions, allow_runs: allowRuns },
       until: Date.now() + UNDO_SECONDS * 1000,
     };
     queue(p);
@@ -965,6 +981,7 @@ export default function DumpPage() {
                   onSave={(v) => patch(item, { series: v }, alone)}
                   wide
                   suggest={{ field: "series", libraryId: item.library_id }}
+                  onPickRow={(name, key) => patch(item, { series: name, run_choice: `s:${key}` }, true)}
                 />
                 <EditableField
                   label={lib?.kind === "magazine" ? t("Issue number") : t("Number / volume")}
@@ -1032,7 +1049,10 @@ export default function DumpPage() {
               → {lib?.name}: <code>{relDest}</code>
             </div>
           )}
-          <ExistingSeries item={item} onTakeName={(name) => patch(item, { series: name }, alone)} />
+          {!(item.match?.uncertain || item.match?.target) && (
+            <ExistingSeries item={item} onTakeName={(name) => patch(item, { series: name }, alone)} />
+          )}
+          <RunMatchLine item={item} onChoose={(choice) => patch(item, { run_choice: choice }, true)} />
           <RunInfoLine info={item.run_info} />
           <DumpExtrasNote items={[item]} />
           <BookAttachmentNote item={item} />
@@ -2073,6 +2093,7 @@ function EditableField({
   inputMode,
   suggest,
   hint,
+  onPickRow,
 }: {
   label: string;
   /** shown after the label (0.43: the "AI" hint of a publisher the AI filled in) */
@@ -2085,6 +2106,8 @@ function EditableField({
   inputMode?: "numeric";
   /** a list to pick from (publishers, the series of the target library): a click shows it, typing filters it */
   suggest?: { field: "publisher" | "series" | "author" | "cycle" | "universe"; libraryId?: number | null; kind?: "book" };
+  /** a list row with a key of its own was picked (a series: its id, the run among series of one name) */
+  onPickRow?: (value: string, key: string) => void | boolean | Promise<void | boolean>;
 }) {
   const [draft, setDraft] = useState(value ?? "");
   const [prev, setPrev] = useState(value);
@@ -2117,7 +2140,14 @@ function EditableField({
           {label}
           {hint}
         </span>
-        <ComboInput value={draft} options={options} placeholder={placeholder} onChange={setDraft} onPick={save}
+        <ComboInput value={draft} options={options} placeholder={placeholder} onChange={setDraft}
+                    onPick={(v, key) => {
+                      if (key && onPickRow) {
+                        saved.current = v;
+                        return void onPickRow(v, key);
+                      }
+                      return void save(v);
+                    }}
                     onBlur={commit} onKeyDown={enter} aria-label={label} />
       </div>
     );

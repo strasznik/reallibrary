@@ -9,6 +9,21 @@ export type Translate = (text: string, params?: Record<string, string | number |
 
 /** more specific first where two patterns can match one message */
 export const SERVER_MESSAGE_PATTERNS = [
+  // a series is a run: the run matcher's reasons and checks (backend services/series_match.py, run_match.py,
+  // series_report.py)
+  "its collected list names the {year} run, this is the {run} run",
+  "its collected list names the {year} run",
+  "#{n} is within its {count} issues",
+  "#{n} is beyond its {count} issues",
+  "ComicInfo volume {year}",
+  "its number and year fit the {year} run",
+  "its year is off the usual pace of the {year} run",
+  "#{n} of {year} cannot be an issue of the {run} run",
+  "an issue of {year} cannot be an issue of the {run} run",
+  "printed in {year}: it cannot reprint issues of the {run} run",
+  "printed in {year}, before the {run} run of its series began",
+  "collects up to #{n}, the {run} run has {count} issues",
+  "the target shows ({year}) but its files are the {run} run: check its year",
   // setup wizard: folders (backend/app/services/setup.py check_path, plan_libraries, make_folders, apply_disk)
   "Folders overlap: \"{first}\" ({path}) and \"{second}\" ({other})",
   "The trash folder overlaps \"{name}\" ({path})",

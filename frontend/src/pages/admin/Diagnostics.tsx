@@ -205,6 +205,7 @@ const IO_SOURCE_LABELS: Record<string, string> = {
   dump_apply: "Dump: move to library",
   dump_actions: "Dump: your changes",
   duplicates: "Duplicate search",
+  series_report: "Series report",
   backup: "Backup",
   restore: "Backup restore",
   refresh_comic: "Re-reading a comic",

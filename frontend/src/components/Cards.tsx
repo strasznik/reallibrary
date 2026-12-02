@@ -94,7 +94,8 @@ export function ComicCard({
     : [num, comic.title].filter(Boolean).join(": ") || seriesLabel(comic);
   // 0.77: a magazine issue shows its cover date ("05/2024") where a comic shows its year
   const when = comic.library_kind === "magazine" ? coverDate(comic.year, comic.month) || null : comic.year;
-  const sub = inSeries ? [authors?.join(", "), when] : [num, when];
+  // an edition filed in its run under the run's name keeps its line ("Example Hero by Ann Writer")
+  const sub = inSeries ? [comic.edition_line, authors?.join(", "), when] : [num, when];
   const body = (
     <>
       <div className="card-cover">
