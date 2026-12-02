@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { BookMarked, Circle, CircleCheck, EyeOff, Pencil, Trash2 } from "lucide-react";
+import { BookMarked, Circle, CircleCheck, EyeOff, Inbox, Pencil, Trash2 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api } from "../api";
 import { useUser } from "../App";
@@ -10,6 +10,7 @@ import { Confirm } from "./Modal";
 import { useRun, useToast } from "./Toast";
 import { t } from "../i18n";
 import { bulkTrashToast, type BulkTrashResult } from "../trashToast";
+import { backToDumpToast, type BackToDumpResult } from "../backToDump";
 
 export type { BulkTrashResult };
 
@@ -36,16 +37,17 @@ export function useBulkSelection() {
   return { active, ids, toggle, selectAll, start, stop };
 }
 
-/** Sticky action bar shown while selecting: count, bulk edit, mark read/unread, move to trash (admins), cancel.
- *  ``onTrashed`` (0.43): after "Move to trash", with the answer and the ids sent (a page whose last comics went
- *  can leave). */
-export function BulkBar({ ids, onDone, onTrashed, shelves, books, hides }: { ids: Set<number>; onDone: () => void; onTrashed?: (res: BulkTrashResult, ids: number[]) => void; shelves?: boolean; books?: boolean; /** an in-place library: "remove" hides the items (files stay) */ hides?: boolean }) {
+/** Sticky action bar shown while selecting: count, bulk edit, mark read/unread, back to the Dump and move to trash
+ *  (admins), cancel. ``onTrashed`` (0.43): after "Move to trash", with the answer and the ids sent (a page whose last
+ *  comics went can leave). ``toDump``: the items may go back to the Dump (backToDump.ts ``canGoBackToDump``). */
+export function BulkBar({ ids, onDone, onTrashed, shelves, books, hides, toDump }: { ids: Set<number>; onDone: () => void; onTrashed?: (res: BulkTrashResult, ids: number[]) => void; shelves?: boolean; books?: boolean; /** an in-place library: "remove" hides the items (files stay) */ hides?: boolean; toDump?: boolean }) {
   const qc = useQueryClient();
   const run = useRun();
   const toast = useToast();
   const user = useUser();
   const [editing, setEditing] = useState(false);
   const [trashing, setTrashing] = useState(false);
+  const [dumping, setDumping] = useState(false);
   const [shelving, setShelving] = useState(false); // 0.56: books (Books libraries): statuses and own shelves
   const [busy, setBusy] = useState(false);
   const n = ids.size;
@@ -83,6 +85,12 @@ export function BulkBar({ ids, onDone, onTrashed, shelves, books, hides }: { ids
           <Circle size={14} /> {t("Mark as unread")}
         </button>
         <BulkListButtons kind="comic" ids={[...ids]} disabled={busy} onDone={onDone} />
+        {user.is_admin && toDump && !hides && (
+          <button className="btn btn-small" disabled={!n || busy} onClick={() => setDumping(true)}
+                  title={t("Filed in the wrong place? The items go back to the Dump and get new proposals")}>
+            <Inbox size={14} /> {t("Back to the Dump ({n})", { n })}
+          </button>
+        )}
         {user.is_admin && (
           <button className="btn btn-small btn-danger-ghost" disabled={!n || busy} onClick={() => setTrashing(true)}>
             {hides ? <EyeOff size={14} /> : <Trash2 size={14} />} {hides ? t("Hide ({n})", { n }) : t("Move to trash ({n})", { n })}
@@ -94,6 +102,21 @@ export function BulkBar({ ids, onDone, onTrashed, shelves, books, hides }: { ids
       </div>
       {shelving && <BulkShelvesDialog ids={[...ids]} onClose={() => setShelving(false)} onDone={onDone} />}
       {editing && <BulkEditDialog ids={[...ids]} onClose={() => setEditing(false)} onSaved={onDone} books={books} />}
+      {dumping && (
+        <Confirm
+          title={t("Send {n} items back to the Dump?", { n })}
+          text={t("The files move into the Dump folder (a book with its other formats, versions and attachments) and leave their series. The Dump analyses them again and proposes places; nothing is filed until you accept. Reading progress, notes, highlights, lists and the fields you set by hand stay with them.")}
+          confirmLabel="Back to the Dump"
+          onConfirm={async () => {
+            const res = await api.post<BackToDumpResult>("/comics/back-to-dump", { comic_ids: [...ids] });
+            const shown = backToDumpToast(res, t);
+            toast(shown.text, shown.kind);
+            await qc.invalidateQueries();
+            onDone();
+          }}
+          onClose={() => setDumping(false)}
+        />
+      )}
       {trashing && (
         <Confirm
           title={hides ? t("Hide {n} items?", { n }) : t("Move {n} comics to the trash?", { n })}

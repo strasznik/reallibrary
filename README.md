@@ -89,6 +89,9 @@ player and an honest picture of what you own, *without ever taking anything away
   that is already in the library is held back and explained: identical bytes, the same original file (the library
   copy got metadata written into it, was converted or replaced since) or the same pages with other metadata.
   Keep the library copy, replace it, or keep both.
+- **Back to the Dump.** An item filed into the wrong series goes back to the Dump from its page or the selection bar
+  (a book with all its formats, versions and attachments), is analysed again and waits for your accept of a new
+  proposal; reading progress, notes and the fields you set by hand stay with it.
 - **Publisher names made one.** A shared list of several hundred publishers of comics, manga, books, magazines,
   audiobooks and courses turns their spellings into one name ("Marvel Comics", "Marvel Worldwide" → "Marvel") and keeps
   imprints apart; placeholders such as "Unknown" mean no publisher. Existing names change only when you approve it.

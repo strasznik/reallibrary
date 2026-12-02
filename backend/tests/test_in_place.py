@@ -200,6 +200,9 @@ r = client.put(f"/api/own/comic/{hero}/note", json={"text": "my note", "base": N
 result["note"] = [r.status_code, r.text[:300]]
 r = client.get(f"/api/own/comic/{hero}", headers=H)
 result["note_read"] = [r.status_code, r.text[:300]]
+# "Back to the Dump": refused, nothing moves (no Dump here, and an in-place library never gives a file away)
+r = client.post("/api/comics/back-to-dump", json={"comic_ids": [hero]}, headers=H)
+result["back_to_dump"] = [r.status_code, r.text[:300]]
 # remove = hide (database only) and its restore
 r = client.post(f"/api/comics/{hero}/trash", json={}, headers=H)
 result["hide"] = [r.status_code, r.text[:300]]
@@ -332,6 +335,7 @@ def test_in_place_library_is_never_changed(tmp_path, read_only):
         assert "Notes Hero 001.cbz" in out["comics"]  # a user's own "My notes" folder is content here
         assert out["audiobooks"] == 1 and out["courses"] == 1 and out["podcasts"] == 1
         assert out["note"][0] == 200 and "my note" in out["note_read"][1]
+        assert out["back_to_dump"][0] == 400 and "in place" in out["back_to_dump"][1], out["back_to_dump"]
         assert out["hide"][0] == 200
         assert out["hidden_rows"] == 1  # still hidden after a forced scan; no second row for the file
         assert out["rows_after_hide"] == len(out["comics"])

@@ -163,6 +163,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "Moved {a} file(s) to the trash, {b} group(s) resolved", // trash_duplicates
   "Moved {a} comic(s) to the trash", // trash_comics
   "{a} waiting for the Dump", // trash_comics
+  "Back in the Dump: {a} item(s), {b} file(s)", // back_to_dump
   "Moved {a} of {b} files", // reorganize_folders
   "Copied {a}; {b} could not be copied — still using the old folder {path} (retry to finish the move)", // move_thumbs
   "Moved {a}; {b} could not be copied — the old folder {path} was kept (retry to finish the move)", // move_thumbs
@@ -228,6 +229,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "{a} failed",
   "{a} renamed", // reorganize_folders: book files renamed
   "skipped {a}",
+  "not moved {a}", // back_to_dump
   "(of {a})",
   // a text to the end of the message: after every piece it may hold
   "Skipped (folder missing or empty): {list}", // scan

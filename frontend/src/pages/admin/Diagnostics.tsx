@@ -241,6 +241,7 @@ const IO_SOURCE_LABELS: Record<string, string> = {
   tag_cleanup: "Duplicate tags (AI)",
   dump_publishers: "Dump publishers (AI)",
   trash_comics: "Comics to the trash",
+  back_to_dump: "Back to the Dump",
   page_sizes: "Page sizes",
   fill_after_ban: "Web check of comics filled without ComicVine",
   cv_pending_fill: "ComicVine for comics the AI left open",

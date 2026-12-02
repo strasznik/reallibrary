@@ -38,6 +38,7 @@ import WebSources from "../components/WebSources";
 import { coverBody, headerCover, isCoverTile } from "../seriesCover";
 import { byYear, coverageOpenByDefault, missingInGroup, sortIssues } from "../magazine";
 import { MANAGED } from "../libraryMode";
+import { canGoBackToDump } from "../backToDump";
 
 const SECTION_ORDER: Format[] = ["issue", "one_shot", "unknown", "manga", "tpb", "omnibus", "story_arc", "artbook", "book"];
 /** A manga: its volumes first, then the chapters that came out after the last volume (same order as the server). */
@@ -626,6 +627,7 @@ export default function SeriesPage() {
       {select.active && (
         <BulkBar
           hides={!canAdd}
+          toDump={canGoBackToDump({ is_dump: false, library_kind: s.library_kind }, (s.capabilities ?? MANAGED).can_move_files)}
           ids={select.ids}
           onDone={select.stop}
           books={isBooks}

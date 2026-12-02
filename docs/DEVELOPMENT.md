@@ -324,6 +324,15 @@ These are the rules the app is built around. A change that breaks one needs a ve
   accepts, and only then `organizer.apply_item` moves the file (with its sidecar). Shared edits, a series lead and a
   shared publisher travel only inside the file's Dump *frame* (`organizer.frame_siblings` = the `dump_group_keys`
   partition: library + series key + language + run).
+- **Back to the Dump** (`services/back_to_dump.py`, job `back_to_dump`): the one way a library item re-enters the
+  Dump, on the user's click only. The file(s) move flat into the Dump hint folder of the library's kind (a book or a
+  magazine issue of several files: a title folder of its own, so its files are one Dump frame again), never the old
+  `Publisher/Series (Year)` folders (the Dump reads folders as hints). The row keeps its id (progress, highlights,
+  notes, locks); the series and book links and the old `OrganizeItem` are dropped (a new proposal is made from the
+  comic's own values by `dump_analyze`); `book_files.LOCK` is dropped from a group's files (it would read as "a book
+  of its own" in the Dump). Refused for in-place libraries, missing files (any file of the book), trashed items, a
+  library being moved and an item a queued or running file job names (`refusal`). Since this exists, a library
+  comic can become a Dump comic: a job that reads a library comic and writes later must not assume it stays one.
 - **Proposals, not automation.** Descriptions from ComicVine or AI, single fields from ComicVine and AI metadata are
   shown for approval and saved only by the user. Bulk fills (`fill_creators`, `fill_descriptions`) write pending rows to
   the `proposals` table; Admin → Updates lists them and only "Apply" writes them. AI endpoints only return suggestions;
@@ -540,7 +549,7 @@ the only jobs poller). Job progress lives in memory (`jobs._live`); never write 
 while the handler's session holds a write transaction.
 
 - **Lanes.** One *main* worker on purpose (sequential disk access, one writing job). Beside it: the *fast* lane
-  (`FAST_LANE`: `dump_apply`, `dump_actions`, the trash jobs) for jobs of milliseconds, so an accept never waits behind
+  (`FAST_LANE`: `dump_apply`, `dump_actions`, the trash jobs, `back_to_dump`) for jobs of milliseconds, so an accept never waits behind
   a long rewrite; the *AI* lane (`AI_LANE`) for jobs that mostly wait for an AI and read covers from the thumbnails
   cache only; the *media* lane (`MEDIA_LANE`) for ffmpeg / Whisper / yt-dlp work and saved web pages (`article_fetch`), one at a time. `jobs.lane_status` is
   a heartbeat per lane (Diagnostics).
@@ -853,6 +862,7 @@ The Dump (inbox):
   next request regroups only those keys (`_patch`); an unknown write means a full pass. A write that bypasses the ORM
   must call `dump_cache.invalidate()` (or pass `described(...)` execution options on a bulk statement). `GET /dump`
   answers 304 to an unchanged ETag and pages by 20 frames. `services/dump_search.py` searches the snapshot.
+- `services/back_to_dump.py` - "Back to the Dump" of a library item (see *The Dump flow* in *Product rules*).
 - `services/dump_actions.py` (stored user edits), `services/dump_extras.py` (`Covers/` and `Attachments/` folders of a
   series), `services/dump_attachments.py` (a ZIP/RAR/7Z next to a Dump book is its attachment; marker words),
   `services/dump_book_frames.py` (every Dump file of ONE book - formats, versions, attachments - is one frame:

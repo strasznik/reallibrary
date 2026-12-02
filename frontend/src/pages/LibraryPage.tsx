@@ -25,6 +25,8 @@ import { SHELF_STATUSES, STATUS_LABELS } from "../reading";
 import { cx, KIND_LABELS, LANGUAGES } from "../util";
 import { getLang, t, tn } from "../i18n";
 import { useCapability } from "../components/useCapability";
+import { canGoBackToDump } from "../backToDump";
+import { MANAGED } from "../libraryMode";
 
 type View = "series" | "publishers" | "comics";
 
@@ -650,7 +652,8 @@ function ComicLibraryPage() {
             </Grid>
           )}
           <div ref={sentinel} style={{ height: 1 }} />
-          {select.active && <BulkBar ids={select.ids} onDone={select.stop} shelves={isBooks} books={isBooks} hides={library?.capabilities?.mode === "in_place"} />}
+          {select.active && <BulkBar ids={select.ids} onDone={select.stop} shelves={isBooks} books={isBooks} hides={library?.capabilities?.mode === "in_place"}
+                                      toDump={!!library && canGoBackToDump({ is_dump: library.is_dump, library_kind: library.kind }, (library.capabilities ?? MANAGED).can_move_files)} />}
         </>
       )}
     </div>

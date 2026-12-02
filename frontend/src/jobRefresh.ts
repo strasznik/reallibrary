@@ -63,6 +63,8 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   page_sizes: ["duplicates", "dump", "series-detail"],
   trash_duplicates: [...LIBRARY_JOB, ...TRASH, "duplicates"],
   trash_comics: [...LIBRARY_JOB, ...TRASH],
+  // "Back to the Dump": the item leaves its series for the Dump
+  back_to_dump: [...LIBRARY_JOB, "comic"],
   trash_purge: TRASH,
   tag_suggestions: ["tag-suggestions", "badges"],
   // 0.51: the user's click applies the answer to the proposals

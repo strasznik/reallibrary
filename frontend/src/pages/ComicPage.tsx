@@ -11,6 +11,7 @@ import {
   EyeOff,
   FileCode2,
   Image,
+  Inbox,
   Pencil,
   Sparkles,
   RefreshCw,
@@ -56,6 +57,7 @@ import { coverBody, offerOnComic } from "../seriesCover";
 import { editionShown } from "../bookLabels";
 import * as offline from "../offline";
 import { singleTrashToast, type TrashResult } from "../trashToast";
+import { backToDumpToast, canGoBackToDump, type BackToDumpResult } from "../backToDump";
 import { regularChoices, regularToast } from "../seriesDrop";
 import { isInPlace, MANAGED } from "../libraryMode";
 import { bytes, comicTitle, dateTime, formatLabel, ISBN_SOURCES, LANGUAGE_SOURCES, languageLabel, pagesHint, pagesLabel, qualityParts, cx, progressFraction, readState, seriesLabel, VOLUME_FORMATS } from "../util";
@@ -118,7 +120,7 @@ export default function ComicPage() {
   const { data: auth } = useQuery({ queryKey: ["auth"], queryFn: () => api.get<AuthStatus>("/auth/status"), staleTime: 60_000 });
   const run = useRun();
   const navigate = useNavigate();
-  const [dialog, setDialog] = useState<null | "edit" | "cover" | "match" | "trash" | "ai" | "convert">(null);
+  const [dialog, setDialog] = useState<null | "edit" | "cover" | "match" | "trash" | "ai" | "convert" | "dump">(null);
   const [regularMenu, setRegularMenu] = useState(false); // 0.48: "Special: yes" -> "Regular as: Issue / TPB / Omnibus"
   const pickAi = useAiProvider();
   const [aiProvider, setAiProvider] = useState<string | null>(null);
@@ -185,6 +187,18 @@ export default function ComicPage() {
     // 0.46: the last comic of its series: the series is gone, so its library (never a page that answers 404)
     navigate(c.series_id && !res.series_gone ? `/series/${c.series_id}` : res.series_gone ? (c.is_dump ? "/dump" : `/library/${c.library_id}`) : "/");
     // then refresh, without refetching the comic that left (it answers 404 now)
+    setTimeout(() => {
+      qc.removeQueries({ queryKey: ["comic", id] });
+      qc.invalidateQueries();
+    }, 0);
+  };
+  // "Back to the Dump": the job moves the item (a book with all its files) into the Dump; the Dump page shows it
+  // being analysed, then with a new proposal to accept
+  const backToDump = async () => {
+    const res = await api.post<BackToDumpResult>("/comics/back-to-dump", { comic_ids: [c.id] });
+    const shown = backToDumpToast(res, t);
+    toast(shown.text, shown.kind);
+    navigate("/dump");
     setTimeout(() => {
       qc.removeQueries({ queryKey: ["comic", id] });
       qc.invalidateQueries();
@@ -675,6 +689,12 @@ export default function ComicPage() {
                     )}
                   </span>
                 )}
+                {canGoBackToDump(c, caps.can_move_files) && (
+                  <button className="btn btn-small" onClick={() => setDialog("dump")}
+                          title={t("Filed in the wrong place? The item goes back to the Dump and gets a new proposal")}>
+                    <Inbox size={14} /> {t("Back to the Dump")}
+                  </button>
+                )}
                 <button className="btn btn-small btn-danger-ghost" onClick={() => setDialog("trash")}
                         title={hides ? t("This library keeps its files in place: the item is hidden in the app and can be shown again from the trash page") : undefined}>
                   {hides ? <EyeOff size={14} /> : <Trash2 size={14} />} {hides ? t("Hide") : t("Move to trash")}
@@ -726,6 +746,29 @@ export default function ComicPage() {
           text={t("The images are copied unchanged into a new CBZ file and the metadata is written into it. The original CBR/CB7 goes to the trash, where it stays until you delete it.")}
           confirmLabel="Convert to CBZ and write ComicInfo.xml"
           onConfirm={() => job(`/comics/${c.id}/comicinfo`, t("Writing ComicInfo.xml into the file…"))}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "dump" && (
+        <Confirm
+          title={t("Back to the Dump?")}
+          text={
+            <>
+              {t("The file moves into the Dump folder and the item leaves its series. The Dump analyses it again and proposes a place; nothing is filed until you accept the new proposal.")}
+              <br />
+              {t("Reading progress, notes, highlights, lists and the fields you set by hand stay with it.")}
+              {otherFiles > 0 && (
+                <>
+                  <br />
+                  {t("Its other formats, versions and attachments ({n}) go with it and come back as one book.", { n: otherFiles })}
+                </>
+              )}
+              <br />
+              <code>{c.path}</code>
+            </>
+          }
+          confirmLabel="Back to the Dump"
+          onConfirm={backToDump}
           onClose={() => setDialog(null)}
         />
       )}
