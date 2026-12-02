@@ -242,6 +242,8 @@ export interface AuthStatus {
   http_url?: string | null;
   /** signed in: this user chose the in-app tour in the setup wizard and has not finished or skipped it yet */
   tour_pending?: boolean;
+  /** signed in: the app was updated since this user last closed "What's new" (components/WhatsNew.tsx) */
+  whats_new?: boolean;
 }
 
 /** A file over the upload limit, refused before a byte is sent: the message, or null when it fits. */

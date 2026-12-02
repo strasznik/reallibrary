@@ -44,6 +44,7 @@ import { chunk } from "../chunkReload";
 import { opensPalette } from "../settingsPalette";
 import { noticeHidden, withHiddenList, withNoticeHidden, type NoticeId } from "../notices";
 import Tour, { startTour } from "./Tour";
+import WhatsNew from "./WhatsNew";
 
 const SettingsPalette = lazy(() => chunk(import("./SettingsPalette")));
 
@@ -298,6 +299,7 @@ export default function Layout() {
       </main>
       <JobsDock />
       <Tour libraries={libraries} />
+      <WhatsNew />
       {palette && (
         <Suspense fallback={null}>
           <SettingsPalette onClose={() => setPalette(false)} />

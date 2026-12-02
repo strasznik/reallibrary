@@ -2,14 +2,15 @@
 // with their proposal review, and the folded Version history ("#history", the old /admin/history).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Sparkles } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { api, type AuthStatus, type WebSourcesInfo } from "../../api";
 import { useAiProvider } from "../../components/AiProviderChooser";
 import Modal, { Confirm } from "../../components/Modal";
 import { useRun, useToast } from "../../components/Toast";
 import { CreatorFacts } from "../../components/TagGroups";
-import { getLang, t } from "../../i18n";
+import { inlineMarkdown } from "../../components/InlineMarkdown";
+import { getLang, t, useLang } from "../../i18n";
 import { CREATOR_LABELS, cx } from "../../util";
 import WebSources from "../../components/WebSources";
 import { ISBN_CATALOGUES } from "../../isbnLookup";
@@ -43,19 +44,8 @@ interface HistoryVersion {
   date: string | null;
   features: HistoryEntry[];
   fixes: HistoryEntry[];
-}
-
-/** HISTORY.md text: `code` and **bold**, the rest as plain text (never HTML). */
-function inlineMarkdown(text: string): ReactNode[] {
-  return text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((part, i) =>
-    part.startsWith("`") && part.endsWith("`") && part.length > 1 ? (
-      <code key={i}>{part.slice(1, -1)}</code>
-    ) : part.startsWith("**") && part.endsWith("**") && part.length > 3 ? (
-      <strong key={i}>{part.slice(2, -2)}</strong>
-    ) : (
-      part
-    ),
-  );
+  /** the Polish UI asked, but this version (or one of its sections) has no Polish text: shown in English */
+  in_english?: boolean;
 }
 
 function HistoryList({ title, entries }: { title: string; entries: HistoryEntry[] }) {
@@ -88,9 +78,11 @@ function HistoryList({ title, entries }: { title: string; entries: HistoryEntry[
 
 /** What changed in each version (HISTORY.md), new features and fixes apart. */
 function VersionHistory({ folded = false }: { folded?: boolean }) {
+  const [lang] = useLang();
+  // the Polish UI gets the Polish notes (HISTORY.pl.md) where a version has them
   const { data, isLoading } = useQuery({
-    queryKey: ["admin-history"],
-    queryFn: () => api.get<{ current: string; versions: HistoryVersion[] }>("/admin/history"),
+    queryKey: ["admin-history", lang],
+    queryFn: () => api.get<{ current: string; versions: HistoryVersion[] }>(`/admin/history?lang=${lang}`),
     staleTime: Infinity,
   });
   if (isLoading || !data) return <div className="page-loading" />;
@@ -104,13 +96,13 @@ function VersionHistory({ folded = false }: { folded?: boolean }) {
           {t("Version history")} <span className="muted small">· {t("installed: {v}", { v: data.current })}</span>
         </div>
       )}
-      <p className="muted small">{t("The change notes are in English.")}</p>
       {data.versions.map((v) => (
         <div key={v.version} className="history-version">
           <h3>
             {v.version === "Unreleased" ? t("Not released yet") : v.version}
             {v.date && <span className="muted small"> · {v.date}</span>}
             {v.version === data.current && <span className="fmt">{t("installed")}</span>}
+            {v.in_english && <span className="muted small"> {t("(in English)")}</span>}
           </h3>
           <div className="history-cols">
             <HistoryList title={t("Features")} entries={v.features} />

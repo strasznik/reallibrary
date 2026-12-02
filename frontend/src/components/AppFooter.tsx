@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, type AuthStatus } from "../api";
 import { t } from "../i18n";
+import { openWhatsNew } from "./WhatsNew";
 
 /** Where the project lives (the author's name in the footer links here). */
 const REPO_URL = "https://github.com/strasznik/reallibrary";
 
-/** Credits + release number, shown at the bottom of every page. */
+/** Credits + release number, shown at the bottom of every page; signed in, the number opens "What's new". */
 export default function AppFooter() {
   const { data } = useQuery({
     queryKey: ["auth"],
@@ -23,7 +24,14 @@ export default function AppFooter() {
       <span className="dot" aria-hidden>
         ·
       </span>
-      <span className="mono">{t("version")} {data?.version ?? "…"}</span>
+      {data?.user ? (
+        // signed in: the version opens "What's new" (the notes of this version, in the UI language)
+        <button type="button" className="mono footer-version" onClick={openWhatsNew} title={t("What's new")}>
+          {t("version")} {data.version}
+        </button>
+      ) : (
+        <span className="mono">{t("version")} {data?.version ?? "…"}</span>
+      )}
     </footer>
   );
 }
