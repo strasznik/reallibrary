@@ -104,6 +104,10 @@ def test_browsing_never_touches_the_library_files(libs, touched):  # noqa: F811
     thumb = res.json()["variant"]["thumb_url"]
     client.get(thumb)  # built once, when the variant is added (an upload)
     client.get("/api/libraries", headers=H)  # the folder check, remembered for 15 minutes
+    # a saved view of the Covers layout (services/saved_views.py): saving and listing it are database only
+    view = client.post("/api/saved-views", json={"library_id": ids["lib"], "name": "Browsedisk TPB", "params": {
+        "view": "comics", "format": "tpb,omnibus", "q": "Browsedisk", "sort": "release_asc"}}, headers=H)
+    assert view.status_code == 200, view.text
     del touched[:]
     io_before = len([e for e in iostats._events if e[2] == "web"])
     urls = [
@@ -115,6 +119,12 @@ def test_browsing_never_touches_the_library_files(libs, touched):  # noqa: F811
         f"/api/series?library_id={ids['blib']}", f"/api/series/{ids['book_series']}",
         f"/api/comics?library_id={ids['blib']}", f"/api/comics/{ids['ids'][0]}/cover", f"/api/comics/{ids['book']}/cover",
         thumb, "/api/comics?tag=Browsedisk&sort=series&limit=60",
+        # the Covers layout with several formats and every sort, the search results' sorts, the saved views
+        f"/api/comics?library_id={ids['lib']}&format=tpb,omnibus,issue&q=Browsedisk&sort=release_asc&limit=60",
+        f"/api/comics?library_id={ids['lib']}&format=issue&sort=release_desc&offset=60&limit=60",
+        "/api/comics?q=Browsedisk&sort=relevance&limit=48", "/api/comics?q=Browsedisk&sort=year_asc&limit=48",
+        "/api/series?q=Browsedisk&sort=relevance", "/api/series?q=Browsedisk&sort=release_desc",
+        "/api/saved-views", f"/api/saved-views?library_id={ids['lib']}",
     ]
     for url in urls:
         res = client.get(url, headers=H)

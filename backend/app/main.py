@@ -12,8 +12,8 @@ from . import install_language, iostats, jobs, settings_store, setup_state
 from .compression import ImmutableAssets, TextGZip
 from .http_guards import BodyLimit, SecurityHeaders
 from .api import (admin, articles, audiobooks, auth, books, comics, crosspoint, extras, kosync, library, library_moves,
-                  lists, manage, now_reading, opds, own_files, plans, podcasts, reader, reading, setup, video_subtitles,
-                  video_youtube, videos)
+                  lists, manage, now_reading, opds, own_files, plans, podcasts, reader, reading, saved_views, setup,
+                  video_subtitles, video_youtube, videos)
 from .config import APP_NAME, APP_VERSION, get_config
 from .db import create_schema, init_engine, session_scope
 from .models import KIND_ARTBOOK, KIND_COMIC, Library, User
@@ -650,7 +650,8 @@ app.add_middleware(ForwardedHeaders)
 for router in (auth.router, library.router, comics.router, manage.router, admin.router, now_reading.router, extras.router,
                plans.router, kosync.router, crosspoint.router, books.router, reader.router, reading.router,
                audiobooks.router, videos.router, video_subtitles.router, video_youtube.router, own_files.router,
-               lists.router, setup.router, library_moves.router, podcasts.router, articles.router):  # setup (the first-run wizard)  # audiobooks  # 0.56: books.router (authors, cycles)  # lists
+               lists.router, setup.router, library_moves.router, podcasts.router, articles.router,
+               saved_views.router):  # setup (the first-run wizard)  # audiobooks  # 0.56: books.router (authors, cycles)  # lists
     app.include_router(router)
 opds.mount(app)
 
