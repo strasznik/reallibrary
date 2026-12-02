@@ -35,7 +35,7 @@ from ..services.coverage import edition_label, issue_notes, series_coverage
 from ..services.filename_parser import natural_key, normalize_number, number_value, series_key
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
 from ..settings_store import get_setting, provider_chain, set_setting
-from ..services import book_pages, run_info
+from ..services import book_pages, browse_sort, run_info
 from ..services import series_cover, variants
 from ..services.missing import missing_numbers
 from .common import (
@@ -354,16 +354,8 @@ def _list_series(db: Session, user: User, *, library_id: int | None = None, publ
         items = [s for s in items if 0 < s["read_count"] < s["count"] or s["in_progress"]]
     elif status == "read":
         items = [s for s in items if s["read_count"] == s["count"]]
-    sorters = {
-        "name": lambda s: s["name"].lower(),
-        # 0.54: by the year the series began only, newest first, then by name
-        "year_desc": lambda s: (-(s["year"] or 0), s["name"].lower()),
-        "year_asc": lambda s: (s["year"] or 9999, s["name"].lower()),
-        "added_desc": lambda s: s["last_added"],
-        "read_desc": lambda s: s["last_read"] or "",
-    }
-    reverse = sort in ("added_desc", "read_desc")
-    items.sort(key=sorters.get(sort, sorters["name"]), reverse=reverse)
+    # 0.54: by the year the series began, then by name; relevance and the release orders: services/browse_sort.py
+    browse_sort.sort_series(items, sort, q)
     return items
 
 
@@ -609,23 +601,6 @@ def _series_previews(db: Session, comics: list[Comic], edition_labels: dict[int,
     return out
 
 
-def _series_start():
-    """0.54: "newest / oldest" sorts comics by the year their series began only (a comic outside any
-    series, e.g. in the Dump, by its own year), then by series and number."""
-    return func.coalesce(select(Series.year).where(Series.id == Comic.series_id).scalar_subquery(), Comic.year)
-
-
-SORTS = {
-    "series": lambda: [func.lower(Comic.series_name), Comic.number_value, Comic.year],
-    "year_desc": lambda: [_series_start().desc().nulls_last(), func.lower(Comic.series_name), Comic.number_value],
-    "year_asc": lambda: [_series_start().asc().nulls_last(), func.lower(Comic.series_name), Comic.number_value],
-    "added_desc": lambda: [Comic.added_at.desc()],
-    "added_asc": lambda: [Comic.added_at.asc()],
-    "title": lambda: [func.lower(func.coalesce(Comic.title, Comic.series_name)), Comic.number_value],
-    "pages_desc": lambda: [book_pages.sort_expr().desc()],  # an e-book by its estimated pages, not its chapters
-}
-
-
 @router.get("/comics")
 def list_comics(
     library_id: int | None = None,
@@ -718,9 +693,11 @@ def list_comics(
 
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     if sort == "read_desc":
-        query = query.outerjoin(ReadProgress, rp).order_by(ReadProgress.updated_at.desc().nulls_last())
-    else:
-        query = query.order_by(*SORTS.get(sort, SORTS["series"])())
+        query = query.outerjoin(ReadProgress, rp).order_by(ReadProgress.updated_at.desc().nulls_last(), Comic.id)
+    elif sort == "pages_desc":  # an e-book by its estimated pages, not its chapters
+        query = query.order_by(book_pages.sort_expr().desc(), Comic.id)
+    else:  # services/browse_sort.py: relevance, run start, release year, added, title, series and number
+        query = query.order_by(*browse_sort.comic_order(sort, q))
     comics = list(db.scalars(query.offset(offset).limit(limit)))
     progress = progress_map(db, user.id, [c.id for c in comics])
     noted = _noted(db, user, "comic", [c.id for c in comics])  # 0.90: the user's notes (database only)
