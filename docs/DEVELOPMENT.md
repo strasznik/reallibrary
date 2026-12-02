@@ -79,7 +79,8 @@ pages, manga, e-books, Dump items) to point a dev instance at.
   Never run them against a real library: they upload, edit, trash and restore files.
 - Other Playwright checks: `ui_articles.py` (the bookmarklet on a page with a strict CSP served on another origin, the
   popup's Save, the Articles pages at 360 and 820 px, the MHTML copy opened from a file), `ui_duplicates.py`,
-  `ui_plan_map.py`, `ui_book_versions.py`, `ui_phone_overflow.py` (no page
+  `ui_plan_map.py`, `ui_book_versions.py`, `ui_cover_view.py` (the Covers layout, saved views, the search sort, the
+  long press on a touch screen), `ui_phone_overflow.py` (no page
   scrolls sideways at 360/412 px in the Polish UI; `RC_FONT_SCALE=1.3` tries Android text scaling; long words need
   `overflow-wrap: anywhere` and `min-width: 0` in flex/grid children).
 - Browsing never touches the collection: `test_v0_70_browse_no_disk.py` patches `os.stat`/`scandir`/`open` and walks
@@ -963,6 +964,12 @@ Books:
   series; totals and gaps), `book_universes.py`, `book_types.py` (one type per book from the admin's list, the AI
   picks only from it), `shelves.py` + `reading_log.py` + `reading_stats.py` (statuses, shelves, reading days, goals),
   `queue.py` (favourites and the read-later queue; the queue IS "Want to read").
+- `services/browse_sort.py` - the orders of `GET /comics` (the Covers layout, Home's search results) and `GET /series`:
+  best match, run start (each run kept together in number order), the item's own release year, added, title; items
+  without a year last, every order ends with the id (stable paging). `services/saved_views.py` + `api/saved_views.py`:
+  saved views of a library page (`saved_views`: user, library, name, position, the page's checked URL parameters):
+  a query, not a list of items, so a table of its own and no kind of shelf; per user, only libraries the user may
+  open, removed with the library or the user (`ON DELETE CASCADE`).
 - `services/fulltext.py` - "Search inside books": its own SQLite FTS5 file `<data>/fulltext.db` (a rebuildable cache,
   not in backups), text folded so snippets highlight the original. Never "rebuild" it from its content table.
 - `services/send_reader.py` - "Send to Kindle" through the admin's SMTP server; "Download for Kobo" via kepubify;
@@ -1134,6 +1141,10 @@ Reading and devices:
 - The in-app tour: `components/Tour.tsx` (steps, texts) + `tour.ts` (which element, where the card goes;
   `scripts/test-tour.mjs`). Steps point at `data-tour="..."` attributes on the real elements; keep them when moving
   UI around. Started by the wizard's answer (`/auth/status` `tour_pending`), the "?" button and My account.
+- The library page: `libraryViews.ts` (Series / Covers layouts, the format chips, saved-view parameters and names, the
+  layout per library and the search sort remembered in localStorage) and `components/SavedViews.tsx`; a long press on
+  a card starts the bulk selection (`longPress.ts` + `components/useLongPress.ts`, the `onLongPress` of `ComicCard` /
+  `SeriesCard`: the click after it is swallowed, a finger moving more than 10 px cancels it).
 - Pure logic lives in small modules (`seriesTable.ts`, `mergeSummary.ts`, `bookVersions.ts`, `videoCourse.ts`, ...)
   with a `scripts/test-<name>.mjs` next to them; follow that pattern for new logic.
 - Reader: the per-comic reset effect must stay declared before the init effect (effects run in order). Book pages are
