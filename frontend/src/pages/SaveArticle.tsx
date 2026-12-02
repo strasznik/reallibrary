@@ -73,6 +73,8 @@ export default function SaveArticle({ signedIn }: { signedIn: boolean }) {
   const hasArticles = !!libraries?.some((l) => l.kind === "article");
   const watchOffered = signedIn && offersWatchLater(url, !!libraries?.some((l) => l.kind === "watch_later"), !!auth?.user?.is_admin);
   const [asArticle, setAsArticle] = useState(false);
+  // a YouTube video for an administrator with a Watch later library: the download form (the page's HTML is not needed)
+  const watching = watchOffered && !asArticle && usable;
 
   const save = async (again = false) => {
     if (!usable) return;
@@ -113,12 +115,12 @@ export default function SaveArticle({ signedIn }: { signedIn: boolean }) {
           <p className="alert alert-error">{t("Only web addresses (http or https) can be saved")}</p>
         ) : (
           <div className="save-article-page">
-            <div className="save-article-title">{title || t("Untitled")}</div>
+            <div className="save-article-title">{(watching ? pageTitle(title) : title) || t("Untitled")}</div>
             <div className="small muted break">{siteOf(url)}</div>
             {page?.origin && (
               <div className="small muted">{t("Sent by the page at {origin}", { origin: page.origin })}</div>
             )}
-            <div className="small muted">
+            <div className="small muted" hidden={watching}>
               {step === "waiting"
                 ? t("Waiting for the page from your browser…")
                 : page?.html
@@ -129,8 +131,8 @@ export default function SaveArticle({ signedIn }: { signedIn: boolean }) {
         )}
         {!signedIn ? (
           <InlineSignIn />
-        ) : watchOffered && !asArticle && usable ? (
-          <WatchSave url={url} title={pageTitle(title)} waiting={step === "waiting"} canArticle={hasArticles}
+        ) : watching ? (
+          <WatchSave url={url} title={pageTitle(title)} waiting={false} canArticle={hasArticles}
                      onArticle={() => setAsArticle(true)} />
         ) : step === "saved" ? (
           <div className="alert alert-info row gap-s center-v" data-testid="save-article-done">

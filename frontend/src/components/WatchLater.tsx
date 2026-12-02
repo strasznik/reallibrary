@@ -18,6 +18,8 @@ const PAGE = 48;
 const FILTERS: [WatchFilter, string][] = [["all", "All"], ["unwatched", "Not watched"], ["watched", "Watched"]];
 const BUSY_MS = 2000;
 const ICONS = { list: List, grid: LayoutGrid } as const;
+/** the jobs' own reason of a user's Stop (jobs.STOPPED_BY_OWNER): "Stopped" says it already */
+const STOPPED_BY_YOU = "Stopped by you";
 
 function storage(): Storage | undefined {
   try {
@@ -56,7 +58,7 @@ function StatusLine({ item }: { item: WatchItem }) {
   return (
     <span className="warn-text watch-error">
       <AlertTriangle size={12} /> {item.status === "stopped" ? t("Stopped") : t("Download failed")}
-      {item.error ? `: ${serverText(item.error)}` : ""}
+      {item.error && item.error !== STOPPED_BY_YOU ? `: ${serverText(item.error)}` : ""}
     </span>
   );
 }
@@ -98,7 +100,6 @@ function StudyView({ items, admin, onChange }: ViewProps) {
             </span>
             {v.short && <span className="small watch-row-short">{v.short}</span>}
             <span className="small muted watch-row-meta">
-              {v.duration_s > 0 && <span>{duration(v.duration_s)}</span>}
               {v.saved_at && <span>{t("Saved {date}", { date: fileDate(v.saved_at) })}</span>}
               {v.watched && <span className="ok-text">{t("Watched")}</span>}
               {v.has_summary && <span>{t("Summary")}</span>}

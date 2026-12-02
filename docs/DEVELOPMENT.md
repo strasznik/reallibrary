@@ -79,7 +79,9 @@ pages, manga, e-books, Dump items) to point a dev instance at.
   Never run them against a real library: they upload, edit, trash and restore files.
 - Other Playwright checks: `ui_articles.py` (the bookmarklet on a page with a strict CSP served on another origin, the
   popup's Save, the Articles pages at 360 and 820 px, the MHTML copy opened from a file), `ui_duplicates.py`,
-  `ui_plan_map.py`, `ui_book_versions.py`, `ui_cover_view.py` (the Covers layout, saved views, the search sort, the
+  `ui_plan_map.py`, `ui_watch_later.py` (the Watch later list in every style of the registry at 360/412/820 px, a video's
+  page, the bookmarklet's window on a YouTube address; needs a Watch later library with a video, e.g. the DEV
+  placeholders), `ui_book_versions.py`, `ui_cover_view.py` (the Covers layout, saved views, the search sort, the
   long press on a touch screen), `ui_phone_overflow.py` (no page
   scrolls sideways at 360/412 px in the Polish UI; `RC_FONT_SCALE=1.3` tries Android text scaling; long words need
   `overflow-wrap: anywhere` and `min-width: 0` in flex/grid children).

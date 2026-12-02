@@ -33,7 +33,11 @@ docker compose -f dev/docker-compose.yml up -d --build    # http://localhost:809
   `library/Articles`): a Markdown note with front matter and a picture next to it, and an MHTML page with one picture
   part, waiting in `library/Articles/Inbox` (manifest entries with an `article` object; the scan after Finish files
   them). The Markdown note also links a remote picture, which stays a link (a dropped file never makes the server
-  fetch anything).
+  fetch anything). Watch later (EXPERIMENTAL; answer yes to the wizard's "Turn on Watch later?": the library goes to
+  `library/Watch later`): two video folders as the app writes them (the 30-second test pattern as `video.mp4`, an
+  author's English and an automatic Polish subtitle file, a thumbnail, `watch.json`; manifest entries with a `watch`
+  object, made-up ids), found by the scan after Finish, so the list, the player and "Summarise with AI" work without
+  YouTube. Saving a real address downloads from YouTube (only with the DEV instance's network allowing it).
 - First start on an empty `dev/data`: the setup wizard opens instead of the app (`docs/setup.md`). Its folders come
   prefilled from the compose file's `RC_*` paths (`/collection/library/...`, `/collection/dump`,
   `/collection/_Trash`), so accepting the defaults gives the usual DEV libraries; the reader cache and thumbnails

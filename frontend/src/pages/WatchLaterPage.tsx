@@ -193,7 +193,7 @@ function NotDownloaded({ v, onChange }: { v: WatchDetail; onChange: () => void }
   return (
     <div className="watch-pending is-failed" data-testid="watch-pending">
       <AlertTriangle size={28} />
-      <p>{v.status === "stopped" ? t("Stopped") : t("Download failed")}{v.error ? `: ${serverText(v.error)}` : ""}</p>
+      <p>{v.status === "stopped" ? t("Stopped") : t("Download failed")}{v.error && v.error !== "Stopped by you" ? `: ${serverText(v.error)}` : ""}</p>
       {v.can_change && (v.status === "failed" || v.status === "stopped") && (
         <button className="btn btn-primary" onClick={() => void run(async () => { await watchApi.retry(v.id); onChange(); }, t("Downloading again… (progress in the jobs panel)"))}>
           <RotateCcw size={16} /> {t("Retry")}
