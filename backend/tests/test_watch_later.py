@@ -100,8 +100,19 @@ class FakeYtdlp:
         return 0, ""
 
 
+def _queue_only(job_type, params=None, **kw):
+    """``jobs.enqueue`` for these tests: the job row only, never handed to a lane (a worker thread another test left
+    running would otherwise run the download or the summary next to the test's own call)."""
+    with session_scope() as db:
+        job = Job(type=job_type, status="queued", params_json=json.dumps(params or {}, sort_keys=True))
+        db.add(job)
+        db.flush()
+        return job.id
+
+
 @pytest.fixture
 def fake(monkeypatch):
+    monkeypatch.setattr(jobs, "enqueue", _queue_only)
     f = FakeYtdlp()
     monkeypatch.setattr(vy, "_runner", f.meta)
     monkeypatch.setattr(vy, "MIN_GAP_S", 0.0)

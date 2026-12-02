@@ -178,8 +178,10 @@ def test_browsing_watch_later_never_touches_the_library_files(libs, touched, mon
     from app.services import video_youtube as vy
     from app.services import watch_later as wl
 
-    from tests.test_watch_later import Ctx, FakeYtdlp, _save, watch_library
+    from app import jobs
+    from tests.test_watch_later import Ctx, FakeYtdlp, _queue_only, _save, watch_library
 
+    monkeypatch.setattr(jobs, "enqueue", _queue_only)  # the test runs the download itself
     fake = FakeYtdlp()
     monkeypatch.setattr(vy, "_runner", fake.meta)
     monkeypatch.setattr(vy, "MIN_GAP_S", 0.0)
