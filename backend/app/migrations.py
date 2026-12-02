@@ -14,6 +14,8 @@ log = logging.getLogger(__name__)
 
 # (table, column, column DDL) — append only, never edit or reorder
 ADD_COLUMNS: list[tuple[str, str, str]] = [
+    # "What's new" after an update (services/whats_new.py); filled for the accounts of an older install below
+    ("users", "last_seen_version", "VARCHAR(32)"),
     # in-place libraries (services/write_guard.py): every library of an older install stays managed
     ("libraries", "mode", "VARCHAR(16) NOT NULL DEFAULT 'managed'"),
     ("libraries", "change_detection", "VARCHAR(16) NOT NULL DEFAULT 'auto'"),
@@ -252,6 +254,16 @@ def run(engine: Engine) -> None:
             # 1.3: a Dump item is not filed yet: it gets the default tags of the series it is filed into on accept
             conn.execute(text("UPDATE comics SET tags_defaulted = 0 WHERE library_id IN "
                               "(SELECT id FROM libraries WHERE is_dump = 1)"))
+        if ("users", "last_seen_version") in added:
+            # the accounts of an install updated to the first version with "What's new": they have seen the release
+            # before the running one, so the running one's notes show once (a fresh database gets the column from
+            # create_all and is never here)
+            from .services.whats_new import previous_release
+
+            before = previous_release()
+            if before:
+                conn.execute(text("UPDATE users SET last_seen_version = :v WHERE last_seen_version IS NULL"),
+                             {"v": before})
         if ("comic_tags", "source") in added:
             # the links made before the column: the user's or automatic, by what the database records of the user's
             # decisions (services/tag_links.guess); only the automatic ones count towards the limit from now on

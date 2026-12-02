@@ -74,6 +74,7 @@ RUN pip install -r requirements.txt
 COPY backend/app ./app
 COPY VERSION ./VERSION
 COPY HISTORY.md ./HISTORY.md
+COPY HISTORY.pl.md ./HISTORY.pl.md
 COPY --from=frontend /src/dist ./static
 
 # Runs as any UID (compose sets user: PUID:PGID), so the data dirs must be writable.

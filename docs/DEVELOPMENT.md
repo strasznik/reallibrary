@@ -92,9 +92,19 @@ pages, manga, e-books, Dump items) to point a dev instance at.
   or changed behaviour) or `### Fixes` (something that did not work as it should). A version heading keeps both
   subsections (an empty one is left out). `services/history.py` parses the file for Admin → Updates → Version
   history, so keep the format: `## Unreleased`, `## 1.N (YYYY-MM-DD)`, `### Features`, `### Fixes`, `- ` bullets.
+- Every `HISTORY.md` line gets its Polish twin in `HISTORY.pl.md` in the same change: the same headings (`## Unreleased`,
+  `## 1.N (YYYY-MM-DD)`, `### Features`, `### Fixes`, left in English), the same bullets in the same order, translated
+  with the words the UI uses (`frontend/src/locales/pl.ts`). The app pairs the files by version, section and position
+  (`services/history.localized`); a section whose line counts differ falls back to English, marked "(in English)".
+  `tests/test_whats_new.py` checks every version from 1.0 on (the 0.x history is English only), and that each twin keeps
+  the `code` spans and numbers of its line. Both files ship in the image (`Dockerfile`, `.dockerignore`).
+- "What's new" (`services/whats_new.py`): after an update each user sees, once, the Features and Fixes of the versions
+  released since their `users.last_seen_version`, in their UI language; versions are ordered by their place in
+  `HISTORY.md`, never compared as numbers. New accounts and fresh installs start at the running version.
 - The version is "1." plus a counter that goes up by one per release (1.0 → 1.1 → ... → 1.9 → 1.10 → 1.11; never
   a bigger jump; the 0.x numbers were used before the first public release, 1.0). It is a label, never compared as a number. On a release: move the Unreleased entries under a
-  new heading with the date, leave an empty Unreleased section, update `VERSION`, tag the image with the version.
+  new heading with the date (in `HISTORY.md` and `HISTORY.pl.md`), leave an empty Unreleased section in both, update
+  `VERSION`, tag the image with the version.
 - Every release: update yt-dlp (`backend/requirements.in` pin, recompile, run the tests) to its newest release first:
   YouTube changes often and an old yt-dlp stops finding subtitles. Check by hand in the new image:
   `python -m yt_dlp --skip-download --list-subs <public video url>`.

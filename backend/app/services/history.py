@@ -4,6 +4,10 @@ Each ``## <version> (<date>)`` or ``## <version> — <date>`` heading (or ``## U
 its entries. Other ``###`` groups and entries without a subsection (versions before 0.04) count as features.
 A top-level ``- `` line starts an entry, an indented ``- `` line is a point under it, other indented lines continue
 the line above. The file is static: parsed once and kept in memory.
+
+``HISTORY.pl.md`` (next to it, the same structure: the same versions, sections and bullets in the same order) holds
+the Polish text: ``localized`` pairs the two by version, section and position. A version or a section without its
+Polish twin (or with a different number of bullets) stays English and says so (``in_english``).
 """
 
 import re
@@ -15,16 +19,20 @@ _VERSION = re.compile(
 )
 
 
-def history_file() -> Path | None:
-    """HISTORY.md next to VERSION: the repo root, or /app in the image."""
+UNRELEASED = "Unreleased"
+LANGS = ("en", "pl")
+
+
+def history_file(name: str = "HISTORY.md") -> Path | None:
+    """HISTORY.md (or its Polish twin ``HISTORY.pl.md``) next to VERSION: the repo root, or /app in the image."""
     here = Path(__file__).resolve()
-    for candidate in (here.parents[2] / "HISTORY.md", here.parents[3] / "HISTORY.md"):
+    for candidate in (here.parents[2] / name, here.parents[3] / name):
         if candidate.is_file():
             return candidate
     return None
 
 
-def parse_history(text: str) -> list[dict]:
+def parse_history(text: str, keep_empty: bool = False) -> list[dict]:
     versions: list[dict] = []
     section = "features"
     entry: dict | None = None
@@ -62,10 +70,49 @@ def parse_history(text: str) -> list[dict]:
         else:
             entry["text"] += " " + stripped
     # an empty Unreleased section is left out
-    return [v for v in versions if v["features"] or v["fixes"]]
+    return versions if keep_empty else [v for v in versions if v["features"] or v["fixes"]]
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=4)
+def _read(name: str, keep_empty: bool = False) -> list[dict]:
+    path = history_file(name)
+    return parse_history(path.read_text(encoding="utf-8"), keep_empty) if path else []
+
+
 def version_history() -> list[dict]:
-    path = history_file()
-    return parse_history(path.read_text(encoding="utf-8")) if path else []
+    return _read("HISTORY.md")
+
+
+def polish_history() -> list[dict]:
+    return _read("HISTORY.pl.md")
+
+
+def release_order() -> list[str]:
+    """Every released version of HISTORY.md, newest first, also one without entries (Unreleased left out). Versions
+    are labels: their order is the file's order, never a comparison of numbers (1.9 comes before 1.10)."""
+    return [v["version"] for v in _read("HISTORY.md", True) if v["version"] != UNRELEASED]
+
+
+def _section(en: list[dict], pl: list[dict] | None) -> tuple[list[dict], bool]:
+    """The Polish entries when the twin section has exactly as many bullets (paired by position), else the English
+    ones; and whether the English ones were used."""
+    if pl is not None and len(pl) == len(en):
+        return [{"text": p["text"], "points": p["points"] if len(p["points"]) == len(e["points"]) else e["points"]}
+                for e, p in zip(en, pl, strict=True)], False
+    return en, bool(en)
+
+
+def localized(versions: list[dict], lang: str, polish: list[dict] | None = None) -> list[dict]:
+    """``versions`` (parsed HISTORY.md) in ``lang``: Polish text from HISTORY.pl.md where the twin exists, else the
+    English text with ``in_english`` set (per version: ``features_in_english`` / ``fixes_in_english``)."""
+    if lang != "pl":
+        return [v | {"in_english": False} for v in versions]
+    twins = {v["version"]: v for v in (polish_history() if polish is None else polish)}
+    out = []
+    for v in versions:
+        twin = twins.get(v["version"])
+        features, f_en = _section(v["features"], twin["features"] if twin else None)
+        fixes, x_en = _section(v["fixes"], twin["fixes"] if twin else None)
+        out.append(v | {"features": features, "fixes": fixes, "features_in_english": f_en,
+                        "fixes_in_english": x_en, "in_english": f_en or x_en})
+    return out

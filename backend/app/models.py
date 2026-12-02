@@ -107,6 +107,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # the app version whose "What's new" this user has seen (services/whats_new.py); a new account gets the running
+    # version, so only a later update shows the dialog
+    last_seen_version: Mapped[str | None] = mapped_column(String(32))
 
 
 class AuthSession(Base):

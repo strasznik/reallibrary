@@ -39,5 +39,6 @@ docs
 docker-compose*.yml
 *.md
 !HISTORY.md
+!HISTORY.pl.md
 # the sources and status of the sample items the setup wizard can add (shipped with them)
 !backend/app/samples/NOTICE.md

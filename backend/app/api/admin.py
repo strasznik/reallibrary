@@ -552,12 +552,13 @@ def switch_https(body: HttpsSwitch, request: Request, user: User = Depends(requi
 # --- version history (Admin -> Updates) --------------------------------------------------------
 
 @router.get("/history")
-def history(user: User = Depends(require_admin)):
-    """What changed in each version, features and fixes apart (HISTORY.md shipped in the image)."""
+def history(lang: str = "en", user: User = Depends(require_admin)):
+    """What changed in each version, features and fixes apart (HISTORY.md shipped in the image); ``lang=pl``: the
+    Polish text of HISTORY.pl.md where a version has it (older versions stay English, marked ``in_english``)."""
     from ..config import APP_VERSION
-    from ..services.history import version_history
+    from ..services.history import localized, version_history
 
-    return {"current": APP_VERSION, "versions": version_history()}
+    return {"current": APP_VERSION, "versions": localized(version_history(), lang)}
 
 
 # --- gaps left by updates -------------------------------------------------------------------

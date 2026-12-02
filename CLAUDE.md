@@ -57,6 +57,10 @@ files. Use the sample library (`scripts/make_sample_library.py`) or the DEV envi
   `frontend/src/locales/pl.ts` (server messages shown in the UI too); `npm run i18n:check` must pass.
 - **Every user-visible change** gets one line in `HISTORY.md` under `## Unreleased`, in `### Features` or
   `### Fixes`, in the same change. Keep the file's format: the app parses it for Admin → Updates → Version history.
+- **Every `HISTORY.md` line gets its Polish twin in `HISTORY.pl.md` in the same change:** the same version heading,
+  the same section, the same position (the app pairs the two by position for the "What's new" dialog;
+  `tests/test_whats_new.py` fails when the files differ in versions or in the number of lines). On a release, move the
+  Unreleased entries of both files under the new heading.
 - **Tests next to fixes:** add or extend a test with every fix or feature (backend `backend/tests/`, frontend logic
   `frontend/scripts/test-*.mjs`).
 - **The user's files are sacred:** no delete, rename, rewrite or overwrite without the user's consent; removals go to

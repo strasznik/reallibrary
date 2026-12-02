@@ -123,7 +123,33 @@ def auth_status(db: Session = Depends(get_db), user: User | None = Depends(curre
         "http_url": _http_url(request) if user and request is not None else None,
         # signed in: this user chose the in-app tour in the setup wizard and has not finished or skipped it yet
         "tour_pending": bool(user and get_setting(db, TOUR_PENDING) == user.id),
+        # signed in: the app was updated since this user last saw "What's new" (GET /api/auth/whats-new has the text)
+        "whats_new": _whats_new_pending(db, user) if user else False,
     }
+
+
+def _whats_new_pending(db: Session, user: User) -> bool:
+    from ..services import whats_new
+
+    return whats_new.pending(db, user)
+
+
+@router.get("/whats-new")
+def whats_new_text(lang: str = "en", user: User = Depends(current_user)):
+    """What the versions since this user's last visit added (the running version's notes when nothing is new), in
+    ``lang`` ("en" or "pl"; a line without its Polish twin stays English and says so)."""
+    from ..services import whats_new
+
+    return whats_new.content(user, lang)
+
+
+@router.post("/whats-new/seen")
+def whats_new_seen(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The "What's new" dialog was closed: it does not open by itself again until the next update."""
+    from ..services import whats_new
+
+    whats_new.mark_seen(db, user)
+    return {"whats_new": False, "last_seen": user.last_seen_version}
 
 
 @router.post("/tour/done")
@@ -192,7 +218,9 @@ def create_account(db: Session, body: Credentials, request: Request, response: R
         if db.scalar(select(User).where(func.lower(User.username) == username.lower())):
             raise HTTPException(status.HTTP_409_CONFLICT, "This username is already taken.")
         validate_password(body.password)
-        user = User(username=username, password_hash=hash_password(body.password), is_admin=not has_users)
+        # a new account has nothing to catch up on: "What's new" shows from the next update on
+        user = User(username=username, password_hash=hash_password(body.password), is_admin=not has_users,
+                    last_seen_version=APP_VERSION)
         db.add(user)
         db.commit()
     create_session(db, user, response, request.headers.get("user-agent"), https=request.url.scheme == "https")
