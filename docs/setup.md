@@ -95,6 +95,13 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
     Polish install), and on the same screen the switch **Fetch saved pages and their pictures** → `article_fetch`
     (on by default: the server fetches a page and its pictures only when someone saves one). With every other library
     in place and Articles on, the trash question is asked (a deleted article goes to the trash).
+9b. **Turn on Watch later? (experimental)** A yes/no question of its own, after Articles, with a warning: an
+    administrator saves a YouTube video and the server downloads it with yt-dlp, which may be against YouTube's terms
+    and, depending on the video and where you live, the law; the user is responsible. No (the default): nothing is
+    made and nothing is ever downloaded; Admin → Libraries can add it later. Yes: a Watch later library at
+    `RC_LIBRARY_DIR/Watch later` (always managed), `watch_later_download` on, and on the same screen the list's
+    default style (**Study** rows or the **Video** grid) → `watch_later_style`. With every other library in place and
+    Watch later on, the trash question is asked.
 10. **Where should the Dump be?** Default `RC_DUMP_DIR`, else `RC_LIBRARY_DIR/Dump`. A note when it is on another disk
     than the libraries (accepts would copy instead of move). The Dump's kind folders (Manga, Books, ...) are made;
     `Dump/Podcasts` only when Podcasts is ticked (or later, with the first podcast library).
@@ -268,6 +275,7 @@ Below the Small minimum nothing is offered for creation; the screen offers inste
 | `trash_path` | Trash (in place only: `<data>/trash`) | `RC_TRASH_DIR`, else `RC_LIBRARY_DIR/_Trash` | Admin → Settings → Trash |
 | `watch_force_polling` | Network folders | off | Admin → Settings → Watching |
 | the Articles library, `article_fetch` | Turn on Articles? (yes: the library with its inbox, and the fetch switch) | none; `article_fetch` on | Admin → Libraries; Admin → Settings → Data sources |
+| the Watch later library, `watch_later_download`, `watch_later_style` | Turn on Watch later? (experimental; yes: the library, downloads on, the list style) | none; downloads off | Admin → Libraries; Admin → Settings → Watch later |
 | `ai_providers` | AI screens | none | Admin → Settings → AI |
 | `auto_ai_language` | the language of the wizard | `en` | Admin → Settings → Data sources |
 | `install_language` | the language of the wizard (stored once, never changed) | `en` | read only: Admin → Settings → Language and OCR |
@@ -304,4 +312,5 @@ answer 409 once setup is done.
 | `GET /ollama/status?url=` | Does Ollama answer, its version and models |
 | `POST /ollama/pull`, `GET /ollama/pull` | Download one of the three models; its progress (a download silent for 5 minutes ends as an error; another model while one downloads: 409) |
 | `POST /finish` | Everything above, checked and saved; ends the setup. Phase 2 fields (each optional, missing = not asked): `web_search`, `https`, `smtp`, `backups`, `ocr_langs`, `articles` (`{enabled, fetch, path?}`: the Articles question; an
-`article` entry in `libraries` is ignored), `samples` and `tour` (both false when missing); the answer carries `https: {restarting, url}` for the own certificate and `samples: {added, present, skipped, errors, job_id}` (null without samples) |
+`article` entry in `libraries` is ignored), `watch_later` (`{enabled, style, path?}`: the experimental Watch later
+question; a `watch_later` entry in `libraries` is ignored), `samples` and `tour` (both false when missing); the answer carries `https: {restarting, url}` for the own certificate and `samples: {added, present, skipped, errors, job_id}` (null without samples) |

@@ -709,3 +709,28 @@ with session_scope() as db:
     assert out["finish"][0] == 200, out["finish"]
     assert not [row for row in out["libraries"] if row[2] == "watch_later"]
     assert "Watch later" not in out["folders"] and out["download"] is False
+
+
+def test_a_record_cannot_point_outside_its_folder(lib, fake):
+    """``watch.json`` is a file on disk: names in it are taken only as the app writes them."""
+    admin = _admin()
+    got = _save(admin)
+    _run(got["id"])
+    with session_scope() as db:
+        v = db.get(WatchVideo, got["id"])
+        folder = Path(v.path)
+        rec = json.loads((folder / "watch.json").read_text())
+        rec["file"] = "../../outside.mp4"
+        rec["subtitles"] = [{"lang": "en", "source": "youtube", "file": "../watch.json"},
+                            {"lang": "en", "source": "youtube", "file": "subtitles.en.srt"}]
+        rec["thumbnail"] = "../../secret.jpg"
+        (folder / "watch.json").write_text(json.dumps(rec))
+        library = db.scalar(select(Library).where(Library.kind == KIND_WATCH))
+        wl.scan_library(db, library, force=True)
+        v = db.get(WatchVideo, got["id"])
+        assert v.file_name == "video.mp4" and v.thumb_name == "thumbnail.jpg"
+        assert [s["file"] for s in wl.subtitles_of(v)] == ["subtitles.en.srt"]
+        v.file_name = "../outside.mp4"
+        with pytest.raises(FileNotFoundError):
+            wl.video_file(v)
+        db.rollback()

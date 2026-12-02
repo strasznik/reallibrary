@@ -285,18 +285,25 @@ def short_description(text: str | None, limit: int = SHORT_CHARS) -> str:
     return cut + "…"
 
 
+def own_name(name, prefix: str, suffixes) -> bool:
+    """A file name of the video's own folder as the app writes it (``watch.json`` is on disk, so a name from it is
+    checked: no path, no hidden file, the app's prefix and type)."""
+    return (isinstance(name, str) and name.startswith(prefix) and "/" not in name and "\\" not in name
+            and Path(name).suffix.lower() in suffixes and len(name) < 200)
+
+
 def subtitles_of(v: WatchVideo) -> list[dict]:
     try:
         data = json.loads(v.subtitles_json or "[]")
     except ValueError:
         return []
-    return [s for s in data if isinstance(s, dict) and isinstance(s.get("file"), str) and "/" not in s["file"]]
+    return [s for s in data if isinstance(s, dict) and own_name(s.get("file"), SUB_PREFIX, (".srt", ".vtt"))]
 
 
 def video_file(v: WatchVideo) -> Path:
     if v.status != "ready" or not v.path or v.trashed:
         raise FileNotFoundError(NOT_READY)
-    if not v.file_name or "/" in v.file_name or v.file_name.startswith("."):
+    if not own_name(v.file_name, VIDEO_STEM + ".", VIDEO_EXTS):
         raise FileNotFoundError(GONE)
     return Path(v.path) / v.file_name
 
@@ -393,14 +400,14 @@ def apply_record(v: WatchVideo, rec: dict, folder: Path) -> None:
     v.vcodec, v.acodec = _str(rec.get("vcodec"), 32), _str(rec.get("acodec"), 32)
     names = {e.name: e for e in os.scandir(folder) if e.is_file(follow_symlinks=False)}
     file = rec.get("file")
-    if not (isinstance(file, str) and file in names):
+    if not (file in names and own_name(file, VIDEO_STEM + ".", VIDEO_EXTS)):
         file = next((n for n in sorted(names) if n.startswith(VIDEO_STEM + ".") and Path(n).suffix in VIDEO_EXTS), None)
     v.file_name = file
     v.file_size = names[file].stat().st_size if file else 0
     subs = rec.get("subtitles") if isinstance(rec.get("subtitles"), list) else []
-    v.subtitles_json = json.dumps([s for s in subs if isinstance(s, dict) and s.get("file") in names], ensure_ascii=False)
-    thumb = rec.get("thumbnail")
-    v.thumb_name = thumb if isinstance(thumb, str) and thumb in names else (THUMB_NAME if THUMB_NAME in names else None)
+    v.subtitles_json = json.dumps([s for s in subs if isinstance(s, dict) and s.get("file") in names
+                                   and own_name(s.get("file"), SUB_PREFIX, (".srt", ".vtt"))], ensure_ascii=False)
+    v.thumb_name = THUMB_NAME if THUMB_NAME in names else None
     v.saved_at = _parse_date(rec.get("saved_at")) or v.saved_at or utcnow()
     summary = rec.get("summary") if isinstance(rec.get("summary"), dict) else None
     if summary and SUMMARY_NAME in names:
