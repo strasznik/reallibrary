@@ -1,14 +1,23 @@
 """Saved views of a library page (services/saved_views.py, api/saved_views.py): per user, checked parameters, only
 libraries the user may open, rename / update / reorder / delete, gone with their library."""
 
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.db import session_scope
 from app.models import Library, SavedView, User
 from app.services import saved_views
 from tests.test_fast_accept import H, _admin_client
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _own_libraries():
+    """The libraries made here (fake paths) go again: later tests pick a comic library of the shared database."""
+    yield
+    with session_scope() as db:
+        db.execute(delete(Library).where(Library.path.like("/nonexistent/views/%")))
 
 
 def _client(name: str, admin: bool = False) -> TestClient:
