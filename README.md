@@ -80,7 +80,7 @@ player and an honest picture of what you own, *without ever taking anything away
 | **Files first, ComicVine second** | ComicInfo.xml, file and folder names and the sidecar next to each comic are the source of truth. ComicVine adds descriptions, creators, tags and links. |
 | **Disk access is a budget** | No periodic full scans, contents read only for new or changed files, reading served from an SSD cache. |
 | **The library describes itself** | A small `.comicvine.json` sidecar next to every comic keeps its metadata, so a lost database is rebuilt from the files without a single API call. |
-| **Or leave your files exactly as they are** | Any library (except Articles, where the app writes the pages you save) can be *in place*: the app only reads its folder (it may be read-only) and never creates, renames, moves or deletes anything there. See [How files are handled](#how-files-are-handled). |
+| **Or leave your files exactly as they are** | Any library (except Articles and Watch later, where the app writes the pages and videos you save) can be *in place*: the app only reads its folder (it may be read-only) and never creates, renames, moves or deletes anything there. See [How files are handled](#how-files-are-handled). |
 
 ## Features
 

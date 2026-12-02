@@ -82,6 +82,9 @@ MB = 1024 * 1024
 FREE_MARGIN = 256 * MB  # left free on the library's disk after a download
 MERGE_FACTOR = 2.2  # the parts and the merged file are on disk at the same time for a moment
 STALL_S = 300.0  # no output from yt-dlp for this long: it hangs, the run is killed
+# ... but while ffmpeg merges the parts (or fixes the container) yt-dlp prints nothing: a big file on a slow disk
+MERGE_STALL_S = 3 * 3600.0
+_POSTPROCESS = ("[Merger]", "[FixupM", "[FixupStretched", "[VideoConvertor]", "[VideoRemuxer]")
 MAX_RUN_S = 6 * 3600.0  # one download at most
 THUMB_WIDTH = 480  # the list's copy in the thumbnails cache
 COOKIES_MAX = 1024 * 1024
@@ -488,6 +491,24 @@ def create(db: Session, library: Library, video_id: str, *, quality: int, user: 
     return v
 
 
+def reconcile(db: Session, v: WatchVideo) -> bool:
+    """A row still "queued" or "downloading" whose job is no longer queued or running (stopped while it waited, or a
+    job that ended without reaching the download) takes the job's end: "stopped" or "failed" with its message. No
+    commit; True when the row changed."""
+    from ..models import Job
+
+    if v.status not in ("queued", "downloading"):
+        return False
+    job = db.get(Job, v.job_id) if v.job_id else None
+    if job is not None and job.status in ("queued", "running"):
+        return False
+    stopped = job is None or job.status in ("stopped", "interrupted")
+    v.status = "stopped" if stopped else "failed"
+    v.error = ((job.message if job is not None else None) or INTERRUPTED)[:500]
+    v.updated_at = utcnow()
+    return True
+
+
 def queue_download(db: Session, v: WatchVideo) -> int | None:
     """The download job of ``v`` (the user's tier). Commits."""
     from .. import jobs
@@ -666,8 +687,12 @@ def _kill(proc: subprocess.Popen) -> None:
 
 def _run_download(args: list[str], on_line, should_stop) -> tuple[int, str]:
     """yt-dlp as a subprocess in its own process group; stdout read line by line (progress), stderr kept for the
-    reason. Killed (Killed) on a stop, after ``STALL_S`` without output or after ``MAX_RUN_S``."""
-    cmd = [sys.executable, "-m", "yt_dlp", *args]
+    reason. Killed (Killed) on a stop, after ``STALL_S`` without output (``MERGE_STALL_S`` once ffmpeg merges) or
+    after ``MAX_RUN_S``."""
+    return _run_download_cmd([sys.executable, "-m", "yt_dlp", *args], on_line, should_stop)
+
+
+def _run_download_cmd(cmd: list[str], on_line, should_stop) -> tuple[int, str]:
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 start_new_session=True)
@@ -689,6 +714,7 @@ def _run_download(args: list[str], on_line, should_stop) -> tuple[int, str]:
     for t in threads:
         t.start()
     started = last = time.monotonic()
+    stall = STALL_S
     try:
         while True:
             try:
@@ -700,10 +726,12 @@ def _run_download(args: list[str], on_line, should_stop) -> tuple[int, str]:
                 break
             if item:
                 last = now
+                if item.lstrip().startswith(_POSTPROCESS):
+                    stall = MERGE_STALL_S  # ffmpeg works on the parts now, silently
                 on_line(item)
             if should_stop is not None and should_stop():
                 raise Killed("stop")
-            if now - last > STALL_S:
+            if now - last > stall:
                 raise Killed("stall")
             if now - started > MAX_RUN_S:
                 raise Killed("long")
@@ -1085,6 +1113,7 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
             apply_record(row, rec, folder)
             row.updated_at = utcnow()
             db.commit()
+            _thumb_cache(row)  # the list's copy now, in the job (a page view never reads the library for it)
             stats["new_or_changed"] += 1
         except Exception as exc:  # noqa: BLE001 - one broken folder never stops the scan
             db.rollback()

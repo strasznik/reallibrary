@@ -5237,8 +5237,8 @@ export const pl: Record<string, string> = {
   "extra_publisher_aliases: write each line as “Name to use: other spelling, other spelling”":
     "Pisownia wydawców: każdy wiersz w postaci „Nazwa do użycia: inny zapis, inny zapis”",
   // the setup wizard's welcome screen
-  "RealLibrary organises and plays your own files; it downloads no comics, books, audio or video. Optional lookups fetch only metadata, covers and, when you ask, subtitles of video lessons.":
-    "RealLibrary porządkuje i odtwarza Twoje własne pliki; nie pobiera komiksów, książek, audio ani wideo. Opcjonalne wyszukiwania pobierają tylko metadane, okładki i, na Twoją prośbę, napisy do lekcji wideo.",
+  "RealLibrary organises and plays your own files; it downloads no comics, books, audio or video (unless you turn on the experimental Watch later section further on). Optional lookups fetch only metadata, covers and, when you ask, subtitles of video lessons.":
+    "RealLibrary porządkuje i odtwarza Twoje własne pliki; nie pobiera komiksów, książek, audio ani wideo (chyba że włączysz dalej eksperymentalną sekcję Do obejrzenia). Opcjonalne wyszukiwania pobierają tylko metadane, okładki i, na Twoją prośbę, napisy do lekcji wideo.",
   "The language you choose here also names the folders the app writes for your own notes and files, the tags the AI gives books and the starting list of book types. It stays for this library; the app's own language can be switched any time.":
     "Wybrany tu język nazywa też foldery, które aplikacja zakłada na Twoje notatki i pliki, tagi, które AI nadaje książkom, i początkową listę typów książek. Zostaje dla tej biblioteki; język samej aplikacji można zmienić w każdej chwili.",
   // Admin -> Libraries -> Move to another folder / disk (backend services/library_move.py)

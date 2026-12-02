@@ -53,7 +53,7 @@ export default function WatchLaterSettings({ s, save }: { s: Settings; save: Sav
           <div className="strong">{quality.label}</div>
           <div className="muted small">{quality.hint}</div>
         </div>
-        <select value={s.watch_later_quality ?? 1080} onChange={(e) => void saved({ watch_later_quality: Number(e.target.value) })} aria-label={quality.label}>
+        <select className="watch-setting-select" value={s.watch_later_quality ?? 1080} onChange={(e) => void saved({ watch_later_quality: Number(e.target.value) })} aria-label={quality.label}>
           {QUALITIES.map((q) => <option key={q} value={q}>{qualityLabel(q)}</option>)}
         </select>
       </div>
@@ -101,7 +101,7 @@ export default function WatchLaterSettings({ s, save }: { s: Settings; save: Sav
           <div className="muted small">{t("YouTube changes often and an old yt-dlp stops working: update the app (every release updates yt-dlp) when downloads start failing.")}</div>
         </div>
       </div>
-      <div className="toggle-row" id="watch-later-cookies">
+      <div className="list-setting" id="watch-later-cookies">
         <div>
           <div className="strong"><Cookie size={14} /> {t("YouTube cookies (optional)")}</div>
           <div className="muted small">
@@ -113,7 +113,7 @@ export default function WatchLaterSettings({ s, save }: { s: Settings; save: Sav
             </div>
           )}
         </div>
-        <div className="row gap-s wrap">
+        <div className="row gap-s wrap mt">
           <input ref={file} type="file" accept=".txt,text/plain" hidden
                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ""; }} />
           <button className="btn btn-small" onClick={() => file.current?.click()}><Upload size={14} /> {t("Upload cookies.txt")}</button>

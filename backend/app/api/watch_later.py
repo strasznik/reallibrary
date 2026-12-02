@@ -49,6 +49,8 @@ def _get(db: Session, watch_id: int, user: User) -> WatchVideo:
     lib = v.library
     if lib is None or lib.kind != KIND_WATCH or (not lib.enabled and not user.is_admin):
         raise HTTPException(404, svc.NOT_FOUND)
+    if svc.reconcile(db, v):  # a download stopped while it waited
+        db.commit()
     return v
 
 
@@ -105,6 +107,8 @@ def list_videos(q: str = Query("", max_length=300), filter: str = "all", offset:
     total = db.scalar(select(func.count()).select_from(base.with_only_columns(WatchVideo.id).subquery()))
     rows = db.execute(base.with_only_columns(WatchVideo, st)
                       .order_by(WatchVideo.saved_at.desc(), WatchVideo.id.desc()).offset(offset).limit(limit)).all()
+    if sum(svc.reconcile(db, v) for v, _s in rows):  # a download stopped while it waited
+        db.commit()
     return {"items": [_item(v, s) for v, s in rows], "total": total or 0} | _page_info(db, user)
 
 

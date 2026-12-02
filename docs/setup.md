@@ -34,8 +34,9 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
    once at Finish, never changed): it names the folders the app writes for the user's own notes and files (`My
    notes/` or `Moje/`), picks the language of the AI's book tags, the starting list of book types (`book_types`, Admin → Libraries →
    Book types) and the default OCR languages. More: that the app
-   organises and plays the user's own files and downloads no library content (optional lookups fetch only metadata,
-   covers and, on request, subtitles of video lessons); what the app does; that it never edits, renames in place,
+   organises and plays the user's own files and downloads no library content unless the experimental Watch later
+   section is turned on further on (optional lookups fetch only metadata, covers and, on request, subtitles of video
+   lessons); what the app does; that it never edits, renames in place,
    converts or overwrites a file (it moves and catalogues); what the Dump is; that removing means the trash; and how to
    move from another RealLibrary (finish the setup, then Admin → Backups → upload the backup and restore it: it
    replaces the settings and libraries made here).

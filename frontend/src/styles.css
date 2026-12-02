@@ -8950,3 +8950,8 @@ select {
   background: var(--bg-hover);
   max-width: 100%;
 }
+.watch-setting-select {
+  flex: none;
+  min-width: 9.5rem;
+  max-width: 100%;
+}

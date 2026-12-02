@@ -1161,7 +1161,7 @@ def scan_library(db: Session, library: Library, *, progress: Callable[[str], Non
         from . import watch_later
 
         got = watch_later.scan_library(db, library, progress=progress, force=force)
-        got["videos"] = got.get("new_or_changed", 0)
+        got["watch_later"] = got.get("new_or_changed", 0)  # not "videos": that key counts video courses
         return got
     stats = _scan_files(db, library, root, stats, progress=progress, force=force, resume_after=resume_after,
                         checkpoint=checkpoint)

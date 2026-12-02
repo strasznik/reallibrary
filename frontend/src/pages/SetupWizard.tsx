@@ -589,7 +589,7 @@ export default function SetupWizard() {
         ),
         more: (
           <>
-            <p>{t("RealLibrary organises and plays your own files; it downloads no comics, books, audio or video. Optional lookups fetch only metadata, covers and, when you ask, subtitles of video lessons.")}</p>
+            <p>{t("RealLibrary organises and plays your own files; it downloads no comics, books, audio or video (unless you turn on the experimental Watch later section further on). Optional lookups fetch only metadata, covers and, when you ask, subtitles of video lessons.")}</p>
             <p>{t("The language you choose here also names the folders the app writes for your own notes and files, the tags the AI gives books and the starting list of book types. It stays for this library; the app's own language can be switched any time.")}</p>
             <p>{t("RealLibrary never changes your files: it does not edit, rename in place, convert or overwrite them. It moves files into place and catalogues them.")}</p>
             <p>{t("New files go into the Dump, an inbox: drop files there, the app proposes the library, series and name, you accept, and the file moves to its folder unchanged, byte for byte.")}</p>

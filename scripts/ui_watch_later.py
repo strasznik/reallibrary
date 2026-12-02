@@ -8,6 +8,12 @@ nothing but the browser's own remembered list style).
 * A video's page (the player, the description, the actions) at the same widths.
 * The bookmarklet's window on a YouTube address (opened directly, so only the address arrives): it offers the Watch
   later form (quality, Save) to an administrator; nothing is saved.
+* Admin -> Settings, the Watch later group at 360 px (Polish): the warning, the switches, a made-up cookies file
+  uploaded and deleted again (its content never shows).
+* With RC_WIZARD_URL (a fresh instance whose setup is not done): the wizard's "Turn on Watch later?" screen at 360 px
+  (English)
+  (the warning, Yes, the style choice); then that instance's setup is finished through the API without Watch later
+  and Admin -> Libraries shows the warning when the Watch later type is picked in the add form (nothing is added).
 
     backend/.venv/bin/python scripts/ui_watch_later.py --i-know-this-writes
 
@@ -33,6 +39,7 @@ PASS = os.environ.get("RC_PASS", "adminpass123")
 OUT = Path(os.environ.get("RC_SHOTS", "shots"))
 H = {"X-Requested-With": "RealLibrary"}
 SIZES = {"360": (360, 780), "412": (412, 915), "820": (820, 1180)}
+COOKIES = ("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1999999999\tPREF\tmade-up-value\n")
 STYLES = ("study", "video")
 
 
@@ -42,6 +49,90 @@ def wide(page) -> list[str]:
     if m["scrollWidth"] > m["clientWidth"]:
         out.append(f"page {m['scrollWidth']} px wide on {m['clientWidth']}")
     out += [f"{o['el']} reaches {o['right']} px ({o['text']!r})" for o in m["offenders"][:5]]
+    return out
+
+
+def phone(browser, cookies, lang="pl"):
+    ctx = browser.new_context(viewport={"width": 360, "height": 780})
+    ctx.add_cookies(cookies)
+    ctx.add_init_script(f"localStorage.setItem('rc-lang', '{lang}')")
+    return ctx, ctx.new_page()
+
+
+def settings_group(browser, cookies) -> list[str]:
+    """Admin -> Settings -> Watch later: the warning, a made-up cookies file uploaded and deleted."""
+    out = []
+    ctx, page = phone(browser, cookies)
+    page.goto(f"{FRONT}/admin#set-watch_later_download")
+    try:
+        page.wait_for_selector("[data-testid=watch-later-settings-warning]", timeout=10000)
+    except Exception:  # noqa: BLE001
+        page.screenshot(path=str(OUT / "watch-settings.png"), full_page=True)
+        ctx.close()
+        return ["Admin -> Settings did not open the Watch later group"]
+    page.set_input_files("#watch-later-cookies input[type=file]",
+                         files=[{"name": "cookies.txt", "mimeType": "text/plain", "buffer": COOKIES.encode()}])
+    page.wait_for_timeout(1200)
+    text = page.inner_text("#watch-later-cookies")
+    if "made-up-value" in page.content():
+        out.append("the cookies' content shows on the page")
+    if "1" not in text:
+        out.append("the uploaded cookies file is not shown as in use")
+    out += [f"settings: {x}" for x in wide(page)]
+    page.screenshot(path=str(OUT / "watch-settings.png"), full_page=True)
+    page.locator("#watch-later-cookies button").last.click()  # "Delete the cookies"
+    page.wait_for_timeout(800)
+    ctx.close()
+    return out
+
+
+def wizard_and_libraries(browser, url: str) -> list[str]:
+    out = []
+    with httpx.Client(base_url=url, headers=H, timeout=30) as api:
+        if api.post("/api/setup/account", json={"username": USER, "password": PASS}).status_code == 409:
+            api.post("/api/auth/login", json={"username": USER, "password": PASS}).raise_for_status()
+        cookies = [{"name": c.name, "value": c.value, "url": url} for c in api.cookies.jar]
+        ctx, page = phone(browser, cookies, "en")  # the wizard in English (its language is a question of its own)
+        page.goto(url + "/")
+        question = page.get_by_text("Turn on Watch later? (experimental)").first
+        for _ in range(40):
+            page.wait_for_timeout(400)
+            if question.count() and question.is_visible():
+                break
+            page.get_by_role("button", name="Next step").first.click()
+        else:
+            page.screenshot(path=str(OUT / "watch-wizard.png"), full_page=True)
+            ctx.close()
+            return ["the wizard did not reach the Watch later question"]
+        if not page.locator("[data-testid=setup-watch-warning]").count():
+            out.append("the wizard's Watch later question has no warning")
+        page.get_by_text("Yes, I understand: turn it on").first.click()
+        page.wait_for_timeout(400)
+        if not page.get_by_role("radio", name="Video").count():
+            out.append("the style choice did not show after Yes")
+        out += [f"wizard: {x}" for x in wide(page)]
+        page.screenshot(path=str(OUT / "watch-wizard.png"), full_page=True)
+        ctx.close()
+        lib = api.get("/api/setup/status").json()["prefills"]["library_dir"]
+        body = {"libraries": [{"kind": "comic", "name": "Comics", "path": lib + "/Comics", "enabled": True}],
+                "dump_path": lib + "/Dump", "trash_path": lib + "/_Trash", "storage_mode": "all_ssd",
+                "sources": {"comicvine_auto": False, "isbn_lookup_auto": False, "audiobook_web_covers": False},
+                "watch": {"force_polling": False, "poll_seconds": 600}, "allow_registration": False,
+                "scan_now": False, "language": "en", "watch_later": {"enabled": False}}
+        api.post("/api/setup/finish", json=body).raise_for_status()
+        cookies = [{"name": c.name, "value": c.value, "url": url} for c in api.cookies.jar]
+    ctx, page = phone(browser, cookies)
+    page.goto(url + "/admin/libraries")
+    add = page.locator("section.panel", has=page.locator(".panel-title", has_text="Dodaj bibliotekę"))
+    picker = add.locator("select:has(option[value=watch_later])")  # the add form only: a row's select would save
+    picker.wait_for()
+    picker.select_option("watch_later")
+    page.wait_for_timeout(300)
+    if not page.locator("[data-testid=watch-later-warning]").count():
+        out.append("Admin -> Libraries shows no warning for Watch later")
+    out += [f"libraries: {x}" for x in wide(page)]
+    page.screenshot(path=str(OUT / "watch-libraries.png"), full_page=True)
+    ctx.close()
     return out
 
 
@@ -99,6 +190,9 @@ def main() -> None:
                 problems += [f"bookmarklet window: {x}" for x in wide(page)]
                 page.screenshot(path=str(OUT / "watch-bookmarklet.png"), full_page=True)
             ctx.close()
+        problems += settings_group(browser, cookies)
+        if os.environ.get("RC_WIZARD_URL"):
+            problems += wizard_and_libraries(browser, os.environ["RC_WIZARD_URL"].rstrip("/"))
         browser.close()
     if problems:
         print("\n".join(problems))

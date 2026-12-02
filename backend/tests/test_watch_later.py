@@ -9,6 +9,7 @@ import io
 import json
 import os
 import shutil
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -734,3 +735,30 @@ def test_a_record_cannot_point_outside_its_folder(lib, fake):
         with pytest.raises(FileNotFoundError):
             wl.video_file(v)
         db.rollback()
+
+
+def test_a_download_stopped_while_it_waits_frees_its_row(lib, fake):
+    """The jobs dock's Stop on a queued download ends the job without its handler: the row says so at once, and
+    Retry and Remove work (not a row stuck at "queued")."""
+    admin = _admin()
+    got = _save(admin)
+    assert jobs.request_stop(got["job_id"]) == jobs.STOPPED
+    row = next(i for i in admin.get("/api/watch-later", headers=H).json()["items"] if i["id"] == got["id"])
+    assert row["status"] == "stopped" and row["error"] == jobs.STOPPED_BY_OWNER
+    r = admin.post(f"/api/watch-later/{got['id']}/retry", headers=H)
+    assert r.status_code == 200 and r.json()["job_id"]
+    assert jobs.request_stop(r.json()["job_id"]) == jobs.STOPPED
+    assert admin.delete(f"/api/watch-later/{got['id']}", headers=H).json() == {"ok": True, "trash_id": None}
+
+
+def test_the_stall_timer_waits_for_ffmpeg_while_it_merges(monkeypatch):
+    """yt-dlp prints nothing while ffmpeg merges the parts: after a "[Merger]" line the run is not killed for silence."""
+    monkeypatch.setattr(wl, "STALL_S", 0.5)
+    lines = []
+    code, _err = wl._run_download_cmd([sys.executable, "-c", "import time; print('[Merger] Merging formats', flush=True); "
+                                       "time.sleep(2); print('done', flush=True)"], lines.append, None)
+    assert code == 0 and [x.strip() for x in lines] == ["[Merger] Merging formats", "done"]
+    with pytest.raises(wl.Killed) as exc:
+        wl._run_download_cmd([sys.executable, "-c", "import time; print('x', flush=True); time.sleep(3)"],
+                             lines.append, None)
+    assert exc.value.reason == "stall"
