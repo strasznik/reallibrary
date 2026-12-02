@@ -1942,7 +1942,8 @@ class Article(Base):
     has_mhtml: Mapped[bool] = mapped_column(Boolean, default=False)
     word_count: Mapped[int] = mapped_column(Integer, default=0)
     image_count: Mapped[int] = mapped_column(Integer, default=0)
-    images_skipped: Mapped[int] = mapped_column(Integer, default=0)  # pictures left out (refused, too big, fetch off)
+    images_skipped: Mapped[int] = mapped_column(Integer, default=0)  # pictures left out (refused, too big)
+    remote_images: Mapped[int] = mapped_column(Integer, default=0)  # pictures the text links by a web address
     total_size: Mapped[int] = mapped_column(BigInteger, default=0)
     # what the folder's files were at the last read (names, sizes, dates): a scan reads only a changed folder
     stamp: Mapped[str] = mapped_column(String(64), default="")

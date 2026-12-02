@@ -127,6 +127,7 @@ JOB_LABELS = {
     "video_thumbs": "Making frame covers and lesson thumbnails of video courses",
     "podcast_extract": "Extracting the audio of podcast episodes",  # services/podcasts.py
     "article_import": "Saving files dropped into the Articles inbox",  # services/articles.py
+    "article_fetch": "Saving a web page as an article",  # services/articles.py, services/net_fetch.py
     # Admin -> Libraries -> Move (services/library_move.py)
     "library_move": "Moving a library to another folder",
     "library_move_scan": "Measuring or checking a library folder for a move",
@@ -163,7 +164,8 @@ AI_LANE = frozenset({"ai_fill", "reading_plan", "reading_plan_recalc", "dump_fra
 # same lane (one ffmpeg at a time, never on the main lane next to a scan); it steps aside between two courses for the
 # user's subtitle jobs, for "Pause background work" and for an app stop
 # the audio of podcast episodes extracted from their videos (services/podcasts.py): ffmpeg, the user's request only
-MEDIA_LANE = frozenset({"video_subtitles", "video_youtube_subs", "video_thumbs", "podcast_extract"})
+# article_fetch: a saved page and its pictures from the web (network-bound, one at a time, the user's request only)
+MEDIA_LANE = frozenset({"video_subtitles", "video_youtube_subs", "video_thumbs", "podcast_extract", "article_fetch"})
 BACKGROUND_MEDIA_JOBS = frozenset({"video_thumbs"})
 # 0.51: the AI jobs nobody asked for by hand ("Pause background work" holds them; tier 3 only, so the user's
 # own "Fill in" / "Run now" of the same type, queued with ``by_owner``, keeps running). Not here: the user's AI
@@ -4403,6 +4405,17 @@ def _video_thumbs(ctx: JobContext, params: dict) -> str:
 
     with session_scope() as db:
         return video_thumbs.run(db, ctx, params)
+
+
+@handler("article_fetch")
+def _article_fetch(ctx: JobContext, params: dict) -> str:
+    """A web page saved as an article, or the pictures of one stored (services/articles.py): the media lane, only on
+    the user's request (never resumed by itself: a page is not fetched again unasked). Writes a new article folder
+    only (a hidden staging folder renamed into place)."""
+    from .services import articles
+
+    with session_scope() as db:
+        return articles.run_fetch(db, ctx, params)
 
 
 @handler("article_import")

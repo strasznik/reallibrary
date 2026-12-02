@@ -125,6 +125,8 @@ export const JOB_MESSAGE_PATTERNS = [
   "Video thumbnails: {a} made, {b} failed (placeholder kept), {c} course(s)", // video_thumbs
   "Extracted the audio of {a} episode(s), {b} failed", // podcast_extract
   "Articles saved: {a}, failed: {b}", // article_import
+  "Pictures stored: {a}, left as links: {b}", // article_fetch ("Store the pictures")
+  "Saved: {name}", // article_fetch
   "Lesson {a} of {b}: {name}", // video_subtitles (progress)
   "Whisper refused the API key (HTTP {a})", // video_subtitles
   "Whisper answered HTTP {a}", // video_subtitles

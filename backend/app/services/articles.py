@@ -175,7 +175,7 @@ def record_of(a: Article, *, images: dict[str, str] | None = None, remote: int |
             "locked": json.loads(a.locked_fields_json or "[]"),
             "images": images if images is not None else (old or {}).get("images", {}),
             "images_skipped": a.images_skipped,
-            "remote_images": remote if remote is not None else int((old or {}).get("remote_images") or 0),
+            "remote_images": remote if remote is not None else (a.remote_images or 0),
             "app": f"RealLibrary {APP_VERSION}"}
 
 
@@ -213,7 +213,7 @@ def apply_record(a: Article, rec: dict, folder: Path) -> None:
         setattr(a, key, str(value)[:size] if isinstance(value, str) and value else None)
     a.excerpt = rec.get("excerpt") if isinstance(rec.get("excerpt"), str) else None
     a.url_key = ah.url_key(a.url)
-    a.site = a.site or ah.site_of(a.url)
+    a.site = ah.site_of(a.url) or a.site  # the list shows the domain; a file without an address: its site's name
     a.saved_at = ah.parse_date(rec.get("saved_at")) or a.saved_at or utcnow()
     a.published_at = ah.parse_date(rec.get("published_at"))
     a.source = rec.get("source") if rec.get("source") in SOURCES else (a.source or "url")
@@ -221,6 +221,7 @@ def apply_record(a: Article, rec: dict, folder: Path) -> None:
     a.original_name = original if isinstance(original, str) and ".." not in Path(original).parts else None
     a.has_mhtml = bool(rec.get("has_mhtml"))
     a.images_skipped = int(rec.get("images_skipped") or 0)
+    a.remote_images = int(rec.get("remote_images") or 0)
     locked = rec.get("locked")
     a.locked_fields_json = json.dumps([x for x in locked if x in ("title",)] if isinstance(locked, list) else [])
     try:
@@ -320,13 +321,11 @@ def file_article(db: Session, library: Library, new: New, stage: Path, pictures:
                     original_name = Path(got).relative_to(stage).as_posix()
         a = Article(library_id=library.id, uid=str(uuid.uuid4()), title=(new.title or "Untitled")[:512],
                     url=(new.url or None) and new.url[:2048], url_key=ah.url_key(new.url),
-                    site=(new.site_name or ah.site_of(new.url) or None), byline=(new.byline or None) and new.byline[:512],
+                    site=ah.site_of(new.url) or (new.site_name or "")[:255] or None, byline=(new.byline or None) and new.byline[:512],
                     excerpt=new.excerpt, language=(new.language or None) and new.language[:16], saved_at=saved,
                     published_at=new.published_at, source=new.source, original_name=original_name,
                     has_mhtml=bool(new.mhtml is not None or (original_name or "").lower().endswith((".mhtml", ".mht"))),
                     images_skipped=pictures.skipped if pictures else 0, saved_by=user_id, added_at=utcnow())
-        if a.site:
-            a.site = ah.site_of("https://" + a.site) or a.site[:255]
         write_record(stage, record_of(a, images=dict(pictures.sources) if pictures else {}, remote=new.remote_images))
         dest = destination(library, saved, a.title)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -971,3 +970,176 @@ def original_part(a: Article, url: str) -> tuple[str, bytes]:
     if hit is None:
         raise FileNotFoundError("No such part")
     return hit
+
+
+# --- saving a page (the address field, the bookmarklet) and storing pictures later -----------------------------------
+
+SAVE_SECONDS = 180  # one saving, the page and every picture
+PICTURE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
+                 ".avif": "image/avif", ".svg": "image/svg+xml"}
+INCOMING = "incoming"  # <data>/articles/incoming: the page a bookmarklet sent, until its job has saved it
+INCOMING_DAYS = 2
+
+
+def incoming_dir() -> Path:
+    from ..config import get_config
+
+    return get_config().data_dir / "articles" / INCOMING
+
+
+def keep_incoming(html: str) -> str:
+    """The page the browser sent, kept for the job (a file in the data folder, never the job's parameters)."""
+    from .atomic import write_bytes
+
+    folder = incoming_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    for old in folder.glob("*.html"):  # left by a job that never ran
+        try:
+            if now - old.stat().st_mtime > INCOMING_DAYS * 86400:
+                old.unlink()
+        except OSError:
+            continue
+    name = f"{secrets.token_hex(12)}.html"
+    write_bytes(folder / name, html.encode("utf-8"))
+    return name
+
+
+def _incoming(name: str | None) -> Path | None:
+    if not name or "/" in name or "\\" in name or not name.endswith(".html"):
+        return None
+    return incoming_dir() / name
+
+
+def _web_resolver(fetcher, used: dict[str, tuple[str, bytes]]) -> ah.Resolver:
+    """Pictures from the web (only while fetching is allowed), remembered for the MHTML copy."""
+    def resolve(src: str) -> bytes | None:
+        if not ah.is_web(src):
+            return None
+        got = fetcher.get(src, kind="image", max_bytes=ah.MAX_IMAGE_BYTES)
+        used[src] = (got.content_type or "application/octet-stream", got.body)
+        return got.body
+    return resolve
+
+
+def save_page(db: Session, library: Library, url: str, *, html: str | None = None, title: str | None = None,
+              source: str = "url", user_id: int | None = None, fetcher=None) -> Article:
+    """A web page as a new article: the page from the browser (``html``, the bookmarklet) or fetched now, its pictures
+    fetched (only while ``article_fetch`` allows: else they stay links), the readable text, and the MHTML copy of the
+    page with the pictures it got. ``fetcher``: the requests' client (tests pass one without network). Raises
+    net_fetch.Refused / FetchError, ValueError (nothing readable, fetching off without a page) or OSError."""
+    from . import mhtml, net_fetch
+
+    allowed = fetch_allowed(db)
+    net_fetch.check_url(url)  # only a web address is ever recorded or asked
+    if html is None and not allowed:
+        raise ValueError(FETCH_OFF)
+    own = fetcher is None and allowed
+    if own:
+        fetcher = net_fetch.Fetcher(deadline=time.monotonic() + SAVE_SECONDS)
+    try:
+        base = url
+        if html is None:
+            page = fetcher.get(url, kind="page", max_bytes=ah.MAX_HTML_CHARS)
+            html, base = page.text(), page.url
+        used: dict[str, tuple[str, bytes]] = {}
+        resolve = _web_resolver(fetcher, used) if allowed and fetcher is not None else None
+        stage = staging(library)
+        pictures = ah.Pictures(stage / IMAGES)
+        try:
+            new, prepared = from_page(html, base, pictures, resolve, source=source, title_hint=title)
+            new.url = url if source == "bookmarklet" else base
+            new.saved_at = utcnow()
+            resources = [(src, ctype, data) for src, (ctype, data) in used.items()]
+            new.mhtml = mhtml.build(prepared, base, new.title, new.saved_at, resources)
+        except BaseException:
+            discard_staging(stage)
+            raise
+        return file_article(db, library, new, stage, pictures, user_id=user_id)
+    finally:
+        if own:
+            fetcher.close()
+
+
+def store_pictures(db: Session, a: Article, *, fetcher=None) -> tuple[int, int]:
+    """"Store the pictures": the pictures the text still links by a web address are fetched now and stored in the
+    article (the text then points at them). Returns (stored, left as links). Raises ValueError when fetching is off."""
+    from . import net_fetch
+    from .atomic import write_bytes
+
+    if not fetch_allowed(db):
+        raise ValueError(FETCH_OFF)
+    folder = Path(a.path)
+    if a.trashed or a.missing or not folder.is_dir():
+        raise FileNotFoundError(GONE)
+    data = (folder / MD_NAME).read_bytes()
+    text = data.decode("utf-8", errors="replace")
+    head = text[: len(text) - len(ah.split_front_matter(text)[1])]
+    body = ah.split_front_matter(text)[1]
+    rec = read_record(folder) or {}
+    pictures = ah.Pictures(folder / IMAGES)
+    pictures.load(rec.get("images") if isinstance(rec.get("images"), dict) else {})
+    before = len(pictures.names)
+    own = fetcher is None
+    if own:
+        fetcher = net_fetch.Fetcher(deadline=time.monotonic() + SAVE_SECONDS)
+    try:
+        _expect(folder / IMAGES, folder / MD_NAME, folder / JSON_NAME)
+        html, remote = ah.localize(ah.markdown_html(body), pictures, _web_resolver(fetcher, {}))
+    finally:
+        if own:
+            fetcher.close()
+    stored = len(pictures.names) - before
+    if stored:
+        write_bytes(folder / MD_NAME, (head + ah.to_markdown(ah.sanitize(html))).encode("utf-8"))
+    a.images_skipped = pictures.skipped
+    rec_new = record_of(a, images=dict(pictures.sources), remote=remote)
+    write_record(folder, rec_new)
+    apply_record(a, rec_new, folder)
+    a.updated_at = utcnow()
+    db.commit()
+    return stored, remote
+
+
+def run_fetch(db: Session, ctx, params: dict) -> str:
+    """The job ``article_fetch`` (media lane, the user's request): a page saved from its address or from the
+    bookmarklet's page (``incoming``), or ``article_id``'s pictures stored. Logs problems at WARNING."""
+    from . import net_fetch
+
+    library = article_library(db)
+    user_id = params.get("user_id")
+    if params.get("article_id"):
+        a = db.get(Article, int(params["article_id"]))
+        if a is None or a.trashed:
+            raise ValueError(NOT_FOUND)
+        ctx.update(total=1, progress=0, message=a.title)
+        try:
+            stored, left = store_pictures(db, a)
+        except (net_fetch.Refused, net_fetch.FetchError, ValueError, OSError) as exc:
+            log.warning("Article %s: pictures not stored: %s", a.id, exc)
+            raise
+        ctx.update(progress=1)
+        return f"Pictures stored: {stored}, left as links: {left}"
+    if library is None:
+        raise ValueError(NO_LIBRARY)
+    url = str(params.get("url") or "")
+    incoming = _incoming(params.get("incoming"))
+    html = None
+    if incoming is not None:
+        try:
+            html = incoming.read_text(encoding="utf-8")
+        except OSError:
+            html = None  # gone (a retry after a success): the address alone
+    ctx.update(total=1, progress=0, message=ah.site_of(url) or url[:80])
+    try:
+        a = save_page(db, library, url, html=html, title=params.get("title"),
+                      source="bookmarklet" if params.get("bookmarklet") else "url", user_id=user_id)
+    except (net_fetch.Refused, net_fetch.FetchError, ValueError, OSError) as exc:
+        log.warning("Article from %s not saved: %s", ah.site_of(url) or "an address", exc)
+        raise
+    finally:
+        if incoming is not None:
+            incoming.unlink(missing_ok=True)
+    ctx.update(progress=1)
+    log.info("Article saved: %s (id %s, %s, %d pictures)", a.title, a.id, a.site or "-", a.image_count)
+    return f"Saved: {a.title}"

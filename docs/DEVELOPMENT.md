@@ -540,7 +540,7 @@ while the handler's session holds a write transaction.
 - **Lanes.** One *main* worker on purpose (sequential disk access, one writing job). Beside it: the *fast* lane
   (`FAST_LANE`: `dump_apply`, `dump_actions`, the trash jobs) for jobs of milliseconds, so an accept never waits behind
   a long rewrite; the *AI* lane (`AI_LANE`) for jobs that mostly wait for an AI and read covers from the thumbnails
-  cache only; the *media* lane (`MEDIA_LANE`) for ffmpeg / Whisper / yt-dlp work, one at a time. `jobs.lane_status` is
+  cache only; the *media* lane (`MEDIA_LANE`) for ffmpeg / Whisper / yt-dlp work and saved web pages (`article_fetch`), one at a time. `jobs.lane_status` is
   a heartbeat per lane (Diagnostics).
 - **Tiers.** The main and AI lanes are `PriorityLane`s, ordered by (tier, job id): 1 = file-exclusive jobs, 2 = the
   user's requests (`enqueue(..., by_owner=True)`) and `scan_paths`, 3 = everything the scheduler and follow-ups queue.
@@ -1038,7 +1038,15 @@ Audiobooks, videos, magazines, notes:
   (`Pictures`: checked by Pillow or as an SVG document, one copy per content, `MAX_IMAGES` / `MAX_IMAGE_BYTES` /
   `MAX_IMAGES_TOTAL`), `sanitize` (nh3 allow-list), `to_markdown` (markdownify), `render` (markdown-it, sanitized
   again; a picture with a web address becomes a link: the reader never loads anything from another site).
-  `services/mhtml.py` reads and writes MHTML with the standard library. The original is shown only through a signed
+  `services/mhtml.py` reads and writes MHTML with the standard library. Saving a page (`POST /api/articles`, the
+  bookmarklet's `POST /api/articles/capture` with the page the browser shows, a `BIG_BODIES` entry of 9 MB, the page
+  kept in `<data>/articles/incoming/` for the job) runs the job `article_fetch` (media lane, the user's tier, never
+  resumed by itself, not `FILE_CHANGING`: it only adds a folder): `save_page` fetches through
+  `services/net_fetch.py` (the SSRF guard: http/https, every DNS answer public, the connection to the checked IP with
+  the name in `Host` and as the TLS server name, redirects followed by hand and checked again, `trust_env=False`,
+  caps counted after decompression; `Fetcher(resolver=, transport=)` lets tests run without network) and writes
+  `original.mhtml` with the pictures it got. "Store the pictures" (`store_pictures`) fetches the pictures a text still
+  links later. The same page saved twice answers 409 with the existing article (`url_key`) unless the user saves again. The original is shown only through a signed
   address (`/api/aorig/<token>/...`, scope "article") under a sandbox CSP without scripts or same-origin, with its
   pictures and style sheets from its own parts; or downloaded. The list and the detail read the database only
   (`test_v0_70_browse_no_disk.py`); the text is read when an article is opened. Delete = the trash (the folder moves

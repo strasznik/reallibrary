@@ -104,6 +104,7 @@ def get_article(article_id: PathId, db: Session = Depends(get_db), user: User = 
         "byline": a.byline, "excerpt": a.excerpt, "language": a.language, "images": a.image_count,
         "images_skipped": a.images_skipped, "original_name": Path(a.original_name).name if a.original_name else None,
         "library_id": a.library_id, "can_change": svc.can_change(user, a), "stamp": a.content_stamp[:16],
+        "remote_images": a.remote_images or 0,
         "path": a.path if user.is_admin else None}
 
 
@@ -252,3 +253,75 @@ def original_part(token: str, article_id: PathId, n: PathId, db: Session = Depen
         ctype = "application/octet-stream"
     return Response(data, media_type=ctype, headers={"Content-Security-Policy": ORIGINAL_CSP,
                                                      "Cache-Control": "private, max-age=3600"})
+
+
+# --- saving a page --------------------------------------------------------------------------------------------------
+
+DUPLICATE = "This page is saved already"
+MAX_CAPTURE_CHARS = ah.MAX_HTML_CHARS
+
+
+class SaveIn(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+    again: bool = False  # saved already: save another copy anyway
+
+
+class CaptureIn(SaveIn):
+    """What the bookmarklet's popup sends: the page as the browser shows it (pages behind a login work too)."""
+    title: str | None = Field(default=None, max_length=1000)
+    html: str | None = Field(default=None, max_length=MAX_CAPTURE_CHARS)
+
+
+def _queue_save(db: Session, user: User, body: SaveIn, html: str | None, title: str | None) -> dict:
+    from .. import jobs
+    from ..services import net_fetch
+
+    if svc.article_library(db) is None:
+        raise HTTPException(400, svc.NO_LIBRARY)
+    try:
+        net_fetch.check_url(body.url)
+    except net_fetch.Refused as exc:
+        raise HTTPException(400, str(exc)) from None
+    if html is None and not svc.fetch_allowed(db):
+        raise HTTPException(400, svc.FETCH_OFF)
+    if not body.again and (old := svc.find_by_url(db, body.url)) is not None:
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse({"detail": DUPLICATE, "existing": old.id, "saved_at": _iso(old.saved_at),
+                             "title": old.title}, status_code=409)
+    params: dict = {"url": body.url.strip(), "user_id": user.id}
+    if html is not None:
+        params |= {"incoming": svc.keep_incoming(html), "bookmarklet": True}
+    if title:
+        params["title"] = " ".join(title.split())[:500]
+    job_id = jobs.enqueue("article_fetch", params, by_owner=True, dedupe=html is None)
+    log.info("Article save queued by %s: %s (%s)", user.username, ah.site_of(body.url) or "-",
+             "page from the browser" if html is not None else "fetched by the server")
+    return {"job_id": job_id}
+
+
+@router.post("/articles")
+def save_article(body: SaveIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Save the page at an address: the server fetches it (and its pictures) in the job ``article_fetch``."""
+    return _queue_save(db, user, body, None, None)
+
+
+@router.post("/articles/capture")
+def capture_article(body: CaptureIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The bookmarklet's popup, after the user pressed Save there: the page the browser shows (without it the server
+    fetches the address)."""
+    html = body.html if body.html and body.html.strip() else None
+    return _queue_save(db, user, body, html, body.title)
+
+
+@router.post("/articles/{article_id}/pictures")
+def store_pictures(article_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """"Store the pictures": the pictures still linked by a web address are fetched into the article."""
+    from .. import jobs
+
+    a = _get(db, article_id, user)
+    if not svc.can_change(user, a):
+        raise HTTPException(403, svc.NOT_YOURS)
+    if not svc.fetch_allowed(db):
+        raise HTTPException(400, svc.FETCH_OFF)
+    return {"job_id": jobs.enqueue("article_fetch", {"article_id": a.id, "user_id": user.id}, by_owner=True)}

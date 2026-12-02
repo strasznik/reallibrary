@@ -149,6 +149,23 @@ def parse_date(value) -> datetime | None:
 
 # --- the page -------------------------------------------------------------------------------------------------------
 
+def decode_html(data: bytes, charset: str | None = None) -> str:
+    """A page's bytes as text: the BOM, the HTTP charset, a ``<meta charset>`` in the first 4 KB, else UTF-8 (bytes
+    that do not decode become U+FFFD)."""
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8", errors="replace")
+    candidates = [charset] if charset else []
+    m = re.search(rb"""<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_.:-]{2,40})""", data[:4096], re.I)
+    if m:
+        candidates.append(m[1].decode("ascii"))
+    for enc in candidates + ["utf-8"]:
+        try:
+            return data.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
 def _doc(page_html: str):
     text = page_html[:MAX_HTML_CHARS]
     if not text.strip():
@@ -431,6 +448,19 @@ class Pictures:
     total: int = 0
     skipped: int = 0
 
+    def load(self, sources: dict[str, str]) -> None:
+        """The pictures an article has already (name -> where it came from): new ones get the next numbers, a
+        picture that is there already is not stored twice."""
+        for name, source in sources.items():
+            path = self.folder / name
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            self.names[hashlib.sha256(data).hexdigest()] = name
+            self.sources[name] = source
+            self.total += len(data)
+
     def add(self, data: bytes, source: str) -> str:
         """Stores the picture; returns its relative address ("images/003.png"). Raises Refused."""
         if len(data) > MAX_IMAGE_BYTES:
@@ -445,7 +475,10 @@ class Pictures:
         ext = sniff(data)
         if ext is None:
             raise Refused("not a picture")
-        name = f"{len(self.names) + 1:03d}{ext}"
+        number = len(self.names) + 1
+        while any(n.startswith(f"{number:03d}.") for n in self.sources):
+            number += 1
+        name = f"{number:03d}{ext}"
         self.folder.mkdir(parents=True, exist_ok=True)
         from .atomic import write_bytes
 
