@@ -71,5 +71,11 @@ files. Use the sample library (`scripts/make_sample_library.py`) or the DEV envi
   exception (maintainer's decision): the daily new-version check (`services/update_check.py`) is on by default; it
   sends nothing about the install, has its own switch (`update_check`) and stays quiet offline. Do not add a second
   one without the same decision.
+- **Saved articles are the one content fetch (maintainer's decision):** the Articles section saves a web page the user
+  asks it to save (the address field or the bookmarklet's Save): the server fetches that one page and its pictures
+  (`services/net_fetch.py`: public addresses only, size, time, redirect and picture caps), never follows its links,
+  never fetches it again, and the setting `article_fetch` switches every such request off. A file dropped into the
+  Articles inbox never makes the server fetch anything. Do not widen this (crawling, feeds, periodic re-fetch,
+  downloads of other content) without the same kind of decision.
 - Do not bump `VERSION` in a feature change; releases move the Unreleased entries under a new version heading.
 - Branches: features and fixes go to `next` (topic branches off it are fine); `main` only receives releases.

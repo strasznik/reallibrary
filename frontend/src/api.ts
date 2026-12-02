@@ -1344,6 +1344,7 @@ export interface Settings {
   track_new_volumes: boolean;
   /** 1.3: once a day the latest release of the app on GitHub (on by default) */
   update_check?: boolean;
+  article_fetch?: boolean;
   search_links: SearchLink[];
   /** name of the main search link ("" = the first one that fits) */
   main_search_link: string;

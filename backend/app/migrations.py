@@ -191,6 +191,8 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("comic_tags", "source", "VARCHAR(8) NOT NULL DEFAULT 'manual'"),
     ("tag_merge_entries", "source", "VARCHAR(8)"),
     ("tag_cleanup_changes", "source", "VARCHAR(8)"),
+    # saved articles (services/articles.py; the tables ``articles`` / ``article_states`` come from create_all)
+    ("trash_items", "article_id", "INTEGER"),
 ]
 
 

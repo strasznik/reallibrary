@@ -40,8 +40,12 @@ KIND_MAGAZINE = "magazine"
 # podcasts (an optional kind: no library of it unless the user adds one). Items are rows of ``podcasts``: ONE folder
 # = one podcast, its audio and video files = the episodes (services/podcasts.py); never ``comics`` rows
 KIND_PODCAST = "podcast"
+# saved web pages, a read-later section (an optional kind, asked by the setup wizard). Items are rows of ``articles``:
+# ONE folder = one article (Markdown + local pictures + the MHTML copy), never ``comics`` rows (services/articles.py).
+# Always a managed library: the app writes every article it saves into it
+KIND_ARTICLE = "article"
 LIBRARY_KINDS = (KIND_COMIC, KIND_MANGA, KIND_ARTBOOK, KIND_BOOK, KIND_AUDIOBOOK, KIND_VIDEO, KIND_MAGAZINE,
-                 KIND_PODCAST)
+                 KIND_PODCAST, KIND_ARTICLE)
 
 # Publication formats.
 FMT_ISSUE = "issue"
@@ -91,7 +95,8 @@ def formats_for_kind(kind: str | None) -> tuple[str, ...]:
 
 
 # Kinds that ComicVine does not catalogue.
-NO_COMICVINE_KINDS = (KIND_ARTBOOK, KIND_BOOK, KIND_AUDIOBOOK, KIND_VIDEO, KIND_MAGAZINE, KIND_PODCAST)
+NO_COMICVINE_KINDS = (KIND_ARTBOOK, KIND_BOOK, KIND_AUDIOBOOK, KIND_VIDEO, KIND_MAGAZINE, KIND_PODCAST,
+                      KIND_ARTICLE)
 
 
 class User(Base):
@@ -764,6 +769,8 @@ class TrashItem(Base):
     video_id: Mapped[int | None] = mapped_column(Integer)
     # a podcast (Podcast.id: its folder) or one episode file of it (snapshot "episode_file": true)
     podcast_id: Mapped[int | None] = mapped_column(Integer)
+    # a saved article (Article.id: its folder)
+    article_id: Mapped[int | None] = mapped_column(Integer)
     original_path: Mapped[str] = mapped_column(String(1024))
     trash_path: Mapped[str] = mapped_column(String(1024))
     file_name: Mapped[str] = mapped_column(String(512))
@@ -1904,6 +1911,68 @@ class PodcastExtract(Base):
     copied: Mapped[bool] = mapped_column(Boolean, default=True)  # stream copied (False: encoded to AAC)
     verified: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Article(Base):
+    """A saved web page or a Markdown/MHTML file dropped into the Articles inbox (services/articles.py): ONE folder in the
+    Articles library holding ``article.md`` (the readable text with local pictures), ``images/``, ``article.json``
+    (the record the database is rebuilt from) and the original (``original.mhtml``, or the dropped file under its own
+    name). Shared by every user; the read state is per user (``article_states``)."""
+
+    __tablename__ = "articles"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id", ondelete="CASCADE"), index=True)
+    path: Mapped[str] = mapped_column(String(1024), unique=True)  # the article folder (absolute)
+    # a stable id of its own (``article.json``), also the EPUB's identifier: a rebuilt EPUB keeps its bytes
+    uid: Mapped[str] = mapped_column(String(36), default="")
+    title: Mapped[str] = mapped_column(String(512), default="")
+    url: Mapped[str | None] = mapped_column(String(2048))
+    # the address without its fragment, tracking parameters and "www.": the same page saved twice is found by it
+    url_key: Mapped[str | None] = mapped_column(String(2048), index=True)
+    site: Mapped[str | None] = mapped_column(String(255), index=True)  # the host, without "www."
+    byline: Mapped[str | None] = mapped_column(String(512))
+    excerpt: Mapped[str | None] = mapped_column(Text)
+    language: Mapped[str | None] = mapped_column(String(16))
+    # when it was saved (UTC): an import's time, a dropped file's own date (front matter, MHTML Date, mtime)
+    saved_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)  # when the page says it was published
+    source: Mapped[str] = mapped_column(String(16), default="url")  # url | bookmarklet | file-md | file-mhtml
+    original_name: Mapped[str | None] = mapped_column(String(512))  # the original's file name in the folder
+    has_mhtml: Mapped[bool] = mapped_column(Boolean, default=False)
+    word_count: Mapped[int] = mapped_column(Integer, default=0)
+    image_count: Mapped[int] = mapped_column(Integer, default=0)
+    images_skipped: Mapped[int] = mapped_column(Integer, default=0)  # pictures left out (refused, too big, fetch off)
+    total_size: Mapped[int] = mapped_column(BigInteger, default=0)
+    # what the folder's files were at the last read (names, sizes, dates): a scan reads only a changed folder
+    stamp: Mapped[str] = mapped_column(String(64), default="")
+    content_stamp: Mapped[str] = mapped_column(String(64), default="")  # SHA-256 of article.md
+    # the EPUB made for e-readers (<data>/articles/epub/): its name, the text it was made from and KOReader's partial
+    # MD5 of it (KOSync / CrossPoint "Binary" matching)
+    epub_name: Mapped[str | None] = mapped_column(String(255))
+    epub_stamp: Mapped[str | None] = mapped_column(String(64))
+    ko_hash: Mapped[str | None] = mapped_column(String(32), index=True)
+    saved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    locked_fields_json: Mapped[str] = mapped_column(Text, default="[]")  # fields the user typed (title)
+    missing: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    trashed: Mapped[bool] = mapped_column(Boolean, default=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    library: Mapped[Library] = relationship()
+
+
+class ArticleState(Base):
+    """One user's state of an article: read or not, and how far the reader got (0..1, also from KOSync)."""
+
+    __tablename__ = "article_states"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"), primary_key=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime)
+    percentage: Mapped[float | None] = mapped_column(Float)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 # what the read-later queue and the favourites hold (services/queue.py). ONE of the four target

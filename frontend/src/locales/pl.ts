@@ -5865,4 +5865,13 @@ export const pl: Record<string, string> = {
   "Cannot open PDF:": "Nie można otworzyć PDF-a:",
   "EPUB copies of PDFs": "Kopie PDF-ów w EPUB",
   "AI structure of EPUB copies": "Struktura kopii w EPUB przez AI",
+  // saved articles (services/articles.py, components/Articles.tsx, pages/ArticlePage.tsx, pages/SaveArticle.tsx)
+  "Fetch saved pages and their pictures": "Pobieraj zapisywane strony i ich obrazki",
+  "When someone saves an article (the address field or the bookmarklet's Save), the server fetches that one page and its pictures: public addresses only, never the links in it, never again later. Off: the server makes no request; the bookmarklet keeps only the page your browser sent, and its pictures stay links.":
+    "Gdy ktoś zapisuje artykuł (pole adresu albo „Zapisz” w zakładce), serwer pobiera tę jedną stronę i jej obrazki: tylko adresy publiczne, nigdy linków ze strony i nigdy ponownie później. Wyłączone: serwer nie wysyła żadnego zapytania; zakładka zachowuje tylko stronę wysłaną przez przeglądarkę, a jej obrazki zostają linkami.",
+  "An Articles library is always managed: the app writes every article it saves into it":
+    "Biblioteka artykułów jest zawsze zarządzana: aplikacja zapisuje w niej każdy zapisany artykuł",
+  "There is an Articles library already": "Biblioteka artykułów już istnieje",
+  "A library holding files cannot switch to or from Articles; add a new library instead":
+    "Biblioteka z plikami nie może zmienić rodzaju na artykuły ani z artykułów; dodaj nową bibliotekę",
 };

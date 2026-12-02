@@ -1073,6 +1073,13 @@ def add_library(body: LibraryIn, db: Session = Depends(get_db), user: User = Dep
     mode = _mode_of(body)
     if body.is_dump:
         return _add_dump(body, db)
+    if kind == "article":  # saved articles (services/articles.py): one library, always managed
+        from ..services import articles
+
+        if mode == LIBRARY_IN_PLACE:
+            raise HTTPException(400, articles.IN_PLACE_REFUSED)
+        if articles.has_library(db):
+            raise HTTPException(400, articles.ONE_LIBRARY)
     if body.sort_order is None:  # new libraries go last
         body.sort_order = (db.scalar(select(func.max(Library.sort_order)).where(Library.is_dump.is_(False))) or 0) + 1
     lib = Library(name=body.name.strip(), path=_check_path(db, body.path, mode=mode), kind=kind,
@@ -1089,6 +1096,13 @@ def add_library(body: LibraryIn, db: Session = Depends(get_db), user: User = Dep
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
                 logging.getLogger(__name__).warning("Cannot create %s: %s", folder, exc)
+    if kind == "article":  # its inbox: files dropped there are saved as articles
+        from ..services.articles import inbox_of
+
+        try:
+            inbox_of(lib.path).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logging.getLogger(__name__).warning("Cannot create the inbox of %s: %s", lib.path, exc)
     forget_dirs()  # 0.70: the sidebar's folder check (kept 15 minutes) sees it at once
     watcher.restart()
     jobs.enqueue("scan", {"library_id": lib.id}, by_owner=True)
@@ -1166,6 +1180,10 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
     if mode != (lib.mode or LIBRARY_MANAGED):
         if lib.is_dump:
             raise HTTPException(400, "The Dump is always managed (files are filed from it)")
+        if lib.kind == "article" or body.kind == "article":
+            from ..services.articles import IN_PLACE_REFUSED
+
+            raise HTTPException(400, IN_PLACE_REFUSED)
         from ..services import library_move
 
         if library_move.open_move(db, lib.id) is not None or library_move.library_busy(lib.id):
@@ -1186,15 +1204,25 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
         rescan = True
     force = False
     if body.kind in LIBRARY_KINDS and body.kind != lib.kind and not lib.is_dump \
-            and ({KIND_AUDIOBOOK, "video", "podcast"} & {lib.kind, body.kind}):
-        # audiobooks, video courses and podcasts are rows of their own: a library holding comics, audiobooks,
-        # courses or podcasts keeps its kind
-        from ..models import Audiobook, Podcast, VideoCourse
+            and ({KIND_AUDIOBOOK, "video", "podcast", "article"} & {lib.kind, body.kind}):
+        # audiobooks, video courses, podcasts and articles are rows of their own: a library holding comics,
+        # audiobooks, courses, podcasts or articles keeps its kind
+        from ..models import Article, Audiobook, Podcast, VideoCourse
 
         holds = db.scalar(select(Comic.id).where(Comic.library_id == lib.id).limit(1)) is not None \
             or db.scalar(select(Audiobook.id).where(Audiobook.library_id == lib.id).limit(1)) is not None \
             or db.scalar(select(VideoCourse.id).where(VideoCourse.library_id == lib.id).limit(1)) is not None \
-            or db.scalar(select(Podcast.id).where(Podcast.library_id == lib.id).limit(1)) is not None
+            or db.scalar(select(Podcast.id).where(Podcast.library_id == lib.id).limit(1)) is not None \
+            or db.scalar(select(Article.id).where(Article.library_id == lib.id).limit(1)) is not None
+        if body.kind == "article":
+            from ..services import articles
+
+            if lib.in_place:
+                raise HTTPException(400, articles.IN_PLACE_REFUSED)
+            if articles.has_library(db):
+                raise HTTPException(400, articles.ONE_LIBRARY)
+        if holds and "article" in (lib.kind, body.kind):
+            raise HTTPException(400, "A library holding files cannot switch to or from Articles; add a new library instead")
         if holds:
             if "podcast" in (lib.kind, body.kind):
                 raise HTTPException(400, "A library holding files cannot switch to or from Podcasts; add a new library instead")

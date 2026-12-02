@@ -99,6 +99,7 @@ const ROWS: Row[] = [
   ["google_books_api_key", "Google Books API key", "Without a key Google Books refuses the ISBN lookup (its shared free quota is used up). A key of your own Google Cloud project (Books API switched on) is added to each request; it is never shown again or written to the logs. Empty: Google Books is asked without a key.", "sources"],
   ["cv_series_descriptions", "Fetch series descriptions from ComicVine", "Series linked to a ComicVine volume get its “about the series” text when they have none (one request per series, once). Nothing else: new comics are matched on ComicVine only with “ComicVine first”. Runs only with “Use ComicVine automatically”.", "sources"],
   ["update_check", "Tell me when a new version is out", "Once a day the app asks GitHub for its latest release (nothing about this install is sent) and shows a newer version with a link to its release notes to the admins. Off: the app never asks.", "sources"],
+  ["article_fetch", "Fetch saved pages and their pictures", "When someone saves an article (the address field or the bookmarklet's Save), the server fetches that one page and its pictures: public addresses only, never the links in it, never again later. Off: the server makes no request; the bookmarklet keeps only the page your browser sent, and its pictures stay links.", "sources"],
   ["track_new_volumes", "Track new manga volumes", "Once a day, manga series not checked for a week are asked on ComicVine for volumes newer than yours (Home “New volumes”, the series page). Runs only with “Use ComicVine automatically”; one request per series, your files are not touched.", "sources"],
 
   // --- Advanced: AI - details ---------------------------------------------------------------------------------------------
@@ -224,6 +225,7 @@ export const KEYWORDS: Record<string, string> = {
   cv_series_descriptions: "comic vine series description summary opis serii streszczenie metadane",
   track_new_volumes: "new releases volumes notifications nowe tomy nowości premiery powiadomienia",
   update_check: "update new version release github aktualizacja nowa wersja wydanie",
+  article_fetch: "articles web page save read later download pictures artykuły strona zapisz przeczytaj później pobieranie obrazki",
 
   // Advanced: AI details
   ai_ask_provider: "llm artificial intelligence choose pick provider sztuczna inteligencja dostawca wybór pytanie",

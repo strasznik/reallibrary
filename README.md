@@ -18,7 +18,8 @@ on a tablet, and careful with every file you own.
 
 > RealLibrary only organises and plays files you already own; it downloads no library content (no comics, books,
 > audio or video). Optional lookups you switch on or start yourself fetch metadata and covers, and for video lessons
-> subtitles from YouTube when you ask. See [Privacy and online services](#privacy-and-online-services) and the
+> subtitles from YouTube when you ask. The optional Articles section saves a web page only when you save it: that
+> one page and its pictures. See [Privacy and online services](#privacy-and-online-services) and the
 > [Disclaimer](#disclaimer).
 
 ## Screenshots
@@ -77,7 +78,7 @@ player and an honest picture of what you own, *without ever taking anything away
 | **Files first, ComicVine second** | ComicInfo.xml, file and folder names and the sidecar next to each comic are the source of truth. ComicVine adds descriptions, creators, tags and links. |
 | **Disk access is a budget** | No periodic full scans, contents read only for new or changed files, reading served from an SSD cache. |
 | **The library describes itself** | A small `.comicvine.json` sidecar next to every comic keeps its metadata, so a lost database is rebuilt from the files without a single API call. |
-| **Or leave your files exactly as they are** | Any library can be *in place*: the app only reads its folder (it may be read-only) and never creates, renames, moves or deletes anything there. See [How files are handled](#how-files-are-handled). |
+| **Or leave your files exactly as they are** | Any library (except Articles, where the app writes the pages you save) can be *in place*: the app only reads its folder (it may be read-only) and never creates, renames, moves or deletes anything there. See [How files are handled](#how-files-are-handled). |
 
 ## Features
 
@@ -361,7 +362,8 @@ following the terms of each service you switch on. What each feature sends:
 | AI prices | The public Azure Retail Prices API (`prices.azure.com`) | Only a price list request, no data of yours | Only when you look up or refresh Azure prices |
 | Video subtitles | A Whisper server on your own network (the app refuses public addresses) | The sound of the lessons you choose | Only with a server address set |
 | Subtitles from YouTube (**experimental**) | YouTube, through [yt-dlp](https://github.com/yt-dlp/yt-dlp); your **browser** loads the thumbnails of the hits from `i.ytimg.com` | Lesson titles as searches; it downloads **subtitles only**, never videos. Check that this is allowed where you live and under YouTube's terms | Only when you press "Find on YouTube" |
-| Send to Kindle | Your own mail server (SMTP) | The book file, to your Kindle address | Only with a mail server set up and only when you send |
+| Send to Kindle | Your own mail server (SMTP) | The book or article file, to your Kindle address | Only with a mail server set up and only when you send |
+| Saved articles | The site of the page you save, and the hosts of its pictures (public addresses only) | A plain request for that page and its pictures, as a browser without cookies would send it; nothing about you or the install | Only when you save a page (the address field or the bookmarklet's Save); never again later, never its links. Off with *Fetch saved pages and their pictures* (the bookmarklet then keeps only what your browser sent) |
 | "Search on ..." links | Only the sites you configure (default ComicVine and AniList) | Nothing by the server: they are plain links your browser opens | Edit or remove them in *Admin → Search links* |
 | API documentation (`/api/docs`, admins only) | `cdn.jsdelivr.net` (Swagger UI) and `fastapi.tiangolo.com` (its icon) | Your **browser** loads the page's scripts and styles | Only when an admin opens that page |
 
@@ -377,7 +379,8 @@ Diagnostics.
 RealLibrary is an application for collecting, organising and reading or playing **your own private files**. It does
 not support piracy: it does not provide, search for, link to or download any comics, books, audio, video or other
 copyrighted or illegal content, and it has no integration with any site that does. The only things it fetches are
-metadata, covers and, on request, subtitles of your video lessons (see [Privacy and online services](#privacy-and-online-services)). You are responsible for the files you put into your library and for
+metadata, covers, on request subtitles of your video lessons, and the one web page (with its pictures) you save as an
+article (see [Privacy and online services](#privacy-and-online-services)). You are responsible for the files you put into your library and for
 having the right to keep and use them.
 
 ## File names from other sources
@@ -386,7 +389,8 @@ People collect files from many places, and file names come in many shapes. RealL
 shapes so it can propose a clean title, author, series and number: scanner-group and release tags in brackets, site
 and shop tags, and the long names of shadow-library downloads (Anna's Archive, libgen, Z-Library style names). It only
 **reads and tidies the names of files you already have**. It never searches for, links to or downloads any book,
-comic or other content, and it has no integration with any such site.
+comic or other content from such sites, and it has no integration with any of them (the only web page it ever fetches
+is one you save yourself as an article).
 
 ## Security notes
 

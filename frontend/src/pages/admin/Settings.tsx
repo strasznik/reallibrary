@@ -657,6 +657,7 @@ function DataSources({ s, save }: { s: Settings; save: SaveSettings }) {
           qc.invalidateQueries({ queryKey: ["auth"] });
         }}
       />
+      <Toggle {...reg("article_fetch", "sources")} checked={s.article_fetch !== false} onChange={(v) => save({ article_fetch: v })} />
       <div id={bookReg.id} className={cx("toggle-row", booksWhyNot(s, t) && "inactive")}>
         <div>
           <div className="strong">{bookReg.label}</div>

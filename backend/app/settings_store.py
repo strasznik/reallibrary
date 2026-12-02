@@ -268,6 +268,9 @@ def _defaults() -> dict[str, Any]:
         "track_new_volumes": True,
         # 1.3: once a day the latest release of the app on GitHub (services/update_check.py); off: never asked
         "update_check": True,
+        # saved articles (services/articles.py): the server fetches a page and its pictures when the user saves one
+        # (the URL field, the bookmarklet); off: no outgoing request at all, only what the browser sent is kept
+        "article_fetch": True,
         "_update_available": {},  # the last answer of that check: {"version", "url", "checked_at"}
         "_series_fix_splits": [],  # 1.3: annual splits applied from "Series to put right", for their Undo
         "_cv_deferred": [],  # jobs stopped by the ComicVine limit: [{type, params, after}] (jobs.resume_deferred)

@@ -22,7 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import (COLLECTED_FORMATS, FMT_BOOK, FMT_STORY_ARC, FMT_TPB, FMT_UNKNOWN, FORMATS, KIND_AUDIOBOOK,
-                     KIND_BOOK, KIND_PODCAST, KIND_VIDEO, Comic, Library, utcnow)
+                     KIND_ARTICLE, KIND_BOOK, KIND_PODCAST, KIND_VIDEO, Comic, Library, utcnow)
 from . import (audiobooks, book_files, hashes, images, isbn_lookup, magazines, pages, podcasts, sidecar, story_arc,
                unreadable, videos)
 from . import isbn as isbn_svc
@@ -139,8 +139,8 @@ def is_cover_image(path: Path) -> bool:
 def library_exts(library: Library) -> set[str]:
     """File types a library holds: e-books (and the files that go with them) in a book library, comics
     elsewhere, both in the Dump."""
-    if library.kind in (KIND_AUDIOBOOK, KIND_VIDEO, KIND_PODCAST) and not library.is_dump:
-        return set()  # audiobooks, video courses and podcasts are rows of their own, never comic files
+    if library.kind in (KIND_AUDIOBOOK, KIND_VIDEO, KIND_PODCAST, KIND_ARTICLE) and not library.is_dump:
+        return set()  # audiobooks, video courses, podcasts and articles are rows of their own, never comic files
     if library.is_dump:
         return COMIC_EXTS | BOOK_EXTS
     if library.kind == "magazine":  # issues as PDF, EPUB, comic archives or other e-book types

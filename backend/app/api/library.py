@@ -56,13 +56,14 @@ def _visible(q: Select) -> Select:
 def library_counts(db: Session) -> dict[str, dict[int, int]]:
     """Items per library as the sidebar shows them, for every library (switched off ones too): ``comics`` (no
     missing files; a book's other formats and attachments count with the book), and the audiobooks, video courses
-    and podcasts, which are rows of their own (neither missing nor trashed). Admin -> Libraries uses the same."""
-    from ..models import Audiobook, Podcast, VideoCourse
+    podcasts and articles, which are rows of their own (neither missing nor trashed). Admin -> Libraries uses the
+    same."""
+    from ..models import Article, Audiobook, Podcast, VideoCourse
 
     counts = {"comics": dict(db.execute(
         select(Comic.library_id, func.count(Comic.id)).where(Comic.missing.is_(False), Comic.book_id.is_(None))
         .group_by(Comic.library_id)).all())}
-    for key, model in (("audiobook", Audiobook), ("video", VideoCourse), ("podcast", Podcast)):
+    for key, model in (("audiobook", Audiobook), ("video", VideoCourse), ("podcast", Podcast), ("article", Article)):
         counts[key] = dict(db.execute(
             select(model.library_id, func.count(model.id)).where(model.missing.is_(False), model.trashed.is_(False))
             .group_by(model.library_id)).all())
@@ -71,7 +72,7 @@ def library_counts(db: Session) -> dict[str, dict[int, int]]:
 
 def library_count(counts: dict[str, dict[int, int]], lib: Library) -> int:
     """The number the sidebar shows next to ``lib`` (``library_counts``)."""
-    own = counts.get(lib.kind) if lib.kind in ("audiobook", "video", "podcast") else None
+    own = counts.get(lib.kind) if lib.kind in ("audiobook", "video", "podcast", "article") else None
     return counts["comics"].get(lib.id, 0) + (own.get(lib.id, 0) if own is not None else 0)
 
 

@@ -376,13 +376,23 @@ These are the rules the app is built around. A change that breaks one needs a ve
 - **File names are kept** when filing Dump → library (setting `rename_files`, default off); only the folder comes from
   the template.
 - **Search links** are plain user-configured links. Built-in defaults stay limited to metadata sites (ComicVine,
-  AniList). Do not hardcode other third-party sites, and do not add scraping or download integrations.
+  AniList). Do not hardcode other third-party sites, and do not add scraping or download integrations (saved
+  articles are the one exception, see below).
 - **No telemetry.** External calls exist only for features the user switched on, with the user's own keys. One
   deliberate exception, the maintainer's decision of 1.3: the new-version notice (`services/update_check.py`) asks
   GitHub's public releases API for the app's latest release once a day, on by default (setting `update_check`). It
   sends nothing about the install (a fixed User-Agent, no version, no id), runs only from the scheduler (never on a
   request, never during setup), stores the answer for the pages, and an error (offline, a rate limit) is logged at INFO
   and retried the next day, never an alert. Versions compare by the counter after "1." as a whole number.
+- **Saved articles: the one content fetch.** The maintainer's decision of the Articles section: when a user saves a
+  web page (the address field on the Articles page, the bookmarklet's Save in its popup), the server fetches that one
+  page and its pictures through `services/net_fetch.py` (http/https only; every address resolved and refused unless it
+  is public; the connection made to the checked address, checked again on every redirect and for every picture; caps
+  on size, time, redirects and pictures). It never follows the page's links, never fetches it again later, runs only
+  on that user action, and the setting `article_fetch` (on by default, asked by the setup wizard) switches every such
+  request off. Files dropped into the Articles inbox are imported without any request (their remote pictures stay
+  links until the user presses "Store the pictures"). Do not widen this into crawling, feeds, periodic re-fetches or
+  downloads of other content.
 - **Anthropic:** API keys only; consumer subscriptions must not be used (Anthropic's terms).
 - **Footer** on every page: "Designed and built by **real**" (links to the repository) + the version from `VERSION`.
 
@@ -467,7 +477,9 @@ change (except one migration for the "Dr." alias).
 comic, manga (right to left; collected books are the `manga` format), artbook (no ComicVine, no collected-issue OCR,
 PDF info used), book (`services/books.py`: EPUB/PDF/MOBI/AZW/FB2/DJVU/documents, metadata and cover from the file, no
 ComicVine, no default tags), audiobook, video and podcast (rows of their own, never `comics` rows), magazine (`comics`
-rows named title + issue + cover date, no runs, no ComicVine). Podcast is an OPTIONAL kind: not in
+rows named title + issue + cover date, no runs, no ComicVine). Article (rows of their own, `services/articles.py`: saved web pages, one folder per article; an OPTIONAL kind the
+setup wizard asks about with a question of its own; always managed, one per install, with an inbox folder `Inbox` /
+`Do zapisania` instead of a Dump folder). Podcast is an OPTIONAL kind: not in
 `setup.DEFAULT_LIBRARIES` (the wizard offers it unticked, `setup.OPTIONAL_LIBRARIES`), and its Dump folder
 (`library.OPTIONAL_DUMP_HINTS`: `Dump/Podcasts`) is made only while a podcast library exists or is being created. `scanner.library_exts()` decides which file types a library
 holds (the Dump takes all); `content_kind()` reads the Dump hint folders (Comics/Manga/Artbooks/Books/Magazines/

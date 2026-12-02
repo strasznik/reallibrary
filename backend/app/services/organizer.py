@@ -88,7 +88,7 @@ def regular_libraries(db: Session) -> list[Library]:
     a folder), and never an audiobook library (audiobooks have their own intake, services/audiobooks.py)."""
     return list(db.scalars(select(Library).where(Library.is_dump.is_(False), Library.enabled.is_(True),
                                                  Library.mode != LIBRARY_IN_PLACE,
-                                                 Library.kind.not_in(("audiobook", "video", "podcast")))
+                                                 Library.kind.not_in(("audiobook", "video", "podcast", "article")))
                            .order_by(Library.sort_order, Library.id)))
 
 

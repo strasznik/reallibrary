@@ -16,3 +16,10 @@ anthropic
 cryptography
 mutagen  # audiobooks: durations, tags, embedded covers and chapters of MP3/M4B/OGG/Opus/FLAC (pure Python)
 yt-dlp[default]==2026.11.23  # YouTube subtitles of video lessons (services/video_youtube.py); update it with every release (YouTube changes)
+# saved articles (services/article_html.py): the readable part of a page, HTML to Markdown, Markdown to HTML, an
+# allow-list HTML sanitizer, and the YAML front matter of Markdown files
+readability-lxml
+markdownify
+markdown-it-py
+nh3
+pyyaml
