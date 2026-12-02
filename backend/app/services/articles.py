@@ -22,9 +22,11 @@ An Articles library is always managed (the app writes every article into it): th
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import time
@@ -1143,3 +1145,131 @@ def run_fetch(db: Session, ctx, params: dict) -> str:
     ctx.update(progress=1)
     log.info("Article saved: %s (id %s, %s, %d pictures)", a.title, a.id, a.site or "-", a.image_count)
     return f"Saved: {a.title}"
+
+
+# --- the EPUB for e-readers (download, OPDS, KOSync / CrossPoint, Send to Kindle) ----------------------------------
+
+EPUB_GENERATOR = "RealLibrary article"
+EPUB_FORMAT = "1"  # goes up when the EPUB of the same text changes: a new file (and a new KOSync id) only then
+EPUB_CORE_PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".svg")  # EPUB 3.2 core media types; others are converted
+
+
+def _epub_stamp(a: Article) -> str:
+    text = "|".join([EPUB_FORMAT, a.content_stamp or "", a.title or "", a.byline or "", a.language or "",
+                     a.uid or "", _iso(a.saved_at) or ""])
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def epub_name(a: Article) -> str:
+    from .organizer import _safe_component
+
+    return _safe_component(f"{a.saved_at:%Y-%m-%d} {(a.title or 'Article')[:TITLE_CHARS]}", reserve=8) + ".epub"
+
+
+def _epub_picture(path: Path) -> tuple[str, bytes] | None:
+    """A picture as an EPUB core type: kept as it is, or converted (WebP, AVIF) to JPEG, or to PNG with transparency."""
+    from PIL import Image
+
+    ext = path.suffix.lower()
+    data = path.read_bytes()
+    if ext in EPUB_CORE_PICTURES:
+        return path.name, data
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            im.load()
+            alpha = im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)
+            out = io.BytesIO()
+            if alpha:
+                im.convert("RGBA").save(out, "PNG", optimize=True)
+                return f"{path.stem}.png", out.getvalue()
+            im.convert("RGB").save(out, "JPEG", quality=88)
+            return f"{path.stem}.jpg", out.getvalue()
+    except Exception as exc:  # noqa: BLE001 - a picture that does not convert is left out of the EPUB
+        log.warning("Article picture %s left out of the EPUB: %s", path.name, exc)
+        return None
+
+
+def epub_for(db: Session, a: Article) -> Path:
+    """The article's EPUB in ``<data>/articles/epub/``: made once per text (``_epub_stamp``), the same bytes when made
+    again (identifier from ``uid``, dates from ``saved_at``), its KOReader document id stored (``ko_hash``). Commits."""
+    from . import kosync
+    from .epub_writer import Meta, write_epub
+    from .pdf_reflow import Block, Document, Run
+
+    stamp = _epub_stamp(a)
+    folder = epub_dir()
+    path = folder / f"{a.id}-{stamp}.epub"
+    if a.epub_stamp == stamp and path.is_file() and a.ko_hash:
+        return path
+    body = body_of(a)
+    blocks: list[Block] = []
+    line = " · ".join(x for x in (a.byline, a.site, a.published_at.date().isoformat() if a.published_at else None) if x)
+    blocks.append(Block(kind="h", runs=[Run(a.title or "Untitled")], level=1, id=0,
+                        parts=[a.title or "Untitled"] + ([line] if line else [])))
+    renamed: dict[str, str] = {}
+    pictures: dict[str, bytes] = {}
+    for n, (kind, level, content) in enumerate(ah.xhtml_blocks(body), start=1):
+        if kind == "h":
+            blocks.append(Block(kind="h", runs=[Run(content)], level=level, id=n))
+        else:
+            blocks.append(Block(kind="xhtml", html=content, id=n))
+    for b in blocks:
+        if b.kind != "xhtml" or "../images/" not in (b.html or ""):
+            continue
+        for name in set(re.findall(r'src="\.\./images/([A-Za-z0-9._-]+)"', b.html)):
+            if name not in renamed:
+                try:
+                    got = _epub_picture(image_file(a, name))
+                except FileNotFoundError:
+                    got = None
+                if got is None:
+                    renamed[name] = ""
+                    continue
+                renamed[name], pictures[got[0]] = got[0], got[1]
+            new = renamed[name]
+            b.html = b.html.replace(f'src="../images/{name}"', f'src="../images/{new}"' if new else 'src=""')
+        b.html = re.sub(r'<img[^>]*\ssrc=""[^>]*/>', "", b.html)
+    if url := a.url:
+        blocks.append(Block(kind="xhtml", html=f'<p class="first"><a href="{ah._xml_text(url)}">'
+                                                f"{ah._xml_text(ah.site_of(url) or url)}</a></p>", id=len(blocks) + 1))
+    meta = Meta(title=a.title or "Untitled", authors=[a.byline] if a.byline else [], language=a.language or "en",
+                publisher=a.site,
+                year=a.published_at.year if a.published_at else None, description=a.excerpt,
+                identifier=f"urn:uuid:{a.uid}")
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / f".{a.id}-{stamp}.epub"
+    write_epub(tmp, Document(blocks=blocks, notes=[], stats={}), meta, extra_pictures=pictures,
+               generator=EPUB_GENERATOR, modified=a.saved_at)
+    os.replace(tmp, path)
+    for old in folder.glob(f"{a.id}-*.epub"):
+        if old != path:
+            old.unlink(missing_ok=True)
+    a.epub_name, a.epub_stamp, a.ko_hash = epub_name(a), stamp, kosync.partial_md5(path)
+    db.commit()
+    return path
+
+
+def find_by_ko_hash(db: Session, document: str) -> Article | None:
+    """The article an e-reader means by KOReader's document id (the partial MD5 of its EPUB, or the MD5 of the EPUB's
+    file name as the app hands it out)."""
+    from .kosync import name_md5
+
+    document = (document or "").strip().lower()
+    if not document:
+        return None
+    q = select(Article).where(Article.trashed.is_(False), Article.missing.is_(False))
+    hit = db.scalar(q.where(Article.ko_hash == document).order_by(Article.id).limit(1))
+    if hit is not None:
+        return hit
+    for a in db.scalars(q.where(Article.epub_name.is_not(None))):
+        if name_md5(a.epub_name) == document:
+            return a
+    return None
+
+
+def sync_progress(db: Session, user: User, document: str, share: float) -> Article | None:
+    """An e-reader's progress of an article (KOSync / CrossPoint) as the user's reading state; the end marks it read."""
+    a = find_by_ko_hash(db, document)
+    if a is not None:
+        set_progress(db, user.id, a, share)
+    return a

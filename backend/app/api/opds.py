@@ -333,6 +333,11 @@ def root(request: Request, key: str | None = None, db: Session = Depends(get_db)
     ]
     for lib in db.scalars(select(Library).where(Library.is_dump.is_(False), Library.enabled.is_(True))
                           .order_by(Library.sort_order, Library.id)):
+        if lib.kind == "article":  # saved articles: their own feed, as EPUBs
+            if not exts or ".epub" in exts:
+                entries.append(_nav_entry("urn:reallibrary:articles", lib.name, f"{b}/articles",
+                                          "Saved articles, newest first", ACQ))
+            continue
         if exts and not db.scalar(_visible(select(Comic.id), exts).where(Comic.library_id == lib.id).limit(1)):
             continue  # nothing this reader opens (comics for an EPUB reader)
         entries.append(_nav_entry(f"urn:reallibrary:library:{lib.id}", lib.name, f"{b}/libraries/{lib.id}",
@@ -440,6 +445,65 @@ def search(request: Request, q: str = "", key: str | None = None, db: Session = 
 
 
 # --- files & pages --------------------------------------------------------------------------------
+
+# --- saved articles (services/articles.py): one EPUB each -------------------------------------------------------
+
+def _article_entry(a, b: str, read: bool) -> str:
+    author = f"<author><name>{escape(a.byline)}</name></author>" if a.byline else ""
+    when = a.published_at or a.saved_at
+    content = " · ".join(x for x in (a.site, f"saved {a.saved_at:%Y-%m-%d}", "read" if read else None) if x)
+    return (f"<entry><id>urn:reallibrary:article:{a.uid or a.id}</id><title>{escape(a.title or 'Untitled')}</title>"
+            f"<updated>{_iso(a.saved_at)}</updated>{author}<dc:language>{escape(a.language or 'en')}</dc:language>"
+            f"<dcterms:issued>{when:%Y-%m-%d}</dcterms:issued><content type=\"text\">{escape(content)}</content>"
+            + _link("http://opds-spec.org/acquisition", f"{b}/articles/{a.id}/file", MIME_BY_EXT[".epub"])
+            + "</entry>")
+
+
+@router.get("/articles")
+def articles_feed(request: Request, key: str | None = None, page: int = 0, unread: bool = False,
+                  db: Session = Depends(get_db), user: User = Depends(opds_user)):
+    """Saved articles, newest first, 50 a page (``unread``: only those the user has not read)."""
+    from ..models import Article, ArticleState
+
+    b = base(key)
+    exts = _exts(request)
+    page = max(0, min(page, 100000))
+    q = (select(Article, ArticleState).join(Library, Library.id == Article.library_id)
+         .outerjoin(ArticleState, (ArticleState.article_id == Article.id) & (ArticleState.user_id == user.id))
+         .where(Library.kind == "article", Library.enabled.is_(True), Article.trashed.is_(False),
+                Article.missing.is_(False)))
+    if unread:
+        q = q.where(ArticleState.read_at.is_(None))
+    rows = [] if exts and ".epub" not in exts else list(
+        db.execute(q.order_by(Article.saved_at.desc(), Article.id.desc()).offset(page * PAGE_SIZE).limit(PAGE_SIZE + 1)))
+    more = len(rows) > PAGE_SIZE
+    entries = [_article_entry(a, b, bool(st and st.read_at)) for a, st in rows[:PAGE_SIZE]]
+    if page == 0 and not unread:
+        entries.insert(0, _nav_entry("urn:reallibrary:articles:unread", "Not read yet", f"{b}/articles?unread=true",
+                                     "Saved articles you have not read", ACQ))
+    suffix = "&unread=true" if unread else ""
+    return _feed("urn:reallibrary:articles" + (":unread" if unread else ""), "Articles", f"{b}/articles", ACQ,
+                 entries, b, f"{b}/articles?page={page + 1}{suffix}" if more else None)
+
+
+@router.get("/articles/{article_id}/file")
+def article_file(request: Request, article_id: PathId, key: str | None = None, db: Session = Depends(get_db),
+                 user: User = Depends(opds_user)):
+    """The article's EPUB: the same bytes every time (KOSync "Binary" matching finds it again)."""
+    from ..models import Article
+    from ..services import articles
+
+    exts = _exts(request)
+    a = db.get(Article, article_id)
+    if a is None or a.trashed or a.missing or a.library is None or a.library.kind != "article" \
+            or not a.library.enabled or (exts and ".epub" not in exts):
+        raise HTTPException(404, "Article not found")
+    try:
+        path = articles.epub_for(db, a)
+    except FileNotFoundError:
+        raise HTTPException(404, "Article not found") from None
+    return FileResponse(path, media_type=MIME_BY_EXT[".epub"], filename=a.epub_name or path.name)
+
 
 def _comic(db: Session, comic_id: int, *, formats: bool = False) -> Comic:
     """0.45: only what the feeds can offer: never a Dump or switched-off library's comic, nor an attachment; a

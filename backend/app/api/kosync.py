@@ -156,6 +156,16 @@ def get_progress(document: str, db: Session = Depends(get_db), user: User = Depe
     # 0.45: a stored book that went to the trash (or is gone) is looked up again
     comic = (usable(db, rec.comic_id) if rec is not None else None) or find_comic(db, document)
     browser = db.get(ReadProgress, (user.id, comic.id)) if comic is not None else None
+    if comic is None:  # a saved article's EPUB: the app's reader's place, as a percentage
+        from ..services import articles
+
+        art = articles.find_by_ko_hash(db, document)
+        st = articles.state(db, user.id, art.id) if art is not None else None
+        if st is not None and (st.percentage is not None or st.read_at is not None) and (
+                newest is None or _epoch(st.updated_at) > newest["timestamp"] + 2):
+            db.commit()
+            return _json({"document": document, "progress": "", "device": "RealLibrary", "device_id": "reallibrary",
+                          "percentage": 1.0 if st.read_at else st.percentage, "timestamp": _epoch(st.updated_at)})
     db.commit()  # hashes taken while looking for the book
     # the browser read further than any device: the device gets the browser's place, as a percentage
     if browser is not None and browser.percentage is not None and (

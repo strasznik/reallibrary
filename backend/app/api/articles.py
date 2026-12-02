@@ -325,3 +325,40 @@ def store_pictures(article_id: PathId, db: Session = Depends(get_db), user: User
     if not svc.fetch_allowed(db):
         raise HTTPException(400, svc.FETCH_OFF)
     return {"job_id": jobs.enqueue("article_fetch", {"article_id": a.id, "user_id": user.id}, by_owner=True)}
+
+
+# --- e-readers ------------------------------------------------------------------------------------------------------
+
+@router.get("/articles/{article_id}/epub")
+def article_epub(article_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The article as an EPUB (made once per text in the data folder; the same file for OPDS and KOSync)."""
+    a = _get(db, article_id, user)
+    try:
+        path = svc.epub_for(db, a)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return FileResponse(path, media_type="application/epub+zip",
+                        headers={"Content-Disposition": _disposition("attachment", a.epub_name or path.name),
+                                 "Cache-Control": "private, no-cache"})
+
+
+@router.get("/articles/{article_id}/kindle")
+def article_kindle_check(article_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    from ..services import send_reader
+
+    a = _get(db, article_id, user)
+    return send_reader.article_kindle_check(db, a, user)
+
+
+@router.post("/articles/{article_id}/kindle")
+def article_send_kindle(article_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Send to Kindle: the article's EPUB by e-mail to the user's Kindle address (the job ``send_to_kindle``)."""
+    from .. import jobs
+    from ..services import send_reader
+
+    a = _get(db, article_id, user)
+    check = send_reader.article_kindle_check(db, a, user)
+    if not check["ok"]:
+        raise HTTPException(400, check["reason"])
+    job_id = jobs.enqueue("send_to_kindle", {"article_id": a.id, "user_id": user.id}, by_owner=True, dedupe=False)
+    return {"job_id": job_id}

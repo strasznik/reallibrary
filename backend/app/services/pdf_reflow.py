@@ -73,6 +73,7 @@ class Block:
     page: int = 0
     id: int = 0
     parts: list[str] | None = None  # a heading set on several lines: its lines
+    html: str | None = None  # kind "xhtml": one element already made safe as XHTML (a saved article's text)
 
     @property
     def text(self) -> str:

@@ -188,6 +188,10 @@ def store_progress(db: Session, user: User, item: dict) -> dict:
         if comic is not None:
             _link_document(db, user, document, comic.id)
             _to_reading(db, user, comic, item["percentage"], when)
+        else:  # a saved article's EPUB (services/articles.py): the reading state of the article
+            from .articles import sync_progress
+
+            sync_progress(db, user, document, item["percentage"])
     return {"document": document, "timestamp": ts}
 
 

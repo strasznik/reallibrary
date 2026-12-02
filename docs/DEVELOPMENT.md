@@ -1046,7 +1046,15 @@ Audiobooks, videos, magazines, notes:
   the name in `Host` and as the TLS server name, redirects followed by hand and checked again, `trust_env=False`,
   caps counted after decompression; `Fetcher(resolver=, transport=)` lets tests run without network) and writes
   `original.mhtml` with the pictures it got. "Store the pictures" (`store_pictures`) fetches the pictures a text still
-  links later. The same page saved twice answers 409 with the existing article (`url_key`) unless the user saves again. The original is shown only through a signed
+  links later. The same page saved twice answers 409 with the existing article (`url_key`) unless the user saves again.
+  E-readers: `epub_for` makes the article's EPUB once per text in `<data>/articles/epub/` through `epub_writer`
+  ("xhtml" blocks keep links, lists, quotes, code and tables; WebP / AVIF become JPEG or PNG; `generator`
+  "RealLibrary article"; `identifier` from `uid` and `modified` = the saved date, so the same text gives the same bytes
+  and KOSync "Binary" matching finds a rebuilt copy) and stores `ko_hash` / `epub_name`. The download, the OPDS feed
+  `/opds/articles` (newest first, "Not read yet"; only keys that open EPUB) and Send to Kindle (`send_to_kindle` with
+  `article_id`) hand out that file; KOSync / CrossPoint progress of an unknown document is looked up there
+  (`find_by_ko_hash`, `sync_progress`: the end marks it read), and the GET answers the app's reader's place when it
+  is newer. The original is shown only through a signed
   address (`/api/aorig/<token>/...`, scope "article") under a sandbox CSP without scripts or same-origin, with its
   pictures and style sheets from its own parts; or downloaded. The list and the detail read the database only
   (`test_v0_70_browse_no_disk.py`); the text is read when an article is opened. Delete = the trash (the folder moves

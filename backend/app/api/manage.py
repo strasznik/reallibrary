@@ -1337,6 +1337,7 @@ def restore_trash(item_id: PathId, db: Session = Depends(get_db), user: User = D
     audiobook_id = item.audiobook_id  # an audiobook goes back to its folder and its own page
     video_id = item.video_id  # a video course (or one of its attachments): the course page
     podcast_id = item.podcast_id  # a podcast (or one episode's video): the podcast page
+    article_id = item.article_id  # a saved article: its page
     try:
         with audit.actor(user.username):
             comic = trash_service.restore_item(db, item, commit=True)
@@ -1348,7 +1349,7 @@ def restore_trash(item_id: PathId, db: Session = Depends(get_db), user: User = D
         raise HTTPException(400, str(exc))
     if comic is None:  # a variant cover (0.29): back in its series' folder; an audiobook: its own page
         return {"ok": True, "comic_id": None, "path": None, "audiobook_id": audiobook_id, "video_id": video_id,
-                "podcast_id": podcast_id}
+                "podcast_id": podcast_id, "article_id": article_id}
     return {"ok": True, "comic_id": comic.id, "path": comic.path}
 
 

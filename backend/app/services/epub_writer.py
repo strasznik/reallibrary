@@ -136,10 +136,10 @@ def split_files(doc: Document, title: str) -> list[_File]:
         if b.kind == "h" and not is_title(b, title) and b.level <= split_at:
             close()
             head = b
-        elif size > SPLIT_CHARS and b.kind == "p":
+        elif size > SPLIT_CHARS and b.kind in ("p", "xhtml"):
             close()
         cur.append(b)
-        size += len(b.text)
+        size += len(b.text) or len(b.html or "")
     close()
     return files
 
@@ -160,6 +160,8 @@ def _heading_html(b: Block, anchor: str) -> str:
 
 
 def _block_html(b: Block, title: str, note_file: str, pictures: dict[str, str]) -> str:
+    if b.kind == "xhtml":
+        return b.html or ""
     if b.kind == "h":
         if is_title(b, title):
             parts = b.parts or [b.text]
@@ -177,9 +179,18 @@ def _block_html(b: Block, title: str, note_file: str, pictures: dict[str, str]) 
     return f"<p>{_runs_html(b.runs, note_file)}</p>"
 
 
+IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
+               ".svg": "image/svg+xml", ".webp": "image/webp"}
+
+
 def write_epub(dest: Path, doc: Document, meta: Meta, *, pictures_dir: Path | None = None,
-               cover: bytes | None = None) -> dict:
-    """Writes the EPUB to ``dest`` (a new file). Returns what it holds: chapters, toc entries, notes, pictures."""
+               cover: bytes | None = None, extra_pictures: dict[str, bytes] | None = None,
+               generator: str = GENERATOR,
+               modified: datetime | None = None) -> dict:
+    """Writes the EPUB to ``dest`` (a new file). Returns what it holds: chapters, toc entries, notes, pictures.
+    ``extra_pictures``: files the "xhtml" blocks link (``images/<name>`` -> bytes). ``modified`` (naive UTC) makes the file
+    the same bytes every time it is written from the same input (``dcterms:modified`` and the ZIP entries' times;
+    with ``meta.identifier`` set): an e-reader's KOSync "Binary" matching finds a rebuilt copy again."""
     lang = (meta.language or "en").strip() or "en"
     labels = _labels(lang)
     title = meta.title.strip() or "Untitled"
@@ -194,6 +205,9 @@ def write_epub(dest: Path, doc: Document, meta: Meta, *, pictures_dir: Path | No
                 href = f"images/{b.image}"
                 pictures[b.image] = href
                 picture_data[href] = src.read_bytes()
+
+    for href, data in (extra_pictures or {}).items():
+        picture_data["images/" + href.split("/")[-1]] = data
 
     # which file holds which note reference (for the way back)
     ref_file: dict[int, str] = {}
@@ -248,9 +262,11 @@ def write_epub(dest: Path, doc: Document, meta: Meta, *, pictures_dir: Path | No
         manifest.append(f'<item id="notes" href="text/{note_file}" media-type="application/xhtml+xml"/>')
         spine.append('<itemref idref="notes"/>')
     for n, href in enumerate(picture_data, start=1):
-        manifest.append(f'<item id="img{n:03d}" href="{href}" media-type="image/jpeg"/>')
+        kind = IMAGE_TYPES.get(Path(href).suffix.lower(), "image/jpeg")
+        manifest.append(f'<item id="img{n:03d}" href="{href}" media-type="{kind}"/>')
 
-    modified = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = modified.replace(tzinfo=None) if modified is not None else None
+    modified = (stamp or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
     md = [f'<dc:identifier id="uid">{esc(ident)}</dc:identifier>', f"<dc:title>{esc(title)}</dc:title>",
           f"<dc:language>{esc(lang)}</dc:language>", f'<meta property="dcterms:modified">{modified}</meta>']
     for i, author in enumerate(a for a in meta.authors if a and a.strip()):
@@ -266,7 +282,7 @@ def write_epub(dest: Path, doc: Document, meta: Meta, *, pictures_dir: Path | No
         md.append(f"<dc:description>{esc(meta.description)}</dc:description>")
     if cover:
         md.append('<meta name="cover" content="cover-image"/>')
-    md.append(f'<meta name="generator" content="{GENERATOR}"/>')
+    md.append(f'<meta name="generator" content="{esc(generator)}"/>')
     opf = ('<?xml version="1.0" encoding="utf-8"?>\n'
            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" '
            f'xml:lang="{esc(lang)}">\n<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n' + "\n".join(md)
@@ -282,24 +298,34 @@ def write_epub(dest: Path, doc: Document, meta: Meta, *, pictures_dir: Path | No
     ncx = _ncx(ident, title, toc)
 
     tmp = dest.with_name(dest.name + ".part")
+    when = (max(stamp.year, 1980), stamp.month, stamp.day, stamp.hour, stamp.minute, stamp.second) if stamp else None
+
+    def entry(name: str):
+        if when is None:
+            return name
+        info = zipfile.ZipInfo(name, date_time=when)
+        info.external_attr = 0o644 << 16
+        return info
+
     with zipfile.ZipFile(tmp, "w") as zf:
-        zf.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+        zf.writestr(zipfile.ZipInfo("mimetype", **({"date_time": when} if when else {})), "application/epub+zip",
+                    compress_type=zipfile.ZIP_STORED)
         z = zipfile.ZIP_DEFLATED
-        zf.writestr("META-INF/container.xml", (
+        zf.writestr(entry("META-INF/container.xml"), (
             '<?xml version="1.0" encoding="utf-8"?>\n<container version="1.0" '
             'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">\n<rootfiles>\n'
             '<rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>\n'
             "</rootfiles>\n</container>\n"), compress_type=z)
-        zf.writestr("OEBPS/content.opf", opf, compress_type=z)
-        zf.writestr("OEBPS/nav.xhtml", nav, compress_type=z)
-        zf.writestr("OEBPS/toc.ncx", ncx, compress_type=z)
-        zf.writestr("OEBPS/style.css", CSS, compress_type=z)
+        zf.writestr(entry("OEBPS/content.opf"), opf, compress_type=z)
+        zf.writestr(entry("OEBPS/nav.xhtml"), nav, compress_type=z)
+        zf.writestr(entry("OEBPS/toc.ncx"), ncx, compress_type=z)
+        zf.writestr(entry("OEBPS/style.css"), CSS, compress_type=z)
         if cover:
-            zf.writestr("OEBPS/images/cover.jpg", cover, compress_type=zipfile.ZIP_STORED)
+            zf.writestr(entry("OEBPS/images/cover.jpg"), cover, compress_type=zipfile.ZIP_STORED)
         for name, text in texts.items():
-            zf.writestr("OEBPS/" + name, text, compress_type=z)
+            zf.writestr(entry("OEBPS/" + name), text, compress_type=z)
         for href, data in picture_data.items():
-            zf.writestr("OEBPS/" + href, data, compress_type=zipfile.ZIP_STORED)
+            zf.writestr(entry("OEBPS/" + href), data, compress_type=zipfile.ZIP_STORED)
     tmp.replace(dest)
     return {"files": len(files), "toc": len(toc), "notes": len(doc.notes), "pictures": len(picture_data),
             "cover": bool(cover)}

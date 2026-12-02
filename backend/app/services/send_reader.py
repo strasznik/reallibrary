@@ -464,7 +464,47 @@ def kobo_check(db: Session, comic: Comic) -> dict:
 
 # --- jobs ---------------------------------------------------------------------------------------------------------------
 
+def article_kindle_check(db: Session, article, user: User) -> dict:
+    """"Send to Kindle" for a saved article (its EPUB, made when it is sent): why not now, else its size (the EPUB
+    once it has been made)."""
+    cfg = smtp_settings(db)
+    if not configured(cfg):
+        return {"ok": False, "reason": "E-mail is not set up yet (an administrator does it in Admin → Settings → E-mail)",
+                "setup": "smtp"}
+    if not kindle_address(db, user.id):
+        return {"ok": False, "reason": "Add your Kindle address in My account first", "setup": "address"}
+    return {"ok": True, "ext": ".epub", "max_mb": int(cfg.get("max_mb") or DEFAULT_SMTP["max_mb"])}
+
+
+def _send_article(db: Session, ctx, params: dict) -> str:
+    from ..models import Article
+    from . import articles
+
+    a = db.get(Article, int(params.get("article_id") or 0))
+    user = db.get(User, int(params.get("user_id") or 0))
+    if a is None or a.trashed or a.missing or user is None:
+        raise SendError("The article or the user is gone")
+    address = kindle_address(db, user.id)
+    if not address:
+        raise SendError("No Kindle address in My account")
+    cfg = smtp_settings(db)
+    ctx.update(total=2, progress=0, message=a.title)
+    path = articles.epub_for(db, a)
+    size = path.stat().st_size
+    limit = int(cfg.get("max_mb") or DEFAULT_SMTP["max_mb"])
+    if size > limit * 1024 * 1024:
+        raise SendError(too_big(size, limit))
+    ctx.update(progress=1, message="Sending the e-mail")
+    send_mail(cfg, address, a.title, f"{a.title}\n\nSent from RealLibrary.\n", path, a.epub_name or "article.epub",
+              MIME[".epub"])
+    ctx.update(progress=2)
+    log.info("Send to Kindle: article=%s size=%s user=%s", a.id, size, user.username)
+    return f"Sent to Kindle: {a.title} ({size / 1024 / 1024:.1f} MB)"
+
+
 def run_send_kindle(db: Session, ctx, params: dict) -> str:
+    if params.get("article_id"):  # a saved article (services/articles.py): its EPUB
+        return _send_article(db, ctx, params)
     comic = db.get(Comic, int(params.get("comic_id") or 0))
     user = db.get(User, int(params.get("user_id") or 0))
     if comic is None or comic.trashed or comic.missing or user is None:

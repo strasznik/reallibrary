@@ -549,7 +549,7 @@ def to_markdown(fragment: str) -> str:
     from markdownify import markdownify
 
     md = markdownify(fragment, heading_style="ATX", bullets="-", strip=["span", "div", "section", "article", "aside"],
-                     escape_misc=False)
+                     escape_misc=False, sup_symbol="<sup>", sub_symbol="<sub>")
     md = re.sub(r"\n{3,}", "\n\n", md).strip()
     return md + "\n" if md else ""
 
