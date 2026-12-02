@@ -16,7 +16,8 @@ backend/.venv/bin/python scripts/series_bench/bench.py --profile my-rates.json  
 
 `--baseline-backend` takes any backend folder (e.g. a `git archive v1.3 backend` extract): the app's own Dump path
 runs there (`organizer.propose`, `accept_target`, `library.assign_series`) in a temporary database; no file exists
-or is moved.
+or is moved. A backend whose Dump asks when unsure (`services/run_match.py`) is driven like a user would: the
+question is answered with the series of the answer (or its run's year), or left unanswered with `--abstained out`.
 
 ## What is scored
 

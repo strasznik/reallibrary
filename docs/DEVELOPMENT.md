@@ -454,7 +454,8 @@ How a comic gets its run (comic libraries only):
   `Comic.series_name` and keeps its own as `Comic.edition_line` (shown on its card and page). A later scan, match
   or sidecar that reads the line name again does not take it out: `library._assign_series` keeps a comic with an
   `edition_line` in its run's series and restores the run's name (`run_match.stays_in_run`). Only the user's
-  actions move it.
+  actions move it. The line is written to the sidecar (only when set) and read back by a scan; "Back to the Dump"
+  gives the comic its line's name again.
 - **The run picker**: `GET /api/suggest/series` returns one row per series (id, name, years, issues and editions),
   so two runs of one name are two options; the editors send the picked `series_id` and the Dump card stores it as
   the proposal's `run_choice` (`frontend/src/seriesRuns.ts`, `ComboInput`).
@@ -464,7 +465,8 @@ How a comic gets its run (comic libraries only):
   MERGE, MOVE, NEW SERIES, BACK TO DUMP, CHECK SERIES RUN. Nothing is applied by itself; an accepted group changes
   the database only (folders follow at the next "Tidy up folders"), is logged (`SeriesFix`) and can be undone;
   Back to the Dump uses the `back_to_dump` job. What a user decided is only listed: merged or pinned series, a start
-  year typed in the Dump or set on a series, a series name set in the editor, an applied run check. A series name
+  year typed in the Dump or set on a series, a run picked among the candidates on a Dump card, a series name set in
+  the editor, an applied run check. A series name
   typed on a Dump card is *not* a run decision (it says what the edition is called): such files are part of the
   proposals and the typed name stays as their line name.
 - The benchmark `scripts/series_bench` (synthetic libraries with a known answer) scores the app's own Dump path and
