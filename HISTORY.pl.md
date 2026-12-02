@@ -110,7 +110,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Strona audiobooka zachowuje odstęp między opisem a listą rozdziałów.
 - „Szukaj nowych plików” mówi, gdy nowy folder audiobooka, kursu wideo lub podcastu w Dump wciąż się kopiuje (zostanie wczytany po zakończeniu kopiowania, bez drugiego skanowania), i liczy dodane audiobooki, kursy i podcasty.
 - Admin → Biblioteki pokazuje prawdziwą liczbę audiobooków, kursów wideo i podcastów zamiast „0 plików” i liczy każdą bibliotekę tak samo jak pasek boczny.
-- Magazyny: znacznik „specjalny” nie przykleja się już do numeru po zmianie nazwy, przeniesieniu do folderu jego roku albo odświeżeniu propozycji Dump; idzie za bieżącą nazwą, chyba że ustawiono go ręcznie.
+- Magazyny: znacznik „wydanie specjalne” nie przykleja się już do numeru po zmianie nazwy, przeniesieniu do folderu jego roku albo odświeżeniu propozycji Dump; idzie za bieżącą nazwą, chyba że ustawiono go ręcznie.
 - E-booki, których pakiet nadaje autorowi kilka ról (na przykład autor i autor przypisów), nie są już importowane jako „Unknown Author”: twórca jest autorem, gdy którakolwiek z jego ról to autor.
 - Strona Start nie mówi już „Biblioteka jest pusta”, gdy biblioteki zawierają tylko audiobooki, kursy wideo albo podcasty.
 - Adres zwykłego http dla czytników z e-papierem (Moje konto → Aplikacje do czytania) nie zakłada już stałych portów: każdy zalogowany użytkownik dostaje własny adres http serwera, także przez https.

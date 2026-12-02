@@ -102,7 +102,7 @@ export default function WhatsNew() {
   }, [status]);
 
   const { data, isError } = useQuery({
-    queryKey: ["whats-new", lang],
+    queryKey: ["whats-new", lang, status?.user?.id],
     queryFn: () => api.get<WhatsNewData>(`/auth/whats-new?lang=${lang}`),
     enabled: open,
     staleTime: 5 * 60_000,

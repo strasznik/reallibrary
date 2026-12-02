@@ -58,7 +58,9 @@ def test_the_polish_lines_keep_the_code_spans_and_numbers():
     for v in _translated(en):
         for section in ("features", "fixes"):
             for i, (x, y) in enumerate(zip(v[section], twins[v["version"]][section], strict=True)):
-                where = (v["version"], section, i, y["text"][:60])
+                where = (f"HISTORY.pl.md {v['version']} {section} line {i + 1} ({y['text'][:50]}...) is not the "
+                         f"twin of HISTORY.md's ({x['text'][:50]}...): keep the lines in the same order and keep each "
+                         f"line's `code` spans and numbers")
                 assert sorted(code.findall(x["text"])) == sorted(code.findall(y["text"])), where
                 assert sorted(digits.findall(x["text"])) == sorted(digits.findall(y["text"])), where
 
