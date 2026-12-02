@@ -6,6 +6,7 @@ import {
   formatChips,
   layoutKey,
   moveId,
+  otherFilters,
   parseFormats,
   readLayout,
   readSearchSort,
@@ -51,6 +52,11 @@ assert.ok(sameView({ view: "series", language: "en" }, { view: "series" }));
 
 assert.equal(viewLink(4, { view: "comics", format: "tpb,omnibus", q: "night owl", junk: "x" }),
   "/library/4?view=comics&format=tpb%2Comnibus&q=night+owl");
+
+// filters a view does not keep: no chip matches and saving waits
+assert.deepEqual(otherFilters(new URLSearchParams("view=comics&format=tpb&q=x&sort=title&status=read&language=en")), []);
+assert.deepEqual(otherFilters(new URLSearchParams("q=x&publisher=3&tag=Night%20Owl&writer=")), ["publisher", "tag"]);
+assert.deepEqual(otherFilters(new URLSearchParams("shelf=want&year_from=1990")), ["year_from", "shelf"]);
 
 // the proposed name: the search text and the formats, else the layout
 const label = (s) => ({ TPB: "TPB", Omnibus: "Omnibus", Covers: "Okładki", Series: "Serie" })[s] ?? s;

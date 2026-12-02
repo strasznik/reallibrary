@@ -8653,3 +8653,19 @@ select {
   transform: scale(0.97);
   transition: transform 0.4s ease;
 }
+.chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+/* Home's search results: the sort picker goes under the heading on a phone */
+.search-results > .shelf-head {
+  flex-wrap: wrap;
+}
+.search-sort {
+  min-width: 0;
+  max-width: 100%;
+}
+.search-sort select {
+  min-width: 0;
+  max-width: 100%;
+}

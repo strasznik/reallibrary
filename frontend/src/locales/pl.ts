@@ -5986,8 +5986,10 @@ export const pl: Record<string, string> = {
   "Edit saved views": "Edytuj zapisane widoki",
   "Saved views": "Zapisane widoki",
   "View saved": "Widok zapisany",
-  "The view keeps the layout, the formats, the search text, the sort and the filters. New items that match show up in it by themselves.":
-    "Widok zachowuje układ, formaty, szukany tekst, sortowanie i filtry. Nowe pozycje, które do niego pasują, pojawią się w nim same.",
+  "The view keeps the layout, the formats, the search text, the sort, the reading status and the language. New items that match show up in it by themselves.":
+    "Widok zachowuje układ, formaty, szukany tekst, sortowanie, status czytania i język. Nowe pozycje, które do niego pasują, pojawią się w nim same.",
+  "A saved view keeps the layout, the formats, the search, the sort, the reading status and the language: remove the other filters first":
+    "Zapisany widok zachowuje układ, formaty, wyszukiwanie, sortowanie, status czytania i język: najpierw usuń pozostałe filtry",
   "No saved views yet. Set up a library page and press “Save this view”.":
     "Nie ma jeszcze zapisanych widoków. Ustaw stronę biblioteki i naciśnij „Zapisz ten widok”.",
   "Delete the saved view “{name}”?": "Usunąć zapisany widok „{name}”?",

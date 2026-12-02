@@ -149,16 +149,26 @@ def desktop(p, cookies, comics_id: int, api: httpx.Client) -> None:
     check("/library/" in page.url and page.locator(".bulk-bar").count() == 1, "a long mouse press starts the selection")
     check(page.locator(".grid .card.is-selected").count() == 1, "with the pressed cover ticked")
     page.screenshot(path=OUT / "cover-view-mouse-press.png")
+    # held much longer: the click after the lift is still not a tap on the new selection button
+    page.locator(".bulk-bar").get_by_role("button", name="Cancel").click()
+    settle(page)
+    box = page.locator(".grid .card").nth(1).bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 3)
+    page.mouse.down()
+    page.wait_for_timeout(2500)
+    page.mouse.up()
+    settle(page)
+    check(page.locator(".grid .card.is-selected").count() == 1, "a 2.5 s mouse press still leaves its cover ticked")
     check(not errors, f"no page errors {errors}")
     browser.close()
 
 
-def long_press(page: Page, cdp, x: float, y: float, move: float = 0) -> None:
+def long_press(page: Page, cdp, x: float, y: float, move: float = 0, hold: int = 800) -> None:
     cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
     if move:
         for step in range(1, 6):
             cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y - move * step / 5}]})
-    page.wait_for_timeout(800)
+    page.wait_for_timeout(hold)
     cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
     page.wait_for_timeout(400)
 
@@ -202,6 +212,15 @@ def phone(p, cookies, comics_id: int) -> None:
     dialog = page.locator(".modal-backdrop")
     check(dialog.count() >= 1, "the merge dialog opens")
     page.screenshot(path=OUT / "cover-view-phone-merge.png")
+    # a finger held 2.5 s: the series stays ticked after the lift
+    page.goto(f"{FRONT}/library/{comics_id}?view=series")
+    settle(page)
+    third = page.locator(".grid .card").nth(2)
+    third.scroll_into_view_if_needed()
+    box = third.bounding_box()
+    long_press(page, cdp, box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, hold=2500)
+    check(page.url.endswith("view=series") and page.locator(".grid .card.is-selected").count() == 1,
+          "a 2.5 s touch press leaves its series ticked")
     check(not errors, f"no page errors {errors}")
     browser.close()
 

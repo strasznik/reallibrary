@@ -102,7 +102,7 @@ export default function HomePage() {
         <section className="search-results">
           <div className="shelf-head">
             <h2>{t("Results for “{q}”", { q })}</h2>
-            <div className="row gap-s wrap">
+            <div className="row gap-s wrap search-sort">
               <select value={sort} onChange={(e) => setSort(e.target.value as SearchSort)} aria-label={t("Sort")} data-testid="search-sort">
                 {SEARCH_SORTS.map(([v, label]) => (
                   <option key={v} value={v}>

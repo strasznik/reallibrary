@@ -69,6 +69,16 @@ export function viewParams(params: URLSearchParams, layout?: Layout): Record<str
   return out;
 }
 
+/** Filters of the library page a saved view does not keep (a publisher, a tag, the AI search's fields, the Books
+ *  filters). While one is on, no saved view matches the page and "Save this view" waits until it is removed, so a
+ *  view never leaves out a filter the user sees. */
+export const OTHER_FILTERS = ["publisher", "tag", "series", "writer", "artist", "year_from", "year_to", "book_type",
+  "author_id", "shelf", "universe"] as const;
+
+export function otherFilters(params: URLSearchParams): string[] {
+  return OTHER_FILTERS.filter((k) => (params.get(k) ?? "").trim() !== "");
+}
+
 /** Does the page show exactly this saved view? (Same layout and filters; formats in any order.) */
 export function sameView(current: Record<string, string>, saved: Record<string, string>): boolean {
   const norm = (p: Record<string, string>) => {

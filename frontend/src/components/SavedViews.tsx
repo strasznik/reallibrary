@@ -31,12 +31,13 @@ function useRefresh() {
 }
 
 /** The library page: the user's views of this library as chips, "Save this view" and "Edit views". */
-export function SavedViewsBar({ libraryId, current }: { libraryId: number; current: Record<string, string> }) {
+/** ``blocked``: the page has a filter a view does not keep (``otherFilters``): no chip matches it and saving waits. */
+export function SavedViewsBar({ libraryId, current, blocked }: { libraryId: number; current: Record<string, string>; blocked?: boolean }) {
   const { data } = useSavedViews();
   const [saving, setSaving] = useState(false);
   const [managing, setManaging] = useState(false);
   const mine = (data ?? []).filter((v) => v.library_id === libraryId);
-  const active = mine.find((v) => sameView(current, v.params));
+  const active = blocked ? undefined : mine.find((v) => sameView(current, v.params));
   return (
     <div className="saved-views" data-testid="saved-views">
       <Bookmark size={15} className="muted saved-views-icon" aria-hidden />
@@ -53,7 +54,15 @@ export function SavedViewsBar({ libraryId, current }: { libraryId: number; curre
         </Link>
       ))}
       {!active && (
-        <button type="button" className="chip" onClick={() => setSaving(true)} title={t("Keep the layout and the filters of this page under a name")}>
+        <button
+          type="button"
+          className="chip"
+          disabled={blocked}
+          onClick={() => setSaving(true)}
+          title={blocked
+            ? t("A saved view keeps the layout, the formats, the search, the sort, the reading status and the language: remove the other filters first")
+            : t("Keep the layout and the filters of this page under a name")}
+        >
           <BookmarkPlus size={13} /> {t("Save this view")}
         </button>
       )}
@@ -111,7 +120,7 @@ function SaveViewDialog({ libraryId, params, onClose }: { libraryId: number; par
           <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} autoFocus data-testid="view-name" />
         </label>
       </form>
-      <p className="muted small">{t("The view keeps the layout, the formats, the search text, the sort and the filters. New items that match show up in it by themselves.")}</p>
+      <p className="muted small">{t("The view keeps the layout, the formats, the search text, the sort, the reading status and the language. New items that match show up in it by themselves.")}</p>
     </Modal>
   );
 }

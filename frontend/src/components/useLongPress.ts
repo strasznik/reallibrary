@@ -6,27 +6,37 @@ import { begin, blocksMenu, end, fire, move, PRESS_MS, type Press } from "../lon
 
 let swallowing: (() => void) | null = null;
 
-/** Swallow the next click anywhere (it comes from the finger that pressed), until the next press starts. */
+/** Swallow the next click anywhere (it comes from the finger that pressed): until the finger is lifted and a
+ *  moment after (a click follows the lift), or until the next press starts. The card under the finger may be a new
+ *  element by then (the link became a selection button), so the listeners sit on the window. */
 function swallowNextClick() {
   swallowing?.();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const onClick = (e: Event) => {
     e.preventDefault();
     e.stopPropagation();
     stop();
   };
   const noMenu = (e: Event) => e.preventDefault(); // the browser's long-press menu on the (new) card
+  const lifted = () => {
+    clearTimeout(timer);
+    timer = setTimeout(stop, 600);
+  };
   const stop = () => {
     window.removeEventListener("click", onClick, true);
     window.removeEventListener("contextmenu", noMenu, true);
+    window.removeEventListener("pointerup", lifted, true);
+    window.removeEventListener("pointercancel", lifted, true);
     window.removeEventListener("pointerdown", stop, true);
     clearTimeout(timer);
     if (swallowing === stop) swallowing = null;
   };
-  // the card under the finger may be a new element by now (the link became a selection button)
   window.addEventListener("click", onClick, true);
   window.addEventListener("contextmenu", noMenu, true);
+  window.addEventListener("pointerup", lifted, true);
+  window.addEventListener("pointercancel", lifted, true);
   window.addEventListener("pointerdown", stop, true);
-  const timer = setTimeout(stop, 1500);
+  timer = setTimeout(stop, 30_000); // a lift the page never saw
   swallowing = stop;
 }
 

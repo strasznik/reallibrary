@@ -26,7 +26,7 @@ import { cx, KIND_LABELS, LANGUAGES } from "../util";
 import { getLang, t, tn } from "../i18n";
 import { useCapability } from "../components/useCapability";
 import { SavedViewsBar } from "../components/SavedViews";
-import { formatChips, layoutKey, readLayout, toggleFormat, viewParams, writeLayout, parseFormats } from "../libraryViews";
+import { formatChips, layoutKey, otherFilters, parseFormats, readLayout, toggleFormat, viewParams, writeLayout } from "../libraryViews";
 
 type View = "series" | "publishers" | "comics";
 
@@ -562,7 +562,7 @@ function ComicLibraryPage() {
           })}
         </div>
       )}
-      {(view === "series" || view === "comics") && library && <SavedViewsBar libraryId={libraryId} current={viewParams(params, view)} />}
+      {(view === "series" || view === "comics") && library && <SavedViewsBar libraryId={libraryId} current={viewParams(params, view)} blocked={otherFilters(params).length > 0} />}
 
       {aiNotice && (
         <p className="muted small ai-notice">
