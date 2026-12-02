@@ -4412,10 +4412,15 @@ def _article_fetch(ctx: JobContext, params: dict) -> str:
     """A web page saved as an article, or the pictures of one stored (services/articles.py): the media lane, only on
     the user's request (never resumed by itself: a page is not fetched again unasked). Writes a new article folder
     only (a hidden staging folder renamed into place)."""
-    from .services import articles
+    from .services import articles, net_fetch
 
     with session_scope() as db:
-        return articles.run_fetch(db, ctx, params)
+        try:
+            return articles.run_fetch(db, ctx, params)
+        except (net_fetch.Refused, net_fetch.FetchError, ValueError) as exc:
+            # the site, the address or the page (a 404, a private address, a redirect stub): a message for the user,
+            # logged at WARNING by run_fetch, no traceback
+            raise JobRefused(str(exc)) from None
 
 
 @handler("article_import")

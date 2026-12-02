@@ -166,6 +166,48 @@ def decode_html(data: bytes, charset: str | None = None) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+REFRESH_MAX_DELAY = 10  # seconds: a refresh this soon is a redirect (a longer one reloads a live page)
+_META = re.compile(r"<meta\b[^>]*>", re.I)
+_ATTR = re.compile(r"""([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
+_REFRESH = re.compile(r"""^\s*(\d+(?:\.\d+)?)\s*(?:[;,]\s*(?:url\s*=\s*)?['"]?\s*([^'"]*?)\s*['"]?\s*)?$""", re.I)
+_JS_LOCATION = re.compile(r"""(?:window\.|document\.|top\.|self\.)?location(?:\.href)?\s*=\s*['"]|"""
+                          r"""location\.(?:replace|assign)\s*\(""", re.I)
+
+
+def meta_refresh(page_html: str) -> tuple[float, str] | None:
+    """A ``<meta http-equiv="refresh" content="N; url=...">`` of the page (the first 64 KB): (delay, target address
+    as written), None without one (or one without a target: a plain reload)."""
+    for tag in _META.findall(page_html[:65536]):
+        attrs = {m[0].lower(): (m[1] or m[2] or m[3]) for m in _ATTR.findall(tag)}
+        if attrs.get("http-equiv", "").strip().lower() != "refresh":
+            continue
+        m = _REFRESH.match(attrs.get("content") or "")
+        if m and m[2]:
+            import html as entities
+
+            return float(m[1]), entities.unescape(m[2]).strip()
+    return None
+
+
+def redirect_stub(page_html: str) -> str | None:
+    """Why a page is only a stop on the way to another address (a refresh with a target, or a script that sets the
+    location on a page with hardly any text), None for a real page."""
+    hit = meta_refresh(page_html)
+    if hit is not None:
+        return f"it forwards to {hit[1][:200]}"
+    if not _JS_LOCATION.search(page_html[:65536]):
+        return None
+    try:
+        doc = lhtml.document_fromstring(page_html[:MAX_HTML_CHARS])
+    except (etree.ParserError, ValueError):
+        return None
+    for el in doc.xpath("//script|//style|//noscript|//head"):
+        el.drop_tree()
+    if len(re.findall(r"\w+", doc.text_content())) < 60:
+        return "a script sends the browser on to another address"
+    return None
+
+
 def _doc(page_html: str):
     text = page_html[:MAX_HTML_CHARS]
     if not text.strip():
@@ -321,6 +363,62 @@ def _ld_author(node: dict) -> str | None:
     return None
 
 
+TITLE_SEPARATORS = (" | ", " - ", " – ", " — ", " · ", " :: ", " » ", " / ")
+
+
+def _key(text: str | None) -> str:
+    return re.sub(r"\W+", "", (text or "").casefold())
+
+
+def _brands(site_name: str | None, url: str | None) -> list[str]:
+    """The names a site goes by: its own name, its host, the host's main label ("en.example.org" -> "example")."""
+    out = [_key(site_name)] if site_name else []
+    host = site_of(url) or ""
+    if host:
+        out.append(_key(host))
+        labels = [x for x in host.split(".") if x]
+        if len(labels) >= 2:
+            out.append(_key(labels[-2]))
+    return [x for x in out if len(x) >= 3]
+
+
+def strip_site(title: str | None, site_name: str | None, url: str | None, *others: str | None) -> str | None:
+    """A title without the site's name after a separator ("Foo - Example wiki" -> "Foo"): only when that last part
+    names the site (its name, its host) or the part before it is what the page shows elsewhere (``others``)."""
+    if not title:
+        return title
+    brands = _brands(site_name, url)
+    for sep in TITLE_SEPARATORS:
+        if sep not in title:
+            continue
+        head, tail = (x.strip() for x in title.rsplit(sep, 1))
+        if not head or len(tail.split()) > 6:
+            continue
+        k = _key(tail)
+        if (k and any(k in b or b in k for b in brands)) or any(o and _key(o) == _key(head) for o in others):
+            return head
+    return title
+
+
+def choose_title(*, og: str | None, h1: str | None, page: str | None, headline: str | None,
+                 site_name: str | None, url: str | None) -> str:
+    """The title the page shows. The Open Graph title, the first <h1> and <title> (each without the site's name)
+    first; JSON-LD's ``headline`` only when none of them says anything, or when it agrees with one of them: on some
+    sites it is a description sentence, not the title."""
+    og_t = strip_site(og, site_name, url, h1, page)
+    page_t = strip_site(page, site_name, url, h1, og)
+    shown = [t for t in (og_t, h1, page_t) if t]
+    if h1 and any(_key(h1) == _key(t) for t in (og_t, page_t) if t):
+        return h1  # two of them agree: the heading on the page
+    if og_t:
+        return og_t
+    if page_t and h1 and _key(h1) in _key(page_t):
+        return h1
+    if shown:
+        return page_t or h1 or ""
+    return headline or ""
+
+
 ARTICLE_TYPES = ("article", "newsarticle", "blogposting", "report", "scholarlyarticle", "techarticle", "webpage")
 
 
@@ -331,17 +429,21 @@ def page_info(page_html: str, url: str | None) -> Extracted:
     nodes = _json_ld(doc)
     articles = [n for n in nodes if str(n.get("@type", "")).lower() in ARTICLE_TYPES
                 or (isinstance(n.get("@type"), list) and any(str(t).lower() in ARTICLE_TYPES for t in n["@type"]))]
+    headline = None
     for n in articles:
         info.published_at = info.published_at or parse_date(n.get("datePublished") or n.get("dateCreated"))
         info.byline = info.byline or _ld_author(n)
-        if not info.title and isinstance(n.get("headline"), str):
-            info.title = " ".join(n["headline"].split())
-    info.title = info.title or _meta(doc, "og:title", "twitter:title") or " ".join(
-        (doc.findtext(".//title") or "").split())
+        if headline is None and isinstance(n.get("headline"), str):
+            headline = " ".join(n["headline"].split()) or None
+    info.site_name = _meta(doc, "og:site_name", "application-name")
+    h1 = next((" ".join(h.text_content().split()) for h in
+               doc.xpath("//article//h1 | //main//h1") or doc.xpath("//h1") if h.text_content().strip()), None)
+    info.title = choose_title(og=_meta(doc, "og:title", "twitter:title"), h1=h1,
+                              page=" ".join((doc.findtext(".//title") or "").split()) or None, headline=headline,
+                              site_name=info.site_name, url=url)
     info.byline = info.byline or _meta(doc, "author", "article:author", "parsely-author", "sailthru.author")
     if info.byline and is_web(info.byline):
         info.byline = None  # a profile address, not a name
-    info.site_name = _meta(doc, "og:site_name", "application-name")
     info.published_at = info.published_at or parse_date(_meta(
         doc, "article:published_time", "datepublished", "date", "dc.date", "dc.date.issued", "pubdate",
         "publish-date", "parsely-pub-date", "sailthru.date"))

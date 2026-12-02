@@ -1045,9 +1045,14 @@ Audiobooks, videos, magazines, notes:
   kept in `<data>/articles/incoming/` for the job) runs the job `article_fetch` (media lane, the user's tier, never
   resumed by itself, not `FILE_CHANGING`: it only adds a folder): `save_page` fetches through
   `services/net_fetch.py` (the SSRF guard: http/https, every DNS answer public, the connection to the checked IP with
-  the name in `Host` and as the TLS server name, redirects followed by hand and checked again, `trust_env=False`,
+  the name in `Host` and as the TLS server name, redirects (and a `<meta>` refresh of at most 10 s) followed by hand
+  and checked again, the page's origin as the pictures' Referer, `trust_env=False`,
   caps counted after decompression; `Fetcher(resolver=, transport=)` lets tests run without network) and writes
-  `original.mhtml` with the pictures it got. "Store the pictures" (`store_pictures`) fetches the pictures a text still
+  `original.mhtml` with the pictures it got. A fetched page that is still only a redirect (a longer refresh, a script
+  that sets the location on a page with hardly any text: `article_html.redirect_stub`) is refused, never saved; the
+  title the page shows (`choose_title`: Open Graph, `<h1>`, `<title>` without the site's name) beats a JSON-LD
+  `headline`, which some sites fill with a description. A site's or an address's problem ends the job with
+  `jobs.JobRefused` (its message for the user, a WARNING line, no traceback). "Store the pictures" (`store_pictures`) fetches the pictures a text still
   links later. The same page saved twice answers 409 with the existing article (`url_key`) unless the user saves again.
   E-readers: `epub_for` makes the article's EPUB once per text in `<data>/articles/epub/` through `epub_writer`
   ("xhtml" blocks keep links, lists, quotes, code and tables; WebP / AVIF become JPEG or PNG; `generator`

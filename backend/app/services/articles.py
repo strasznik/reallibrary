@@ -1027,12 +1027,17 @@ def _incoming(name: str | None) -> Path | None:
     return incoming_dir() / name
 
 
-def _web_resolver(fetcher, used: dict[str, tuple[str, bytes]]) -> ah.Resolver:
-    """Pictures from the web (only while fetching is allowed), remembered for the MHTML copy."""
+def _web_resolver(fetcher, used: dict[str, tuple[str, bytes]], page_url: str | None = None) -> ah.Resolver:
+    """Pictures from the web (only while fetching is allowed), remembered for the MHTML copy; asked with the page's
+    origin as the Referer (``net_fetch.referer_for``: sites with hotlink protection refuse them without it)."""
+    from .net_fetch import referer_for
+
+    referer = referer_for(page_url)
+
     def resolve(src: str) -> bytes | None:
         if not ah.is_web(src):
             return None
-        got = fetcher.get(src, kind="image", max_bytes=ah.MAX_IMAGE_BYTES)
+        got = fetcher.get(src, kind="image", max_bytes=ah.MAX_IMAGE_BYTES, referer=referer)
         used[src] = (got.content_type or "application/octet-stream", got.body)
         return got.body
     return resolve
@@ -1058,8 +1063,10 @@ def save_page(db: Session, library: Library, url: str, *, html: str | None = Non
         if html is None:
             page = fetcher.get(url, kind="page", max_bytes=ah.MAX_HTML_CHARS)
             html, base = page.text(), page.url
+            if why := ah.redirect_stub(html):  # still a stop on the way (a script, a long refresh): no article
+                raise ValueError(f"The page is only a redirect ({why}): save the address it leads to instead")
         used: dict[str, tuple[str, bytes]] = {}
-        resolve = _web_resolver(fetcher, used) if allowed and fetcher is not None else None
+        resolve = _web_resolver(fetcher, used, base) if allowed and fetcher is not None else None
         stage = staging(library)
         pictures = ah.Pictures(stage / IMAGES)
         try:
@@ -1101,7 +1108,7 @@ def store_pictures(db: Session, a: Article, *, fetcher=None) -> tuple[int, int]:
         fetcher = net_fetch.Fetcher(deadline=time.monotonic() + SAVE_SECONDS)
     try:
         _expect(folder / IMAGES, folder / MD_NAME, folder / JSON_NAME)
-        html, remote = ah.localize(ah.markdown_html(body), pictures, _web_resolver(fetcher, {}))
+        html, remote = ah.localize(ah.markdown_html(body), pictures, _web_resolver(fetcher, {}, a.url))
     finally:
         if own:
             fetcher.close()

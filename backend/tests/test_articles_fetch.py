@@ -309,3 +309,67 @@ def test_endpoints_queue_the_job_check_duplicates_and_the_switch(lib, monkeypatc
     import shutil
 
     shutil.rmtree(articles.incoming_dir(), ignore_errors=True)
+
+
+# --- redirects inside the page, the Referer of pictures, the job's answer -------------------------------------------
+
+def _refresh(target: str, delay: int = 0) -> tuple:
+    return (200, HTML, f'<html><head><meta http-equiv="refresh" content="{delay}; url={target}"></head>'
+                       f"<body>Redirecting to: {target}</body></html>".encode())
+
+
+def test_a_meta_refresh_is_followed_like_a_redirect_and_checked_the_same_way():
+    site = Site({("example.com", "/old"): _refresh("/posts/lighthouses"),
+                 ("example.com", "/posts/lighthouses"): (200, HTML, PAGE.encode()),
+                 ("example.com", "/inside"): _refresh("http://10.0.0.1/admin"),
+                 ("example.com", "/loop"): _refresh("/loop"),
+                 ("example.com", "/slow"): _refresh("/posts/lighthouses", delay=30)})
+    with site.fetcher() as f:
+        got = f.get("https://example.com/old", max_bytes=1_000_000)
+        assert got.url == "https://example.com/posts/lighthouses" and b"lighthouse is a tower" in got.body
+        with pytest.raises(net_fetch.Refused):
+            f.get("https://example.com/inside", max_bytes=10_000)
+        with pytest.raises(net_fetch.FetchError, match="Too many redirects"):
+            f.get("https://example.com/loop", max_bytes=10_000)
+        slow = f.get("https://example.com/slow", max_bytes=10_000)  # a long refresh is no redirect
+        assert slow.url == "https://example.com/slow"
+    assert "10.0.0.1" not in [r.url.host for r in site.seen]
+
+
+def test_a_page_that_is_still_a_redirect_stub_is_not_saved(lib):
+    site = Site({("example.com", "/slow"): _refresh("/posts/lighthouses", delay=30),
+                 ("example.com", "/js"): (200, HTML, b"<html><script>location.replace('/next')</script>"
+                                                    b"<body>Redirecting to /next</body></html>")})
+    with session_scope() as db, site.fetcher() as f:
+        library = db.scalar(select(Library).where(Library.kind == "article"))
+        for path in ("/slow", "/js"):
+            with pytest.raises(ValueError, match="only a redirect"):
+                articles.save_page(db, library, f"https://example.com{path}", fetcher=f)
+        assert db.scalar(select(Article.id).where(Article.url.like("https://example.com/%"))) is None
+    assert not [p for p in lib.rglob("article.json")]
+
+
+def test_pictures_are_asked_with_the_pages_origin_as_referer(lib):
+    site = Site(PAGE_PAGES)
+    with session_scope() as db, site.fetcher() as f:
+        library = db.scalar(select(Library).where(Library.kind == "article"))
+        articles.save_page(db, library, "https://example.com/posts/lighthouses", fetcher=f)
+    pictures = [r for r in site.seen if r.url.path.endswith(".png")]
+    assert pictures and all(r.headers.get("referer") == "https://example.com/" for r in pictures)
+    page = next(r for r in site.seen if r.url.path == "/posts/lighthouses")
+    assert "referer" not in page.headers
+    assert net_fetch.referer_for("https://user:pw@example.com/x") is None
+    site2 = Site({("img.example.com", "/a.png"): (200, {"content-type": "image/png"}, png())})
+    with site2.fetcher() as f:
+        f.get("http://img.example.com/a.png", kind="image", max_bytes=10_000, referer="https://example.com/")
+    assert "referer" not in site2.seen[0].headers  # never from https to http
+
+
+def test_a_site_error_ends_the_job_with_a_message_not_an_error(lib, monkeypatch, caplog):
+    from app import jobs
+
+    site = Site({})
+    monkeypatch.setattr(net_fetch, "Fetcher", lambda **kw: site.fetcher(**kw))
+    with pytest.raises(jobs.JobRefused, match="HTTP 404"):
+        jobs.HANDLERS["article_fetch"](Ctx(), {"url": "https://example.com/missing", "user_id": None})
+    assert any(r.levelname == "WARNING" and "not saved" in r.getMessage() for r in caplog.records)

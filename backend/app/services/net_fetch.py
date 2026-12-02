@@ -11,7 +11,9 @@ A guard against requests to the server's own network (SSRF), because the address
 * the connection goes to the checked address itself (the address in the request is the IP, the name travels in the
   ``Host`` header and, for https, as the TLS server name, so the certificate is still checked against the name): a
   second DNS answer (rebinding) is never used;
-* redirects are followed by hand, at most ``MAX_REDIRECTS``, each target checked again the same way;
+* redirects are followed by hand, at most ``MAX_REDIRECTS``, each target checked again the same way; a page's
+  ``<meta http-equiv="refresh">`` of at most ``article_html.REFRESH_MAX_DELAY`` seconds counts as one;
+* a page's pictures are asked with the page's origin as the Referer (``referer_for``), as a browser does;
 * the environment's proxy settings are ignored (``trust_env=False``): a proxy would make the check pointless;
 * caps on the bytes received after decompression (a gzip bomb ends at the cap), on time per request and in total, and
   on the content type (a page must be HTML, a picture an image).
@@ -127,6 +129,19 @@ def _is_ip(host: str) -> bool:
         return False
 
 
+def referer_for(page_url: str | None) -> str | None:
+    """The Referer a page's pictures are asked with: the page's origin ("https://example.com/"), as a browser sends
+    it for a picture of another site by default (strict-origin-when-cross-origin). Sites that refuse pictures linked
+    from elsewhere (hotlink protection) check it; the page's path is not needed for that and is not sent."""
+    try:
+        parts = urllib.parse.urlsplit(page_url or "")
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.netloc or "@" in parts.netloc:
+        return None
+    return f"{parts.scheme}://{parts.netloc}/"
+
+
 @dataclass
 class Fetched:
     url: str  # after the redirects
@@ -172,8 +187,10 @@ class Fetcher:
             check_ip(ip)
         return ips[0]
 
-    def get(self, url: str, *, kind: str = "page", max_bytes: int) -> Fetched:
-        """GET ``url`` (``kind`` "page": HTML only; "image": an image type) through the checks above."""
+    def get(self, url: str, *, kind: str = "page", max_bytes: int, referer: str | None = None) -> Fetched:
+        """GET ``url`` (``kind`` "page": HTML only, a ``<meta>`` refresh of at most ``REFRESH_MAX_DELAY`` seconds
+        followed like a redirect; "image": an image type) through the checks above. ``referer``: sent as the Referer
+        (a page's pictures: ``referer_for``), never to http from https (as browsers do)."""
         started = time.monotonic()
         for _hop in range(MAX_REDIRECTS + 1):
             self._check_time(started)
@@ -189,6 +206,8 @@ class Fetcher:
             headers = {"Host": host_header, "User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate, br",
                        "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5" if kind == "page"
                        else "image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml;q=0.8,*/*;q=0.1"}
+            if referer and not (referer.startswith("https:") and target.scheme == "http"):
+                headers["Referer"] = referer
             extensions = {"sni_hostname": target.host} if target.scheme == "https" else {}
             self.requests += 1
             try:
@@ -216,12 +235,22 @@ class Fetcher:
                         if len(body) > max_bytes:
                             raise FetchError("The page is too big" if kind == "page" else "The picture is too big")
                         self._check_time(started)
-                    return Fetched(url=target.url, content_type=ctype, charset=resp.charset_encoding,
-                                   body=bytes(body))
+                    got = Fetched(url=target.url, content_type=ctype, charset=resp.charset_encoding,
+                                  body=bytes(body))
             except httpx.TimeoutException as exc:
                 raise FetchError("The site did not answer in time") from exc
             except httpx.HTTPError as exc:
                 raise FetchError(f"The request failed: {exc.__class__.__name__}") from exc
+            if kind == "page":
+                from .article_html import REFRESH_MAX_DELAY, meta_refresh
+
+                hit = meta_refresh(got.text())
+                if hit is not None and hit[0] <= REFRESH_MAX_DELAY:
+                    # "<meta http-equiv=refresh content='0; url=...'>": a redirect in the page, followed like one
+                    # (the same checks, the same cap)
+                    url = urllib.parse.urljoin(target.url, hit[1])
+                    continue
+            return got
         raise FetchError("Too many redirects")
 
     def _check_time(self, started: float) -> None:

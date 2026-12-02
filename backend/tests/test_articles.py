@@ -466,3 +466,32 @@ def test_a_file_that_fails_waits_until_it_changes(lib):
         _aged(bad)
         assert bad in articles.inbox_files(_library(db))[0]
     bad.unlink()
+
+
+WIKI_LIKE = """<!doctype html><html lang="en"><head><title>Foo - Example wiki</title>
+<meta property="og:title" content="Foo - Example wiki">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","name":"Foo",
+ "headline":"a small device that does one thing and is described here in one sentence"}</script></head>
+<body><main><h1>Foo</h1><p>Foo is an invented thing used in this test. It has a long enough paragraph to count as the
+main text of the page for the readability step, with a second sentence for good measure.</p>
+<p>Another paragraph about Foo, also invented, so the page has some body to keep.</p></main></body></html>"""
+
+
+def test_a_json_ld_headline_never_beats_the_title_the_page_shows():
+    info = ah.page_info(WIKI_LIKE, "https://wiki.example.org/wiki/Foo")
+    assert info.title == "Foo"  # og:title, <h1> and <title> agree (minus " - Example wiki"); the headline is a sentence
+    # the headline counts only when the page says nothing else
+    bare = WIKI_LIKE.replace("<title>Foo - Example wiki</title>", "").replace(
+        '<meta property="og:title" content="Foo - Example wiki">', "").replace("<h1>Foo</h1>", "")
+    assert ah.page_info(bare, "https://wiki.example.org/wiki/Foo").title.startswith("a small device")
+    assert ah.strip_site("Release notes - Example", None, "https://example.com/x") == "Release notes"
+    assert ah.strip_site("Cats - Dogs", None, "https://example.com/x") == "Cats - Dogs"  # not the site's name
+
+
+def test_redirect_stubs_are_recognised():
+    assert ah.meta_refresh("<meta http-equiv=\"Refresh\" content=\"0; URL='/next?a=1&amp;b=2'\">") == (0.0, "/next?a=1&b=2")
+    assert ah.meta_refresh('<meta content="5;url=https://example.com/x" http-equiv="refresh">') == (5.0, "https://example.com/x")
+    assert ah.meta_refresh('<meta http-equiv="refresh" content="60">') is None  # a reload, no target
+    assert ah.redirect_stub("<html><head><script>window.location.href = '/next';</script></head>"
+                            "<body>Redirecting to: /next</body></html>")
+    assert ah.redirect_stub(PAGE) is None
