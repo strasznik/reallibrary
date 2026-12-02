@@ -211,5 +211,30 @@
  },
  {
   "path": "dump/Books/lm243_epub.epub"
+ },
+ {
+  "path": "library/Articles/Inbox/Example Garden Notes.md",
+  "article": {
+   "title": "Growing Herbs on a Windowsill",
+   "source": "https://example.com/herbs",
+   "author": "Example Writer",
+   "created": "2025-05-02T08:00:00Z",
+   "published": "2025-04-28",
+   "text": "Basil, mint and parsley grow well in small pots.\n\n## Light\n\nA south window is best.\n\n![a pot](pot.png)\n\n![a remote picture](https://img.example.com/herbs.jpg)\n"
+  },
+  "pictures": [
+   "pot.png"
+  ]
+ },
+ {
+  "path": "library/Articles/Inbox/Example Harbour Walk.mhtml",
+  "article": {
+   "title": "A Walk Around the Old Harbour",
+   "source": "https://example.org/harbour",
+   "author": "Example Reporter",
+   "created": "2025-06-10T17:30:00Z",
+   "published": "2025-06-09",
+   "text": "The old harbour has three piers and a lighthouse. Fishing boats leave before dawn and come back by noon. In summer a ferry runs to the island every hour."
+  }
  }
 ]

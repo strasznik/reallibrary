@@ -77,7 +77,9 @@ pages, manga, e-books, Dump items) to point a dev instance at.
   `scripts/smoke_api.py` (the whole API) and `scripts/ui_smoke.py` (every page in a headless browser at tablet and
   phone sizes; `RC_BROWSER=chrome` drives an installed Chrome). Look at the screenshots, not only the exit code.
   Never run them against a real library: they upload, edit, trash and restore files.
-- Other Playwright checks: `ui_duplicates.py`, `ui_plan_map.py`, `ui_book_versions.py`, `ui_phone_overflow.py` (no page
+- Other Playwright checks: `ui_articles.py` (the bookmarklet on a page with a strict CSP served on another origin, the
+  popup's Save, the Articles pages at 360 and 820 px, the MHTML copy opened from a file), `ui_duplicates.py`,
+  `ui_plan_map.py`, `ui_book_versions.py`, `ui_phone_overflow.py` (no page
   scrolls sideways at 360/412 px in the Polish UI; `RC_FONT_SCALE=1.3` tries Android text scaling; long words need
   `overflow-wrap: anywhere` and `min-width: 0` in flex/grid children).
 - Browsing never touches the collection: `test_v0_70_browse_no_disk.py` patches `os.stat`/`scandir`/`open` and walks

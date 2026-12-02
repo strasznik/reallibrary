@@ -510,10 +510,12 @@ def localize(fragment: str, pictures: Pictures | None, resolve: Resolver | None)
                 if data is not None:
                     stored = pictures.add(data, "data:" if src.lower().startswith("data:") else src)
             except Refused as exc:
-                pictures.skipped += 1
-                log.info("Article picture %s left out: %s", src[:120], exc)
+                if not is_web(src):  # a web picture stays a link (counted below); anything else is left out
+                    pictures.skipped += 1
+                log.info("Article picture %s not stored: %s", src[:120], exc)
             except Exception as exc:  # noqa: BLE001 - a fetch refused or failed: the picture stays a link
-                pictures.skipped += 1
+                if not is_web(src):
+                    pictures.skipped += 1
                 log.warning("Article picture %s not stored: %s", src[:120], exc)
         if stored:
             img.set("src", stored)

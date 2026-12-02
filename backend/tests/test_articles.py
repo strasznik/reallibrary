@@ -206,6 +206,13 @@ def test_from_page_keeps_the_text_and_stores_pictures(tmp_path):
     assert not new.markdown.lstrip().startswith("# How Lighthouses Work")  # the title is shown above the text
 
 
+def test_a_title_with_the_sites_name_takes_the_pages_heading(tmp_path):
+    page = PAGE.replace('<meta property="og:title" content="How Lighthouses Work">', "").replace(
+        '"headline":"How Lighthouses Work",', "").replace("Ignored title | Example Site", "How Lighthouses Work | Example Site")
+    new, _ = articles.from_page(page, "https://example.com/posts/lighthouses", ah.Pictures(tmp_path / "i"), None)
+    assert new.title == "How Lighthouses Work" and "# How Lighthouses Work" not in new.markdown
+
+
 # --- files dropped into the inbox -----------------------------------------------------------------------------------
 
 def test_dropped_markdown_becomes_an_article_folder(lib, monkeypatch):
@@ -429,3 +436,33 @@ def test_a_note_lives_in_the_article_folder_and_travels_with_it(lib):
         assert (Path(item.trash_path) / "My notes" / "Note.md").is_file()  # moved with the article
     got = admin.get(f"/api/own/article/{aid}").json()
     assert got["title"] == "Noted Article"
+
+
+def test_a_note_in_a_subfolder_links_pictures_beside_its_folder(lib):
+    inbox = lib / "Inbox"
+    (inbox / "sub").mkdir(parents=True, exist_ok=True)
+    (inbox / "assets").mkdir(parents=True, exist_ok=True)
+    (inbox / "assets" / "x.png").write_bytes(png((5, 5, 200)))
+    note = inbox / "sub" / "Deep.md"
+    note.write_text("# Deep\n\n![x](../assets/x.png) ![outside](../../../etc.png)\n", encoding="utf-8")
+    _aged(note), _aged(inbox / "assets" / "x.png")
+    with session_scope() as db:
+        assert not _import_inbox(db).failed
+        a = db.scalar(select(Article).where(Article.title == "Deep"))
+        folder = Path(a.path)
+        assert a.original_name == "original/sub/Deep.md" and a.image_count == 1
+        assert (folder / "original" / "assets" / "x.png").is_file() and not (inbox / "assets").exists()
+
+
+def test_a_file_that_fails_waits_until_it_changes(lib):
+    bad = lib / "Inbox" / "broken.mhtml"
+    bad.write_bytes(b"not an archive at all")
+    _aged(bad)
+    with session_scope() as db:
+        ctx = _import_inbox(db)
+        assert ctx.failed and bad.exists()  # left where it is
+        assert bad not in articles.inbox_files(_library(db))[0]  # not asked again at every scan
+        bad.write_bytes(b"still not an archive, but changed")
+        _aged(bad)
+        assert bad in articles.inbox_files(_library(db))[0]
+    bad.unlink()

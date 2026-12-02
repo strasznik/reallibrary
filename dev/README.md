@@ -29,7 +29,11 @@ docker compose -f dev/docker-compose.yml up -d --build    # http://localhost:809
   special in `library/Magazines`, one issue waiting in `dump/Magazines` and a short-code name in `dump/Books` that
   gets the Magazines proposal by its name. Podcasts (an optional kind: tick it in the wizard to get its library): a show with an MP3 and an MP4
   episode in `library/Podcasts`, one waiting in `dump/Podcasts` (the placeholder MP4 has no sound, so "Extract the
-  audio" reports that).
+  audio" reports that). Articles (answer yes to the wizard's "Turn on Articles?": the library goes to
+  `library/Articles`): a Markdown note with front matter and a picture next to it, and an MHTML page with one picture
+  part, waiting in `library/Articles/Inbox` (manifest entries with an `article` object; the scan after Finish files
+  them). The Markdown note also links a remote picture, which stays a link (a dropped file never makes the server
+  fetch anything).
 - First start on an empty `dev/data`: the setup wizard opens instead of the app (`docs/setup.md`). Its folders come
   prefilled from the compose file's `RC_*` paths (`/collection/library/...`, `/collection/dump`,
   `/collection/_Trash`), so accepting the defaults gives the usual DEV libraries; the reader cache and thumbnails

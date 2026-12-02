@@ -185,10 +185,53 @@ def _build_attachment(path: Path, title: str) -> Path:
     return path
 
 
+def _build_article(path: Path, entry: dict) -> Path:
+    """A file dropped into the Articles inbox: a Markdown note with YAML front matter (and the pictures it links, made
+    next to it), or an MHTML page with one picture part, as a browser saves it. Made-up text only."""
+    art = entry["article"]
+    if path.suffix.lower() == ".md":
+        head = "".join(f"{k}: {json.dumps(art[k], ensure_ascii=False)}\n" for k in
+                       ("title", "source", "author", "created", "published") if art.get(k))
+        path.write_text(f"---\n{head}---\n\n# {art['title']}\n\n{art['text']}", encoding="utf-8")
+        for name in entry.get("pictures") or []:
+            img = Image.new("RGB", (120, 80), _color(name))
+            img.save(path.parent / name)
+        return path
+    from email.mime.base import MIMEBase
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+    from email import encoders
+
+    picture_url = art["source"].rstrip("/") + "/picture.png"
+    buf = io.BytesIO()
+    Image.new("RGB", (160, 100), _color(art["title"])).save(buf, "PNG")
+    msg = MIMEMultipart("related", type="text/html")
+    msg["Snapshot-Content-Location"] = art["source"]
+    msg["Subject"] = art["title"]
+    msg["Date"] = "Tue, 10 Jun 2025 17:30:00 +0000"
+    page = (f"<!doctype html><html lang=\"en\"><head><title>{art['title']}</title>"
+            f"<meta property=\"article:published_time\" content=\"{art.get('published', '')}\">"
+            f"<meta name=\"author\" content=\"{art.get('author', '')}\"></head><body><nav>Home | About</nav><article>"
+            f"<h1>{art['title']}</h1>" + "".join(f"<p>{s.strip()}.</p>" for s in art["text"].split(".") if s.strip())
+            + f"<p><img src=\"{picture_url}\" alt=\"the harbour\"></p></article><footer>Footer</footer></body></html>")
+    part = MIMEText(page, "html", "utf-8")
+    part["Content-Location"] = art["source"]
+    msg.attach(part)
+    pic = MIMEBase("image", "png")
+    pic.set_payload(buf.getvalue())
+    encoders.encode_base64(pic)
+    pic["Content-Location"] = picture_url
+    msg.attach(pic)
+    path.write_bytes(msg.as_bytes())
+    return path
+
+
 def build(entry: dict, root: Path) -> Path:
     path = root / entry["path"]
     path.parent.mkdir(parents=True, exist_ok=True)
     ext = _ext(path.name)
+    if entry.get("article"):  # a saved article waiting in the Articles inbox (the wizard's "Turn on Articles?")
+        return _build_article(path, entry)
     title = path.name[: len(path.name) - len(ext)] if ext else path.name
     if _in_books(entry["path"]) and ext in ATTACHMENT_EXTS:
         return _build_attachment(path, title)
@@ -208,6 +251,8 @@ def build(entry: dict, root: Path) -> Path:
             return audiofiles.make_m4b(path)
         path.write_bytes(f"placeholder for {title}".encode())
         return path
+    if ext in VIDEO_EXTS:  # a video episode of a podcast (library/Podcasts, dump/Podcasts)
+        return videofiles.make_video(path)
     if (_is_book(entry["path"], ext) and ext != ".pdf") or (_in_books(entry["path"]) and ext in DOC_EXTS):
         return _build_book(path, title, int(entry.get("pages") or 1))
     pages = _pages(title, int(entry.get("pages") or 1), entry.get("sample_pages"))

@@ -6,13 +6,11 @@ No test touches the network: names are resolved by a fake resolver and requests 
 a real connection attempt fails the test."""
 
 import gzip
-import io
 import socket
 from pathlib import Path
 
 import httpx
 import pytest
-from PIL import Image
 from sqlalchemy import select
 
 from app import settings_store
@@ -192,7 +190,8 @@ def test_save_page_fetches_the_page_and_its_pictures_and_keeps_an_mhtml_copy(lib
         a = articles.save_page(db, library, "https://example.com/posts/lighthouses", fetcher=f, user_id=None)
         folder = Path(a.path)
         assert a.title == "How Lighthouses Work" and a.source == "url" and a.has_mhtml
-        assert a.image_count == 1 and a.images_skipped == 1  # the redirect to a private address: left out
+        assert a.image_count == 1 and a.images_skipped == 0  # the redirect to a private address: not stored,
+        assert a.remote_images == 1  # it stays a link (never loaded by the reader)
         assert a.site == "example.com" and a.published_at is not None
         text = (folder / "article.md").read_text(encoding="utf-8")
         assert "](images/001.png)" in text

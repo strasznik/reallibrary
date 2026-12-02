@@ -363,6 +363,7 @@ def file_article(db: Session, library: Library, new: New, stage: Path, pictures:
         from .folders import prune_empty
 
         inbox = inbox_of(library.path)
+        inbox = inbox.resolve() if any(src.is_relative_to(inbox.resolve()) for src, _g, _b in moved) else inbox
         for folder in sorted({src.parent for src, _got, _before in moved}, key=lambda p: -len(p.parts)):
             prune_empty(folder, inbox)
     return a
@@ -469,6 +470,9 @@ def from_page(page_html: str, url: str | None, pictures: ah.Pictures | None, res
     content, remote = ah.localize(found.content_html, pictures, resolve)
     markdown = ah.to_markdown(ah.sanitize(content))
     title = found.title or (title_hint or "").strip() or ah.site_of(url) or "Untitled"
+    head = ah.first_heading(markdown)
+    if head and _fold(head) and _fold(head) in _fold(title) and len(head) < len(title):
+        title = head  # "<title>" often carries the site's name ("Title | Site"): the page's own heading is cleaner
     markdown = _without_title_heading(markdown, title)
     return New(title=" ".join(title.split())[:512], markdown=markdown, source=source, url=url, byline=found.byline,
                site_name=found.site_name, excerpt=(found.excerpt or "")[:1000] or None, language=found.language,
@@ -531,6 +535,7 @@ def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
                 return v
         return None
 
+    root = inbox.resolve()
     title = str(field("title") or ah.first_heading(body) or path.stem)
     url = field("source", "url", "link", "original_url", "canonical")
     url = str(url) if url and ah.is_web(str(url)) else None
@@ -544,7 +549,7 @@ def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
                excerpt=str(field("description", "excerpt", "summary") or "")[:1000] or None,
                language=str(lang)[:16] if lang else None, saved_at=min(saved, utcnow()),
                published_at=ah.parse_date(field("published", "date", "pubdate", "published_at")),
-               original=path, assets=tuple(p for p in used if p != path), asset_root=path.parent,
+               original=path.resolve(), assets=tuple(p for p in used if p != path.resolve()), asset_root=root,
                remote_images=remote)
 
 
@@ -613,8 +618,14 @@ def _article_folders(root: Path) -> list[Path]:
     return sorted(out)
 
 
+# inbox files whose import failed, with what they were then (size, mtime): asked again only once they change (or after
+# a restart), not at every scan
+_FAILED: dict[str, tuple[int, int]] = {}
+
+
 def inbox_files(library: Library) -> tuple[list[Path], list[tuple[Path, os.stat_result]]]:
-    """(the files in the inbox ready to import, those still being copied)."""
+    """(the files in the inbox ready to import, those still being copied). A file whose import failed waits until it
+    changes."""
     from .scanner import still_being_written
 
     inbox = inbox_of(library.path)
@@ -633,6 +644,8 @@ def inbox_files(library: Library) -> tuple[list[Path], list[tuple[Path, os.stat_
             try:
                 st = p.stat()
             except OSError:
+                continue
+            if _FAILED.get(str(p)) == (st.st_size, st.st_mtime_ns):
                 continue
             (busy.append((p, st)) if still_being_written(st, now) else ready.append(p))
     return sorted(ready), busy
@@ -749,7 +762,8 @@ def run_import(db: Session, ctx, params: dict) -> str:
         except Exception as exc:  # noqa: BLE001 - one file never stops the others; the user sees it in the log
             db.rollback()
             failed += 1
-            log.warning("Article from %s not saved: %s", path.name, exc)
+            _FAILED[str(path)] = (st.st_size, st.st_mtime_ns)
+            log.warning("Article from %s not saved (tried again once the file changes): %s", path.name, exc)
             ctx.fail_item(str(path), str(exc)[:300])
     ctx.update(progress=len(paths))
     return f"Articles saved: {done}, failed: {failed}"
@@ -1216,7 +1230,8 @@ def epub_for(db: Session, a: Article) -> Path:
     for b in blocks:
         if b.kind != "xhtml" or "../images/" not in (b.html or ""):
             continue
-        for name in set(re.findall(r'src="\.\./images/([A-Za-z0-9._-]+)"', b.html)):
+        # in the order of the text (a set's order changes with every process: the EPUB must not)
+        for name in dict.fromkeys(re.findall(r'src="\.\./images/([A-Za-z0-9._-]+)"', b.html)):
             if name not in renamed:
                 try:
                     got = _epub_picture(image_file(a, name))

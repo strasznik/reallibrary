@@ -229,3 +229,25 @@ def test_send_to_kindle_mails_the_epub(article, reader, monkeypatch):
                 for job in db.scalars(select(Job).where(Job.type == "send_to_kindle", Job.status == "queued")):
                     job.status = "done"
                 db.commit()
+
+
+def test_the_epub_does_not_depend_on_the_process(article):
+    """Two processes with other hash seeds (a set's order) make the same bytes."""
+    import sys
+
+    from app.config import get_config
+
+    code = ("import hashlib, sys; from app.db import session_scope, init_engine; from app.models import Article; "
+            "from app.services import articles; init_engine()\n"
+            "with session_scope() as db:\n"
+            f"    a = db.get(Article, {article}); a.epub_stamp = None; p = articles.epub_for(db, a)\n"
+            "    print(hashlib.sha256(p.read_bytes()).hexdigest())")
+    digests = set()
+    for seed in ("1", "2"):
+        env = os.environ | {"PYTHONHASHSEED": seed, "RC_DATA_DIR": str(get_config().data_dir),
+                            "RC_LIBRARY_DIR": str(get_config().library_dir)}
+        out = subprocess.run([sys.executable, "-c", code], env=env, cwd=Path(__file__).resolve().parents[1],
+                             capture_output=True, text=True, timeout=120)
+        assert out.returncode == 0, out.stderr[-2000:]
+        digests.add(out.stdout.strip().splitlines()[-1])
+    assert len(digests) == 1
