@@ -68,6 +68,26 @@ open('/usr/local/bin/kepubify', 'wb').write(data)" \
  && chmod 0755 /usr/local/bin/kepubify \
  && /usr/local/bin/kepubify --version
 
+# deno: the JavaScript runtime yt-dlp needs for YouTube (its README: "yt-dlp-ejs ... A JavaScript runtime/engine like
+# deno (recommended) ... is also required"; without one YouTube offers fewer formats and the extraction is
+# deprecated). Used by Watch later (services/watch_later.py) and the YouTube subtitles of video lessons. One binary
+# per architecture from deno's GitHub releases, pinned and checked against the SHA-256 the release publishes
+# (taken 2026-12-02; yt-dlp 2026.11.23 asks for deno >= 2.9.8). About 96 MB (amd64) / 86 MB (arm64) unpacked.
+ARG DENO_VERSION=v2.9.8
+ARG DENO_SHA256_AMD64=e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609
+ARG DENO_SHA256_ARM64=d49596c20b9788cf8f5d8ddf644103d4bde56ed239753f0bdb92ba9361d51905
+RUN case "${TARGETARCH:-amd64}" in \
+      amd64) file=deno-x86_64-unknown-linux-gnu.zip; sum="${DENO_SHA256_AMD64}" ;; \
+      arm64) file=deno-aarch64-unknown-linux-gnu.zip; sum="${DENO_SHA256_ARM64}" ;; \
+      *) echo "no deno build pinned for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && python -c "import hashlib, io, sys, urllib.request, zipfile; data = urllib.request.urlopen(sys.argv[1], timeout=300).read(); \
+digest = hashlib.sha256(data).hexdigest(); sys.exit(f'deno checksum mismatch: {digest}') if digest != sys.argv[2] else None; \
+open('/usr/local/bin/deno', 'wb').write(zipfile.ZipFile(io.BytesIO(data)).read('deno'))" \
+    "https://github.com/denoland/deno/releases/download/${DENO_VERSION}/${file}" "${sum}" \
+ && chmod 0755 /usr/local/bin/deno \
+ && /usr/local/bin/deno --version
+
 WORKDIR /app
 COPY backend/requirements.txt ./
 RUN pip install -r requirements.txt

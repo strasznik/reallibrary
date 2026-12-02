@@ -45,6 +45,7 @@ const VideoPage = lazy(() => chunk(import("./pages/VideoPage"))); // training vi
 const PodcastPage = lazy(() => chunk(import("./pages/PodcastPage"))); // podcasts (an optional library kind)
 const ArticlePage = lazy(() => chunk(import("./pages/ArticlePage"))); // a saved article (an optional library kind)
 const SaveArticle = lazy(() => chunk(import("./pages/SaveArticle"))); // the bookmarklet's window
+const WatchLaterPage = lazy(() => chunk(import("./pages/WatchLaterPage"))); // an EXPERIMENTAL Watch later video
 const SetupWizard = lazy(() => chunk(import("./pages/SetupWizard"))); // the first-run setup
 const UniversePlans = lazy(() => chunk(import("./pages/PlansPage")).then((m) => ({ default: m.UniversePlans })));
 
@@ -220,6 +221,7 @@ export default function App() {
             <Route path="/video/:id" element={<Suspense fallback={<PageLoading />}><VideoPage /></Suspense>} />
             <Route path="/podcast/:id" element={<Suspense fallback={<PageLoading />}><PodcastPage /></Suspense>} />
             <Route path="/article/:id" element={<Suspense fallback={<PageLoading />}><ArticlePageRoute /></Suspense>} />
+            <Route path="/watch-later/:id" element={<Suspense fallback={<PageLoading />}><WatchLaterRoute /></Suspense>} />
             <Route path="/reading" element={<ReadingPage />} />
             <Route path="/lists" element={<ListsPage />} />
             <Route path="/search-books" element={<BookSearchPage />} />
@@ -239,6 +241,12 @@ export default function App() {
       </AiProviderChooser>
     </UserContext.Provider>
   );
+}
+
+/** one page per Watch later video (a new id starts with its own player) */
+function WatchLaterRoute() {
+  const { id } = useParams();
+  return <WatchLaterPage key={id} />;
 }
 
 /** one page per article (a new id starts with its own state: the scroll progress follows the article) */

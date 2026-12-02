@@ -22,6 +22,7 @@ import { setPreviewPalette, type Palette } from "../theme";
 import { KIND_VOTE_MODES, kindVoteLabel } from "../settingsSummary";
 import { bytes, cx } from "../util";
 import { Toggle } from "../components/SettingControls";
+import { WATCH_STYLES } from "../watchStyles";
 
 const DRAFT_KEY = "rl-setup-draft";
 
@@ -44,6 +45,8 @@ interface Prefills {
   libraries: { kind: string; name: string; path: string }[];
   /** where the Articles library goes when the Articles question is answered yes */
   articles_path?: string;
+  /** where a Watch later library goes when its experimental question is answered yes */
+  watch_later_path?: string;
 }
 
 interface LocalConfig {
@@ -689,6 +692,39 @@ export default function SetupWizard() {
         ),
         more: <p>{t("Not now: nothing is made. An administrator can add an Articles library later in Admin → Libraries.")}</p>,
       };
+    if (id === "watch_later")
+      return {
+        title: t("Turn on Watch later? (experimental)"),
+        text: t("A section for YouTube videos you want to watch later: an administrator saves a video (its address, or a button in the browser) and the server downloads it with yt-dlp, with its subtitles; you watch it here, take notes and can have the AI summarise it."),
+        body: (
+          <>
+            <div className="alert small" data-testid="setup-watch-warning">
+              <b>{t("Experimental.")}</b>{" "}
+              {t("Downloading videos from YouTube with yt-dlp may be against YouTube's terms of service and, depending on the video and where you live, the law. Check both: you are responsible for using it. It needs frequent updates of the app (YouTube changes often).")}
+            </div>
+            <YesNo label={t("Turn on Watch later? (experimental)")} value={d.watchLater} onChange={(v) => set({ watchLater: v })}
+                   yes={t("Yes, I understand: turn it on")} no={t("No, not now")} />
+            {d.watchLater && (
+              <>
+                <div className="mt">
+                  <div className="strong">{t("List style")}</div>
+                  <div className="segmented small" role="radiogroup" aria-label={t("List style")}>
+                    {WATCH_STYLES.map((x) => (
+                      <button key={x.id} type="button" role="radio" aria-checked={d.watchStyle === x.id}
+                              className={cx(d.watchStyle === x.id && "active")} onClick={() => set({ watchStyle: x.id })}>
+                        {t(x.label)}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="small muted">{t(WATCH_STYLES.find((x) => x.id === d.watchStyle)?.hint ?? "")}</p>
+                </div>
+                {p?.watch_later_path && <p className="small muted">{t("Folder: {path}", { path: p.watch_later_path })}</p>}
+              </>
+            )}
+          </>
+        ),
+        more: <p>{t("Not now: nothing is made and nothing is downloaded. An administrator can add a Watch later library later in Admin → Libraries.")}</p>,
+      };
     if (id === "dump") return folderScreen("dump");
     if (id === "trash") return folderScreen("trash");
     if (id === "polling")
@@ -1146,7 +1182,8 @@ export default function SetupWizard() {
           [t("Files"), inPlace(d) ? t("Left in place") : t("Organised by the app"), "mode"],
           ...KINDS.filter((k) => d.kinds.includes(k)).map((k) => [t(KIND_NAMES[k]), d.paths[k] ?? "", `lib:${k}`] as [string, string, string]),
           [t("Articles"), d.articles ? (d.articleFetch ? t("Yes, the server fetches saved pages") : t("Yes, without fetching")) : t("No"), "articles"],
-          ...(inPlace(d) ? (d.articles ? ([[t("Trash"), d.trashPath, "trash"]] as [string, string, string][]) : []) : ([[t("Dump"), d.dumpPath, "dump"], [t("Trash"), d.trashPath, "trash"]] as [string, string, string][])),
+          [t("Watch later (experimental)"), d.watchLater ? t("Yes, style: {style}", { style: t(WATCH_STYLES.find((x) => x.id === d.watchStyle)?.label ?? "") }) : t("No"), "watch_later"],
+          ...(inPlace(d) ? (d.articles || d.watchLater ? ([[t("Trash"), d.trashPath, "trash"]] as [string, string, string][]) : []) : ([[t("Dump"), d.dumpPath, "dump"], [t("Trash"), d.trashPath, "trash"]] as [string, string, string][])),
           [t("Read existing files"), d.scanNow ? t("Now") : t("Tonight (at 3:00)"), "scan"],
         ],
       },

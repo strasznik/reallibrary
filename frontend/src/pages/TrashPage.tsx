@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, RotateCcw, ScrollText, Trash2 } from "lucide-react";
+import { Eye, MonitorPlay, RotateCcw, ScrollText, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { api, ApiError, type TrashData, type TrashItem } from "../api";
@@ -40,7 +40,7 @@ export default function TrashPage() {
   };
 
   const restore = async (item: TrashItem) => {
-    const res = await run(() => api.post<{ comic_id: number | null; audiobook_id?: number | null; video_id?: number | null; podcast_id?: number | null; article_id?: number | null }>(`/trash/${item.id}/restore`));
+    const res = await run(() => api.post<{ comic_id: number | null; audiobook_id?: number | null; video_id?: number | null; podcast_id?: number | null; article_id?: number | null; watch_id?: number | null }>(`/trash/${item.id}/restore`));
     if (res) {
       toast(t("Restored: {name}", { name: item.file_name }), "success");
       refresh();
@@ -50,6 +50,7 @@ export default function TrashPage() {
       else if (res.video_id) navigate(`/video/${res.video_id}`); // a course or one of its attachments
       else if (res.podcast_id) navigate(`/podcast/${res.podcast_id}`); // a podcast or one episode's video
       else if (res.article_id) navigate(`/article/${res.article_id}`); // a saved article
+      else if (res.watch_id) navigate(`/watch-later/${res.watch_id}`); // a Watch later video
     }
   };
   const remove = async (item: TrashItem) => {
@@ -86,6 +87,12 @@ export default function TrashPage() {
               {(item.snapshot as { format?: string }).format === "article" && (
                 <div className="small break">
                   <ScrollText size={13} /> {t("Article")}: {item.snapshot.title}
+                  {item.snapshot.series ? ` · ${item.snapshot.series}` : ""}
+                </div>
+              )}
+              {(item.snapshot as { format?: string }).format === "watch_later" && (
+                <div className="small break">
+                  <MonitorPlay size={13} /> {t("Watch later")}: {item.snapshot.title}
                   {item.snapshot.series ? ` · ${item.snapshot.series}` : ""}
                 </div>
               )}

@@ -91,6 +91,9 @@ export const SERVER_MESSAGE_PATTERNS = [
   "The result is {length} s long, the video {video} s: it was not kept",
   "ffmpeg failed: {reason}",
   "ffprobe could not read the file: {reason}",
+  // EXPERIMENTAL Watch later (backend services/watch_later.py)
+  "The video is bigger than the size cap ({size} MB, Admin → Settings → Watch later)",
+  "Not enough free space on the library's disk for this video (about {size} MB needed)",
 ];
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

@@ -92,7 +92,7 @@ export default function HomePage() {
   // audiobooks, video courses and podcasts have shelves of their own: a library of only those is not empty
   const empty = !data.continue.length && !data.next_up.length && !data.recently_added.length
     && !hasAudiobooks && !hasVideos && !hasPodcasts
-    && !libraries?.some((l) => l.kind === "article" && l.comic_count > 0); // saved articles live on their library's page
+    && !libraries?.some((l) => (l.kind === "article" || l.kind === "watch_later") && l.comic_count > 0); // saved articles and videos live on their library's page
 
   return (
     <div className="page">

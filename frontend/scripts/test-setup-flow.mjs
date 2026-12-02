@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import {
   asksWebSearch, changeBack, DRAFT_VERSION, IN_PLACE_LOSSES, emptyDraft, extrasOf, externalSearch, finishBody, nextScreen, ocrDefault, ocrForLanguage, offersSamples, pastAccount, problems, progress, providerOf,
-  restoreDraft, screens, step, storable, withAnswer,
+  restoreDraft, screens, step, storable, WATCH_STYLE_IDS, withAnswer,
 } from "../src/setupFlow.ts";
 import { pl } from "../src/locales/pl.ts";
+import { WATCH_STYLES } from "../src/watchStyles.ts";
 
 const prefills = {
   library_dir: "/library", dump_dir: "/library/Dump", trash_dir: "/library/_Trash", allow_registration: false,
@@ -328,6 +329,24 @@ const restoredArticles = restoreDraft({ ...storable(yesArticles), screen: "artic
 assert.equal(restoredArticles.articles, true);
 assert.equal(restoredArticles.articleFetch, false);
 assert.equal(restoreDraft({ ...storable(d), articles: "yes" }, d, true).articles, false);
+// EXPERIMENTAL Watch later: its own question right after Articles, off by default, never in the list of kinds
+assert.equal(d.watchLater, false);
+assert.equal(withLibs.indexOf("watch_later"), withLibs.indexOf("articles") + 1);
+assert.deepEqual(finishBody(d).watch_later, { enabled: false, style: "study" });
+const yesWatch = { ...d, watchLater: true, watchStyle: "video" };
+assert.deepEqual(finishBody(yesWatch).watch_later, { enabled: true, style: "video" });
+assert.ok(!finishBody(yesWatch).libraries.some((l) => l.kind === "watch_later"), "never in the list of kinds");
+assert.deepEqual(finishBody({ ...yesWatch, watchStyle: "cinema" }).watch_later, { enabled: true, style: "study" });
+// in place: with Watch later (always managed) the trash is asked and sent
+const inPlaceWatch = { ...d, mode: "in_place", watchLater: true, trashPath: "/library/_Trash" };
+assert.ok(ids(inPlaceWatch).includes("trash"));
+assert.equal(finishBody(inPlaceWatch).trash_path, "/library/_Trash");
+const restoredWatch = restoreDraft({ ...storable(yesWatch), screen: "watch_later" }, d, true);
+assert.equal(restoredWatch.watchLater, true);
+assert.equal(restoredWatch.watchStyle, "video");
+assert.equal(restoreDraft({ ...storable(yesWatch), watchStyle: "cinema" }, d, true).watchStyle, "study");
+// the wizard's styles are the list's registry
+assert.deepEqual(WATCH_STYLE_IDS, WATCH_STYLES.map((s) => s.id));
 // "Change" on Articles in place: the trash question follows it
 assert.equal(nextScreen(screens(inPlaceArticles), "articles", { from: "articles", known: ids({ ...inPlaceArticles, articles: false }) }), "trash");
 for (const text of ["Turn on Articles?", "Fetch saved pages and their pictures"]) assert.ok(pl[text], text);

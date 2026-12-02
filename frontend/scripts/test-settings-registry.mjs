@@ -38,6 +38,7 @@ assert.deepEqual(ADVANCED_GROUPS.map((s) => tPl(s.label)), [
   "Listy rozpoznawania nazw",
   "Wygląd - pozostałe",
   "E-mail (Kindle)",
+  "Do obejrzenia (eksperymentalne)",
 ]);
 const ids = SECTIONS.map((s) => s.id);
 assert.equal(new Set(ids).size, ids.length, "a section id twice");

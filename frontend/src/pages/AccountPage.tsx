@@ -117,14 +117,16 @@ export default function AccountPage() {
   );
 }
 
-/** Saved articles: the "Save to RealLibrary" button for the browser's bookmarks bar (only with an Articles library).
+/** Saved articles: the "Save to RealLibrary" button for the browser's bookmarks bar (only with an Articles library, or
+ *  a Watch later library for an administrator: on a YouTube video the same window offers the download).
  *  React refuses a ``javascript:`` address in ``href``, so the link gets it through the DOM; a click here does nothing
  *  (the app's own policy would block it anyway): it is meant to be dragged. */
 function SaveButtonCard() {
   const toast = useToast();
   const link = useRef<HTMLAnchorElement>(null);
   const { data: libraries } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
-  const has = !!libraries?.some((l) => l.kind === "article");
+  const user = useUser();
+  const has = !!libraries?.some((l) => l.kind === "article" || (l.kind === "watch_later" && user.is_admin));
   useEffect(() => {
     link.current?.setAttribute("href", bookmarklet(window.location.origin, t("Allow pop-up windows for this site to save it to RealLibrary")));
   }, [has]);

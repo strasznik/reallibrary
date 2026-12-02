@@ -42,6 +42,7 @@ export const ADVANCED_GROUPS: Section[] = [
   { id: "names", label: "Name recognition lists", view: "advanced", path: "" },
   { id: "display-more", label: "Display - other", view: "advanced", path: "" },
   { id: "email", label: "E-mail (Kindle)", view: "advanced", path: "" },
+  { id: "watch-later", label: "Watch later (experimental)", view: "advanced", path: "" },
 ];
 
 /** settings on the other Admin tabs (found by the search, never counted in a badge here) */
@@ -159,6 +160,13 @@ const ROWS: Row[] = [
   // --- Advanced: Display - other / E-mail ----------------------------------------------------------------------------------------
   ["confirm_tag_delete", "Ask before deleting a tag", "Off (default): a tag is deleted at once, on the Tags page and with the × on a comic or series. On: the app asks first.", "display-more"],
   [null, "E-mail (Send to Kindle)", "Books go to a Kindle by e-mail through this mail server. Each user enters their own Kindle address in My account, and adds the sender address below to Amazon's “Approved Personal Document E-mail List” (Amazon → Manage Your Content and Devices → Preferences → Personal Document Settings).", "email", "email"],
+
+  // --- Advanced: Watch later (experimental) ------------------------------------------------------------------------------------
+  ["watch_later_download", "Download videos from YouTube", "EXPERIMENTAL. On: an administrator's save (the address field of the Watch later library, the bookmarklet's Save on a YouTube video, Retry) downloads that one video with yt-dlp. This may be against YouTube's terms of service and, depending on the video and where you live, the law: you are responsible. Off: nothing is downloaded; saved videos stay.", "watch-later"],
+  ["watch_later_quality", "Highest quality", "The highest resolution downloaded (the save form can pick another for one video). H.264 + AAC in MP4 up to 1080p plays in every browser; above it YouTube has only VP9 or AV1, which some browsers (older Safari) do not play.", "watch-later"],
+  ["watch_later_max_mb", "Size cap of one video (MB)", "A bigger video is refused before the download (when YouTube says its size) or stopped while it downloads. 0 = no cap. The free space of the library's disk is checked anyway.", "watch-later"],
+  ["watch_later_style", "List style", "How the Watch later list looks unless a user picks another on the page (remembered in their browser).", "watch-later"],
+  ["watch_later_prompt", "Default prompt of the AI summary", "What “Summarise with AI” asks for, before anyone edits it in the dialog. Empty = the built-in prompt (the most important points of the whole video, conclusions, numbers and steps).", "watch-later"],
 
   // --- other tabs ---------------------------------------------------------------------------------------------------------------
   ["trash_path", "Trash folder", "Removed files go here first and stay until you delete them or empty the trash. An optional retention period deletes them on its own.", "libraries"],
@@ -284,6 +292,13 @@ export const KEYWORDS: Record<string, string> = {
   // Advanced: display, e-mail
   confirm_tag_delete: "tags confirm delete question tagi potwierdzenie usuwanie pytanie",
   email: "email e-mail smtp mail server send to kindle poczta serwer pocztowy wysyłanie",
+
+  // Advanced: Watch later
+  watch_later_download: "youtube yt-dlp video download watch later experimental wideo pobieranie do obejrzenia eksperymentalne",
+  watch_later_quality: "youtube resolution 1080p full hd 4k quality rozdzielczość jakość",
+  watch_later_max_mb: "youtube size limit cap megabytes rozmiar limit megabajty",
+  watch_later_style: "youtube list grid style thumbnails lista siatka styl miniatury naukowy wideo",
+  watch_later_prompt: "youtube ai summary prompt streszczenie podsumowanie polecenie",
 
   // other tabs
   trash_path: "trash bin deleted folder location kosz usunięte lokalizacja",

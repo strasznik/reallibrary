@@ -660,3 +660,52 @@ def test_admin_library_add_switches_downloads_on_and_is_always_managed(libs, tmp
                 db.delete(row)
             settings_store.set_setting(db, "watch_later_download", False)
         shutil.rmtree(libs / "Later x", ignore_errors=True)
+
+
+# --- the setup wizard's experimental question ------------------------------------------------------------------------
+
+WIZARD = r'''
+client.post("/api/setup/account", json={"username": "admin", "password": "password123"}, headers=H)
+result["prefill"] = client.get("/api/setup/status").json()["prefills"]["watch_later_path"]
+'''
+
+
+def test_wizard_yes_makes_the_library_switches_downloads_on_and_keeps_the_style(tmp_path):
+    from tests.test_setup_wizard import FINISH, run_fresh
+
+    out = run_fresh(tmp_path, FINISH + WIZARD + r'''
+r = client.post("/api/setup/finish", json=finish_body(watch_later={"enabled": True, "style": "cinema"}), headers=H)
+result["bad"] = r.status_code
+r = client.post("/api/setup/finish", json=finish_body(watch_later={"enabled": True, "style": "video"}), headers=H)
+result["finish"] = [r.status_code, r.text[:300]]
+result["libraries"] = libraries()
+with session_scope() as db:
+    result["modes"] = {l.kind: l.mode for l in db.query(Library).all()}
+    result["download"] = settings_store.get_setting(db, "watch_later_download")
+    result["style"] = settings_store.get_setting(db, "watch_later_style")
+''')
+    lib = str(tmp_path / "library")
+    assert out["prefill"] == lib + "/Watch later"
+    assert out["bad"] == 400
+    assert out["finish"][0] == 200, out["finish"]
+    assert ["Watch later", lib + "/Watch later", "watch_later", False] in out["libraries"]
+    assert out["modes"]["watch_later"] == "managed"
+    assert out["download"] is True and out["style"] == "video"
+
+
+def test_wizard_no_or_not_asked_makes_nothing_and_downloads_stay_off(tmp_path):
+    from tests.test_setup_wizard import FINISH, run_fresh
+
+    out = run_fresh(tmp_path, FINISH + WIZARD + r'''
+libs_in = finish_body()["libraries"] + [{"kind": "watch_later", "name": "Watch later", "path": lib + "/Watch later",
+                                         "enabled": True}]
+r = client.post("/api/setup/finish", json=finish_body(libraries=libs_in, watch_later={"enabled": False}), headers=H)
+result["finish"] = [r.status_code, r.text[:300]]
+result["libraries"] = libraries()
+result["folders"] = sorted(p.name for p in LIB.iterdir())
+with session_scope() as db:
+    result["download"] = settings_store.get_setting(db, "watch_later_download")
+''')
+    assert out["finish"][0] == 200, out["finish"]
+    assert not [row for row in out["libraries"] if row[2] == "watch_later"]
+    assert "Watch later" not in out["folders"] and out["download"] is False
