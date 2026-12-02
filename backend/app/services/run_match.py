@@ -346,7 +346,7 @@ def _legacy_series(db: Session, item: OrganizeItem, comic: Comic) -> int | None:
     saved, item.match_json = item.match_json, None  # (the answer being built is not stored yet)
     try:
         series = _joined_series(db, item, comic)
-    except Exception:  # noqa: BLE001 - the check is advice: never in the way of a proposal
+    except Exception:  # the check is advice: never in the way of a proposal
         log.debug("Run check: no series for proposal %s", item.id, exc_info=True)
         series = None
     finally:

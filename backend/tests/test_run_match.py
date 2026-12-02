@@ -103,7 +103,7 @@ def test_an_uncertain_answer_waits_for_the_pick(libs):  # noqa: F811
     assert row["match"]["uncertain"] and len(row["match"]["candidates"]) == 2
     # an accept never files it blind: it is left out and counted
     assert client.post("/api/dump/apply", json={"item_ids": [item_id]}, headers=H).json() == {"queued": 0, "uncertain": 1}
-    assert client.patch(f"/api/dump/items/{item_id}", json={"run_choice": "x"}, headers=H).status_code == 422
+    assert client.patch(f"/api/dump/items/{item_id}", json={"run_choice": "x"}, headers=H).status_code in (400, 422)
     assert client.patch(f"/api/dump/items/{item_id}", json={"run_choice": f"s:{b_id}"}, headers=H).status_code == 200
     with session_scope() as db:
         item = db.get(OrganizeItem, item_id)

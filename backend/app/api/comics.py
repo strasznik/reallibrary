@@ -675,6 +675,9 @@ def next_in_series(comic_id: PathId, db: Session = Depends(get_db), user: User =
 
 class ComicEdit(BaseModel):
     series_name: str | None = None
+    # the series picked from the run picker (same-name runs are told apart by id): the comic goes into that run
+    series_id: DbId | None = None
+    edition_line: str | None = None  # the edition line's name shown on the card ("" = none)
     number: str | None = None
     volume: int | None = None
     year: Year | None = None
@@ -818,6 +821,8 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
         raise HTTPException(428, BOOK_NEEDS_CONFIRM)  # every book lives in Books unless the user confirms
     if "reading_direction" in data and data["reading_direction"] not in ("ltr", "rtl"):
         raise HTTPException(400, "Direction must be ltr or rtl")
+    if "edition_line" in data:
+        comic.edition_line = (data["edition_line"] or "").strip()[:512] or None
     for field in ("series_name", "number", "volume", "year", "month", "title", "publisher_name", "format",
                   "summary", "reading_direction", "edition"):
         if field in data:
@@ -914,7 +919,7 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
     fit_comic_format(comic, comic.library)  # a format the library holds ("book" in Books and Artbooks only)
     detect_dump_manga(db, comic, comic.library)  # e.g. a manga publisher typed in
     # the user's own series name moves the comic even out of a series they pinned (renamed)
-    assign_series(db, comic, comic.library, manual="series_name" in data)
+    _assign_picked(db, comic, data)
     db.flush()
     cleanup_empty_series(db)
     _share_with_one_comic_series(db, comic)
@@ -934,11 +939,28 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
     return out
 
 
+def _assign_picked(db: Session, comic: Comic, data: dict) -> None:
+    """The comic's series after an edit: the run the user picked from the list (``series_id``: same-name runs are
+    different series), else the series its name resolves to."""
+    picked = db.get(Series, data["series_id"]) if data.get("series_id") else None
+    if picked is not None and picked.library_id == comic.library_id and not comic.library.is_dump:
+        from ..services.run_match import base_key
+        from ..services.filename_parser import series_key
+
+        if series_key(comic.series_name or "") != base_key(picked.key) and "series_name" not in data:
+            comic.edition_line = comic.edition_line or comic.series_name
+        comic.series_name = picked.name
+        assign_series(db, comic, comic.library, target=("series", picked.id))
+        return
+    assign_series(db, comic, comic.library, manual="series_name" in data)
+
+
 class BulkEdit(BaseModel):
     """Only the fields that are sent are changed (the UI sends what the user filled in)."""
 
     comic_ids: IdList
     series_name: str | None = None
+    series_id: DbId | None = None  # the run picked from the list (the comics go into that series)
     publisher_name: str | None = None
     year: Year | None = None
     format: str | None = None
@@ -1033,7 +1055,7 @@ def _bulk_edit(body: BulkEdit, db: Session, user: User, moves: list):
             comic.collected_status = "pending"
         if comic.format not in COLLECTED_FORMATS and comic.collected_status == "pending":
             comic.collected_status = "na"
-        assign_series(db, comic, comic.library, manual="series_name" in data)
+        _assign_picked(db, comic, data)
     moved: set[int] = set()
     for comic in to_books:  # "book" in Comics/Manga: the whole book (formats, attachments) goes to Books
         if comic.id in moved or comic.library.kind == "book":

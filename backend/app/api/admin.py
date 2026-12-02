@@ -2398,3 +2398,101 @@ def mixed_runs_fix_all(db: Session = Depends(get_db), user: User = Depends(requi
             continue
         queued.append(run_check.request_series(db, series, user.username, auto_apply=True, batch=True).id)
     return {"queued": len(queued), "skipped": skipped}
+
+
+# --- the series consistency report (services/series_report.py): a series is a run -------------------------------
+
+class SeriesReportIds(BaseModel):
+    ids: list[str] = Field(max_length=2000)
+
+
+class SeriesReportSkip(BaseModel):
+    id: str
+    skipped: bool = True
+
+
+@router.get("/series-report")
+def series_report_view(db: Session = Depends(get_db), user=Depends(require_admin)):
+    """The stored report: groups to accept or skip, what the user decided before (information), the applied log."""
+    from ..services import series_report
+
+    out = series_report.view(db)
+    out["running"] = db.scalar(select(Job.id).where(Job.type == "series_report",
+                                                    Job.status.in_(("queued", "running"))).limit(1)) is not None
+    return out
+
+
+@router.post("/series-report/run", status_code=202)
+def series_report_run(user=Depends(require_admin)):
+    """Builds the report again (a job: database only, no file is read)."""
+    return {"job_id": jobs.enqueue("series_report", {"by": user.username}, by_owner=True)}
+
+
+@router.post("/series-report/skip")
+def series_report_skip(body: SeriesReportSkip, user=Depends(require_admin)):
+    from ..services import series_report
+
+    series_report.skip(body.id, body.skipped)
+    return {"ok": True}
+
+
+@router.post("/series-report/apply")
+def series_report_apply(body: SeriesReportIds, db: Session = Depends(get_db), user=Depends(require_admin)):
+    """Accepts groups one by one. MERGE / MOVE / NEW SERIES change the database only (each is logged and can be
+    undone); BACK TO DUMP queues the ``back_to_dump`` job for its files. A group that cannot be accepted is
+    reported with its reason and the others go on."""
+    from ..locks import DUMP_BUSY, DUMP_LOCK_WAIT
+    from ..services import back_to_dump as btd
+    from ..services import series_report
+    from ..services.run_split import locked_write
+
+    applied, failed, back, job_id = [], [], [], None
+    for group_id in dict.fromkeys(body.ids):
+        try:
+            g = series_report.group(group_id)
+            if g["action"] == series_report.CHECK:
+                raise ValueError("Nothing is proposed for this series: look at it and decide")
+            if g["action"] == series_report.BACK:
+                ids, named = [], btd.job_named(db)
+                for it in g["items"]:
+                    comic = db.get(Comic, it["id"])
+                    if comic is None or comic.series_id != it["series_id"]:
+                        continue
+                    if btd.refusal(db, comic, named=named, disk=False) is None:
+                        ids.append(btd.group(db, comic)[0].id)
+                if not ids:
+                    raise ValueError(series_report.NOTHING)
+                ids = list(dict.fromkeys(ids))
+                fix_id = series_report.note_back(db, g, ids, by=user.username)
+                db.commit()
+                back += ids
+                applied.append({"id": group_id, "fix_id": fix_id, "moved": len(ids)})
+                continue
+            out = locked_write(db, lambda session, gid=group_id: series_report.apply(session, gid, by=user.username),
+                               DUMP_LOCK_WAIT)
+            if out is None:
+                raise ValueError(DUMP_BUSY)
+            applied.append({"id": group_id, **out})
+        except (LookupError, ValueError) as exc:
+            db.rollback()
+            failed.append({"id": group_id, "reason": str(exc)})
+    if back:
+        job_id = btd.queue(back, by=user.username)
+    return {"applied": applied, "failed": failed, "job_id": job_id}
+
+
+@router.post("/series-report/undo/{fix_id}")
+def series_report_undo(fix_id: PathId, db: Session = Depends(get_db), user=Depends(require_admin)):
+    from ..locks import DUMP_BUSY, DUMP_LOCK_WAIT
+    from ..services import series_report
+    from ..services.run_split import locked_write
+
+    try:
+        out = locked_write(db, lambda session: series_report.undo(session, fix_id, by=user.username), DUMP_LOCK_WAIT)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if out is None:
+        raise HTTPException(409, DUMP_BUSY)
+    return out

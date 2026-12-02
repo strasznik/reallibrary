@@ -52,6 +52,7 @@ JOB_LABELS = {
     "dump_apply": "Moving files from Dump to libraries",
     "dump_actions": "Saving your Dump changes",
     "duplicates": "Detecting duplicates",
+    "series_report": "Checking the series against their runs",
     "backup": "Backup",
     "restore": "Restoring a backup",
     "refresh_comic": "Re-reading a comic",
@@ -3002,6 +3003,16 @@ def _content_hashes(ctx: JobContext, params: dict) -> str:
         enqueue("duplicates")
     n = tally(ctx, items=len(ids), opened=opened)
     return f"Indexed {n['items']} comics ({n['opened']} archive directories read)"
+
+
+@handler("series_report")
+def _series_report(ctx: JobContext, params: dict) -> str:
+    """The series consistency report (services/series_report.py): database only, on the user's request."""
+    from .services import series_report
+
+    with session_scope() as db:
+        data = series_report.build(db, progress=lambda m: ctx.update(message=m))
+    return f"Series report: {len(data['groups'])} groups"
 
 
 @handler("duplicates")

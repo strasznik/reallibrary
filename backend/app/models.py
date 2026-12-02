@@ -1306,6 +1306,28 @@ class SeriesMerge(Base):
     undone_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
+class SeriesFix(Base):
+    """One accepted group of the series consistency report (services/series_report.py), so it can be undone: the
+    comics moved with the series, series name and line name each had (``comics_json``: [[id, series id, name,
+    line]]), the source series as they were (``series_json``: {id: fields}, recreated when the move emptied them),
+    the target and the series the accept created."""
+
+    __tablename__ = "series_fixes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    library_id: Mapped[int] = mapped_column(Integer, index=True)
+    action: Mapped[str] = mapped_column(String(12))  # merge | move | new | back
+    summary: Mapped[str] = mapped_column(String(512), default="")
+    target_id: Mapped[int | None] = mapped_column(Integer)
+    created_series_id: Mapped[int | None] = mapped_column(Integer)
+    comics_json: Mapped[str] = mapped_column(Text, default="[]")
+    series_json: Mapped[str] = mapped_column(Text, default="{}")
+    comics: Mapped[int] = mapped_column(Integer, default=0)
+    by: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class SeriesRename(Base):
     """0.67 ("Omnibus" is no part of a series name): one "X Omnibus" -> "X" rename clicked in Tidy series
     names, so it can be undone once: the old name and key, the new key (the series is found under "X" afterwards) and
