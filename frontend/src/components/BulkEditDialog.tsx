@@ -39,6 +39,7 @@ export default function BulkEditDialog({ ids, onClose, onSaved, books = false }:
   const typeAdder = useBookTypeAdd((name) => setForm((f) => ({ ...f, book_type: name })));
   const [clearBookType, setClearBookType] = useState(false);
   const [clearPublisher, setClearPublisher] = useState(false);
+  const [seriesId, setSeriesId] = useState<number | null>(null);
   const [clearYear, setClearYear] = useState(false);
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
 
@@ -46,6 +47,7 @@ export default function BulkEditDialog({ ids, onClose, onSaved, books = false }:
     e.preventDefault();
     const body: Record<string, unknown> = { comic_ids: ids };
     if (form.series_name.trim()) body.series_name = form.series_name.trim();
+    if (seriesId !== null && form.series_name.trim()) body.series_id = seriesId; // the run picked from the list
     if (clearPublisher) body.publisher_name = null;
     else if (form.publisher_name.trim()) body.publisher_name = form.publisher_name.trim();
     if (clearYear) body.year = null;
@@ -102,7 +104,13 @@ export default function BulkEditDialog({ ids, onClose, onSaved, books = false }:
       <form id="bulk-edit" className="form-grid" onSubmit={save}>
         <label className="field span-2">
           <span>{t("Series name")}</span>
-          <ComboInput value={form.series_name} options={seriesOptions} onChange={(v) => setForm((f) => ({ ...f, series_name: v }))} placeholder={t("unchanged")} />
+          <ComboInput
+            value={form.series_name}
+            options={seriesOptions}
+            onChange={(v) => { setSeriesId(null); setForm((f) => ({ ...f, series_name: v })); }}
+            onPick={(_, key) => setSeriesId(key ? Number(key) : null)}
+            placeholder={t("unchanged")}
+          />
         </label>
         <label className="field">
           <span>{t("Publisher")}</span>

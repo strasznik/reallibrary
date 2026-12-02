@@ -716,6 +716,8 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
             "year": side.get("year"), "month": side.get("month"), "title": side.get("title"),
             "publisher_name": side.get("publisher"), "summary": side.get("summary"),
         }.items() if v not in (None, "")})
+        if isinstance(side.get("edition_line"), str) and side["edition_line"].strip() and not comic.edition_line:
+            comic.edition_line = side["edition_line"].strip()[:512]  # filed in its run under the run's name
     if pdf_meta:
         _pdf_hints(values, pdf_meta, artbook=kind == "artbook")
     if kind not in ("artbook", KIND_BOOK) and values.get("series_name"):

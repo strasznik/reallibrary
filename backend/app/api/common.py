@@ -91,6 +91,8 @@ def comic_summary(c: Comic, progress: ReadProgress | None = None) -> dict:
         "series_id": c.series_id,
         "series_name": c.series.name if c.series else c.series_name,
         "series_year": c.series.year if c.series is not None else None,  # the run's start year: "Deadpool (1997)"
+        # the edition line's name when the comic sits in its run under another name ("Example Hero by Ann Writer")
+        "edition_line": c.edition_line,
         "title": c.title,
         "number": c.number,
         "number_kind": c.number_kind,

@@ -8,6 +8,7 @@ import { NavLink } from "react-router";
 import { api, serverText, type BooksOutside, type DetectedLanguages, type Library } from "../../api";
 import type { UpdateTask } from "./shared";
 import SeriesFixes from "../../components/SeriesFixes";
+import SeriesRuns from "../../components/SeriesRuns";
 import TagCleanupPanel from "../../components/TagCleanupPanel";
 import TidySeriesNames from "../../components/TidySeriesNames";
 import MixedRuns from "../../components/MixedRuns";
@@ -269,6 +270,7 @@ export default function Tools() {
     ),
     "series-names": <TidySeriesNames />,
     "series-fixes": <SeriesFixes />,
+    "series-runs": <SeriesRuns />,
     "mixed-runs": <MixedRuns />,
     "authors-to-merge": <AuthorsToMerge />,
     "book-names": <BookNames />,

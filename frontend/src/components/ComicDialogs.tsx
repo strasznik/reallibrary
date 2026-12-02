@@ -74,6 +74,8 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
   const typeAdder = useBookTypeAdd((name) => setForm((f) => ({ ...f, book_type: name })));
   const publisherOptions = useSuggestions("publisher");
   const seriesOptions = useSuggestions("series", Number(form.library_id) || comic.library_id);
+  // the run picked from the list (same-name runs are different series): sent as the series id
+  const [seriesId, setSeriesId] = useState<number | null>(null);
   const [initialCreators] = useState<Record<string, string>>(() =>
     Object.fromEntries(Object.entries(comic.creators).map(([role, names]) => [role, names.join(", ")])),
   );
@@ -182,6 +184,7 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
     for (const k of ["series_name", "number", "title", "publisher_name", "format", "reading_direction", "summary", "edition"] as const) {
       if (changed(k)) body[k] = form[k];
     }
+    if (seriesId !== null && seriesId !== comic.series_id) body.series_id = seriesId;
     for (const k of ["volume", "year", "month"] as const) if (changed(k)) body[k] = int(form[k]);
     if (changed("tags")) body.tags = list(form.tags, ",");
     if (changed("genres")) body.genres = list(form.genres, ",");
@@ -246,7 +249,13 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
           <span className="field-label">
             {t("Series name")} {fromCv("series_name")} {fromAi("series_name")}
           </span>
-          <ComboInput value={form.series_name} options={seriesOptions} onChange={(v) => setForm((f) => ({ ...f, series_name: v }))} required />
+          <ComboInput
+            value={form.series_name}
+            options={seriesOptions}
+            onChange={(v) => { setSeriesId(null); setForm((f) => ({ ...f, series_name: v })); }}
+            onPick={(_, key) => setSeriesId(key ? Number(key) : null)}
+            required
+          />
         </label>
         <label className="field">
           <span className="field-label">

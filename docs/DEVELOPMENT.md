@@ -435,9 +435,73 @@ These are the rules the app is built around. A change that breaks one needs a ve
 
 ### Series runs
 
-One name can be several series ("Example Hero (1997)", "Example Hero (2026)"): keys `name` and `name@year`. A comic
-goes to its run by ComicVine volume, by a year in "Series volume", else the latest run begun by its year
-(`library._pick_run`). The year shown is the run's first volume / ComicVine start year.
+**A series is a run.** One name can be several series ("Example Hero (1997)", "Example Hero (2026)": keys `name` and
+`name@year`), and a series holds the issues published under one title from one start year together with every
+collected edition that reprints them, whatever the edition's line is called: a TPB, an omnibus, a second edition, a
+fan-made collection, "Example Hero by Ann Writer", a Masterworks volume. A creator line that spans two runs is split
+by run. Lines that follow a character's whole history, not one run ("Epic Collection", also "Modern Era Epic
+Collection"), are titles of their own and stay one series. Manga, books, magazines, specials and annuals have no
+runs of this kind (annuals: one series per year, below).
+
+How a comic gets its run (comic libraries only):
+
+- **The run matcher** (`services/series_match.py`, plain records in, no database, no file, no network) answers
+  `join`, `new` or `abstain` with reasons and ranked candidates. A wrong join costs the user more than a question,
+  so it decides on evidence only: the run year a collected list names and a shared ComicVine volume decide alone; a
+  run that began after the edition, or whose issue could not be out by the edition's year, is impossible; the rest is
+  weighed (the run's issue count, the creators of the files already in the run, how soon the edition followed its
+  issues, the volumes of its own line already there). The best run needs enough points and a clear lead
+  (`ENOUGH`, `LEAD`; one point more for a run the library holds no file of, `UNSEEN`). A single issue joins the run
+  that could have reached its number in its year. The runs of a title are the library's series and the cached
+  ComicVine volumes of that name (`run_match.catalogue`: a database read of `cv_cache`, never a request) without
+  the entries that are no runs (one to three issues, another publisher).
+- **A series' run** has an explicit start year, `Series.run_start`, with its source in `Series.run_source`: `list` (a
+  collected list names it), `comicvine`, `owner` (the user chose it) or `cover` (read off a first cover date: the run
+  may have begun the year before). It is separate from `Series.year`, which is what the series shows: nothing
+  automatic changes a shown or locked year. For a series without a stored run, `run_match.series_run` derives it
+  on the fly (its ComicVine volume, the user's start year, what its editions' lists name, what its issues fit).
+- **The Dump** (`services/run_match.py`): every proposal carries the matcher's answer (`OrganizeItem.match_json`,
+  asked at `organizer.propose`, after an edit, and again at the accept).
+  - *Decided* (a join or a new run with `strong` / `medium` evidence): the card shows the run with its reasons, also
+    for collected editions; `organizer.accept_target` returns that series (`("series", id)`) or the new run
+    (`("year", start)`), and the destination folder is the run's.
+  - *Uncertain* (`abstain`): no automatic proposal. The card lists the candidates in the matcher's order; the user
+    picks one (`run_choice`: `s:<series id>` / `y:<start year>`) or types a start year. `POST /dump/apply` leaves
+    such files out (`{"uncertain": n}`) and `apply_item` refuses them (`run_match.CHOOSE`). A collected list that has
+    not been read yet is a reason to ask when several runs are candidates.
+  - *Nothing to say* (one known run and nothing against it, the first files of a title, or a question with one
+    answer, `run_match._nothing_to_choose`): the older rules below file it.
+  - *The accept check* (`series_match.check`, `run_match.before_accept`): the answer is asked again against the
+    library as it is now; a run the file cannot belong to raises `RunMismatch` unless the user confirmed "accept
+    anyway" (`allow_runs`); what merely speaks against the run is a warning on the card. A decided run that changed
+    since the proposal is refused once (`run_match.CHANGED`).
+- **Membership is durable.** An edition filed into a run whose name is not its own takes the run's name as
+  `Comic.series_name` and keeps its own as `Comic.edition_line` (shown on its card and page). A later scan, match
+  or sidecar that reads the line name again does not take it out: `library._assign_series` keeps a comic with an
+  `edition_line` in its run's series and restores the run's name (`run_match.stays_in_run`). Only the user's
+  actions move it. The line is written to the sidecar (only when set) and read back by a scan; "Back to the Dump"
+  gives the comic its line's name again.
+- **The run picker**: `GET /api/suggest/series` returns one row per series (id, name, years, issues and editions),
+  so two runs of one name are two options; the editors send the picked `series_id` and the Dump card stores it as
+  the proposal's `run_choice` (`frontend/src/seriesRuns.ts`, `ComboInput`).
+- **The series consistency report** (`services/series_report.py`, Admin -> Tools -> "Series and their runs", job
+  `series_report`): on request and from the database only, it takes the files whose run is certain as a clean
+  reference, asks the matcher about the rest and lists where the library differs as groups with one target each:
+  MERGE, MOVE, NEW SERIES, BACK TO DUMP, CHECK SERIES RUN. Nothing is applied by itself; an accepted group changes
+  the database only (folders follow at the next "Tidy up folders"), is logged (`SeriesFix`) and can be undone;
+  Back to the Dump uses the `back_to_dump` job. What a user decided is only listed: merged or pinned series, a start
+  year typed in the Dump or set on a series, a run picked among the candidates on a Dump card, a series name set in
+  the editor, an applied run check. A series name
+  typed on a Dump card is *not* a run decision (it says what the edition is called): such files are part of the
+  proposals and the typed name stays as their line name.
+- The benchmark `scripts/series_bench` (synthetic libraries with a known answer) scores the app's own Dump path and
+  the matcher; run it after any change to the matcher's rules.
+
+#### The older rules
+
+They still file a comic whenever the matcher has nothing to say, and they are all there is for manga and books
+(`library._pick_run`): by ComicVine volume, by a year in "Series volume", else the latest run begun by its year. The
+year shown is the run's first volume / ComicVine start year.
 
 - Books (format `book` in a Books library) never split into runs: the volumes of one cycle are one series whatever the
   years of their e-book editions, and the series starts with the earliest (`library._pick_run`, `organizer._dump_runs`).

@@ -58,13 +58,18 @@ def test_lifecycle_accept_rescan_match_split_join_merge_undo(libs):  # noqa: F81
         _issue_series(db, name)  # the single issues of the name (ComicVine volume 85110, start 2015)
         tpbs = _dump_tpbs(db, libs, name, RUN + [("v01 - Reboot", "1", 2016), ("Vol. 2 - War Machines", "2", 2016)])
         items, ids = _items(db, tpbs), [c.id for c in tpbs]
+        # a series is a run: between the issues' run and the editions' series the matcher asks; the user picks
+        from app.services import run_match
+
+        for item_id in items[-2:]:  # the two volumes of the 2016 run
+            run_match.set_choice(db, db.get(OrganizeItem, item_id), "y:2016")
     _batch_accept(items)
     with session_scope() as db:
         lib = _lib(db)
         run = db.get(Series, db.get(Comic, ids[0]).series_id)
         reboot = db.get(Series, db.get(Comic, ids[-1]).series_id)
         assert run.id != reboot.id
-        assert series_rules.year_by(run) == "rule" and series_rules.year_by(reboot) == "rule"
+        assert series_rules.year_by(run) == "rule" and series_rules.year_by(reboot) == "owner"  # the user's pick
         homes = {cid: db.get(Comic, cid).series_id for cid in ids}
         # a rescan (assign_series without a target) and a ComicVine match of another volume move nothing
         for cid in ids:

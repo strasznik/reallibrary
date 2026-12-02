@@ -104,7 +104,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { type: "duplicates", label: "Find duplicates", hint: "Compares file hashes, issue numbers and covers." },
       { type: "tag_suggestions", label: "Find tag suggestions", hint: "Looks for known tag names in series names and titles (database only). Nothing is tagged until you accept it on the Tags page." },
     ],
-    panels: ["tag-cleanup", "tidy-folders", "series-names", "series-fixes", "mixed-runs", "authors-to-merge", "book-authors", "book-names", "publisher-names"],
+    panels: ["tag-cleanup", "tidy-folders", "series-names", "series-runs", "series-fixes", "mixed-runs", "authors-to-merge", "book-authors", "book-names", "publisher-names"],
   },
   {
     id: "tools-fill",

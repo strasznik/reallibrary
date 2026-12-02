@@ -125,11 +125,19 @@ def test_browsing_never_touches_the_library_files(libs, touched):  # noqa: F811
         "/api/comics?q=Browsedisk&sort=relevance&limit=48", "/api/comics?q=Browsedisk&sort=year_asc&limit=48",
         "/api/series?q=Browsedisk&sort=relevance", "/api/series?q=Browsedisk&sort=release_desc",
         "/api/saved-views", f"/api/saved-views?library_id={ids['lib']}",
+        # the run picker's rows and the stored series consistency report
+        f"/api/suggest/series?library_id={ids['lib']}", "/api/admin/series-report",
     ]
     for url in urls:
         res = client.get(url, headers=H)
         assert res.status_code == 200, (url, res.status_code, res.text[:200])
         assert not touched, (url, touched[0][0], touched[0][1], touched[0][2])
+    # making the series consistency report reads the database only (services/series_report.py)
+    from app.services import series_report
+
+    with session_scope() as db:
+        series_report.build(db)
+    assert not touched, (touched[0][0], touched[0][1], touched[0][2])
     assert len([e for e in iostats._events if e[2] == "web"]) == io_before
 
 

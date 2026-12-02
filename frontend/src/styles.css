@@ -9001,3 +9001,86 @@ select {
   min-width: 9.5rem;
   max-width: 100%;
 }
+/* a series is a run: the run matcher's line on a Dump card (components/RunMatch.tsx) */
+.run-match {
+  margin-top: 0.35rem;
+  display: grid;
+  gap: 0.3rem;
+}
+.run-uncertain {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--warning, #c98a1b);
+  border-radius: 8px;
+}
+.run-candidates .btn {
+  min-height: 2.25rem;
+  white-space: normal;
+  text-align: left;
+}
+.run-check {
+  color: var(--warning, #c98a1b);
+}
+.run-check-impossible {
+  color: var(--danger, #c0392b);
+  font-weight: 600;
+}
+
+/* the series consistency report (components/SeriesRuns.tsx) */
+.runs-groups {
+  list-style: none;
+  padding: 0;
+  margin: 0.6rem 0;
+  display: grid;
+  gap: 0.6rem;
+}
+.runs-group {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.runs-skipped {
+  opacity: 0.6;
+}
+.runs-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+.runs-target {
+  overflow-wrap: anywhere;
+}
+.runs-source {
+  display: inline-block;
+  margin-right: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.runs-note {
+  color: var(--warning, #c98a1b);
+}
+.runs-files {
+  margin: 0.2rem 0;
+  padding-left: 1.1rem;
+  max-height: 16rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.runs-actions .btn,
+.runs-filters .btn {
+  min-height: 2.25rem;
+}
+.runs-conf-high {
+  background: var(--success, #2e8b57);
+  color: #fff;
+}
+.runs-conf-medium {
+  background: var(--warning, #c98a1b);
+  color: #fff;
+}
+.runs-owner {
+  margin-top: 0.5rem;
+}

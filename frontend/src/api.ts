@@ -333,6 +333,8 @@ export interface ComicSummary {
   series_name: string;
   /** the run's start year: "Deadpool (1997)" and "Deadpool (2026)" are different series */
   series_year: number | null;
+  /** the edition line's name when the comic sits in its run under another name ("Example Hero by Ann Writer") */
+  edition_line?: string | null;
   title: string | null;
   /** 0.77: the cover month (a magazine tile shows "05/2024") */
   month?: number | null;
@@ -970,6 +972,21 @@ export interface DumpItem {
   book_cycle?: string | null;
   run_year_hint?: number | null;
   new_run_year?: number | null;
+  /** a series is a run: the run matcher's answer for this file (backend services/run_match.py); null: no runs
+   *  (manga, books, magazines, annuals) */
+  match?: {
+    action: "join" | "new" | "abstain";
+    run: number | null;
+    strength: string;
+    reasons: string[];
+    candidates: { choice: string; series_id: number | null; run: number | null; name: string; year: number | null; count: number }[];
+    /** the matcher asked and the user has not answered: the accept waits */
+    uncertain: boolean;
+    choice: string | null;
+    target: { series_id: number | null; name: string; year: number | null; count: number; new: boolean } | null;
+    check: { level: "impossible" | "warning"; reasons: string[]; series: string | null; year: number | null } | null;
+    line: string | null;
+  } | null;
   /** 0.66: an applied AI split's information about the run: when the issues it collects came out (not its start) */
   run_info?: RunInfo | null;
   /** an extra from the series folder's "Attachments" (a special: outside the numbering) */

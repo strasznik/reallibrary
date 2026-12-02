@@ -2061,6 +2061,33 @@ def dismiss_suggestions(body: SuggestionDecision, db: Session = Depends(get_db),
 
 # --- values to pick from in edit fields (publisher, series, universe) ---------------------------------------
 
+def _series_runs(db: Session, library_id: int | None) -> list[dict]:
+    """The series picker's rows: one per series (same-name runs are separate rows), with the years it ran and what
+    it holds ("Example Hero (2011-2014) - 36 issues, 7 editions"), most files first. Database only."""
+    from sqlalchemy import case
+
+    from ..models import COLLECTED_FORMATS
+    from ..services import series_years
+
+    edition = case((Comic.format.in_(COLLECTED_FORMATS), 1), else_=0)
+    q = select(Series.id, Series.name, Series.year, Series.library_id, func.count(Comic.id), func.sum(edition),
+               func.max(Comic.year)) \
+        .join(Comic, (Comic.series_id == Series.id) & Comic.missing.is_(False) & Comic.trashed.is_(False), isouter=True)
+    if library_id:
+        q = q.where(Series.library_id == library_id)
+    kinds = dict(db.execute(select(Library.id, Library.kind)).all())
+    rows = []
+    for sid, name, year, lib, count, editions, last in db.execute(q.group_by(Series.id)):
+        if not (name or "").strip():
+            continue
+        editions = int(editions or 0)
+        rows.append({"id": sid, "name": name, "year": year, "library_id": lib, "count": count,
+                     "editions": editions, "issues": count - editions,
+                     **series_years.span(year, [last], kinds.get(lib))})
+    rows.sort(key=lambda r: (-r["count"], r["name"].lower(), r["year"] or 0, r["id"]))
+    return rows[:4000]
+
+
 @router.get("/suggest/{field}")
 def suggest_values(field: str, library_id: int | None = None, db: Session = Depends(get_db),
                    user: User = Depends(current_user), kind: str | None = None):
@@ -2077,11 +2104,7 @@ def suggest_values(field: str, library_id: int | None = None, db: Session = Depe
         for name in db.scalars(select(Publisher.name)):
             counts[name] += 0
     elif field == "series":
-        q = select(Series.name, func.count(Comic.id)).join(Comic, Comic.series_id == Series.id, isouter=True)
-        if library_id:
-            q = q.where(Series.library_id == library_id)
-        for name, n in db.execute(q.group_by(Series.id)):
-            counts[name] += n
+        return _series_runs(db, library_id)
     elif field == "author":  # 0.56: book authors (display names), most books first
         from ..services import book_authors
 

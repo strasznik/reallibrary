@@ -1,8 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type TextareaHTMLAttributes } from "react";
 import { api } from "../api";
+import { t } from "../i18n";
+import { runOptions, type ComboOption, type SeriesRun } from "../seriesRuns";
 import { cx } from "../util";
 import WrapInput from "./WrapInput";
+
+export type Option = string | ComboOption;
+const row = (o: Option): ComboOption => (typeof o === "string" ? { value: o, label: o, key: o } : o);
 
 /** Existing values of a text field (publishers, series of a library, universes), most used first. `kind` "book": a
  *  book's field whatever its library (a book's "Universe" lists the book universes, never Marvel / DC). */
@@ -16,12 +21,17 @@ export function useSuggestions(
   if (libraryId) params.set("library_id", String(libraryId));
   if (kind) params.set("kind", kind);
   const qs = params.toString() ? `?${params}` : "";
-  return useQuery({
+  const data = useQuery({
     queryKey: ["suggest", field, libraryId ?? null, kind ?? null],
-    queryFn: () => api.get<string[]>(`/suggest/${field}${qs}`),
+    queryFn: () => api.get<string[] | SeriesRun[]>(`/suggest/${field}${qs}`),
     staleTime: 60_000,
     enabled,
-  }).data ?? [];
+  }).data;
+  // series: one row per series, so same-name runs are separate options that carry their series id
+  return useMemo((): Option[] => {
+    if (!data?.length) return [];
+    return typeof data[0] === "string" ? (data as string[]) : runOptions(data as SeriesRun[], t);
+  }, [data]);
 }
 
 const fold = (s: string) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -29,9 +39,10 @@ const fold = (s: string) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerC
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange" | "rows"> & {
   value: string;
   onChange: (value: string) => void;
-  options: string[];
-  /** a value taken from the list (the Dump saves it at once) */
-  onPick?: (value: string) => void;
+  options: Option[];
+  /** a value taken from the list (the Dump saves it at once); ``key``: the option's own key when it has one (a
+   *  series id: the run picked among series of one name) */
+  onPick?: (value: string, key?: string) => void;
 };
 
 /**
@@ -71,10 +82,11 @@ export default function ComboInput({ value, onChange, options, onPick, className
     [],
   );
   const shown = useMemo(() => {
-    if (!typed || !value.trim()) return options.slice(0, 300);
+    const rows = options.map(row);
+    if (!typed || !value.trim()) return rows.slice(0, 300);
     const q = fold(value.trim());
-    const starts = options.filter((o) => fold(o).startsWith(q));
-    const contains = options.filter((o) => !fold(o).startsWith(q) && fold(o).includes(q));
+    const starts = rows.filter((o) => fold(o.value).startsWith(q));
+    const contains = rows.filter((o) => !fold(o.value).startsWith(q) && fold(o.label).includes(q));
     return [...starts, ...contains].slice(0, 300);
   }, [options, typed, value]);
 
@@ -82,14 +94,14 @@ export default function ComboInput({ value, onChange, options, onPick, className
     if (active >= 0) listRef.current?.children[active]?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  const pick = (v: string) => {
+  const pick = (o: ComboOption) => {
     window.clearTimeout(closeTimer.current);
     cancelPendingBlur(); // the half-typed text is not committed: the pick is
-    onChange(v);
+    onChange(o.value);
     setOpen(false);
     setTyped(false);
     setActive(-1);
-    onPick?.(v);
+    onPick?.(o.value, o.key !== o.value ? o.key : undefined);
   };
 
   return (
@@ -154,10 +166,10 @@ export default function ComboInput({ value, onChange, options, onPick, className
         <ul className="combo-list" id={listId} role="listbox" ref={listRef}>
           {shown.map((o, i) => (
             <li
-              key={o}
+              key={o.key}
               role="option"
-              aria-selected={o === value}
-              className={cx(i === active && "active", o === value && "current")}
+              aria-selected={o.value === value}
+              className={cx(i === active && "active", o.value === value && "current")}
               // desktop: keep the input focused while clicking; phones: the click comes after the blur (see onBlur),
               // and a finger scrolling the list never picks
               onMouseDown={(e) => e.preventDefault()}
@@ -166,7 +178,7 @@ export default function ComboInput({ value, onChange, options, onPick, className
                 pick(o);
               }}
             >
-              {o}
+              {o.label}
             </li>
           ))}
         </ul>

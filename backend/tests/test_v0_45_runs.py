@@ -102,7 +102,16 @@ def test_the_frame_with_another_run_in_the_dump(libs):  # noqa: F811
         homes = _run_series(db, ids[:len(RUN)])
         assert len(homes) == 1 and issues_id not in homes
         assert all(db.get(Comic, cid).library.is_dump for cid in ids[len(RUN):])
-    # and the other run, accepted later, is a series of its own (v01-v03 2016-2017); the 2010 v05 another
+    # and the other run, accepted later, is a series of its own (v01-v03 2016-2017); the 2010 v05 another.
+    # A series is a run: between the issues' run and the editions' series the matcher asks, and the user picks
+    with session_scope() as db:
+        from app.services import run_match
+
+        for item_id in items[len(RUN):len(RUN) + 3]:
+            item = db.get(OrganizeItem, item_id)
+            run_match.refresh(db, item, item.comic)
+            assert run_match.uncertain(item)
+            run_match.set_choice(db, item, "y:2016")
     _batch_accept(items[len(RUN):len(RUN) + 3])
     _batch_accept(items[-1:])
     with session_scope() as db:

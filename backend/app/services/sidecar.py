@@ -50,6 +50,9 @@ def build(comic: Comic, library_kind: str) -> dict:
         "match": comic.meta_status,
         "kind": library_kind,
         "series": comic.series.name if comic.series else comic.series_name,
+        # the edition line of a comic filed in its run under the run's name (only then: other sidecars stay as
+        # they were)
+        **({"edition_line": comic.edition_line} if comic.edition_line else {}),
         "number": comic.number,
         "volume": comic.volume,
         "title": comic.title,

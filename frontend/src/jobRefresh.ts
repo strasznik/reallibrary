@@ -25,6 +25,7 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   // 0.50: the AI run checks (badges on Dump frames, the proposal on a series page)
   dump_run_check: [...DUMP, "dump-ai-frames", "ai-usage"],
   series_run_check: ["series-detail", "ai-usage"],
+  series_report: ["series-report"],
   series_run_check_owner: ["series-detail", "series", "ai-usage"],
   plan_tie_ins: ["plan-tie-ins", "ai-usage"],
   dump_actions: [...DUMP, ...TRASH, "comic"],
