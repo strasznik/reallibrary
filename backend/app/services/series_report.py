@@ -15,7 +15,8 @@ each answer with the series the file sits in. One group = one target series:
   user looks at the series.
 
 What a user decided stays as it is and is only listed: merged or pinned series, a start year typed in the Dump or
-set on a series, a series name set in the editor, an applied run check. A series name typed on a Dump card is not a
+set on a series, a run picked among the candidates on a Dump card, a series name set in the editor, an applied run
+check. A series name typed on a Dump card is not a
 run decision: such files are part of the proposals and keep the typed name as their line name.
 
 Accepting a group changes the database only (series membership, the run's name on the comic, the old name as its
@@ -118,9 +119,14 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
         Comic.series_id.is_not(None))) if r.series_id in series]
     if not rows:
         return
-    edited = {cid: _json_set(text) for cid, text in db.execute(
-        select(OrganizeItem.comic_id, OrganizeItem.edited_json).join(Comic, Comic.id == OrganizeItem.comic_id)
-        .where(Comic.library_id == library.id))}
+    edited: dict[int, set[str]] = {}
+    picked: set[int] = set()  # the user picked the run among the matcher's candidates on the Dump card
+    for cid, text, match in db.execute(
+            select(OrganizeItem.comic_id, OrganizeItem.edited_json, OrganizeItem.match_json)
+            .join(Comic, Comic.id == OrganizeItem.comic_id).where(Comic.library_id == library.id)):
+        edited[cid] = _json_set(text)
+        if match and '"choice"' in match:
+            picked.add(cid)
     merged: set[int] = set()
     for source_id, target_id in db.execute(select(SeriesMerge.source_id, SeriesMerge.target_id).where(
             SeriesMerge.library_id == library.id, SeriesMerge.undone_at.is_(None))):
@@ -149,6 +155,8 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
         marks = edited.get(r.id, set())
         if "run_year" in marks:
             out.append("start year typed in the Dump")
+        if r.id in picked:
+            out.append("run picked in the Dump")
         if "series_name" in _json_set(r.locked_fields_json) and "series" not in marks:
             out.append("series name set in the editor")
         return out

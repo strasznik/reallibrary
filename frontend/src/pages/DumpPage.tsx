@@ -1372,7 +1372,7 @@ export default function DumpPage() {
               → {lib?.name}: <code>{folder || "/"}</code>
             </div>
           )}
-          {!series.mixed && (
+          {!series.mixed && !members.some((m) => m.match?.uncertain || m.match?.target) && (
             <ExistingSeries item={first} onTakeName={(name) => patchGroup(key, shared, { series: name })} />
           )}
           {!series.mixed && members.every((m) => m.run_info?.issues_from === first.run_info?.issues_from) && (
@@ -1508,6 +1508,7 @@ export default function DumpPage() {
                     {m.comic.file_name} <AttachmentChip item={m} /> <BookAttachmentChip item={m} /> <MagazineChip item={m} /> <BestVersion marks={m} />
                   </span>
                   <KindEvidenceRow item={m} libraries={data?.libraries ?? []} onPick={(id) => void patch(m, { library_id: id }, true)} onAskAi={() => void askKindAi(m)} />
+                  <RunMatchLine item={m} onChoose={(choice) => patch(m, { run_choice: choice }, true)} />
                   <span className="muted small">
                     {bytes(m.comic.file_size)}
                     {pagesLabel(m.comic) && <> · <span title={pagesHint(m.comic)}>{pagesLabel(m.comic)}</span></>}

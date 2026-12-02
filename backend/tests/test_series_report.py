@@ -147,3 +147,17 @@ def test_a_name_typed_in_the_dump_is_no_run_decision_and_skip_is_kept(libs, monk
     assert gid in series_report.load()["skipped"]
     assert client.post("/api/admin/series-report/run", headers=H).status_code == 202 and queued == ["series_report"]
     assert "series_report" in jobs.HANDLERS and "series_report" in jobs.JOB_LABELS
+
+
+def test_a_run_picked_on_the_dump_card_is_a_decision(libs):  # noqa: F811
+    with session_scope() as db:
+        _run(db, "Srpick", 2011, numbers=range(1, 7))
+        other = _run(db, "Srpick", 2014, numbers=range(1, 7), writer="Bo Penn")
+        book = _book(db, "Srpick", "v01", "1", 2012, head="Srpick", first=1, last=6, run_year=2011, into=other)
+        assert any(book.id in [i["id"] for i in g["items"]] for g in _groups(db, "Srpick"))
+        db.add(OrganizeItem(comic_id=book.id, series="Srpick", status="applied",
+                            match_json=json.dumps({"choice": {"series_id": other.id}})))
+        db.flush()
+        assert not any(book.id in [i["id"] for i in g["items"]] for g in _groups(db, "Srpick"))
+        row = next(r for r in series_report.load()["owner"] if r["comic_id"] == book.id)
+        assert row["decision"] == ["run picked in the Dump"] and row["run"] == 2011

@@ -6142,4 +6142,5 @@ export const pl: Record<string, string> = {
   "Checking the series against their runs": "Sprawdzanie serii względem ich runów",
   "Series report: {a} groups": "Raport serii: grupy: {a}",
   "Series report": "Raport serii",
+  "run picked in the Dump": "run wybrany w Dumpie",
 };

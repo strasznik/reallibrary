@@ -2446,7 +2446,7 @@ def series_report_apply(body: SeriesReportIds, db: Session = Depends(get_db), us
     from ..services import series_report
     from ..services.run_split import locked_write
 
-    applied, failed, back, job_id = [], [], [], None
+    applied, failed, back = [], [], []
     for group_id in dict.fromkeys(body.ids):
         try:
             g = series_report.group(group_id)
@@ -2476,9 +2476,10 @@ def series_report_apply(body: SeriesReportIds, db: Session = Depends(get_db), us
         except (LookupError, ValueError) as exc:
             db.rollback()
             failed.append({"id": group_id, "reason": str(exc)})
-    if back:
-        job_id = btd.queue(back, by=user.username)
-    return {"applied": applied, "failed": failed, "job_id": job_id}
+    out = {"applied": applied, "failed": failed}
+    if back:  # (no "job_id" key without a job: the page follows every job id it is given)
+        out["job_id"] = btd.queue(back, by=user.username)
+    return out
 
 
 @router.post("/series-report/undo/{fix_id}")

@@ -560,8 +560,10 @@ def card(db: Session | None, item: OrganizeItem | None) -> dict | None:
     if target is not None:
         if target[0] == "series" and target[1] in names:
             name, year, count = names[target[1]]
-            out["target"] = {"series_id": target[1], "name": name, "year": d.get("run") or year, "count": count,
-                             "new": False}
+            # the run's start year: the decision's, else (the user's pick) the candidate's, else the shown year
+            run = next((c.get("run") for c in d.get("candidates") or [] if c.get("series_id") == target[1]), None) \
+                if choice else d.get("run")
+            out["target"] = {"series_id": target[1], "name": name, "year": run or year, "count": count, "new": False}
         elif target[0] == "year":
             out["target"] = {"series_id": None, "name": head, "year": target[1], "count": 0, "new": True}
     if check:
