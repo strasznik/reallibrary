@@ -1472,6 +1472,45 @@ def trash_selected(body: BulkTrashIn, db: Session = Depends(get_db), user: User 
     return bulk_trash.trash_many(db, ids, with_files=body.with_files, by=user.username)
 
 
+class BackToDumpIn(BaseModel):
+    comic_ids: IdList
+
+
+@router.post("/back-to-dump", status_code=202)
+def back_to_dump(body: BackToDumpIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """"Back to the Dump" of the item page and of the selection bar (services/back_to_dump.py): each item (a book
+    with its formats, versions and attachments) is checked now and the ``back_to_dump`` job moves the ones that may
+    go ({job_id, queued, skipped: [{comic_id, reason}]}). Nothing may go: the reason (one item) or 400 with the
+    reasons."""
+    from ..services import back_to_dump as btd
+
+    ids = list(dict.fromkeys(int(i) for i in body.comic_ids))
+    if not ids:
+        raise HTTPException(400, "Nothing selected")
+    ok: list[int] = []
+    skipped: list[dict] = []
+    seen: set[int] = set()
+    for cid in ids:
+        comic = db.get(Comic, cid)
+        why = btd.refusal(db, comic)
+        if why is not None:
+            skipped.append({"comic_id": cid, "reason": why[1], "status": why[0]})
+            continue
+        main = btd.group(db, comic)[0]
+        if main.id in seen:
+            continue  # a book picked twice (its file and one of its formats): it goes once
+        seen.add(main.id)
+        ok.append(main.id)
+    db.commit()
+    if not ok:
+        if len(skipped) == 1:
+            raise HTTPException(skipped[0]["status"], skipped[0]["reason"])
+        raise HTTPException(400, "; ".join(sorted({s["reason"] for s in skipped})))
+    job_id = btd.queue(ok, by=user.username)
+    return {"job_id": job_id, "queued": len(ok), "skipped": [{k: s[k] for k in ("comic_id", "reason")}
+                                                              for s in skipped]}
+
+
 @router.post("/{comic_id}/trash")
 def trash(comic_id: PathId, with_files: bool = False, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     """with_files: a book goes to the trash with its other formats and attachments (each its own trash item).

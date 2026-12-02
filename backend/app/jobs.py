@@ -85,6 +85,7 @@ JOB_LABELS = {
     "tag_cleanup": "Looking for duplicate tags with the AI",
     "dump_publishers": "Looking up publishers of Dump series with the AI",
     "trash_comics": "Moving selected comics to the trash",
+    "back_to_dump": "Sending items back to the Dump",  # services/back_to_dump.py
     "page_sizes": "Reading page sizes for comparing versions",
     "fill_after_ban": "Asking the AI with web search about comics filled while ComicVine was unavailable",
     "cv_pending_fill": "Asking ComicVine about comics the AI left open",
@@ -140,12 +141,13 @@ JOB_LABELS = {
 # its own): they waited for hours behind a scan or a metadata job (e.g. "Delete selected"
 # behind ``collected``). They keep off the main lane's file-changing jobs through locks.FILES_LOCK
 # (``FAST_FILE_JOBS``, ``FILES_EXCLUSIVE``) and touch Dump files under DUMP_LOCK per file, as the requests do.
-FAST_FILE_JOBS = frozenset({"trash_duplicates", "trash_comics"})
+# "Back to the Dump" (services/back_to_dump.py): a few renames into the Dump, the user's request, like the trash
+FAST_FILE_JOBS = frozenset({"trash_duplicates", "trash_comics", "back_to_dump"})
 FAST_LANE = frozenset({"dump_apply", "dump_actions"}) | FAST_FILE_JOBS
 WAITING_FOR_FILES = "Waiting for another job changing files to finish"
 # The user's own actions (an accept, Dump edits and trash stored while the Dump was busy): background work lets
 # them take DUMP_LOCK first (locks.acquire_for_owner)
-OWNER_JOBS = frozenset({"dump_apply", "dump_actions"})
+OWNER_JOBS = frozenset({"dump_apply", "dump_actions", "back_to_dump"})
 # Jobs that mostly wait for an AI (a local model takes minutes per comic): a lane of their own (a
 # long ai_fill would otherwise hold the ComicInfo.xml writes and the Dump follow-ups on the main lane)
 AI_LANE = frozenset({"ai_fill", "reading_plan", "reading_plan_recalc", "dump_frame_ai", "tag_cleanup",
@@ -183,7 +185,9 @@ BACKGROUND_AI_JOBS = frozenset({"ai_fill", "fill_after_ban", "dump_publishers", 
 # 0.32: scan_paths is not one of them any more: it takes the lock per file (a folder of hundreds of files, an
 # unpacked ZIP, kept accepts and edits waiting for the whole batch)
 DUMP_EXCLUSIVE = frozenset({"dump_apply", "dump_actions", "scan", "refresh_comic", "restore", "db_cleanup",
-                            "merge_publishers", "reorganize_folders", "disk_cleanup"})
+                            "merge_publishers", "reorganize_folders", "disk_cleanup",
+                            # files move INTO the Dump: a scan must not meet them before the database knows them
+                            "back_to_dump"})
 WAITING_FOR_DUMP = "Waiting for another job working on the Dump to finish"
 
 # 0.43: the main lane runs the most urgent tier first, FIFO by job id inside a tier. Tier 1: jobs that
@@ -1776,6 +1780,7 @@ FILE_CHANGING = frozenset({"dump_apply", "dump_actions", "restore", "trash_purge
                            "convert_cbz", "reorganize_folders", "merge_publishers", "trash_duplicates",
                            "move_thumbs", "move_reader_cache", "dump_unzip", "trash_comics",
                            "library_move",  # services/library_move.py: copies, removes a partial or an old copy
+                           "back_to_dump",  # services/back_to_dump.py: library files back into the Dump
                            "article_import"})  # services/articles.py: moves a dropped file into its article
 # 0.45: jobs holding locks.FILES_LOCK for the whole job: every file-changing job of the main lane, and the
 # fast-lane trash jobs, so the two lanes never change files at the same time (an accept is kept apart by DUMP_LOCK)
@@ -4832,6 +4837,24 @@ def _trash_comics(ctx: JobContext, params: dict) -> str:
     if out["skipped"]:
         reasons = sorted({s["reason"] for s in out["skipped"]})
         msg += f"; skipped {len(out['skipped'])}: " + "; ".join(reasons)
+    return msg
+
+
+@handler("back_to_dump")
+def _back_to_dump(ctx: JobContext, params: dict) -> str:
+    """"Back to the Dump" (services/back_to_dump.py): on the fast lane holding FILES_LOCK and DUMP_LOCK as the
+    user (FAST_FILE_JOBS, DUMP_EXCLUSIVE, OWNER_JOBS); each item (a book with all its files) checked again and
+    committed on its own, then the Dump analysis of the files that came back."""
+    from .services import back_to_dump
+
+    with session_scope() as db:
+        out = back_to_dump.run(db, params.get("comic_ids") or [], ctx=ctx)
+    if out["comic_ids"]:
+        enqueue("dump_analyze", {"comic_ids": out["comic_ids"]}, by_owner=True)
+    msg = f"Back in the Dump: {out['moved']} item(s), {out['files']} file(s)"
+    if out["skipped"]:
+        reasons = sorted({s["reason"] for s in out["skipped"]})
+        msg += f"; not moved {len(out['skipped'])}: " + "; ".join(reasons)
     return msg
 
 

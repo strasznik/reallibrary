@@ -146,6 +146,19 @@ def preflight(db: Session, job: Job, only_failed: bool = False) -> dict:
                 ok.append(cid)
         out["params"]["comic_ids"] = ok
         out["items"] = len(ok)
+    elif job.type == "back_to_dump":
+        # only what is still in its library and may go (services/back_to_dump.refusal, checked again by the job)
+        from .back_to_dump import refusal
+
+        ok = []
+        for cid in failed if use_failed else params.get("comic_ids") or []:
+            why = refusal(db, db.get(Comic, cid), job_id=job.id)
+            if why is not None:
+                out["skipped"].append({"id": cid, "reason": why[1]})
+            else:
+                ok.append(cid)
+        out["params"]["comic_ids"] = ok
+        out["items"] = len(ok)
     elif job.type == "apply_proposals":
         ok = []
         for pid in failed if use_failed else params.get("ids", []):
