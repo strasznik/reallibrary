@@ -394,6 +394,10 @@ def test_notes_link_both_ways(book_doc, tmp_path):
     assert 'id="note-1" epub:type="endnote"' in notes and 'href="ch002.xhtml#ref-1"' in notes
 
 
+def test_the_text_is_left_aligned():
+    assert "text-align: left" in epub_writer.CSS and "justify" not in epub_writer.CSS
+
+
 def test_text_is_escaped_never_changed(tmp_path):
     blocks = [pdf_reflow.Block(kind="h", runs=[pdf_reflow.Run("A & B <C>")], level=1, id=1),
               pdf_reflow.Block(kind="p", runs=[pdf_reflow.Run("„Cytat” – myślnik — i 5 < 6 & \x07dalej")], id=2)]
@@ -445,11 +449,25 @@ def _start(comic_id: int, **kw) -> Job:
     return _run_job(pdf_epub.JOB, params)
 
 
-def test_the_job_adds_an_epub_format_and_leaves_the_pdf_alone(libs):  # noqa: F811
+def test_the_job_adds_an_epub_that_becomes_the_main_file_and_leaves_the_pdf_alone(libs):  # noqa: F811
+    from sqlalchemy import insert
+
+    from app.models import Series, Tag, comic_tags
     from app.services import book_files
     from app.services.books import read_book
+    from app.services.library import lock, locked_fields
 
     pdf_id, path = _book_pdf(libs, "Zqpierwsza")
+    with session_scope() as db:  # what the user and the lookups gave the book live on the PDF row
+        pdf = db.get(Comic, pdf_id)
+        pdf.summary, pdf.isbn, pdf.publisher_name, pdf.title = "Zqopis książki.", "9788300000012", "Zqwydawca", "Zqtytuł"
+        lock(pdf, "title")
+        tag = Tag(name="Zquniwersum", kind="tag")
+        db.add(tag)
+        db.flush()
+        db.execute(insert(comic_tags), [{"comic_id": pdf_id, "tag_id": tag.id, "source": "manual"}])
+        series_id = pdf.series_id
+        db.commit()
     before = (_digest(path), path.stat().st_mtime_ns)
     job = _start(pdf_id)
     assert job.status == "done", job.message
@@ -460,19 +478,43 @@ def test_the_job_adds_an_epub_format_and_leaves_the_pdf_alone(libs):  # noqa: F8
     assert epub.is_file() and not list(pdf_epub.work_root().glob(f"job-{job.id}"))
     with session_scope() as db:
         new = db.get(Comic, epub_id)
-        assert new.path == str(epub) and new.book_id == pdf_id and new.file_role == ROLE_FORMAT
         pdf = db.get(Comic, pdf_id)
-        assert pdf.book_id is None and pdf.file_role in ("", None)
-        # the folder's name rules (EPUB before PDF) do not swap them: both are linked by hand
+        # the EPUB is the book now ("Start reading" opens it); the PDF is another format of it
+        assert new.path == str(epub) and new.book_id is None and new.file_role in ("", None)
+        assert pdf.book_id == epub_id and pdf.file_role == ROLE_FORMAT
+        assert new.series_id == series_id and pdf.series_id is None and db.get(Series, series_id) is not None
+        assert (new.summary, new.isbn, new.publisher_name, new.title) == (
+            "Zqopis książki.", "9788300000012", "Zqwydawca", "Zqtytuł")
+        assert "title" in locked_fields(new) and [t.name for t in new.tags] == ["Zquniwersum"]
+        # the folder's name rules do not swap them back: both are locked as the user's "make main" locks them
         book_files.regroup(db, pdf.library, path.parent)
         db.commit()
         db.refresh(pdf)
         db.refresh(new)
-        assert pdf.book_id is None and new.book_id == pdf_id
+        assert new.book_id is None and pdf.book_id == epub_id
         st = pdf_epub.state(db, pdf)
         assert st["active"] is None and st["last"]["result_id"] == epub_id and st["last"]["status"] == "done"
         assert st["plan"]["as_version"] is True  # a second copy would be a quality version
-    assert read_book(epub).title == "Zqpierwsza"
+    assert read_book(epub).title == "Zqtytuł"  # the book's title as it was when the copy was made
+
+
+def test_a_main_file_the_user_picked_stays_the_main_file(libs):  # noqa: F811
+    from app.services import book_files
+
+    pdf_id, path = _book_pdf(libs, "Zqdziewiąta", figure=False)
+    with session_scope() as db:
+        mobi = bookfiles.make_mobi(path.with_name("Zqdziewiąta extra.mobi"), "Zqdziewiąta", AUTHOR)
+        other = import_file(db, mobi)
+        db.commit()
+        book_files.link(db, db.get(Comic, pdf_id), other, ROLE_FORMAT)
+        book_files.make_main(db, db.get(Comic, pdf_id))  # the user starred the PDF as the main file
+        db.commit()
+    job = _start(pdf_id)
+    assert job.status == "done", job.message
+    epub_id = json.loads(job.result_json)["epub_id"]
+    with session_scope() as db:
+        assert db.get(Comic, pdf_id).book_id is None
+        assert db.get(Comic, epub_id).book_id == pdf_id
 
 
 def test_an_existing_epub_makes_the_copy_a_quality_version(libs):  # noqa: F811

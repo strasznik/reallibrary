@@ -5,7 +5,8 @@
 * one XHTML file per chapter (split at the top heading level; a long stretch without headings is split by size so
   readers stay quick), a cover page, end notes with links both ways;
 * the table of contents twice: the EPUB 3 navigation document (``nav.xhtml``) and the NCX for older readers;
-* one small stylesheet: indented paragraphs, centred headings, figures that fit the screen.
+* one small stylesheet: left-aligned text with indented paragraphs (no justification: readers without hyphenation
+  for the language leave wide gaps), centred headings, figures that fit the screen.
 
 The text is escaped, never changed. ``GENERATOR`` marks the file as made by this conversion (book_quality labels it
 "converted").
@@ -27,7 +28,7 @@ GENERATOR = "RealLibrary PDF to EPUB"
 SPLIT_CHARS = 120_000  # characters of text per file at most (a long chapter is continued in the next file)
 _XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
 
-CSS = """body { margin: 0 4%; line-height: 1.45; text-align: justify; hyphens: auto; -webkit-hyphens: auto; }
+CSS = """body { margin: 0 4%; line-height: 1.45; text-align: left; hyphens: auto; -webkit-hyphens: auto; }
 p { margin: 0; text-indent: 1.4em; orphans: 2; widows: 2; }
 h1 + p, h2 + p, h3 + p, .scene + p, .figure + p, .title + p, p.first { text-indent: 0; }
 h1, h2, h3 { text-align: center; text-indent: 0; hyphens: none; -webkit-hyphens: none; line-height: 1.25;
@@ -49,7 +50,6 @@ a.noteref { text-decoration: none; }
 .notes li { font-size: 0.92em; margin-bottom: 0.5em; text-align: left; }
 .cover { margin: 0; padding: 0; text-align: center; }
 .cover img { max-width: 100%; max-height: 100vh; }
-@media (max-width: 32em) { body { text-align: left; } }
 """
 
 LABELS = {"pl": {"notes": "Przypisy", "contents": "Spis treści", "cover": "Okładka", "start": "Początek",

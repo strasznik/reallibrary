@@ -957,8 +957,10 @@ Books:
 - 1.4: "Make an EPUB copy" of a book's PDF: `services/pdf_epub.py` (the plan, the jobs `pdf_epub` (main lane: it reads
   the PDF) and `pdf_epub_ai` (AI lane, only with "Improve the structure with AI"; it gets the rebuilt text as JSON in
   `<data>/pdf-epub/job-<id>/`, never reads the library), the filing under `FILES_LOCK` + `DUMP_LOCK` through
-  `safe_move.move_file` + `scanner.process_file` + `book_files.link`, the book row locked so the name rules keep it the
-  book; a failure after the move removes the new file again), `services/pdf_text.py` (PDFium per character: lines with
+  `safe_move.move_file` + `scanner.process_file` + `book_files.link`; when the PDF was the book's main file by default
+  (not locked "book" by the user's "make main") the EPUB becomes the main file (`take_over` moves the book's metadata,
+  locks and tags, then `book_files.make_main`), else the book row is locked so the name rules keep it the book; a
+  failure after the move removes the new file again), `services/pdf_text.py` (PDFium per character: lines with
   their place, size, bold/italic from the font, raised note markers, PDFium's line-end hyphens; pictures; `PDF_LOCK`
   per page), `services/pdf_reflow.py` (pure: body size and leading, running headers/footers/page numbers/dotted
   contents lines out, footnotes to end notes, headings by size/"Rozdział"/bold, paragraphs by indent/gap/short line,

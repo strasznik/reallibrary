@@ -372,7 +372,7 @@ def place(db: Session, pdf_id: int, epub: Path, *, as_version: bool, stamp: list
     from ..models import Library
     from . import book_files, book_versions, safe_move, sidecar
     from .books import file_stem
-    from .library import lock, save_sidecar
+    from .library import lock, locked_fields, save_sidecar
     from .scanner import process_file
 
     db.commit()  # locks before the first write
@@ -391,11 +391,18 @@ def place(db: Session, pdf_id: int, epub: Path, *, as_version: bool, stamp: list
         dest = Path(pdf.path).with_name(file_stem(pdf.file_name) + ".epub")
         final = safe_move.move_file(epub, dest, db=db, unique=True)
         try:
+            # the EPUB becomes the book's main file when the PDF was it by default (not the user's own "make main")
+            switch = book.id == pdf.id and book_files.LOCK not in locked_fields(pdf)
             new = process_file(db, library, final, final.stat(), force=True, regroup=False)
             db.flush()
             book_files.link(db, new, book, ROLE_FORMAT)
-            lock(book, book_files.LOCK)  # the book stays the book: the folder's name rules never swap the two
-            save_sidecar(db, book)
+            if switch:
+                take_over(db, new, pdf)
+                book_files.make_main(db, new)  # both rows locked: the folder's name rules keep the choice
+                book = new
+            else:
+                lock(book, book_files.LOCK)  # the book stays the book: the folder's name rules never swap the two
+                save_sidecar(db, book)
             db.commit()
         except Exception:
             db.rollback()
@@ -406,14 +413,44 @@ def place(db: Session, pdf_id: int, epub: Path, *, as_version: bool, stamp: list
                     log.warning("PDF -> EPUB: could not remove %s after a failure: %s", leftover, exc)
             raise
     audit.record("pdf to epub", new.id, final.name, pdf.path, final, book=book.id)
-    log.info("PDF -> EPUB: %s made from %s (book %s%s)", final.name, pdf.file_name, book.id,
-             ", another quality version" if as_version else "")
+    log.info("PDF -> EPUB: %s made from %s (book %s%s%s)", final.name, pdf.file_name, book.id,
+             ", another quality version" if as_version else "", ", now the main file" if book.id == new.id else "")
     if book_versions.is_version(db, new):
         wanted = [c.id for c in book_versions.versions_of(db, new) if book_versions.needs_measure(c)]
         db.commit()
         if wanted:
             book_versions.queue_measure(wanted, by_owner=True)
     return new
+
+
+# the book's own facts the new main file takes from the PDF row (the user's edits, the ISBN lookup, the AI fill live
+# there); file facts (pages, size, quality, hashes) stay each file's own
+TAKEN_OVER = ("title", "series_name", "number", "number_value", "volume", "year", "month", "publisher_name", "summary",
+              "language", "language_source", "isbn", "isbn_source", "isbn_alternates", "isbn_meta_json",
+              "creators_json", "edition", "book_type", "book_classified", "meta_status", "meta_source", "format")
+
+
+def take_over(db: Session, new: Comic, old: Comic) -> None:
+    """Before ``new`` becomes the book's main file: the book's metadata, locked fields and tags of ``old`` (the PDF
+    row) move over, so the book keeps what the user and the lookups gave it."""
+    from sqlalchemy import delete, insert
+
+    from ..models import comic_tags
+    from .library import lock, locked_fields
+
+    for name in TAKEN_OVER:
+        if hasattr(old, name):
+            setattr(new, name, getattr(old, name))
+    kept = [f for f in locked_fields(old) if f in TAKEN_OVER or f in ("tags",)]
+    if kept:
+        lock(new, *kept)
+    links = list(db.execute(select(comic_tags.c.tag_id, comic_tags.c.source).where(comic_tags.c.comic_id == old.id)))
+    db.flush()
+    db.execute(delete(comic_tags).where(comic_tags.c.comic_id == new.id))
+    if links:
+        db.execute(insert(comic_tags), [{"comic_id": new.id, "tag_id": t, "source": src} for t, src in links])
+    db.expire(new, ["tags"])
+    db.flush()
 
 
 # --- the AI pass -----------------------------------------------------------------------------------------------------

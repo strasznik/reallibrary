@@ -85,7 +85,7 @@ function EpubCopyDialog({ pdfId, state, onClose }: { pdfId: number; state: EpubC
       }
     >
       <p>{t("The text of this PDF is rebuilt into a reflowing e-book: paragraphs, chapters with a table of contents, footnotes as end notes, pictures and the cover. Running headers and page numbers are left out.")}</p>
-      <p className="muted small">{t("The EPUB is saved next to the PDF in the book's folder and becomes another format of this book. The PDF stays as it is.")}</p>
+      <p className="muted small">{t("The EPUB is saved next to the PDF in the book's folder and becomes the book's main file, unless you made another file the main one yourself. The PDF stays as it is, among the book's files.")}</p>
       {plan.as_version && (
         <div className="alert alert-info" data-testid="epub-copy-version">
           {t("This book already has an EPUB. The copy is added as another quality version of the EPUB format; the existing file is not changed.")}

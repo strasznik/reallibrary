@@ -132,8 +132,8 @@ player and an honest picture of what you own, *without ever taking anything away
   ([docs/NOW_READING.md](docs/NOW_READING.md)).
 - **Download** the original file.
 - **EPUB copy of a PDF book** on your click: paragraphs, chapters and a table of contents, footnotes as end notes,
-  pictures and the cover rebuilt from the PDF's text into a reflowing e-book, saved next to the PDF as another format
-  of the book (the PDF stays as it is). Scans without a text layer are refused; an optional AI pass only marks
+  pictures and the cover rebuilt from the PDF's text into a reflowing e-book, saved next to the PDF as the book's main
+  file (the PDF stays as it is, among the book's files). Scans without a text layer are refused; an optional AI pass only marks
   headings and paragraphs.
 
 **Audiobooks**
