@@ -11,7 +11,8 @@ States: the Dump (a comics frame with long names and its series list open, a sin
 0.56 fields, the frame's AI panel and its edit mode, a split frame), the jobs dock (folded, open, long messages, the
 0.51 pause row), a book page (send to reader, highlights, shelves, ISBN), a book cycle's series page, Reading,
 Search inside books, Admin -> Libraries -> Naming (Tidy series names with its split dialog, Authors to merge), a
-series page's "Split by runs" dialog, and a series page as covers and as a table and Diagnostics' missing
+series page's "Split by runs" dialog, a library's Covers layout (format chips, saved views with long names, the save and the edit
+dialogs of saved views) and its Series layout while selecting, Home's search results with their sort, and a series page as covers and as a table and Diagnostics' missing
 files with a long path: the tables of these two must fit the phone, not scroll inside .table-wrap.
 
 Needs a running app on the sample library (scripts/make_sample_library.py; its Dump has the long-named
@@ -374,6 +375,57 @@ def series_covers(page: Page, c: Ctx) -> None:
     page.wait_for_timeout(300)
 
 
+def library_covers(page: Page, c: Ctx) -> None:
+    """The Covers layout with two formats ticked, a search text and saved views with long names (made-up answers)."""
+    lib = c.comic_series.get("library_id", 1)
+    long = "Example Archives: The Amazing Paper Knight · TPB + Omnibus + Story arc (Hardcover Line, every printing)"
+    views = [{"id": 99001 + n, "name": name, "library_id": lib, "library_name": "Comics", "library_kind": "comic",
+              "position": n, "params": {"view": "comics", "format": "tpb,omnibus", "q": q}}
+             for n, (name, q) in enumerate(((long, "Knight"), ("Amazing_Paper_Knight_Archives_Hardcover_Collection", "x"),
+                                            ("Star Wardens · TPB", "Star Wardens")))]
+    page.route("**/api/saved-views", lambda r: fulfill_json(r, views) if r.request.method == "GET" else r.abort())
+    page.goto(FRONT + f"/library/{lib}?view=comics&format=tpb,omnibus&q=Knight&sort=release_asc")
+    settle(page)
+
+
+def library_save_view(page: Page, c: Ctx) -> None:
+    """The "Save this view" dialog with a long proposed name (nothing saved)."""
+    lib = c.comic_series.get("library_id", 1)
+    page.route("**/api/saved-views", lambda r: fulfill_json(r, []) if r.request.method == "GET" else r.abort())
+    page.goto(FRONT + f"/library/{lib}?view=comics&format=tpb,omnibus,story_arc&q=Example%20Archives%20The%20Amazing%20"
+              "Paper%20Knight%20Hardcover%20Collection")
+    settle(page)
+    page.get_by_role("button", name="Zapisz ten widok").click()
+    page.wait_for_timeout(300)
+
+
+def library_views_edit(page: Page, c: Ctx) -> None:
+    """The dialog that renames, moves and deletes saved views, with long names (made-up answers)."""
+    library_covers(page, c)
+    page.get_by_role("button", name="Edytuj zapisane widoki").click()
+    page.wait_for_timeout(300)
+
+
+def home_search(page: Page, c: Ctx) -> None:
+    """Home's search results with the sort picker next to the heading."""
+    page.goto(FRONT + "/?q=Paper%20Knight")
+    settle(page)
+    page.get_by_test_id("search-sort").select_option("release_desc")
+    settle(page)
+
+
+def library_selecting(page: Page, c: Ctx) -> None:
+    """The Series layout while selecting (the bar with "Merge"), started from the Select button."""
+    lib = c.comic_series.get("library_id", 1)
+    page.goto(FRONT + f"/library/{lib}?view=series")
+    settle(page)
+    page.get_by_role("button", name="Zaznacz", exact=True).first.click()
+    cards = page.locator(".grid .card")
+    for i in range(min(2, cards.count())):
+        cards.nth(i).click()
+    page.wait_for_timeout(300)
+
+
 def diagnostics(page: Page, c: Ctx) -> None:
     long = "Amazing_Paper_Knight_Archives_Hardcover_Collection_Volume_020_(2018)_(Digital)_(Sample-Scans)"
     page.route("**/api/admin/missing", lambda r: fulfill_json(r, [
@@ -389,6 +441,8 @@ STATES = {
     "book-page": book_page, "cycle-page": cycle_page, "reading": reading, "book-search": book_search,
     "naming": naming, "naming-split": naming_split, "run-split": run_split,
     "series-table": series_table, "series-covers": series_covers, "diagnostics": diagnostics,
+    "library-covers": library_covers, "library-selecting": library_selecting,
+    "library-save-view": library_save_view, "library-views-edit": library_views_edit, "home-search": home_search,
 }
 # in these states a list table fits the phone (long titles wrap) instead of scrolling inside
 # .table-wrap

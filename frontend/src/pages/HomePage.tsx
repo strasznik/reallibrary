@@ -1,6 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { PenLine, Play } from "lucide-react";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { useUser } from "../App";
+import { readSearchSort, SEARCH_SORTS, searchSortKey, searchSorts, writeSearchSort, type SearchSort } from "../libraryViews";
 import { api, type AudiobookSummary, type AuthorHit, type ComicSummary, type FinishSeries, type HomeData, type Library, type ListsHome, type PodcastSummary, type SeriesSummary, type VideoSummary } from "../api";
 import { ListItemCard, QueueNext } from "../components/Lists";
 import { AudiobookCard } from "../components/Audiobooks";
@@ -17,9 +20,18 @@ export default function HomePage() {
   const { data: libraries } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
+  // the results' order: the one picked last (this browser), "Best match" at first (services/browse_sort.py)
+  const user = useUser();
+  const storage = typeof localStorage === "undefined" ? undefined : localStorage;
+  const [sort, setSortState] = useState<SearchSort>(() => readSearchSort(storage, searchSortKey(user.id)));
+  const setSort = (v: SearchSort) => {
+    setSortState(v);
+    writeSearchSort(storage, searchSortKey(user.id), v);
+  };
+  const sorts = searchSorts(sort);
   const seriesHits = useQuery({
-    queryKey: ["series", "search", q],
-    queryFn: () => api.get<SeriesSummary[]>(`/series?q=${encodeURIComponent(q)}`),
+    queryKey: ["series", "search", q, sorts.series],
+    queryFn: () => api.get<SeriesSummary[]>(`/series?q=${encodeURIComponent(q)}&sort=${sorts.series}`),
     enabled: !!q,
   });
   // 0.35: people whose name matches: a chip opens the author page
@@ -67,8 +79,8 @@ export default function HomePage() {
   // the read-later queue and the favourites (api/lists.py); a row is hidden while empty
   const lists = useQuery({ queryKey: ["lists", "home"], queryFn: () => api.get<ListsHome>("/lists/home"), staleTime: 0 });
   const comicHits = useQuery({
-    queryKey: ["comics", "search", q],
-    queryFn: () => api.get<{ total: number; items: ComicSummary[] }>(`/comics?q=${encodeURIComponent(q)}&limit=48`),
+    queryKey: ["comics", "search", q, sorts.comics],
+    queryFn: () => api.get<{ total: number; items: ComicSummary[] }>(`/comics?q=${encodeURIComponent(q)}&sort=${sorts.comics}&limit=48`),
     enabled: !!q,
   });
 
@@ -90,9 +102,18 @@ export default function HomePage() {
         <section className="search-results">
           <div className="shelf-head">
             <h2>{t("Results for “{q}”", { q })}</h2>
-            <button className="btn btn-ghost btn-small" onClick={() => setParams({})}>
-              {t("Clear")}
-            </button>
+            <div className="row gap-s wrap search-sort">
+              <select value={sort} onChange={(e) => setSort(e.target.value as SearchSort)} aria-label={t("Sort")} data-testid="search-sort">
+                {SEARCH_SORTS.map(([v, label]) => (
+                  <option key={v} value={v}>
+                    {t(label)}
+                  </option>
+                ))}
+              </select>
+              <button className="btn btn-ghost btn-small" onClick={() => setParams({})}>
+                {t("Clear")}
+              </button>
+            </div>
           </div>
           {authorHits.data && authorHits.data.length > 0 && (
             <div className="group">

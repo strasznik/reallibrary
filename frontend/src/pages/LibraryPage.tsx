@@ -27,10 +27,14 @@ import { getLang, t, tn } from "../i18n";
 import { useCapability } from "../components/useCapability";
 import { canGoBackToDump } from "../backToDump";
 import { MANAGED } from "../libraryMode";
+import { SavedViewsBar } from "../components/SavedViews";
+import { formatChips, layoutKey, otherFilters, parseFormats, readLayout, toggleFormat, viewParams, writeLayout } from "../libraryViews";
 
 type View = "series" | "publishers" | "comics";
 
+// "relevance" is offered while there is a search text (services/browse_sort.py)
 const SERIES_SORTS = [
+  ["relevance", "Best match"],
   ["name", "Name"],
   ["year_desc", "Series start (newest)"],
   ["year_asc", "Series start (oldest)"],
@@ -39,9 +43,12 @@ const SERIES_SORTS = [
 ] as const;
 
 const COMIC_SORTS = [
+  ["relevance", "Best match"],
   ["series", "Series and number"],
   ["year_desc", "Series start (newest)"],
   ["year_asc", "Series start (oldest)"],
+  ["release_desc", "Release year (newest)"],
+  ["release_asc", "Release year (oldest)"],
   ["added_desc", "Newest files"],
   ["added_asc", "Oldest files"],
   ["read_desc", "Recently read"],
@@ -135,7 +142,10 @@ function ComicLibraryPage() {
   const qc = useQueryClient();
   const run = useRun();
   const [params, setParams] = useSearchParams();
-  const view = (params.get("view") as View) || "series";
+  // the layout the user picked last in this library (this browser) unless the address names one
+  const storage = typeof localStorage === "undefined" ? undefined : localStorage;
+  const remembered = readLayout(storage, layoutKey(user.id, libraryId));
+  const view = (params.get("view") as View) || remembered || "series";
   // newest releases first unless another order is chosen
   const sort = params.get("sort") || "year_desc";
   const status = params.get("status") || "";
@@ -185,6 +195,8 @@ function ComicLibraryPage() {
   const library = libraries?.find((l) => l.id === libraryId);
   const { data: bookTypes } = useBookTypes(library?.kind === "book");
   const isBooks = library?.kind === "book";
+  const chips = formatChips(library?.kind);
+  const pickedFormats = parseFormats(format);
   const { data: shelfCounts } = useShelves(isBooks);
   const { data: bookAuthors } = useQuery({
     queryKey: ["book-authors"],
@@ -360,10 +372,19 @@ function ComicLibraryPage() {
             [
               ["series", "Series"],
               ["publishers", "Publishers"],
-              ["comics", "All files"],
+              // every item as a cover, no series grouping (a Books library lists its files)
+              ["comics", isBooks ? "All files" : "Covers"],
             ] as const
           ).map(([v, label]) => (
-            <button key={v} className={cx(view === v && "active")} onClick={() => set({ view: v, sort: null, publisher: v === "publishers" ? null : publisherId })}>
+            <button
+              key={v}
+              className={cx(view === v && "active")}
+              aria-pressed={view === v}
+              onClick={() => {
+                if (v !== "publishers") writeLayout(storage, layoutKey(user.id, libraryId), v);
+                set({ view: v, sort: null, publisher: v === "publishers" ? null : publisherId });
+              }}
+            >
               {t(label)}
             </button>
           ))}
@@ -390,7 +411,7 @@ function ComicLibraryPage() {
         {view !== "publishers" && (
           <>
             <select value={sort} onChange={(e) => set({ sort: e.target.value })} aria-label={t("Sort")}>
-              {(view === "comics" ? COMIC_SORTS : SERIES_SORTS).map(([v, label]) => (
+              {(view === "comics" ? COMIC_SORTS : SERIES_SORTS).filter(([v]) => v !== "relevance" || q || sort === v).map(([v, label]) => (
                 <option key={v} value={v}>
                   {t(label)}
                 </option>
@@ -404,8 +425,9 @@ function ComicLibraryPage() {
             </select>
           </>
         )}
-        {/* 0.77: a magazine library has no comic formats to filter by (TPB, omnibus, manga volumes) */}
-        {(view === "comics" || (view === "series" && !isBooks)) && library?.kind !== "magazine" && (
+        {/* 0.77: a magazine library has no comic formats to filter by (TPB, omnibus, manga volumes); comics and
+            manga tick formats as chips below, several at once */}
+        {!chips.length && (view === "comics" || (view === "series" && !isBooks)) && library?.kind !== "magazine" && (
           <select value={format} onChange={(e) => set({ format: e.target.value })} aria-label={t("Format")}>
             <option value="">{t("Any format")}</option>
             <option value="issue">{t("Issues")}</option>
@@ -520,6 +542,30 @@ function ComicLibraryPage() {
         )}
       </div>
 
+      {(view === "series" || view === "comics") && chips.length > 0 && (
+        <div className="chips format-chips" role="group" aria-label={t("Formats")}>
+          <button type="button" className={cx("chip", !pickedFormats.length && "active")} aria-pressed={!pickedFormats.length} onClick={() => set({ format: null })}>
+            {t("Any format")}
+          </button>
+          {chips.map(([f, label]) => {
+            const on = pickedFormats.includes(f);
+            return (
+              <button
+                key={f}
+                type="button"
+                className={cx("chip", on && "active")}
+                aria-pressed={on}
+                data-format={f}
+                onClick={() => set({ format: toggleFormat(format, f, chips.map(([x]) => x)) })}
+              >
+                {t(label)}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {(view === "series" || view === "comics") && library && <SavedViewsBar libraryId={libraryId} current={viewParams(params, view)} blocked={otherFilters(params).length > 0} />}
+
       {aiNotice && (
         <p className="muted small ai-notice">
           <Sparkles size={13} /> {aiNotice}{" "}
@@ -581,6 +627,7 @@ function ComicLibraryPage() {
                 series={s}
                 noWriters={library?.kind === "magazine"}
                 select={select.active ? { selected: select.ids.has(s.id), onToggle: () => select.toggle(s.id) } : undefined}
+                onLongPress={() => select.startWith(s.id)}
               />
             ))}
           </Grid>
@@ -647,6 +694,7 @@ function ComicLibraryPage() {
                   key={c.id}
                   comic={c}
                   select={select.active ? { selected: select.ids.has(c.id), onToggle: () => select.toggle(c.id) } : undefined}
+                  onLongPress={user.is_admin || isBooks ? () => select.startWith(c.id) : undefined}
                 />
               ))}
             </Grid>

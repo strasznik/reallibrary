@@ -1043,6 +1043,22 @@ class ShelfItem(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class SavedView(Base):
+    """A library page the user saved under a name (services/saved_views.py): the layout (series or covers) and its
+    filters (formats, search text, sort, reading status, language) as URL parameters. Per user, never shared; it holds
+    no items, so it is no shelf: opening it runs the same query again."""
+
+    __tablename__ = "saved_views"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    params_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class ReadingGoal(Base):
     """0.56: "24 books in 2027", per user and year (books = the Books libraries)."""
 

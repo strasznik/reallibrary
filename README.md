@@ -103,6 +103,11 @@ player and an honest picture of what you own, *without ever taking anything away
   switched off (hidden, not scanned) and the sidebar order is yours to set.
 - **Series grouping** by normalized name ("Night-Watch Vol1" and "Night watch Vol2" are one series), with
   *next to read*, renaming and publisher edits that stick.
+- **Covers layout and saved views.** A library page shows its series, or every item as a cover without the series
+  ("Covers"); tick one or several formats (issues, TPBs, omnibuses, ...), search, and sort by when the run began, by
+  the item's own release year, by best match or by title. "Save this view" keeps the layout and these choices under a
+  name ("Night Owl · TPB + Omnibus") as a chip at the top of the library, per user. A long press on a cover starts
+  the selection (mark as read, merge series).
 - **Bulk edit** of publisher, series, year, format, language, reading direction and tags.
 - **Duplicates**: identical files, same pages (other metadata), same issue, similar cover, with a *best quality*
   hint (resolution and size per page). You choose what goes to the trash.

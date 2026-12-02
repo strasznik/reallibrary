@@ -548,6 +548,7 @@ export default function SeriesPage() {
                       attachments={e.comic.attachments}
                       highlight={e.comic.id === s.next_comic_id ? t("Next") : undefined}
                       select={select.active ? { selected: select.ids.has(e.comic.id), onToggle: () => select.toggle(e.comic.id) } : undefined}
+                  onLongPress={user.is_admin ? () => select.startWith(e.comic.id) : undefined}
                     />
                     {!select.active && (
                       <div className="book-downloads">
@@ -570,6 +571,7 @@ export default function SeriesPage() {
                   versions={e.comic}
                   seriesCover={coverMark(e.comic.id)}
                   select={select.active ? { selected: select.ids.has(e.comic.id), onToggle: () => select.toggle(e.comic.id) } : undefined}
+                  onLongPress={user.is_admin ? () => select.startWith(e.comic.id) : undefined}
                 />
                 )
               ) : (
@@ -597,6 +599,7 @@ export default function SeriesPage() {
                 showSeries={false}
                 authors={c.authors}
                 select={select.active ? { selected: select.ids.has(c.id), onToggle: () => select.toggle(c.id) } : undefined}
+                  onLongPress={user.is_admin ? () => select.startWith(c.id) : undefined}
               />
             ))}
           </Grid>
