@@ -228,6 +228,8 @@ def send_back(db: Session, comic: Comic) -> list[int]:
             except OSError:
                 pass
             member.series_id = None
+            if member.edition_line:  # filed in its run under the run's name: back under its own line's name
+                member.series_name, member.edition_line = member.edition_line, None
             # in the Dump every file stands on its own; dump_book_frames joins one book's files into one frame
             member.book_id = None
             member.book_ref = None

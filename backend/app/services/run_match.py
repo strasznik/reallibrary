@@ -294,7 +294,7 @@ def refresh(db: Session, item: OrganizeItem, comic: Comic) -> dict:
         return {}
     old = load(item)
     decision, views, rec = decide(db, item, comic)
-    if _nothing_to_choose(decision):
+    if _nothing_to_choose(decision, rec):
         # every known run is ruled out, or one run is left without enough for it: a question with one answer is
         # no question. The old rules file it (they may start a run of its own), and the accept check below warns
         # when they pick a run the file does not fit
@@ -328,10 +328,15 @@ def refresh(db: Session, item: OrganizeItem, comic: Comic) -> dict:
 OTHER_BOOK = "the run already holds another book with this volume number"
 
 
-def _nothing_to_choose(decision: M.Decision) -> bool:
+def _nothing_to_choose(decision: M.Decision, rec: M.Rec) -> bool:
     if decision.action != "abstain":
         return False
     last = decision.reasons[-1] if decision.reasons else ""
+    if not rec.collected and (all(c[0] is None for c in decision.candidates)
+                              or last == "no known run of the title could have published it"):
+        # a single issue no dated run could have published, next to series of editions nobody dated: the old
+        # rules start its run (or join the editions of its year)
+        return True
     if last in (M.NO_KNOWN_RUN, OTHER_BOOK):
         return True
     # at most one run is left that nothing weighty speaks against (-3: beyond its issues, other writers on the
@@ -496,6 +501,11 @@ def after_accept(db: Session, item: OrganizeItem, comic: Comic) -> None:
     source = "owner" if choice else ("list" if d.get("exact") else "cover")
     if series.run_start is None or (source in EXACT_SOURCES and series.run_source not in EXACT_SOURCES):
         series.run_start, series.run_source = int(run), source
+    if choice.get("run") and series.year == int(run):
+        from . import series_rules
+
+        # a run the user started by its year: that start year is the user's (like one typed on the card)
+        series_rules.lock_year(series, int(run), series_rules.OWNER)
 
 
 def stays_in_run(comic: Comic, current: Series | None, name: str) -> bool:

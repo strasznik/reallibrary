@@ -112,11 +112,16 @@ def test_report_moves_an_issue_block_and_leaves_decisions_alone(libs):  # noqa: 
         assert not [g for g in _groups(db, "Srblock") if g["action"] == "move"]
         data = series_report.load()
         assert {r["comic_id"] for r in data["owner"]} >= {c.id for c in stray}
-        assert "start year set on the series" in data["owner"][0]["decision"]
+        mine = [r for r in data["owner"] if r["comic_id"] in {c.id for c in stray}]
+        assert all("start year set on the series" in r["decision"] for r in mine)
 
 
-def test_a_name_typed_in_the_dump_is_no_run_decision_and_skip_is_kept(libs):  # noqa: F811
+def test_a_name_typed_in_the_dump_is_no_run_decision_and_skip_is_kept(libs, monkeypatch):  # noqa: F811
+    from app import jobs
     from app.main import app
+
+    queued = []
+    monkeypatch.setattr(jobs, "enqueue", lambda job_type, params=None, **kw: queued.append(job_type) or 1)
 
     with session_scope() as db:
         run = _run(db, "Srtyped", 2011, numbers=range(1, 7))
@@ -140,4 +145,5 @@ def test_a_name_typed_in_the_dump_is_no_run_decision_and_skip_is_kept(libs):  # 
     with session_scope() as db:
         series_report.build(db)  # a new report keeps what was skipped
     assert gid in series_report.load()["skipped"]
-    assert client.post("/api/admin/series-report/run", headers=H).status_code == 202
+    assert client.post("/api/admin/series-report/run", headers=H).status_code == 202 and queued == ["series_report"]
+    assert "series_report" in jobs.HANDLERS and "series_report" in jobs.JOB_LABELS

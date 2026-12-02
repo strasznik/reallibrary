@@ -43,10 +43,11 @@ POLICIES = ("line", "run", "family")
 
 # ------------------------------------------------------------------------------------------------ baseline
 
-def run_baseline(backend: str, seed: int, order: str, titles: int, profile: str | None = None) -> list[dict]:
+def run_baseline(backend: str, seed: int, order: str, titles: int, profile: str | None = None,
+                 abstained: str = "user") -> list[dict]:
     """The app's own rules (``backend``), in a child process: [{"uid", "series", "new"}] in accept order."""
     out = subprocess.run([sys.executable, str(Path(__file__)), "_baseline", "--backend", backend, "--seed",
-                          str(seed), "--order", order, "--titles", str(titles)]
+                          str(seed), "--order", order, "--titles", str(titles), "--abstained", abstained]
                          + (["--profile", profile] if profile else []),
                          capture_output=True, text=True, check=False)
     if out.returncode:
@@ -58,7 +59,13 @@ def _profile(path: str | None) -> dict | None:
     return json.loads(Path(path).read_text()) if path else None
 
 
-def _baseline_child(backend: str, seed: int, order: str, titles: int, profile: str | None = None) -> None:
+def W_run_year(labels) -> int | None:
+    years = [int(lab.rsplit("@", 1)[1]) for lab in labels if lab.startswith("R:")]
+    return min(years) if years else None
+
+
+def _baseline_child(backend: str, seed: int, order: str, titles: int, profile: str | None = None,
+                    abstained: str = "user") -> None:
     root = Path(tempfile.mkdtemp(prefix="rl-series-bench-"))
     os.environ.update(RC_DATA_DIR=str(root / "data"), RC_LIBRARY_DIR=str(root / "library"),
                       RC_WATCH_ENABLED="false")
@@ -104,19 +111,47 @@ def _baseline_child(backend: str, seed: int, order: str, titles: int, profile: s
         for item in items:
             organizer.propose(db, db.get(Comic, rows[item.uid]))
         db.flush()
+        try:  # a backend with the run matcher in its Dump path asks when unsure (older ones never do)
+            from app.services import run_match
+        except ImportError:
+            run_match = None
+        answer: dict[int, Counter] = defaultdict(Counter)
         for item in items:
             comic = db.get(Comic, rows[item.uid])
             it = db.query(OrganizeItem).filter_by(comic_id=comic.id).one()
+            asked = False
+            if run_match is not None:
+                try:
+                    run_match.before_accept(db, it, comic, allow_mismatch=True)
+                except ValueError:
+                    # uncertain: the user picks the series of the answer among the library's, else its run's year
+                    asked = True
+                    acc = item.truth["run"]
+                    fits = [sid for sid, c in answer.items() if c and c.most_common(1)[0][0] in acc]
+                    year = W_run_year(acc)
+                    if abstained == "out" or not (fits or year):
+                        result.append({"uid": item.uid, "series": None, "new": False, "abstain": True})
+                        continue
+                    run_match.set_choice(db, it, f"s:{max(fits, key=lambda sid: sum(answer[sid].values()))}"
+                                         if fits else f"y:{year}")
+                    run_match.refresh(db, it, comic)
             target = organizer.accept_target(db, it, comic)
             before = set(db.scalars(Series.__table__.select().with_only_columns(Series.id)))
             comic.library_id = comics.id
             comic.series_name, comic.number, comic.year = it.series, it.number, it.year
             comic.number_value, comic.title = number_value(it.number), it.title
             comic.format = it.format or comic.format
+            if run_match is not None:
+                run_match.name_for_run(db, it, comic, target)
             L.assign_series(db, comic, comics, target=target)
+            if run_match is not None:
+                run_match.after_accept(db, it, comic)
             it.status = "applied"
             db.flush()
-            result.append({"uid": item.uid, "series": comic.series_id, "new": comic.series_id not in before})
+            for label in item.truth["run"]:
+                answer[comic.series_id][label] += 1
+            result.append({"uid": item.uid, "series": comic.series_id, "new": comic.series_id not in before,
+                           "abstain": asked})
     import shutil
 
     shutil.rmtree(root, ignore_errors=True)
@@ -139,8 +174,7 @@ def _rec(item: W.Item):
 
 def _run_year(labels) -> int | None:
     """The start year in a run answer ("R:<title>@<year>"), None for the other kinds of series."""
-    years = [int(lab.rsplit("@", 1)[1]) for lab in labels if lab.startswith("R:")]
-    return min(years) if years else None
+    return W_run_year(labels)
 
 
 def run_prototype(design: str, world: W.World, items: list[W.Item], abstained: str = "user") -> list[dict]:
@@ -275,8 +309,9 @@ def main() -> int:
         a.add_argument("--order")
         a.add_argument("--titles", type=int)
         a.add_argument("--profile")
+        a.add_argument("--abstained", default="user")
         x = a.parse_args()
-        _baseline_child(x.backend, x.seed, x.order, x.titles, x.profile)
+        _baseline_child(x.backend, x.seed, x.order, x.titles, x.profile, x.abstained)
         return 0
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     default_backend = str(HERE.parents[1] / "backend")
@@ -318,7 +353,7 @@ def _run(args, default_backend: str) -> int:
         for order in args.orders:
             items = W.arrival(world, order, seed)
             for backend, label in zip([] if args.no_baseline else backends, labels):
-                decisions = run_baseline(backend, seed, order, args.titles, args.profile)
+                decisions = run_baseline(backend, seed, order, args.titles, args.profile, args.abstained)
                 for policy in POLICIES:
                     results[(label, policy)].append(score(world, items, decisions, policy))
                 dump.append({"matcher": label, "seed": seed, "order": order, "decisions": decisions})

@@ -85,7 +85,9 @@ def test_suggestions_list_existing_values_most_used_first(libs):  # noqa: F811
         pubs = suggest_values("publisher", None, db, user)
         assert pubs.index("Suggesty Big") < pubs.index("Suggesty Small")
         lib = db.scalar(select(Comic.library_id).where(Comic.file_name == "Busy Saga 001.cbz"))
-        assert "Busy Saga" in suggest_values("series", lib, db, user)
+        runs = suggest_values("series", lib, db, user)  # one row per series (the run picker)
+        busy = next(r for r in runs if r["name"] == "Busy Saga")
+        assert busy["count"] == busy["issues"] == 2 and busy["editions"] == 0 and busy["id"]
         assert "Marvel Universe" in suggest_values("universe", None, db, user)
 
 
