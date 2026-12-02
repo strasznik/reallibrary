@@ -757,6 +757,8 @@ export default function ComicPage() {
               {t("The file moves into the Dump folder and the item leaves its series. The Dump analyses it again and proposes a place; nothing is filed until you accept the new proposal.")}
               <br />
               {t("Reading progress, notes, highlights, lists and the fields you set by hand stay with it.")}
+              <br />
+              {t("A series it leaves empty is removed, with its description and ComicVine link, as after a trash.")}
               {otherFiles > 0 && (
                 <>
                   <br />

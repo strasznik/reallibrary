@@ -673,7 +673,9 @@ def dump_guard(db, comic: Comic) -> Iterator[None]:
     cannot move the file (and its row) meanwhile. Re-read the comic inside (``_fresh``): it may have left the
     Dump just before. Never around slow work (reading an archive, OCR, ComicVine): that runs before, without the
     lock, and the write checks it is still the same file (``dump_write``). A library comic needs nothing (an
-    accept never moves a file into the Dump). Background work: a user's action waiting for the lock goes first
+    accept never moves a file into the Dump; "Back to the Dump", services/back_to_dump.py, does, under FILES_LOCK and
+    DUMP_LOCK: a job that read a library comic before may then write its result to a row now in the Dump, as it may
+    to a row a trash moved meanwhile). Background work: a user's action waiting for the lock goes first
     (locks.background_hold). The session's pending writes are committed first: never wait for the lock with a
     write open (locks.py)."""
     try:

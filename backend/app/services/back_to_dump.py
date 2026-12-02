@@ -12,7 +12,7 @@ What it does, per item (one book or one magazine issue = all its files, ``group`
 * every move goes through ``safe_move`` (never over a file, " (n)" on a taken name, remembered by ``note_rename``),
   the sidecar follows, the watcher is told (``watcher.expect``); a failure before the commit moves every file of
   the item back (``safe_move.commit_or_move_back``);
-* the row keeps its id: reading progress, highlights, ratings, lists, shelves and the user's own notes stay
+* the row keeps its id: reading progress, highlights, lists, shelves and the user's own notes stay
   attached (the notes stay in their remembered folder, ``own_places``, until a later move settles them). The
   comic's own metadata and its locked fields stay too: the new proposal starts from them as it does for any Dump
   file (``organizer.propose`` reads the comic's values; a series name the user typed stays their spelling);
@@ -97,11 +97,13 @@ def group(db: Session, comic: Comic) -> list[Comic]:
     return [main, *children(db, main)]
 
 
-def _job_lists(db: Session, comic_ids: set[int], exclude_job: int | None) -> bool:
-    """A queued or running job that changes files names one of these comics in its parameters."""
+def job_named(db: Session, exclude_job: int | None = None) -> set[int]:
+    """The comic ids that queued or running jobs changing files name in their parameters (read once per request or
+    item: the jobs table is small)."""
     from ..jobs import FILE_CHANGING, STOPPABLE
 
     types = sorted(FILE_CHANGING | STOPPABLE)
+    named: set[int] = set()
     for job in db.scalars(select(Job).where(Job.status.in_(("queued", "running")), Job.type.in_(types),
                                             Job.id != (exclude_job or 0))):
         try:
@@ -110,7 +112,6 @@ def _job_lists(db: Session, comic_ids: set[int], exclude_job: int | None) -> boo
             continue
         if not isinstance(params, dict):
             continue
-        named: set = set()
         for key in ("comic_id", "book_id"):
             if isinstance(params.get(key), int):
                 named.add(params[key])
@@ -120,13 +121,14 @@ def _job_lists(db: Session, comic_ids: set[int], exclude_job: int | None) -> boo
         for g in params.get("groups") or []:
             if isinstance(g, dict) and isinstance(g.get("comic_ids"), list):
                 named.update(i for i in g["comic_ids"] if isinstance(i, int))
-        if named & comic_ids:
-            return True
-    return False
+    return named
 
 
-def refusal(db: Session, comic: Comic | None, *, job_id: int | None = None) -> tuple[int, str] | None:
-    """Why this item cannot go back to the Dump now, as (HTTP status, message), or None. The whole group counts."""
+def refusal(db: Session, comic: Comic | None, *, job_id: int | None = None, named: set[int] | None = None,
+            disk: bool = True) -> tuple[int, str] | None:
+    """Why this item cannot go back to the Dump now, as (HTTP status, message), or None. The whole group counts.
+    ``named``: ``job_named`` read once by the caller (else read here). ``disk``: also look whether the files are on
+    the disk (the job always does; a request for many items answers from the database, the job names what is gone)."""
     from . import library_move
     from .organizer import dump_library
 
@@ -150,14 +152,16 @@ def refusal(db: Session, comic: Comic | None, *, job_id: int | None = None) -> t
         return 409, library_move.LOCKED
     members = group(db, comic)
     main = members[0]
-    if comic.missing or not Path(comic.path).is_file():
+    if comic.missing or (disk and not Path(comic.path).is_file()):
         return 400, MISSING
     with db.no_autoflush:
         lost = db.scalar(select(Comic.id).where(or_(Comic.id == main.id, Comic.book_id == main.id),
                                                 Comic.trashed.is_(False), Comic.missing.is_(True)).limit(1))
-    if lost is not None or any(not Path(m.path).is_file() for m in members):
+    if lost is not None or (disk and any(not Path(m.path).is_file() for m in members)):
         return 400, MISSING_PART if len(members) > 1 or (lost is not None and lost != comic.id) else MISSING
-    if _job_lists(db, {m.id for m in members}, job_id):
+    if named is None:
+        named = job_named(db, job_id)
+    if named & {m.id for m in members}:
         return 409, IN_JOB
     return None
 

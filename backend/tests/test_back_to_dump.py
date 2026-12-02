@@ -41,8 +41,17 @@ def _clean(libs):  # noqa: F811
         db.execute(update(DuplicateGroup).where(DuplicateGroup.status == "pending").values(status="resolved"))
         for c in db.scalars(select(Comic).where(Comic.file_name.ilike("%zq7%"))):
             c.missing = True  # out of the shared libraries' lists and other modules' passes
-        for job in db.scalars(select(Job).where(Job.status == "queued")):
+        for job in db.scalars(select(Job).where(Job.status == "queued",
+                                                Job.type.in_(("dump_analyze", "back_to_dump", "write_comicinfo")))):
             job.status = "done"  # the jobs these tests queue never run in another test
+        # the in-place library of test_refusals: never seen by another test file
+        for lib in db.scalars(select(Library).where(Library.name == "Zq7 In place")):
+            for c in db.scalars(select(Comic).where(Comic.library_id == lib.id)):
+                db.delete(c)
+            db.delete(lib)
+    from app.services import write_guard
+
+    write_guard.invalidate()
     dump_cache.invalidate("test")
 
 
@@ -181,7 +190,7 @@ def test_a_book_goes_with_its_formats_versions_and_attachment_and_comes_back_as_
         back = [db.get(Comic, i) for i in ids]
         assert all(not c.library.is_dump for c in back)
         mains = {c.id for c in back if c.book_id is None}
-        assert len(mains) == 1  # one book again
+        assert mains == {ids[0]}  # one book again, led by the same row (its highlights stay on the book)
         assert all(c.book_id in mains for c in back if c.book_id is not None)
 
 
@@ -221,9 +230,14 @@ def test_refusals(libs, admin, tmp_path, monkeypatch):  # noqa: F811
     res = admin.post("/api/comics/back-to-dump", json={"comic_ids": [free_id]}, headers=H)
     assert (res.status_code, res.json()["detail"]) == (409, library_move.LOCKED)
     monkeypatch.delitem(library_move._active, lib_id)
-    # several at once: the ones that may go are queued, the others named
-    out = _queue(admin, [ids["trashed"], free_id])
-    assert out["queued"] == 1 and out["skipped"] == [{"comic_id": ids["trashed"], "reason": back_to_dump.IN_TRASH}]
+    # several at once (answered from the database): the ones that may go are queued, the others named
+    out = _queue(admin, [ids["trashed"], ids["busy"], free_id])
+    assert out["queued"] == 1
+    assert {(s["comic_id"], s["reason"]) for s in out["skipped"]} == {(ids["trashed"], back_to_dump.IN_TRASH),
+                                                                      (ids["busy"], back_to_dump.IN_JOB)}
+    # a second click while that job waits: its own queued job names the item
+    res = admin.post("/api/comics/back-to-dump", json={"comic_ids": [free_id]}, headers=H)
+    assert (res.status_code, res.json()["detail"]) == (409, back_to_dump.IN_JOB)
     # the job checks again: the file vanished meanwhile, nothing moved, the item named
     with session_scope() as db:
         src = Path(db.get(Comic, free_id).path)

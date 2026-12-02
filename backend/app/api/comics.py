@@ -1490,9 +1490,11 @@ def back_to_dump(body: BackToDumpIn, db: Session = Depends(get_db), user: User =
     ok: list[int] = []
     skipped: list[dict] = []
     seen: set[int] = set()
+    named = btd.job_named(db)
     for cid in ids:
         comic = db.get(Comic, cid)
-        why = btd.refusal(db, comic)
+        # the disk only for one item (its message at once); a selection answers from the database, the job checks
+        why = btd.refusal(db, comic, named=named, disk=len(ids) == 1)
         if why is not None:
             skipped.append({"comic_id": cid, "reason": why[1], "status": why[0]})
             continue
