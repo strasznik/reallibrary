@@ -1,0 +1,172 @@
+// The library page's layouts (Series / Covers), its format chips, saved views and the sort of the search results.
+// Pure logic (no React, no i18n): scripts/test-library-views.mjs checks it. Saved views live on the server
+// (api/saved_views.py); the last layout per library and the last search sort live in this browser (localStorage).
+
+export type Layout = "series" | "comics"; // "comics" (the URL value since 0.x): the Covers layout, no series grouping
+export type Storage_ = Pick<Storage, "getItem" | "setItem">;
+
+/** The URL parameters a saved view keeps (the server checks them again: services/saved_views.py). */
+export const VIEW_KEYS = ["view", "format", "q", "sort", "status", "language"] as const;
+
+/** Format chips per library kind, in the order shown (models.KIND_FORMATS without "unknown"). */
+export const FORMAT_CHIPS: Record<string, readonly (readonly [string, string])[]> = {
+  comic: [
+    ["issue", "Issues"],
+    ["one_shot", "One-shots"],
+    ["tpb", "TPBs"],
+    ["omnibus", "Omnibuses"],
+    ["story_arc", "Story arcs"],
+    ["manga", "Manga volumes"],
+  ],
+  manga: [
+    ["manga", "Manga volumes"],
+    ["issue", "Issues"],
+    ["one_shot", "One-shots"],
+    ["tpb", "TPBs"],
+    ["omnibus", "Omnibuses"],
+  ],
+};
+
+/** Short names of formats for a saved view's default name ("Night Owl · TPB + Omnibus"). */
+export const FORMAT_SHORT: Record<string, string> = {
+  issue: "Issues",
+  one_shot: "One-shots",
+  tpb: "TPB",
+  omnibus: "Omnibus",
+  story_arc: "Story arc",
+  manga: "Manga volumes",
+  book: "Books",
+};
+
+export function formatChips(kind: string | undefined): readonly (readonly [string, string])[] {
+  return (kind && FORMAT_CHIPS[kind]) || [];
+}
+
+export function parseFormats(value: string | null | undefined): string[] {
+  return [...new Set((value ?? "").split(",").map((f) => f.trim()).filter(Boolean))];
+}
+
+/** Tick or untick ``format``; the result keeps the chips' order so the same choice gives the same URL. */
+export function toggleFormat(value: string | null | undefined, format: string, order: readonly string[]): string {
+  const now = new Set(parseFormats(value));
+  if (now.has(format)) now.delete(format);
+  else now.add(format);
+  const known = order.filter((f) => now.has(f));
+  const rest = [...now].filter((f) => !order.includes(f));
+  return [...known, ...rest].join(",");
+}
+
+/** The saved-view part of the page's URL parameters (empty values left out, "series" is the default layout). */
+export function viewParams(params: URLSearchParams, layout?: Layout): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of VIEW_KEYS) {
+    const v = (params.get(k) ?? "").trim();
+    if (v) out[k] = v;
+  }
+  if (!out.view) out.view = layout ?? "series";
+  if (out.format) out.format = parseFormats(out.format).join(",");
+  if (out.view !== "comics") delete out.language;
+  return out;
+}
+
+/** Does the page show exactly this saved view? (Same layout and filters; formats in any order.) */
+export function sameView(current: Record<string, string>, saved: Record<string, string>): boolean {
+  const norm = (p: Record<string, string>) => {
+    const o: Record<string, string> = { view: p.view || "series" };
+    for (const k of VIEW_KEYS) if (k !== "view" && p[k]) o[k] = k === "format" ? parseFormats(p[k]).sort().join(",") : p[k];
+    if (o.view !== "comics") delete o.language;
+    return JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+  };
+  return norm(current) === norm(saved);
+}
+
+/** The link of a saved view. */
+export function viewLink(libraryId: number, params: Record<string, string>): string {
+  const qs = new URLSearchParams();
+  for (const k of VIEW_KEYS) if (params[k]) qs.set(k, params[k]);
+  return `/library/${libraryId}?${qs}`;
+}
+
+/** A name proposed for a new saved view: the search text and the formats ("Night Owl · TPB + Omnibus"); without
+ *  either, the layout's name. ``label`` translates the English words. */
+export function defaultName(params: Record<string, string>, label: (english: string) => string): string {
+  const q = (params.q ?? "").trim();
+  const text = q ? q.charAt(0).toUpperCase() + q.slice(1) : "";
+  const formats = parseFormats(params.format).map((f) => label(FORMAT_SHORT[f] ?? f)).join(" + ");
+  const name = [text, formats].filter(Boolean).join(" · ");
+  return (name || label(params.view === "comics" ? "Covers" : "Series")).slice(0, 100);
+}
+
+/** Move the item ``id`` one place up (-1) or down (+1) in ``ids`` among the ids of ``within`` only (the views of
+ *  one library inside the user's whole order); the other ids keep their places. */
+export function moveId(ids: number[], id: number, step: -1 | 1, within?: Set<number>): number[] {
+  const out = [...ids];
+  const scope = out.filter((x) => !within || within.has(x));
+  const at = scope.indexOf(id);
+  const to = at + step;
+  if (at < 0 || to < 0 || to >= scope.length) return out;
+  const i = out.indexOf(id);
+  const j = out.indexOf(scope[to]);
+  [out[i], out[j]] = [out[j], out[i]];
+  return out;
+}
+
+// --- remembered choices (this browser) -------------------------------------------------------------------------------
+
+export const layoutKey = (userId: number, libraryId: number) => `rc-library-layout:${userId}:${libraryId}`;
+
+export function readLayout(storage: Storage_ | undefined, key: string): Layout | null {
+  try {
+    const v = storage?.getItem(key);
+    return v === "series" || v === "comics" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLayout(storage: Storage_ | undefined, key: string, layout: Layout): void {
+  try {
+    storage?.setItem(key, layout);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+// --- the search results' sort (Home) ---------------------------------------------------------------------------------
+
+/** [value, label, the series list's sort, the files list's sort] */
+export const SEARCH_SORTS = [
+  ["relevance", "Best match", "relevance", "relevance"],
+  ["name", "Series name", "name", "series"],
+  ["year_asc", "Run start (oldest first)", "year_asc", "year_asc"],
+  ["year_desc", "Run start (newest first)", "year_desc", "year_desc"],
+  ["release_asc", "Release year (oldest first)", "release_asc", "release_asc"],
+  ["release_desc", "Release year (newest first)", "release_desc", "release_desc"],
+  ["title", "Title", "name", "title"],
+  ["added_desc", "Recently added", "added_desc", "added_desc"],
+] as const;
+export type SearchSort = (typeof SEARCH_SORTS)[number][0];
+export const searchSortKey = (userId: number) => `rc-search-sort:${userId}`;
+
+export function readSearchSort(storage: Storage_ | undefined, key: string): SearchSort {
+  try {
+    const v = storage?.getItem(key);
+    return (SEARCH_SORTS.find((s) => s[0] === v)?.[0] ?? "relevance") as SearchSort;
+  } catch {
+    return "relevance";
+  }
+}
+
+export function writeSearchSort(storage: Storage_ | undefined, key: string, sort: SearchSort): void {
+  try {
+    storage?.setItem(key, sort);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** The API sorts of the two result lists for a search sort. */
+export function searchSorts(sort: string): { series: string; comics: string } {
+  const row = SEARCH_SORTS.find((s) => s[0] === sort) ?? SEARCH_SORTS[0];
+  return { series: row[2], comics: row[3] };
+}

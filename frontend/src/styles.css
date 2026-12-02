@@ -8610,3 +8610,46 @@ select {
 .bookmarklet-link {
   cursor: grab;
 }
+
+/* the library page's format chips (several at once) and saved views */
+.format-chips {
+  margin-bottom: 0.5rem;
+}
+.saved-views {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.8rem;
+  min-width: 0;
+}
+.saved-views-icon {
+  flex: 0 0 auto;
+}
+.saved-view-chip {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+}
+.saved-view-list .saved-view-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* a long press on a cover starts the selection: no image callout, no text selection, no drag while pressing */
+.card.can-press,
+.card.can-press img {
+  -webkit-touch-callout: none;
+}
+.card.pressing,
+.card.pressing * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.card.pressing .card-cover {
+  transform: scale(0.97);
+  transition: transform 0.4s ease;
+}

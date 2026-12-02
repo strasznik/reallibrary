@@ -29,11 +29,16 @@ export function useBulkSelection() {
   );
   const selectAll = useCallback((all: number[]) => setIds(new Set(all)), []);
   const start = useCallback(() => setActive(true), []);
+  /** a long press on a card: the selection starts with that card ticked */
+  const startWith = useCallback((id: number) => {
+    setIds(new Set([id]));
+    setActive(true);
+  }, []);
   const stop = useCallback(() => {
     setIds(new Set());
     setActive(false);
   }, []);
-  return { active, ids, toggle, selectAll, start, stop };
+  return { active, ids, toggle, selectAll, start, startWith, stop };
 }
 
 /** Sticky action bar shown while selecting: count, bulk edit, mark read/unread, move to trash (admins), cancel.

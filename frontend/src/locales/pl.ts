@@ -5973,4 +5973,35 @@ export const pl: Record<string, string> = {
   "The page is empty": "Strona jest pusta",
   "Articles from the inbox": "Artykuły ze skrzynki",
   "Saved web pages": "Zapisane strony WWW",
+  // the library page's Covers layout, format chips, saved views and the search results' sorts
+  "Best match": "Najlepsze dopasowanie",
+  "Run start (oldest first)": "Początek serii (od najstarszych)",
+  "Run start (newest first)": "Początek serii (od najnowszych)",
+  "Release year (oldest first)": "Rok wydania (od najstarszych)",
+  "Release year (newest first)": "Rok wydania (od najnowszych)",
+  "Release year (newest)": "Rok wydania (najnowsze)",
+  "Release year (oldest)": "Rok wydania (najstarsze)",
+  "Keep the layout and the filters of this page under a name": "Zachowaj układ i filtry tej strony pod nazwą",
+  "Save this view": "Zapisz ten widok",
+  "Edit saved views": "Edytuj zapisane widoki",
+  "Saved views": "Zapisane widoki",
+  "View saved": "Widok zapisany",
+  "The view keeps the layout, the formats, the search text, the sort and the filters. New items that match show up in it by themselves.":
+    "Widok zachowuje układ, formaty, szukany tekst, sortowanie i filtry. Nowe pozycje, które do niego pasują, pojawią się w nim same.",
+  "No saved views yet. Set up a library page and press “Save this view”.":
+    "Nie ma jeszcze zapisanych widoków. Ustaw stronę biblioteki i naciśnij „Zapisz ten widok”.",
+  "Delete the saved view “{name}”?": "Usunąć zapisany widok „{name}”?",
+  "Only the saved view goes; the items stay in the library.": "Znika tylko zapisany widok; pozycje zostają w bibliotece.",
+  "A saved view keeps a library page's layout and filters, e.g. one series in TPBs only. Save one with “Save this view” on a library page.":
+    "Zapisany widok zachowuje układ i filtry strony biblioteki, np. jedną serię tylko w TPB. Zapisz go przyciskiem „Zapisz ten widok” na stronie biblioteki.",
+  // services/saved_views.py
+  "A saved view needs a name": "Zapisany widok musi mieć nazwę",
+  "The name of the view is too long": "Nazwa widoku jest za długa",
+  "You already have a view of that name in this library": "Masz już widok o tej nazwie w tej bibliotece",
+  "Too many saved views": "Za dużo zapisanych widoków",
+  "Saved view not found": "Nie ma takiego zapisanego widoku",
+  "Unknown view settings": "Nieznane ustawienia widoku",
+  "Unknown layout": "Nieznany układ",
+  "Unknown sort": "Nieznane sortowanie",
+  "The search text is too long": "Szukany tekst jest za długi",
 };

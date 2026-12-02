@@ -6,6 +6,7 @@ import { Link, useSearchParams } from "react-router";
 import { api, type Library } from "../api";
 import { Cover } from "../components/Cards";
 import { Confirm } from "../components/Modal";
+import { SavedViewsList } from "../components/SavedViews";
 import { useShelfRefresh, useShelves } from "../components/Shelves";
 import { useRun } from "../components/Toast";
 import { getLang, t } from "../i18n";
@@ -317,6 +318,11 @@ export default function ReadingPage() {
             </section>
           )}
           <ShelvesCard bookLibrary={bookLibrary} />
+          <section className="panel" data-testid="saved-views-panel">
+            <h2 className="panel-h">{t("Saved views")}</h2>
+            <SavedViewsList />
+            <p className="muted small">{t("A saved view keeps a library page's layout and filters, e.g. one series in TPBs only. Save one with “Save this view” on a library page.")}</p>
+          </section>
           {stats.finished_books.length > 0 && (
             <section className="panel reading-finished">
               <h2 className="panel-h">{t("Finished in {year}", { year: stats.year })}</h2>

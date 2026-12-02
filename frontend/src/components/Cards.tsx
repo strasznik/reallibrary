@@ -7,6 +7,7 @@ import { cx, formatLabel, numberLabel, progressFraction, readState, seriesLabel,
 import { t } from "../i18n";
 import { AuthorLinks } from "./AuthorLinks";
 import BestVersion, { type VersionMarks } from "./BestVersion";
+import { useLongPress } from "./useLongPress";
 
 export function FormatBadge({ format, kind }: { format: ComicSummary["format"]; kind?: string | null }) {
   if (format === "issue" || format === "unknown") return null;
@@ -62,6 +63,7 @@ export function ComicCard({
   attachments,
   versions,
   seriesCover,
+  onLongPress,
 }: {
   comic: ComicSummary;
   showSeries?: boolean;
@@ -78,7 +80,10 @@ export function ComicCard({
   versions?: VersionMarks;
   /** 0.77: this tile is the series cover (series page, covers view) */
   seriesCover?: boolean;
+  /** a long press (touch, or a held mouse button) starts the selection with this card ticked */
+  onLongPress?: () => void;
 }) {
+  const press = useLongPress(select ? undefined : onLongPress);
   const state = readState(comic);
   const frac = progressFraction(comic);
   const num = numberLabel(comic);
@@ -171,7 +176,7 @@ export function ComicCard({
       </div>
     </>
   );
-  const className = cx("card", state === "read" && "is-read", select?.selected && "is-selected");
+  const className = cx("card", state === "read" && "is-read", select?.selected && "is-selected", onLongPress && !select && "can-press");
   if (select) {
     return (
       <button type="button" className={className} onClick={select.onToggle} aria-pressed={select.selected}>
@@ -180,7 +185,7 @@ export function ComicCard({
     );
   }
   return (
-    <Link to={to ?? `/comic/${comic.id}`} className={className}>
+    <Link to={to ?? `/comic/${comic.id}`} className={className} {...press}>
       {body}
     </Link>
   );
@@ -188,10 +193,11 @@ export function ComicCard({
 
 /** ``select`` (0.49, a library's series grid): the card toggles instead of opening the series. */
 /** ``noWriters`` (0.77): a magazine: no author line (its "author" is the publisher, shown on the series page). */
-export function SeriesCard({ series, badge, select, noWriters }: { series: SeriesSummary; badge?: string; select?: CardSelect; noWriters?: boolean }) {
+export function SeriesCard({ series, badge, select, noWriters, onLongPress }: { series: SeriesSummary; badge?: string; select?: CardSelect; noWriters?: boolean; /** a long press starts the selection with this series ticked */ onLongPress?: () => void }) {
+  const press = useLongPress(select ? undefined : onLongPress);
   const done = series.read_count === series.count;
   const fresh = series.new_count ?? 0;
-  const className = cx("card", done && "is-read", select && "selecting", select?.selected && "is-selected");
+  const className = cx("card", done && "is-read", select && "selecting", select?.selected && "is-selected", onLongPress && !select && "can-press");
   const body = (
     <>
       <div className="card-cover stack">
@@ -255,7 +261,7 @@ export function SeriesCard({ series, badge, select, noWriters }: { series: Serie
     );
   }
   return (
-    <Link to={`/series/${series.id}`} className={className}>
+    <Link to={`/series/${series.id}`} className={className} {...press}>
       {body}
     </Link>
   );
