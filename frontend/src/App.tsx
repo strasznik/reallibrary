@@ -43,6 +43,8 @@ const loadAudiobookPage = () => chunk(import("./pages/AudiobookPage"));
 const AudiobookPage = lazy(loadAudiobookPage);
 const VideoPage = lazy(() => chunk(import("./pages/VideoPage"))); // training videos
 const PodcastPage = lazy(() => chunk(import("./pages/PodcastPage"))); // podcasts (an optional library kind)
+const ArticlePage = lazy(() => chunk(import("./pages/ArticlePage"))); // a saved article (an optional library kind)
+const SaveArticle = lazy(() => chunk(import("./pages/SaveArticle"))); // the bookmarklet's window
 const SetupWizard = lazy(() => chunk(import("./pages/SetupWizard"))); // the first-run setup
 const UniversePlans = lazy(() => chunk(import("./pages/PlansPage")).then((m) => ({ default: m.UniversePlans })));
 
@@ -174,6 +176,18 @@ export default function App() {
     );
   }
 
+  if (location.pathname === "/save-article") {
+    // the bookmarklet's window: outside the layout, its own sign-in (the same element signed in or out, so the page
+    // it received stays while the user signs in)
+    return (
+      <ChunkErrorBoundary resetKey="save-article">
+        <Suspense fallback={<PageLoading />}>
+          <SaveArticle signedIn={!!status.user} />
+        </Suspense>
+      </ChunkErrorBoundary>
+    );
+  }
+
   if (!status.user) {
     if (location.pathname !== "/login") return <Navigate to="/login" replace state={{ from: location.pathname }} />;
     return <LoginPage key={lang} status={status} />;
@@ -205,6 +219,7 @@ export default function App() {
             <Route path="/audiobook/:id" element={<Suspense fallback={<PageLoading />}><AudiobookPage /></Suspense>} />
             <Route path="/video/:id" element={<Suspense fallback={<PageLoading />}><VideoPage /></Suspense>} />
             <Route path="/podcast/:id" element={<Suspense fallback={<PageLoading />}><PodcastPage /></Suspense>} />
+            <Route path="/article/:id" element={<Suspense fallback={<PageLoading />}><ArticlePageRoute /></Suspense>} />
             <Route path="/reading" element={<ReadingPage />} />
             <Route path="/lists" element={<ListsPage />} />
             <Route path="/search-books" element={<BookSearchPage />} />
@@ -224,6 +239,12 @@ export default function App() {
       </AiProviderChooser>
     </UserContext.Provider>
   );
+}
+
+/** one page per article (a new id starts with its own state: the scroll progress follows the article) */
+function ArticlePageRoute() {
+  const { id } = useParams();
+  return <ArticlePage key={id} />;
 }
 
 /** one page per series. The route keeps its element when only :id changes, so without a key the language

@@ -192,6 +192,23 @@ player and an honest picture of what you own, *without ever taking anything away
 - **Title, host and description** you edit (a rescan never overwrites them); a cover from the folder, from the
   episodes' files or drawn from the title; trash and restore like everything else.
 
+**Articles (read later)**
+
+- **An optional section for web pages:** the setup wizard asks whether to turn it on, and *Admin → Libraries* can add
+  it later. Three ways in: paste an address on the Articles page, press the **Save to RealLibrary** bookmarklet (My
+  account) on the page you are reading, or drop a Markdown (`.md`) or MHTML (`.mhtml`, `.mht`) file into the
+  library's `Inbox` folder.
+- **What is kept:** one folder per article with the readable text as Markdown (pictures stored next to it, links kept),
+  a record of where it came from, and the original (an MHTML copy of the page, or the file you dropped, unchanged).
+- **The bookmarklet** opens a small RealLibrary window and hands it the page your browser shows, so pages behind a
+  sign-in work too; nothing is saved until you press *Save* there.
+- **Fetching only when you save:** for the address field the server fetches that one page and its pictures, never
+  the links in it and never again later; *Fetch saved pages and their pictures* in Admin → Settings switches every
+  such request off. Only public web addresses are fetched.
+- **Reading:** the list shows the title, the date and the site, newest first; read and unread per user, the place you
+  stopped, notes, the original page in a sandboxed tab, *Download EPUB*, *Send to Kindle*, and e-readers through OPDS
+  (`/opds/articles`) with KOSync / CrossPoint progress. Delete goes to the trash.
+
 **Magazines**
 
 - **A library kind of its own** for issues of periodicals, read in the same readers as comics and books (PDF, EPUB,

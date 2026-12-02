@@ -21,6 +21,7 @@ import WebSearchService, { BraveHowTo, SearxngHowTo } from "../components/WebSea
 import { setPreviewPalette, type Palette } from "../theme";
 import { KIND_VOTE_MODES, kindVoteLabel } from "../settingsSummary";
 import { bytes, cx } from "../util";
+import { Toggle } from "../components/SettingControls";
 
 const DRAFT_KEY = "rl-setup-draft";
 
@@ -41,6 +42,8 @@ interface Prefills {
   comicvine_key_set: boolean;
   allow_registration: boolean;
   libraries: { kind: string; name: string; path: string }[];
+  /** where the Articles library goes when the Articles question is answered yes */
+  articles_path?: string;
 }
 
 interface LocalConfig {
@@ -663,6 +666,29 @@ export default function SetupWizard() {
     if (id === "mode") return modeScreen();
     if (id === "kinds") return kindsScreen();
     if (id.startsWith("lib:")) return libScreen(id.slice(4) as Kind);
+    if (id === "articles")
+      return {
+        title: t("Turn on Articles?"),
+        text: t("A read-later section for web pages: save a page (by its address, with a button in your browser, or by dropping a Markdown or MHTML file into its folder), read it here, download it as EPUB, send it to a Kindle or read it on an e-reader."),
+        body: (
+          <>
+            <YesNo label={t("Turn on Articles?")} value={d.articles} onChange={(v) => set({ articles: v })} yes={t("Yes, turn on Articles")} no={t("No, not now")} />
+            {d.articles && (
+              <>
+                <Toggle
+                  className="mt"
+                  label={t("Fetch saved pages and their pictures")}
+                  hint={t("The server then fetches a page and its pictures only when someone saves one; never its links, never again later.")}
+                  checked={d.articleFetch}
+                  onChange={(v) => set({ articleFetch: v })}
+                />
+                {p?.articles_path && <p className="small muted">{t("Folder: {path} (with an Inbox folder for dropped files)", { path: p.articles_path })}</p>}
+              </>
+            )}
+          </>
+        ),
+        more: <p>{t("Not now: nothing is made. An administrator can add an Articles library later in Admin → Libraries.")}</p>,
+      };
     if (id === "dump") return folderScreen("dump");
     if (id === "trash") return folderScreen("trash");
     if (id === "polling")
@@ -1119,7 +1145,8 @@ export default function SetupWizard() {
         rows: [
           [t("Files"), inPlace(d) ? t("Left in place") : t("Organised by the app"), "mode"],
           ...KINDS.filter((k) => d.kinds.includes(k)).map((k) => [t(KIND_NAMES[k]), d.paths[k] ?? "", `lib:${k}`] as [string, string, string]),
-          ...(inPlace(d) ? [] : ([[t("Dump"), d.dumpPath, "dump"], [t("Trash"), d.trashPath, "trash"]] as [string, string, string][])),
+          [t("Articles"), d.articles ? (d.articleFetch ? t("Yes, the server fetches saved pages") : t("Yes, without fetching")) : t("No"), "articles"],
+          ...(inPlace(d) ? (d.articles ? ([[t("Trash"), d.trashPath, "trash"]] as [string, string, string][]) : []) : ([[t("Dump"), d.dumpPath, "dump"], [t("Trash"), d.trashPath, "trash"]] as [string, string, string][])),
           [t("Read existing files"), d.scanNow ? t("Now") : t("Tonight (at 3:00)"), "scan"],
         ],
       },

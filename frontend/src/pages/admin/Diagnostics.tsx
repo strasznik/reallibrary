@@ -273,6 +273,8 @@ const IO_SOURCE_LABELS: Record<string, string> = {
   video_youtube_subs: "Video subtitles (YouTube)",
   video_thumbs: "Video thumbnails",
   podcast_extract: "Podcast audio extracted",
+  article_import: "Articles from the inbox",
+  article_fetch: "Saved web pages",
   send_to_kindle: "Send to Kindle",
   convert_book: "Converting for an e-reader",
   fulltext_index: "Text of books for search",

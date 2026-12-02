@@ -124,14 +124,15 @@ function Libraries() {
           </label>
           <label className="field">
             <span>{t("Files")}</span>
-            <select value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}>
+            <select value={form.kind === "article" ? "managed" : form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}
+                    disabled={form.kind === "article"}>
               <option value="managed">{t("Organised by the app")}</option>
-              <option value="in_place">{t("Left in place")}</option>
+              {form.kind !== "article" && <option value="in_place">{t("Left in place")}</option>}
             </select>
           </label>
           <label className="field">
             <span>{t("Type")}</span>
-            <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+            <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value, ...(e.target.value === "article" ? { mode: "managed" } : {}) })}>
               <option value="comic">{t("Comics")}</option>
               <option value="manga">{t("Manga")}</option>
               <option value="artbook">{t("Artbooks")}</option>
@@ -140,9 +141,15 @@ function Libraries() {
               <option value="video">{t("Videos")}</option>
               <option value="magazine">{t("Magazines")}</option>
               <option value="podcast">{t("Podcasts")}</option>
+              {(form.kind === "article" || !libs?.some((l) => l.kind === "article")) && <option value="article">{t("Articles")}</option>}
             </select>
           </label>
         </div>
+        {form.kind === "article" && (
+          <p className="small muted" id="articles">
+            {t("Articles: saved web pages to read later (one per install, always organised by the app). The library gets an Inbox folder: a Markdown (.md) or MHTML (.mhtml) file dropped there is saved as an article. Pages are saved from their address on the library's page or with the “Save to RealLibrary” button (My account).")}
+          </p>
+        )}
         <p className="small muted" id="podcasts">
           {t("Podcasts are optional: add a library of the type Podcasts to use them. One folder = one podcast; its audio and video files are the episodes. The app downloads nothing: you put the files in (the folder, Dump/Podcasts, or “Add episodes” on a podcast's page).")}
         </p>
@@ -305,6 +312,7 @@ function LibraryRow({
           <option value="video">{t("Videos")}</option>
           <option value="magazine">{t("Magazines")}</option>
           <option value="podcast">{t("Podcasts")}</option>
+          <option value="article">{t("Articles")}</option>
         </select>
       )}
       <span className="muted small nowrap">
@@ -314,7 +322,9 @@ function LibraryRow({
             ? tn(lib.comic_count, "{n} course", "{n} courses")
             : lib.kind === "podcast" && !lib.is_dump
               ? tn(lib.comic_count, "{n} podcast", "{n} podcasts")
-              : tn(lib.comic_count, "1 file in the library", "{n} files in the library")}
+              : lib.kind === "article" && !lib.is_dump
+                ? tn(lib.comic_count, "{n} article", "{n} articles")
+                : tn(lib.comic_count, "1 file in the library", "{n} files in the library")}
       </span>
       {!lib.exists && <span className="warn-text small">{t("folder does not exist")}</span>}
       {!lib.enabled && <span className="muted small nowrap">{t("switched off")}</span>}
@@ -365,9 +375,10 @@ function LibraryModeLine({ lib, onSave, onScan }: { lib: AdminLibrary; onSave: (
     <div className="lib-mode row gap-s wrap center-v small">
       <label className="row gap-s center-v">
         <span className="muted">{t("Files")}</span>
-        <select value={lib.mode ?? "managed"} onChange={(e) => onSave({ mode: e.target.value as AdminLibrary["mode"] })} aria-label={t("How the app treats the files of {name}", { name: lib.name })}>
+        <select value={lib.mode ?? "managed"} onChange={(e) => onSave({ mode: e.target.value as AdminLibrary["mode"] })} aria-label={t("How the app treats the files of {name}", { name: lib.name })}
+                disabled={lib.kind === "article"} title={lib.kind === "article" ? t("An Articles library is always managed: the app writes every article it saves into it") : undefined}>
           <option value="managed">{t("Organised by the app")}</option>
-          <option value="in_place">{t("Left in place")}</option>
+          {(lib.kind !== "article" || inPlace) && <option value="in_place">{t("Left in place")}</option>}
         </select>
       </label>
       {inPlace && (

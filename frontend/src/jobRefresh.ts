@@ -103,9 +103,9 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   // the audio extracted from podcast videos: the podcast page (its episodes get their audio)
   podcast_extract: ["podcast", "podcasts"],
   // files dropped into the Articles inbox: the Articles list and the sidebar count
-  article_import: ["libraries"],
+  article_import: ["articles", "article", "libraries"],
   // a web page saved from its address or by the bookmarklet, or an article's pictures stored
-  article_fetch: ["libraries"],
+  article_fetch: ["articles", "article", "libraries"],
   pdf_recount: [...LIBRARY, ...DUMP],
   // e-books read by older versions: their estimated pages
   book_pages: [...LIBRARY, ...DUMP, "duplicates"],

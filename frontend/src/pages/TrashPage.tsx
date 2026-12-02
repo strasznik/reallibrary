@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, RotateCcw, Trash2 } from "lucide-react";
+import { Eye, RotateCcw, ScrollText, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { api, ApiError, type TrashData, type TrashItem } from "../api";
@@ -40,7 +40,7 @@ export default function TrashPage() {
   };
 
   const restore = async (item: TrashItem) => {
-    const res = await run(() => api.post<{ comic_id: number | null; audiobook_id?: number | null; video_id?: number | null; podcast_id?: number | null }>(`/trash/${item.id}/restore`));
+    const res = await run(() => api.post<{ comic_id: number | null; audiobook_id?: number | null; video_id?: number | null; podcast_id?: number | null; article_id?: number | null }>(`/trash/${item.id}/restore`));
     if (res) {
       toast(t("Restored: {name}", { name: item.file_name }), "success");
       refresh();
@@ -49,6 +49,7 @@ export default function TrashPage() {
       else if (res.audiobook_id) navigate(`/audiobook/${res.audiobook_id}`);
       else if (res.video_id) navigate(`/video/${res.video_id}`); // a course or one of its attachments
       else if (res.podcast_id) navigate(`/podcast/${res.podcast_id}`); // a podcast or one episode's video
+      else if (res.article_id) navigate(`/article/${res.article_id}`); // a saved article
     }
   };
   const remove = async (item: TrashItem) => {
@@ -82,6 +83,12 @@ export default function TrashPage() {
             <Cover src={item.cover_url} alt={item.file_name} />
             <div className="trash-info">
               <div className="strong break">{item.file_name}</div>
+              {(item.snapshot as { format?: string }).format === "article" && (
+                <div className="small break">
+                  <ScrollText size={13} /> {t("Article")}: {item.snapshot.title}
+                  {item.snapshot.series ? ` · ${item.snapshot.series}` : ""}
+                </div>
+              )}
               <div className="muted small break">{item.original_path}</div>
               <div className="small">
                 {t(REASON[item.reason])} · {bytes(item.file_size)} · {t("removed {when}", { when: dateTime(item.trashed_at) })}

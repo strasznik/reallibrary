@@ -16,6 +16,7 @@ import { AudiobookLibrary } from "../components/Audiobooks";
 import { BookExportButton } from "../components/BookExport";
 import { VideoLibrary } from "../components/Videos";
 import { PodcastLibrary } from "../components/Podcasts";
+import { ArticleLibrary } from "../components/Articles";
 import { ComicCard, Empty, Grid, PublisherCard, SeriesCard } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
 import { useShelves } from "../components/Shelves";
@@ -120,6 +121,7 @@ export default function LibraryPage() {
   if (library?.kind === "audiobook") return <AudiobookLibrary key={library.id} library={library} isAdmin={user.is_admin} />;
   if (library?.kind === "video") return <VideoLibrary key={library.id} library={library} isAdmin={user.is_admin} />;
   if (library?.kind === "podcast") return <PodcastLibrary key={library.id} library={library} />;
+  if (library?.kind === "article") return <ArticleLibrary key={library.id} library={library} />;
   return <ComicLibraryPage />;
 }
 

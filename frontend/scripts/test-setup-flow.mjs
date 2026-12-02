@@ -304,3 +304,31 @@ const fromInPlace = screens(inPlaceDraft).map((s) => s.id);
 assert.equal(nextScreen(screens(d), "mode", { from: "mode", known: fromInPlace }), "dump");
 assert.ok(nextScreen(screens(d), "lib:book", { from: "mode", known: fromInPlace }) === "dump");
 console.log("in-place wizard checks ok");
+
+// Articles: a question of its own (never one of the kinds), right after the library folders
+assert.equal(d.articles, false);
+assert.equal(d.articleFetch, true);
+const withLibs = ids(d);
+assert.equal(withLibs.indexOf("articles"), withLibs.indexOf("lib:book") + 1);
+assert.ok(withLibs.indexOf("articles") < withLibs.indexOf("dump"));
+assert.equal(progress(screens(d), "articles").section, "libraries");
+assert.deepEqual(finishBody(d).articles, { enabled: false, fetch: true });
+const yesArticles = { ...d, articles: true, articleFetch: false };
+assert.deepEqual(finishBody(yesArticles).articles, { enabled: true, fetch: false });
+assert.ok(!finishBody(yesArticles).libraries.some((l) => l.kind === "article"), "never in the list of kinds");
+// in place: no Dump, but with Articles (always managed) the trash is asked and sent
+const inPlaceArticles = { ...d, mode: "in_place", articles: true, trashPath: "/library/_Trash" };
+assert.ok(ids(inPlaceArticles).includes("trash") && !ids(inPlaceArticles).includes("dump"));
+assert.equal(finishBody(inPlaceArticles).trash_path, "/library/_Trash");
+assert.equal(finishBody(inPlaceArticles).dump_path, "");
+assert.ok(!ids({ ...inPlaceArticles, articles: false }).includes("trash"));
+assert.equal(finishBody({ ...inPlaceArticles, articles: false }).trash_path, "");
+// a stored draft keeps the answers; one of another shape falls back to the defaults
+const restoredArticles = restoreDraft({ ...storable(yesArticles), screen: "articles" }, d, true);
+assert.equal(restoredArticles.articles, true);
+assert.equal(restoredArticles.articleFetch, false);
+assert.equal(restoreDraft({ ...storable(d), articles: "yes" }, d, true).articles, false);
+// "Change" on Articles in place: the trash question follows it
+assert.equal(nextScreen(screens(inPlaceArticles), "articles", { from: "articles", known: ids({ ...inPlaceArticles, articles: false }) }), "trash");
+for (const text of ["Turn on Articles?", "Fetch saved pages and their pictures"]) assert.ok(pl[text], text);
+console.log("articles wizard checks ok");

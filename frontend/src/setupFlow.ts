@@ -59,6 +59,10 @@ export interface Draft {
   /** the last questions: start the in-app tour after Finish; copy the sample items into the new libraries */
   tour: boolean;
   samples: boolean;
+  /** Articles (saved web pages, an optional kind asked by a question of its own, never in ``kinds``): make the
+   *  library with its inbox; ``articleFetch`` = the setting article_fetch (the server fetches a page when saved) */
+  articles: boolean;
+  articleFetch: boolean;
 }
 
 export type LibraryMode = "managed" | "in_place";
@@ -134,6 +138,8 @@ export interface DraftPrefills {
   dump_dir: string;
   trash_dir: string;
   libraries: { kind: string; name: string; path: string }[];
+  /** where an Articles library goes when the Articles question is answered yes */
+  articles_path?: string;
   allow_registration?: boolean;
   cookie_secure?: boolean;
   ocr_langs?: string;
@@ -213,6 +219,8 @@ export function emptyDraft(prefills?: DraftPrefills): Draft {
     change: null,
     tour: true,
     samples: false,
+    articles: false,
+    articleFetch: true,
   };
 }
 
@@ -266,9 +274,13 @@ export function screens(d: Draft, network = networkLibrary(d)): Screen[] {
   if (d.storage === "hdd_with_ssd_cache") out.push({ id: "reader_disk", section: "disks" }, { id: "thumbs_disk", section: "disks" });
   out.push({ id: "mode", section: "libraries" }, { id: "kinds", section: "libraries" });
   for (const kind of KINDS) if (d.kinds.includes(kind)) out.push({ id: `lib:${kind}`, section: "libraries" });
+  // Articles: asked on its own (yes / no), never one of the kinds above
+  out.push({ id: "articles", section: "libraries" });
   // in place: no Dump (nothing is filed into such a library), the trash only for the app's own files (data folder),
-  // and network shares are checked on a schedule by themselves (no watcher question)
+  // and network shares are checked on a schedule by themselves (no watcher question). An Articles library is always
+  // managed: with it, the trash question is asked in place too (a deleted article goes there)
   if (!inPlace(d)) out.push({ id: "dump", section: "libraries" }, { id: "trash", section: "libraries" });
+  else if (d.articles) out.push({ id: "trash", section: "libraries" });
   if (network && !inPlace(d)) out.push({ id: "polling", section: "libraries" });
   out.push({ id: "scan", section: "libraries" }, { id: "ai_type", section: "ai" });
   if (d.aiType === "api") out.push({ id: "ai_provider", section: "ai" }, { id: "ai_connect", section: "ai" });
@@ -306,7 +318,7 @@ export function screens(d: Draft, network = networkLibrary(d)): Screen[] {
  *  screen that no longer applies still has a place */
 export const SCREEN_ORDER: string[] = [
   "welcome", "palette", "account", "registration", "storage", "reader_disk", "thumbs_disk", "mode", "kinds",
-  ...KINDS.map((k) => `lib:${k}`), "dump", "trash", "polling", "scan", "ai_type", "ai_provider", "local_mode", "ai_connect",
+  ...KINDS.map((k) => `lib:${k}`), "articles", "dump", "trash", "polling", "scan", "ai_type", "ai_provider", "local_mode", "ai_connect",
   "local_machine", "local_compose", "local_pull", "web_search", "web_connect", "src_comicvine", "src_books", "src_google",
   "src_covers", "extras", "x_https", "x_kindle", "x_readers", "x_backups", "x_ocr", "tour", "samples", "summary",
 ];
@@ -328,6 +340,7 @@ export function step(list: Screen[], id: string, by: 1 | -1): string {
 const DEPENDENTS: Record<string, string[]> = {
   storage: ["reader_disk", "thumbs_disk"],
   mode: ["dump", "trash", "polling", "samples"],
+  articles: ["trash"],
   ai_type: ["ai_provider", "local_mode", "ai_connect", "local_machine", "local_compose", "local_pull", "web_search", "web_connect"],
   ai_provider: ["ai_connect", "web_search", "web_connect"],
   local_mode: ["ai_connect", "local_machine", "local_compose", "local_pull", "web_search", "web_connect"],
@@ -494,9 +507,11 @@ export function finishBody(d: Draft) {
     ...extrasOf(d),
     libraries: KINDS.filter((k) => d.kinds.includes(k)).map((k) => ({ kind: k, name: d.names[k] || k, path: d.paths[k] || "", enabled: true })),
     mode: d.mode,
-    // in place: no Dump, and the trash in the app's data folder (the server's default for it)
+    // in place: no Dump, and the trash in the app's data folder (the server's default for it); with Articles (always
+    // managed) the trash asked for
     dump_path: inPlace(d) ? "" : d.dumpPath,
-    trash_path: inPlace(d) ? "" : d.trashPath,
+    trash_path: inPlace(d) && !d.articles ? "" : d.trashPath,
+    articles: { enabled: d.articles, fetch: d.articleFetch },
     storage_mode: d.storage,
     reader_cache: d.storage === "hdd_with_ssd_cache" ? d.readerMount || null : null,
     thumbs: d.storage === "hdd_with_ssd_cache" ? d.thumbsMount || null : null,

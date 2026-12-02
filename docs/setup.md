@@ -87,6 +87,14 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
    SSD/HDD, network share, inside the container. Later: Admin → Libraries. In place (`check-path` with `mode`
    `in_place`): the folder must exist and be readable; it never has to be writable (a read-only folder or mount is
    fine), nothing is created in it and nothing is written to probe it.
+9a. **Turn on Articles?** A yes/no question of its own (Articles is never one of the kinds above): a read-later
+    section for web pages, saved from their address, with the bookmarklet or by dropping a Markdown or MHTML file into
+    its inbox, and read in the app, as an EPUB, on an e-reader (OPDS, KOSync) or sent to a Kindle. No (the default):
+    nothing is made; Admin → Libraries can add it later. Yes: an Articles library at `RC_LIBRARY_DIR/Articles`
+    (always managed, also when the other libraries stay in place) with its inbox folder (`Inbox`, `Do zapisania` on a
+    Polish install), and on the same screen the switch **Fetch saved pages and their pictures** → `article_fetch`
+    (on by default: the server fetches a page and its pictures only when someone saves one). With every other library
+    in place and Articles on, the trash question is asked (a deleted article goes to the trash).
 10. **Where should the Dump be?** Default `RC_DUMP_DIR`, else `RC_LIBRARY_DIR/Dump`. A note when it is on another disk
     than the libraries (accepts would copy instead of move). The Dump's kind folders (Manga, Books, ...) are made;
     `Dump/Podcasts` only when Podcasts is ticked (or later, with the first podcast library).
@@ -259,6 +267,7 @@ Below the Small minimum nothing is offered for creation; the screen offers inste
 | the Dump | Dump (none when every library is in place) | `RC_DUMP_DIR`, else `RC_LIBRARY_DIR/Dump` | Admin → Libraries ("Add a Dump" when there is none) |
 | `trash_path` | Trash (in place only: `<data>/trash`) | `RC_TRASH_DIR`, else `RC_LIBRARY_DIR/_Trash` | Admin → Settings → Trash |
 | `watch_force_polling` | Network folders | off | Admin → Settings → Watching |
+| the Articles library, `article_fetch` | Turn on Articles? (yes: the library with its inbox, and the fetch switch) | none; `article_fetch` on | Admin → Libraries; Admin → Settings → Data sources |
 | `ai_providers` | AI screens | none | Admin → Settings → AI |
 | `auto_ai_language` | the language of the wizard | `en` | Admin → Settings → Data sources |
 | `install_language` | the language of the wizard (stored once, never changed) | `en` | read only: Admin → Settings → Language and OCR |
@@ -294,4 +303,5 @@ answer 409 once setup is done.
 | `POST /smtp/test` | `{smtp: {...}, to}`: a test e-mail through an SMTP server not saved yet |
 | `GET /ollama/status?url=` | Does Ollama answer, its version and models |
 | `POST /ollama/pull`, `GET /ollama/pull` | Download one of the three models; its progress (a download silent for 5 minutes ends as an error; another model while one downloads: 409) |
-| `POST /finish` | Everything above, checked and saved; ends the setup. Phase 2 fields (each optional, missing = not asked): `web_search`, `https`, `smtp`, `backups`, `ocr_langs`, `samples` and `tour` (both false when missing); the answer carries `https: {restarting, url}` for the own certificate and `samples: {added, present, skipped, errors, job_id}` (null without samples) |
+| `POST /finish` | Everything above, checked and saved; ends the setup. Phase 2 fields (each optional, missing = not asked): `web_search`, `https`, `smtp`, `backups`, `ocr_langs`, `articles` (`{enabled, fetch, path?}`: the Articles question; an
+`article` entry in `libraries` is ignored), `samples` and `tour` (both false when missing); the answer carries `https: {restarting, url}` for the own certificate and `samples: {added, present, skipped, errors, job_id}` (null without samples) |

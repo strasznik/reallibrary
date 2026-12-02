@@ -3,7 +3,7 @@
 // whose entry is gone ("orphaned": re-attach or forget the record; the files stay) or whose lesson / chapter was
 // renamed (attached on the course's page). Opening the page reads the own folders to count their files.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clapperboard, FileText, Layers, NotebookPen, Search } from "lucide-react";
+import { Clapperboard, FileText, Layers, NotebookPen, ScrollText, Search } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
@@ -18,10 +18,11 @@ import { dateTime } from "../util";
 function KindIcon({ kind }: { kind: string }) {
   if (kind === "video") return <Clapperboard size={16} />;
   if (kind === "series") return <Layers size={16} />;
+  if (kind === "article") return <ScrollText size={16} />;
   return <FileText size={16} />;
 }
 
-const KIND_LABEL: Record<string, string> = { series: "A series", comic: "An item", video: "Video course" };
+const KIND_LABEL: Record<string, string> = { series: "A series", comic: "An item", video: "Video course", article: "An article" };
 
 export default function NotesPage() {
   const qc = useQueryClient();
@@ -146,7 +147,7 @@ export default function NotesPage() {
                       {r.orphan && r.exists && (
                         <div className="row gap-s wrap center-v">
                           <input value={targets[r.id] ?? ""} onChange={(e) => setTargets((m) => ({ ...m, [r.id]: e.target.value }))}
-                                 placeholder={r.base_kind === "series" ? t("Address of a series (…/series/123)") : r.base_kind === "video" ? t("Address of a course (…/video/123)") : t("Address of an item (…/comic/123)")}
+                                 placeholder={r.base_kind === "series" ? t("Address of a series (…/series/123)") : r.base_kind === "video" ? t("Address of a course (…/video/123)") : r.base_kind === "article" ? t("Address of an article (…/article/123)") : t("Address of an item (…/comic/123)")}
                                  aria-label={t("Attach to")} data-testid="orphan-target" />
                           <button className="btn btn-small" disabled={!orphanTarget(targets[r.id] ?? "")} onClick={() => void attach(r)} data-testid="orphan-attach">
                             {t("Attach")}

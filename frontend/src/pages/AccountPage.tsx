@@ -1,5 +1,7 @@
-import { useState, type FormEvent } from "react";
-import { api, ApiError } from "../api";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { bookmarklet } from "../articleBookmarklet";
+import { api, ApiError, type Library } from "../api";
 import { useUser } from "../App";
 import DeviceKeys from "../components/DeviceKeys";
 import HighlightsPanel from "../components/HighlightsPanel";
@@ -100,6 +102,7 @@ export default function AccountPage() {
         <PasswordForm />
       </section>
       <ReaderDelivery />
+      <SaveButtonCard />
       <DeviceKeys />
       <HighlightsPanel />
       <section className="panel">
@@ -111,5 +114,40 @@ export default function AccountPage() {
         </p>
       </section>
     </div>
+  );
+}
+
+/** Saved articles: the "Save to RealLibrary" button for the browser's bookmarks bar (only with an Articles library).
+ *  React refuses a ``javascript:`` address in ``href``, so the link gets it through the DOM; a click here does nothing
+ *  (the app's own policy would block it anyway): it is meant to be dragged. */
+function SaveButtonCard() {
+  const toast = useToast();
+  const link = useRef<HTMLAnchorElement>(null);
+  const { data: libraries } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
+  const has = !!libraries?.some((l) => l.kind === "article");
+  useEffect(() => {
+    link.current?.setAttribute("href", bookmarklet(window.location.origin, t("Allow pop-up windows for this site to save it to RealLibrary")));
+  }, [has]);
+  if (!has) return null;
+  return (
+    <section className="panel" id="save-button">
+      <div className="panel-title">{t("Save to RealLibrary")}</div>
+      <p className="small muted">
+        {t("Drag this button to your browser's bookmarks bar. On a page you want to keep, press it: a small RealLibrary window opens, shows the page's title, and saves it when you press Save. The page goes as your browser shows it (also one behind a sign-in).")}
+      </p>
+      <a
+        ref={link}
+        className="btn btn-primary bookmarklet-link"
+        draggable
+        onClick={(e) => {
+          e.preventDefault();
+          toast(t("Drag this button to your bookmarks bar"), "info");
+        }}
+        data-testid="bookmarklet"
+      >
+        {t("Save to RealLibrary")}
+      </a>
+      <p className="small muted mt">{t("The button works for this address of RealLibrary only ({origin}).", { origin: window.location.origin })}</p>
+    </section>
   );
 }

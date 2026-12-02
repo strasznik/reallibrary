@@ -9,6 +9,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** the error answer's JSON body (e.g. ``existing`` of a 409 on a saved article); undefined when it had none */
+    public data?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -114,14 +116,16 @@ async function send<T>(method: Method, path: string, body?: unknown): Promise<T>
   }
   if (!res.ok) {
     let message = `Error ${res.status}`;
+    let body: Record<string, unknown> | undefined;
     try {
       const data = await res.json();
+      if (data && typeof data === "object" && !Array.isArray(data)) body = data;
       if (typeof data.detail === "string") message = data.detail;
       else if (Array.isArray(data.detail)) message = data.detail.map((d: { msg: string }) => d.msg).join(", ");
     } catch {
       /* not JSON */
     }
-    throw new ApiError(res.status, serverText(message));
+    throw new ApiError(res.status, serverText(message), body);
   }
   if (res.status === 204) return undefined as T;
   const data = await res.json();
@@ -190,7 +194,7 @@ export function uploadFile(
 // --- types ---------------------------------------------------------------------
 
 export type Format = "issue" | "one_shot" | "tpb" | "omnibus" | "story_arc" | "manga" | "book" | "artbook" | "attachment" | "unknown";
-export type LibraryKind = "comic" | "manga" | "book" | "artbook" | "audiobook" | "video" | "magazine" | "podcast";
+export type LibraryKind = "comic" | "manga" | "book" | "artbook" | "audiobook" | "video" | "magazine" | "podcast" | "article";
 
 export interface User {
   id: number;
@@ -2455,3 +2459,90 @@ export interface DumpPodcast extends PodcastSummary {
   destination: string | null;
   locked: string[];
 }
+
+// --- saved articles (backend api/articles.py) --------------------------------------------------------------------
+
+/** One row of the Articles list (``GET /articles``). Dates are UTC ISO strings. */
+export interface ArticleItem {
+  id: number;
+  title: string;
+  site: string | null;
+  url: string | null;
+  saved_at: string | null;
+  published_at: string | null;
+  read: boolean;
+  read_at: string | null;
+  /** how far the reader got (0..1) */
+  percentage: number | null;
+  words: number;
+  source: "url" | "bookmarklet" | "file-md" | "file-mhtml";
+  missing: boolean;
+  has_mhtml: boolean;
+}
+
+export interface ArticleList {
+  items: ArticleItem[];
+  total: number;
+  library_id: number | null;
+  /** the server may fetch pages (setting article_fetch) */
+  fetch: boolean;
+}
+
+export interface ArticleDetail extends ArticleItem {
+  byline: string | null;
+  excerpt: string | null;
+  language: string | null;
+  images: number;
+  images_skipped: number;
+  /** pictures left as links to their web addresses (a dropped file, fetching off) */
+  remote_images?: number;
+  original_name: string | null;
+  library_id: number;
+  /** an admin or the person who saved it: rename and delete */
+  can_change: boolean;
+  stamp: string;
+  path: string | null;
+}
+
+/** what saving a page answers: the job that fetches or files it (and the article when it is filed at once) */
+export interface ArticleSaved {
+  job_id?: number | null;
+  article_id?: number | null;
+}
+
+export type ArticleFilter = "all" | "unread" | "read";
+export type ArticleSort = "saved" | "published";
+
+export interface ArticleKindleCheck {
+  ok: boolean;
+  reason?: string;
+  setup?: "smtp" | "address";
+  size?: number;
+  max_mb?: number;
+}
+
+export const articleApi = {
+  list: (p: { q?: string; filter?: ArticleFilter; sort?: ArticleSort; offset?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (p.q) qs.set("q", p.q);
+    if (p.filter && p.filter !== "all") qs.set("filter", p.filter);
+    if (p.sort && p.sort !== "saved") qs.set("sort", p.sort);
+    if (p.offset) qs.set("offset", String(p.offset));
+    qs.set("limit", String(p.limit ?? 50));
+    return api.get<ArticleList>(`/articles?${qs}`);
+  },
+  get: (id: number) => api.get<ArticleDetail>(`/articles/${id}`),
+  content: (id: number) => api.get<{ html: string; stamp: string }>(`/articles/${id}/content`),
+  setState: (id: number, body: { read?: boolean; percentage?: number }) => api.put<ArticleItem>(`/articles/${id}/state`, body),
+  rename: (id: number, title: string) => api.patch<{ ok: boolean; title: string }>(`/articles/${id}`, { title }),
+  remove: (id: number) => api.del<{ ok: boolean; trash_id: number }>(`/articles/${id}`),
+  save: (url: string, again = false) => api.post<ArticleSaved>("/articles", { url, again }),
+  capture: (body: { url: string; title?: string; html?: string; again?: boolean }) =>
+    api.post<ArticleSaved>("/articles/capture", body),
+  storePictures: (id: number) => api.post<{ job_id: number | null }>(`/articles/${id}/pictures`),
+  originalLink: (id: number) => api.post<{ url: string }>(`/articles/${id}/original/link`),
+  kindleCheck: (id: number) => api.get<ArticleKindleCheck>(`/articles/${id}/kindle`),
+  sendKindle: (id: number) => api.post<{ job_id: number | null }>(`/articles/${id}/kindle`),
+  epubUrl: (id: number) => `/api/articles/${id}/epub`,
+  originalDownloadUrl: (id: number) => `/api/articles/${id}/original/download`,
+};

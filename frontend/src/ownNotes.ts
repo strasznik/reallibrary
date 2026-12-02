@@ -2,7 +2,7 @@
 // for components/OwnNotes.tsx and
 // components/NoteEditor.tsx, checked by scripts/test-own-notes.mjs.
 
-export type OwnKind = "video" | "series" | "comic";
+export type OwnKind = "video" | "series" | "comic" | "article";
 
 export interface OwnTarget {
   kind: OwnKind;
@@ -331,6 +331,7 @@ export function notesLink(row: Pick<NotesRow, "kind" | "entity_id" | "orphan" | 
   if (row.kind === "series") return `/series/${row.entity_id}`;
   if (row.kind === "comic") return `/comic/${row.entity_id}`;
   if (row.kind === "video") return `/video/${row.entity_id}`;
+  if (row.kind === "article") return `/article/${row.entity_id}`;
   return null;
 }
 

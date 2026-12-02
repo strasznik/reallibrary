@@ -1110,6 +1110,9 @@ Reading and devices:
   (`[data-palette]` blocks hold colour tokens only; contrast checked by `scripts/test-palettes.mjs`).
 - Pages: `pages/` (Home, library, series, comic, `Reader`, `BookReader` (epub.js, lazy), `ReadRoute` (picks the reader
   for `/read/:id`), Dump, Duplicates, Trash, Plans, Reading, Lists, Notes, Author, Universe, Audiobook, Video, Podcast,
+  Article (`/article/:id`; `components/Articles.tsx` is the Articles library's list), `SaveArticle` (`/save-article`,
+  the bookmarklet's window, outside the layout; `articleBookmarklet.ts` builds the bookmarklet and checks the popup's
+  messages),
   `SetupWizard`), the admin panel in `pages/AdminPage.tsx` (menu, routes, scroll-to-hash) with one lazy module per
   section in `pages/admin/` (a new section = a module whose default export is the route element).
 - Admin navigation: `adminMenu.ts` (sections in groups, old addresses redirected, `TOOL_GROUPS` for one-off actions);
