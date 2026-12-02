@@ -127,6 +127,14 @@ export const JOB_MESSAGE_PATTERNS = [
   "Articles saved: {a}, failed: {b}", // article_import
   "Pictures stored: {a}, left as links: {b}", // article_fetch ("Store the pictures")
   "Saved: {name}", // article_fetch
+  // EXPERIMENTAL Watch later (services/watch_later.py)
+  "Downloaded: {name}", // watch_later_download
+  "Saved already: {name}", // watch_later_download
+  "Summary: {name}", // watch_later_summary
+  "reading YouTube's details", // watch_later_download (progress)
+  "downloading the subtitles", // watch_later_download (progress)
+  "{a} of {b} MB", // watch_later_download (progress)
+  "{a} MB/s", // watch_later_download (progress)
   "Lesson {a} of {b}: {name}", // video_subtitles (progress)
   "Whisper refused the API key (HTTP {a})", // video_subtitles
   "Whisper answered HTTP {a}", // video_subtitles

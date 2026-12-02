@@ -129,6 +129,8 @@ JOB_LABELS = {
     "podcast_extract": "Extracting the audio of podcast episodes",  # services/podcasts.py
     "article_import": "Saving files dropped into the Articles inbox",  # services/articles.py
     "article_fetch": "Saving a web page as an article",  # services/articles.py, services/net_fetch.py
+    "watch_later_download": "Downloading a video to watch later (YouTube, experimental)",  # services/watch_later.py
+    "watch_later_summary": "Summarising a saved video with the AI",  # services/watch_later.py
     # Admin -> Libraries -> Move (services/library_move.py)
     "library_move": "Moving a library to another folder",
     "library_move_scan": "Measuring or checking a library folder for a move",
@@ -157,7 +159,8 @@ AI_LANE = frozenset({"ai_fill", "reading_plan", "reading_plan_recalc", "dump_fra
                      "video_link_ai", "dump_book_types", "book_titles_ai",
                      "video_category_ai",  # services/video_category_ai.py
                      "dump_kind_check",  # 1.4: ComicVine and the AI on what a Dump file is (services/dump_kind_check.py)
-                     "pdf_epub_ai"})  # 1.4: the AI's roles over the text of a PDF's EPUB copy (services/pdf_epub.py)
+                     "pdf_epub_ai",  # 1.4: the AI's roles over the text of a PDF's EPUB copy (services/pdf_epub.py)
+                     "watch_later_summary"})  # the AI summary of a saved video, on the user's click (services/watch_later.py)
 # subtitles from the local Whisper server (services/video_subtitles.py): a lesson takes about its own
 # length on a CPU, so a course takes hours. A lane of its own: one transcription at a time, never in front of or behind
 # the main lane's file work or the AI lane's LM Studio questions (another server)
@@ -167,7 +170,10 @@ AI_LANE = frozenset({"ai_fill", "reading_plan", "reading_plan_recalc", "dump_fra
 # user's subtitle jobs, for "Pause background work" and for an app stop
 # the audio of podcast episodes extracted from their videos (services/podcasts.py): ffmpeg, the user's request only
 # article_fetch: a saved page and its pictures from the web (network-bound, one at a time, the user's request only)
-MEDIA_LANE = frozenset({"video_subtitles", "video_youtube_subs", "video_thumbs", "podcast_extract", "article_fetch"})
+# watch_later_download: an EXPERIMENTAL Watch later video from YouTube (yt-dlp + ffmpeg, the user's request only,
+# stoppable, never resumed by itself; services/watch_later.py)
+MEDIA_LANE = frozenset({"video_subtitles", "video_youtube_subs", "video_thumbs", "podcast_extract", "article_fetch",
+                        "watch_later_download"})
 BACKGROUND_MEDIA_JOBS = frozenset({"video_thumbs"})
 # 0.51: the AI jobs nobody asked for by hand ("Pause background work" holds them; tier 3 only, so the user's
 # own "Fill in" / "Run now" of the same type, queued with ``by_owner``, keeps running). Not here: the user's AI
@@ -4428,6 +4434,27 @@ def _article_fetch(ctx: JobContext, params: dict) -> str:
             # the site, the address or the page (a 404, a private address, a redirect stub): a message for the user,
             # logged at WARNING by run_fetch, no traceback
             raise JobRefused(str(exc)) from None
+
+
+@handler("watch_later_download")
+def _watch_later_download(ctx: JobContext, params: dict) -> str:
+    """EXPERIMENTAL Watch later: one YouTube video downloaded with yt-dlp into its folder (services/watch_later.py):
+    the media lane, only on the user's request, stoppable (the staging folder goes), never resumed by itself. Writes a
+    new folder only (a hidden staging folder renamed into place)."""
+    from .services import watch_later
+
+    with session_scope() as db:
+        return watch_later.run_download(db, ctx, params)
+
+
+@handler("watch_later_summary")
+def _watch_later_summary(ctx: JobContext, params: dict) -> str:
+    """The AI summary of a saved video from its subtitles, on the user's click (services/watch_later.py): writes
+    ``summary.md`` in the video's folder and the row."""
+    from .services import watch_later
+
+    with session_scope() as db:
+        return watch_later.run_summary(db, ctx, params)
 
 
 @handler("article_import")

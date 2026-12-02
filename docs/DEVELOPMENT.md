@@ -96,8 +96,11 @@ pages, manga, e-books, Dump items) to point a dev instance at.
   a bigger jump; the 0.x numbers were used before the first public release, 1.0). It is a label, never compared as a number. On a release: move the Unreleased entries under a
   new heading with the date, leave an empty Unreleased section, update `VERSION`, tag the image with the version.
 - Every release: update yt-dlp (`backend/requirements.in` pin, recompile, run the tests) to its newest release first:
-  YouTube changes often and an old yt-dlp stops finding subtitles. Check by hand in the new image:
-  `python -m yt_dlp --skip-download --list-subs <public video url>`.
+  YouTube changes often and an old yt-dlp stops finding subtitles and formats. Check by hand in the new image:
+  `python -m yt_dlp --skip-download --list-subs <public video url>` and, for Watch later, `python -m yt_dlp -F <public
+  video url>` (no "No supported JavaScript runtime" warning, 1080p formats listed). yt-dlp needs a JavaScript runtime
+  for YouTube (deno, pinned in the `Dockerfile` with a SHA-256 per architecture): when yt-dlp's README asks for a newer
+  deno (its `deno` extra names the minimum), update `DENO_VERSION` and both checksums too.
 
 ## Conventions
 
@@ -405,6 +408,16 @@ These are the rules the app is built around. A change that breaks one needs a ve
   request off. Files dropped into the Articles inbox are imported without any request (their remote pictures stay
   links until the user presses "Store the pictures"). Do not widen this into crawling, feeds, periodic re-fetches or
   downloads of other content.
+- **Watch later: the one content download (EXPERIMENTAL).** The maintainer's decision: an optional section that
+  downloads YouTube videos with yt-dlp, a deliberate departure from "no content downloads" taken knowingly (YouTube's
+  terms do not allow downloads by such tools; the README warns that the user is responsible). Limits that keep it
+  narrow: off by default (no library unless the setup wizard's experimental question is answered yes or an
+  administrator adds one; `watch_later_download` switches it off); administrators only start downloads; one video per
+  user action (the address field, the bookmarklet's Save, Retry), youtube.com / youtu.be addresses only
+  (`watch_later.parse_url`: hosts checked on the parsed address; a playlist address without a video, channels,
+  music.youtube.com and other sites are refused; `v=` + `list=` saves the video alone and says so); never a playlist,
+  a channel, a feed, a periodic check or a download again unasked; a size cap and the free space checked first. Do not
+  widen it without the same kind of decision.
 - **Anthropic:** API keys only; consumer subscriptions must not be used (Anthropic's terms).
 - **Footer** on every page: "Designed and built by **real**" (links to the repository) + the version from `VERSION`.
 
@@ -491,7 +504,9 @@ PDF info used), book (`services/books.py`: EPUB/PDF/MOBI/AZW/FB2/DJVU/documents,
 ComicVine, no default tags), audiobook, video and podcast (rows of their own, never `comics` rows), magazine (`comics`
 rows named title + issue + cover date, no runs, no ComicVine). Article (rows of their own, `services/articles.py`: saved web pages, one folder per article; an OPTIONAL kind the
 setup wizard asks about with a question of its own; always managed, one per install, with an inbox folder `Inbox` /
-`Do zapisania` instead of a Dump folder). Podcast is an OPTIONAL kind: not in
+`Do zapisania` instead of a Dump folder). Watch later (`watch_later`, rows of their own, `services/watch_later.py`:
+EXPERIMENTAL downloaded YouTube videos, one folder per video; optional, asked by the setup wizard's experimental
+question, always managed, one per install, no inbox). Podcast is an OPTIONAL kind: not in
 `setup.DEFAULT_LIBRARIES` (the wizard offers it unticked, `setup.OPTIONAL_LIBRARIES`), and its Dump folder
 (`library.OPTIONAL_DUMP_HINTS`: `Dump/Podcasts`) is made only while a podcast library exists or is being created. `scanner.library_exts()` decides which file types a library
 holds (the Dump takes all); `content_kind()` reads the Dump hint folders (Comics/Manga/Artbooks/Books/Magazines/
@@ -552,7 +567,8 @@ while the handler's session holds a write transaction.
 - **Lanes.** One *main* worker on purpose (sequential disk access, one writing job). Beside it: the *fast* lane
   (`FAST_LANE`: `dump_apply`, `dump_actions`, the trash jobs, `back_to_dump`) for jobs of milliseconds, so an accept never waits behind
   a long rewrite; the *AI* lane (`AI_LANE`) for jobs that mostly wait for an AI and read covers from the thumbnails
-  cache only; the *media* lane (`MEDIA_LANE`) for ffmpeg / Whisper / yt-dlp work and saved web pages (`article_fetch`), one at a time. `jobs.lane_status` is
+  cache only; the *media* lane (`MEDIA_LANE`) for ffmpeg / Whisper / yt-dlp work, saved web pages (`article_fetch`)
+  and Watch later downloads (`watch_later_download`), one at a time. `jobs.lane_status` is
   a heartbeat per lane (Diagnostics).
 - **Tiers.** The main and AI lanes are `PriorityLane`s, ordered by (tier, job id): 1 = file-exclusive jobs, 2 = the
   user's requests (`enqueue(..., by_owner=True)`) and `scan_paths`, 3 = everything the scheduler and follow-ups queue.
@@ -1084,6 +1100,37 @@ Audiobooks, videos, magazines, notes:
   (`test_v0_70_browse_no_disk.py`); the text is read when an article is opened. Delete = the trash (the folder moves
   through `audiobooks.move_folder` with the journal kind `article`); only an admin or the person who saved it renames
   or deletes; notes are the admins' like every own file.
+- `services/watch_later.py` + `api/watch_later.py` - EXPERIMENTAL library kind `watch_later` (optional, one per
+  install, always managed; the setup wizard asks an experimental yes/no question with a warning, Admin → Libraries can
+  add it and that switches `watch_later_download` on), rows `WatchVideo` / `WatchState` (position and watched per
+  user). The row exists from the save on: status `queued` → `downloading` → `ready`, or `failed` / `stopped` with
+  `error` (no folder, `path` None; Retry queues it again; a scan never marks such a row missing; `recover` at start
+  marks a download an app stop cut off and removes `.rc-watch-*` staging folders). ONE FOLDER = ONE VIDEO:
+  `<library>/<YYYY>/<YYYY-MM-DD> <title> [<id>]/` with `video.mp4` (another container when the format has no MP4),
+  `subtitles.<lang>.srt` / `subtitles.<lang>.auto.srt` (the video's own language: author > automatic; never a
+  translation; `video_youtube.pick_tracks` with ""), `thumbnail.jpg`, `watch.json` (written by the app from chosen
+  fields: yt-dlp's info JSON carries signed media addresses with the downloader's IP and is never kept; a scan
+  rebuilds rows from it, `uid` follows a folder moved by hand), `summary.md`, `My notes/` (own_files kind
+  `watch_later`). The job `watch_later_download` (media lane, the user's tier, `STOPPABLE`, never `AUTO_RESUME`, not
+  `FILE_CHANGING`: it only adds a folder): `fetch_info` (`-J` with the format choice, through `video_youtube.run_ytdlp`
+  and its one-run-at-a-time lock), `check_room` (the cap `watch_later_max_mb` and the free space with room for the
+  merge), then the download as a subprocess of its own (`_run_download`: its own process group so a stop kills ffmpeg
+  too, stdout read line by line for `--progress-template` lines, killed after `STALL_S` without output or `MAX_RUN_S`;
+  the lock is not held, so the course dialog's YouTube search is not blocked for the whole download) from the info
+  JSON just read (`--load-info-json`: no second page request) into a hidden staging folder renamed into place;
+  progress (bytes, MB/s) goes to the jobs dock, the bytes are watched against the cap while downloading. Format:
+  `-f "bv*+ba/b" -S "lang,res:<q>,vcodec:h264,acodec:aac" --merge-output-format mp4` (`res` is the smaller side).
+  Tests: `_download_runner` and `video_youtube._runner` replace yt-dlp. Cookies: an administrator's cookies.txt
+  (`clean_cookies` keeps youtube.com / google.com lines), `<data>/watch_later/cookies.txt` mode 0600, never returned
+  or logged, not in backups; each run gets a private copy (yt-dlp writes its jar back). The list's thumbnail is a
+  copy in the thumbnails cache (`thumbs_root/watch_later/`), so the list and the detail read the database only
+  (`test_v0_70_browse_no_disk.py`). "Summarise with AI" (`watch_later_summary`, AI lane, the user's tier, an
+  administrator's click): the transcript of the best subtitles (`transcript`: timings, tags and the rolling repeats of
+  automatic captions out), in one question when it fits `CHUNK_CHARS` (smaller for a local provider: there is no
+  per-provider context setting), else notes of every part with a fixed prompt (map) joined into the summary with the
+  user's prompt (reduce, in rounds when the notes are still too long). The dialog shows the prompt first; "Save as
+  the default" stores it for the install (`watch_later_prompt`). The result is stored in the row and `summary.md`,
+  with the prompt, language and date; downloadable as Markdown.
 - `services/magazines.py` - library kind `magazine`: issues are `comics` rows (series = title, number = issue,
   year + month = cover date, `special` = a bookazine); layout `<Title>/<Year>/<Title> <NNN> (<YYYY-MM>).<ext>`;
   detection from known title codes and generic patterns ("Title Vol. 1 No. 1" / "v01n01" = `Comic.volume` + issue,
@@ -1136,7 +1183,10 @@ Reading and devices:
   for `/read/:id`), Dump, Duplicates, Trash, Plans, Reading, Lists, Notes, Author, Universe, Audiobook, Video, Podcast,
   Article (`/article/:id`; `components/Articles.tsx` is the Articles library's list), `SaveArticle` (`/save-article`,
   the bookmarklet's window, outside the layout; `articleBookmarklet.ts` builds the bookmarklet and checks the popup's
-  messages),
+  messages), `WatchLaterPage` (`/watch-later/:id`; `components/WatchLater.tsx` is the Watch later library's list,
+  its styles in `watchStyles.ts`: a registry of list styles, the install default from `watch_later_style`, the user's
+  choice remembered in localStorage; the bookmarklet's window sends a YouTube address there when a Watch later
+  library exists and the user is an administrator, `watchLater.ts`),
   `SetupWizard`), the admin panel in `pages/AdminPage.tsx` (menu, routes, scroll-to-hash) with one lazy module per
   section in `pages/admin/` (a new section = a module whose default export is the route element).
 - Admin navigation: `adminMenu.ts` (sections in groups, old addresses redirected, `TOOL_GROUPS` for one-off actions);

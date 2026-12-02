@@ -16,11 +16,13 @@ on a tablet, and careful with every file you own.
 
 ---
 
-> RealLibrary only organises and plays files you already own; it downloads no library content (no comics, books,
-> audio or video). Optional lookups you switch on or start yourself fetch metadata and covers, and for video lessons
-> subtitles from YouTube when you ask. The optional Articles section saves a web page only when you save it: that
-> one page and its pictures. See [Privacy and online services](#privacy-and-online-services) and the
-> [Disclaimer](#disclaimer).
+> RealLibrary organises and plays files you already own; out of the box it downloads no library content (no comics,
+> books, audio or video). Optional lookups you switch on or start yourself fetch metadata and covers, and for video
+> lessons subtitles from YouTube when you ask. The optional Articles section saves a web page only when you save it:
+> that one page and its pictures. One **experimental** section, *Watch later*, is off unless an administrator turns
+> it on: it then downloads a YouTube video an administrator saves, with yt-dlp (check YouTube's terms and the law
+> where you live; you are responsible for using it). See [Privacy and online services](#privacy-and-online-services)
+> and the [Disclaimer](#disclaimer).
 
 ## Screenshots
 
@@ -217,6 +219,27 @@ player and an honest picture of what you own, *without ever taking anything away
   stopped, notes, the original page in a sandboxed tab, *Download EPUB*, *Send to Kindle*, and e-readers through OPDS
   (`/opds/articles`) with KOSync / CrossPoint progress. Delete goes to the trash.
 
+**Watch later (experimental, off by default)**
+
+- **An optional section for YouTube videos you want to watch later**, with a clear warning: downloading from YouTube
+  with a tool like yt-dlp may break YouTube's terms of service and, depending on the video and where you live, the
+  law. It is off unless an administrator answers *yes* to the setup wizard's experimental question or adds a *Watch
+  later* library in Admin → Libraries; *Download videos from YouTube* in Admin → Settings switches it off again.
+- **One video per address, only when an administrator saves it:** paste a `youtube.com` / `youtu.be` address on the
+  Watch later page, or press the **Save to RealLibrary** bookmarklet on a YouTube video (the same button as for
+  articles). Playlists, channels, feeds and other sites are refused; nothing is checked or downloaded again later.
+- **What is kept:** one folder per video with the video (up to the quality you choose, 1080p by default; H.264 + AAC
+  in MP4 where YouTube has it), its subtitles in the video's own language (the author's, else YouTube's automatic
+  captions, never a machine translation), its thumbnail and a small record; a size cap and the free space are
+  checked first. The download is a job you can follow and stop.
+- **Watching:** a list in two styles (*Study*: the thumbnail beside the title, the address and the start of the
+  description; *Video*: a grid of thumbnails), the app's video player with the subtitles, watched / not yet and the
+  place you stopped per user, notes, the subtitle and video files to download, and *Summarise with AI*: the whole
+  transcript summarised with a prompt you can edit first (needs an AI provider). Delete goes to the trash.
+- **Needs** yt-dlp (in the image; it must be updated often, YouTube changes) with its JavaScript runtime (deno, in
+  the image). An administrator may upload a cookies file of their own YouTube session for videos that need a
+  sign-in: that is their account at risk.
+
 **Magazines**
 
 - **A library kind of its own** for issues of periodicals, read in the same readers as comics and books (PDF, EPUB,
@@ -388,6 +411,7 @@ following the terms of each service you switch on. What each feature sends:
 | Video subtitles | A Whisper server on your own network (the app refuses public addresses) | The sound of the lessons you choose | Only with a server address set |
 | Subtitles from YouTube (**experimental**) | YouTube, through [yt-dlp](https://github.com/yt-dlp/yt-dlp); your **browser** loads the thumbnails of the hits from `i.ytimg.com` | Lesson titles as searches; it downloads **subtitles only**, never videos. Check that this is allowed where you live and under YouTube's terms | Only when you press "Find on YouTube" |
 | Send to Kindle | Your own mail server (SMTP) | The book or article file, to your Kindle address | Only with a mail server set up and only when you send |
+| Watch later (**experimental**, off by default) | YouTube, through [yt-dlp](https://github.com/yt-dlp/yt-dlp) (its JavaScript runtime, deno, runs YouTube's player code locally) | The video's address; with an uploaded cookies file, that YouTube session | Only when an administrator saves a video (the address field, the bookmarklet's Save) or presses *Retry*. It **downloads the video**: this may be against YouTube's terms and, depending on the video and where you live, the law; check both, you are responsible. Off with *Download videos from YouTube* |
 | Saved articles | The site of the page you save, and the hosts of its pictures (public addresses only) | A plain request for that page and its pictures, without your cookies or sign-in, with a User-Agent naming the app ("RealLibrary article saver"); nothing about you or the install | Only when you save a page (the address field or the bookmarklet's Save); never again later, never its links. Off with *Fetch saved pages and their pictures* (the bookmarklet then keeps only what your browser sent) |
 | "Search on ..." links | Only the sites you configure (default ComicVine and AniList) | Nothing by the server: they are plain links your browser opens | Edit or remove them in *Admin → Search links* |
 | API documentation (`/api/docs`, admins only) | `cdn.jsdelivr.net` (Swagger UI) and `fastapi.tiangolo.com` (its icon) | Your **browser** loads the page's scripts and styles | Only when an admin opens that page |
@@ -405,8 +429,11 @@ RealLibrary is an application for collecting, organising and reading or playing 
 not support piracy: it does not provide, search for, link to or download any comics, books, audio, video or other
 copyrighted or illegal content, and it has no integration with any site that does. The only things it fetches are
 metadata, covers, on request subtitles of your video lessons, and the one web page (with its pictures) you save as an
-article (see [Privacy and online services](#privacy-and-online-services)). You are responsible for the files you put into your library and for
-having the right to keep and use them.
+article (see [Privacy and online services](#privacy-and-online-services)). The one exception is the **experimental**
+Watch later section, off by default: when an administrator turns it on, it downloads the YouTube videos an
+administrator saves. Whether that is allowed depends on YouTube's terms, the video's licence and the law where you
+live; the person who turns it on is responsible for it. You are responsible for the files you put into your library
+and for having the right to keep and use them.
 
 ## File names from other sources
 
@@ -415,7 +442,7 @@ shapes so it can propose a clean title, author, series and number: scanner-group
 and shop tags, and the long names of shadow-library downloads (Anna's Archive, libgen, Z-Library style names). It only
 **reads and tidies the names of files you already have**. It never searches for, links to or downloads any book,
 comic or other content from such sites, and it has no integration with any of them (the only web page it ever fetches
-is one you save yourself as an article).
+is one you save yourself as an article; the experimental Watch later section talks to YouTube only).
 
 ## Security notes
 
@@ -579,4 +606,6 @@ own licence (see each project's own licence):
   `/usr/share/doc/unrar/copyright`. Build with `--build-arg WITH_UNRAR=0` for an image without it.
 - `kepubify` (EPUB to KEPUB for Kobo), a single binary per architecture downloaded from its GitHub releases during
   the build and checked against a pinned SHA-256.
+- `deno` (MIT), the JavaScript runtime yt-dlp needs for YouTube (Watch later and the YouTube subtitles), a single
+  binary per architecture downloaded from its GitHub releases during the build and checked against a pinned SHA-256.
 - The frontend is built in a `node:24-slim` stage; only the built files go into the image.

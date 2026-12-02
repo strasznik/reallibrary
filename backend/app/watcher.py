@@ -118,6 +118,10 @@ def _interesting(change, path: str, libraries: list | None = None) -> bool:
 
         if articles.watched_file(library, p):  # a file dropped into the Articles inbox, an article's own files
             return True
+        from .services import watch_later
+
+        if watch_later.watched_file(library, p):  # a Watch later video's record or folder
+            return True
     elif is_comic_file(p):
         return True
     # Cannot stat here (the path may be gone already): treat anything that is not an

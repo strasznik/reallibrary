@@ -22,7 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import (COLLECTED_FORMATS, FMT_BOOK, FMT_STORY_ARC, FMT_TPB, FMT_UNKNOWN, FORMATS, KIND_AUDIOBOOK,
-                     KIND_ARTICLE, KIND_BOOK, KIND_PODCAST, KIND_VIDEO, Comic, Library, utcnow)
+                     KIND_ARTICLE, KIND_BOOK, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Comic, Library, utcnow)
 from . import (audiobooks, book_files, hashes, images, isbn_lookup, magazines, pages, podcasts, sidecar, story_arc,
                unreadable, videos)
 from . import isbn as isbn_svc
@@ -139,8 +139,9 @@ def is_cover_image(path: Path) -> bool:
 def library_exts(library: Library) -> set[str]:
     """File types a library holds: e-books (and the files that go with them) in a book library, comics
     elsewhere, both in the Dump."""
-    if library.kind in (KIND_AUDIOBOOK, KIND_VIDEO, KIND_PODCAST, KIND_ARTICLE) and not library.is_dump:
-        return set()  # audiobooks, video courses, podcasts and articles are rows of their own, never comic files
+    if library.kind in (KIND_AUDIOBOOK, KIND_VIDEO, KIND_PODCAST, KIND_ARTICLE, KIND_WATCH) and not library.is_dump:
+        # audiobooks, video courses, podcasts, articles and Watch later videos are rows of their own, never comic files
+        return set()
     if library.is_dump:
         return COMIC_EXTS | BOOK_EXTS
     if library.kind == "magazine":  # issues as PDF, EPUB, comic archives or other e-book types
@@ -1156,6 +1157,12 @@ def scan_library(db: Session, library: Library, *, progress: Callable[[str], Non
         got = articles.scan_library(db, library, progress=progress, force=force)
         got["articles"] = got.get("new_or_changed", 0)
         return got
+    if library.kind == KIND_WATCH and not library.is_dump:  # Watch later videos (folders with watch.json)
+        from . import watch_later
+
+        got = watch_later.scan_library(db, library, progress=progress, force=force)
+        got["videos"] = got.get("new_or_changed", 0)
+        return got
     stats = _scan_files(db, library, root, stats, progress=progress, force=force, resume_after=resume_after,
                         checkpoint=checkpoint)
     # Dump/Audiobooks, whole books at a time. Also when the comic part looked unmounted but the
@@ -1413,6 +1420,24 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
                 stats["busy"] += [str(p) for p in arts]
             else:
                 log.warning("Articles not scanned: %s", exc)
+    # the Watch later library: its video folders (services/watch_later.py)
+    from . import watch_later
+
+    later = [p for p in paths if watch_later.in_area(library_for_path(libraries, p), p)]
+    if later:
+        later_set = set(later)
+        paths = [p for p in paths if p not in later_set]
+        try:
+            with hold():
+                got = watch_later.scan_paths(db, libraries, later)
+            stats["processed"] += got["new_or_changed"]
+            stats["missing"] += got["missing"]
+        except Exception as exc:
+            db.rollback()
+            if is_locked_error(exc):
+                stats["busy"] += [str(p) for p in later]
+            else:
+                log.warning("Watch later videos not scanned: %s", exc)
     # and for podcast libraries and Dump/Podcasts (whole podcasts)
     pods = [p for p in paths if podcasts.in_area(library_for_path(libraries, p), p)]
     if pods:

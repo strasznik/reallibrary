@@ -193,6 +193,8 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("tag_cleanup_changes", "source", "VARCHAR(8)"),
     # saved articles (services/articles.py; the tables ``articles`` / ``article_states`` come from create_all)
     ("trash_items", "article_id", "INTEGER"),
+    # EXPERIMENTAL Watch later (services/watch_later.py; ``watch_videos`` / ``watch_states`` come from create_all)
+    ("trash_items", "watch_id", "INTEGER"),
 ]
 
 

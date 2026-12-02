@@ -24,7 +24,7 @@ BIG_BODIES: list[tuple[str, re.Pattern[str], int | None]] = [
     ("PUT", re.compile(r"/api/admin/backups/upload"), None),  # a backup to restore from (api/admin, 2 GB)
     ("PUT", re.compile(r"/api/videos/[0-9]+/attachments/upload"), None),  # a file dropped on a course (api/videos)
     ("PUT", re.compile(r"/api/podcasts/[0-9]+/upload"), None),  # episodes dropped on a podcast (api/podcasts)
-    ("PUT", re.compile(r"/api/own/(video|series|comic|article)/[0-9]+/upload"), None),  # the user's files (api/own_files)
+    ("PUT", re.compile(r"/api/own/(video|series|comic|article|watch_later)/[0-9]+/upload"), None),  # the user's files (api/own_files)
     ("POST", re.compile(r"/api/articles/capture"), 9 * 1024 * 1024),  # the page the bookmarklet's popup sends
     ("POST", re.compile(r"/api/highlights/import"), 100 * 1024 * 1024),  # 20 M characters of clippings as JSON
 ]

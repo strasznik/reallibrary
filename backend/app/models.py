@@ -44,8 +44,13 @@ KIND_PODCAST = "podcast"
 # ONE folder = one article (Markdown + local pictures + the MHTML copy), never ``comics`` rows (services/articles.py).
 # Always a managed library: the app writes every article it saves into it
 KIND_ARTICLE = "article"
+# EXPERIMENTAL "Watch later": YouTube videos the user saves are downloaded with yt-dlp (an optional kind, off unless
+# the administrator adds it; a deliberate exception to "no content downloads", see docs/DEVELOPMENT.md). Items are rows
+# of ``watch_videos``: ONE folder = one video (the file, its subtitles, its thumbnail and ``watch.json``), never
+# ``comics`` rows (services/watch_later.py). Always a managed library: the app writes every video into it
+KIND_WATCH = "watch_later"
 LIBRARY_KINDS = (KIND_COMIC, KIND_MANGA, KIND_ARTBOOK, KIND_BOOK, KIND_AUDIOBOOK, KIND_VIDEO, KIND_MAGAZINE,
-                 KIND_PODCAST, KIND_ARTICLE)
+                 KIND_PODCAST, KIND_ARTICLE, KIND_WATCH)
 
 # Publication formats.
 FMT_ISSUE = "issue"
@@ -96,7 +101,7 @@ def formats_for_kind(kind: str | None) -> tuple[str, ...]:
 
 # Kinds that ComicVine does not catalogue.
 NO_COMICVINE_KINDS = (KIND_ARTBOOK, KIND_BOOK, KIND_AUDIOBOOK, KIND_VIDEO, KIND_MAGAZINE, KIND_PODCAST,
-                      KIND_ARTICLE)
+                      KIND_ARTICLE, KIND_WATCH)
 
 
 class User(Base):
@@ -692,10 +697,10 @@ event.listen(Session, "before_flush", _keep_series_keys)
 
 
 def _own_places_orphan(session, _context, _instances) -> None:
-    """0.90: a comic / series / video course / article row deleted orphans its own-notes place (services/own_files.py): ids
+    """0.90: a comic / series / video course / article / Watch later row deleted orphans its own-notes place (services/own_files.py): ids
     come back, a new row must not find the old notes."""
     if session.deleted:
-        gone = [o for o in session.deleted if isinstance(o, (Comic, Series, VideoCourse, Article))]
+        gone = [o for o in session.deleted if isinstance(o, (Comic, Series, VideoCourse, Article, WatchVideo))]
         if gone:
             from .services.own_files import orphan_entities
 
@@ -771,6 +776,8 @@ class TrashItem(Base):
     podcast_id: Mapped[int | None] = mapped_column(Integer)
     # a saved article (Article.id: its folder)
     article_id: Mapped[int | None] = mapped_column(Integer)
+    # a "Watch later" video (WatchVideo.id: its folder)
+    watch_id: Mapped[int | None] = mapped_column(Integer)
     original_path: Mapped[str] = mapped_column(String(1024))
     trash_path: Mapped[str] = mapped_column(String(1024))
     file_name: Mapped[str] = mapped_column(String(512))
@@ -1989,6 +1996,71 @@ class ArticleState(Base):
     article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"), primary_key=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime)
     percentage: Mapped[float | None] = mapped_column(Float)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class WatchVideo(Base):
+    """EXPERIMENTAL "Watch later" (services/watch_later.py): one YouTube video the user saved, downloaded with yt-dlp
+    into ONE folder of the Watch later library (the video file, its subtitles, its thumbnail, ``watch.json`` = the record
+    a scan rebuilds the row from, ``summary.md`` when the AI summarised it, the users' notes in ``My notes/``). The row
+    exists from the save on: ``status`` queued -> downloading -> ready, or failed / stopped (``error``; no folder
+    then, ``path`` is None). Shared by every user; the watched state and position are per user (``watch_states``)."""
+
+    __tablename__ = "watch_videos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id", ondelete="CASCADE"), index=True)
+    path: Mapped[str | None] = mapped_column(String(1024), unique=True)  # the video's folder (absolute); None before
+    uid: Mapped[str] = mapped_column(String(36), default="")  # a stable id of its own (``watch.json``)
+    video_id: Mapped[str] = mapped_column(String(16), index=True)  # YouTube's 11-character id
+    url: Mapped[str] = mapped_column(String(2048), default="")  # the watch address built from the id
+    title: Mapped[str] = mapped_column(String(512), default="")
+    channel: Mapped[str | None] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text)  # the description YouTube shows (the list shows its start)
+    duration_s: Mapped[float] = mapped_column(Float, default=0.0)
+    upload_date: Mapped[str | None] = mapped_column(String(10))  # "YYYY-MM-DD" as YouTube says it
+    language: Mapped[str | None] = mapped_column(String(16))  # the video's own language (ISO 639-1)
+    quality: Mapped[int] = mapped_column(Integer, default=1080)  # the highest resolution asked for (smaller side)
+    width: Mapped[int] = mapped_column(Integer, default=0)
+    height: Mapped[int] = mapped_column(Integer, default=0)
+    vcodec: Mapped[str | None] = mapped_column(String(32))
+    acodec: Mapped[str | None] = mapped_column(String(32))
+    file_name: Mapped[str | None] = mapped_column(String(255))  # the video file in the folder
+    file_size: Mapped[int] = mapped_column(BigInteger, default=0)
+    total_size: Mapped[int] = mapped_column(BigInteger, default=0)
+    # [{"lang", "source" (youtube | youtube_auto), "file"}]: the subtitle files in the folder
+    subtitles_json: Mapped[str] = mapped_column(Text, default="[]")
+    thumb_name: Mapped[str | None] = mapped_column(String(255))  # the thumbnail in the folder
+    # the AI summary (only on the user's click; also ``summary.md`` in the folder): the text, the prompt used, its
+    # language and when it was made
+    summary_md: Mapped[str | None] = mapped_column(Text)
+    summary_prompt: Mapped[str | None] = mapped_column(Text)
+    summary_lang: Mapped[str | None] = mapped_column(String(8))
+    summary_at: Mapped[datetime | None] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    error: Mapped[str | None] = mapped_column(Text)
+    job_id: Mapped[int | None] = mapped_column(Integer)  # the download job of the last try
+    saved_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    saved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # what the folder's own files were at the last read (sizes, dates): a scan reads only a changed folder
+    stamp: Mapped[str] = mapped_column(String(64), default="")
+    missing: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    trashed: Mapped[bool] = mapped_column(Boolean, default=False)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    library: Mapped[Library] = relationship()
+
+
+class WatchState(Base):
+    """One user's state of a Watch later video: where the player is, and watched or not (only on the user's answer)."""
+
+    __tablename__ = "watch_states"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    watch_id: Mapped[int] = mapped_column(ForeignKey("watch_videos.id", ondelete="CASCADE"), primary_key=True)
+    position: Mapped[float] = mapped_column(Float, default=0.0)
+    watched_at: Mapped[datetime | None] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
