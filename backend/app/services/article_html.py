@@ -1,0 +1,650 @@
+"""Saved articles: from a web page (or a Markdown file) to a clean, safe Markdown text with local pictures, and from that
+Markdown to the HTML the reader and the EPUB show.
+
+* ``prepare`` - the whole page as it came: lazy-loaded pictures get their real address (``data-src``, ``srcset``,
+  ``<picture>``), every link and picture address made absolute, scripts out (also the HTML kept in the MHTML copy);
+* ``extract`` - the readable part (readability) and what the page says about itself: title, author, site, language,
+  publication date (JSON-LD, Open Graph / article meta, ``<time>``), the canonical address;
+* ``localize`` - every picture of the text stored in the article's ``images/`` folder (``Pictures``: checked, one copy
+  per content, caps on count and size) from where it can come without a request (a ``data:`` address, a part of the
+  MHTML, a file next to a dropped Markdown file) or, only when the caller passes a fetcher, from the web. A picture
+  that cannot be stored keeps its remote address: the reader shows it as a link, never loads it;
+* ``sanitize`` - an allow-list (nh3): no scripts, styles, event attributes, forms, frames or ``javascript:`` links;
+* ``to_markdown`` / ``render`` - Markdown out (markdownify) and back to HTML (markdown-it, then sanitized again), with
+  local pictures pointing at the app and remote ones turned into links.
+
+Nothing here reads the network: fetching is the caller's (services/net_fetch.py) and only when the user saved a page.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import io
+import json
+import logging
+import re
+import urllib.parse
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from typing import Callable
+
+import nh3
+from lxml import etree
+from lxml import html as lhtml
+
+log = logging.getLogger(__name__)
+
+MAX_IMAGES = 100  # pictures stored per article
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # one picture
+MAX_IMAGES_TOTAL = 50 * 1024 * 1024  # all pictures of one article
+MAX_PIXELS = 50_000_000  # a picture larger than this (decoded) is refused: a decompression bomb
+MAX_HTML_CHARS = 8 * 1024 * 1024  # a page's HTML (the bookmarklet's and a fetched one)
+MAX_MARKDOWN_BYTES = 4 * 1024 * 1024  # a dropped Markdown file
+
+ALLOWED_TAGS = {
+    "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "a", "img", "figure", "figcaption", "ul", "ol", "li",
+    "blockquote", "pre", "code", "em", "strong", "b", "i", "u", "s", "del", "ins", "sup", "sub", "small", "mark",
+    "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "dl", "dt", "dd", "abbr", "q", "cite", "kbd",
+    "samp", "var", "span", "div", "section", "article", "aside", "details", "summary", "time",
+}
+ALLOWED_ATTRIBUTES = {
+    "a": {"href", "title"}, "img": {"src", "alt", "title", "width", "height"}, "th": {"colspan", "rowspan", "scope"},
+    "td": {"colspan", "rowspan"}, "ol": {"start", "reversed"}, "abbr": {"title"}, "time": {"datetime"},
+}
+URL_SCHEMES = {"http", "https", "mailto"}
+DROP_WITH_CONTENT = {"script", "style", "noscript", "template", "iframe", "object", "embed", "svg", "math", "form",
+                     "button", "select", "textarea", "input", "canvas", "audio", "video", "head", "title"}
+LAZY_ATTRS = ("data-src", "data-lazy-src", "data-original", "data-lazy", "data-url", "data-hi-res-src")
+LAZY_SRCSET = ("data-srcset", "data-lazy-srcset")
+LOCAL_IMAGE = re.compile(r"^images/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+# query parameters that only track where a click came from: never part of what a page is
+TRACKING = re.compile(r"^(utm_[a-z]+|fbclid|gclid|dclid|gbraid|wbraid|mc_cid|mc_eid|igshid|yclid|msclkid|_ga|_gl|"
+                      r"ref_src|ref_url|spm|cmpid|mkt_tok|oly_[a-z_]+|vero_[a-z_]+|__s)$", re.I)
+IMAGE_TYPES = {"JPEG": ".jpg", "PNG": ".png", "GIF": ".gif", "WEBP": ".webp", "AVIF": ".avif"}
+
+
+# --- addresses ------------------------------------------------------------------------------------------------------
+
+def site_of(url: str | None) -> str | None:
+    """The host of an address without "www." (lower case), None for anything without one."""
+    try:
+        host = (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return None
+    host = host.removeprefix("www.")
+    return host or None
+
+
+def url_key(url: str | None) -> str | None:
+    """The address as the same page: scheme and host in lower case without "www.", no fragment, no tracking
+    parameters, the query sorted, no trailing slash. None for something that is no http(s) address."""
+    try:
+        parts = urllib.parse.urlsplit((url or "").strip())
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return None
+    host = parts.hostname.lower().removeprefix("www.")
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    netloc = host + (f":{port}" if port and port not in (80, 443) else "")
+    query = sorted((k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+                   if not TRACKING.match(k))
+    path = parts.path.rstrip("/") or "/"
+    return urllib.parse.urlunsplit(("https", netloc, path, urllib.parse.urlencode(query), ""))[:2048]
+
+
+def is_web(url: str | None) -> bool:
+    try:
+        return urllib.parse.urlsplit(url or "").scheme.lower() in ("http", "https")
+    except ValueError:
+        return False
+
+
+# --- dates ----------------------------------------------------------------------------------------------------------
+
+def parse_date(value) -> datetime | None:
+    """A date as naive UTC: ISO 8601 (with or without a time or an offset), RFC 2822 (mail and MHTML headers), a
+    ``date`` / ``datetime`` (YAML front matter). None for anything else or a year outside 1900..2200."""
+    if value is None or value == "":
+        return None
+    out: datetime | None = None
+    if isinstance(value, datetime):
+        out = value
+    elif isinstance(value, date):
+        out = datetime(value.year, value.month, value.day)
+    elif isinstance(value, (int, float)):
+        return None
+    else:
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            out = datetime.fromisoformat(text.replace("Z", "+00:00") if text.endswith("Z") else text)
+        except ValueError:
+            try:
+                out = parsedate_to_datetime(text)
+            except (TypeError, ValueError, IndexError):
+                m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", text)
+                if not m:
+                    return None
+                try:
+                    out = datetime(int(m[1]), int(m[2]), int(m[3]))
+                except ValueError:
+                    return None
+    if out is None:
+        return None
+    if out.tzinfo is not None:
+        out = out.astimezone(UTC).replace(tzinfo=None)
+    if not 1900 <= out.year <= 2200:
+        return None
+    return out
+
+
+# --- the page -------------------------------------------------------------------------------------------------------
+
+def _doc(page_html: str):
+    text = page_html[:MAX_HTML_CHARS]
+    if not text.strip():
+        raise ValueError("The page is empty")
+    try:
+        return lhtml.document_fromstring(text)
+    except (etree.ParserError, ValueError) as exc:
+        raise ValueError(f"The page cannot be read: {exc}") from None
+
+
+def _best_from_srcset(srcset: str) -> str | None:
+    best, best_w = None, -1.0
+    for part in srcset.split(","):
+        bits = part.strip().split()
+        if not bits:
+            continue
+        width = 0.0
+        if len(bits) > 1:
+            m = re.match(r"^([\d.]+)([wx])$", bits[1])
+            if m:
+                width = float(m[1]) * (1 if m[2] == "w" else 1000)
+        if width > 2400:  # big enough: an e-reader or a tablet never needs more
+            if best is None:
+                best, best_w = bits[0], width
+            continue
+        if width >= best_w:
+            best, best_w = bits[0], width
+    return best
+
+
+def _placeholder(src: str | None) -> bool:
+    if not src:
+        return True
+    low = src.strip().lower()
+    return low.startswith("data:") and len(low) < 400 or low in ("#", "about:blank")
+
+
+def _candidates(img, picture=None) -> list[str]:
+    """Every address a picture names, the one a page would show first: a lazy-loader's real address, ``src`` (unless
+    a placeholder), then the ``srcset`` choices largest first (and those of its ``<picture>``)."""
+    out: list[str] = []
+    src = img.get("src")
+    lazy = [img.get(a) for a in LAZY_ATTRS if img.get(a)]
+    out += lazy
+    if not _placeholder(src):
+        out.append(src)
+    sets = [img.get(a) for a in ("srcset",) + LAZY_SRCSET if img.get(a)]
+    if picture is not None:
+        sets += [s.get("srcset") or s.get("data-srcset") or "" for s in picture.findall(".//source")]
+    for value in sets:
+        best = _best_from_srcset(value)
+        if best:
+            out.append(best)
+        for part in value.split(","):
+            bits = part.strip().split()
+            if bits and bits[0] not in out:
+                out.append(bits[0])
+    return [c.strip() for c in out if c and c.strip()]
+
+
+def prepare(page_html: str, url: str | None, have: Callable[[str], bool] | None = None) -> str:
+    """The page as one static document: real picture addresses for lazy-loaded ones, absolute addresses, no scripts.
+    ``have(address)``: a picture is at hand for that (absolute) address (an MHTML part): that one is chosen. Raises
+    ValueError for an empty or unreadable page."""
+    doc = _doc(page_html)
+    for el in doc.xpath("//script|//template"):
+        el.drop_tree()
+    for el in doc.xpath("//meta[@http-equiv]"):
+        if (el.get("http-equiv") or "").lower() in ("refresh", "content-security-policy"):
+            el.drop_tree()
+    base = url if url and is_web(url) else None
+    for img in doc.xpath("//img"):
+        pic = img.getparent() if img.getparent() is not None and img.getparent().tag == "picture" else None
+        cands = _candidates(img, pic)
+        chosen = None
+        if have is not None:
+            chosen = next((c for c in cands if have(urllib.parse.urljoin(base or "", c))), None)
+        chosen = chosen or (cands[0] if cands else None)
+        if chosen:
+            img.set("src", chosen)
+        for a in ("srcset", "sizes", "loading", "decoding") + LAZY_ATTRS + LAZY_SRCSET:
+            if a in img.attrib:
+                del img.attrib[a]
+    for el in doc.iter():
+        if not isinstance(el.tag, str):
+            continue
+        for attr in list(el.attrib):
+            if attr.lower().startswith("on"):
+                del el.attrib[attr]
+    if base:
+        try:
+            doc.make_links_absolute(base, resolve_base_href=True, handle_failures="discard")
+        except (ValueError, TypeError):
+            pass
+    return lhtml.tostring(doc, encoding="unicode", doctype="<!DOCTYPE html>")
+
+
+@dataclass
+class Extracted:
+    title: str = ""
+    byline: str | None = None
+    site_name: str | None = None
+    published_at: datetime | None = None
+    language: str | None = None
+    canonical: str | None = None
+    excerpt: str | None = None
+    content_html: str = ""
+
+
+def _meta(doc, *names: str) -> str | None:
+    for name in names:
+        for attr in ("property", "name", "itemprop"):
+            hits = doc.xpath(f'//meta[translate(@{attr}, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")'
+                             f'="{name}"]/@content')
+            for hit in hits:
+                value = " ".join(str(hit).split())
+                if value:
+                    return value
+    return None
+
+
+def _json_ld(doc) -> list[dict]:
+    out: list[dict] = []
+
+    def walk(node):
+        if isinstance(node, list):
+            for x in node:
+                walk(x)
+        elif isinstance(node, dict):
+            out.append(node)
+            if isinstance(node.get("@graph"), list):
+                walk(node["@graph"])
+
+    for script in doc.xpath('//script[@type="application/ld+json"]'):
+        try:
+            walk(json.loads(script.text or ""))
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
+def _ld_author(node: dict) -> str | None:
+    author = node.get("author")
+    if isinstance(author, list):
+        names = [_ld_author({"author": a}) for a in author]
+        names = [n for n in names if n]
+        return ", ".join(names[:4]) or None
+    if isinstance(author, dict):
+        name = author.get("name")
+        return " ".join(str(name).split()) or None if isinstance(name, str) else None
+    if isinstance(author, str):
+        return " ".join(author.split()) or None
+    return None
+
+
+ARTICLE_TYPES = ("article", "newsarticle", "blogposting", "report", "scholarlyarticle", "techarticle", "webpage")
+
+
+def page_info(page_html: str, url: str | None) -> Extracted:
+    """What the page says about itself (no readable text): title, author, site, language, publication date."""
+    doc = _doc(page_html)
+    info = Extracted()
+    nodes = _json_ld(doc)
+    articles = [n for n in nodes if str(n.get("@type", "")).lower() in ARTICLE_TYPES
+                or (isinstance(n.get("@type"), list) and any(str(t).lower() in ARTICLE_TYPES for t in n["@type"]))]
+    for n in articles:
+        info.published_at = info.published_at or parse_date(n.get("datePublished") or n.get("dateCreated"))
+        info.byline = info.byline or _ld_author(n)
+        if not info.title and isinstance(n.get("headline"), str):
+            info.title = " ".join(n["headline"].split())
+    info.title = info.title or _meta(doc, "og:title", "twitter:title") or " ".join(
+        (doc.findtext(".//title") or "").split())
+    info.byline = info.byline or _meta(doc, "author", "article:author", "parsely-author", "sailthru.author")
+    if info.byline and is_web(info.byline):
+        info.byline = None  # a profile address, not a name
+    info.site_name = _meta(doc, "og:site_name", "application-name")
+    info.published_at = info.published_at or parse_date(_meta(
+        doc, "article:published_time", "datepublished", "date", "dc.date", "dc.date.issued", "pubdate",
+        "publish-date", "parsely-pub-date", "sailthru.date"))
+    if info.published_at is None:
+        for value in doc.xpath("//article//time/@datetime | //time[@itemprop='datePublished']/@datetime"):
+            info.published_at = parse_date(value)
+            if info.published_at:
+                break
+    lang = (doc.get("lang") or doc.get("{http://www.w3.org/XML/1998/namespace}lang") or "").strip()
+    if not lang:
+        lang = _meta(doc, "og:locale", "language", "content-language") or ""
+    m = re.match(r"^([A-Za-z]{2,3})(?:[-_][A-Za-z0-9]{2,8})?", lang)
+    info.language = m[1].lower() if m else None
+    canonical = doc.xpath('//link[translate(@rel, "CANONICAL", "canonical")="canonical"]/@href')
+    if canonical and is_web(str(canonical[0])):
+        info.canonical = urllib.parse.urljoin(url or "", str(canonical[0]))
+    info.excerpt = _meta(doc, "og:description", "description", "twitter:description")
+    return info
+
+
+def extract(page_html: str, url: str | None, info: Extracted | None = None) -> Extracted:
+    """The readable part of a page and what it says about itself (``info``: ``page_info`` of the page as it came,
+    with its JSON-LD scripts; default: read from ``page_html``). The page should come through ``prepare`` first
+    (picture addresses). Raises ValueError when nothing readable is found."""
+    from readability import Document
+
+    info = info if info is not None else page_info(page_html, url)
+    try:
+        rd = Document(page_html[:MAX_HTML_CHARS], url=url)
+        content = rd.summary(html_partial=True, keep_all_images=True)
+        if not info.title:
+            info.title = " ".join((rd.short_title() or "").split())
+    except Exception as exc:  # noqa: BLE001 - readability raises its own types for odd pages
+        log.info("Readability gave up on %s (%s): the whole body is kept", url or "a page", exc)
+        doc = _doc(page_html)
+        body = doc.find(".//body")
+        content = lhtml.tostring(body if body is not None else doc, encoding="unicode")
+    info.content_html = content
+    if not text_of(content).strip() and "<img" not in content:
+        raise ValueError("No readable text found on the page")
+    return info
+
+
+def text_of(fragment: str) -> str:
+    try:
+        return lhtml.fragment_fromstring(fragment or "<div></div>", create_parent="div").text_content()
+    except (etree.ParserError, ValueError):
+        return ""
+
+
+def words(markdown: str) -> int:
+    return len(re.findall(r"\w+", re.sub(r"\(\S+\)|!\[|\]", " ", markdown or "")))
+
+
+# --- pictures -------------------------------------------------------------------------------------------------------
+
+class Refused(Exception):
+    """A picture that is not kept (too big, too many, not a picture)."""
+
+
+def sniff(data: bytes) -> str | None:
+    """The file type of a picture's bytes (".jpg", ".png", ".gif", ".webp", ".avif", ".svg") after decoding it, None
+    for anything else. A raster picture must decode and stay below ``MAX_PIXELS``; an SVG must be an <svg> document."""
+    head = data[:512].lstrip()
+    if head[:5].lower() == b"<?xml" or head[:4].lower() == b"<svg" or head[:9].lower() == b"<!doctype":
+        try:
+            root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False,
+                                                          load_dtd=False))
+        except etree.XMLSyntaxError:
+            return None
+        return ".svg" if isinstance(root.tag, str) and root.tag.split("}")[-1].lower() == "svg" else None
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            if im.width * im.height > MAX_PIXELS:
+                return None
+            fmt = im.format
+            im.verify()
+    except Exception:  # noqa: BLE001 - Pillow raises many types for a broken file
+        return None
+    return IMAGE_TYPES.get(fmt or "")
+
+
+def decode_data_url(src: str) -> bytes | None:
+    m = re.match(r"^data:([^,;]*)((?:;[^,;]*)*),(.*)$", src.strip(), re.S)
+    if not m:
+        return None
+    try:
+        if ";base64" in m[2].lower():
+            return base64.b64decode(re.sub(r"\s+", "", m[3]), validate=False)
+        return urllib.parse.unquote_to_bytes(m[3])
+    except (binascii.Error, ValueError):
+        return None
+
+
+@dataclass
+class Pictures:
+    """The pictures of one article being written into ``folder`` (``<staging>/images``): numbered in their order,
+    one file per content, within the caps."""
+    folder: Path
+    names: dict[str, str] = field(default_factory=dict)  # sha256 -> file name
+    sources: dict[str, str] = field(default_factory=dict)  # file name -> where it came from
+    total: int = 0
+    skipped: int = 0
+
+    def add(self, data: bytes, source: str) -> str:
+        """Stores the picture; returns its relative address ("images/003.png"). Raises Refused."""
+        if len(data) > MAX_IMAGE_BYTES:
+            raise Refused("too big")
+        digest = hashlib.sha256(data).hexdigest()
+        if digest in self.names:
+            return "images/" + self.names[digest]
+        if len(self.names) >= MAX_IMAGES:
+            raise Refused("too many pictures")
+        if self.total + len(data) > MAX_IMAGES_TOTAL:
+            raise Refused("the pictures of the article are too big together")
+        ext = sniff(data)
+        if ext is None:
+            raise Refused("not a picture")
+        name = f"{len(self.names) + 1:03d}{ext}"
+        self.folder.mkdir(parents=True, exist_ok=True)
+        from .atomic import write_bytes
+
+        write_bytes(self.folder / name, data)
+        self.names[digest] = name
+        self.sources[name] = source[:2048]
+        self.total += len(data)
+        return "images/" + name
+
+
+Resolver = Callable[[str], bytes | None]
+
+
+def localize(fragment: str, pictures: Pictures | None, resolve: Resolver | None) -> tuple[str, int]:
+    """Every picture of ``fragment`` stored through ``pictures``: ``resolve(src)`` gives its bytes (None: cannot be
+    had without a request the caller does not make; may raise). A stored picture points at "images/NNN.ext"; one
+    that is not stored keeps its web address (shown as a link) or goes (a ``data:`` / local address that did not
+    work). Returns (the fragment, pictures left as remote addresses)."""
+    root = lhtml.fragment_fromstring(fragment or "<div></div>", create_parent="div")
+    remote = 0
+    for img in list(root.iter("img")):
+        src = (img.get("src") or "").strip()
+        if LOCAL_IMAGE.match(src):
+            continue
+        stored = None
+        if pictures is not None and src:
+            try:
+                data = decode_data_url(src) if src.lower().startswith("data:") else (resolve(src) if resolve else None)
+                if data is not None:
+                    stored = pictures.add(data, "data:" if src.lower().startswith("data:") else src)
+            except Refused as exc:
+                pictures.skipped += 1
+                log.info("Article picture %s left out: %s", src[:120], exc)
+            except Exception as exc:  # noqa: BLE001 - a fetch refused or failed: the picture stays a link
+                pictures.skipped += 1
+                log.warning("Article picture %s not stored: %s", src[:120], exc)
+        if stored:
+            img.set("src", stored)
+        elif is_web(src):
+            remote += 1
+        else:
+            img.drop_tree()
+    return _inner(root), remote
+
+
+def _inner(root) -> str:
+    return (root.text or "") + "".join(lhtml.tostring(c, encoding="unicode") for c in root)
+
+
+# --- safe HTML and Markdown -----------------------------------------------------------------------------------------
+
+def _keep_attr(tag: str, attr: str, value: str) -> str | None:
+    if tag == "img" and attr == "src":
+        return value if LOCAL_IMAGE.match(value) or is_web(value) or value.startswith("/api/articles/") else None
+    if attr in ("width", "height"):
+        return value if value.isdigit() and len(value) < 6 else None
+    return value
+
+
+def sanitize(fragment: str) -> str:
+    """The allow-list: text structure, links (http, https, mailto, relative), pictures; nothing that runs or loads."""
+    return nh3.clean(fragment or "", tags=ALLOWED_TAGS, attributes=ALLOWED_ATTRIBUTES, url_schemes=URL_SCHEMES,
+                     clean_content_tags=DROP_WITH_CONTENT, strip_comments=True, link_rel="noopener noreferrer nofollow",
+                     attribute_filter=_keep_attr)
+
+
+def to_markdown(fragment: str) -> str:
+    from markdownify import markdownify
+
+    md = markdownify(fragment, heading_style="ATX", bullets="-", strip=["span", "div", "section", "article", "aside"],
+                     escape_misc=False)
+    md = re.sub(r"\n{3,}", "\n\n", md).strip()
+    return md + "\n" if md else ""
+
+
+def front_matter(fields: dict) -> str:
+    import yaml
+
+    clean = {k: v for k, v in fields.items() if v not in (None, "", [])}
+    return "---\n" + yaml.safe_dump(clean, allow_unicode=True, sort_keys=False, width=1000) + "---\n\n"
+
+
+def split_front_matter(text: str) -> tuple[dict, str]:
+    """(the YAML front matter as a dict, the Markdown after it); ({}, text) without one or with one that does not read
+    as a mapping."""
+    import yaml
+
+    if not text.startswith("---"):
+        return {}, text
+    m = re.match(r"^---[ \t]*\r?\n(.*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)", text, re.S)
+    if not m:
+        return {}, text
+    try:
+        data = yaml.safe_load(m[1])
+    except yaml.YAMLError:
+        return {}, text
+    if not isinstance(data, dict):
+        return {}, text
+    return {str(k).lower(): v for k, v in data.items()}, text[m.end():]
+
+
+def _md():
+    from markdown_it import MarkdownIt
+
+    return MarkdownIt("commonmark", {"html": True, "linkify": False, "typographer": False}).enable(
+        ["table", "strikethrough"])
+
+
+def markdown_html(markdown: str) -> str:
+    """Markdown to HTML (raw HTML in the Markdown is let through here: ``sanitize`` decides what stays)."""
+    return _md().render(markdown or "")
+
+
+def first_heading(markdown: str) -> str | None:
+    for line in (markdown or "").splitlines():
+        m = re.match(r"^#{1,2}\s+(.+?)\s*#*\s*$", line)
+        if m:
+            return m[1].strip()
+    return None
+
+
+def render(markdown: str, image_url: Callable[[str], str], *, picture_label: str = "Picture") -> str:
+    """The article's Markdown as safe HTML for the reader: local pictures at ``image_url(name)``, a picture with a
+    remote address as a link to it (the reader never loads anything from another site), links opening a new tab."""
+    root = lhtml.fragment_fromstring(sanitize(markdown_html(markdown)) or "<div></div>", create_parent="div")
+    for img in list(root.iter("img")):
+        src = img.get("src") or ""
+        if LOCAL_IMAGE.match(src):
+            img.set("src", image_url(src[len("images/"):]))
+            img.set("loading", "lazy")
+        else:
+            link = lhtml.Element("a", href=src) if is_web(src) else lhtml.Element("span")
+            link.text = f"[{picture_label}: {img.get('alt') or site_of(src) or ''}]".replace(": ]", "]")
+            link.tail = img.tail
+            img.getparent().replace(img, link)
+    for a in root.iter("a"):
+        href = a.get("href") or ""
+        if href.startswith("#"):
+            continue
+        a.set("target", "_blank")
+        a.set("rel", "noopener noreferrer nofollow")
+    return _inner(root)
+
+
+def xhtml_blocks(markdown: str, picture_label: str = "Picture") -> list[tuple[str, int, str]]:
+    """The article as EPUB blocks: (kind, level, content) with kind "h" (level 1..3, plain text) or "x" (one top level
+    element as XHTML; local pictures as ``../images/<name>``, remote ones as links)."""
+    root = lhtml.fragment_fromstring(sanitize(markdown_html(markdown)) or "<div></div>", create_parent="div")
+    for img in list(root.iter("img")):
+        src = img.get("src") or ""
+        if LOCAL_IMAGE.match(src):
+            img.set("src", "../" + src)
+            img.set("alt", img.get("alt") or "")
+            for a in ("width", "height", "title"):
+                img.attrib.pop(a, None)
+        else:
+            link = lhtml.Element("a", href=src) if is_web(src) else lhtml.Element("span")
+            link.text = f"[{picture_label}]"
+            link.tail = img.tail
+            img.getparent().replace(img, link)
+    out: list[tuple[str, int, str]] = []
+    if root.text and root.text.strip():
+        out.append(("x", 0, f"<p>{_xml_text(root.text.strip())}</p>"))
+    for el in root:
+        if not isinstance(el.tag, str):
+            continue
+        tail = el.tail
+        el.tail = None
+        if el.tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            text = " ".join(el.text_content().split())
+            if text:
+                out.append(("h", min(3, int(el.tag[1])), text))
+        else:
+            for a in el.iter("a"):
+                for attr in ("target", "rel"):
+                    a.attrib.pop(attr, None)
+            out.append(("x", 0, _xhtml(el)))
+        if tail and tail.strip():
+            out.append(("x", 0, f"<p>{_xml_text(tail.strip())}</p>"))
+    return out
+
+
+def _xml_text(text: str) -> str:
+    from xml.sax.saxutils import escape
+
+    return escape(text)
+
+
+_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
+
+
+def _xhtml(el) -> str:
+    """One element as XHTML (namespace-free serialization the EPUB chapter wraps); characters XML cannot hold go."""
+    for node in el.iter():
+        if isinstance(node.tag, str):
+            if node.text:
+                node.text = _XML_BAD.sub("", node.text)
+            if node.tail:
+                node.tail = _XML_BAD.sub("", node.tail)
+            for k, v in list(node.attrib.items()):
+                node.set(k, _XML_BAD.sub("", v))
+    return etree.tostring(el, method="xml", encoding="unicode")

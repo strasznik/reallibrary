@@ -94,15 +94,15 @@ def own_names() -> Names:
     return NAMES.get(current(), NAMES["en"])
 
 
-KIND_VIDEO, KIND_SERIES, KIND_ITEM = "video", "series", "comic"
-KINDS = (KIND_VIDEO, KIND_SERIES, KIND_ITEM)
+KIND_VIDEO, KIND_SERIES, KIND_ITEM, KIND_ARTICLE = "video", "series", "comic", "article"
+KINDS = (KIND_VIDEO, KIND_SERIES, KIND_ITEM, KIND_ARTICLE)
 IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
 IMAGE_MAX = 30 * 1024 * 1024  # one pasted or dropped picture
 NOTE_MAX_CHARS = 400_000  # one note (the request body limit is 1 MB)
 MAX_FILES = 500  # files listed per level
 
 NOT_FOUND = "Not found"
-NOT_HERE = "Notes and own files are for items of a library (not the Dump), video courses and series"
+NOT_HERE = "Notes and own files are for items of a library (not the Dump), video courses, series and articles"
 GONE = "Not on disk now (missing or in the trash): notes and files cannot be changed"
 
 
@@ -149,6 +149,10 @@ def entity(db: Session, kind: str, entity_id: int):
         obj = db.get(Comic, entity_id)
         if obj is not None and obj.book_id:
             obj = db.get(Comic, obj.book_id) or obj
+    elif kind == KIND_ARTICLE:  # a saved article: its notes live in its own folder (services/articles.py)
+        from ..models import Article
+
+        obj = db.get(Article, entity_id)
     else:
         obj = None
     if obj is None:
@@ -168,6 +172,8 @@ def title_of(kind: str, obj) -> str:
         return obj.title or Path(obj.path).name
     if kind == KIND_SERIES:
         return obj.name
+    if kind == KIND_ARTICLE:
+        return obj.title or Path(obj.path).name
     return obj.file_name
 
 
@@ -242,6 +248,8 @@ def computed_root(db: Session, kind: str, obj) -> Path | None:
         return video_root(obj)
     if kind == KIND_SERIES:
         return series_root(db, obj)[0]
+    if kind == KIND_ARTICLE:  # the article's folder is its own: the notes folder inside it moves with it
+        return Path(obj.path) / own_names().own
     return item_root(obj)
 
 
@@ -658,7 +666,9 @@ def _orphan(row: OwnPlace) -> None:
 
 
 def orphan_entities(session: Session, objs) -> None:
-    """``before_flush`` (models): Comic / Series / VideoCourse rows being deleted orphan their places."""
+    """``before_flush`` (models): Comic / Series / VideoCourse / Article rows being deleted orphan their places."""
+    from ..models import Article
+
     keys = []
     for obj in objs:
         if isinstance(obj, VideoCourse):
@@ -667,6 +677,8 @@ def orphan_entities(session: Session, objs) -> None:
             keys.append((KIND_SERIES, obj.id))
         elif isinstance(obj, Comic) and not obj.book_id:
             keys.append((KIND_ITEM, obj.id))
+        elif isinstance(obj, Article):
+            keys.append((KIND_ARTICLE, obj.id))
     if not keys:
         return
     with session.no_autoflush:

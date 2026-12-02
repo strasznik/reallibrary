@@ -1,0 +1,254 @@
+"""Saved articles API: the list (title, date, site; newest first, read state per user), an article's detail and its
+text as safe HTML, its pictures, the saved original (an MHTML copy shown in a sandboxed tab through a signed address,
+or downloaded), read / unread and reading progress, the title, delete (through the trash). Saving from an address and
+from the bookmarklet, the EPUB, Send to Kindle: further below. Domain logic: services/articles.py."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from .. import audit, iostats
+from ..db import get_db
+from ..locks import DumpBusy, FilesBusy
+from ..models import KIND_ARTICLE, Article, ArticleState, Library, User
+from ..security import current_user
+from ..services import article_html as ah
+from ..services import articles as svc
+from ..services import audiobooks as audio_svc
+from .common import PathId
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/api", tags=["articles"])
+
+SCOPE = "article"
+IMMUTABLE = {"Cache-Control": "private, max-age=31536000, immutable"}
+SORTS = ("saved", "published")
+FILTERS = ("all", "unread", "read")
+# the original page: an opaque origin without scripts (``sandbox`` without allow-scripts and allow-same-origin), so
+# it never runs code in the app's origin or reads its cookies; its pictures and styles come from its own parts
+ORIGINAL_CSP = ("sandbox allow-popups allow-popups-to-escape-sandbox; default-src 'none'; img-src 'self' data:; "
+                "style-src 'self' 'unsafe-inline'; font-src 'self' data:; form-action 'none'; base-uri 'none'; "
+                "frame-ancestors 'self'")
+PICTURE_MIME = {".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
+                ".avif": "image/avif", ".svg": "image/svg+xml"}
+
+
+def _visible(q, user: User):
+    q = q.join(Library, Library.id == Article.library_id).where(Library.kind == KIND_ARTICLE)
+    return q.where(Library.enabled.is_(True)) if not user.is_admin else q
+
+
+def _get(db: Session, article_id: int, user: User) -> Article:
+    a = db.get(Article, article_id)
+    if a is None or a.trashed:
+        raise HTTPException(404, svc.NOT_FOUND)
+    lib = a.library
+    if lib is None or lib.kind != KIND_ARTICLE or (not lib.enabled and not user.is_admin):
+        raise HTTPException(404, svc.NOT_FOUND)
+    return a
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() + "Z" if value else None
+
+
+def _item(a: Article, st: ArticleState | None) -> dict:
+    return {"id": a.id, "title": a.title, "site": a.site, "url": a.url, "saved_at": _iso(a.saved_at),
+            "published_at": _iso(a.published_at), "read": bool(st and st.read_at), "read_at": _iso(st.read_at if st else None),
+            "percentage": st.percentage if st else None, "words": a.word_count, "source": a.source,
+            "missing": a.missing, "has_mhtml": a.has_mhtml}
+
+
+@router.get("/articles")
+def list_articles(q: str = Query("", max_length=300), filter: str = "all", sort: str = "saved",
+                  offset: int = Query(0, ge=0, le=10**7), limit: int = Query(50, ge=1, le=200),
+                  db: Session = Depends(get_db),
+                  user: User = Depends(current_user)):
+    """The articles, newest first (by the saved date, or the publication date falling back to it); database only."""
+    if filter not in FILTERS or sort not in SORTS:
+        raise HTTPException(400, "filter: all, unread or read; sort: saved or published")
+    base = _visible(select(Article), user).where(Article.trashed.is_(False))
+    state = ArticleState
+    base = base.outerjoin(state, (state.article_id == Article.id) & (state.user_id == user.id))
+    if filter == "unread":
+        base = base.where(state.read_at.is_(None))
+    elif filter == "read":
+        base = base.where(state.read_at.is_not(None))
+    words = [w for w in q.split() if w][:8]
+    for w in words:
+        like = f"%{w[:100]}%"
+        base = base.where(or_(Article.title.ilike(like), Article.site.ilike(like), Article.byline.ilike(like)))
+    total = db.scalar(select(func.count()).select_from(base.with_only_columns(Article.id).subquery()))
+    when = func.coalesce(Article.published_at, Article.saved_at) if sort == "published" else Article.saved_at
+    rows = db.execute(base.with_only_columns(Article, state).order_by(when.desc(), Article.id.desc())
+                      .offset(offset).limit(limit)).all()
+    library = svc.article_library(db)
+    return {"items": [_item(a, st) for a, st in rows], "total": total or 0,
+            "library_id": library.id if library is not None else None, "fetch": svc.fetch_allowed(db)}
+
+
+@router.get("/articles/{article_id}")
+def get_article(article_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    a = _get(db, article_id, user)
+    st = svc.state(db, user.id, a.id)
+    return _item(a, st) | {
+        "byline": a.byline, "excerpt": a.excerpt, "language": a.language, "images": a.image_count,
+        "images_skipped": a.images_skipped, "original_name": Path(a.original_name).name if a.original_name else None,
+        "library_id": a.library_id, "can_change": svc.can_change(user, a), "stamp": a.content_stamp[:16],
+        "path": a.path if user.is_admin else None}
+
+
+@router.get("/articles/{article_id}/content")
+def article_content(article_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The text as safe HTML (reads ``article.md``: only when the article is opened)."""
+    a = _get(db, article_id, user)
+    try:
+        body = svc.body_of(a)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from None
+    v = a.content_stamp[:12]
+    html = ah.render(body, lambda name: f"/api/articles/{a.id}/images/{quote(name)}?v={v}")
+    return {"html": html, "stamp": a.content_stamp[:16]}
+
+
+@router.get("/articles/{article_id}/images/{name}")
+def article_image(article_id: PathId, name: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    a = _get(db, article_id, user)
+    try:
+        path = svc.image_file(a, name)
+    except FileNotFoundError:
+        raise HTTPException(404, "Picture not found") from None
+    iostats.record("file_read")
+    headers = dict(IMMUTABLE) | {"Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'"}
+    return FileResponse(path, media_type=PICTURE_MIME.get(path.suffix.lower(), "application/octet-stream"),
+                        headers=headers)
+
+
+class StateIn(BaseModel):
+    read: bool | None = None
+    percentage: float | None = Field(default=None, ge=0, le=1)
+
+
+@router.put("/articles/{article_id}/state")
+def put_state(article_id: PathId, body: StateIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    a = _get(db, article_id, user)
+    if body.percentage is not None:
+        svc.set_progress(db, user.id, a, body.percentage)
+    if body.read is not None:
+        svc.set_read(db, user.id, a, body.read)
+    db.commit()
+    return _item(a, svc.state(db, user.id, a.id))
+
+
+class EditIn(BaseModel):
+    title: str = Field(min_length=1, max_length=512)
+
+
+@router.patch("/articles/{article_id}")
+def edit_article(article_id: PathId, body: EditIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    a = _get(db, article_id, user)
+    if not svc.can_change(user, a):
+        raise HTTPException(403, svc.NOT_YOURS)
+    try:
+        svc.set_title(db, a, body.title)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    db.commit()
+    return {"ok": True, "title": a.title}
+
+
+@router.delete("/articles/{article_id}")
+def delete_article(article_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Into the trash (the folder with its notes; an administrator restores it or deletes it for good)."""
+    from .audiobooks import _locked_files
+
+    a = _get(db, article_id, user)
+    if not svc.can_change(user, a):
+        raise HTTPException(403, svc.NOT_YOURS)
+    try:
+        with audit.actor(user.username):
+            item = _locked_files(lambda: svc.trash(db, a))
+    except (DumpBusy, FilesBusy) as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except OSError as exc:
+        log.warning("Article %s could not go to the trash: %s", a.id, exc)
+        raise HTTPException(400, str(exc)) from None
+    return {"ok": True, "trash_id": item.id}
+
+
+# --- the original ---------------------------------------------------------------------------------------------------
+
+def _disposition(kind: str, name: str) -> str:
+    ascii_name = name.encode("ascii", "replace").decode().replace('"', "'")
+    return f"{kind}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
+
+
+@router.get("/articles/{article_id}/original/download")
+def download_original(article_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    a = _get(db, article_id, user)
+    path = svc.original_file(a)
+    if path is None:
+        raise HTTPException(404, "No saved original")
+    iostats.record("file_read")
+    name = path.name if path.name != svc.MHTML_NAME else f"{Path(a.path).name}.mhtml"
+    return FileResponse(path, media_type="application/octet-stream",
+                        headers={"Content-Disposition": _disposition("attachment", name),
+                                 "Cache-Control": "private, no-cache"})
+
+
+@router.post("/articles/{article_id}/original/link")
+def original_link(article_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """A signed address of the saved page (the sandboxed tab sends no cookie)."""
+    a = _get(db, article_id, user)
+    if not a.has_mhtml or svc.original_file(a) is None:
+        raise HTTPException(404, "No saved page")
+    token = audio_svc.sign(db, user.id, a.id, days=1, scope=SCOPE)
+    return {"url": f"/api/aorig/{token}/{a.id}/page"}
+
+
+def _signed(db: Session, token: str, article_id: int) -> Article:
+    user = audio_svc.verify(db, token, article_id, scope=SCOPE)
+    if user is None:
+        raise HTTPException(403, "This address has expired; open the original again")
+    return _get(db, article_id, user)
+
+
+@router.get("/aorig/{token}/{article_id}/page")
+def original_page(token: str, article_id: PathId, db: Session = Depends(get_db)):
+    a = _signed(db, token, article_id)
+    try:
+        html, _order = svc.original_page(a)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(404, str(exc)) from None
+    return Response(html, media_type="text/html; charset=utf-8",
+                    headers={"Content-Security-Policy": ORIGINAL_CSP, "Cache-Control": "private, no-cache",
+                             "Referrer-Policy": "no-referrer"})
+
+
+@router.get("/aorig/{token}/{article_id}/part/{n}")
+def original_part(token: str, article_id: PathId, n: PathId, db: Session = Depends(get_db)):
+    a = _signed(db, token, article_id)
+    try:
+        _html, order = svc.original_page(a)
+        n -= 1  # PathId starts at 1
+        if n >= len(order):
+            raise FileNotFoundError("No such part")
+        ctype, data = svc.original_part(a, order[n])
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(404, str(exc)) from None
+    if not (ctype.startswith("image/") or ctype == "text/css" or ctype.startswith("font/")):
+        ctype = "application/octet-stream"
+    return Response(data, media_type=ctype, headers={"Content-Security-Policy": ORIGINAL_CSP,
+                                                     "Cache-Control": "private, max-age=3600"})

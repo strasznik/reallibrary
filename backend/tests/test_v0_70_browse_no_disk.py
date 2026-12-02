@@ -137,3 +137,25 @@ def test_the_library_folder_check_is_kept_for_a_while(libs, monkeypatch):  # noq
 
 def test_variant_reads_are_shown_in_disk_access():
     assert "variant_read" in iostats.KINDS
+
+
+def test_browsing_articles_never_touches_the_library_files(libs, touched):  # noqa: F811
+    """Saved articles: the list (every filter and sort), the detail and the sidebar answer from the database;
+    only opening an article's text reads its folder."""
+    from app.main import app
+
+    from tests.test_articles import _one_article, article_library
+
+    with article_library(libs) as root:
+        aid = _one_article(root, "Browsedisk Article")
+        client = _admin_client(app)
+        client.get("/api/libraries", headers=H)  # the folder check, remembered for 15 minutes
+        del touched[:]
+        for url in ("/api/articles", "/api/articles?filter=unread", "/api/articles?filter=read",
+                    "/api/articles?sort=published", "/api/articles?q=Browsedisk", f"/api/articles/{aid}",
+                    "/api/libraries"):
+            res = client.get(url, headers=H)
+            assert res.status_code == 200, (url, res.status_code, res.text[:200])
+            assert not touched, (url, touched[0][0], touched[0][1], touched[0][2])
+        assert client.get(f"/api/articles/{aid}/content", headers=H).status_code == 200
+        assert touched  # opening the text is the one read (the check above would miss nothing then)

@@ -4642,7 +4642,7 @@ export const pl: Record<string, string> = {
   "Not saved yet…": "Jeszcze niezapisane…",
   "Changed elsewhere": "Zmieniono gdzie indziej",
   "Not saved: kept in this browser": "Niezapisane: zachowane w tej przeglądarce",
-  "Notes and own files are for items of a library (not the Dump), video courses and series": "Notatki i własne pliki są dla pozycji biblioteki (nie Dumpu), kursów wideo i serii",
+  "Notes and own files are for items of a library (not the Dump), video courses, series and articles": "Notatki i własne pliki są dla pozycji biblioteki (nie Dumpu), kursów wideo, serii i artykułów",
   "Not on disk now (missing or in the trash): notes and files cannot be changed": "Nie ma tego teraz na dysku (brak albo w koszu): notatek i plików nie można zmieniać",
   "No such lesson (reload the page)": "Nie ma takiej lekcji (odśwież stronę)",
   "No such chapter (reload the page)": "Nie ma takiego rozdziału (odśwież stronę)",
@@ -5874,4 +5874,6 @@ export const pl: Record<string, string> = {
   "There is an Articles library already": "Biblioteka artykułów już istnieje",
   "A library holding files cannot switch to or from Articles; add a new library instead":
     "Biblioteka z plikami nie może zmienić rodzaju na artykuły ani z artykułów; dodaj nową bibliotekę",
+  "Articles saved: {a}, failed: {b}": "Zapisane artykuły: {a}, nieudane: {b}",
+  "Saving files dropped into the Articles inbox": "Zapisywanie plików wrzuconych do skrzynki artykułów",
 };

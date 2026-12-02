@@ -1150,6 +1150,12 @@ def scan_library(db: Session, library: Library, *, progress: Callable[[str], Non
         return _units(videos.scan_library(db, library, progress=progress, force=force), "videos")
     if library.kind == KIND_PODCAST and not library.is_dump:  # podcasts
         return _units(podcasts.scan_library(db, library, progress=progress, force=force), "podcasts")
+    if library.kind == KIND_ARTICLE and not library.is_dump:  # saved articles (folders; the inbox goes to a job)
+        from . import articles
+
+        got = articles.scan_library(db, library, progress=progress, force=force)
+        got["articles"] = got.get("new_or_changed", 0)
+        return got
     stats = _scan_files(db, library, root, stats, progress=progress, force=force, resume_after=resume_after,
                         checkpoint=checkpoint)
     # Dump/Audiobooks, whole books at a time. Also when the comic part looked unmounted but the
@@ -1389,6 +1395,24 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
                 stats["busy"] += [str(p) for p in video]
             else:
                 log.warning("Video courses not scanned: %s", exc)
+    # the Articles library: its folders and its inbox (services/articles.py)
+    from . import articles
+
+    arts = [p for p in paths if articles.in_area(library_for_path(libraries, p), p)]
+    if arts:
+        art_set = set(arts)
+        paths = [p for p in paths if p not in art_set]
+        try:
+            with hold():
+                got = articles.scan_paths(db, libraries, arts)
+            stats["processed"] += got["new_or_changed"]
+            stats["missing"] += got["missing"]
+        except Exception as exc:
+            db.rollback()
+            if is_locked_error(exc):
+                stats["busy"] += [str(p) for p in arts]
+            else:
+                log.warning("Articles not scanned: %s", exc)
     # and for podcast libraries and Dump/Podcasts (whole podcasts)
     pods = [p for p in paths if podcasts.in_area(library_for_path(libraries, p), p)]
     if pods:

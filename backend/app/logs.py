@@ -22,7 +22,8 @@ _SECRETS = (re.compile(r"(api_key=)[^&\s\"']+", re.IGNORECASE), re.compile(r"(/o
             re.compile(r"([?&]key=)[^&\s\"']+"),  # device keys in an address (/api/now-reading?key=, /opds?key=)
             re.compile(r"(/api/listen/)[^/\s\"'?]+"),  # 0.74: signed audiobook stream addresses (30 days)
             re.compile(r"(/api/(?:watch|vfile)/)[^/\s\"'?]+"),  # the video courses' signed addresses
-            re.compile(r"(/api/pcast/)[^/\s\"'?]+"))  # the podcasts' signed addresses (external players)
+            re.compile(r"(/api/pcast/)[^/\s\"'?]+"),  # the podcasts' signed addresses (external players)
+            re.compile(r"(/api/aorig/)[^/\s\"'?]+"))  # a saved article's original, shown in a sandboxed tab
 
 
 def redact(text: str) -> str:

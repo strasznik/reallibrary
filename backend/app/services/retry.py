@@ -116,6 +116,16 @@ def preflight(db: Session, job: Job, only_failed: bool = False) -> dict:
         out["items"] = len(ok)
         if job.type == "write_comicinfo":
             out["warnings"].append("Archives are rewritten again only where the metadata differs")
+    elif job.type == "article_import":
+        # files dropped into the Articles inbox: only those still there (an imported one has moved into its article)
+        ok = []
+        for p in params.get("paths") or []:
+            if Path(p).is_file():
+                ok.append(p)
+            else:
+                out["skipped"].append({"id": p, "reason": "No longer in the inbox (saved or taken away)"})
+        out["params"]["paths"] = ok
+        out["items"] = len(ok)
     elif job.type == "trash_comics":
         # 0.45: never trash again what is in the trash or what changed since the job started (a comic restored
         # from the trash meanwhile is "changed": the user brought it back)

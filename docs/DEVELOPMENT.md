@@ -1025,6 +1025,25 @@ Audiobooks, videos, magazines, notes:
   the video goes to the trash as a `TrashItem` with `podcast_id` and snapshot `episode_file` (restorable; deleting it
   for good drops the pair's row). Trash, accept and delete-video wait while an extract job of the podcast is queued
   or running (409). Not done (yet): offline copies, own notes, lists/favourites, links to books.
+- `services/articles.py` + `api/articles.py` - library kind `article` (optional, one per install, always managed;
+  the setup wizard asks about it), rows `Article` / `ArticleState` (read state and progress per user). ONE FOLDER = ONE
+  ARTICLE: `<library>/<year>/<YYYY-MM-DD> <title>/` with `article.md` (YAML front matter + the text, pictures as
+  `images/NNN.ext`), `images/`, `article.json` (the record a scan rebuilds the row from, `uid` = the identity that
+  follows a folder moved by hand) and the original (`original.mhtml`, or a dropped file with the pictures it links under
+  `original/`); notes in `My notes/` (own_files kind `article`). New folders are written in a hidden `.rc-article-*`
+  staging folder and renamed into place (`file_article`; a failure moves a dropped file back). The inbox (`Inbox` /
+  `Do zapisania`) is watched: `scan_library` hands ready files to `article_import` (main lane, `FILE_CHANGING`, a
+  retry preflight); a file still being copied waits (`scanner.note_copying`). `services/article_html.py`: `prepare`
+  (lazy pictures, absolute addresses, no scripts), `page_info` + `extract` (JSON-LD / meta, readability), `localize`
+  (`Pictures`: checked by Pillow or as an SVG document, one copy per content, `MAX_IMAGES` / `MAX_IMAGE_BYTES` /
+  `MAX_IMAGES_TOTAL`), `sanitize` (nh3 allow-list), `to_markdown` (markdownify), `render` (markdown-it, sanitized
+  again; a picture with a web address becomes a link: the reader never loads anything from another site).
+  `services/mhtml.py` reads and writes MHTML with the standard library. The original is shown only through a signed
+  address (`/api/aorig/<token>/...`, scope "article") under a sandbox CSP without scripts or same-origin, with its
+  pictures and style sheets from its own parts; or downloaded. The list and the detail read the database only
+  (`test_v0_70_browse_no_disk.py`); the text is read when an article is opened. Delete = the trash (the folder moves
+  through `audiobooks.move_folder` with the journal kind `article`); only an admin or the person who saved it renames
+  or deletes; notes are the admins' like every own file.
 - `services/magazines.py` - library kind `magazine`: issues are `comics` rows (series = title, number = issue,
   year + month = cover date, `special` = a bookazine); layout `<Title>/<Year>/<Title> <NNN> (<YYYY-MM>).<ext>`;
   detection from known title codes and generic patterns ("Title Vol. 1 No. 1" / "v01n01" = `Comic.volume` + issue,

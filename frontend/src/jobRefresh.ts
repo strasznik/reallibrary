@@ -102,6 +102,8 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   video_thumbs: ["video", "videos", "dump-videos", "book-videos", "home", "trash"],
   // the audio extracted from podcast videos: the podcast page (its episodes get their audio)
   podcast_extract: ["podcast", "podcasts"],
+  // files dropped into the Articles inbox: the Articles list and the sidebar count
+  article_import: ["libraries"],
   pdf_recount: [...LIBRARY, ...DUMP],
   // e-books read by older versions: their estimated pages
   book_pages: [...LIBRARY, ...DUMP, "duplicates"],

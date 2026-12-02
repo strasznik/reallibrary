@@ -126,6 +126,7 @@ JOB_LABELS = {
     "video_youtube_subs": "Downloading subtitles of video lessons from YouTube",
     "video_thumbs": "Making frame covers and lesson thumbnails of video courses",
     "podcast_extract": "Extracting the audio of podcast episodes",  # services/podcasts.py
+    "article_import": "Saving files dropped into the Articles inbox",  # services/articles.py
     # Admin -> Libraries -> Move (services/library_move.py)
     "library_move": "Moving a library to another folder",
     "library_move_scan": "Measuring or checking a library folder for a move",
@@ -568,7 +569,7 @@ def _fresh(db, obj) -> bool:
 # row still waits: once a worker has claimed it, its params are read and a merge would be lost (the new lists then
 # get a row of their own). The first list must be non-empty on both sides (no comic_ids = every comic); the other
 # params must be equal; a retry keeps its own row (never merged, never merged into).
-MERGE_LISTS = {"scan_paths": ("paths",), "write_comicinfo": ("comic_ids",), "dump_analyze": ("comic_ids",),
+MERGE_LISTS = {"scan_paths": ("paths",), "article_import": ("paths",), "write_comicinfo": ("comic_ids",), "dump_analyze": ("comic_ids",),
                "cover_sizes": ("comic_ids",), "read_retry": ("comic_ids",),
                "dump_apply": ("item_ids", "write_comicinfo_items", "allow_duplicates", "as_versions"),
                "book_quality": ("comic_ids",)}
@@ -1772,7 +1773,8 @@ AUTO_RESUME = {"scan", "scan_paths", "metadata", "collected", "duplicates", "dum
 FILE_CHANGING = frozenset({"dump_apply", "dump_actions", "restore", "trash_purge", "disk_cleanup", "write_comicinfo",
                            "convert_cbz", "reorganize_folders", "merge_publishers", "trash_duplicates",
                            "move_thumbs", "move_reader_cache", "dump_unzip", "trash_comics",
-                           "library_move"})  # services/library_move.py: copies, removes a partial or an old copy
+                           "library_move",  # services/library_move.py: copies, removes a partial or an old copy
+                           "article_import"})  # services/articles.py: moves a dropped file into its article
 # 0.45: jobs holding locks.FILES_LOCK for the whole job: every file-changing job of the main lane, and the
 # fast-lane trash jobs, so the two lanes never change files at the same time (an accept is kept apart by DUMP_LOCK)
 FILES_EXCLUSIVE = (FILE_CHANGING - FAST_LANE) | FAST_FILE_JOBS
@@ -4401,6 +4403,16 @@ def _video_thumbs(ctx: JobContext, params: dict) -> str:
 
     with session_scope() as db:
         return video_thumbs.run(db, ctx, params)
+
+
+@handler("article_import")
+def _article_import(ctx: JobContext, params: dict) -> str:
+    """Files dropped into the Articles inbox, each filed as an article (services/articles.py): main lane, the files
+    moved into their article folders under FILES_LOCK (a file-changing job)."""
+    from .services import articles
+
+    with session_scope() as db:
+        return articles.run_import(db, ctx, params)
 
 
 @handler("podcast_extract")

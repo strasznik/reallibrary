@@ -50,7 +50,7 @@ def test_tiers_of_the_job_types():
     assert on_main == {"restore", "trash_purge", "disk_cleanup", "write_comicinfo", "convert_cbz",
                        "reorganize_folders", "merge_publishers", "move_thumbs",
                        "move_reader_cache", "dump_unzip",
-                       "library_move"}  # 0.45: trash_duplicates / trash_comics: fast lane
+                       "library_move", "article_import"}  # 0.45: trash_duplicates / trash_comics: fast lane
     for job_type in on_main | jobs.FAST_FILE_JOBS:  # a fast-lane trash job handed to the main lane: tier 1 too
         assert jobs.tier_for(job_type) == jobs.TIER_FILES
         assert jobs.tier_for(job_type, by_owner=True) == jobs.TIER_FILES  # never lower than a file change

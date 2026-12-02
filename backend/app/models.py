@@ -692,10 +692,10 @@ event.listen(Session, "before_flush", _keep_series_keys)
 
 
 def _own_places_orphan(session, _context, _instances) -> None:
-    """0.90: a comic / series / video course row deleted orphans its own-notes place (services/own_files.py): ids
+    """0.90: a comic / series / video course / article row deleted orphans its own-notes place (services/own_files.py): ids
     come back, a new row must not find the old notes."""
     if session.deleted:
-        gone = [o for o in session.deleted if isinstance(o, (Comic, Series, VideoCourse))]
+        gone = [o for o in session.deleted if isinstance(o, (Comic, Series, VideoCourse, Article))]
         if gone:
             from .services.own_files import orphan_entities
 
