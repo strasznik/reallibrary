@@ -222,6 +222,12 @@ class Series(Base):
     # kept as information only (never its start year, which is its first edition's year): {"issues_from": 1995,
     # "name": "Star Wardens (1995)", "collects": "...", "source": "ai_split"} from an applied AI split
     run_info_json: Mapped[str | None] = mapped_column(Text)
+    # the start year of the run this series is (a series is a run: its issues and every edition that reprints
+    # them; services/run_match.py) and where it comes from: "list" (a collected list names it), "comicvine" (the
+    # volume's start year), "owner" (the user chose the run) or "cover" (the first cover date held: the run may have
+    # begun the year before). Separate from ``year``, which is what the series shows and is never changed by it
+    run_start: Mapped[int | None] = mapped_column(Integer)
+    run_source: Mapped[str | None] = mapped_column(String(12))
     # 0.76 ("set this cover as the series cover"): the comic or book (its own row) whose current cover is the
     # series cover; NULL = automatic (the first in series order). Only used while that comic is still a listed item of
     # this series (``series_cover.chosen``): trashed, missing, moved away = the automatic cover again. Deleting the
@@ -342,6 +348,10 @@ class Comic(Base):
     language_source: Mapped[str | None] = mapped_column(String(16))
     # Fields the user edited by hand — never overwritten by scans or ComicVine.
     locked_fields_json: Mapped[str] = mapped_column(Text, default="[]")
+    # the name of the edition line this file belongs to when it differs from its series ("Example Hero by Ann
+    # Writer" filed in the run "Example Hero (2011)"): shown on its card; the comic stays in that run's series
+    # whatever a later scan reads as its series name (library._assign_series)
+    edition_line: Mapped[str | None] = mapped_column(String(512))
     # 1.3: the automatic tags of a new item were decided (``library.apply_default_tags`` on its first filing into a
     # library). Items of an older version are marked by the migration: their tags change only by the user's hand or
     # the "Tidy tags" run, never by a scan.
@@ -653,6 +663,10 @@ class OrganizeItem(Base):
     # 0.66: an applied AI split's information about the run of collected editions this file belongs to (the series'
     # ``run_info_json`` on accept): when its issues came out, the AI's run name and what it collects
     run_info_json: Mapped[str | None] = mapped_column(Text)
+    # the run matcher's answer for this file (services/run_match.py): {"decision": {action, series_id, run,
+    # strength, reasons, candidates}, "choice": {"series_id"} | {"run"}}; the choice is the user's pick among the
+    # candidates of an uncertain answer
+    match_json: Mapped[str | None] = mapped_column(Text)
     # 0.55 (a book taken out of the Dump can get its type right there, before the accept):
     # the book's type from the user's list (services/book_types.py) picked in the Dump ("book_type" in
     # ``edited_json``: the user's, locked on accept) or proposed by the frame AI (marker "book_type_ai"); no proposal

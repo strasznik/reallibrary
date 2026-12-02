@@ -14,6 +14,11 @@ log = logging.getLogger(__name__)
 
 # (table, column, column DDL) — append only, never edit or reorder
 ADD_COLUMNS: list[tuple[str, str, str]] = [
+    # a series is a run (services/run_match.py): the run's start year, an edition's line name, the Dump answer
+    ("series", "run_start", "INTEGER"),
+    ("series", "run_source", "VARCHAR(12)"),
+    ("comics", "edition_line", "VARCHAR(512)"),
+    ("organize_items", "match_json", "TEXT"),
     # in-place libraries (services/write_guard.py): every library of an older install stays managed
     ("libraries", "mode", "VARCHAR(16) NOT NULL DEFAULT 'managed'"),
     ("libraries", "change_detection", "VARCHAR(16) NOT NULL DEFAULT 'auto'"),

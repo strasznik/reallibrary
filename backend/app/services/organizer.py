@@ -338,7 +338,10 @@ def build_destination(db: Session, item: OrganizeItem, comic: Comic) -> Path | N
     # name and publisher, as "Tidy up folders" files it (a proposal named "Example Hero" for "The Example Hero" never
     # makes a second folder); the proposal's values only for a new series
     joined = _joined_series(db, item, comic)
-    series_name = joined.name if joined is not None else item.series
+    from . import run_match
+
+    # a decided new run: the run's series is named like the title, not like the edition's line
+    series_name = joined.name if joined is not None else run_match.new_series_name(item) or item.series
     publisher = (joined.publisher.name if joined is not None and joined.publisher is not None
                  and joined.publisher.name.strip().lower() != UNKNOWN_PUBLISHER.lower() else None) or item.publisher
     # Names are made path-safe before templating: "Batman/Superman" is one folder, not two.
@@ -940,6 +943,9 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     from .dump_books import share_format_name
 
     share_format_name(db, item, comic, edited)  # 0.79: the formats of one Dump book share one name and author
+    from . import run_match
+
+    run_match.refresh(db, item, comic)  # a series is a run: the matcher's answer for this proposal (database only)
     refresh_destination(db, item)
     return item
 
@@ -1588,6 +1594,10 @@ def accept_target(db: Session, item: OrganizeItem, comic: Comic) -> tuple[str, i
         # 0.45: "owner_own_year" (an AI run the user applied) locks the year as the user's, "own_year" (the run
         # rule's own series, ``label_target``) as the rule's (``Series.year_locked_by``)
         return ("owner_own_year" if _owns_run(item) else "owner_year", item.run_year)
+    from . import run_match
+
+    if library is not None and library.kind == KIND_COMIC and (decided := run_match.stored_target(item)) is not None:
+        return decided  # the run matcher's decision, or the user's pick among its candidates
     if library is None or library.kind == KIND_MANGA or _stand_in(db, item, comic).format not in VOLUME_FORMATS:
         return None
     key = _key_of(item, comic)
@@ -1656,8 +1666,16 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
         library = db.get(Library, item.library_id) if item.library_id else None
         if library is not None and library.kind in (KIND_COMIC, KIND_MANGA):
             edited -= {"library_id", KEEP_LIBRARY}  # "this is a book": it goes to Books (fit_library_to_book)
+    if "run_choice" in changes:  # the user's pick among the run matcher's candidates ("" = none)
+        from . import run_match
+
+        run_match.set_choice(db, item, changes["run_choice"])
     item.edited_json = json.dumps(sorted(edited))
     _follow_manga(db, item, item.comic, edited - {"format"} if "library_id" in changes else edited)
+    if item.comic is not None:
+        from . import run_match
+
+        run_match.refresh(db, item, item.comic)  # the proposal changed: the matcher is asked again
     refresh_destination(db, item)
     if was_book and not _joins_library_book(db, item, item.comic):
         propose(db, item.comic)  # 0.64: a title or author typed apart from the library book: a book of its own
@@ -1739,7 +1757,7 @@ def _move_back(src: Path, dest: Path, before: "safe_move.Stamp | None") -> bool:
 
 
 def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False,
-               with_book: int | None = None) -> None:
+               with_book: int | None = None, allow_mismatch: bool = False) -> None:
     """Moves an accepted Dump file into its library. ``with_book``: the comic id of its book's lead,
     accepted just before in the same job (``dump_book_frames.accept_order``): a file of that book that is not a
     library book's other format by ISBN or title and author joins it (``dump_books.planned_join``)."""
@@ -1782,6 +1800,11 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
         match = library_match(db, comic, full=True)
         if match is not None:
             raise DuplicateFileError(match.message)
+    from . import run_match
+
+    # the run matcher is asked again against the library as it is now: an uncertain answer waits for the user's
+    # pick, a run the file cannot belong to for "accept anyway" (``allow_mismatch``)
+    run_match.before_accept(db, item, comic, allow_mismatch=allow_mismatch)
     target = accept_target(db, item, comic)  # 0.44: the run its Dump frame shows (read while still in the Dump)
     joins = attach_to = planned = None
     carried: list[int] = []
@@ -1917,7 +1940,11 @@ def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Libr
         comic.reading_direction = default_direction(library)
     if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
         comic.collected_status = "pending"
+    from . import run_match
+
+    run_match.name_for_run(db, item, comic, target)  # an edition filed into its run keeps its line name
     assign_series(db, comic, library, target=target)
+    run_match.after_accept(db, item, comic)
     _keep_run_info(db, item, comic)
     item.status = "applied"
     item.message = None

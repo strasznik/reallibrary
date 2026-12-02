@@ -577,7 +577,7 @@ def _fresh(db, obj) -> bool:
 # params must be equal; a retry keeps its own row (never merged, never merged into).
 MERGE_LISTS = {"scan_paths": ("paths",), "article_import": ("paths",), "write_comicinfo": ("comic_ids",), "dump_analyze": ("comic_ids",),
                "cover_sizes": ("comic_ids",), "read_retry": ("comic_ids",),
-               "dump_apply": ("item_ids", "write_comicinfo_items", "allow_duplicates", "as_versions"),
+               "dump_apply": ("item_ids", "write_comicinfo_items", "allow_duplicates", "as_versions", "allow_runs"),
                "book_quality": ("comic_ids",)}
 
 
@@ -2804,7 +2804,8 @@ def _dump_apply(ctx: JobContext, params: dict) -> str:
                 source = item.comic.path if item.comic else None
                 try:
                     apply_item(db, item, allow_duplicate=item.id in set(params.get("allow_duplicates", [])),
-                               with_book=leads.get(item.id))
+                               with_book=leads.get(item.id),
+                               allow_mismatch=item.id in set(params.get("allow_runs", [])))
                     db.commit()
                     # the alternate covers of its Dump series folder ("Covers") join its series
                     dump_extras.after_accept(db, item.comic_id, source)
@@ -2832,6 +2833,14 @@ def _dump_apply(ctx: JobContext, params: dict) -> str:
                     ctx.fail_item(item_id, str(exc))
                     failed += 1
             ctx.update(progress=len(items))
+            if applied:  # the proposals still in the Dump for the same titles are asked again: the library changed
+                from .services import run_match
+
+                titles = {(c.library_id, run_match.M.line_of(c.series_name or "").head): c.series_name
+                          for c in (db.get(Comic, comic_id) for _, comic_id in applied) if c is not None}
+                for (library_id, _), name in titles.items():
+                    run_match.refresh_title(db, library_id, name)
+                db.commit()
             if ok and follow_up:
                 request_follow_up(db, [comic_id for _, comic_id in applied])
             elif ok:

@@ -204,6 +204,10 @@ def test_accepting_another_run_is_not_blocked_by_the_duplicate_gate(libs):  # no
     with session_scope() as db:
         item = db.get(OrganizeItem, item_id)
         assert organizer.library_match(db, item.comic, full=True) is None  # other bytes and pages
+        from app.services import run_match
+
+        run_match.refresh(db, item, item.comic)  # no year and two runs: the matcher asks, the user picks one
+        run_match.set_choice(db, item, run_match.card(db, item)["candidates"][0]["choice"])
         organizer.apply_item(db, item)  # no DuplicateFileError
         assert item.status == "applied" and not db.get(Comic, item.comic_id).library.is_dump
 

@@ -226,6 +226,15 @@ def test_undated_omnibuses_join_the_tpb_run_not_the_issues(libs):  # noqa: F811
         ids = [c.id for c in omnis]
         items = [db.scalar(select(organizer.OrganizeItem.id).where(organizer.OrganizeItem.comic_id == i)) for i in ids]
         issues_id, run_id = issues.id, run.id
+    # their collected lists are not read yet and two series could be theirs: the matcher asks, the user picks
+    with session_scope() as db:
+        from app.services import run_match
+
+        for item_id in items:
+            item = db.get(organizer.OrganizeItem, item_id)
+            run_match.refresh(db, item, item.comic)
+            if run_match.uncertain(item):
+                run_match.set_choice(db, item, f"s:{run_id}")
     _batch_accept(items)
     with session_scope() as db:
         assert {db.get(Comic, i).series_id for i in ids} == {run_id}

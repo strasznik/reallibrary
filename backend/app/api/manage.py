@@ -23,7 +23,7 @@ from ..locks import (BEING_MOVED, DUMP_BUSY, DUMP_LOCK, DUMP_LOCK_WAIT, BeingMov
 from ..models import Comic, DuplicateGroup, Job, Library, OrganizeItem, TrashItem, User, utcnow
 from ..security import current_user, require_admin
 from ..services.comicvine import ComicVine, ComicVineError
-from ..services import book_pages, dump_actions, dump_attachments, dump_cache, dump_extras, hashes, magazines
+from ..services import book_pages, dump_actions, dump_attachments, dump_cache, dump_extras, hashes, magazines, run_match
 from ..services.safe_move import file_name_limit, fit_name
 from ..services.organizer import (
     BOOK_TYPE_AI,
@@ -173,6 +173,9 @@ def _item_dict(item: OrganizeItem | None, comic: Comic, db: Session | None = Non
         # 0.64: the library book this file joins on accept (another format), or the 0.59 version box above (same one)
         "library_book": library_book,
         **_run_info(db, item, group, existing),
+        # a series is a run: the matcher's answer (the decided run with its reasons, or the candidates of an
+        # uncertain one and the user's pick), and what speaks against the target run (services/run_match.py)
+        "match": run_match.card(db, item),
         "series_universe": _series_universe(db, existing) if (item.format if item else comic.format) == "book" else None,
         "comic": comic_summary(comic) | {"file_size": comic.file_size, "path": comic.path, "quality": quality_dict(comic),
                                          "original_date": original_date(comic),
@@ -517,6 +520,8 @@ class ItemEdit(BaseModel):
     author: str | None = None  # 0.56: a book's author(s), ";" between people ("" = the file's own authors)
     own_book: bool | None = None  # 0.66: true = not joined as a quality version of the library book on accept
     universe: str | None = None  # 0.79: a book's universe ("" = none of the user's; services/book_universes.py)
+    # the user's pick among the run matcher's candidates: "s:<series id>", "y:<start year>", "" = none
+    run_choice: Annotated[str, Field(max_length=24, pattern=r"^(|s:\d{1,12}|y:\d{4})$")] | None = None
 
 
 def _check_edit(db: Session, item: OrganizeItem, changes: dict) -> None:
@@ -996,6 +1001,8 @@ class ApplyIn(BaseModel):
     # items whose metadata is embedded into the file after moving (CBR/CB7 are converted to CBZ)
     write_comicinfo_items: IdList = []
     allow_duplicates: IdList = []  # item ids the user wants imported although the comic is already in the library
+    # item ids accepted although the file cannot belong to the run of its target series ("accept anyway")
+    allow_runs: IdList = []
     # 0.50: the user confirmed accepting frames the AI has not checked for series runs yet
     unchecked_ok: bool = False
     # 0.59: "item_id:book_id": the file joins that library book as another quality version of its format
@@ -1016,8 +1023,11 @@ def apply_items(body: ApplyIn, db: Session = Depends(get_db), user: User = Depen
     bad = [i for i in items if not i.dest_path]
     if bad:
         raise HTTPException(400, "Some items have no target library selected.")
+    # a file whose run the matcher is uncertain about waits for the user's pick on its card: never accepted blind
+    waiting = [i for i in items if run_match.uncertain(i)]
+    items = [i for i in items if i not in waiting]
     if not items:
-        return {"queued": 0}
+        return {"queued": 0, "uncertain": len(waiting)} if waiting else {"queued": 0}
     ids = {i.id for i in items}
     if not body.unchecked_ok:
         from ..services import run_check
@@ -1025,11 +1035,12 @@ def apply_items(body: ApplyIn, db: Session = Depends(get_db), user: User = Depen
         unchecked = run_check.unchecked_frames(db, sorted(ids))
         if unchecked:  # 0.50: an unchecked frame is accepted only after a confirm
             raise HTTPException(428, run_check.UNCHECKED)
-    return {"queued": len(items), "job_id": jobs.enqueue("dump_apply", {
+    return {"queued": len(items), "uncertain": len(waiting), "job_id": jobs.enqueue("dump_apply", {
         "by": user.username,
         "item_ids": sorted(ids),
         "write_comicinfo_items": sorted(set(body.write_comicinfo_items) & ids),
         "allow_duplicates": sorted(set(body.allow_duplicates) & ids),
+        "allow_runs": sorted(set(body.allow_runs) & ids),
         "as_versions": sorted(f"{i}:{b}" for i, b in book_versions.parse_pairs(body.as_versions).items() if i in ids),
     }, dedupe=False, by_owner=True)}
 

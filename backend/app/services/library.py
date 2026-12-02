@@ -1067,6 +1067,14 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
     current = db.get(Series, comic.series_id) if comic.series_id else None
     if current is not None and current.library_id != library.id:
         current = None
+    from . import run_match
+
+    if not manual and target is None and run_match.stays_in_run(comic, current, name):
+        # filed into its run under its line name ("Example Hero by Ann Writer" in "Example Hero (2011)"): no
+        # scan, match or sidecar takes it out again; the series name is the run's
+        if comic.series_name != current.name:
+            comic.series_name = current.name
+        return
     if current is not None and not manual and target is None and (
             series_rules.holds(current) or comic.special or series_rules.comic_held(comic)):
         # 0.46 (``series_rules``): a series somebody decided (the user's name or start year, a merge pin,
