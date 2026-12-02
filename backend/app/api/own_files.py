@@ -31,7 +31,7 @@ from .videos import _view_headers
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["own files"])
 
-Kind = Literal["video", "series", "comic", "article"]
+Kind = Literal["video", "series", "comic", "article", "watch_later"]
 
 
 def _entity(db: Session, kind: str, entity_id: int):

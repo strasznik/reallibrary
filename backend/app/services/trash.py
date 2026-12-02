@@ -53,7 +53,7 @@ def cover_version(item: TrashItem) -> str:
     stamp = int(item.trashed_at.replace(tzinfo=timezone.utc).timestamp() * 1000) if item.trashed_at else 0
     return f"{stamp}-{item.comic_id or 0}-{item.variant_id or 0}" + (f"-a{item.audiobook_id}" if item.audiobook_id else "") \
         + (f"-v{item.video_id}" if item.video_id else "") + (f"-p{item.podcast_id}" if item.podcast_id else "") \
-        + (f"-a{item.article_id}" if item.article_id else "")
+        + (f"-a{item.article_id}" if item.article_id else "") + (f"-w{item.watch_id}" if item.watch_id else "")
 
 
 def retention_days(db: Session) -> int:
@@ -476,6 +476,27 @@ def _delete_item(db: Session, item: TrashItem, action: str) -> int:
         db.delete(item)
         db.flush()
         return freed
+    if item.watch_id:  # an EXPERIMENTAL Watch later video (its folder) and its row
+        from ..models import WatchVideo
+        from .watch_later import delete_files as delete_watch_files, drop_thumb
+
+        if owned:
+            try:
+                freed = delete_watch_files(item)
+            except OSError as exc:
+                log.warning("Cannot delete %s: %s", item.trash_path, exc)
+                raise
+            _remove_empty_dirs(Path(item.trash_path).parent, settings_store.trash_dir(db))
+        audit.record(action, None, item.file_name, item.trash_path, None, original=item.original_path,
+                     watch=item.watch_id)
+        cover_file(item.id).unlink(missing_ok=True)
+        wv = db.get(WatchVideo, item.watch_id)
+        if wv is not None and wv.trashed and wv.path == item.trash_path:  # ids come back: only its own row
+            drop_thumb(wv)
+            db.delete(wv)  # watched states go with it
+        db.delete(item)
+        db.flush()
+        return freed
     if item.podcast_id:  # a podcast (its folder) and its row; or one episode's video
         from ..models import Podcast
         from .podcasts import delete_files as delete_podcast_files, forget_file, is_file_item
@@ -658,6 +679,11 @@ def _restore_item(db: Session, item: TrashItem, commit: bool) -> Comic | None:
         from .articles import restore as restore_article
 
         restore_article(db, item)
+        return None
+    if item.watch_id:  # a Watch later video's folder back where it was
+        from .watch_later import restore as restore_watch
+
+        restore_watch(db, item)
         return None
     if item.podcast_id:  # a podcast's folder (or one episode's video) back where it was
         from .podcasts import restore as restore_podcast
@@ -894,12 +920,12 @@ def untracked_files(db: Session, limit: int = UNTRACKED_LIMIT) -> dict:
     root = settings_store.trash_dir(db)
     known: set[str] = set()
     folders: list[str] = []  # a trashed audiobook folder: every file inside is its own
-    for path, audiobook_id, video_id, podcast_id, article_id in db.execute(select(
+    for path, audiobook_id, video_id, podcast_id, article_id, watch_id in db.execute(select(
             TrashItem.trash_path, TrashItem.audiobook_id, TrashItem.video_id, TrashItem.podcast_id,
-            TrashItem.article_id)):
+            TrashItem.article_id, TrashItem.watch_id)):
         p = Path(path)
         known.update({str(p), str(sidecar.sidecar_path(p)), str(companion_for(p, Path("x.txt")))})
-        if audiobook_id or video_id or podcast_id or article_id:  # a video course's folder too (an attachment item is a file: in ``known``)
+        if audiobook_id or video_id or podcast_id or article_id or watch_id:  # a video course's folder too (an attachment item is a file: in ``known``)
             folders.append(str(p).rstrip("/") + "/")
     items: list[dict] = []
     count = size = 0

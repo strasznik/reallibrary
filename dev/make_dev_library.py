@@ -226,10 +226,37 @@ def _build_article(path: Path, entry: dict) -> Path:
     return path
 
 
+def _build_watch(path: Path, entry: dict) -> Path:
+    """An EXPERIMENTAL Watch later video folder as the app writes it (``path`` is its ``watch.json``): the 30-second
+    test pattern as ``video.mp4``, subtitles in the video's language, a thumbnail and the record. Made-up text and a
+    made-up 11-character id only (no real video)."""
+    w = entry["watch"]
+    folder = path.parent
+    videofiles.make_video(folder / "video.mp4")
+    Image.new("RGB", (640, 360), _color(w["title"])).save(folder / "thumbnail.jpg", "JPEG")
+    subs = []
+    if w.get("subtitles"):
+        name = f"subtitles.{w.get('language', 'en')}{'.auto' if w.get('auto') else ''}.srt"
+        cues = [line.strip() for line in w["subtitles"].split(".") if line.strip()]
+        text = "".join(f"{i}\n00:00:{(i - 1) * 3:02d},000 --> 00:00:{i * 3 - 1:02d},500\n{c}.\n\n" for i, c in enumerate(cues, 1))
+        (folder / name).write_text(text, encoding="utf-8")
+        subs.append({"lang": w.get("language", "en"), "source": "youtube_auto" if w.get("auto") else "youtube", "file": name})
+    record = {"uid": hashlib.sha1(w["video_id"].encode()).hexdigest()[:32], "video_id": w["video_id"],
+              "url": f"https://www.youtube.com/watch?v={w['video_id']}", "title": w["title"], "channel": w.get("channel"),
+              "description": w.get("description"), "duration_s": 30.0, "upload_date": w.get("upload_date"),
+              "language": w.get("language", "en"), "quality": 1080, "width": 320, "height": 240, "vcodec": "avc1",
+              "acodec": None, "file": "video.mp4", "subtitles": subs, "thumbnail": "thumbnail.jpg",
+              "saved_at": w.get("saved_at"), "summary": None, "app": "RealLibrary DEV placeholder"}
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return path
+
+
 def build(entry: dict, root: Path) -> Path:
     path = root / entry["path"]
     path.parent.mkdir(parents=True, exist_ok=True)
     ext = _ext(path.name)
+    if entry.get("watch"):  # an EXPERIMENTAL Watch later video (the wizard's "Turn on Watch later?")
+        return _build_watch(path, entry)
     if entry.get("article"):  # a saved article waiting in the Articles inbox (the wizard's "Turn on Articles?")
         return _build_article(path, entry)
     title = path.name[: len(path.name) - len(ext)] if ext else path.name

@@ -19,6 +19,9 @@ import { MoveDialog, MovePanel, useLibraryMoves } from "../../components/Library
 import { otherOpenMove } from "../../libraryMove";
 import { DETECTION_LABELS, DETECTION_SETTINGS, detectionText, IN_PLACE_REASON } from "../../libraryMode";
 
+/** kinds the app writes into: never "left in place" (saved articles, EXPERIMENTAL Watch later videos) */
+const ALWAYS_MANAGED: string[] = ["article", "watch_later"];
+
 // --- libraries ----------------------------------------------------------------------
 
 function Libraries() {
@@ -124,15 +127,15 @@ function Libraries() {
           </label>
           <label className="field">
             <span>{t("Files")}</span>
-            <select value={form.kind === "article" ? "managed" : form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}
-                    disabled={form.kind === "article"}>
+            <select value={ALWAYS_MANAGED.includes(form.kind) ? "managed" : form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}
+                    disabled={ALWAYS_MANAGED.includes(form.kind)}>
               <option value="managed">{t("Organised by the app")}</option>
-              {form.kind !== "article" && <option value="in_place">{t("Left in place")}</option>}
+              {!ALWAYS_MANAGED.includes(form.kind) && <option value="in_place">{t("Left in place")}</option>}
             </select>
           </label>
           <label className="field">
             <span>{t("Type")}</span>
-            <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value, ...(e.target.value === "article" ? { mode: "managed" } : {}) })}>
+            <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value, ...(ALWAYS_MANAGED.includes(e.target.value) ? { mode: "managed" } : {}) })}>
               <option value="comic">{t("Comics")}</option>
               <option value="manga">{t("Manga")}</option>
               <option value="artbook">{t("Artbooks")}</option>
@@ -142,6 +145,7 @@ function Libraries() {
               <option value="magazine">{t("Magazines")}</option>
               <option value="podcast">{t("Podcasts")}</option>
               {(form.kind === "article" || !libs?.some((l) => l.kind === "article")) && <option value="article">{t("Articles")}</option>}
+              {(form.kind === "watch_later" || !libs?.some((l) => l.kind === "watch_later")) && <option value="watch_later">{t("Watch later (experimental)")}</option>}
             </select>
           </label>
         </div>
@@ -149,6 +153,12 @@ function Libraries() {
           <p className="small muted" id="articles">
             {t("Articles: saved web pages to read later (one per install, always organised by the app). The library gets an Inbox folder: a Markdown (.md) or MHTML (.mhtml) file dropped there is saved as an article. Pages are saved from their address on the library's page or with the “Save to RealLibrary” button (My account).")}
           </p>
+        )}
+        {form.kind === "watch_later" && (
+          <div className="alert small" id="watch-later" data-testid="watch-later-warning">
+            <p><b>{t("Experimental: Watch later downloads videos from YouTube.")}</b></p>
+            <p>{t("An administrator saves a YouTube video (its address, or the “Save to RealLibrary” button on the video) and the server downloads it with yt-dlp, with its subtitles, into this library (one per install, always organised by the app). Downloading this way may be against YouTube's terms of service and, depending on the video and where you live, the law: check both. You are responsible for using it. Adding the library switches the downloads on (Admin → Settings → Watch later turns them off).")}</p>
+          </div>
         )}
         <p className="small muted" id="podcasts">
           {t("Podcasts are optional: add a library of the type Podcasts to use them. One folder = one podcast; its audio and video files are the episodes. The app downloads nothing: you put the files in (the folder, Dump/Podcasts, or “Add episodes” on a podcast's page).")}
@@ -313,6 +323,7 @@ function LibraryRow({
           <option value="magazine">{t("Magazines")}</option>
           <option value="podcast">{t("Podcasts")}</option>
           <option value="article">{t("Articles")}</option>
+          <option value="watch_later">{t("Watch later (experimental)")}</option>
         </select>
       )}
       <span className="muted small nowrap">
@@ -324,7 +335,9 @@ function LibraryRow({
               ? tn(lib.comic_count, "{n} podcast", "{n} podcasts")
               : lib.kind === "article" && !lib.is_dump
                 ? tn(lib.comic_count, "{n} article", "{n} articles")
-                : tn(lib.comic_count, "1 file in the library", "{n} files in the library")}
+                : lib.kind === "watch_later" && !lib.is_dump
+                  ? tn(lib.comic_count, "{n} video", "{n} videos")
+                  : tn(lib.comic_count, "1 file in the library", "{n} files in the library")}
       </span>
       {!lib.exists && <span className="warn-text small">{t("folder does not exist")}</span>}
       {!lib.enabled && <span className="muted small nowrap">{t("switched off")}</span>}
@@ -376,9 +389,11 @@ function LibraryModeLine({ lib, onSave, onScan }: { lib: AdminLibrary; onSave: (
       <label className="row gap-s center-v">
         <span className="muted">{t("Files")}</span>
         <select value={lib.mode ?? "managed"} onChange={(e) => onSave({ mode: e.target.value as AdminLibrary["mode"] })} aria-label={t("How the app treats the files of {name}", { name: lib.name })}
-                disabled={lib.kind === "article"} title={lib.kind === "article" ? t("An Articles library is always managed: the app writes every article it saves into it") : undefined}>
+                disabled={ALWAYS_MANAGED.includes(lib.kind)}
+                title={lib.kind === "article" ? t("An Articles library is always managed: the app writes every article it saves into it")
+                  : lib.kind === "watch_later" ? t("A Watch later library is always managed: the app writes every video it downloads into it") : undefined}>
           <option value="managed">{t("Organised by the app")}</option>
-          {(lib.kind !== "article" || inPlace) && <option value="in_place">{t("Left in place")}</option>}
+          {(!ALWAYS_MANAGED.includes(lib.kind) || inPlace) && <option value="in_place">{t("Left in place")}</option>}
         </select>
       </label>
       {inPlace && (

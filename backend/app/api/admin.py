@@ -306,6 +306,13 @@ def save_settings(body: dict, db: Session, request: Request | None = None) -> di
                 raise HTTPException(400, "max_upload_gb: a number is required") from None
         if key == "trash_path":
             value = _check_trash_path(db, value)
+        if key.startswith("watch_later_"):  # EXPERIMENTAL Watch later (services/watch_later.py)
+            from ..services import watch_later
+
+            try:
+                value = watch_later.check_setting(key, value)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
         if key == "default_palette" and value not in settings_store.PALETTES:
             raise HTTPException(400, "default_palette: paper, graphite, sage or dusk")
         if key == "book_source":  # 0.46 (was metadata_source {"book": ...}); comics follow metadata_order
@@ -1081,12 +1088,22 @@ def add_library(body: LibraryIn, db: Session = Depends(get_db), user: User = Dep
             raise HTTPException(400, articles.IN_PLACE_REFUSED)
         if articles.has_library(db):
             raise HTTPException(400, articles.ONE_LIBRARY)
+    if kind == "watch_later":  # EXPERIMENTAL Watch later (services/watch_later.py): one library, always managed
+        from ..services import watch_later
+
+        if mode == LIBRARY_IN_PLACE:
+            raise HTTPException(400, watch_later.IN_PLACE_REFUSED)
+        if watch_later.has_library(db):
+            raise HTTPException(400, watch_later.ONE_LIBRARY)
     if body.sort_order is None:  # new libraries go last
         body.sort_order = (db.scalar(select(func.max(Library.sort_order)).where(Library.is_dump.is_(False))) or 0) + 1
     lib = Library(name=body.name.strip(), path=_check_path(db, body.path, mode=mode), kind=kind,
                   sort_order=body.sort_order, enabled=body.enabled if body.enabled is not None else True,
                   mode=mode, change_detection=body.change_detection or "auto")
     db.add(lib)
+    if kind == "watch_later":  # adding it is the administrator's yes to the experimental downloads (Settings turns
+        # them off again)
+        settings_store.set_setting(db, "watch_later_download", True)
     db.commit()
     if kind == "podcast" and mode == LIBRARY_MANAGED:  # an optional kind's Dump folder (Dump/Podcasts) comes with its first library
         from ..services.library import missing_dump_hints
@@ -1185,6 +1202,10 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
             from ..services.articles import IN_PLACE_REFUSED
 
             raise HTTPException(400, IN_PLACE_REFUSED)
+        if "watch_later" in (lib.kind, body.kind):
+            from ..services.watch_later import IN_PLACE_REFUSED as WATCH_IN_PLACE
+
+            raise HTTPException(400, WATCH_IN_PLACE)
         from ..services import library_move
 
         if library_move.open_move(db, lib.id) is not None or library_move.library_busy(lib.id):
@@ -1205,16 +1226,17 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
         rescan = True
     force = False
     if body.kind in LIBRARY_KINDS and body.kind != lib.kind and not lib.is_dump \
-            and ({KIND_AUDIOBOOK, "video", "podcast", "article"} & {lib.kind, body.kind}):
+            and ({KIND_AUDIOBOOK, "video", "podcast", "article", "watch_later"} & {lib.kind, body.kind}):
         # audiobooks, video courses, podcasts and articles are rows of their own: a library holding comics,
         # audiobooks, courses, podcasts or articles keeps its kind
-        from ..models import Article, Audiobook, Podcast, VideoCourse
+        from ..models import Article, Audiobook, Podcast, VideoCourse, WatchVideo
 
         holds = db.scalar(select(Comic.id).where(Comic.library_id == lib.id).limit(1)) is not None \
             or db.scalar(select(Audiobook.id).where(Audiobook.library_id == lib.id).limit(1)) is not None \
             or db.scalar(select(VideoCourse.id).where(VideoCourse.library_id == lib.id).limit(1)) is not None \
             or db.scalar(select(Podcast.id).where(Podcast.library_id == lib.id).limit(1)) is not None \
-            or db.scalar(select(Article.id).where(Article.library_id == lib.id).limit(1)) is not None
+            or db.scalar(select(Article.id).where(Article.library_id == lib.id).limit(1)) is not None \
+            or db.scalar(select(WatchVideo.id).where(WatchVideo.library_id == lib.id).limit(1)) is not None
         if body.kind == "article":
             from ..services import articles
 
@@ -1222,6 +1244,15 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
                 raise HTTPException(400, articles.IN_PLACE_REFUSED)
             if articles.has_library(db):
                 raise HTTPException(400, articles.ONE_LIBRARY)
+        if body.kind == "watch_later":
+            from ..services import watch_later
+
+            if lib.in_place:
+                raise HTTPException(400, watch_later.IN_PLACE_REFUSED)
+            if watch_later.has_library(db):
+                raise HTTPException(400, watch_later.ONE_LIBRARY)
+        if holds and "watch_later" in (lib.kind, body.kind):
+            raise HTTPException(400, "A library holding files cannot switch to or from Watch later; add a new library instead")
         if holds and "article" in (lib.kind, body.kind):
             raise HTTPException(400, "A library holding files cannot switch to or from Articles; add a new library instead")
         if holds:

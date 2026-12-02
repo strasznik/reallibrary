@@ -108,6 +108,9 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   article_import: ["articles", "article", "libraries"],
   // a web page saved from its address or by the bookmarklet, or an article's pictures stored
   article_fetch: ["articles", "article", "libraries"],
+  // EXPERIMENTAL Watch later: a video downloaded (the list, its page, the library counts); its AI summary
+  watch_later_download: ["watch-later", "watch-later-video", "libraries"],
+  watch_later_summary: ["watch-later-video"],
   pdf_recount: [...LIBRARY, ...DUMP],
   // e-books read by older versions: their estimated pages
   book_pages: [...LIBRARY, ...DUMP, "duplicates"],

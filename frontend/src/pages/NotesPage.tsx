@@ -3,7 +3,7 @@
 // whose entry is gone ("orphaned": re-attach or forget the record; the files stay) or whose lesson / chapter was
 // renamed (attached on the course's page). Opening the page reads the own folders to count their files.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clapperboard, FileText, Layers, NotebookPen, ScrollText, Search } from "lucide-react";
+import { Clapperboard, FileText, Layers, MonitorPlay, NotebookPen, ScrollText, Search } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
@@ -19,10 +19,11 @@ function KindIcon({ kind }: { kind: string }) {
   if (kind === "video") return <Clapperboard size={16} />;
   if (kind === "series") return <Layers size={16} />;
   if (kind === "article") return <ScrollText size={16} />;
+  if (kind === "watch_later") return <MonitorPlay size={16} />;
   return <FileText size={16} />;
 }
 
-const KIND_LABEL: Record<string, string> = { series: "A series", comic: "An item", video: "Video course", article: "An article" };
+const KIND_LABEL: Record<string, string> = { series: "A series", comic: "An item", video: "Video course", article: "An article", watch_later: "A saved video" };
 
 export default function NotesPage() {
   const qc = useQueryClient();

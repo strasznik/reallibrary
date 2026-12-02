@@ -169,3 +169,35 @@ def test_browsing_articles_never_touches_the_library_files(libs, touched):  # no
             assert not touched, (url, touched[0][0], touched[0][1], touched[0][2])
         assert client.get(f"/api/articles/{aid}/content", headers=H).status_code == 200
         assert touched  # opening the text is the one read (the check above would miss nothing then)
+
+
+def test_browsing_watch_later_never_touches_the_library_files(libs, touched, monkeypatch):  # noqa: F811
+    """EXPERIMENTAL Watch later: the list (every filter, the search), a video's detail, its thumbnail (from the
+    thumbnails cache) and the sidebar answer from the database; only playing or downloading the file reads its folder."""
+    from app.main import app
+    from app.services import video_youtube as vy
+    from app.services import watch_later as wl
+
+    from app import jobs
+    from tests.test_watch_later import Ctx, FakeYtdlp, _queue_only, _save, watch_library
+
+    monkeypatch.setattr(jobs, "enqueue", _queue_only)  # the test runs the download itself
+    fake = FakeYtdlp()
+    monkeypatch.setattr(vy, "_runner", fake.meta)
+    monkeypatch.setattr(vy, "MIN_GAP_S", 0.0)
+    monkeypatch.setattr(wl, "_download_runner", fake.download)
+    with watch_library(libs):
+        client = _admin_client(app)
+        wid = _save(client)["id"]
+        with session_scope() as db:
+            wl.run_download(db, Ctx(), {"watch_id": wid})
+        client.get("/api/libraries", headers=H)  # the folder check, remembered for 15 minutes
+        detail = client.get(f"/api/watch-later/{wid}", headers=H).json()
+        del touched[:]
+        for url in ("/api/watch-later", "/api/watch-later?filter=unwatched", "/api/watch-later?filter=watched",
+                    "/api/watch-later?q=tide", f"/api/watch-later/{wid}", detail["thumb_url"], "/api/libraries"):
+            res = client.get(url, headers=H)
+            assert res.status_code == 200, (url, res.status_code, res.text[:200])
+            assert not touched, (url, touched[0][0], touched[0][1], touched[0][2])
+        assert client.get(detail["video_url"], headers={**H, "Range": "bytes=0-3"}).status_code == 206
+        assert touched  # playing the file is the read (the check above would miss nothing then)

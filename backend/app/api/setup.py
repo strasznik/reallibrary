@@ -182,6 +182,10 @@ class FinishIn(BaseModel):
     # the Articles question: {"enabled": bool, "fetch": bool, "path": optional folder}; missing = not asked (nothing
     # made). Yes: an Articles library (always managed) with its inbox, and the setting article_fetch
     articles: dict | None = None
+    # the EXPERIMENTAL Watch later question: {"enabled": bool, "style": "study" | "video", "path": optional folder};
+    # missing = not asked. Yes: a Watch later library (always managed) and the settings watch_later_download (on) and
+    # watch_later_style
+    watch_later: dict | None = None
 
 
 HTTPS_CHOICES = ("off", "self_signed", "proxy")
@@ -224,6 +228,7 @@ def _finish(body: FinishIn, request: Request, db: Session, user: User, created: 
             raise HTTPException(400, f"{key}: true or false is required")
     extras = _checked_extras(body, db, request)  # checked before anything is made (a refused Finish changes nothing)
     libraries, article_fetch = _with_articles(body)
+    libraries, watch_settings = _with_watch_later(body, libraries)
     current = list(db.scalars(select(Library)))
     try:
         plan = svc.plan_libraries(libraries, body.dump_path, body.trash_path,
@@ -279,6 +284,7 @@ def _finish(body: FinishIn, request: Request, db: Session, user: User, created: 
     settings.update(extras["settings"])
     if article_fetch is not None:
         settings["article_fetch"] = article_fetch
+    settings.update(watch_settings)
     # the panel's checks (400 on a bad value, the session then rolled back), stored without a commit
     before = admin.save_settings(settings, db, request)
     if extras["smtp"] is not None:
@@ -323,6 +329,29 @@ def _finish(body: FinishIn, request: Request, db: Session, user: User, created: 
     https = _apply_https(body.https, request)
     return {"done": True, "scan": "now" if body.scan_now else "tonight", "job_id": job_id, "https": https,
             "samples": samples}
+
+
+def _with_watch_later(body: FinishIn, libraries: list) -> tuple[list, dict]:
+    """The libraries with the Watch later library when its experimental question was answered yes (never from the list
+    of kinds), and the settings that answer stores."""
+    from ..models import KIND_WATCH
+    from ..services import watch_later
+
+    libraries = [e for e in libraries if not (isinstance(e, dict) and e.get("kind") == KIND_WATCH)]
+    answer = body.watch_later
+    if answer is None:
+        return libraries, {}
+    if not isinstance(answer, dict) or not isinstance(answer.get("enabled"), bool):
+        raise HTTPException(400, "watch_later: enabled true or false is required")
+    if not answer["enabled"]:
+        return libraries, {}
+    style = answer.get("style", watch_later.STYLES[0])
+    if style not in watch_later.STYLES:
+        raise HTTPException(400, "watch_later: style " + " or ".join(watch_later.STYLES))
+    path = str(answer.get("path") or "").strip() or svc.prefills()["watch_later_path"]
+    libraries.append({"kind": KIND_WATCH, "name": "Watch later", "path": path, "enabled": True,
+                      "mode": "managed", "language": body.language})
+    return libraries, {"watch_later_download": True, "watch_later_style": style}
 
 
 def _with_articles(body: FinishIn) -> tuple[list, bool | None]:

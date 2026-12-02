@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import install_language, settings_store
 from ..config import get_config
-from ..models import (KIND_ARTBOOK, KIND_ARTICLE, KIND_AUDIOBOOK, KIND_BOOK, KIND_COMIC, KIND_MAGAZINE, KIND_MANGA, KIND_PODCAST,
+from ..models import (KIND_WATCH, KIND_ARTBOOK, KIND_ARTICLE, KIND_AUDIOBOOK, KIND_BOOK, KIND_COMIC, KIND_MAGAZINE, KIND_MANGA, KIND_PODCAST,
                       KIND_VIDEO, LIBRARY_IN_PLACE, LIBRARY_KINDS, LIBRARY_MANAGED, LIBRARY_MODES)
 
 log = logging.getLogger(__name__)
@@ -53,6 +53,7 @@ def _kind_folders() -> dict[str, tuple[str, ...]]:
         KIND_MAGAZINE: tuple(dict.fromkeys(DUMP_HINTS["Magazines"] + LIBRARY_FOLDERS)),
         KIND_PODCAST: ("podcasts", "podcast", "podcasty"),  # = podcasts.LIBRARY_FOLDERS
         KIND_ARTICLE: ("articles", "article", "artykuly", "artykuły"),  # = articles.LIBRARY_FOLDERS
+        KIND_WATCH: ("watch later", "watch-later", "watchlater", "do obejrzenia"),  # = watch_later.LIBRARY_FOLDERS
         "dump": ("dump", "inbox"),
         "trash": ("_trash", "trash"),
     }
@@ -290,6 +291,8 @@ def prefills() -> dict:
                       for kind, name, folder, _order in DEFAULT_LIBRARIES + OPTIONAL_LIBRARIES],
         # Articles: asked by a question of its own (yes/no), never in the list of library kinds
         "articles_path": str(lib / "Articles"),
+        # EXPERIMENTAL Watch later: asked by a question of its own (yes/no, off by default)
+        "watch_later_path": str(lib / "Watch later"),
         # Extras: the defaults the extra screens start from
         "ocr_langs": cfg.ocr_langs,  # RC_OCR_LANGS; empty = the wizard offers English + the chosen language
         "ocr_available": ocr_languages(),
@@ -622,7 +625,7 @@ def plan_libraries(libraries: list, dump_path, trash_path, existing: list[tuple[
         lib_mode = entry.get("mode") or mode
         if lib_mode not in LIBRARY_MODES:
             raise SetupError("mode: managed or in_place")
-        if kind == KIND_ARTICLE:  # the app writes every saved article into it: always managed
+        if kind in (KIND_ARTICLE, KIND_WATCH):  # the app writes every saved article / video into it: always managed
             lib_mode = LIBRARY_MANAGED
         chosen.append({"kind": kind, "name": name, "path": _norm(entry.get("path"), name), "mode": lib_mode,
                        **({"language": entry["language"]} if entry.get("language") in ("en", "pl") else {})})
@@ -630,11 +633,13 @@ def plan_libraries(libraries: list, dump_path, trash_path, existing: list[tuple[
         raise SetupError("Choose at least one library")
     if sum(1 for c in chosen if c["kind"] == KIND_ARTICLE) > 1:
         raise SetupError("Only one Articles library")
+    if sum(1 for c in chosen if c["kind"] == KIND_WATCH) > 1:
+        raise SetupError("Only one Watch later library")
     # the Dump files into the other libraries (an Articles library has its own inbox); the trash takes an article
     # deleted from any managed library
-    managed = any(c["mode"] == LIBRARY_MANAGED and c["kind"] != KIND_ARTICLE for c in chosen)
+    managed = any(c["mode"] == LIBRARY_MANAGED and c["kind"] not in (KIND_ARTICLE, KIND_WATCH) for c in chosen)
     dump = _norm(dump_path, "Dump") if managed else None
-    if managed or str(trash_path or "").strip() or any(c["kind"] == KIND_ARTICLE for c in chosen):
+    if managed or str(trash_path or "").strip() or any(c["kind"] in (KIND_ARTICLE, KIND_WATCH) for c in chosen):
         trash = _norm(trash_path, "Trash")
     else:
         trash = Path(os.path.normpath(get_config().data_dir / "trash"))

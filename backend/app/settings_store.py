@@ -271,6 +271,15 @@ def _defaults() -> dict[str, Any]:
         # saved articles (services/articles.py): the server fetches a page and its pictures when the user saves one
         # (the URL field, the bookmarklet); off: no outgoing request at all, only what the browser sent is kept
         "article_fetch": True,
+        # EXPERIMENTAL Watch later (services/watch_later.py): YouTube videos saved by an administrator are downloaded
+        # with yt-dlp. Off by default; the setup wizard's yes (or adding the library) switches it on. Off: nothing is
+        # downloaded, the saved videos stay playable
+        "watch_later_download": False,
+        "watch_later_quality": 1080,  # the highest resolution downloaded (the smaller side: 360 ... 2160)
+        "watch_later_max_mb": 4096,  # one video's size cap in MB (0 = no cap; the free space is checked anyway)
+        "watch_later_style": "study",  # how the list looks by default (study: rows; video: a grid of thumbnails)
+        "watch_later_prompt": "",  # the AI summary's prompt saved as the default ("" = the built-in one)
+        "_watch_later_cookies": {},  # the uploaded cookies file: {"uploaded_at", "lines"} (never its content)
         "_update_available": {},  # the last answer of that check: {"version", "url", "checked_at"}
         "_series_fix_splits": [],  # 1.3: annual splits applied from "Series to put right", for their Undo
         "_cv_deferred": [],  # jobs stopped by the ComicVine limit: [{type, params, after}] (jobs.resume_deferred)

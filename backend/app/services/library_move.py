@@ -3025,6 +3025,12 @@ def known_files(db: Session, library_id: int, source: Path) -> dict[str, int | N
     for art in db.scalars(select(Article).where(Article.library_id == library_id, Article.trashed.is_(False))):
         put(Path(art.path) / MD_NAME, None)  # an article's own text and record (its pictures go with the folder)
         put(Path(art.path) / JSON_NAME, None)
+    from ..models import WatchVideo
+    from .watch_later import JSON_NAME as WATCH_JSON
+
+    for wv in db.scalars(select(WatchVideo).where(WatchVideo.library_id == library_id, WatchVideo.trashed.is_(False),
+                                                  WatchVideo.path.is_not(None))):
+        put(Path(wv.path) / WATCH_JSON, None)  # a Watch later video's record (its files go with the folder)
     return out
 
 
@@ -3042,11 +3048,13 @@ def _flag_missing_items(db: Session, library_id: int) -> int:
     scan would. Only "no such entry" counts (one that cannot be looked at is left alone). A single missing track,
     lesson, subtitle, attachment or episode inside a folder that is there is left to the next scan of the library."""
     n = 0
-    from ..models import Article
+    from ..models import Article, WatchVideo
 
-    for model in (Audiobook, VideoCourse, Podcast, Article):
+    for model in (Audiobook, VideoCourse, Podcast, Article, WatchVideo):
         for item in db.scalars(select(model).where(model.library_id == library_id, model.trashed.is_(False),
                                                    model.missing.is_(False))):
+            if item.path is None:  # a Watch later video not downloaded: no folder
+                continue
             if _lkind_or(item.path, "?") is None:
                 item.missing = True
                 n += 1
@@ -3170,7 +3178,8 @@ def switch_manual(db: Session, move: LibraryMove, accept_missing: bool) -> dict:
 
 # every column that stores an absolute path under a library folder (models.py): rewritten by prefix
 PATH_COLUMNS = (("libraries", "path"), ("comics", "path"), ("comics", "unpack_note"), ("audiobooks", "path"),
-                ("video_courses", "path"), ("podcasts", "path"), ("articles", "path"), ("variant_covers", "path"),
+                ("video_courses", "path"), ("podcasts", "path"), ("articles", "path"), ("watch_videos", "path"),
+                ("variant_covers", "path"),
                 ("own_places", "path"), ("trash_items", "original_path"), ("trash_items", "trash_path"), ("organize_items", "dest_path"))
 # JSON columns that may hold such paths anywhere inside (a trashed lesson's folder, notes waiting to be joined, a
 # stored Dump edit's file stamp, a job's paths: every job, as an interrupted, stopped or failed one may be resumed or
@@ -3236,7 +3245,7 @@ def rewrite_root(db: Session, old: str, new: str) -> dict[str, int]:
 
 # columns of PATH_COLUMNS with a unique index: a row already at a path the switch would give another row
 UNIQUE_PATHS = (("libraries", "path"), ("comics", "path"), ("variant_covers", "path"), ("audiobooks", "path"),
-                ("video_courses", "path"), ("podcasts", "path"), ("articles", "path"))
+                ("video_courses", "path"), ("podcasts", "path"), ("articles", "path"), ("watch_videos", "path"))
 
 
 def path_clash(db: Session, old: str, new: str) -> str | None:

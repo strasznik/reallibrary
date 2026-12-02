@@ -95,14 +95,15 @@ def own_names() -> Names:
 
 
 KIND_VIDEO, KIND_SERIES, KIND_ITEM, KIND_ARTICLE = "video", "series", "comic", "article"
-KINDS = (KIND_VIDEO, KIND_SERIES, KIND_ITEM, KIND_ARTICLE)
+KIND_WATCH = "watch_later"  # an EXPERIMENTAL Watch later video (services/watch_later.py): its notes live in its own folder
+KINDS = (KIND_VIDEO, KIND_SERIES, KIND_ITEM, KIND_ARTICLE, KIND_WATCH)
 IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
 IMAGE_MAX = 30 * 1024 * 1024  # one pasted or dropped picture
 NOTE_MAX_CHARS = 400_000  # one note (the request body limit is 1 MB)
 MAX_FILES = 500  # files listed per level
 
 NOT_FOUND = "Not found"
-NOT_HERE = "Notes and own files are for items of a library (not the Dump), video courses, series and articles"
+NOT_HERE = "Notes and own files are for items of a library (not the Dump), video courses, series, articles and saved videos"
 GONE = "Not on disk now (missing or in the trash): notes and files cannot be changed"
 
 
@@ -153,6 +154,10 @@ def entity(db: Session, kind: str, entity_id: int):
         from ..models import Article
 
         obj = db.get(Article, entity_id)
+    elif kind == KIND_WATCH:
+        from ..models import WatchVideo
+
+        obj = db.get(WatchVideo, entity_id)
     else:
         obj = None
     if obj is None:
@@ -172,14 +177,16 @@ def title_of(kind: str, obj) -> str:
         return obj.title or Path(obj.path).name
     if kind == KIND_SERIES:
         return obj.name
-    if kind == KIND_ARTICLE:
-        return obj.title or Path(obj.path).name
+    if kind in (KIND_ARTICLE, KIND_WATCH):
+        return obj.title or (Path(obj.path).name if obj.path else "")
     return obj.file_name
 
 
 def _live(obj, kind: str) -> bool:
     if kind == KIND_SERIES:
         return True
+    if kind == KIND_WATCH and (obj.status != "ready" or not obj.path):  # not downloaded (yet): no folder
+        return False
     return not obj.missing and not obj.trashed
 
 
@@ -249,6 +256,10 @@ def computed_root(db: Session, kind: str, obj) -> Path | None:
     if kind == KIND_SERIES:
         return series_root(db, obj)[0]
     if kind == KIND_ARTICLE:  # the article's folder is its own: the notes folder inside it moves with it
+        return Path(obj.path) / own_names().own
+    if kind == KIND_WATCH:  # the same: the video's folder is its own
+        if not obj.path:
+            return None
         return Path(obj.path) / own_names().own
     return item_root(obj)
 
@@ -667,7 +678,7 @@ def _orphan(row: OwnPlace) -> None:
 
 def orphan_entities(session: Session, objs) -> None:
     """``before_flush`` (models): Comic / Series / VideoCourse / Article rows being deleted orphan their places."""
-    from ..models import Article
+    from ..models import Article, WatchVideo
 
     keys = []
     for obj in objs:
@@ -679,6 +690,8 @@ def orphan_entities(session: Session, objs) -> None:
             keys.append((KIND_ITEM, obj.id))
         elif isinstance(obj, Article):
             keys.append((KIND_ARTICLE, obj.id))
+        elif isinstance(obj, WatchVideo):
+            keys.append((KIND_WATCH, obj.id))
     if not keys:
         return
     with session.no_autoflush:

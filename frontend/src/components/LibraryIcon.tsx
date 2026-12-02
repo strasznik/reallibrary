@@ -1,4 +1,4 @@
-import { BookImage, BookText, Clapperboard, Headphones, Inbox, Newspaper, Palette, Podcast, ScrollText } from "lucide-react";
+import { BookImage, BookText, Clapperboard, Headphones, Inbox, MonitorPlay, Newspaper, Palette, Podcast, ScrollText } from "lucide-react";
 import type { LibraryKind } from "../api";
 
 /** A torii gate in the lucide style: the manga library's icon. */
@@ -34,6 +34,7 @@ export default function LibraryIcon({ kind, size = 18 }: { kind: LibraryKind | s
   if (kind === "magazine") return <Newspaper size={size} />;
   if (kind === "podcast") return <Podcast size={size} />;
   if (kind === "article") return <ScrollText size={size} />; // saved web pages (Newspaper is the magazines')
+  if (kind === "watch_later") return <MonitorPlay size={size} />; // EXPERIMENTAL saved YouTube videos
   if (kind === "dump") return <Inbox size={size} />;
   return <BookImage size={size} />;
 }

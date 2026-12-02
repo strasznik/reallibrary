@@ -8,6 +8,7 @@ import { api, type AiKind, type AiProviderEntry, type Library, type Settings, ty
 import { AI_KIND_LABELS } from "../../components/AiProviderChooser";
 import AiUsagePanel from "../../components/AiUsagePanel";
 import SmtpPanel from "../../components/SmtpPanel";
+import WatchLaterSettings from "../../components/WatchLaterSettings";
 import { Confirm } from "../../components/Modal";
 import { useRun, useToast } from "../../components/Toast";
 import { locale, t, tn } from "../../i18n";
@@ -967,6 +968,7 @@ function AdvancedSettings({ s, save, open, onToggle }: { s: Settings; save: Save
       />
     ),
     email: () => <SmtpPanel />,
+    "watch-later": () => <WatchLaterSettings s={s} save={save} />,
   };
   return (
     <div className="adv-groups">

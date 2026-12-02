@@ -194,7 +194,7 @@ export function uploadFile(
 // --- types ---------------------------------------------------------------------
 
 export type Format = "issue" | "one_shot" | "tpb" | "omnibus" | "story_arc" | "manga" | "book" | "artbook" | "attachment" | "unknown";
-export type LibraryKind = "comic" | "manga" | "book" | "artbook" | "audiobook" | "video" | "magazine" | "podcast" | "article";
+export type LibraryKind = "comic" | "manga" | "book" | "artbook" | "audiobook" | "video" | "magazine" | "podcast" | "article" | "watch_later";
 
 export interface User {
   id: number;
@@ -1351,6 +1351,11 @@ export interface Settings {
   /** 1.3: once a day the latest release of the app on GitHub (on by default) */
   update_check?: boolean;
   article_fetch?: boolean;
+  watch_later_download?: boolean;
+  watch_later_quality?: number;
+  watch_later_max_mb?: number;
+  watch_later_style?: string;
+  watch_later_prompt?: string;
   search_links: SearchLink[];
   /** name of the main search link ("" = the first one that fits) */
   main_search_link: string;
@@ -2547,4 +2552,133 @@ export const articleApi = {
   sendKindle: (id: number) => api.post<{ job_id: number | null }>(`/articles/${id}/kindle`),
   epubUrl: (id: number) => `/api/articles/${id}/epub`,
   originalDownloadUrl: (id: number) => `/api/articles/${id}/original/download`,
+};
+
+// --- EXPERIMENTAL Watch later (api/watch_later.py) -------------------------------------------------------------------
+
+export type WatchFilter = "all" | "unwatched" | "watched";
+export type WatchStatus = "queued" | "downloading" | "ready" | "failed" | "stopped";
+
+/** One row of the Watch later list (``GET /watch-later``). Dates are UTC ISO strings. */
+export interface WatchItem {
+  id: number;
+  video_id: string;
+  title: string;
+  channel: string | null;
+  url: string;
+  /** the start of YouTube's description (links, hashtags and timestamps left out) */
+  short: string;
+  duration_s: number;
+  upload_date: string | null;
+  saved_at: string | null;
+  status: WatchStatus;
+  error: string | null;
+  /** a running download: percent and the job's message */
+  progress: { percent: number; message: string | null } | null;
+  height: number;
+  missing: boolean;
+  thumb_url: string | null;
+  watched: boolean;
+  position: number;
+  has_summary: boolean;
+}
+
+export interface WatchList {
+  items: WatchItem[];
+  total: number;
+  library_id: number | null;
+  /** downloads switched on (watch_later_download) */
+  download: boolean;
+  /** this user may save (an administrator, downloads on, a library) */
+  can_save: boolean;
+  quality: number;
+  qualities: number[];
+  /** the install's default list style (watch_later_style) */
+  style: string;
+  styles: string[];
+}
+
+export interface WatchSubtitle {
+  n: number;
+  lang: string;
+  source: "youtube" | "youtube_auto" | null;
+  yt_auto: boolean;
+  url: string;
+  srt_url: string;
+  name: string;
+}
+
+export interface WatchSummary {
+  html: string;
+  markdown: string;
+  prompt: string | null;
+  language: string | null;
+  at: string | null;
+}
+
+export interface WatchDetail extends WatchItem {
+  description: string | null;
+  language: string | null;
+  quality: number;
+  width: number;
+  vcodec: string | null;
+  acodec: string | null;
+  file_size: number;
+  ext: string;
+  mime: string;
+  video_url: string | null;
+  download_url: string | null;
+  subtitles: WatchSubtitle[];
+  summary: WatchSummary | null;
+  summary_job: number | null;
+  updated_at: string | null;
+  can_change: boolean;
+  library_id: number;
+  path: string | null;
+}
+
+export interface WatchSaved {
+  id: number;
+  job_id: number | null;
+  /** e.g. "Only this video is saved, not the playlist it was opened from" */
+  note: string | null;
+}
+
+export interface WatchPrompt {
+  prompt: string;
+  default: string;
+  saved: boolean;
+  languages: Record<string, string>;
+}
+
+export interface WatchAdminStatus {
+  ytdlp: string | null;
+  deno: boolean;
+  ffmpeg: boolean;
+  cookies: { present: boolean; uploaded_at: string | null; lines: number | null };
+  library: boolean;
+  download: boolean;
+}
+
+export const watchApi = {
+  list: (p: { q?: string; filter?: WatchFilter; offset?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (p.q) qs.set("q", p.q);
+    if (p.filter && p.filter !== "all") qs.set("filter", p.filter);
+    if (p.offset) qs.set("offset", String(p.offset));
+    qs.set("limit", String(p.limit ?? 50));
+    return api.get<WatchList>(`/watch-later?${qs}`);
+  },
+  get: (id: number) => api.get<WatchDetail>(`/watch-later/${id}`),
+  save: (body: { url: string; quality?: number; title?: string; again?: boolean }) => api.post<WatchSaved>("/watch-later", body),
+  retry: (id: number) => api.post<{ id: number; job_id: number | null }>(`/watch-later/${id}/retry`),
+  setWatched: (id: number, watched: boolean) => api.put<WatchItem>(`/watch-later/${id}/state`, { watched }),
+  remove: (id: number) => api.del<{ ok: boolean; trash_id: number | null }>(`/watch-later/${id}`),
+  prompt: () => api.get<WatchPrompt>("/watch-later-prompt"),
+  summarise: (id: number, body: { prompt: string; language: string; save_default: boolean; provider?: string }) =>
+    api.post<{ job_id: number | null }>(`/watch-later/${id}/summary`, body),
+  summaryUrl: (id: number) => `/api/watch-later/${id}/summary.md`,
+  admin: () => api.get<WatchAdminStatus>("/watch-later-admin"),
+  putCookies: (text: string) => api.put<{ ok: boolean; cookies: WatchAdminStatus["cookies"] }>("/watch-later-admin/cookies", { text }),
+  deleteCookies: () => api.del<{ ok: boolean; cookies: WatchAdminStatus["cookies"] }>("/watch-later-admin/cookies"),
 };

@@ -58,12 +58,13 @@ def library_counts(db: Session) -> dict[str, dict[int, int]]:
     missing files; a book's other formats and attachments count with the book), and the audiobooks, video courses
     podcasts and articles, which are rows of their own (neither missing nor trashed). Admin -> Libraries uses the
     same."""
-    from ..models import Article, Audiobook, Podcast, VideoCourse
+    from ..models import Article, Audiobook, Podcast, VideoCourse, WatchVideo
 
     counts = {"comics": dict(db.execute(
         select(Comic.library_id, func.count(Comic.id)).where(Comic.missing.is_(False), Comic.book_id.is_(None))
         .group_by(Comic.library_id)).all())}
-    for key, model in (("audiobook", Audiobook), ("video", VideoCourse), ("podcast", Podcast), ("article", Article)):
+    for key, model in (("audiobook", Audiobook), ("video", VideoCourse), ("podcast", Podcast), ("article", Article),
+                       ("watch_later", WatchVideo)):
         counts[key] = dict(db.execute(
             select(model.library_id, func.count(model.id)).where(model.missing.is_(False), model.trashed.is_(False))
             .group_by(model.library_id)).all())
@@ -72,7 +73,7 @@ def library_counts(db: Session) -> dict[str, dict[int, int]]:
 
 def library_count(counts: dict[str, dict[int, int]], lib: Library) -> int:
     """The number the sidebar shows next to ``lib`` (``library_counts``)."""
-    own = counts.get(lib.kind) if lib.kind in ("audiobook", "video", "podcast", "article") else None
+    own = counts.get(lib.kind) if lib.kind in ("audiobook", "video", "podcast", "article", "watch_later") else None
     return counts["comics"].get(lib.id, 0) + (own.get(lib.id, 0) if own is not None else 0)
 
 

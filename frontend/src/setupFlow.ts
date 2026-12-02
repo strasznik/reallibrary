@@ -2,6 +2,9 @@
 // apply to the answers so far, their sections, the draft kept in localStorage (never a secret) and the Finish body.
 // scripts/test-setup-flow.mjs checks it.
 
+/** the Watch later list's styles (= the ids of watchStyles.WATCH_STYLES; scripts/test-setup-flow.mjs compares them) */
+export const WATCH_STYLE_IDS: string[] = ["study", "video"];
+
 export type Kind = "comic" | "manga" | "artbook" | "book" | "audiobook" | "video" | "magazine" | "podcast";
 export type ApiKind = "openai" | "anthropic" | "openrouter" | "foundry" | "chatgpt";
 
@@ -63,6 +66,11 @@ export interface Draft {
    *  library with its inbox; ``articleFetch`` = the setting article_fetch (the server fetches a page when saved) */
   articles: boolean;
   articleFetch: boolean;
+  /** EXPERIMENTAL Watch later (YouTube videos downloaded with yt-dlp, its own yes/no question with a warning, off by
+   *  default, never in ``kinds``): make the library and switch the downloads on; ``watchStyle`` = the list's default
+   *  style (watch_later_style, watchStyles.ts) */
+  watchLater: boolean;
+  watchStyle: string;
 }
 
 export type LibraryMode = "managed" | "in_place";
@@ -140,6 +148,8 @@ export interface DraftPrefills {
   libraries: { kind: string; name: string; path: string }[];
   /** where an Articles library goes when the Articles question is answered yes */
   articles_path?: string;
+  /** where a Watch later library goes when its experimental question is answered yes */
+  watch_later_path?: string;
   allow_registration?: boolean;
   cookie_secure?: boolean;
   ocr_langs?: string;
@@ -221,6 +231,8 @@ export function emptyDraft(prefills?: DraftPrefills): Draft {
     samples: false,
     articles: false,
     articleFetch: true,
+    watchLater: false,
+    watchStyle: WATCH_STYLE_IDS[0],
   };
 }
 
@@ -276,11 +288,13 @@ export function screens(d: Draft, network = networkLibrary(d)): Screen[] {
   for (const kind of KINDS) if (d.kinds.includes(kind)) out.push({ id: `lib:${kind}`, section: "libraries" });
   // Articles: asked on its own (yes / no), never one of the kinds above
   out.push({ id: "articles", section: "libraries" });
+  // EXPERIMENTAL Watch later: a question of its own too (off by default, with a warning)
+  out.push({ id: "watch_later", section: "libraries" });
   // in place: no Dump (nothing is filed into such a library), the trash only for the app's own files (data folder),
   // and network shares are checked on a schedule by themselves (no watcher question). An Articles library is always
   // managed: with it, the trash question is asked in place too (a deleted article goes there)
   if (!inPlace(d)) out.push({ id: "dump", section: "libraries" }, { id: "trash", section: "libraries" });
-  else if (d.articles) out.push({ id: "trash", section: "libraries" });
+  else if (d.articles || d.watchLater) out.push({ id: "trash", section: "libraries" });
   if (network && !inPlace(d)) out.push({ id: "polling", section: "libraries" });
   out.push({ id: "scan", section: "libraries" }, { id: "ai_type", section: "ai" });
   if (d.aiType === "api") out.push({ id: "ai_provider", section: "ai" }, { id: "ai_connect", section: "ai" });
@@ -318,7 +332,7 @@ export function screens(d: Draft, network = networkLibrary(d)): Screen[] {
  *  screen that no longer applies still has a place */
 export const SCREEN_ORDER: string[] = [
   "welcome", "palette", "account", "registration", "storage", "reader_disk", "thumbs_disk", "mode", "kinds",
-  ...KINDS.map((k) => `lib:${k}`), "articles", "dump", "trash", "polling", "scan", "ai_type", "ai_provider", "local_mode", "ai_connect",
+  ...KINDS.map((k) => `lib:${k}`), "articles", "watch_later", "dump", "trash", "polling", "scan", "ai_type", "ai_provider", "local_mode", "ai_connect",
   "local_machine", "local_compose", "local_pull", "web_search", "web_connect", "src_comicvine", "src_books", "src_google",
   "src_covers", "extras", "x_https", "x_kindle", "x_readers", "x_backups", "x_ocr", "tour", "samples", "summary",
 ];
@@ -341,6 +355,7 @@ const DEPENDENTS: Record<string, string[]> = {
   storage: ["reader_disk", "thumbs_disk"],
   mode: ["dump", "trash", "polling", "samples"],
   articles: ["trash"],
+  watch_later: ["trash"],
   ai_type: ["ai_provider", "local_mode", "ai_connect", "local_machine", "local_compose", "local_pull", "web_search", "web_connect"],
   ai_provider: ["ai_connect", "web_search", "web_connect"],
   local_mode: ["ai_connect", "local_machine", "local_compose", "local_pull", "web_search", "web_connect"],
@@ -425,6 +440,7 @@ export function restoreDraft(saved: unknown, base: Draft, hasUsers: boolean): Dr
   const d = out as unknown as Draft;
   d.kinds = d.kinds.filter((k) => KINDS.includes(k));
   if (!LIBRARY_MODES.includes(d.mode)) d.mode = base.mode;
+  if (!WATCH_STYLE_IDS.includes(d.watchStyle)) d.watchStyle = base.watchStyle;
   d.hadSecrets = d.hadSecrets.filter((n) => SECRET_NAMES.includes(n));
   if (screenRank(d.screen) < 0) d.screen = base.screen;
   d.change = restoreChange(saved.change, d.screen);
@@ -510,8 +526,9 @@ export function finishBody(d: Draft) {
     // in place: no Dump, and the trash in the app's data folder (the server's default for it); with Articles (always
     // managed) the trash asked for
     dump_path: inPlace(d) ? "" : d.dumpPath,
-    trash_path: inPlace(d) && !d.articles ? "" : d.trashPath,
+    trash_path: inPlace(d) && !d.articles && !d.watchLater ? "" : d.trashPath,
     articles: { enabled: d.articles, fetch: d.articleFetch },
+    watch_later: { enabled: d.watchLater, style: WATCH_STYLE_IDS.includes(d.watchStyle) ? d.watchStyle : WATCH_STYLE_IDS[0] },
     storage_mode: d.storage,
     reader_cache: d.storage === "hdd_with_ssd_cache" ? d.readerMount || null : null,
     thumbs: d.storage === "hdd_with_ssd_cache" ? d.thumbsMount || null : null,

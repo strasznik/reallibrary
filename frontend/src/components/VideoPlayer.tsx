@@ -42,9 +42,9 @@ export function m3uUrl(courseId: number, query = "", base: PlayerBase = "videos"
   return `/api/${base}/${courseId}/playlist.m3u?origin=${origin}${query ? `&${query}` : ""}`;
 }
 
-/** whose player it is: a video course's lessons, or a podcast's video episodes (the same player, other words and
- *  the podcast's own addresses) */
-export type PlayerBase = "videos" | "podcasts";
+/** whose player it is: a video course's lessons, a podcast's video episodes, or one saved video of the EXPERIMENTAL
+ *  Watch later section (the same player, other words and their own addresses; a single video has no previous / next) */
+export type PlayerBase = "videos" | "podcasts" | "watch-later";
 /** what the player needs of a course (a podcast passes its episodes in the order it shows them) */
 export type PlayerCourse = Pick<VideoDetail, "id" | "title" | "author" | "cover_url" | "chapters"> & { lessons: VideoLesson[] };
 
@@ -82,6 +82,7 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
   base?: PlayerBase;
 }) {
   const episode = base === "podcasts";
+  const single = base === "watch-later";
   const el = useRef<HTMLVideoElement>(null);
   const can = useMemo(() => playable(lesson, probe()), [lesson]);
   const [force, setForce] = useState(false);
@@ -267,7 +268,9 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
               {failed
                 ? episode
                   ? t("This browser could not play this episode ({type}).", { type: lesson.ext.replace(".", "").toUpperCase() })
-                  : t("This browser could not play this lesson ({type}).", { type: lesson.ext.replace(".", "").toUpperCase() })
+                  : single
+                    ? t("This browser could not play this video ({type}).", { type: lesson.ext.replace(".", "").toUpperCase() })
+                    : t("This browser could not play this lesson ({type}).", { type: lesson.ext.replace(".", "").toUpperCase() })
                 : t("This browser does not play {type} files.", { type: lesson.ext.replace(".", "").toUpperCase() })}
               {" "}{t("Open it in VLC (or another player); it streams from here.")}
             </p>
@@ -344,10 +347,12 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
         )}
       </div>
       <div className="video-bar">
-        <button className="icon-btn" onClick={() => go(prev)} disabled={prev === null} aria-label={episode ? t("Previous episode") : t("Previous lesson")}
-                title={`${episode ? t("Previous episode") : t("Previous lesson")} (Shift+P)`}>
-          <SkipBack size={20} />
-        </button>
+        {!single && (
+          <button className="icon-btn" onClick={() => go(prev)} disabled={prev === null} aria-label={episode ? t("Previous episode") : t("Previous lesson")}
+                  title={`${episode ? t("Previous episode") : t("Previous lesson")} (Shift+P)`}>
+            <SkipBack size={20} />
+          </button>
+        )}
         <button className="icon-btn video-skip" onClick={() => skip(-10)} disabled={blocked} aria-label={t("Back 10 seconds")} title={`${t("Back 10 seconds")} (←)`}>
           <RotateCcw size={20} />
           <span>10</span>
@@ -360,11 +365,13 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
           <RotateCw size={20} />
           <span>10</span>
         </button>
-        <button className="icon-btn" onClick={() => go(next)} disabled={next === null} aria-label={episode ? t("Next episode") : t("Next lesson")}
-                title={`${episode ? t("Next episode") : t("Next lesson")} (Shift+N)`}
-                data-testid="next-lesson">
-          <SkipForward size={20} />
-        </button>
+        {!single && (
+          <button className="icon-btn" onClick={() => go(next)} disabled={next === null} aria-label={episode ? t("Next episode") : t("Next lesson")}
+                  title={`${episode ? t("Next episode") : t("Next lesson")} (Shift+N)`}
+                  data-testid="next-lesson">
+            <SkipForward size={20} />
+          </button>
+        )}
         <span className="grow" />
         <label className="small video-option" title={`${t("Speed")} (< >)`}>
           <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label={t("Speed")}>
@@ -386,9 +393,11 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
       </div>
       <div className="small muted video-hint">
         {lesson.duration_s ? `${clock(lesson.duration_s)} · ` : ""}
-        {episode
-          ? t("Keys: Space play/pause, ← → 10 s, Shift+N / Shift+P next / previous episode, F full screen")
-          : t("Keys: Space play/pause, ← → 10 s, Shift+N / Shift+P next / previous lesson, F full screen, C subtitles")}
+        {single
+          ? t("Keys: Space play/pause, ← → 10 s, F full screen, C subtitles")
+          : episode
+            ? t("Keys: Space play/pause, ← → 10 s, Shift+N / Shift+P next / previous episode, F full screen")
+            : t("Keys: Space play/pause, ← → 10 s, Shift+N / Shift+P next / previous lesson, F full screen, C subtitles")}
       </div>
     </div>
   );
