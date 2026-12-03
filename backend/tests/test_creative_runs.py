@@ -27,14 +27,14 @@ def test_a_run_a_year_off_is_asked_about_unless_the_file_fits_it():
                      writers=frozenset({M.person_key(writer)}),
                      ranges=({"title": "Example Hero", "start": "1", "end": "5", "year": 2015},))
 
-    waid = run_view(1, 2014, "Ann Writer")
-    d = M.decide(book("Bo Penn"), [waid])  # the list names 2015; only the 2014 run of another writer is known
+    known = run_view(1, 2014, "Ann Writer")
+    d = M.decide(book("Bo Penn"), [known])  # the list names 2015; only the 2014 run of another writer is known
     assert d.action == "abstain" and d.reasons[-1] == M.NEAR_RUN
     assert {c[0] for c in d.candidates} == {2014, 2015}
-    d = M.decide(book("Ann Writer"), [waid])  # its own writer and dates: the same run under another year
+    d = M.decide(book("Ann Writer"), [known])  # its own writer and dates: the same run under another year
     assert (d.action, d.series_id, d.strength) == ("join", 1, "medium")
     # both years known: the list's own year wins, nothing is asked
-    d = M.decide(book("Bo Penn"), [waid, run_view(2, 2015, "Bo Penn")])
+    d = M.decide(book("Bo Penn"), [known, run_view(2, 2015, "Bo Penn")])
     assert (d.action, d.series_id, d.strength) == ("join", 2, "strong")
 
 
@@ -67,22 +67,22 @@ def _volumes(db, name: str, *, matched: bool = False) -> tuple[Series, Series]:
 
 def test_creative_run_unconfirmed_is_a_check_first_and_comicvine_confirms(libs):  # noqa: F811
     with session_scope() as db:
-        a, b = _volumes(db, "Crwaid")
-        group = next(g for g in _groups(db, "Crwaid") if g["action"] == "creative")
+        a, b = _volumes(db, "Crpair")
+        group = next(g for g in _groups(db, "Crpair") if g["action"] == "creative")
         assert group["confidence"] == "medium" and series_report.UNCONFIRMED in group["notes"]
-        assert group["target"]["name"] == "Crwaid by Ann Writer" and group["target"]["volumes"] == [2011, 2014]
+        assert group["target"]["name"] == "Crpair by Ann Writer" and group["target"]["volumes"] == [2011, 2014]
         assert [s["series_id"] for s in group["sources"]] == [b.id] and group["count"] == 6
         data = series_report.load()
         assert [(p["first"]["year"], p["second"]["year"], p["writer"]) for p in data["creative_pairs"]
-                if p["title"] == "Crwaid"] == [(2011, 2014, "Ann Writer")]
+                if p["title"] == "Crpair"] == [(2011, 2014, "Ann Writer")]
         assert series_report.view(db)["ai_pairs"] >= 1
         for comic in db.scalars(select(Comic).where(Comic.series_id.in_([a.id, b.id]))):
             comic.cv_issue_id = 770000 + comic.id  # matched to ComicVine: its credits say the same writer
         db.flush()
-        group = next(g for g in _groups(db, "Crwaid") if g["action"] == "creative")
+        group = next(g for g in _groups(db, "Crpair") if g["action"] == "creative")
         assert group["confidence"] == "high" and group["creative"]["source"] == "comicvine"
         assert group["evidence"][0][0] == "ComicVine: Ann Writer writes the matched issues of both volumes"
-        assert not [p for p in series_report.load()["creative_pairs"] if p["title"] == "Crwaid"]
+        assert not [p for p in series_report.load()["creative_pairs"] if p["title"] == "Crpair"]
 
 
 def test_the_ai_confirms_only_with_a_sure_yes_and_is_asked_once(libs, monkeypatch):  # noqa: F811
