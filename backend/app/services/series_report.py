@@ -527,8 +527,9 @@ def _creative(db: Session, library: Library, groups: list, stats: Counter, pairs
             evidence.append([f"the same main writer on its volumes: {name}", 1])
             notes = [] if confirmed else [UNCONFIRMED]
             if yours:
-                names = ", ".join(f"{series[sid].name} ({series[sid].year})" if series[sid].year else series[sid].name
-                                  for sid in yours)
+                names = ", ".join(dict.fromkeys(
+                    f"{series[sid].name} ({series[sid].year})" if series[sid].year else series[sid].name
+                    for sid in yours))
                 notes.insert(0, f"includes your series {names}: accepting this group is your new decision for it")
             by_series: Counter = Counter(r.series_id for r in items)
             ids = sorted(r.id for r in items)
@@ -603,7 +604,10 @@ def _effective(g: dict, groups: list[dict], skipped: set) -> dict | None:
     items = [i for i in g["items"] if i["id"] not in hidden]
     if not items:
         return None
-    return dict(g, items=items, count=len(items), strong=min(g.get("strong", 0), len(items)))
+    left = Counter(i["series_id"] for i in items)
+    sources = [dict(src, items=left[src["series_id"]]) for src in g["sources"] if left.get(src["series_id"])]
+    return dict(g, items=items, count=len(items), strong=min(g.get("strong", 0), len(items)),
+                sources=sources or g["sources"])
 
 
 def group(group_id: str) -> dict:
