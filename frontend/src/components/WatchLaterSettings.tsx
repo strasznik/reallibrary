@@ -43,7 +43,7 @@ export default function WatchLaterSettings({ s, save }: { s: Settings; save: Sav
       </div>
       {status && !status.library && (
         <p className="small muted">
-          {t("There is no Watch later library yet: add one in")} <Link to="/admin/libraries#watch-later">{t("Admin → Libraries")}</Link>.
+          {t("There is no YouTube library yet: add one in")} <Link to="/admin/libraries#watch-later">{t("Admin → Libraries")}</Link>.
         </p>
       )}
       <Toggle {...reg("watch_later_download", "watch-later")} checked={s.watch_later_download === true}

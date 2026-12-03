@@ -7,6 +7,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Fixes
+- Eksperymentalna sekcja Do obejrzenia nazywa się teraz YouTube: w menu, na swojej stronie, w Admin → Ustawienia, Admin → Biblioteki, kreatorze konfiguracji, oknie zakładki i zadaniach. Biblioteka nadal nazwana „Watch later” dostaje przy pierwszym uruchomieniu jednorazowo nazwę „YouTube” (nazwa wybrana przez Ciebie zostaje; folder na dysku nie zmienia nazwy); nowa trafia do folderu „YouTube”.
+
 ## 1.4 (2026-12-03)
 
 ### Features

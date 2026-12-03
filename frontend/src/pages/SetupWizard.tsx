@@ -589,7 +589,7 @@ export default function SetupWizard() {
         ),
         more: (
           <>
-            <p>{t("RealLibrary organises and plays your own files; it downloads no comics, books, audio or video (unless you turn on the experimental Watch later section further on). Optional lookups fetch only metadata, covers and, when you ask, subtitles of video lessons.")}</p>
+            <p>{t("RealLibrary organises and plays your own files; it downloads no comics, books, audio or video (unless you turn on the experimental YouTube section further on). Optional lookups fetch only metadata, covers and, when you ask, subtitles of video lessons.")}</p>
             <p>{t("The language you choose here also names the folders the app writes for your own notes and files, the tags the AI gives books and the starting list of book types. It stays for this library; the app's own language can be switched any time.")}</p>
             <p>{t("RealLibrary never changes your files: it does not edit, rename in place, convert or overwrite them. It moves files into place and catalogues them.")}</p>
             <p>{t("New files go into the Dump, an inbox: drop files there, the app proposes the library, series and name, you accept, and the file moves to its folder unchanged, byte for byte.")}</p>
@@ -694,7 +694,7 @@ export default function SetupWizard() {
       };
     if (id === "watch_later")
       return {
-        title: t("Turn on Watch later? (experimental)"),
+        title: t("Turn on the YouTube section? (experimental)"),
         text: t("A section for YouTube videos you want to watch later: an administrator saves a video (its address, or a button in the browser) and the server downloads it with yt-dlp, with its subtitles; you watch it here, take notes and can have the AI summarise it."),
         body: (
           <>
@@ -702,7 +702,7 @@ export default function SetupWizard() {
               <b>{t("Experimental.")}</b>{" "}
               {t("Downloading videos from YouTube with yt-dlp may be against YouTube's terms of service and, depending on the video and where you live, the law. Check both: you are responsible for using it. It needs frequent updates of the app (YouTube changes often).")}
             </div>
-            <YesNo label={t("Turn on Watch later? (experimental)")} value={d.watchLater} onChange={(v) => set({ watchLater: v })}
+            <YesNo label={t("Turn on the YouTube section? (experimental)")} value={d.watchLater} onChange={(v) => set({ watchLater: v })}
                    yes={t("Yes, I understand: turn it on")} no={t("No, not now")} />
             {d.watchLater && (
               <>
@@ -723,7 +723,7 @@ export default function SetupWizard() {
             )}
           </>
         ),
-        more: <p>{t("Not now: nothing is made and nothing is downloaded. An administrator can add a Watch later library later in Admin → Libraries.")}</p>,
+        more: <p>{t("Not now: nothing is made and nothing is downloaded. An administrator can add a YouTube library later in Admin → Libraries.")}</p>,
       };
     if (id === "dump") return folderScreen("dump");
     if (id === "trash") return folderScreen("trash");
@@ -1182,7 +1182,7 @@ export default function SetupWizard() {
           [t("Files"), inPlace(d) ? t("Left in place") : t("Organised by the app"), "mode"],
           ...KINDS.filter((k) => d.kinds.includes(k)).map((k) => [t(KIND_NAMES[k]), d.paths[k] ?? "", `lib:${k}`] as [string, string, string]),
           [t("Articles"), d.articles ? (d.articleFetch ? t("Yes, the server fetches saved pages") : t("Yes, without fetching")) : t("No"), "articles"],
-          [t("Watch later (experimental)"), d.watchLater ? t("Yes, style: {style}", { style: t(WATCH_STYLES.find((x) => x.id === d.watchStyle)?.label ?? "") }) : t("No"), "watch_later"],
+          [t("YouTube (experimental)"), d.watchLater ? t("Yes, style: {style}", { style: t(WATCH_STYLES.find((x) => x.id === d.watchStyle)?.label ?? "") }) : t("No"), "watch_later"],
           ...(inPlace(d) ? (d.articles || d.watchLater ? ([[t("Trash"), d.trashPath, "trash"]] as [string, string, string][]) : []) : ([[t("Dump"), d.dumpPath, "dump"], [t("Trash"), d.trashPath, "trash"]] as [string, string, string][])),
           [t("Read existing files"), d.scanNow ? t("Now") : t("Tonight (at 3:00)"), "scan"],
         ],

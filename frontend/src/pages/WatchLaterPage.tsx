@@ -78,7 +78,7 @@ export default function WatchLaterPage() {
   return (
     <div className="page watch-page">
       <div className="article-crumbs small muted">
-        <Link to={`/library/${v.library_id}`}>{t("Watch later")}</Link>
+        <Link to={`/library/${v.library_id}`}>{t("YouTube")}</Link>
       </div>
 
       {course ? (

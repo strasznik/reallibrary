@@ -214,7 +214,7 @@ function WatchSave({ url, title, waiting, canArticle, onArticle }: {
   return (
     <div className="stack-form" data-testid="save-watch">
       <p className="small muted">
-        <Clapperboard size={14} /> {t("Watch later (experimental): the server downloads this video with yt-dlp.")}
+        <Clapperboard size={14} /> {t("Save to the YouTube section (experimental): the server downloads this video with yt-dlp.")}
       </p>
       {state === "saved" ? (
         <div className="alert alert-info row gap-s wrap center-v" data-testid="save-watch-done">

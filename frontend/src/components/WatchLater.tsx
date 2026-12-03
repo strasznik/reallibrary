@@ -259,7 +259,7 @@ export function WatchLaterLibrary({ library }: { library: Library }) {
       {first?.can_save ? (
         <SaveVideo quality={first.quality} qualities={first.qualities} onSaved={changed} />
       ) : first && user.is_admin && !first.download ? (
-        <p className="small muted">{t("Downloading videos is switched off (Admin → Settings → Watch later)")}</p>
+        <p className="small muted">{t("Downloading videos is switched off (Admin → Settings → YouTube)")}</p>
       ) : null}
       <div className="toolbar wrap">
         <label className="search grow">

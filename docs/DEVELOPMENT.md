@@ -79,8 +79,8 @@ pages, manga, e-books, Dump items) to point a dev instance at.
   Never run them against a real library: they upload, edit, trash and restore files.
 - Other Playwright checks: `ui_articles.py` (the bookmarklet on a page with a strict CSP served on another origin, the
   popup's Save, the Articles pages at 360 and 820 px, the MHTML copy opened from a file), `ui_duplicates.py`,
-  `ui_plan_map.py`, `ui_watch_later.py` (the Watch later list in every style of the registry at 360/412/820 px, a video's
-  page, the bookmarklet's window on a YouTube address; needs a Watch later library with a video, e.g. the DEV
+  `ui_plan_map.py`, `ui_watch_later.py` (the YouTube section's list in every style of the registry at 360/412/820 px, a video's
+  page, the bookmarklet's window on a YouTube address; needs a YouTube library with a video, e.g. the DEV
   placeholders), `ui_book_versions.py`, `ui_cover_view.py` (the Covers layout, saved views, the search sort, the
   long press on a touch screen), `ui_phone_overflow.py` (no page
   scrolls sideways at 360/412 px in the Polish UI; `RC_FONT_SCALE=1.3` tries Android text scaling; long words need
@@ -109,7 +109,7 @@ pages, manga, e-books, Dump items) to point a dev instance at.
   `VERSION`, tag the image with the version.
 - Every release: update yt-dlp (`backend/requirements.in` pin, recompile, run the tests) to its newest release first:
   YouTube changes often and an old yt-dlp stops finding subtitles and formats. Check by hand in the new image:
-  `python -m yt_dlp --skip-download --list-subs <public video url>` and, for Watch later, `python -m yt_dlp -F <public
+  `python -m yt_dlp --skip-download --list-subs <public video url>` and, for the YouTube section, `python -m yt_dlp -F <public
   video url>` (no "No supported JavaScript runtime" warning, 1080p formats listed). yt-dlp needs a JavaScript runtime
   for YouTube (deno, pinned in the `Dockerfile` with a SHA-256 per architecture): when yt-dlp's README asks for a newer
   deno (its `deno` extra names the minimum), update `DENO_VERSION` and both checksums too.
@@ -420,7 +420,8 @@ These are the rules the app is built around. A change that breaks one needs a ve
   request off. Files dropped into the Articles inbox are imported without any request (their remote pictures stay
   links until the user presses "Store the pictures"). Do not widen this into crawling, feeds, periodic re-fetches or
   downloads of other content.
-- **Watch later: the one content download (EXPERIMENTAL).** The maintainer's decision: an optional section that
+- **The YouTube section: the one content download (EXPERIMENTAL).** (Kind `watch_later`; called Watch later in 1.4:
+  the code, the setting keys and the API paths keep that name.) The maintainer's decision: an optional section that
   downloads YouTube videos with yt-dlp, a deliberate departure from "no content downloads" taken knowingly (YouTube's
   terms do not allow downloads by such tools; the README warns that the user is responsible). Limits that keep it
   narrow: off by default (no library unless the setup wizard's experimental question is answered yes or an
@@ -580,7 +581,7 @@ PDF info used), book (`services/books.py`: EPUB/PDF/MOBI/AZW/FB2/DJVU/documents,
 ComicVine, no default tags), audiobook, video and podcast (rows of their own, never `comics` rows), magazine (`comics`
 rows named title + issue + cover date, no runs, no ComicVine). Article (rows of their own, `services/articles.py`: saved web pages, one folder per article; an OPTIONAL kind the
 setup wizard asks about with a question of its own; always managed, one per install, with an inbox folder `Inbox` /
-`Do zapisania` instead of a Dump folder). Watch later (`watch_later`, rows of their own, `services/watch_later.py`:
+`Do zapisania` instead of a Dump folder). YouTube (kind `watch_later`, rows of their own, `services/watch_later.py`:
 EXPERIMENTAL downloaded YouTube videos, one folder per video; optional, asked by the setup wizard's experimental
 question, always managed, one per install, no inbox). Podcast is an OPTIONAL kind: not in
 `setup.DEFAULT_LIBRARIES` (the wizard offers it unticked, `setup.OPTIONAL_LIBRARIES`), and its Dump folder
@@ -644,7 +645,7 @@ while the handler's session holds a write transaction.
   (`FAST_LANE`: `dump_apply`, `dump_actions`, the trash jobs, `back_to_dump`) for jobs of milliseconds, so an accept never waits behind
   a long rewrite; the *AI* lane (`AI_LANE`) for jobs that mostly wait for an AI and read covers from the thumbnails
   cache only; the *media* lane (`MEDIA_LANE`) for ffmpeg / Whisper / yt-dlp work, saved web pages (`article_fetch`)
-  and Watch later downloads (`watch_later_download`), one at a time. `jobs.lane_status` is
+  and YouTube downloads (`watch_later_download`), one at a time. `jobs.lane_status` is
   a heartbeat per lane (Diagnostics).
 - **Tiers.** The main and AI lanes are `PriorityLane`s, ordered by (tier, job id): 1 = file-exclusive jobs, 2 = the
   user's requests (`enqueue(..., by_owner=True)`) and `scan_paths`, 3 = everything the scheduler and follow-ups queue.
@@ -1259,9 +1260,9 @@ Reading and devices:
   for `/read/:id`), Dump, Duplicates, Trash, Plans, Reading, Lists, Notes, Author, Universe, Audiobook, Video, Podcast,
   Article (`/article/:id`; `components/Articles.tsx` is the Articles library's list), `SaveArticle` (`/save-article`,
   the bookmarklet's window, outside the layout; `articleBookmarklet.ts` builds the bookmarklet and checks the popup's
-  messages), `WatchLaterPage` (`/watch-later/:id`; `components/WatchLater.tsx` is the Watch later library's list,
+  messages), `WatchLaterPage` (`/watch-later/:id`; `components/WatchLater.tsx` is the YouTube library's list,
   its styles in `watchStyles.ts`: a registry of list styles, the install default from `watch_later_style`, the user's
-  choice remembered in localStorage; the bookmarklet's window sends a YouTube address there when a Watch later
+  choice remembered in localStorage; the bookmarklet's window sends a YouTube address there when a YouTube
   library exists and the user is an administrator, `watchLater.ts`),
   `SetupWizard`), the admin panel in `pages/AdminPage.tsx` (menu, routes, scroll-to-hash) with one lazy module per
   section in `pages/admin/` (a new section = a module whose default export is the route element).

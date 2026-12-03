@@ -227,7 +227,7 @@ def _build_article(path: Path, entry: dict) -> Path:
 
 
 def _build_watch(path: Path, entry: dict) -> Path:
-    """An EXPERIMENTAL Watch later video folder as the app writes it (``path`` is its ``watch.json``): the 30-second
+    """An EXPERIMENTAL YouTube-section video folder as the app writes it (``path`` is its ``watch.json``): the 30-second
     test pattern as ``video.mp4``, subtitles in the video's language, a thumbnail and the record. Made-up text and a
     made-up 11-character id only (no real video)."""
     w = entry["watch"]
@@ -255,7 +255,7 @@ def build(entry: dict, root: Path) -> Path:
     path = root / entry["path"]
     path.parent.mkdir(parents=True, exist_ok=True)
     ext = _ext(path.name)
-    if entry.get("watch"):  # an EXPERIMENTAL Watch later video (the wizard's "Turn on Watch later?")
+    if entry.get("watch"):  # an EXPERIMENTAL YouTube-section video (the wizard's "Turn on the YouTube section?")
         return _build_watch(path, entry)
     if entry.get("article"):  # a saved article waiting in the Articles inbox (the wizard's "Turn on Articles?")
         return _build_article(path, entry)

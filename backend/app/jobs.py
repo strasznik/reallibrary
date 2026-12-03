@@ -130,7 +130,7 @@ JOB_LABELS = {
     "podcast_extract": "Extracting the audio of podcast episodes",  # services/podcasts.py
     "article_import": "Saving files dropped into the Articles inbox",  # services/articles.py
     "article_fetch": "Saving a web page as an article",  # services/articles.py, services/net_fetch.py
-    "watch_later_download": "Downloading a video to watch later (YouTube, experimental)",  # services/watch_later.py
+    "watch_later_download": "Downloading a YouTube video (experimental)",  # services/watch_later.py
     "watch_later_summary": "Summarising a saved video with the AI",  # services/watch_later.py
     # Admin -> Libraries -> Move (services/library_move.py)
     "library_move": "Moving a library to another folder",

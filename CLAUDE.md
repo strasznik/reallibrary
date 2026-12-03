@@ -70,7 +70,7 @@ files. Use the sample library (`scripts/make_sample_library.py`) or the DEV envi
   `frontend/src/jobRefresh.ts`; new columns go into `backend/app/migrations.py` (`ADD_COLUMNS`).
 - **No telemetry, no content downloads:** external services only for features the user switches on or starts, with the
   user's own keys. The app downloads no library content (comics, books, audio, video; the one exception is the
-  experimental Watch later section below); optional, user-triggered lookups
+  experimental YouTube section below); optional, user-triggered lookups
   fetch metadata, covers and, for video lessons, subtitles from YouTube. Do not add scraping or content download
   features; a new online service gets a row in the README's "Privacy and online services" table. One deliberate
   exception (maintainer's decision): the daily new-version check (`services/update_check.py`) is on by default; it
@@ -82,7 +82,7 @@ files. Use the sample library (`scripts/make_sample_library.py`) or the DEV envi
   never fetches it again, and the setting `article_fetch` switches every such request off. A file dropped into the
   Articles inbox never makes the server fetch anything. Do not widen this (crawling, feeds, periodic re-fetch,
   downloads of other content) without the same kind of decision.
-- **Watch later is the one content download (maintainer's decision, EXPERIMENTAL):** an optional section, off by
+- **The YouTube section (kind `watch_later`) is the one content download (maintainer's decision, EXPERIMENTAL):** an optional section, off by
   default (the setup wizard's experimental question, or an administrator adding the library; the setting
   `watch_later_download` switches it off), downloads ONE YouTube video an administrator saves (the address field, the
   bookmarklet's Save, Retry) with yt-dlp (`services/watch_later.py`): youtube.com / youtu.be only, never a playlist, a

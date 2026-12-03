@@ -107,7 +107,7 @@ export const SERVER_MESSAGE_PATTERNS = [
   "ffmpeg failed: {reason}",
   "ffprobe could not read the file: {reason}",
   // EXPERIMENTAL Watch later (backend services/watch_later.py)
-  "The video is bigger than the size cap ({size} MB, Admin → Settings → Watch later)",
+  "The video is bigger than the size cap ({size} MB, Admin → Settings → YouTube)",
   "Not enough free space on the library's disk for this video (about {size} MB needed)",
 ];
 

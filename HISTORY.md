@@ -9,6 +9,9 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Fixes
+- The experimental Watch later section is called YouTube: in the menu, its page, Admin → Settings, Admin → Libraries, the setup wizard, the bookmarklet's window and the jobs. A library still named "Watch later" is renamed to "YouTube" once at the first start (a name you chose is kept; the folder on disk is not renamed); a new one goes to the folder "YouTube".
+
 ## 1.4 (2026-12-03)
 
 ### Features

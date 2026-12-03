@@ -298,6 +298,7 @@ def run(engine: Engine) -> None:
         _masterworks_keys(conn)
         _ai_years(conn)  # 0.64
         _want_to_queue(conn)
+        _youtube_name(conn)  # 1.5
 
 
 def _azw3_family(conn) -> None:
@@ -795,3 +796,30 @@ def _want_to_queue(conn) -> None:
                           "VALUES (:u, 'comic', :c, :p, COALESCE(:at, CURRENT_TIMESTAMP))"),
                      {"u": user_id, "c": comic_id, "p": last[user_id], "at": set_at})
     log.info("Migration: %d books on \"Want to read\" put in the read-later queue", len(rows))
+
+
+YOUTUBE_NAME_MIGRATION = "_migration_youtube_name"
+OLD_WATCH_NAME = "Watch later"  # 1.4's default name of the experimental YouTube section (kind ``watch_later``)
+
+
+def _youtube_name(conn) -> None:
+    """1.5, once: the experimental section of kind ``watch_later`` is called "YouTube" in the menu now. A library still
+    named exactly 1.4's default "Watch later" gets the new default name; any other name an administrator chose stays,
+    and so does the folder on disk (only the row's name changes). Skipped when another library is called "YouTube"
+    already (two menu entries of one name). The marker keeps an administrator's later rename back from being undone
+    at the next start."""
+    tables = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))}
+    if not {"settings", "libraries"} <= tables:
+        return
+    if conn.execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": YOUTUBE_NAME_MIGRATION}).first():
+        return
+    from .services.watch_later import DEFAULT_NAME
+
+    taken = conn.execute(text("SELECT 1 FROM libraries WHERE lower(name) = lower(:n)"), {"n": DEFAULT_NAME}).first()
+    renamed = 0 if taken else conn.execute(text(
+        "UPDATE libraries SET name = :new WHERE kind = 'watch_later' AND name = :old"),
+        {"new": DEFAULT_NAME, "old": OLD_WATCH_NAME}).rowcount
+    conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, 'true')"), {"k": YOUTUBE_NAME_MIGRATION})
+    if renamed:
+        log.info("Migration: the library \"%s\" is called \"%s\" now (its folder is unchanged)", OLD_WATCH_NAME,
+                 DEFAULT_NAME)

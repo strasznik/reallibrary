@@ -349,7 +349,7 @@ def _with_watch_later(body: FinishIn, libraries: list) -> tuple[list, dict]:
     if style not in watch_later.STYLES:
         raise HTTPException(400, "watch_later: style " + " or ".join(watch_later.STYLES))
     path = str(answer.get("path") or "").strip() or svc.prefills()["watch_later_path"]
-    libraries.append({"kind": KIND_WATCH, "name": "Watch later", "path": path, "enabled": True,
+    libraries.append({"kind": KIND_WATCH, "name": watch_later.DEFAULT_NAME, "path": path, "enabled": True,
                       "mode": "managed", "language": body.language})
     return libraries, {"watch_later_download": True, "watch_later_style": style}
 

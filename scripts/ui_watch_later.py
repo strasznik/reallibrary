@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Browser check: the EXPERIMENTAL Watch later pages on a throw-away instance (it signs in as an admin; it changes
+"""Browser check: the EXPERIMENTAL YouTube section's pages (kind watch_later) on a throw-away instance (it signs in as an admin; it changes
 nothing but the browser's own remembered list style).
 
 * The list in every style of the registry (``frontend/src/watchStyles.ts``: Study rows, the Video grid), chosen on the
@@ -8,16 +8,16 @@ nothing but the browser's own remembered list style).
 * A video's page (the player, the description, the actions) at the same widths.
 * The bookmarklet's window on a YouTube address (opened directly, so only the address arrives): it offers the Watch
   later form (quality, Save) to an administrator; nothing is saved.
-* Admin -> Settings, the Watch later group at 360 px (Polish): the warning, the switches, a made-up cookies file
+* Admin -> Settings, the YouTube group at 360 px (Polish): the warning, the switches, a made-up cookies file
   uploaded and deleted again (its content never shows).
-* With RC_WIZARD_URL (a fresh instance whose setup is not done): the wizard's "Turn on Watch later?" screen at 360 px
+* With RC_WIZARD_URL (a fresh instance whose setup is not done): the wizard's "Turn on the YouTube section?" screen at 360 px
   (English)
-  (the warning, Yes, the style choice); then that instance's setup is finished through the API without Watch later
-  and Admin -> Libraries shows the warning when the Watch later type is picked in the add form (nothing is added).
+  (the warning, Yes, the style choice); then that instance's setup is finished through the API without the YouTube section
+  and Admin -> Libraries shows the warning when the YouTube type is picked in the add form (nothing is added).
 
     backend/.venv/bin/python scripts/ui_watch_later.py --i-know-this-writes
 
-Needs a running app with a Watch later library holding at least one downloaded video (the DEV placeholders of
+Needs a running app with a YouTube library holding at least one downloaded video (the DEV placeholders of
 ``dev/manifest.example.json`` do: two video folders the scan finds). Environment: RC_FRONTEND_URL (default
 http://127.0.0.1:8765), RC_USER / RC_PASS (default admin / adminpass123), RC_SHOTS (default ./shots).
 """
@@ -60,7 +60,7 @@ def phone(browser, cookies, lang="pl"):
 
 
 def settings_group(browser, cookies) -> list[str]:
-    """Admin -> Settings -> Watch later: the warning, a made-up cookies file uploaded and deleted."""
+    """Admin -> Settings -> YouTube: the warning, a made-up cookies file uploaded and deleted."""
     out = []
     ctx, page = phone(browser, cookies)
     page.goto(f"{FRONT}/admin#set-watch_later_download")
@@ -69,7 +69,7 @@ def settings_group(browser, cookies) -> list[str]:
     except Exception:  # noqa: BLE001
         page.screenshot(path=str(OUT / "watch-settings.png"), full_page=True)
         ctx.close()
-        return ["Admin -> Settings did not open the Watch later group"]
+        return ["Admin -> Settings did not open the YouTube group"]
     page.set_input_files("#watch-later-cookies input[type=file]",
                          files=[{"name": "cookies.txt", "mimeType": "text/plain", "buffer": COOKIES.encode()}])
     page.wait_for_timeout(1200)
@@ -94,7 +94,7 @@ def wizard_and_libraries(browser, url: str) -> list[str]:
         cookies = [{"name": c.name, "value": c.value, "url": url} for c in api.cookies.jar]
         ctx, page = phone(browser, cookies, "en")  # the wizard in English (its language is a question of its own)
         page.goto(url + "/")
-        question = page.get_by_text("Turn on Watch later? (experimental)").first
+        question = page.get_by_text("Turn on the YouTube section? (experimental)").first
         for _ in range(40):
             page.wait_for_timeout(400)
             if question.count() and question.is_visible():
@@ -103,9 +103,9 @@ def wizard_and_libraries(browser, url: str) -> list[str]:
         else:
             page.screenshot(path=str(OUT / "watch-wizard.png"), full_page=True)
             ctx.close()
-            return ["the wizard did not reach the Watch later question"]
+            return ["the wizard did not reach the YouTube question"]
         if not page.locator("[data-testid=setup-watch-warning]").count():
-            out.append("the wizard's Watch later question has no warning")
+            out.append("the wizard's YouTube question has no warning")
         page.get_by_text("Yes, I understand: turn it on").first.click()
         page.wait_for_timeout(400)
         if not page.get_by_role("radio", name="Video").count():
@@ -129,7 +129,7 @@ def wizard_and_libraries(browser, url: str) -> list[str]:
     picker.select_option("watch_later")
     page.wait_for_timeout(300)
     if not page.locator("[data-testid=watch-later-warning]").count():
-        out.append("Admin -> Libraries shows no warning for Watch later")
+        out.append("Admin -> Libraries shows no warning for the YouTube kind")
     out += [f"libraries: {x}" for x in wide(page)]
     page.screenshot(path=str(OUT / "watch-libraries.png"), full_page=True)
     ctx.close()
@@ -146,7 +146,7 @@ def main() -> None:
         lib_id = listing["library_id"]
         ready = [i for i in listing["items"] if i["status"] == "ready"]
         if lib_id is None or not ready:
-            sys.exit("ui_watch_later.py: needs a Watch later library with a downloaded video")
+            sys.exit("ui_watch_later.py: needs a YouTube library with a downloaded video")
         cookies = [{"name": c.name, "value": c.value, "url": FRONT} for c in api.cookies.jar]
     vid = ready[0]["id"]
     with sync_playwright() as p:
@@ -186,7 +186,7 @@ def main() -> None:
                 try:
                     page.wait_for_selector("[data-testid=save-watch]", timeout=8000)
                 except Exception:  # noqa: BLE001 - reported below
-                    problems.append("the bookmarklet's window did not offer Watch later on a YouTube address")
+                    problems.append("the bookmarklet's window did not offer the YouTube section on a YouTube address")
                 problems += [f"bookmarklet window: {x}" for x in wide(page)]
                 page.screenshot(path=str(OUT / "watch-bookmarklet.png"), full_page=True)
             ctx.close()

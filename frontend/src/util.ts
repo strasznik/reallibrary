@@ -47,7 +47,7 @@ export function formatsFor(kind?: string | null, current?: Format | null): Forma
   const list = (kind && KIND_FORMATS[kind]) || FORMATS;
   return current && !list.includes(current) && current !== "attachment" ? [...list, current] : list;
 }
-export const KIND_LABELS: Record<string, string> = { comic: "Comics", manga: "Manga", artbook: "Artbooks", book: "Books", audiobook: "Audiobooks", video: "Videos", magazine: "Magazines", podcast: "Podcasts", article: "Articles", watch_later: "Watch later" };
+export const KIND_LABELS: Record<string, string> = { comic: "Comics", manga: "Manga", artbook: "Artbooks", book: "Books", audiobook: "Audiobooks", video: "Videos", magazine: "Magazines", podcast: "Podcasts", article: "Articles", watch_later: "YouTube" };
 
 /** an audiobook's length, "12 h 05 min" / "4 min 10 s". */
 export function hms(seconds: number): string {

@@ -126,7 +126,7 @@ def watch_library(libs, *, download=True):  # noqa: F811
     with session_scope() as db:
         row = db.scalar(select(Library).where(Library.kind == KIND_WATCH))
         if row is None:
-            row = Library(name="Watch later", path=str(root), kind=KIND_WATCH, sort_order=30)
+            row = Library(name=wl.DEFAULT_NAME, path=str(root), kind=KIND_WATCH, sort_order=30)
             db.add(row)
         settings_store.set_setting(db, "watch_later_download", download)
         db.commit()
@@ -149,7 +149,7 @@ def watch_library(libs, *, download=True):  # noqa: F811
             for key in ("watch_later_download", "watch_later_max_mb", "watch_later_prompt", "watch_later_style",
                         "_watch_later_cookies"):
                 settings_store.set_setting(db, key, settings_store._defaults()[key])
-            shutil.rmtree(settings_store.trash_dir(db) / "Watch later", ignore_errors=True)
+            shutil.rmtree(settings_store.trash_dir(db) / wl.DEFAULT_NAME, ignore_errors=True)
         shutil.rmtree(root, ignore_errors=True)
         shutil.rmtree(wl.thumb_dir(), ignore_errors=True)
         wl.cookies_file().unlink(missing_ok=True)
@@ -697,10 +697,10 @@ with session_scope() as db:
     result["style"] = settings_store.get_setting(db, "watch_later_style")
 ''')
     lib = str(tmp_path / "library")
-    assert out["prefill"] == lib + "/Watch later"
+    assert out["prefill"] == lib + "/YouTube" == lib + "/" + wl.DEFAULT_FOLDER  # 1.4: "Watch later"
     assert out["bad"] == 400
     assert out["finish"][0] == 200, out["finish"]
-    assert ["Watch later", lib + "/Watch later", "watch_later", False] in out["libraries"]
+    assert ["YouTube", lib + "/YouTube", "watch_later", False] in out["libraries"]  # the name in the menu
     assert out["modes"]["watch_later"] == "managed"
     assert out["download"] is True and out["style"] == "video"
 
@@ -709,7 +709,7 @@ def test_wizard_no_or_not_asked_makes_nothing_and_downloads_stay_off(tmp_path):
     from tests.test_setup_wizard import FINISH, run_fresh
 
     out = run_fresh(tmp_path, FINISH + WIZARD + r'''
-libs_in = finish_body()["libraries"] + [{"kind": "watch_later", "name": "Watch later", "path": lib + "/Watch later",
+libs_in = finish_body()["libraries"] + [{"kind": "watch_later", "name": "YouTube", "path": lib + "/YouTube",
                                          "enabled": True}]
 r = client.post("/api/setup/finish", json=finish_body(libraries=libs_in, watch_later={"enabled": False}), headers=H)
 result["finish"] = [r.status_code, r.text[:300]]
@@ -720,7 +720,7 @@ with session_scope() as db:
 ''')
     assert out["finish"][0] == 200, out["finish"]
     assert not [row for row in out["libraries"] if row[2] == "watch_later"]
-    assert "Watch later" not in out["folders"] and out["download"] is False
+    assert "YouTube" not in out["folders"] and out["download"] is False
 
 
 def test_a_record_cannot_point_outside_its_folder(lib, fake):
@@ -773,3 +773,53 @@ def test_the_stall_timer_waits_for_ffmpeg_while_it_merges(monkeypatch):
         wl._run_download_cmd([sys.executable, "-c", "import time; print('x', flush=True); time.sleep(3)"],
                              lines.append, None)
     assert exc.value.reason == "stall"
+
+
+# --- 1.5: the section is called "YouTube" -------------------------------------------------------------------------
+
+def _rename_run(name: str) -> str:
+    """The library's name after the start migrations ran with ``name`` stored and the done marker gone."""
+    from sqlalchemy import delete
+
+    from app import migrations
+    from app.db import get_engine
+    from app.models import Setting
+
+    with session_scope() as db:
+        db.execute(delete(Setting).where(Setting.key == migrations.YOUTUBE_NAME_MIGRATION))
+        db.scalar(select(Library).where(Library.kind == KIND_WATCH)).name = name
+    migrations.run(get_engine())
+    with session_scope() as db:
+        return db.scalar(select(Library).where(Library.kind == KIND_WATCH)).name
+
+
+def test_the_old_default_name_becomes_youtube_once_and_the_folder_stays(lib):
+    from app import migrations
+    from app.db import get_engine
+
+    assert _rename_run("Watch later") == "YouTube" == wl.DEFAULT_NAME
+    with session_scope() as db:
+        row = db.scalar(select(Library).where(Library.kind == KIND_WATCH))
+        assert row.path == str(lib) and lib.is_dir()  # only the row's name: nothing on disk moved
+        row.name = "Watch later"  # an administrator's own choice after the migration ran
+    migrations.run(get_engine())  # once: the marker keeps it
+    with session_scope() as db:
+        assert db.scalar(select(Library).where(Library.kind == KIND_WATCH)).name == "Watch later"
+
+
+def test_a_name_the_administrator_chose_is_kept(lib):
+    assert _rename_run("Later videos") == "Later videos"
+    assert _rename_run("watch later") == "watch later"  # only the exact default
+
+
+def test_no_rename_when_another_library_is_called_youtube_already(lib, libs):  # noqa: F811
+    with session_scope() as db:
+        other = Library(name="Youtube", path=str(libs / "Youtube clips"), kind="video", sort_order=31)
+        db.add(other)
+        db.flush()
+        other_id = other.id
+    try:
+        assert _rename_run("Watch later") == "Watch later"
+    finally:
+        with session_scope() as db:
+            db.delete(db.get(Library, other_id))

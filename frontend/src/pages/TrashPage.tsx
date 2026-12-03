@@ -92,7 +92,7 @@ export default function TrashPage() {
               )}
               {(item.snapshot as { format?: string }).format === "watch_later" && (
                 <div className="small break">
-                  <MonitorPlay size={13} /> {t("Watch later")}: {item.snapshot.title}
+                  <MonitorPlay size={13} /> {t("YouTube")}: {item.snapshot.title}
                   {item.snapshot.series ? ` · ${item.snapshot.series}` : ""}
                 </div>
               )}

@@ -1,5 +1,6 @@
 """EXPERIMENTAL "Watch later": YouTube videos the user saves, downloaded with yt-dlp (an optional library kind, rows of
-``watch_videos``, never ``comics``).
+``watch_videos``, never ``comics``). The UI calls it the "YouTube" section (1.4: "Watch later"); the code, the kind
+``watch_later``, the setting keys and the API paths keep the old name.
 
 This is a deliberate exception to the app's "no content downloads" rule (docs/DEVELOPMENT.md, Product rules): the
 administrator switches it on (the setup wizard's experimental question, Admin -> Libraries / Settings), it is off by
@@ -63,7 +64,8 @@ log = logging.getLogger(__name__)
 JOB = "watch_later_download"
 SUMMARY_JOB = "watch_later_summary"
 LIBRARY_FOLDERS = ("watch later", "watch-later", "watchlater", "do obejrzenia")  # folder names meaning this kind
-DEFAULT_FOLDER = "Watch later"
+DEFAULT_NAME = "YouTube"  # the library's name in the menu (migrations renames 1.4's default once)
+DEFAULT_FOLDER = "YouTube"  # 1.4 called the section and its folder "Watch later"
 JSON_NAME = "watch.json"
 SUMMARY_NAME = "summary.md"
 VIDEO_STEM = "video"
@@ -91,10 +93,10 @@ COOKIES_MAX = 1024 * 1024
 COOKIE_DOMAINS = ("youtube.com", "google.com")  # the only lines of an uploaded cookies.txt that are kept
 
 NOT_FOUND = "Video not found"
-NO_LIBRARY = "There is no Watch later library: an administrator adds one in Admin → Libraries"
-DOWNLOAD_OFF = "Downloading videos is switched off (Admin → Settings → Watch later)"
-IN_PLACE_REFUSED = "A Watch later library is always managed: the app writes every video it downloads into it"
-ONE_LIBRARY = "There is a Watch later library already"
+NO_LIBRARY = "There is no YouTube library: an administrator adds one in Admin → Libraries"
+DOWNLOAD_OFF = "Downloading videos is switched off (Admin → Settings → YouTube)"
+IN_PLACE_REFUSED = "A YouTube library is always managed: the app writes every video it downloads into it"
+ONE_LIBRARY = "There is a YouTube library already"
 ADMIN_ONLY = "Only an administrator can download videos"
 GONE = "The video is not on disk now (missing or in the trash)"
 NOT_READY = "The video is not downloaded (yet)"
@@ -104,7 +106,7 @@ PLAYLIST_REFUSED = "Playlists are not downloaded: open one video of it and save 
 CHANNEL_REFUSED = "Channels are not downloaded: open one video and save its address"
 PLAYLIST_IGNORED = "Only this video is saved, not the playlist it was opened from"
 LIVE_REFUSED = "Live streams and premieres that have not started cannot be saved"
-TOO_BIG = "The video is bigger than the size cap ({size} MB, Admin → Settings → Watch later)"
+TOO_BIG = "The video is bigger than the size cap ({size} MB, Admin → Settings → YouTube)"
 NO_ROOM = "Not enough free space on the library's disk for this video (about {size} MB needed)"
 NO_FILE = "yt-dlp finished without a video file"
 INTERRUPTED = "The download was interrupted (the app stopped): press Retry"
@@ -931,12 +933,12 @@ def _subtitles(info: dict, stage: Path, should_stop) -> list[dict]:
     picks, why = vy.pick_tracks(info, "")
     if not picks:
         if why:
-            log.info("Watch later %s: no subtitles (%s)", info.get("id"), why)
+            log.info("YouTube video %s: no subtitles (%s)", info.get("id"), why)
         return []
     try:
         texts = vy.download(info, picks, should_stop=should_stop)
     except vy.YoutubeError as exc:
-        log.warning("Watch later %s: subtitles not downloaded: %s", info.get("id"), exc)
+        log.warning("YouTube video %s: subtitles not downloaded: %s", info.get("id"), exc)
         return []
     out = []
     from .atomic import write_bytes
@@ -977,15 +979,15 @@ def run_download(db: Session, ctx, params: dict) -> str:
             jobs.check_stop(ctx)  # the user's Stop: the job ends "stopped"
             raise jobs.JobStopped(INTERRUPTED) from None
         db.refresh(v)
-        log.warning("Watch later %s not downloaded: %s", v.video_id, v.error)
+        log.warning("YouTube video %s not downloaded: %s", v.video_id, v.error)
         raise jobs.JobRefused(v.error or str(exc)) from None
     except vy.Stopped:
         jobs.check_stop(ctx)
         raise jobs.JobStopped(INTERRUPTED) from None
     except (WatchError, vy.YoutubeError) as exc:
-        log.warning("Watch later %s not downloaded: %s", v.video_id, exc)
+        log.warning("YouTube video %s not downloaded: %s", v.video_id, exc)
         raise jobs.JobRefused(str(exc)) from None
-    log.info("Watch later: downloaded %s (%s, %dp, %.1f MB)", v.video_id, v.title, v.height, v.file_size / MB)
+    log.info("YouTube section: downloaded %s (%s, %dp, %.1f MB)", v.video_id, v.title, v.height, v.file_size / MB)
     return f"Downloaded: {v.title}"
 
 
@@ -1027,7 +1029,7 @@ def _thumb_cache(v: WatchVideo) -> Path | None:
         iostats.record("file_read")
         return out
     except Exception as exc:  # noqa: BLE001 - no thumbnail in the list then
-        log.info("Watch later %s: no list thumbnail: %s", v.id, exc)
+        log.info("YouTube video %s: no list thumbnail: %s", v.id, exc)
         return None
 
 
@@ -1078,7 +1080,7 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
     folders = _video_folders(root)
     live = [v for v in known.values() if not v.missing and v.status == "ready"]
     if not folders and len(live) > 3:  # an empty mount point must not mark every video missing
-        log.warning("Watch later videos in %s look unmounted (nothing found, %d known): skipped", root, len(live))
+        log.warning("YouTube videos in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats
     found = {str(f) for f in folders}
@@ -1105,7 +1107,7 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
                                                          WatchVideo.missing.is_(True),
                                                          WatchVideo.trashed.is_(False)).limit(1))
                 if row is not None:
-                    log.info("Watch later video re-attached: %s -> %s", row.path, folder)
+                    log.info("YouTube video re-attached: %s -> %s", row.path, folder)
             if row is None:
                 row = WatchVideo(library_id=library.id, path=str(folder), video_id="", added_at=utcnow())
                 db.add(row)
@@ -1117,7 +1119,7 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
             stats["new_or_changed"] += 1
         except Exception as exc:  # noqa: BLE001 - one broken folder never stops the scan
             db.rollback()
-            log.warning("Watch later folder %s skipped: %s", folder, exc)
+            log.warning("YouTube folder %s skipped: %s", folder, exc)
             stats["errors"] += 1
     return stats
 
@@ -1343,14 +1345,14 @@ def save_cookies(db: Session, text: str) -> dict:
         tmp.unlink(missing_ok=True)
     meta = {"uploaded_at": _iso(utcnow()), "lines": count}
     settings_store.set_setting(db, "_watch_later_cookies", meta)
-    log.info("Watch later: a cookies file was uploaded (%d cookies)", count)
+    log.info("YouTube section: a cookies file was uploaded (%d cookies)", count)
     return meta
 
 
 def delete_cookies(db: Session) -> None:
     cookies_file().unlink(missing_ok=True)
     settings_store.set_setting(db, "_watch_later_cookies", {})
-    log.info("Watch later: the cookies file was deleted")
+    log.info("YouTube section: the cookies file was deleted")
 
 
 def cookies_status(db: Session) -> dict:
@@ -1554,5 +1556,5 @@ def run_summary(db: Session, ctx, params: dict) -> str:
     except AIError as exc:
         raise jobs.JobRefused(str(exc)) from None
     store_summary(db, v, out, prompt, language)
-    log.info("Watch later %s: summary made (%d characters of transcript)", v.id, len(text))
+    log.info("YouTube video %s: summary made (%d characters of transcript)", v.id, len(text))
     return f"Summary: {v.title}"

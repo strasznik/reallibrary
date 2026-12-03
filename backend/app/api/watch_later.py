@@ -334,7 +334,7 @@ def delete_video(watch_id: PathId, db: Session = Depends(get_db), user: User = D
     except FileNotFoundError as exc:
         raise HTTPException(404, str(exc)) from None
     except OSError as exc:
-        log.warning("Watch later %s could not go to the trash: %s", v.id, exc)
+        log.warning("YouTube video %s could not go to the trash: %s", v.id, exc)
         raise HTTPException(400, str(exc)) from None
     return {"ok": True, "trash_id": item.id}
 
@@ -372,7 +372,7 @@ def save_video(body: SaveIn, db: Session = Depends(get_db), user: User = Depends
     v = svc.create(db, svc.watch_library(db), video_id, quality=quality, user=user, title=body.title)
     db.flush()
     job_id = svc.queue_download(db, v)
-    log.info("Watch later: %s saved by %s (%dp)", video_id, user.username, quality)
+    log.info("YouTube section: %s saved by %s (%dp)", video_id, user.username, quality)
     return {"id": v.id, "job_id": job_id, "note": note}
 
 

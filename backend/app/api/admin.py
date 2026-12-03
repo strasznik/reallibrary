@@ -1252,7 +1252,7 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
             if watch_later.has_library(db):
                 raise HTTPException(400, watch_later.ONE_LIBRARY)
         if holds and "watch_later" in (lib.kind, body.kind):
-            raise HTTPException(400, "A library holding files cannot switch to or from Watch later; add a new library instead")
+            raise HTTPException(400, "A library holding files cannot switch to or from YouTube; add a new library instead")
         if holds and "article" in (lib.kind, body.kind):
             raise HTTPException(400, "A library holding files cannot switch to or from Articles; add a new library instead")
         if holds:

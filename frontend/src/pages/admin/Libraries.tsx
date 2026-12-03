@@ -145,7 +145,7 @@ function Libraries() {
               <option value="magazine">{t("Magazines")}</option>
               <option value="podcast">{t("Podcasts")}</option>
               {(form.kind === "article" || !libs?.some((l) => l.kind === "article")) && <option value="article">{t("Articles")}</option>}
-              {(form.kind === "watch_later" || !libs?.some((l) => l.kind === "watch_later")) && <option value="watch_later">{t("Watch later (experimental)")}</option>}
+              {(form.kind === "watch_later" || !libs?.some((l) => l.kind === "watch_later")) && <option value="watch_later">{t("YouTube (experimental)")}</option>}
             </select>
           </label>
         </div>
@@ -156,8 +156,8 @@ function Libraries() {
         )}
         {form.kind === "watch_later" && (
           <div className="alert small" id="watch-later" data-testid="watch-later-warning">
-            <p><b>{t("Experimental: Watch later downloads videos from YouTube.")}</b></p>
-            <p>{t("An administrator saves a YouTube video (its address, or the “Save to RealLibrary” button on the video) and the server downloads it with yt-dlp, with its subtitles, into this library (one per install, always organised by the app). Downloading this way may be against YouTube's terms of service and, depending on the video and where you live, the law: check both. You are responsible for using it. Adding the library switches the downloads on (Admin → Settings → Watch later turns them off).")}</p>
+            <p><b>{t("Experimental: the YouTube section downloads videos from YouTube.")}</b></p>
+            <p>{t("An administrator saves a YouTube video (its address, or the “Save to RealLibrary” button on the video) and the server downloads it with yt-dlp, with its subtitles, into this library (one per install, always organised by the app). Downloading this way may be against YouTube's terms of service and, depending on the video and where you live, the law: check both. You are responsible for using it. Adding the library switches the downloads on (Admin → Settings → YouTube turns them off).")}</p>
           </div>
         )}
         <p className="small muted" id="podcasts">
@@ -323,7 +323,7 @@ function LibraryRow({
           <option value="magazine">{t("Magazines")}</option>
           <option value="podcast">{t("Podcasts")}</option>
           <option value="article">{t("Articles")}</option>
-          <option value="watch_later">{t("Watch later (experimental)")}</option>
+          <option value="watch_later">{t("YouTube (experimental)")}</option>
         </select>
       )}
       <span className="muted small nowrap">
@@ -391,7 +391,7 @@ function LibraryModeLine({ lib, onSave, onScan }: { lib: AdminLibrary; onSave: (
         <select value={lib.mode ?? "managed"} onChange={(e) => onSave({ mode: e.target.value as AdminLibrary["mode"] })} aria-label={t("How the app treats the files of {name}", { name: lib.name })}
                 disabled={ALWAYS_MANAGED.includes(lib.kind)}
                 title={lib.kind === "article" ? t("An Articles library is always managed: the app writes every article it saves into it")
-                  : lib.kind === "watch_later" ? t("A Watch later library is always managed: the app writes every video it downloads into it") : undefined}>
+                  : lib.kind === "watch_later" ? t("A YouTube library is always managed: the app writes every video it downloads into it") : undefined}>
           <option value="managed">{t("Organised by the app")}</option>
           {(!ALWAYS_MANAGED.includes(lib.kind) || inPlace) && <option value="in_place">{t("Left in place")}</option>}
         </select>

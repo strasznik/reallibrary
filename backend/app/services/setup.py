@@ -292,7 +292,7 @@ def prefills() -> dict:
         # Articles: asked by a question of its own (yes/no), never in the list of library kinds
         "articles_path": str(lib / "Articles"),
         # EXPERIMENTAL Watch later: asked by a question of its own (yes/no, off by default)
-        "watch_later_path": str(lib / "Watch later"),
+        "watch_later_path": str(lib / "YouTube"),  # = watch_later.DEFAULT_FOLDER
         # Extras: the defaults the extra screens start from
         "ocr_langs": cfg.ocr_langs,  # RC_OCR_LANGS; empty = the wizard offers English + the chosen language
         "ocr_available": ocr_languages(),
@@ -634,7 +634,7 @@ def plan_libraries(libraries: list, dump_path, trash_path, existing: list[tuple[
     if sum(1 for c in chosen if c["kind"] == KIND_ARTICLE) > 1:
         raise SetupError("Only one Articles library")
     if sum(1 for c in chosen if c["kind"] == KIND_WATCH) > 1:
-        raise SetupError("Only one Watch later library")
+        raise SetupError("Only one YouTube library")
     # the Dump files into the other libraries (an Articles library has its own inbox); the trash takes an article
     # deleted from any managed library
     managed = any(c["mode"] == LIBRARY_MANAGED and c["kind"] not in (KIND_ARTICLE, KIND_WATCH) for c in chosen)

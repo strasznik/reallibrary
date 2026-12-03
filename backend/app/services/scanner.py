@@ -1439,7 +1439,7 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
             if is_locked_error(exc):
                 stats["busy"] += [str(p) for p in later]
             else:
-                log.warning("Watch later videos not scanned: %s", exc)
+                log.warning("YouTube videos not scanned: %s", exc)
     # and for podcast libraries and Dump/Podcasts (whole podcasts)
     pods = [p for p in paths if podcasts.in_area(library_for_path(libraries, p), p)]
     if pods:
