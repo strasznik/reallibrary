@@ -6282,4 +6282,5 @@ export const pl: Record<string, string> = {
   // folded long lists (components/FoldedList.tsx)
   "Show the list ({n})": "Pokaż listę ({n})",
   "Show the files ({n} · {size})": "Pokaż pliki ({n} · {size})",
+  "Show the other tags ({n})": "Pokaż pozostałe tagi ({n})",
 };
