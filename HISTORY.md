@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.4 (2026-12-03)
+
 ### Features
 - EXPERIMENTAL: Watch later, an optional section for YouTube videos, off by default. The setup wizard asks about it with a warning (downloading from YouTube may be against YouTube's terms and, depending on the video and where you live, the law; you are responsible), and Admin → Libraries can add it later. An administrator saves one video at a time (its address on the Watch later page, or the "Save to RealLibrary" bookmarklet on a YouTube video, which now offers the download there); the server downloads it with yt-dlp up to the chosen quality (1080p by default, H.264 + AAC in MP4 where YouTube has it), with its subtitles in the video's own language (the author's, else YouTube's automatic captions) and its thumbnail, after checking a size cap and the free space. Playlists, channels and other sites are refused. The download is a job with its progress that can be stopped; a failed one can be retried.
 - Watch later list in two styles, "Study" (the thumbnail on the left, the title, the address and the start of the description on the right) and "Video" (a grid of thumbnails, two columns on a phone); the default is chosen in the setup wizard and in Admin → Settings, and each person can switch on the page (remembered in the browser). Search, watched / not watched filter, newest first.

@@ -7,6 +7,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.4 (2026-12-03)
+
 ### Features
 - EKSPERYMENTALNE: Do obejrzenia, opcjonalna sekcja na filmy z YouTube, domyślnie wyłączona. Kreator konfiguracji pyta o nią z ostrzeżeniem (pobieranie z YouTube może naruszać regulamin YouTube, a zależnie od filmu i kraju zamieszkania także prawo; odpowiadasz za to), a Admin → Biblioteki może ją dodać później. Administrator zapisuje jeden film naraz (jego adres na stronie Do obejrzenia albo zakładka „Zapisz w RealLibrary” na filmie z YouTube, która teraz proponuje tam pobranie); serwer pobiera go za pomocą yt-dlp do wybranej jakości (domyślnie 1080p, H.264 + AAC w MP4, gdy YouTube je ma) razem z napisami w języku filmu (autora, a bez nich automatycznymi napisami YouTube) i miniaturą, po sprawdzeniu limitu rozmiaru i wolnego miejsca. Playlisty, kanały i inne serwisy są odrzucane. Pobieranie jest zadaniem z postępem, które można zatrzymać; nieudane można ponowić.
 - Lista Do obejrzenia w dwóch stylach: „Naukowy” (miniatura po lewej; tytuł, adres i początek opisu po prawej) i „Wideo” (siatka miniatur, dwie kolumny na telefonie); domyślny styl wybiera się w kreatorze konfiguracji i w Admin → Ustawienia, a każdy może go przełączyć na stronie (zapamiętywany w przeglądarce). Wyszukiwanie, filtr obejrzane / nieobejrzane, najnowsze na górze.
