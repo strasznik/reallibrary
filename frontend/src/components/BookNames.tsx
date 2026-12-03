@@ -85,7 +85,7 @@ export default function BookNames() {
           {plan.review.length === 0 ? (
             <div className="muted">{t("Nothing to review.")}</div>
           ) : (
-            <FoldedList id="book-names-review" count={plan.review.length}>
+            <FoldedList id="book-names-review" defaultOpen count={plan.review.length}>
               <div className="author-merge-list">
                 {plan.review.map((r) => (
                   <div key={r.comic_id} className="author-merge-row">
@@ -119,7 +119,7 @@ export default function BookNames() {
           {plan.renames.length === 0 ? (
             <div className="muted">{t("No renames to undo.")}</div>
           ) : (
-            <FoldedList id="book-names-renames" count={plan.renames.length}>
+            <FoldedList id="book-names-renames" defaultOpen count={plan.renames.length}>
               <div className="author-merge-list">
                 {plan.renames.map((r) => (
                   <div key={r.id} className="author-merge-row">

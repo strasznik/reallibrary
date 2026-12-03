@@ -15,6 +15,12 @@ export function keepsFold(wasFolded: boolean, count: number, at: number = FOLD_A
   return wasFolded || folds(count, at);
 }
 
+/** Whether a fold starts open: a list the user just asked for with a click ("Show", "Show proposals", "Look in the
+ *  trash folder") opens with it, since that click was the opening; otherwise as left in this tab, else closed. */
+export function startsOpen(requested: boolean | undefined, remembered: boolean): boolean {
+  return !!requested || remembered;
+}
+
 /** The part of the browser storage this needs; sessionStorage in the app, a fake in the tests. */
 export interface FoldStore {
   getItem(key: string): string | null;

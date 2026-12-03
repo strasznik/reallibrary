@@ -82,7 +82,7 @@ function TidyFolders() {
             {preview.count === 0 ? (
               <div className="muted">{t("Every file is where the template says.")}</div>
             ) : (
-              <FoldedList id="tidy-folders" count={preview.count}>
+              <FoldedList id="tidy-folders" defaultOpen count={preview.count}>
                 <div className="table-wrap">
                   <table className="table small">
                     <thead>
@@ -378,7 +378,7 @@ function DiskCleanup() {
     n > 0 && (
       <div className="small mt">
         <div className="strong">{title}</div>
-        <FoldedList id={`disk-cleanup-${id}`} count={n}>
+        <FoldedList id={`disk-cleanup-${id}`} defaultOpen count={n}>
           <ul className="break">
             {paths.map((p) => (
               <li key={p}>

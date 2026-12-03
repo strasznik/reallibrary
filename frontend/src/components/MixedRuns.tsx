@@ -95,7 +95,7 @@ export default function MixedRuns() {
         {page && (
           <div className="mt mixed-runs">
             {page.series.length === 0 && <div className="muted">{t("No series with mixed runs.")}</div>}
-            <FoldedList id="mixed-runs" count={page.series.length}>
+            <FoldedList id="mixed-runs" defaultOpen count={page.series.length}>
               {page.series.map((r) => (
                 <div key={r.id} className="mixed-run">
                   <div className="row gap-s wrap center-v">

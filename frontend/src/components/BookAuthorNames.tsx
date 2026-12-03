@@ -57,7 +57,7 @@ export default function BookAuthorNames() {
           {plan.locked.length === 0 ? (
             <div className="muted">{t("Nothing to review.")}</div>
           ) : (
-            <FoldedList id="book-authors-locked" count={plan.locked.length}>
+            <FoldedList id="book-authors-locked" defaultOpen count={plan.locked.length}>
               <div className="author-merge-list">
                 {plan.locked.map((r) => (
                   <div key={r.comic_id} className="author-merge-row">

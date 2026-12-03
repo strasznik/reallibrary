@@ -108,7 +108,7 @@ export default function AuthorsToMerge() {
           {open.length === 0 ? (
             <div className="muted">{t("No authors to merge.")}</div>
           ) : (
-            <FoldedList id="authors-to-merge" count={open.length}>
+            <FoldedList id="authors-to-merge" defaultOpen count={open.length}>
               <div className="author-merge-list">
                 {open.map((r) => {
                   const flip = swapped.has(r.key);

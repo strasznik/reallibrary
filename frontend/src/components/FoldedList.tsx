@@ -4,7 +4,7 @@
 // so they work without opening it. Logic in ../foldedList.ts (scripts/test-folded-list.mjs).
 import { useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
-import { FOLD_AT, keepsFold, rememberedOpen, rememberOpen, type FoldStore } from "../foldedList";
+import { FOLD_AT, keepsFold, rememberedOpen, rememberOpen, startsOpen, type FoldStore } from "../foldedList";
 import { cx } from "../util";
 
 function session(): FoldStore | null {
@@ -19,6 +19,7 @@ export default function FoldedList({
   count,
   summary,
   id,
+  defaultOpen,
   at = FOLD_AT,
   className,
   children,
@@ -29,12 +30,15 @@ export default function FoldedList({
   summary?: ReactNode;
   /** remembers open / closed in this tab under this name (unique per panel) */
   id?: string;
+  /** starts open: the list appears only after the user's click ("Show", "Show proposals"), which was the opening;
+   *  still foldable after. Lists that are there without a click start closed. */
+  defaultOpen?: boolean;
   /** shown open up to this many rows */
   at?: number;
   className?: string;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(() => rememberedOpen(session(), id));
+  const [open, setOpen] = useState(() => startsOpen(defaultOpen, rememberedOpen(session(), id)));
   // a fold once shown stays a fold (see keepsFold), so the rows never remount under the user's finger
   const folded = useRef(false);
   folded.current = keepsFold(folded.current, count, at);

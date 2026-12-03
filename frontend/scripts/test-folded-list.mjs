@@ -2,7 +2,7 @@
 // Run: node scripts/test-folded-list.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FOLD_AT, folds, keepsFold, rememberedOpen, rememberOpen } from "../src/foldedList.ts";
+import { FOLD_AT, folds, keepsFold, rememberedOpen, rememberOpen, startsOpen } from "../src/foldedList.ts";
 
 // one threshold for the whole app, small enough that a phone screen is not a wall of rows
 assert.equal(FOLD_AT, 10);
@@ -26,6 +26,13 @@ assert.equal(keepsFold(true, 0), true);
 // a list that was short from the start stays open, until it grows past the threshold
 assert.equal(keepsFold(false, 3), false);
 assert.equal(keepsFold(false, FOLD_AT + 5), true);
+
+// a list the user just asked for with a click starts open; otherwise as remembered, else closed
+assert.equal(startsOpen(true, false), true);
+assert.equal(startsOpen(true, true), true);
+assert.equal(startsOpen(false, true), true);
+assert.equal(startsOpen(undefined, false), false);
+assert.equal(startsOpen(false, false), false);
 
 // remembered per tab: open is stored, closed is the default and forgets
 const fake = () => {

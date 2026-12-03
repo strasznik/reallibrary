@@ -464,7 +464,7 @@ function UntrackedTrashFiles() {
               {t("{n} files ({size}) in {root}", { n: data.count, size: bytes(data.size), root: data.root })}
               {data.count > data.items.length && <span className="muted"> · {t("first {n} shown", { n: data.items.length })}</span>}
             </div>
-            <FoldedList id="trash-untracked" count={data.count}>
+            <FoldedList id="trash-untracked" defaultOpen count={data.count}>
               <div className="table-wrap">
                 <table className="table">
                   <tbody>

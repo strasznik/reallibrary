@@ -130,7 +130,7 @@ export default function TidySeriesNames() {
           <div className="mt">
             {renames.length === 0 && merges.length === 0 && splits.length === 0 && omnibus.length === 0 && <div className="muted">{t("Every series has its name.")}</div>}
             {renames.length > 0 && (
-              <FoldedList id="series-names-renames" count={renames.length}>
+              <FoldedList id="series-names-renames" defaultOpen count={renames.length}>
                 <div className="table-wrap">
                   <table className="table small">
                     <thead>
@@ -170,7 +170,7 @@ export default function TidySeriesNames() {
                 <p className="muted small">
                   {t("“Omnibus” is the format, not part of the series name: an omnibus belongs to the series of its TPBs. Each rename goes by itself and can be undone here; files and folders stay.")}
                 </p>
-                <FoldedList id="series-names-omnibus" count={omnibus.length}>
+                <FoldedList id="series-names-omnibus" defaultOpen count={omnibus.length}>
                   <div className="table-wrap">
                     <table className="table small">
                       <thead>
@@ -215,7 +215,7 @@ export default function TidySeriesNames() {
             {merges.length > 0 && (
               <>
                 <div className="settings-subtitle mt">{t("Proposed merges")}</div>
-                <FoldedList id="series-names-merges" count={merges.length}>
+                <FoldedList id="series-names-merges" defaultOpen count={merges.length}>
                   <div className="table-wrap">
                     <table className="table small">
                       <thead>
@@ -263,7 +263,7 @@ export default function TidySeriesNames() {
               <>
                 <div className="settings-subtitle mt">{t("Proposed splits")}</div>
                 <p className="muted small">{t("A line's name alone is no series: its books go to one series per character, as their file names say.")}</p>
-                <FoldedList id="series-names-splits" count={splits.length}>
+                <FoldedList id="series-names-splits" defaultOpen count={splits.length}>
                   <div className="table-wrap">
                     <table className="table small">
                       <thead>

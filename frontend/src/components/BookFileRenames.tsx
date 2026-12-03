@@ -60,7 +60,7 @@ export default function BookFileRenames() {
           {groups.length === 0 ? (
             <div className="muted">{t("No renamed files to undo.")}</div>
           ) : (
-            <FoldedList id="file-renames" count={groups.length}>
+            <FoldedList id="file-renames" defaultOpen count={groups.length}>
               <div className="author-merge-list">
                 {groups.map((g) => (
                   <div key={g.id} className="author-merge-row">

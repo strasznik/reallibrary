@@ -95,7 +95,7 @@ export default function PublisherNames() {
     groups.length === 0 ? (
       <div className="muted">{t("Nothing to review.")}</div>
     ) : (
-      <FoldedList id={`publisher-names-${id}`} count={groups.length}>
+      <FoldedList id={`publisher-names-${id}`} defaultOpen count={groups.length}>
         <div className="author-merge-list">
           {groups.map((g) => (
             <div key={g.key} className="author-merge-row">
@@ -141,7 +141,7 @@ export default function PublisherNames() {
           {plan.auto.length > 0 && (
             <>
               <p className="small"><strong>{t("Waiting for the pass")}</strong></p>
-              <FoldedList id="publisher-names-auto" count={plan.auto.length}>
+              <FoldedList id="publisher-names-auto" defaultOpen count={plan.auto.length}>
                 <div className="author-merge-list">
                   {plan.auto.map((g) => (
                     <div key={g.key} className="author-merge-row">
@@ -165,7 +165,7 @@ export default function PublisherNames() {
           {(plan.listed_comics ?? []).length === 0 ? (
             <div className="muted">{t("Nothing to review.")}</div>
           ) : (
-            <FoldedList id="publisher-names-listed" count={(plan.listed_comics ?? []).length}>
+            <FoldedList id="publisher-names-listed" defaultOpen count={(plan.listed_comics ?? []).length}>
               <div className="author-merge-list">
                 {(plan.listed_comics ?? []).map((c) => (
                   <div key={c.key} className="author-merge-row">
@@ -194,7 +194,7 @@ export default function PublisherNames() {
           {plan.locked.length === 0 ? (
             <div className="muted">{t("Nothing to review.")}</div>
           ) : (
-            <FoldedList id="publisher-names-locked" count={plan.locked.length}>
+            <FoldedList id="publisher-names-locked" defaultOpen count={plan.locked.length}>
               <div className="author-merge-list">
                 {plan.locked.map((r) => (
                   <div key={r.key} className="author-merge-row">
@@ -226,7 +226,7 @@ export default function PublisherNames() {
           {(plan.unclear ?? []).length === 0 ? (
             <div className="muted">{t("Nothing to review.")}</div>
           ) : (
-            <FoldedList id="publisher-names-unclear" count={plan.unclear.length}>
+            <FoldedList id="publisher-names-unclear" defaultOpen count={plan.unclear.length}>
               <div className="author-merge-list">
                 {plan.unclear.map((u) => {
                   const name = typed[u.key] ?? u.proposal ?? "";
@@ -270,7 +270,7 @@ export default function PublisherNames() {
           {plan.fixes.length === 0 ? (
             <div className="muted">{t("No changes to undo.")}</div>
           ) : (
-            <FoldedList id="publisher-names-fixes" count={plan.fixes.length}>
+            <FoldedList id="publisher-names-fixes" defaultOpen count={plan.fixes.length}>
               <div className="author-merge-list">
                 {plan.fixes.map((f) => (
                   <div key={f.id} className="author-merge-row">

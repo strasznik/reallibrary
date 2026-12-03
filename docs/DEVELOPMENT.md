@@ -138,8 +138,10 @@ pages, manga, e-books, Dump items) to point a dev instance at.
   summary with its count (`components/FoldedList.tsx`, logic in `foldedList.ts`); lists of up to `FOLD_AT` (10) rows
   stay open. Actions on the whole list (Select all, Apply all, Rename all, Move all) stay OUTSIDE the fold so they work
   without opening it; headings and counts stay outside too, and a capped preview's "...and n more" goes inside. The rows
-  render only while the fold is open. Content views (library grids, series pages, Dump cards, search results, Home rows,
-  the log viewer) are not folded: they are the page's content, not a list to review.
+  render only while the fold is open. A list that appears only after the user's click ("Show", "Show proposals", "Look in
+  the trash folder") starts open (`defaultOpen`): that click was the opening; it can still be folded. Content views
+  (library grids, series pages, Dump cards, search results, Home rows, the log viewer) are not folded: they are the
+  page's content, not a list to review.
 
 ## Contributing data
 
