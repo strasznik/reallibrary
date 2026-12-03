@@ -37,6 +37,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 ### Fixes
 - Komiks przypisany do swojego runu nie opuszcza go już, gdy późniejsze skanowanie lub dopasowanie ponownie odczyta nazwę jego linii wydania.
 - Wydanie zbiorcze nigdy nie jest przypisywane do runu, który zaczął się po jego wydaniu, a przypisanie wydania nie przesuwa już roku rozpoczęcia istniejącej serii.
+- Aktualizacje zależności: uvicorn 0.55 i PyYAML 6.0.4 w backendzie; React Router 7.18.5 (poprawia dwie luki bezpieczeństwa dotyczące renderowania po stronie serwera, z którego RealLibrary nie korzysta), Tiptap 3.35.1 i lucide-react 1.83 we frontendzie.
 
 ## 1.3 (2026-12-01)
 
