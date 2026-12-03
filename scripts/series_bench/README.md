@@ -44,7 +44,8 @@ Three policies say what a series is (`world.py`); the app's own rules are scored
 The synthetic world includes what real libraries were found to hold: creator lines that restart or continue their
 numbers, second editions and "complete collections" printed years later, omnibuses of an old run, TPBs detected as
 omnibuses, another scan of a volume, translations, ComicVine renames, noise in collected lists, runs a year apart,
-cover dates a year ahead of the start year, creators spelled two ways, and a cached volume list that misses half
+cover dates a year ahead of the start year, collected lists that name a run a year off its start, creators
+spelled two ways, and a cached volume list that misses half
 of the runs and also lists translations and one-book volumes.
 
 ## Matchers
@@ -54,7 +55,7 @@ of the runs and also lists translations and one-book volumes.
 - `R`: the prototype without the cached ComicVine volume list; `R+cat`: with it (start years, issue counts,
   publishers; no request is made).
 - `-<rule>`: the same without one rule (`writers`, `recency`, `counts`, `line`, `dates`, `catalogue_filter`,
-  `range_year`, `single`); `-force` never abstains.
+  `range_year`, `single`, `near`: a run a year off the named one is not considered); `-force` never abstains.
 
 ## Design notes
 

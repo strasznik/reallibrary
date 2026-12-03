@@ -42,6 +42,7 @@ PROFILE = {
     "cover_ahead": 0.15,  # a run's issues are cover-dated a year after its start year
     "late_collection": 0.3,  # a "Complete Collection" paperback line printed years after the run
     "spelling": 0.1,  # a writer spelled another way ("A. Quill")
+    "year_off": 0.05,  # a collected list names the run a year off its start (an indicia year against a listed one)
     # the publishing rhythm (the prototype's rules assume about these; perturb them to test that assumption)
     "cadence": [12],  # issues a year, one value per run drawn from this list
     "tpb_size": [5, 6],  # issues a TPB collects
@@ -138,6 +139,8 @@ class _Maker:
         if not self.chance("ranges"):
             return []
         year = run.start if (force_year if force_year is not None else self.chance("range_year")) else None
+        if year and self.chance("year_off"):
+            year += 1  # the same run under another source's year: never joined for the year alone
         out = [{"title": title, "start": str(first), "end": str(last), "year": year,
                 "label": f"{title}{f' ({year})' if year else ''} #{first}-{last}"}]
         if extra:

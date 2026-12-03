@@ -46,6 +46,7 @@ def test_report_never_calls_a_year_off_target_certain(libs):  # noqa: F811
         three = _book(db, "Cryear by Bo Penn", "v03", "3", 2017, head="Cryear", first=10, last=14, run_year=2017,
                       writer="Bo Penn")
         groups = _groups(db, "Cryear")
+        assert not [g for g in groups if g["action"] == "creative"]  # #10-14 go on from #1-5: one volume, two years
         near = next(g for g in groups if one.id in [i["id"] for i in g["items"]])
         assert near["target"]["series_id"] == first.id and near["confidence"] == "medium"
         assert series_report.NEAR in near["notes"]
@@ -191,3 +192,52 @@ def test_the_dump_files_an_issue_into_its_volume_of_a_creative_run(libs):  # noq
         assert card["target"]["series_id"] == a.id and not card["uncertain"]
         organizer.apply_item(db, item, allow_duplicate=True)
         assert comic.series_id == a.id and comic.volume == 2014 and '"volume"' in comic.locked_fields_json
+
+
+def test_a_creator_line_that_collects_two_volumes_is_a_candidate_with_a_new_series(libs):  # noqa: F811
+    """No single issues at all: the editions' lists name two volumes with restarting numbers."""
+    with session_scope() as db:
+        books = [_book(db, "Crline by Ann Writer", f"v0{n}", str(n), year, head="Crline", first=first, last=last,
+                       run_year=run_year)
+                 for n, year, first, last, run_year in ((1, 2012, 1, 6, 2011), (2, 2013, 7, 12, 2011),
+                                                        (3, 2015, 1, 6, 2014))]
+        group = next(g for g in _groups(db, "Crline") if g["action"] == "creative")
+        assert group["confidence"] == "medium" and group["target"]["new"] and group["target"]["volumes"] == [2011, 2014]
+        assert group["target"]["name"] == "Crline by Ann Writer" and group["count"] == 3
+        assert "the edition line Crline by Ann Writer collects both volumes" in [e[0] for e in group["evidence"]]
+        assert [p["writer"] for p in series_report.load()["creative_pairs"] if p["title"] == "Crline"] == ["Ann Writer"]
+        series_report.apply(db, group["id"], by="tester")  # the user knows it is one run
+        homes = {b.series_id for b in books}
+        series = db.get(Series, homes.pop())
+        assert not homes and series.name == "Crline by Ann Writer" and series.key.startswith("crline@2011")
+        assert creative_runs.creative(series)["source"] == "owner" and series.year == 2011
+        assert {b.series_name for b in books} == {"Crline"} and {b.edition_line for b in books} == {"Crline by Ann Writer"}
+
+
+def test_the_report_api_asks_the_ai_only_on_request(libs, monkeypatch):  # noqa: F811
+    from app import jobs
+    from app.main import app
+    from tests.test_fast_accept import H, _admin_client
+
+    queued = []
+    monkeypatch.setattr(jobs, "enqueue", lambda job_type, params=None, **kw: queued.append((job_type, params)) or 1)
+    with session_scope() as db:
+        _volumes(db, "Crapi")
+        series_report.build(db)
+    client = _admin_client(app)
+    page = client.get("/api/admin/series-report", headers=H).json()
+    assert page["ai_pairs"] >= 1 and page["ai_on"] in (True, False)
+    group = next(g for g in page["groups"] if g["action"] == "creative" and g["target"]["name"] == "Crapi by Ann Writer")
+    assert group["confidence"] == "medium" and group["items"][0]["volume"] == 2014
+    assert client.post("/api/admin/series-report/run", headers=H).status_code == 202
+    assert client.post("/api/admin/series-report/run", json={"ask_ai": True}, headers=H).status_code == 202
+    assert [p["ask_ai"] for job, p in queued if job == "series_report"] == [False, True]
+    res = client.post("/api/admin/series-report/apply", json={"ids": [group["id"]]}, headers=H).json()
+    assert len(res["applied"]) == 1 and not res["failed"]
+    with session_scope() as db:
+        series = db.scalar(select(Series).where(Series.name == "Crapi by Ann Writer"))
+        assert creative_runs.creative(series)["source"] == "owner"  # accepted by the user, not confirmed by a source
+        detail = client.get(f"/api/series/{series.id}", headers=H).json()
+        assert detail["coverage"]["numbers"][0]["n"] == "2011 #1"
+        numbers = [(c.get("run_volume"), c["number"]) for c in detail["comics"]]
+        assert numbers[0][0] == 2011 and (2014, "1") in numbers

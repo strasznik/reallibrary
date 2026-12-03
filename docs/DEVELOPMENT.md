@@ -506,6 +506,36 @@ How a comic gets its run (comic libraries only):
 - The benchmark `scripts/series_bench` (synthetic libraries with a known answer) scores the app's own Dump path and
   the matcher; run it after any change to the matcher's rules.
 
+#### Runs a year apart, and creative runs
+
+- **A year's difference is never the same run by itself.** Sources name one run under two years (an indicia year
+  against ComicVine's start year, a first cover date), and publishers relaunch a title in consecutive years, so the
+  year alone cannot tell them apart. When a file names a year and only a run a year off is known
+  (`series_match._near_runs`), the matcher joins it only when the file itself fits that run (`_fits`: its creators,
+  its dates, its line; an issue: the run's own held issues), else it asks (`NEAR_RUN`). The series report gives such
+  a target, and a new series a year from another run of the title, the confidence "check first" (`NEAR`,
+  `NEAR_NEW`), never "certain".
+- **A creative run** (`services/creative_runs.py`) is one writer's run that the publisher numbered as several
+  volumes ("Example Hero" 2011 #1-36, then 2014 #1-18). Once *confirmed* it is ONE series, marked by
+  `Series.creative_json` (`{"volumes": [2011, 2014], "writer", "source", "evidence"}`), named "<Title> by
+  <Writer>" and pinned as the user's. Confirmed means: ComicVine (both volumes' single issues are matched and their
+  credits name the same main writer, read from the database, no request), the AI (a "yes" with high confidence to
+  one question per pair, asked only when the user starts the report with "Ask the AI about creative runs";
+  remembered per pair in the setting `_creative_runs`; a "no" takes the pair out), or the user accepting a "check
+  first" group. Nothing is joined without one of them.
+- **Candidates** (`series_report._creative`): two series of a title whose single issues share their main writer,
+  where the second begins right after the first one's last issue and starts its numbers again (numbers that simply
+  go on are one volume filed twice, not a creative run); or one edition line of a creator whose collected lists name
+  two volumes with restarting numbers. Series the user decided are left alone.
+- **Inside a creative series** the volume's start year is the issue's own `Comic.volume`, locked against scans
+  when the group is accepted or the Dump files an issue there (`run_match.after_accept`). A locked volume year is
+  the issue's numbering (`api.common.run_of`): the reading order, "next", the missing-number lists
+  (`services/missing.py`), quality versions (`quality.version_key`) and duplicates keep "2011 #1" and "2014 #1"
+  apart; the coverage is made per volume (`coverage.creative_coverage`, numbers "2011 #1"); cards show the
+  volume year with the number (`run_volume` in the comic summary). The matcher sees a creative series as one view
+  per volume with the same series id (`run_match.build_views`), so a Dump issue of the 2014 volume is matched to
+  that numbering and filed into the series.
+
 #### The older rules
 
 They still file a comic whenever the matcher has nothing to say, and they are all there is for manga and books

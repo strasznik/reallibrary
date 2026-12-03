@@ -9,6 +9,13 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- Creative runs: one writer's run that the publisher numbered as several volumes can be ONE series, e.g. "Example Hero by Ann Writer" holding the 2011 volume, the 2014 volume and every collected edition of them. Inside such a series every single issue is shown with its volume's year ("2011 #1", "2014 #1"), and the reading order, "next", quality versions and the issue coverage keep the numberings apart. Admin → Tools → "Series and their runs" proposes such series as "Creative run" groups: when the volumes' single issues share their main writer and the second volume starts its numbers again right after the first, or when one edition line of a creator ("Title by Writer") collects both volumes. A group is certain only when it is confirmed: by ComicVine (both volumes' issues are matched and their credits name the same writer; read from the database, no request) or by the AI; otherwise it is marked "check first" and nothing is joined unless you accept it. The Dump files an issue of a confirmed creative run into that series, under its volume.
+- "Ask the AI about creative runs" in "Series and their runs": one short question per pair of volumes nobody confirmed yet, asked only on that click through your own AI provider (a provider that may search the web checks when its first answer is not sure), counted in AI usage. Only a "yes" with high confidence confirms; every answer is remembered, so a pair is asked once, and a "no" takes the pair out of the proposals.
+
+### Fixes
+- Runs that start a year apart are no longer treated as the same run. A collected edition whose list names one year is joined to a run a year off only when the file itself fits it (its writers, its dates, its line); otherwise the Dump asks, and the series report marks the group "check first" instead of "certain" (also a new series a year from another run of the title).
+
 ## 1.5 (2026-12-03)
 
 ### Features

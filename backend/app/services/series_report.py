@@ -360,21 +360,31 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
             "files": "dump" if action == BACK else "none",
         })
         stats[action] += 1
-    _creative(db, library, series, members, recs, run, by_head, series_owner, groups, stats, pairs)
+    _creative(db, library, groups, stats, pairs, series=series, members=members, recs=recs, run=run,
+              by_head=by_head, series_owner=series_owner, item_owner=item_owner, decided=decided, head_of=head_of,
+              rows=rows)
 
 
-def _creative(db: Session, library: Library, series: dict, members: dict, recs: dict, run: dict, by_head: dict,
-              series_owner, groups: list, stats: Counter, pairs: list | None) -> None:
-    """Creative runs (services/creative_runs.py): consecutive volumes of one title whose single issues share their
-    main writer are proposed as ONE series: a certain group when ComicVine or the AI confirms the pair, else a
-    "check first" one. Runs are never joined for their years alone."""
+RESTART = 3  # a volume of a creative run starts its numbers again (#1-3); higher: the same volume, continued
+LINE_GAP = 6  # years between two volumes one edition line collects
+
+
+def _creative(db: Session, library: Library, groups: list, stats: Counter, pairs: list | None, *, series: dict,
+              members: dict, recs: dict, run: dict, by_head: dict, series_owner, item_owner, decided: dict,
+              head_of: dict, rows: list) -> None:
+    """Creative runs (services/creative_runs.py): volumes of one title that one writer continued are proposed as
+    ONE series. Two things make a pair of volumes a candidate: their single issues share their main writer, the
+    second volume starts its numbers again and began right after the first one's last issue; or one edition line
+    of a creator ("<Title> by <Writer>") collects both volumes (its collected lists name both run years). A
+    candidate is a certain group only when ComicVine or the AI confirms it, else a "check first" one. Runs are
+    never joined for their years alone."""
     known = creative_runs.answers(db)
 
     def issues(sid: int) -> list:
         return [m for m in members[sid] if not recs[m.id].collected and m.year and not m.special]
 
-    def display(sid: int, key: str) -> str:
-        for m in issues(sid):
+    def spelled(candidates, key: str) -> str:
+        for m in candidates:
             try:
                 names = (json.loads(m.creators_json or "{}") or {}).get("writer") or []
             except (ValueError, AttributeError):
@@ -384,90 +394,145 @@ def _creative(db: Session, library: Library, series: dict, members: dict, recs: 
                     return name.strip()
         return key
 
-    def held(sid: int) -> str:
-        numbers = sorted(m.number_value for m in issues(sid) if m.number_value is not None)
+    def held(head: str, year: int) -> str:
+        numbers = sorted(m.number_value for sid in by_head.get(head, []) if run.get(sid) and run[sid][0] == year
+                         for m in issues(sid) if m.number_value is not None)
         return f"{numbers[0]:g}-{numbers[-1]:g}" if numbers else ""
 
-    edges = []
+    # (head, writer key) -> {(first year, second year): [status, evidence, files that spell the writer]}
+    found: dict[tuple, dict[tuple, list]] = defaultdict(dict)
     for head, sids in by_head.items():
         dated = sorted((run[sid][0], sid) for sid in sids if run.get(sid) and run[sid][0] is not None
-                       and issues(sid) and not creative_runs.volumes_of(series[sid]))
+                       and issues(sid) and not creative_runs.volumes_of(series[sid])
+                       and not M.is_annual(series[sid].name or ""))
         for (first, a), (second, b) in zip(dated, dated[1:]):
             if first == second:
                 continue
-            wa, share_a, n_a = creative_runs.main_writer(recs[m.id].writers for m in issues(a))
-            wb, share_b, n_b = creative_runs.main_writer(recs[m.id].writers for m in issues(b))
+            wa, share_a, _ = creative_runs.main_writer(recs[m.id].writers for m in issues(a))
+            wb, share_b, _ = creative_runs.main_writer(recs[m.id].writers for m in issues(b))
             last = max(m.year for m in issues(a))
+            numbers_a = {m.number_value for m in issues(a)}
+            numbers_b = {m.number_value for m in issues(b) if m.number_value is not None}
+            # the second volume starts its numbers again (#1, or numbers the first volume holds too): numbers that
+            # simply go on are one volume filed as two series, not a creative run
+            restarts = bool(numbers_b) and (min(numbers_b) <= 1 or bool(numbers_a & numbers_b))
             if not wa or wa != wb or min(share_a, share_b) < creative_runs.MAIN_SHARE \
-                    or not -1 <= second - last <= creative_runs.NEXT_WITHIN:
+                    or not -1 <= second - last <= creative_runs.NEXT_WITHIN or not restarts:
                 continue
             if series_owner(a) or series_owner(b):
                 stats["creative_decided"] += 1  # the user decided one of them: left alone
                 continue
-            writer = display(a, wa)
-            key = creative_runs.pair_key(library.id, head, first, second, wa)
             matched = [creative_runs.main_writer(recs[m.id].writers for m in issues(sid) if m.cv_issue_id)
                        for sid in (a, b)]
-            answer = known.get(key)
-            if all(w == wa and share >= creative_runs.MAIN_SHARE and n >= 2 for w, share, n in matched):
-                status, text = "comicvine", f"ComicVine: {writer} writes the matched issues of both volumes"
-            elif creative_runs.confirmed_by_ai(answer):
-                status, text = "ai", "AI: one creative run, high confidence"
-            elif answer and answer.get("same") is False:
-                stats["creative_no"] += 1  # the AI says another run: not proposed
+            cv = all(w == wa and share >= creative_runs.MAIN_SHARE and n >= 2 for w, share, n in matched)
+            found[(head, wa)][(first, second)] = ["comicvine" if cv else "open", None, issues(a)]
+    lines: dict[tuple, dict[int, list]] = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        rec = recs[r.id]
+        year = decided.get(r.id, (None,))[0]
+        line = M.line_of(rec.name)
+        if not rec.collected or year is None or not line.creators or M._range_year(rec, head_of[r.id]) is None:
+            continue
+        for writer in rec.writers:  # the line's own creator among the edition's writers
+            if writer.split()[-1] in line.creators:
+                lines[(head_of[r.id], writer)][year].append(r)
+    for (head, writer), by_year in lines.items():
+        years = sorted(by_year)
+        for first, second in zip(years, years[1:]):
+            if second - first > LINE_GAP or (first, second) in found[(head, writer)]:
                 continue
+            spans = [span for span in (M._span(recs[r.id], head) for r in by_year[second]) if span]
+            if not spans or min(span[0] for span in spans) > RESTART:
+                continue  # the numbers go on: one volume under two years, not a second volume
+            name = recs[by_year[first][0].id].name
+            found[(head, writer)][(first, second)] = [
+                "open", f"the edition line {name} collects both volumes", by_year[first] + by_year[second]]
+    for (head, writer), edges in found.items():
+        if not edges:
+            continue
+        title = None
+        for (first, second), edge in edges.items():
+            status, text, files = edge
+            name = spelled(files, writer)
+            title = title or M.head_title(recs[files[0].id].name) or recs[files[0].id].name
+            key = creative_runs.pair_key(library.id, head, first, second, writer)
+            answer = known.get(key)
+            if status == "comicvine":
+                edge[1] = f"ComicVine: {name} writes the matched issues of both volumes"
+            elif creative_runs.confirmed_by_ai(answer):
+                edge[0], edge[1] = "ai", "AI: one creative run, high confidence"
+            elif answer and answer.get("same") is False:
+                edge[0] = "no"  # the AI says another run: not proposed
+                stats["creative_no"] += 1
             else:
-                status = "open"
-                text = "AI: not sure" if answer else "AI: not asked yet"
+                edge.append(text)
+                edge[1] = "AI: not sure" if answer else "AI: not asked yet"
                 if not answer and pairs is not None:
-                    pairs.append({"key": key, "title": M.head_title(series[a].name) or series[a].name,
-                                  "writer": writer, "first": {"year": first, "issues": held(a)},
-                                  "second": {"year": second, "issues": held(b)}})
-            edges.append((a, b, status, text, writer, key))
-    parent: dict[int, int] = {}
-
-    def find(x: int) -> int:
-        while parent.setdefault(x, x) != x:
-            x = parent[x]
-        return x
-
-    for a, b, status, *_ in edges:
-        if status != "open":
-            parent[find(b)] = find(a)
-    chains: dict[int, list] = defaultdict(list)
-    for edge in edges:
-        a, b, status = edge[:3]
-        if status != "open":
-            chains[find(a)].append(edge)
-        elif find(a) != find(b) or a not in parent:
-            chains[-(len(chains) + 1)].append(edge)  # an unconfirmed pair: a group of its own
-    for chain in chains.values():
-        sids = sorted({sid for a, b, *_ in chain for sid in (a, b)}, key=lambda sid: (run[sid][0], sid))
-        confirmed = all(e[2] != "open" for e in chain)
-        target, writer = sids[0], chain[0][4]
-        title = M.head_title(series[target].name) or series[target].name
-        years = [run[sid][0] for sid in sids]
-        source = None if not confirmed else "comicvine" if all(e[2] == "comicvine" for e in chain) else "ai"
-        items = [m for sid in sids[1:] for m in members[sid]]
-        evidence = [[e[3], 1] for e in chain] + [[f"the same main writer on its volumes: {writer}", 1]]
-        ids = sorted(m.id for m in items)
-        groups.append({
-            "id": hashlib.sha1(f"{library.id}|{CREATIVE}|{sids}|{ids}".encode()).hexdigest()[:16],
-            "library_id": library.id, "action": CREATIVE, "confidence": "high" if confirmed else "medium",
-            "target": {"series_id": target, "name": f"{title} by {writer}", "year": series[target].year or years[0],
-                       "run": years[0], "new": False, "volumes": years},
-            "sources": [{"series_id": sid, "name": series[sid].name, "year": series[sid].year,
-                         "items": len(members[sid]), "total": len(members[sid])} for sid in sids[1:]],
-            "count": len(items), "strong": len(items) if confirmed else 0,
-            "items": [{"id": m.id, "series_id": m.series_id, "file_name": m.file_name, "name": recs[m.id].name,
-                       "number": m.number_value, "year": m.year, "format": m.format, "sure": confirmed,
-                       "why": [f"the {run[m.series_id][0]} volume"]}
-                      for m in sorted(items, key=lambda m: (run[m.series_id][0], m.number_value or 0, m.id))],
-            "evidence": evidence[:5], "notes": [] if confirmed else [UNCONFIRMED], "typed": [], "files": "none",
-            "creative": {"series": sids, "volumes": years, "writer": writer, "source": source,
-                         "keys": [e[5] for e in chain]},
-        })
-        stats[CREATIVE] += 1
+                    pairs.append({"key": key, "title": title, "writer": name,
+                                  "first": {"year": first, "issues": held(head, first)},
+                                  "second": {"year": second, "issues": held(head, second)}})
+        # chains of confirmed pairs are one group; an unconfirmed pair is a group of its own
+        live = {pair: e for pair, e in edges.items() if e[0] != "no"}
+        chains: list[list[tuple]] = []
+        for pair in sorted(live):
+            if live[pair][0] != "open" and chains and live[chains[-1][-1]][0] != "open" and chains[-1][-1][1] == pair[0]:
+                chains[-1].append(pair)
+            else:
+                chains.append([pair])
+        for chain in chains:
+            years = sorted({y for pair in chain for y in pair})
+            confirmed = all(live[pair][0] != "open" for pair in chain)
+            name = spelled(live[chain[0]][2], writer)
+            homes = [sid for y in years for sid in by_head.get(head, []) if run.get(sid) and run[sid][0] == y
+                     and not creative_runs.volumes_of(series[sid])]
+            free = [sid for sid in homes if not series_owner(sid)]
+            target = free[0] if free else None
+            items, volume_of = [], {}
+            for r in rows:
+                if head_of.get(r.id) != head:
+                    continue
+                year = decided.get(r.id, (None,))[0]
+                if r.series_id in free and year not in years:
+                    year = run[r.series_id][0]  # a file of a volume's own series goes with it
+                if year not in years or series_owner(r.series_id) or item_owner(r):
+                    continue
+                volume_of[r.id] = year
+                if r.series_id != target:
+                    items.append(r)
+            if not items:
+                continue
+            source = None if not confirmed else \
+                "comicvine" if all(live[pair][0] == "comicvine" for pair in chain) else "ai"
+            evidence = []
+            for pair in chain:
+                evidence.append([live[pair][1], 1])
+                if len(live[pair]) > 3 and live[pair][3]:
+                    evidence.append([live[pair][3], 1])
+            evidence.append([f"the same main writer on its volumes: {name}", 1])
+            notes = [] if confirmed else [UNCONFIRMED]
+            kept = [sid for sid in homes if series_owner(sid)]
+            if kept:
+                notes.append("a volume's series is one you decided: it stays as it is")
+            by_series: Counter = Counter(r.series_id for r in items)
+            ids = sorted(r.id for r in items)
+            groups.append({
+                "id": hashlib.sha1(f"{library.id}|{CREATIVE}|{head}|{writer}|{years}|{ids}".encode()).hexdigest()[:16],
+                "library_id": library.id, "action": CREATIVE, "confidence": "high" if confirmed else "medium",
+                "target": {"series_id": target, "name": f"{title} by {name}",
+                           "year": (series[target].year if target else None) or years[0], "run": years[0],
+                           "new": target is None, "volumes": years},
+                "sources": [{"series_id": sid, "name": series[sid].name, "year": series[sid].year, "items": n,
+                             "total": len(members[sid])} for sid, n in by_series.most_common()],
+                "count": len(items), "strong": len(items) if confirmed else 0,
+                "items": [{"id": r.id, "series_id": r.series_id, "file_name": r.file_name, "name": recs[r.id].name,
+                           "number": r.number_value, "year": r.year, "format": r.format, "sure": confirmed,
+                           "volume": volume_of[r.id], "why": [f"the {volume_of[r.id]} volume"]}
+                          for r in sorted(items, key=lambda r: (volume_of[r.id], r.number_value or 0, r.id))],
+                "evidence": evidence[:6], "notes": notes, "typed": [], "files": "none",
+                "creative": {"volumes": years, "writer": name, "source": source, "head": head,
+                             "title": title, "target_volumes": {str(i): v for i, v in volume_of.items()}},
+            })
+            stats[CREATIVE] += 1
 
 
 def _owner_row(r, series: Series, own: list[str], year: int | None, why: list[str]) -> dict:
@@ -608,39 +673,69 @@ def apply(db: Session, group_id: str, *, by: str | None = None) -> dict:
 
 
 def _apply_creative(db: Session, g: dict, by: str | None) -> dict:
-    """Accepts a creative-run group: the volumes' series become one series named after the title and its writer;
-    every single issue takes its volume's start year (``Comic.volume``, kept against later scans), so the two
-    numberings never collide. The database only; undone like any other group."""
+    """Accepts a creative-run group: its files become one series named after the title and its writer (the series
+    of the first volume when the library has one, else a new one); every single issue takes its volume's start
+    year (``Comic.volume``, kept against later scans), so the numberings never collide. The database only; undone
+    like any other group."""
     from . import series_rules
-    from .library import cleanup_empty_series, lock
+    from .library import cleanup_empty_series, get_or_create_publisher, lock
 
-    info = g["creative"]
-    rows = [db.get(Series, sid) for sid in info["series"]]
-    if any(s is None or s.library_id != g["library_id"] for s in rows):
+    info, shown, library_id = g["creative"], g["target"], g["library_id"]
+    volume_of = {int(k): v for k, v in (info.get("target_volumes") or {}).items()}
+    comics = []
+    for it in g["items"]:
+        comic = db.get(Comic, it["id"])
+        if comic is not None and not comic.trashed and comic.library_id == library_id \
+                and comic.series_id == it["series_id"]:
+            comics.append(comic)
+    if not comics:
         _done(g["id"])
         raise ValueError(NOTHING)
-    target = rows[0]
-    snapshots: dict = {"target": {f: getattr(target, f) for f in _SNAPSHOT}}
+    target = db.get(Series, shown["series_id"]) if shown.get("series_id") else None
+    snapshots: dict = {}
+    created = None
+    if target is None:
+        if shown.get("series_id"):
+            _done(g["id"])
+            raise ValueError(NOTHING)
+        taken = set(db.scalars(select(Series.key).where(Series.library_id == library_id)))
+        key, n = f"{info['head']}@{info['volumes'][0]}", 2
+        while key in taken:
+            key, n = f"{info['head']}@{info['volumes'][0]}-{n}", n + 1
+        target = Series(library_id=library_id, key=key, name=shown["name"][:255], year=info["volumes"][0])
+        publisher = next((c.publisher_name for c in comics if c.publisher_name), None)
+        if publisher and (pub := get_or_create_publisher(db, publisher)) is not None:
+            target.publisher_id = pub.id
+        db.add(target)
+        db.flush()
+        created = target.id
+    else:
+        snapshots["target"] = {f: getattr(target, f) for f in _SNAPSHOT}
+        comics += [c for c in db.scalars(select(Comic).where(Comic.series_id == target.id, Comic.trashed.is_(False)))]
     moved = []
-    for s, volume in zip(rows, info["volumes"]):
-        if s.id != target.id:
-            snapshots[s.id] = {f: getattr(s, f) for f in _SNAPSHOT}
-        for comic in db.scalars(select(Comic).where(Comic.series_id == s.id, Comic.trashed.is_(False))):
-            moved.append([comic.id, comic.series_id, comic.series_name, comic.edition_line, comic.volume,
-                          comic.locked_fields_json])
-            if comic.format not in M.COLLECTED and not comic.special:
-                comic.volume = volume  # "2011 #1" / "2014 #1": the volume is part of the issue's number here
-                lock(comic, "volume")
-            comic.series_id = target.id
-    target.name = g["target"]["name"][:255]
+    for comic in comics:
+        source = db.get(Series, comic.series_id)
+        if source is not None and source.id != target.id and source.id not in snapshots:
+            snapshots[source.id] = {f: getattr(source, f) for f in _SNAPSHOT}
+        moved.append([comic.id, comic.series_id, comic.series_name, comic.edition_line, comic.volume,
+                      comic.locked_fields_json])
+        volume = volume_of.get(comic.id)
+        if volume and comic.format not in M.COLLECTED and not comic.special:
+            comic.volume = volume  # "2011 #1" / "2014 #1": the volume is part of the issue's number here
+            lock(comic, "volume")
+        if series_key(comic.series_name or "") != info["head"]:
+            comic.edition_line = comic.edition_line or comic.series_name  # its own name stays as its line
+            comic.series_name = info.get("title") or comic.series_name
+        comic.series_id = target.id
+    target.name = shown["name"][:255]
     series_rules.lock_name(target, series_rules.OWNER)  # the user's series: nothing automatic takes it apart
     if target.run_start is None:
         target.run_start, target.run_source = info["volumes"][0], "owner"
     creative_runs.mark(target, info["volumes"], info["writer"], info.get("source") or "owner",
                        "; ".join(text for text, _ in g.get("evidence") or [])[:400])
-    row = SeriesFix(library_id=g["library_id"], action=CREATIVE, summary=summary(g), target_id=target.id,
-                    comics_json=json.dumps(moved), series_json=json.dumps(snapshots, ensure_ascii=False),
-                    comics=len(moved), by=by)
+    row = SeriesFix(library_id=library_id, action=CREATIVE, summary=summary(g), target_id=target.id,
+                    created_series_id=created, comics_json=json.dumps(moved),
+                    series_json=json.dumps(snapshots, ensure_ascii=False), comics=len(moved), by=by)
     db.add(row)
     db.flush()
     cleanup_empty_series(db)
