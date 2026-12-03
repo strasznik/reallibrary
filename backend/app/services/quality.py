@@ -117,7 +117,11 @@ def version_key(comic: Comic, *, number_value: float | None = None, title: str |
     if use_own:
         number_value, title = comic.number_value, comic.title
     book = ("n", float(number_value)) if number_value is not None else ("t", (title or "").strip().casefold())
-    return ((comic.language or "").lower(), own_format(fmt, comic.file_name) or "other", book, bool(comic.special))
+    # a volume year set for a creative run (services/creative_runs.py): "2014 #1" is no version of "2015 #1"
+    volume = comic.volume if comic.volume and 1930 <= comic.volume <= 2100 \
+        and '"volume"' in (comic.locked_fields_json or "") else None
+    return ((comic.language or "").lower(), own_format(fmt, comic.file_name) or "other", book, bool(comic.special),
+            volume)
 
 
 def book_version_key(comic: Comic, book: int | None) -> tuple | None:

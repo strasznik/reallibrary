@@ -3,7 +3,7 @@
 // with one target series each. Nothing changes until a group is accepted; accepted groups are logged and can be
 // undone (except Back to the Dump, which moves files).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronRight, EyeOff, GitMerge, RefreshCw, RotateCcw } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, EyeOff, GitMerge, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
@@ -13,7 +13,7 @@ import { useRun, useToast } from "./Toast";
 import { ApiError, serverText } from "../api";
 import FoldedList from "./FoldedList";
 
-type Action = "merge" | "move" | "new" | "back" | "check";
+type Action = "merge" | "move" | "new" | "back" | "check" | "creative";
 interface Group {
   id: string;
   action: Action;
@@ -31,6 +31,9 @@ interface Group {
 interface Report {
   generated_at: string | null;
   running: boolean;
+  /** creative runs: pairs of volumes the AI could be asked about (only on a click), and whether an AI is on */
+  ai_pairs?: number;
+  ai_on?: boolean;
   groups: Group[];
   stats: Record<string, number>;
   owner: { comic_id: number; file_name: string; series_id: number; series: string; series_year: number | null; decision: string[]; run: number | null }[];
@@ -44,6 +47,7 @@ const ACTION: Record<Action, string> = {
   new: "New series",
   back: "Back to the Dump",
   check: "Check the series",
+  creative: "Creative run",
 };
 const CONFIDENCE: Record<Group["confidence"], string> = { high: "certain", "medium-high": "likely", medium: "check first" };
 const SHOWN = 25;
@@ -84,6 +88,7 @@ function GroupCard({ g, busy, onAccept, onSkip }: { g: Group; busy: boolean; onA
       <div className="muted small">
         {g.files === "dump" ? t("These files move to the Dump; you file them again there.")
           : g.action === "check" ? t("Nothing is proposed: most of this series contradicts its own year or ComicVine link. Open it and decide.")
+          : g.action === "creative" ? t("These volumes become one series; every single issue keeps its volume's year with its number (\"2011 #1\", \"2014 #1\"). No file moves now; folders follow at the next \"Tidy up folders\".")
           : t("No file moves now: only the series changes. Folders follow at the next \"Tidy up folders\".")}
       </div>
       <button type="button" className="btn btn-small btn-ghost" onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -132,8 +137,8 @@ export default function SeriesRuns() {
   const refresh = () => {
     for (const k of ["series-report", "series", "series-detail", "comics", "home", "suggest"]) qc.invalidateQueries({ queryKey: [k] });
   };
-  const start = async () => {
-    await run(() => api.post("/admin/series-report/run"), t("The report is being made"));
+  const start = async (askAi = false) => {
+    await run(() => api.post("/admin/series-report/run", { ask_ai: askAi }), askAi ? t("The report is being made; the AI is asked about creative runs") : t("The report is being made"));
     refresh();
   };
   const accept = async (ids: string[]) => {
@@ -173,16 +178,29 @@ export default function SeriesRuns() {
         {t("A series is a run: its issues and every edition that reprints them. This report reads the database only and lists where the library does not follow that: editions kept apart from their run, files in the wrong run, runs without a series. Nothing changes until you accept a group; accepted groups can be taken back below. What you decided yourself (merges, pins, start years, names set in the editor) is left alone and only listed.")}
       </p>
       <div className="row gap-s wrap center-v">
-        <button className="btn btn-small" onClick={start} disabled={data?.running}>
+        <button className="btn btn-small" onClick={() => start()} disabled={data?.running}>
           <RefreshCw size={14} /> {data?.generated_at ? t("Make the report again") : t("Make the report")}
         </button>
+        {!!data?.ai_pairs && data.ai_on && (
+          // creative runs: volumes one writer may have continued. The AI is asked only on this click, one
+          // question per pair, and every answer is remembered
+          <button
+            className="btn btn-small"
+            disabled={data?.running}
+            data-testid="runs-ask-ai"
+            title={t("One short question per pair of volumes that may be one writer's continuous run. Only a sure yes confirms; the answers are remembered and counted in AI usage.")}
+            onClick={() => start(true)}
+          >
+            <Sparkles size={14} /> {t("Ask the AI about creative runs ({n})", { n: data.ai_pairs })}
+          </button>
+        )}
         {data?.running && <span className="muted small">{t("Working…")}</span>}
         {data?.generated_at && <span className="muted small">{t("Made: {when}", { when: new Date(data.generated_at + (data.generated_at.endsWith("Z") ? "" : "Z")).toLocaleString() })}</span>}
       </div>
       {data?.generated_at && (
         <>
           <div className="row gap-s wrap runs-filters" role="tablist">
-            {(["all", "merge", "move", "new", "back", "check", "skipped"] as const).map((f) => (
+            {(["all", "creative", "merge", "move", "new", "back", "check", "skipped"] as const).map((f) => (
               <button key={f} type="button" role="tab" aria-selected={filter === f} className={cx("btn btn-small", filter === f ? "btn-primary" : "btn-ghost")} onClick={() => { setFilter(f); setAll(false); }}>
                 {f === "all" ? t("All ({n})", { n: pending.length }) : f === "skipped" ? t("Skipped ({n})", { n: groups.length - pending.length }) : `${t(ACTION[f])} (${count(f)})`}
               </button>

@@ -45,6 +45,7 @@ FASTEST, USUAL, SLOWEST = 26, 12, 5  # issues a year
 ENOUGH, LEAD = 3, 2  # the score a run needs, and its lead over the next one
 UNSEEN = 1  # more is asked of a run the library holds no file of (known from the cached volume list only)
 NO_KNOWN_RUN = "no known run of the title can be what it reprints"
+NEAR_RUN = "a run of this title starts a year from that: the same run under another year, or another run?"
 OFF: frozenset[str] = frozenset()  # ablations for the benchmark (``decide(off=...)``): writers, recency, counts,
 # line, dates, catalogue_filter, range_year, single
 
@@ -260,7 +261,11 @@ def known_runs(head: str, series: list[SeriesView], catalogue: dict[int, dict] |
             info.count = max(info.count or 0, int(count))
     for s in sorted((s for s in mine if s.run is not None and not s.exact), key=lambda s: (s.run, s.id)):
         # a start year read off a cover: the run of that year or of the year before, when only one is known
-        near = [r for r in runs if r.exact and r.start in (s.run, s.run - 1)]
+        # (never by the year alone: its own first issues must be what that run published then)
+        held = [m for m in s.members if not m.collected and m.year and m.number is not None]
+        first = min(held, key=lambda m: m.number) if held else None
+        near = [r for r in runs if r.exact and (r.start == s.run or (
+            r.start == s.run - 1 and first is not None and _could_publish(r.start, first.number, first.year)))]
         info = near[0] if len(near) == 1 else next((r for r in runs if not r.exact and r.start == s.run), None)
         if info is None:
             info = RunInfo(s.run, exact=False)
@@ -305,14 +310,18 @@ def _volumes(catalogue: dict[int, dict] | None, head: str) -> list[dict]:
 
 
 def _run_at(runs: list[RunInfo], year: int | None) -> RunInfo | None:
-    """The run that starts in ``year``: that very year, else the only run known by a cover year of that year or
-    the next, else the only run a year off (two relaunches a year apart are two runs when both are known)."""
+    """The run that starts in exactly ``year`` (None: the series nobody dated). A run a year off is never the same
+    run by its year alone: two relaunches a year apart are two runs (``_near_runs``)."""
     if year is None:
         return next((r for r in runs if r.start is None), None)
-    hit = [r for r in runs if r.start == year and r.exact] \
-        or [r for r in runs if r.start is not None and not r.exact and r.start in (year, year + 1)] \
-        or [r for r in runs if r.start is not None and abs(r.start - year) <= EARLY_SLACK]  # sources differ by one
+    hit = [r for r in runs if r.start == year and r.exact] or [r for r in runs if r.start == year]
     return hit[0] if len(hit) == 1 else None
+
+
+def _near_runs(runs: list[RunInfo], year: int) -> list[RunInfo]:
+    """The runs that start a year before or after ``year``: the same run under another source's year (an indicia
+    year against ComicVine's, a first cover date), or the title's next run."""
+    return [r for r in runs if r.start is not None and r.start != year and abs(r.start - year) <= EARLY_SLACK]
 
 
 def person_key(name: str) -> str:
@@ -520,6 +529,18 @@ def _to_run(rec: Rec, runs: list[RunInfo], year: int | None, strength: str, reas
     start it, or ask when the library holds several."""
     if run is None and year is not None:
         run = _run_at(runs, year) if exact else next((r for r in runs if r.start == year), None)
+        near = _near_runs(runs, year) if run is None and exact and "near" not in OFF else []
+        if near:
+            # a run a year off: joined only when the file itself fits it (its creators, its dates, its line, the
+            # run's own issues), never because the years are close; otherwise the user is asked
+            fits = [(r, why) for r, why in ((r, _fits(rec, r, line)) for r in near) if why is not None]
+            asked = [(r.start, r.series[0].id if r.series else None, None) for r in near] + [(year, None, None)]
+            if len(near) == 1 and fits and near[0].series:
+                run = near[0]
+                reasons = reasons + [f"the {run.start} run, a year from that, fits it"] + fits[0][1]
+                strength, exact = "medium", False
+            else:
+                return Decision("abstain", None, None, "none", reasons + [NEAR_RUN], asked)
     candidates = [(r.start, r.series[0].id if r.series else None, None) for r in runs]
     if run is None or not run.series:
         if run is None and rec.collected and year is not None and rec.year and year > rec.year + EARLY_SLACK:
@@ -534,6 +555,17 @@ def _to_run(rec: Rec, runs: list[RunInfo], year: int | None, strength: str, reas
         return Decision("abstain", None, run.start, strength, reasons + ["several series of that run"], candidates)
     return Decision("join", run.series[0].id, year if exact and year is not None else run.start, strength, reasons,
                     candidates, exact=exact or (run.exact and run.start is not None))
+
+
+def _fits(rec: Rec, run: RunInfo, line: Line) -> list[str] | None:
+    """What says ``rec`` belongs to ``run`` beyond the run's year: the reasons, or None when there is not enough."""
+    if not rec.collected:
+        held = any(not m.collected and m.year and m.number is not None for m in run.members)
+        if held and rec.year and _issue_gap(rec, run) is not None:
+            return ["its number and year fit the issues held"]
+        return None
+    got = _score(rec, run, line.head, _span(rec, line.head), line, run.start)
+    return got[1] if got is not None and got[0] >= ENOUGH else None
 
 
 def _issue(rec: Rec, runs: list[RunInfo], line: Line) -> Decision:

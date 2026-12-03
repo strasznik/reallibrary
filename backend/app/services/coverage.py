@@ -216,6 +216,54 @@ def series_coverage(series_name: str, comics: list[Comic], *, overlaps: bool = T
     }
 
 
+class _Part:
+    """A collected edition as one volume of a creative run sees it: only the ranges of that volume."""
+
+    def __init__(self, comic, ranges: list[dict]):
+        self._comic, self.collected_json = comic, json.dumps(ranges)
+
+    def __getattr__(self, name):
+        return getattr(self._comic, name)
+
+
+def creative_coverage(series_name: str, comics: list[Comic], volumes: list[int], *, overlaps: bool = True) -> dict:
+    """The coverage of a creative run (services/creative_runs.py): one series, several volumes, each with its own
+    numbering. Every volume is covered on its own (a single issue by its volume year, a collected range by the run
+    year it names, else by its edition's year), so "#1" of the 2011 volume and "#1" of the 2014 volume are two
+    issues: nothing counts twice and nothing is missing because the other volume is shorter. The numbers come back
+    as "2011 #1", volume after volume."""
+    from .creative_runs import volume_for, volume_year
+
+    whole = series_coverage(series_name, comics, overlaps=overlaps)
+    numbers: list[dict] = []
+    stats = dict.fromkeys(whole["stats"], 0)
+    stats["contained"] = whole["stats"].get("contained", 0)
+    also_in: dict[int, list[int]] = {}
+    for volume in volumes:
+        part: list = []
+        for c in comics:
+            own = volume_for(volumes, c.year, volume_year(c.volume))
+            if c.format not in COLLECTED_FORMATS:
+                if own == volume:
+                    part.append(c)
+                continue
+            ranges = [r for r in json.loads(c.collected_json or "[]") if isinstance(r, dict)]
+            mine = [r for r in ranges if volume_for(volumes, c.year, r.get("year") if isinstance(
+                r.get("year"), int) else volume_year(c.volume)) == volume]
+            if mine:
+                part.append(_Part(c, mine))
+        found = series_coverage(series_name, part, overlaps=overlaps)
+        if not any(n["status"] != "missing" for n in found["numbers"]):
+            continue
+        for n in found["numbers"]:
+            numbers.append({**n, "n": f"{volume} #{n['n']}", "volume": volume})
+        for key in ("issue", "collected", "both", "missing", "repeated"):
+            stats[key] += found["stats"].get(key, 0)
+        for issue_id, ids in found.get("also_in", {}).items():
+            also_in.setdefault(issue_id, []).extend(ids)
+    return {**whole, "numbers": numbers, "stats": stats, "also_in": also_in, "max": None, "volumes": volumes}
+
+
 def issue_notes(coverage: dict, labels: dict[int, str]) -> dict[int, list[str]]:
     """For every single issue: the collected editions that also contain it (in its language, or an unknown one)."""
     notes: dict[int, list[str]] = {}

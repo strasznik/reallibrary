@@ -236,6 +236,10 @@ class Series(Base):
     # begun the year before). Separate from ``year``, which is what the series shows and is never changed by it
     run_start: Mapped[int | None] = mapped_column(Integer)
     run_source: Mapped[str | None] = mapped_column(String(12))
+    # a creative run (services/creative_runs.py): one writer's run the publisher numbered as several volumes, kept
+    # as one series once confirmed: {"volumes": [2011, 2014], "writer": "Ann Writer", "source": "comicvine" | "ai" |
+    # "owner", "evidence": ...}; its single issues carry their volume's start year in ``Comic.volume``
+    creative_json: Mapped[str | None] = mapped_column(Text)
     # 0.76 ("set this cover as the series cover"): the comic or book (its own row) whose current cover is the
     # series cover; NULL = automatic (the first in series order). Only used while that comic is still a listed item of
     # this series (``series_cover.chosen``): trashed, missing, moved away = the automatic cover again. Deleting the
@@ -499,6 +503,7 @@ SUMMARY_COLS = (
     Comic.text_chars,  # an e-book's estimated pages (services/book_pages.py)
     Comic.collected_json,  # 1.3: a collected edition's card names the issues it reprints (coverage.reprints)
     Comic.edition_line,  # the edition line of a comic filed in its run under the run's name (its card shows it)
+    Comic.locked_fields_json,  # a locked volume year is part of an issue's numbering (api.common.run_of)
 )
 # the big text columns no page of a series shows
 DETAIL_DEFER = (Comic.pages_json, Comic.collected_raw, Comic.content_extras_json)

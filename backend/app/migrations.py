@@ -19,6 +19,7 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     # a series is a run (services/run_match.py): the run's start year, an edition's line name, the Dump answer
     ("series", "run_start", "INTEGER"),
     ("series", "run_source", "VARCHAR(12)"),
+    ("series", "creative_json", "TEXT"),  # a creative run of several volumes (services/creative_runs.py)
     ("comics", "edition_line", "VARCHAR(512)"),
     ("organize_items", "match_json", "TEXT"),
     # in-place libraries (services/write_guard.py): every library of an older install stays managed

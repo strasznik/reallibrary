@@ -37,23 +37,27 @@ from sqlalchemy.orm import Session
 
 from ..config import get_config
 from ..models import KIND_COMIC, Comic, Library, OrganizeItem, RunCheck, Series, SeriesFix, SeriesMerge, utcnow
-from . import run_match, series_match as M
+from . import creative_runs, run_match, series_match as M
 from .filename_parser import series_key
 from .run_match import base_key
 
 log = logging.getLogger(__name__)
 
-MERGE, MOVE, NEW, BACK, CHECK = "merge", "move", "new", "back", "check"
+MERGE, MOVE, NEW, BACK, CHECK, CREATIVE = "merge", "move", "new", "back", "check", "creative"
+NEAR = "the run years differ by one: the same run under another year, or the title's next run? Check first"
+NEAR_NEW = "another run of this title starts a year from this one: one run under two years, or two runs? Check first"
+UNCONFIRMED = "not confirmed by ComicVine or the AI: accept only when you know it is one creative run"
 FILE = "series_report.json"
 MAX_ITEMS = 400  # files listed per group in the answer (all of them are accepted)
 GONE = "This group is no longer in the report: run it again"
 NOTHING = "None of its files is where the report saw it: run the report again"
 _SNAPSHOT = ("key", "name", "publisher_id", "year", "cv_volume_id", "cv_issue_count", "description",
              "description_source", "name_locked", "name_locked_by", "year_locked", "year_locked_by", "universe",
-             "run_info_json", "run_start", "run_source")
+             "run_info_json", "run_start", "run_source", "creative_json")
 _lock = threading.Lock()
 
-_COLUMNS = run_match._COLUMNS + (Comic.file_name, Comic.locked_fields_json, Comic.special, Comic.library_id)
+_COLUMNS = run_match._COLUMNS + (Comic.file_name, Comic.locked_fields_json, Comic.special, Comic.library_id,
+                                 Comic.cv_issue_id)
 
 
 # ------------------------------------------------------------------------------------------------ storage
@@ -93,12 +97,13 @@ def build(db: Session, progress=None) -> dict:
     """The report of every comic library, stored for the page (``load``). Skipped groups stay skipped."""
     groups: list[dict] = []
     owner: list[dict] = []
+    pairs: list[dict] = []  # creative-run pairs the AI has no answer for yet
     stats: Counter = Counter()
     cat = run_match.catalogue(db)
     for library in db.scalars(select(Library).where(Library.kind == KIND_COMIC, Library.is_dump.is_(False))):
         if progress:
             progress(f"Reading the series of {library.name}")
-        _library(db, library, cat, groups, owner, stats)
+        _library(db, library, cat, groups, owner, stats, pairs)
     order = {"high": 0, "medium-high": 1, "medium": 2}
     groups.sort(key=lambda g: (order.get(g["confidence"], 3), g["action"] in (BACK, CHECK), -g["count"],
                                g["target"]["name"].lower()))
@@ -106,13 +111,14 @@ def build(db: Session, progress=None) -> dict:
         old = load()
         ids = {g["id"] for g in groups}
         data = {"generated_at": utcnow().isoformat(), "groups": groups, "owner": owner[:500],
-                "owner_count": len(owner), "stats": dict(stats),
+                "owner_count": len(owner), "stats": dict(stats), "creative_pairs": pairs,
                 "skipped": [i for i in old.get("skipped") or [] if i in ids]}
         save(data)
     return data
 
 
-def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: list, stats: Counter) -> None:
+def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: list, stats: Counter,
+             pairs: list | None = None) -> None:
     series = {s.id: s for s in db.scalars(select(Series).where(Series.library_id == library.id))}
     rows = [r for r in db.execute(select(*_COLUMNS).where(
         Comic.library_id == library.id, Comic.trashed.is_(False), Comic.missing.is_(False), Comic.book_id.is_(None),
@@ -196,7 +202,7 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
         sure = True
         if rec.collected:
             if (named := M._range_year(rec, head)) is not None:
-                year, why = run_match._snap(listed(head), named), "its collected list names the run"
+                year, why = named, "its collected list names the run"
         else:
             vol = cat.get(rec.cv_volume_id) if rec.cv_volume_id else None
             known = run.get(r.series_id)
@@ -227,7 +233,7 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
         rec, head = recs[r.id], head_of[r.id]
         d = M.decide(rec, list(views[head].values()), catalogue=cat)
         if d.action in ("join", "new") and d.run is not None and d.strength in ("strong", "medium"):
-            decided[r.id] = (run_match._snap(listed(head), d.run) if d.exact else d.run, d.strength, d.reasons)
+            decided[r.id] = (d.run, d.strength, d.reasons)
         else:
             decided[r.id] = (None, d.action, d.reasons)
     by_head: dict[str, list[int]] = defaultdict(list)
@@ -235,22 +241,28 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
         by_head[base_key(series[sid].key)].append(sid)
     by_year: set[int] = set()
 
-    def target_of(head: str, year: int) -> int | None:
-        hits = []
-        for sid in by_head.get(head, []):
-            known = run.get(sid)
-            if known and known[0] is not None and (
-                    known[0] == year or (not known[1] and known[0] - 1 == year)
-                    or (known[1] and abs(known[0] - year) <= 1 and year not in listed(head))):
-                hits.append(sid)
-        if not hits:  # a series of the title nobody dated that shows this year: the run's home
-            hits = [sid for sid in by_head.get(head, []) if (not run.get(sid) or run[sid][0] is None)
-                    and series[sid].year in (year, year + 1) and not any(m.id in suspect for m in members[sid])]
-            by_year.update(hits)
-        if not hits:
-            return None
+    def volumes(sid: int) -> list[int]:
+        return creative_runs.volumes_of(series[sid])
+
+    def best(hits: list[int]) -> int:
         return max(hits, key=lambda sid: (bool(series_owner(sid)), bool(run.get(sid) and run[sid][1]),
                                           any(not recs[m.id].collected for m in members[sid]), len(members[sid]), -sid))
+
+    def target_of(head: str, year: int) -> tuple[int | None, bool]:
+        """(the series of the run that starts in ``year``, whether it is only a year off). A year off is never the
+        same run by itself: such a target is a "check first"."""
+        mine = by_head.get(head, [])
+        hits = [sid for sid in mine if (run.get(sid) and run[sid][0] == year) or year in volumes(sid)]
+        if hits:
+            return best(hits), False
+        # a series of the title nobody dated that shows this year: the run's home
+        hits = [sid for sid in mine if (not run.get(sid) or run[sid][0] is None) and series[sid].year == year
+                and not any(m.id in suspect for m in members[sid])]
+        if hits:
+            by_year.update(hits)
+            return best(hits), False
+        hits = [sid for sid in mine if run.get(sid) and run[sid][0] is not None and abs(run[sid][0] - year) == 1]
+        return (best(hits), True) if hits else (None, False)
 
     plan: dict[tuple, list] = defaultdict(list)
     for r in rows:
@@ -274,9 +286,9 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
                 if own:
                     owner_out.append(_owner_row(r, series[sid], own, None, [bad]))
                 else:
-                    plan[(BACK, sid, None, head)].append((r, "medium", [bad]))
+                    plan[(BACK, sid, None, head)].append((r, "medium", [bad], False))
             continue
-        target = target_of(head, year)
+        target, near = target_of(head, year)
         if target == sid:
             continue
         if own:
@@ -285,7 +297,7 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
         if not recs[r.id].collected and r.id not in anchor and r.id not in suspect:
             continue  # nothing says this issue is misplaced
         plan[("to", sid, target if target else f"new:{year}", head)].append(
-            (r, "high" if strength == "strong" else "medium", why))
+            (r, "high" if strength == "strong" and not near else "medium", why, near))
     stats["files"] += len(rows)
     stats["certain"] += len(anchor)
     stats["decided"] += sum(1 for k, v in decided.items() if k not in anchor and v[0] is not None)
@@ -307,6 +319,10 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
             year = int(target[4:])
             shown = {"series_id": None, "name": M.head_title(recs[items[0][0].id].name), "year": year, "run": year,
                      "new": True}
+            others = {run[sid][0] for sid in by_head.get(head, []) if run.get(sid) and run[sid][0] is not None}
+            others |= {int(t[4:]) for (k, h, t) in by_target if k == "to" and h == head and isinstance(t, str)}
+            if any(abs(other - year) == 1 for other in others):
+                notes.append(NEAR_NEW)
         else:
             action = MERGE if len(whole) == len(parts) else MOVE
             s = series[target]
@@ -318,10 +334,13 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
                 notes.append(f"the target shows ({s.year}) but its files are the {shown['run']} run: check its year")
             if target in by_year:
                 notes.append("the target was chosen by the year it shows: its own run is not proven")
+            if any(x[3] for x in items):
+                notes.append(NEAR)
         strong = sum(1 for x in items if x[1] == "high")
         confidence = "high" if strong == len(items) else "medium-high" if strong >= max(2, (len(items) + 1) // 2) \
             else "medium"
-        if action in (BACK, CHECK) or (notes and action != NEW and len(notes) > (1 if series_owner(target) else 0)):
+        if action in (BACK, CHECK) or (notes and action != NEW and len(notes) > (1 if series_owner(target) else 0)) \
+                or NEAR_NEW in notes:
             confidence = "medium"
         evidence = Counter(w for x in items for w in x[2][:3])
         names = sorted({recs[x[0].id].name for x in items if typed(x[0])})
@@ -341,6 +360,114 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
             "files": "dump" if action == BACK else "none",
         })
         stats[action] += 1
+    _creative(db, library, series, members, recs, run, by_head, series_owner, groups, stats, pairs)
+
+
+def _creative(db: Session, library: Library, series: dict, members: dict, recs: dict, run: dict, by_head: dict,
+              series_owner, groups: list, stats: Counter, pairs: list | None) -> None:
+    """Creative runs (services/creative_runs.py): consecutive volumes of one title whose single issues share their
+    main writer are proposed as ONE series: a certain group when ComicVine or the AI confirms the pair, else a
+    "check first" one. Runs are never joined for their years alone."""
+    known = creative_runs.answers(db)
+
+    def issues(sid: int) -> list:
+        return [m for m in members[sid] if not recs[m.id].collected and m.year and not m.special]
+
+    def display(sid: int, key: str) -> str:
+        for m in issues(sid):
+            try:
+                names = (json.loads(m.creators_json or "{}") or {}).get("writer") or []
+            except (ValueError, AttributeError):
+                names = []
+            for name in names:
+                if isinstance(name, str) and M.person_key(name) == key:
+                    return name.strip()
+        return key
+
+    def held(sid: int) -> str:
+        numbers = sorted(m.number_value for m in issues(sid) if m.number_value is not None)
+        return f"{numbers[0]:g}-{numbers[-1]:g}" if numbers else ""
+
+    edges = []
+    for head, sids in by_head.items():
+        dated = sorted((run[sid][0], sid) for sid in sids if run.get(sid) and run[sid][0] is not None
+                       and issues(sid) and not creative_runs.volumes_of(series[sid]))
+        for (first, a), (second, b) in zip(dated, dated[1:]):
+            if first == second:
+                continue
+            wa, share_a, n_a = creative_runs.main_writer(recs[m.id].writers for m in issues(a))
+            wb, share_b, n_b = creative_runs.main_writer(recs[m.id].writers for m in issues(b))
+            last = max(m.year for m in issues(a))
+            if not wa or wa != wb or min(share_a, share_b) < creative_runs.MAIN_SHARE \
+                    or not -1 <= second - last <= creative_runs.NEXT_WITHIN:
+                continue
+            if series_owner(a) or series_owner(b):
+                stats["creative_decided"] += 1  # the user decided one of them: left alone
+                continue
+            writer = display(a, wa)
+            key = creative_runs.pair_key(library.id, head, first, second, wa)
+            matched = [creative_runs.main_writer(recs[m.id].writers for m in issues(sid) if m.cv_issue_id)
+                       for sid in (a, b)]
+            answer = known.get(key)
+            if all(w == wa and share >= creative_runs.MAIN_SHARE and n >= 2 for w, share, n in matched):
+                status, text = "comicvine", f"ComicVine: {writer} writes the matched issues of both volumes"
+            elif creative_runs.confirmed_by_ai(answer):
+                status, text = "ai", "AI: one creative run, high confidence"
+            elif answer and answer.get("same") is False:
+                stats["creative_no"] += 1  # the AI says another run: not proposed
+                continue
+            else:
+                status = "open"
+                text = "AI: not sure" if answer else "AI: not asked yet"
+                if not answer and pairs is not None:
+                    pairs.append({"key": key, "title": M.head_title(series[a].name) or series[a].name,
+                                  "writer": writer, "first": {"year": first, "issues": held(a)},
+                                  "second": {"year": second, "issues": held(b)}})
+            edges.append((a, b, status, text, writer, key))
+    parent: dict[int, int] = {}
+
+    def find(x: int) -> int:
+        while parent.setdefault(x, x) != x:
+            x = parent[x]
+        return x
+
+    for a, b, status, *_ in edges:
+        if status != "open":
+            parent[find(b)] = find(a)
+    chains: dict[int, list] = defaultdict(list)
+    for edge in edges:
+        a, b, status = edge[:3]
+        if status != "open":
+            chains[find(a)].append(edge)
+        elif find(a) != find(b) or a not in parent:
+            chains[-(len(chains) + 1)].append(edge)  # an unconfirmed pair: a group of its own
+    for chain in chains.values():
+        sids = sorted({sid for a, b, *_ in chain for sid in (a, b)}, key=lambda sid: (run[sid][0], sid))
+        confirmed = all(e[2] != "open" for e in chain)
+        target, writer = sids[0], chain[0][4]
+        title = M.head_title(series[target].name) or series[target].name
+        years = [run[sid][0] for sid in sids]
+        source = None if not confirmed else "comicvine" if all(e[2] == "comicvine" for e in chain) else "ai"
+        items = [m for sid in sids[1:] for m in members[sid]]
+        evidence = [[e[3], 1] for e in chain] + [[f"the same main writer on its volumes: {writer}", 1]]
+        ids = sorted(m.id for m in items)
+        groups.append({
+            "id": hashlib.sha1(f"{library.id}|{CREATIVE}|{sids}|{ids}".encode()).hexdigest()[:16],
+            "library_id": library.id, "action": CREATIVE, "confidence": "high" if confirmed else "medium",
+            "target": {"series_id": target, "name": f"{title} by {writer}", "year": series[target].year or years[0],
+                       "run": years[0], "new": False, "volumes": years},
+            "sources": [{"series_id": sid, "name": series[sid].name, "year": series[sid].year,
+                         "items": len(members[sid]), "total": len(members[sid])} for sid in sids[1:]],
+            "count": len(items), "strong": len(items) if confirmed else 0,
+            "items": [{"id": m.id, "series_id": m.series_id, "file_name": m.file_name, "name": recs[m.id].name,
+                       "number": m.number_value, "year": m.year, "format": m.format, "sure": confirmed,
+                       "why": [f"the {run[m.series_id][0]} volume"]}
+                      for m in sorted(items, key=lambda m: (run[m.series_id][0], m.number_value or 0, m.id))],
+            "evidence": evidence[:5], "notes": [] if confirmed else [UNCONFIRMED], "typed": [], "files": "none",
+            "creative": {"series": sids, "volumes": years, "writer": writer, "source": source,
+                         "keys": [e[5] for e in chain]},
+        })
+        stats[CREATIVE] += 1
 
 
 def _owner_row(r, series: Series, own: list[str], year: int | None, why: list[str]) -> dict:
@@ -364,10 +491,19 @@ def view(db: Session) -> dict:
     log_rows = db.scalars(select(SeriesFix).order_by(SeriesFix.id.desc()).limit(40))
     return {"generated_at": data.get("generated_at"), "groups": out, "stats": data.get("stats") or {},
             "owner": data.get("owner") or [], "owner_count": data.get("owner_count") or 0,
+            # creative runs: the pairs of volumes the AI could be asked about (never asked by itself), and
+            # whether an AI is switched on
+            "ai_pairs": len(data.get("creative_pairs") or []), "ai_on": bool(_ai_on(db)),
             "log": [{"id": f.id, "action": f.action, "summary": f.summary, "comics": f.comics, "by": f.by,
                      "created_at": f.created_at.isoformat() if f.created_at else None,
                      "undone": f.undone_at is not None, "can_undo": f.action != BACK and f.undone_at is None}
                     for f in log_rows]}
+
+
+def _ai_on(db: Session) -> bool:
+    from ..settings_store import enabled_ai_providers
+
+    return bool(enabled_ai_providers(db))
 
 
 def group(group_id: str) -> dict:
@@ -409,6 +545,8 @@ def apply(db: Session, group_id: str, *, by: str | None = None) -> dict:
     from .library import cleanup_empty_series, get_or_create_publisher
 
     g = group(group_id)
+    if g["action"] == CREATIVE:
+        return _apply_creative(db, g, by)
     if g["action"] not in (MERGE, MOVE, NEW):
         raise ValueError("This group is not accepted this way")
     library_id = g["library_id"]
@@ -469,6 +607,49 @@ def apply(db: Session, group_id: str, *, by: str | None = None) -> dict:
     return {"comic_ids": [c.id for c in comics], "fix_id": row.id, "moved": len(moved)}
 
 
+def _apply_creative(db: Session, g: dict, by: str | None) -> dict:
+    """Accepts a creative-run group: the volumes' series become one series named after the title and its writer;
+    every single issue takes its volume's start year (``Comic.volume``, kept against later scans), so the two
+    numberings never collide. The database only; undone like any other group."""
+    from . import series_rules
+    from .library import cleanup_empty_series, lock
+
+    info = g["creative"]
+    rows = [db.get(Series, sid) for sid in info["series"]]
+    if any(s is None or s.library_id != g["library_id"] for s in rows):
+        _done(g["id"])
+        raise ValueError(NOTHING)
+    target = rows[0]
+    snapshots: dict = {"target": {f: getattr(target, f) for f in _SNAPSHOT}}
+    moved = []
+    for s, volume in zip(rows, info["volumes"]):
+        if s.id != target.id:
+            snapshots[s.id] = {f: getattr(s, f) for f in _SNAPSHOT}
+        for comic in db.scalars(select(Comic).where(Comic.series_id == s.id, Comic.trashed.is_(False))):
+            moved.append([comic.id, comic.series_id, comic.series_name, comic.edition_line, comic.volume,
+                          comic.locked_fields_json])
+            if comic.format not in M.COLLECTED and not comic.special:
+                comic.volume = volume  # "2011 #1" / "2014 #1": the volume is part of the issue's number here
+                lock(comic, "volume")
+            comic.series_id = target.id
+    target.name = g["target"]["name"][:255]
+    series_rules.lock_name(target, series_rules.OWNER)  # the user's series: nothing automatic takes it apart
+    if target.run_start is None:
+        target.run_start, target.run_source = info["volumes"][0], "owner"
+    creative_runs.mark(target, info["volumes"], info["writer"], info.get("source") or "owner",
+                       "; ".join(text for text, _ in g.get("evidence") or [])[:400])
+    row = SeriesFix(library_id=g["library_id"], action=CREATIVE, summary=summary(g), target_id=target.id,
+                    comics_json=json.dumps(moved), series_json=json.dumps(snapshots, ensure_ascii=False),
+                    comics=len(moved), by=by)
+    db.add(row)
+    db.flush()
+    cleanup_empty_series(db)
+    db.flush()
+    _done(g["id"])
+    log.info("Series report: creative run accepted (%s), %d comics, fix %s, by %s", row.summary, len(moved), row.id, by)
+    return {"comic_ids": [m[0] for m in moved], "fix_id": row.id, "moved": len(moved)}
+
+
 def note_back(db: Session, g: dict, comic_ids: list[int], *, by: str | None = None) -> int:
     """The log line of a Back to the Dump group (its files are moved by the ``back_to_dump`` job: no undo here)."""
     row = SeriesFix(library_id=g["library_id"], action=BACK, summary=summary(g), comics_json=json.dumps(
@@ -489,10 +670,12 @@ def undo(db: Session, fix_id: int, *, by: str | None = None) -> dict:
         raise LookupError("Not found")
     if row.undone_at is not None or row.action == BACK:
         raise ValueError("This cannot be undone")
-    snapshots = {int(k): v for k, v in json.loads(row.series_json or "{}").items()}
+    stored = json.loads(row.series_json or "{}")
+    was = stored.pop("target", None)  # a creative run: the target series as it was
+    snapshots = {int(k): v for k, v in stored.items()}
     back = []
     restored: dict[int, Series] = {}
-    for cid, old_series, old_name, old_line in json.loads(row.comics_json or "[]"):
+    for cid, old_series, old_name, old_line, *more in json.loads(row.comics_json or "[]"):
         comic = db.get(Comic, cid)
         if comic is None or comic.series_id != row.target_id or old_series is None:
             continue
@@ -515,9 +698,15 @@ def undo(db: Session, fix_id: int, *, by: str | None = None) -> dict:
             db.flush()
             restored[old_series] = source
         comic.series_id, comic.series_name, comic.edition_line = source.id, old_name, old_line
+        if len(more) == 2:  # a creative run: the issue's volume and its locks as they were
+            comic.volume, comic.locked_fields_json = more
         back.append(comic.id)
     if not back:
         raise ValueError("None of its comics is in that series any more")
+    target = db.get(Series, row.target_id) if was and row.target_id else None
+    if target is not None:
+        for f in ("name", "name_locked", "name_locked_by", "creative_json", "run_start", "run_source"):
+            setattr(target, f, was.get(f))
     row.undone_at = utcnow()
     db.flush()
     cleanup_empty_series(db)

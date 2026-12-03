@@ -75,10 +75,12 @@ export function formatLabel(format: Format, kind?: string | null): string {
   return t((kind === "manga" ? MANGA_FORMAT_LABELS : FORMAT_LABELS)[format] ?? format);
 }
 
-export function numberLabel(c: Pick<ComicSummary, "number" | "number_kind" | "format">): string {
+export function numberLabel(c: Pick<ComicSummary, "number" | "number_kind" | "format"> & { run_volume?: number | null }): string {
   if (!c.number) return "";
   if (c.number_kind === "vol" || VOLUME_FORMATS.includes(c.format)) return t("Vol. {n}", { n: c.number });
   if (c.number_kind === "chapter") return t("Ch. {n}", { n: c.number });
+  // a creative run of several volumes: the issue's volume year is part of its number ("2011 #1")
+  if (c.run_volume) return `${c.run_volume} ${t("#{n}", { n: c.number })}`;
   return t("#{n}", { n: c.number });
 }
 

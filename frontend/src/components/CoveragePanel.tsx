@@ -19,6 +19,9 @@ import Modal from "./Modal";
 import { useRun, useToast } from "./Toast";
 import WebSources from "./WebSources";
 
+/** "#5", or "2011 #5" as it is in a creative run of several volumes (the backend's label). */
+const hash = (n: string) => (n.includes("#") ? n : `#${n}`);
+
 type NumberEntry = Coverage["numbers"][number];
 type Edition = Coverage["editions"][number];
 type Mark = CoverageFile["mark"];
@@ -136,7 +139,7 @@ export default function CoveragePanel({
       .map((m) => `${t(MARK_NAME[m])} ×${e.marks![m]}`)
       .join(", ");
   const describe = (e: NumberEntry) => {
-    const head = `#${e.n} — ${e.marks ? counts(e) || t(STATUS[e.status]) : t(STATUS[e.status])}`;
+    const head = `${hash(e.n)} — ${e.marks ? counts(e) || t(STATUS[e.status]) : t(STATUS[e.status])}`;
     const files = e.files
       ? e.files.map(
           (f) =>
@@ -346,15 +349,15 @@ function NumberFiles({
       id,
       kind: entry.issue_ids.includes(id) ? "issue" : "tpb",
       mark: entry.issue_ids.includes(id) ? "issue" : "tpb",
-      label: labels[String(id)] ?? `#${entry.n}`,
-      file: labels[String(id)] ?? `#${entry.n}`,
+      label: labels[String(id)] ?? hash(entry.n),
+      file: labels[String(id)] ?? hash(entry.n),
       language: null,
     }));
   return (
-    <div className="cov-files" role="region" aria-label={`#${entry.n}`}>
+    <div className="cov-files" role="region" aria-label={hash(entry.n)}>
       <div className="row gap center-v">
         <strong className="grow">
-          #{entry.n}
+          {hash(entry.n)}
           {counts && <span className="muted"> — {counts}</span>}
           {entry.repeat && (
             <span className="overlap-text"> — {t("owned more than once")}</span>

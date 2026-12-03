@@ -30,7 +30,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import KIND_COMIC, Comic, CvCache, Library, OrganizeItem, Series
-from . import series_match as M
+from . import creative_runs, series_match as M
 from .filename_parser import number_value, series_key
 
 log = logging.getLogger(__name__)
@@ -184,6 +184,16 @@ def build_views(db: Session, rows: list[Series], head: str, *, exclude: int | No
         # a series of this title's key is one of its runs, whatever the user renamed it to
         name = s.name if M.line_of(s.name or "").head == head and M.line_of(s.name or "").bare else \
             (head if base_key(s.key) == head else s.name or "")
+        volumes = creative_runs.volumes_of(s)
+        if volumes:
+            # a creative run: one series, several volumes. The matcher sees each volume as a run of its own (all
+            # with this series' id), so an issue of the 2014 volume is matched to that numbering
+            by_volume: dict[int, list] = {v: [] for v in volumes}
+            for m in members.get(s.id, []):
+                named = M._range_year(m, head) if m.collected else None
+                by_volume[creative_runs.volume_for(volumes, m.year, named or m.volume)].append(m)
+            views += [M.SeriesView(id=s.id, name=name, members=by_volume[v], run=v, exact=True) for v in volumes]
+            continue
         view = M.SeriesView(id=s.id, name=name, members=members.get(s.id, []), cv_volume_id=s.cv_volume_id)
         view.run, view.exact, _ = series_run(s, view.members, cat, head if base_key(s.key) == head else None)
         views.append(view)
@@ -196,6 +206,8 @@ def series_run(series: Series, members: list[M.Rec], cat: dict, head: str | None
     ComicVine volume, the user's start year, what its editions' collected lists name, else what its single issues
     say (the listed run they fit, or the first cover year of a run held from its start)."""
     head = head or base_key(series.key)
+    if (volumes := creative_runs.volumes_of(series)):
+        return volumes[0], True, "creative"
     if series.run_start:
         return series.run_start, series.run_source in EXACT_SOURCES, series.run_source or "cover"
     vol = cat.get(series.cv_volume_id) if series.cv_volume_id else None
@@ -207,7 +219,6 @@ def series_run(series: Series, members: list[M.Rec], cat: dict, head: str | None
     named: dict[int, int] = {}
     for m in members:
         if m.collected and (year := M._range_year(m, head)) is not None:
-            year = _snap(runs, year)
             named[year] = named.get(year, 0) + 1
     issues = sorted((m.number, m.year) for m in members if not m.collected and m.year and m.number is not None)
     if named:
@@ -231,13 +242,6 @@ def _catalogue_years(cat: dict, head: str) -> list[int]:
     return sorted({v["start_year"] for v in M._volumes(cat, head)
                    if (v.get("count_of_issues") or 0) >= M.MIN_RUN_ISSUES})
 
-
-def _snap(runs: list[int], year: int) -> int:
-    """A year a source names, as the catalogue spells that run (sources differ by one)."""
-    if year in runs:
-        return year
-    near = [r for r in runs if abs(r - year) <= 1]
-    return near[0] if len(near) == 1 else year
 
 
 # -------------------------------------------------------------------------------------------- the decision
@@ -276,12 +280,12 @@ def decide(db: Session, item: OrganizeItem, comic: Comic) -> tuple[M.Decision, l
     vol = cat.get(rec.cv_volume_id) if rec.cv_volume_id and not rec.collected else None
     heads = {head} | ({M.line_of(vol["name"]).head} if vol else set())
     views: list[M.SeriesView] = []
-    seen: set[int] = set()
+    seen: set[tuple] = set()
     with db.no_autoflush:
         for h in sorted(heads):
             for view in series_views(db, item.library_id, h, cv_volume_id=rec.cv_volume_id, exclude=comic.id, cat=cat):
-                if view.id not in seen:
-                    seen.add(view.id)
+                if (view.id, view.run) not in seen:  # (a creative run: one view per volume, one series id)
+                    seen.add((view.id, view.run))
                     views.append(view)
     return M.decide(rec, views, catalogue=cat), views, rec
 
@@ -301,6 +305,7 @@ def refresh(db: Session, item: OrganizeItem, comic: Comic) -> dict:
         decision = M.Decision("new" if not decision.candidates or decision.reasons[-1:] == [M.NO_KNOWN_RUN]
                               else "join", None, None, "none", decision.reasons, decision.candidates)
     by_id = {v.id: v for v in views}
+    by_id.update({v.id: v for v in views if v.id == decision.series_id and v.run == decision.run})  # (its volume)
     candidates = []
     for run, series_id, score in decision.candidates[:MAX_CANDIDATES]:
         if run is None and series_id is None:
@@ -492,9 +497,21 @@ def after_accept(db: Session, item: OrganizeItem, comic: Comic) -> None:
     """The series a decided file joined learns its run's start year (never its shown year)."""
     data = load(item)
     series = db.get(Series, comic.series_id) if comic.series_id else None
+    choice, d = data.get("choice") or {}, data.get("decision") or {}
+    volumes = creative_runs.volumes_of(series)
+    if volumes and comic.format not in M.COLLECTED and not comic.special:
+        # a creative run holds several volumes: the issue takes its volume's start year ("2014 #1"), kept against
+        # later scans, so the numberings never collide
+        from .library import lock
+
+        decided = d.get("run") if d.get("series_id") == series.id else None
+        volume = decided if decided in volumes else creative_runs.volume_for(
+            volumes, comic.year, creative_runs.volume_year(comic.volume))
+        if volume is not None:
+            comic.volume = volume
+            lock(comic, "volume")
     if series is None or stored_target(item) is None:
         return
-    choice, d = data.get("choice") or {}, data.get("decision") or {}
     run = choice.get("run") or (d.get("run") if not choice else None)
     if not run:
         return

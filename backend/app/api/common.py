@@ -93,6 +93,10 @@ def comic_summary(c: Comic, progress: ReadProgress | None = None) -> dict:
         "series_year": c.series.year if c.series is not None else None,  # the run's start year: "Deadpool (1997)"
         # the edition line's name when the comic sits in its run under another name ("Example Hero by Ann Writer")
         "edition_line": c.edition_line,
+        # a creative run of several volumes (services/creative_runs.py): the issue's volume start year, shown with
+        # its number ("2011 #1")
+        "run_volume": c.volume if c.series is not None and c.series.creative_json and c.volume
+        and c.format not in VOLUME_FORMATS and 1930 <= c.volume <= 2100 else None,
         "title": c.title,
         "number": c.number,
         "number_kind": c.number_kind,
@@ -270,6 +274,10 @@ def run_of(c: Comic):
     (TPB, omnibus, manga volume) and everything in a manga library: one numbering (None)."""
     if _is_manga(c) or c.format in VOLUME_FORMATS:
         return None  # one numbering, whatever ComicVine volume each file was matched to
+    if c.volume and 1930 <= c.volume <= 2100 and "volume" in (c.locked_fields_json or ""):
+        # a volume's start year set for a creative run (services/creative_runs.py) or by the user: "2011 #1" and
+        # "2014 #1" of one series are two numberings whatever ComicVine volume each file was matched to
+        return ("v", c.volume)
     return c.cv_volume_id or ("v", c.volume)
 
 

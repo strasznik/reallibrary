@@ -12,6 +12,12 @@ export const SERVER_MESSAGE_PATTERNS = [
   // a series is a run: the run matcher's reasons and checks (backend services/series_match.py, run_match.py,
   // series_report.py)
   "its collected list names the {year} run, this is the {run} run",
+  // creative runs and runs a year apart (backend services/creative_runs.py, series_report.py)
+  "ComicVine: {writer} writes the matched issues of both volumes",
+  "the same main writer on its volumes: {writer}",
+  "the {year} run, a year from that, fits it",
+  "the {year} volume",
+  "Series report: {a} groups; creative runs asked: {b}, confirmed: {c}, left: {d}",
   "its collected list names the {year} run",
   "#{n} is within its {count} issues",
   "#{n} is beyond its {count} issues",

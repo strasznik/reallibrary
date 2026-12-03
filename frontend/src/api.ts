@@ -335,6 +335,8 @@ export interface ComicSummary {
   series_year: number | null;
   /** the edition line's name when the comic sits in its run under another name ("Example Hero by Ann Writer") */
   edition_line?: string | null;
+  /** a creative run of several volumes: the start year of the issue's volume, shown with its number ("2011 #1") */
+  run_volume?: number | null;
   title: string | null;
   /** 0.77: the cover month (a magazine tile shows "05/2024") */
   month?: number | null;

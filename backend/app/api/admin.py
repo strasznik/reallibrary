@@ -2454,10 +2454,17 @@ def series_report_view(db: Session = Depends(get_db), user=Depends(require_admin
     return out
 
 
+class SeriesReportRun(BaseModel):
+    # also ask the AI about the pairs of volumes that may be one creative run and nobody confirmed yet (one
+    # question per pair, remembered; services/creative_runs.py). Never asked without this
+    ask_ai: bool = False
+
+
 @router.post("/series-report/run", status_code=202)
-def series_report_run(user=Depends(require_admin)):
-    """Builds the report again (a job: database only, no file is read)."""
-    return {"job_id": jobs.enqueue("series_report", {"by": user.username}, by_owner=True)}
+def series_report_run(body: SeriesReportRun | None = None, user=Depends(require_admin)):
+    """Builds the report again (a job: database only, no file is read; ``ask_ai``: plus the AI questions)."""
+    return {"job_id": jobs.enqueue("series_report", {"by": user.username, "ask_ai": bool(body and body.ask_ai)},
+                                   by_owner=True)}
 
 
 @router.post("/series-report/skip")

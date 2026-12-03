@@ -433,7 +433,15 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
     progress = progress_map(db, user.id, [c.id for c in every])
     nxt = next_to_read(comics, progress)
     summary = next((c.summary for c in comics if c.summary), None)
-    coverage = series_coverage(s.name, comics, magazine=s.library.kind == KIND_MAGAZINE)
+    from ..services import creative_runs
+
+    if (creative_volumes := creative_runs.volumes_of(s)):
+        from ..services.coverage import creative_coverage
+
+        # one series, several volumes ("2011 #1", "2014 #1"): each numbering is covered on its own
+        coverage = creative_coverage(s.name, comics, creative_volumes)
+    else:
+        coverage = series_coverage(s.name, comics, magazine=s.library.kind == KIND_MAGAZINE)
     edition_labels = {c.id: edition_label(c) for c in comics if c.format in COLLECTED_FORMATS}
     notes = issue_notes(coverage, edition_labels)
     coverage.pop("also_in", None)  # the notes above carry it ("also_in" of each comic)
@@ -781,7 +789,7 @@ def finish_shelf(db: Session, user: User, limit: int = 20) -> list[dict]:
     for s in series_list:
         # 0.48: specials stay out of the numbering here too (an Annual #2 fills no gap of issue #2)
         comics = [c for c in by_series.get(s.id, []) if not c.special]
-        if len(comics) < 2:
+        if len(comics) < 2 or s.creative_json:  # (a creative run has a numbering per volume: not on this shelf)
             continue
         numbers = series_coverage(s.name, comics, overlaps=False,
                                   magazine=s.library is not None and s.library.kind == KIND_MAGAZINE)["numbers"]

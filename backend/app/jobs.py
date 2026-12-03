@@ -3016,9 +3016,20 @@ def _series_report(ctx: JobContext, params: dict) -> str:
     """The series consistency report (services/series_report.py): database only, on the user's request."""
     from .services import series_report
 
+    asked = None
     with session_scope() as db:
         data = series_report.build(db, progress=lambda m: ctx.update(message=m))
-    return f"Series report: {len(data['groups'])} groups"
+        if params.get("ask_ai") and data.get("creative_pairs"):
+            # the user asked: one question per pair of volumes nobody confirmed yet (services/creative_runs.py)
+            from .services import ai_usage, creative_runs
+
+            with ai_usage.context(job="series_report"):
+                asked = creative_runs.ask_pairs(db, data["creative_pairs"], ctx)
+            data = series_report.build(db, progress=lambda m: ctx.update(message=m))
+    if asked is None:
+        return f"Series report: {len(data['groups'])} groups"
+    return (f"Series report: {len(data['groups'])} groups; creative runs asked: {asked['asked']}, confirmed: "
+            f"{asked['confirmed']}, left: {asked['left']}" + (f". {asked['stopped']}" if asked["stopped"] else ""))
 
 
 @handler("duplicates")
