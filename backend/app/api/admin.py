@@ -2489,6 +2489,8 @@ def series_report_apply(body: SeriesReportIds, db: Session = Depends(get_db), us
     for group_id in dict.fromkeys(body.ids):
         try:
             g = series_report.group(group_id)
+            if g.get("by_hand") and len(set(body.ids)) > 1:
+                raise ValueError(series_report.BY_HAND)  # it includes a series the user decided: one click, one group
             if g["action"] == series_report.CHECK:
                 raise ValueError("Nothing is proposed for this series: look at it and decide")
             if g["action"] == series_report.BACK:

@@ -46,6 +46,8 @@ log = logging.getLogger(__name__)
 MERGE, MOVE, NEW, BACK, CHECK, CREATIVE = "merge", "move", "new", "back", "check", "creative"
 NEAR = "the run years differ by one: the same run under another year, or the title's next run? Check first"
 NEAR_NEW = "another run of this title starts a year from this one: one run under two years, or two runs? Check first"
+LINE_SPLIT = "this line splits across runs: its volumes go to different series here. Check first"
+BY_HAND = "This group includes a series you decided: accept it on its own"
 UNCONFIRMED = "not confirmed by ComicVine or the AI: accept only when you know it is one creative run"
 FILE = "series_report.json"
 MAX_ITEMS = 400  # files listed per group in the answer (all of them are accepted)
@@ -104,6 +106,13 @@ def build(db: Session, progress=None) -> dict:
         if progress:
             progress(f"Reading the series of {library.name}")
         _library(db, library, cat, groups, owner, stats, pairs)
+    # a file in a creative-run group is offered there only: plain groups hide it while that group is pending
+    for g in groups:
+        if g["action"] != CREATIVE:
+            for c in (c for c in groups if c["action"] == CREATIVE and c["library_id"] == g["library_id"]):
+                both = sorted({i["id"] for i in g["items"]} & {i["id"] for i in c["items"]})
+                if both:
+                    g.setdefault("shadow", {})[c["id"]] = both
     order = {"high": 0, "medium-high": 1, "medium": 2}
     groups.sort(key=lambda g: (order.get(g["confidence"], 3), g["action"] in (BACK, CHECK), -g["count"],
                                g["target"]["name"].lower()))
@@ -302,8 +311,14 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
     stats["certain"] += len(anchor)
     stats["decided"] += sum(1 for k, v in decided.items() if k not in anchor and v[0] is not None)
     by_target: dict[tuple, list] = defaultdict(list)
+    line_targets: dict[tuple, set] = defaultdict(set)  # a creator line's volumes: the series they go to
     for (kind, sid, target, head), items in plan.items():
         by_target[(kind, head, target if kind == "to" else sid)].append((sid, items))
+        for x in items:
+            line = M.line_of(recs[x[0].id].name)
+            if kind == "to" and recs[x[0].id].collected and line.creators:
+                line_targets[(head, line.key)].add(target)
+    split_lines = {key for key, targets in line_targets.items() if len(targets) > 1}
     for (kind, head, target), parts in by_target.items():
         items = [x for _, part in parts for x in part]
         whole = [sid for sid, part in parts if len(part) == len(members[sid])]
@@ -336,11 +351,13 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
                 notes.append("the target was chosen by the year it shows: its own run is not proven")
             if any(x[3] for x in items):
                 notes.append(NEAR)
+        if kind == "to" and any((head, M.line_of(recs[x[0].id].name).key) in split_lines for x in items):
+            notes.append(LINE_SPLIT)
         strong = sum(1 for x in items if x[1] == "high")
         confidence = "high" if strong == len(items) else "medium-high" if strong >= max(2, (len(items) + 1) // 2) \
             else "medium"
         if action in (BACK, CHECK) or (notes and action != NEW and len(notes) > (1 if series_owner(target) else 0)) \
-                or NEAR_NEW in notes:
+                or NEAR_NEW in notes or LINE_SPLIT in notes:
             confidence = "medium"
         evidence = Counter(w for x in items for w in x[2][:3])
         names = sorted({recs[x[0].id].name for x in items if typed(x[0])})
@@ -366,7 +383,7 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
 
 
 RESTART = 3  # a volume of a creative run starts its numbers again (#1-3); higher: the same volume, continued
-LINE_GAP = 6  # years between two volumes one edition line collects
+LINE_GAP = 6  # years between the starts of two volumes of one creative run, at most
 
 
 def _creative(db: Session, library: Library, groups: list, stats: Counter, pairs: list | None, *, series: dict,
@@ -417,10 +434,8 @@ def _creative(db: Session, library: Library, groups: list, stats: Counter, pairs
             # simply go on are one volume filed as two series, not a creative run
             restarts = bool(numbers_b) and (min(numbers_b) <= 1 or bool(numbers_a & numbers_b))
             if not wa or wa != wb or min(share_a, share_b) < creative_runs.MAIN_SHARE \
-                    or not -1 <= second - last <= creative_runs.NEXT_WITHIN or not restarts:
-                continue
-            if series_owner(a) or series_owner(b):
-                stats["creative_decided"] += 1  # the user decided one of them: left alone
+                    or not -1 <= second - last <= creative_runs.NEXT_WITHIN or not restarts \
+                    or second - first > LINE_GAP:
                 continue
             matched = [creative_runs.main_writer(recs[m.id].writers for m in issues(sid) if m.cv_issue_id)
                        for sid in (a, b)]
@@ -485,16 +500,17 @@ def _creative(db: Session, library: Library, groups: list, stats: Counter, pairs
             name = spelled(live[chain[0]][2], writer)
             homes = [sid for y in years for sid in by_head.get(head, []) if run.get(sid) and run[sid][0] == y
                      and not creative_runs.volumes_of(series[sid])]
-            free = [sid for sid in homes if not series_owner(sid)]
-            target = free[0] if free else None
+            # a volume's series the user decided is part of the group: accepted only by hand, as a new decision
+            yours = [sid for sid in homes if series_owner(sid)]
+            target = homes[0] if homes else None
             items, volume_of = [], {}
             for r in rows:
                 if head_of.get(r.id) != head:
                     continue
                 year = decided.get(r.id, (None,))[0]
-                if r.series_id in free and year not in years:
+                if r.series_id in homes and year not in years:
                     year = run[r.series_id][0]  # a file of a volume's own series goes with it
-                if year not in years or series_owner(r.series_id) or item_owner(r):
+                if year not in years or (r.series_id not in homes and (series_owner(r.series_id) or item_owner(r))):
                     continue
                 volume_of[r.id] = year
                 if r.series_id != target:
@@ -510,9 +526,10 @@ def _creative(db: Session, library: Library, groups: list, stats: Counter, pairs
                     evidence.append([live[pair][3], 1])
             evidence.append([f"the same main writer on its volumes: {name}", 1])
             notes = [] if confirmed else [UNCONFIRMED]
-            kept = [sid for sid in homes if series_owner(sid)]
-            if kept:
-                notes.append("a volume's series is one you decided: it stays as it is")
+            if yours:
+                names = ", ".join(f"{series[sid].name} ({series[sid].year})" if series[sid].year else series[sid].name
+                                  for sid in yours)
+                notes.insert(0, f"includes your series {names}: accepting this group is your new decision for it")
             by_series: Counter = Counter(r.series_id for r in items)
             ids = sorted(r.id for r in items)
             groups.append({
@@ -529,6 +546,7 @@ def _creative(db: Session, library: Library, groups: list, stats: Counter, pairs
                            "volume": volume_of[r.id], "why": [f"the {volume_of[r.id]} volume"]}
                           for r in sorted(items, key=lambda r: (volume_of[r.id], r.number_value or 0, r.id))],
                 "evidence": evidence[:6], "notes": notes, "typed": [], "files": "none",
+                "by_hand": bool(yours),  # never part of "accept all certain groups"
                 "creative": {"volumes": years, "writer": name, "source": source, "head": head,
                              "title": title, "target_volumes": {str(i): v for i, v in volume_of.items()}},
             })
@@ -550,8 +568,12 @@ def view(db: Session) -> dict:
     groups = data.get("groups") or []
     out = []
     for g in groups:
+        g = _effective(g, groups, skipped)
+        if g is None:
+            continue
         shown = dict(g, skipped=g["id"] in skipped)
         shown["items"] = g["items"][:MAX_ITEMS]
+        shown.pop("shadow", None)
         out.append(shown)
     log_rows = db.scalars(select(SeriesFix).order_by(SeriesFix.id.desc()).limit(40))
     return {"generated_at": data.get("generated_at"), "groups": out, "stats": data.get("stats") or {},
@@ -571,8 +593,24 @@ def _ai_on(db: Session) -> bool:
     return bool(enabled_ai_providers(db))
 
 
+def _effective(g: dict, groups: list[dict], skipped: set) -> dict | None:
+    """The group as it is offered now: without the files a pending creative-run group covers (skipped or gone:
+    they are this group's again). None when nothing is left."""
+    pending = {c["id"] for c in groups if c["action"] == CREATIVE and c["id"] not in skipped}
+    hidden = {i for gid, ids in (g.get("shadow") or {}).items() if gid in pending for i in ids}
+    if not hidden:
+        return g
+    items = [i for i in g["items"] if i["id"] not in hidden]
+    if not items:
+        return None
+    return dict(g, items=items, count=len(items), strong=min(g.get("strong", 0), len(items)))
+
+
 def group(group_id: str) -> dict:
-    found = next((g for g in load().get("groups") or [] if g["id"] == group_id), None)
+    data = load()
+    groups = data.get("groups") or []
+    found = next((g for g in groups if g["id"] == group_id), None)
+    found = _effective(found, groups, set(data.get("skipped") or [])) if found is not None else None
     if found is None:
         raise LookupError(GONE)
     return found

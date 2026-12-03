@@ -51,7 +51,8 @@ def test_report_never_calls_a_year_off_target_certain(libs):  # noqa: F811
         assert near["target"]["series_id"] == first.id and near["confidence"] == "medium"
         assert series_report.NEAR in near["notes"]
         new = next(g for g in groups if three.id in [i["id"] for i in g["items"]])
-        assert new["action"] == "new" and new["target"]["year"] == 2017 and new["confidence"] == "high"
+        assert new["action"] == "new" and new["target"]["year"] == 2017
+        assert new["confidence"] == "medium" and series_report.LINE_SPLIT in new["notes"]  # the line splits
 
 
 def _volumes(db, name: str, *, matched: bool = False) -> tuple[Series, Series]:
@@ -246,3 +247,88 @@ def test_the_report_api_asks_the_ai_only_on_request(libs, monkeypatch):  # noqa:
         assert detail["coverage"]["numbers"][0]["n"] == "2011 #1"
         numbers = [(c.get("run_volume"), c["number"]) for c in detail["comics"]]
         assert numbers[0][0] == 2011 and (2014, "1") in numbers
+
+
+def test_a_creative_group_takes_the_users_series_only_by_hand_and_undo_gives_it_back(libs):  # noqa: F811
+    from app.main import app
+    from tests.test_fast_accept import H, _admin_client
+
+    with session_scope() as db:
+        a, b = _volumes(db, "Crown", matched=True)
+        b.year_locked, b.year_locked_by = True, "owner"  # the user set this volume's start year
+        db.flush()
+        b_id, b_key = b.id, b.key
+        group = next(g for g in _groups(db, "Crown") if g["action"] == "creative")
+        assert group["by_hand"] and group["confidence"] == "high"  # confirmed, and still never accepted in bulk
+        assert group["notes"][0] == "includes your series Crown (2014): accepting this group is your new decision for it"
+        assert b_id in [s["series_id"] for s in group["sources"]] and group["count"] == 6
+        other = _run(db, "Crother", 2011, numbers=range(1, 4))
+        book = _book(db, "Crother by Ann Writer", "v01", "1", 2012, head="Crother", first=1, last=3, run_year=2011)
+        plain = next(g for g in _groups(db, "Crother") if g["action"] == "merge")
+        gid = next(g for g in series_report.load()["groups"] if g["action"] == "creative"
+                   and g["target"]["name"] == "Crown by Ann Writer")["id"]
+        assert other.id and book.id
+        plain_id = plain["id"]
+    client = _admin_client(app)
+    res = client.post("/api/admin/series-report/apply", json={"ids": [gid, plain_id]}, headers=H).json()
+    assert [f["reason"] for f in res["failed"] if f["id"] == gid] == [series_report.BY_HAND]
+    assert [a_["id"] for a_ in res["applied"]] == [plain_id]  # the others go on
+    res = client.post("/api/admin/series-report/apply", json={"ids": [gid]}, headers=H).json()
+    assert len(res["applied"]) == 1 and not res["failed"]
+    with session_scope() as db:
+        assert db.get(Series, b_id) is None
+        series = db.scalar(select(Series).where(Series.name == "Crown by Ann Writer"))
+        assert creative_runs.volumes_of(series) == [2011, 2014]
+        fix = db.scalar(select(SeriesFix).where(SeriesFix.action == "creative").order_by(SeriesFix.id.desc()))
+        series_report.undo(db, fix.id, by="tester")
+        back = db.scalar(select(Series).where(Series.key == b_key))
+        assert back is not None and back.year_locked and back.year_locked_by == "owner" and back.year == 2014
+        assert db.scalar(select(Series).where(Series.name == "Crown by Ann Writer")) is None
+
+
+def test_plain_groups_hide_the_files_of_a_pending_creative_group(libs):  # noqa: F811
+    with session_scope() as db:
+        books = [_book(db, "Crhide by Ann Writer", f"v0{n}", str(n), year, head="Crhide", first=1, last=6,
+                       run_year=run_year)
+                 for n, year, run_year in ((1, 2012, 2011), (2, 2015, 2014))]
+        ids = {b.id for b in books}
+        series_report.build(db)
+
+        def offered() -> dict:
+            return {g["action"]: g for g in series_report.view(db)["groups"]
+                    if ids & {i["id"] for i in g["items"]}}
+
+        assert set(offered()) == {"creative"}  # no second proposal for the same files
+        stored = [g for g in series_report.load()["groups"] if ids & {i["id"] for i in g["items"]}]
+        assert len(stored) > 1
+        creative = offered()["creative"]["id"]
+        series_report.skip(creative)  # skipped: the plain groups are offered again
+        assert {"new"} <= set(offered()) and offered()["creative"]["skipped"]
+        series_report.skip(creative, False)
+        plain = next(g for g in stored if g["action"] == "new")
+        try:
+            series_report.group(plain["id"])
+            raise AssertionError("a hidden group cannot be accepted")
+        except LookupError:
+            pass
+
+
+def test_a_line_whose_volumes_go_to_different_runs_is_a_check_first(libs):  # noqa: F811
+    with session_scope() as db:
+        first = _run(db, "Crsplit", 2014, numbers=range(1, 7))
+        one = _book(db, "Crsplit by Bo Penn", "v01", "1", 2016, head="Crsplit", first=1, last=5, run_year=2015,
+                    writer="Bo Penn")
+        three = _book(db, "Crsplit by Bo Penn", "v03", "3", 2018, head="Crsplit", first=10, last=14, run_year=2017,
+                      writer="Bo Penn")
+        groups = _groups(db, "Crsplit")
+        for book in (one, three):
+            g = next(g for g in groups if book.id in [i["id"] for i in g["items"]])
+            assert series_report.LINE_SPLIT in g["notes"] and g["confidence"] == "medium"
+        assert first.id
+
+
+def test_issue_volumes_more_than_six_years_apart_are_no_candidate(libs):  # noqa: F811
+    with session_scope() as db:
+        _run(db, "Crfar", 1988, numbers=range(1, 200))  # held up to the year of the relaunch
+        _run(db, "Crfar", 2004, numbers=range(1, 7))
+        assert not [g for g in _groups(db, "Crfar") if g["action"] == "creative"]

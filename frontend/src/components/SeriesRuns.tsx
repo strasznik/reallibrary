@@ -27,6 +27,8 @@ interface Group {
   typed: string[];
   files: "none" | "dump";
   skipped: boolean;
+  /** it includes a series the user decided: accepted only on its own, never with "accept all certain groups" */
+  by_hand?: boolean;
 }
 interface Report {
   generated_at: string | null;
@@ -167,7 +169,7 @@ export default function SeriesRuns() {
   const pending = groups.filter((g) => !g.skipped);
   const listed = filter === "skipped" ? groups.filter((g) => g.skipped) : pending.filter((g) => filter === "all" || g.action === filter);
   const shown = all ? listed : listed.slice(0, SHOWN);
-  const certain = pending.filter((g) => g.confidence === "high" && g.action !== "check" && g.action !== "back");
+  const certain = pending.filter((g) => g.confidence === "high" && g.action !== "check" && g.action !== "back" && !g.by_hand);
   const count = (a: Action) => pending.filter((g) => g.action === a).length;
   return (
     <details id="series-runs" className="panel admin-section" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>

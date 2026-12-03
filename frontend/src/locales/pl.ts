@@ -6304,4 +6304,8 @@ export const pl: Record<string, string> = {
   "another run of this title starts a year from this one: one run under two years, or two runs? Check first": "inny run tego tytułu zaczyna się rok od tego: jeden run pod dwoma latami czy dwa runy? Najpierw sprawdź",
   "not confirmed by ComicVine or the AI: accept only when you know it is one creative run": "niepotwierdzone przez ComicVine ani AI: zaakceptuj tylko, jeśli wiesz, że to jeden run twórczy",
   "Series report: {a} groups; creative runs asked: {b}, confirmed: {c}, left: {d}. {reason}": "Raport serii: grupy: {a}; runy twórcze: zapytano {b}, potwierdzono {c}, pozostało {d}. {reason}",
+  "includes your series {names}: accepting this group is your new decision for it": "obejmuje Twoją serię {names}: zaakceptowanie tej grupy to Twoja nowa decyzja w jej sprawie",
+  "the edition line {name} collects both volumes": "linia wydań {name} zbiera oba woluminy",
+  "this line splits across runs: its volumes go to different series here. Check first": "ta linia rozdziela się między runy: jej tomy trafiają tu do różnych serii. Najpierw sprawdź",
+  "This group includes a series you decided: accept it on its own": "Ta grupa obejmuje serię, o której sam zdecydowałeś: zaakceptuj ją osobno",
 };

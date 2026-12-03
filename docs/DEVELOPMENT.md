@@ -526,7 +526,12 @@ How a comic gets its run (comic libraries only):
 - **Candidates** (`series_report._creative`): two series of a title whose single issues share their main writer,
   where the second begins right after the first one's last issue and starts its numbers again (numbers that simply
   go on are one volume filed twice, not a creative run); or one edition line of a creator whose collected lists name
-  two volumes with restarting numbers. Series the user decided are left alone.
+  two volumes with restarting numbers; the volumes start at most six years apart (`LINE_GAP`). A volume's series
+  the user decided is part of the group, which then says so, is accepted only on its own (`by_hand`,
+  `series_report.BY_HAND`) and is the user's new decision; the undo gives the series back with its locks. While a
+  creative group is pending, plain groups do not offer its files (`shadow`, `series_report._effective`); a skipped
+  group gives them back. The volumes of one creator line that would go to different series make those groups a
+  "check first" (`LINE_SPLIT`).
 - **Inside a creative series** the volume's start year is the issue's own `Comic.volume`, locked against scans
   when the group is accepted or the Dump files an issue there (`run_match.after_accept`). A locked volume year is
   the issue's numbering (`api.common.run_of`): the reading order, "next", the missing-number lists

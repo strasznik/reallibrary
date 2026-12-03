@@ -14,6 +14,8 @@ export const SERVER_MESSAGE_PATTERNS = [
   "its collected list names the {year} run, this is the {run} run",
   // creative runs and runs a year apart (backend services/creative_runs.py, series_report.py)
   "ComicVine: {writer} writes the matched issues of both volumes",
+  "includes your series {names}: accepting this group is your new decision for it",
+  "the edition line {name} collects both volumes",
   "the same main writer on its volumes: {writer}",
   "the {year} run, a year from that, fits it",
   "the {year} volume",
