@@ -152,7 +152,8 @@ def _series_comics(db: Session, series_ids: list[int], *extra) -> dict[int, list
 # of ORM objects: the ORM load of every comic of a library was most of the answer in a large library
 CARD_COLS = (Comic.id, Comic.series_id, Comic.library_id, Comic.number_value, Comic.volume, Comic.year, Comic.month,
              Comic.format, Comic.cover_page, Comic.file_mtime, Comic.added_at, Comic.language, Comic.file_name,
-             Comic.creators_json, Comic.cv_volume_id, Comic.cover_source)
+             Comic.creators_json, Comic.cv_volume_id, Comic.cover_source,
+             Comic.locked_fields_json)  # a locked volume year is part of an issue's numbering (common.run_of)
 
 
 class _CardComic:

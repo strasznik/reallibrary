@@ -237,6 +237,11 @@ def test_the_report_api_asks_the_ai_only_on_request(libs, monkeypatch):  # noqa:
     with session_scope() as db:
         series = db.scalar(select(Series).where(Series.name == "Crapi by Ann Writer"))
         assert creative_runs.creative(series)["source"] == "owner"  # accepted by the user, not confirmed by a source
+        # the series cards and the Home shelves read a creative series like any other (a locked volume year is in
+        # the columns they load)
+        cards = client.get(f"/api/series?library_id={series.library_id}", headers=H)
+        assert cards.status_code == 200 and any(c["id"] == series.id for c in cards.json())
+        assert client.get("/api/home", headers=H).status_code == 200
         detail = client.get(f"/api/series/{series.id}", headers=H).json()
         assert detail["coverage"]["numbers"][0]["n"] == "2011 #1"
         numbers = [(c.get("run_volume"), c["number"]) for c in detail["comics"]]

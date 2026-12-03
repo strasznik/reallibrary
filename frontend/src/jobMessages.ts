@@ -209,6 +209,8 @@ export const JOB_MESSAGE_PATTERNS = [
   "Converted {a}", // convert_cbz
   "Indexed {a} comics ({b} archive directories read)", // content_hashes
   "New duplicate groups: {a}", // duplicates
+  "Series report: {a} groups; creative runs asked: {b}, confirmed: {c}, left: {d}. {reason}", // series_report
+  "Series report: {a} groups; creative runs asked: {b}, confirmed: {c}, left: {d}",
   "Series report: {a} groups", // series_report
   "New tag suggestions: {a}", // tag_suggestions
   "Detected {a} of {b}", // collected, detect_language

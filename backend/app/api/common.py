@@ -274,7 +274,7 @@ def run_of(c: Comic):
     (TPB, omnibus, manga volume) and everything in a manga library: one numbering (None)."""
     if _is_manga(c) or c.format in VOLUME_FORMATS:
         return None  # one numbering, whatever ComicVine volume each file was matched to
-    if c.volume and 1930 <= c.volume <= 2100 and "volume" in (c.locked_fields_json or ""):
+    if c.volume and 1930 <= c.volume <= 2100 and '"volume"' in (getattr(c, "locked_fields_json", None) or ""):
         # a volume's start year set for a creative run (services/creative_runs.py) or by the user: "2011 #1" and
         # "2014 #1" of one series are two numberings whatever ComicVine volume each file was matched to
         return ("v", c.volume)

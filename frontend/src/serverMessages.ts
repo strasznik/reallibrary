@@ -17,7 +17,6 @@ export const SERVER_MESSAGE_PATTERNS = [
   "the same main writer on its volumes: {writer}",
   "the {year} run, a year from that, fits it",
   "the {year} volume",
-  "Series report: {a} groups; creative runs asked: {b}, confirmed: {c}, left: {d}",
   "its collected list names the {year} run",
   "#{n} is within its {count} issues",
   "#{n} is beyond its {count} issues",

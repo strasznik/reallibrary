@@ -6303,4 +6303,5 @@ export const pl: Record<string, string> = {
   "the run years differ by one: the same run under another year, or the title's next run? Check first": "lata runów różnią się o jeden: ten sam run pod innym rokiem czy następny run tytułu? Najpierw sprawdź",
   "another run of this title starts a year from this one: one run under two years, or two runs? Check first": "inny run tego tytułu zaczyna się rok od tego: jeden run pod dwoma latami czy dwa runy? Najpierw sprawdź",
   "not confirmed by ComicVine or the AI: accept only when you know it is one creative run": "niepotwierdzone przez ComicVine ani AI: zaakceptuj tylko, jeśli wiesz, że to jeden run twórczy",
+  "Series report: {a} groups; creative runs asked: {b}, confirmed: {c}, left: {d}. {reason}": "Raport serii: grupy: {a}; runy twórcze: zapytano {b}, potwierdzono {c}, pozostało {d}. {reason}",
 };
