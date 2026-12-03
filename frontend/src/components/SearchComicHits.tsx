@@ -2,7 +2,7 @@
 // library's Covers card), narrowed by the format chips, and "Open in <library>" to carry the same search to the
 // library page, where it can be saved as a view. The layout and the formats live in the address (view=, format=,
 // the library page's keys); the layout picked last is remembered in this browser. Logic: libraryViews.ts.
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { useUser } from "../App";
@@ -48,12 +48,14 @@ export function useComicHits(q: string, sort: string, kinds: readonly string[]) 
     queryKey: ["series", "search", seriesQs.toString()],
     queryFn: () => api.get<SeriesSummary[]>(`/series?${seriesQs}`),
     enabled: on,
+    placeholderData: keepPreviousData, // the switch and the chips stay put while a new choice loads
   });
   // how many items match, and in which libraries (both layouts show it: the switch, the "Open in" buttons)
   const counted = useQuery({
     queryKey: ["comics", "search-count", base.toString()],
     queryFn: () => api.get<Counted>(`/comics?${base}&limit=1&per_library=true`),
     enabled: on,
+    placeholderData: keepPreviousData,
   });
   const volumes = useInfiniteQuery({
     queryKey: ["comics", "search", comicsQs.toString()],
@@ -64,11 +66,13 @@ export function useComicHits(q: string, sort: string, kinds: readonly string[]) 
       return loaded < last.total ? loaded : undefined;
     },
     enabled: on && layout === "comics",
+    placeholderData: keepPreviousData,
   });
   const settled = !on || (!!series.data && !!counted.data);
+  const updating = series.isPlaceholderData || counted.isPlaceholderData || volumes.isPlaceholderData;
   // shown while something matches, or while formats are ticked (so they can be unticked again)
   const shown = on && settled && (!!format || !!series.data?.length || !!counted.data?.total);
-  return { on, layout, format, sort, kinds, series, counted, volumes, settled, shown };
+  return { on, layout, format, sort, kinds, series, counted, volumes, settled, shown, updating };
 }
 
 export type ComicHits = ReturnType<typeof useComicHits>;
@@ -102,7 +106,8 @@ export function SearchComicHits({ q, hits, libraries }: { q: string; hits: Comic
   const items = volumes.data?.pages.flatMap((p) => p.items) ?? [];
 
   return (
-    <div className="group search-comics" data-testid="search-comics">
+    <div className={cx("group search-comics", hits.updating && "is-updating")} data-testid="search-comics"
+         aria-busy={hits.updating || undefined}>
       <h3 className="group-title">{t(searchBlockTitle(hits.kinds))}</h3>
       <div className="search-comics-bar">
         <div className="segmented" role="group" aria-label={t("Layout")} data-testid="search-layout">

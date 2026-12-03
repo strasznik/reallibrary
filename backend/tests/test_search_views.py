@@ -6,10 +6,10 @@ import sys
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, or_, select
 
 from app.db import session_scope
-from app.models import Comic, Library, Series
+from app.models import Comic, Library, ReadProgress, Series
 from app.services.library import assign_series
 from tests.test_fast_accept import H, _admin_client
 from tests.test_file_safety_0_26 import _books_lib
@@ -18,6 +18,28 @@ from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 NAME = "Glimmerfang"
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _remove_afterwards():
+    """The rows, libraries and files made here go again: later tests count libraries and scan the folders."""
+    yield
+    import shutil
+
+    from app.config import get_config
+
+    root = get_config().library_dir
+    with session_scope() as db:
+        made = list(db.scalars(select(Library.id).where(Library.name.in_(("Search Manga", "Search Off")))))
+        ids = list(db.scalars(select(Comic.id).where(or_(Comic.file_name.like(f"{NAME}%"), Comic.library_id.in_(made)))))
+        db.execute(delete(ReadProgress).where(ReadProgress.comic_id.in_(ids)))
+        db.execute(delete(Comic).where(Comic.id.in_(ids)))
+        db.execute(delete(Series).where(or_(Series.name.like(f"{NAME}%"), Series.library_id.in_(made))))
+        db.execute(delete(Library).where(Library.id.in_(made)))
+    for path in (*root.glob(f"Comics/Pub/{NAME}*"), root / "Search Manga", root / "Search Off"):
+        shutil.rmtree(path, ignore_errors=True)
+    for path in (*root.glob(f"Dump/{NAME}*"), *root.glob(f"*/Some Author/{NAME}*")):
+        path.unlink(missing_ok=True)
 
 
 def _library(db, libs, name: str, kind: str, enabled: bool = True) -> Library:  # noqa: F811

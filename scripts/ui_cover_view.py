@@ -187,6 +187,22 @@ def search_views(page: Page, comics_id: int, api: httpx.Client) -> None:
     check(0 < len(texts) == want["total"] < every and all(SERIES in t for t in texts),
           f"Volumes narrowed to the TPBs and omnibuses ({len(texts)} of {every}, API {want['total']})")
     page.screenshot(path=OUT / "cover-view-search-volumes.png", full_page=True)
+    # on a slow answer the switch and the chips stay on the page (the previous results stay until the new ones come)
+    page.evaluate("""() => { window.__chipsLost = 0; new MutationObserver(() => {
+      if (!document.querySelector('[data-testid=search-formats]')) window.__chipsLost++; })
+      .observe(document.body, { childList: true, subtree: true }); }""")
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Network.enable")
+    slow = {"offline": False, "latency": 700, "downloadThroughput": -1, "uploadThroughput": -1}
+    cdp.send("Network.emulateNetworkConditions", slow)
+    formats.get_by_role("button", name="Issues", exact=True).click()
+    page.wait_for_timeout(300)
+    busy = block.get_attribute("aria-busy") == "true"
+    settle(page)
+    formats.get_by_role("button", name="Issues", exact=True).click()
+    settle(page)
+    cdp.send("Network.emulateNetworkConditions", {**slow, "latency": 0})
+    check(page.evaluate("window.__chipsLost") == 0 and busy, "a slow answer keeps the chips on the page (marked busy)")
     block.locator("[data-layout=series]").click()
     settle(page)
     series = card_texts(block)

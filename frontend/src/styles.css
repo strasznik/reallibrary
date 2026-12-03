@@ -8753,6 +8753,10 @@ select {
   font-size: 0.85em;
   margin-left: 0.15rem;
 }
+.search-comics.is-updating .grid {
+  opacity: 0.6;
+  transition: opacity 0.2s;
+}
 
 /* EXPERIMENTAL Watch later: the list in its styles (components/WatchLater.tsx, watchStyles.ts) and one video
    (pages/WatchLaterPage.tsx) */
