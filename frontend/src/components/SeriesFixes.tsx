@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import { api } from "../api";
 import { t } from "../i18n";
 import { useRun } from "./Toast";
+import FoldedList from "./FoldedList";
 
 interface Brief {
   id: number;
@@ -107,16 +108,18 @@ export default function SeriesFixes() {
         )}
       </ul>
       {!!data?.undo.length && (
-        <ul className="cleanup-rows">
-          {data.undo.map((u) => (
-            <li key={u.id} className="row gap-s center-v">
-              <span>{t("Split: {name}", { name: u.name ?? `#${u.series_id}` })}</span>
-              <button className="btn btn-small btn-ghost" disabled={busy !== null} onClick={() => undo(u.id)}>
-                <RotateCcw size={14} /> {t("Undo")}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <FoldedList id="series-fixes-undo" count={data.undo.length} summary={t("Splits you can undo ({n})", { n: data.undo.length })}>
+          <ul className="cleanup-rows">
+            {data.undo.map((u) => (
+              <li key={u.id} className="row gap-s center-v">
+                <span>{t("Split: {name}", { name: u.name ?? `#${u.series_id}` })}</span>
+                <button className="btn btn-small btn-ghost" disabled={busy !== null} onClick={() => undo(u.id)}>
+                  <RotateCcw size={14} /> {t("Undo")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </FoldedList>
       )}
     </details>
   );

@@ -82,30 +82,32 @@ function TidyFolders() {
             {preview.count === 0 ? (
               <div className="muted">{t("Every file is where the template says.")}</div>
             ) : (
-              <div className="table-wrap">
-                <table className="table small">
-                  <thead>
-                    <tr>
-                      <th>{t("Now")}</th>
-                      <th>{t("Moves to")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {preview.items.map((i) => (
-                      <tr key={i.comic_id}>
-                        <td className="break">{i.from}</td>
-                        <td className="break">
-                          {i.to}
-                          {i.rename && <div className="muted small">{t("New file name")}</div>}
-                        </td>
+              <FoldedList id="tidy-folders" count={preview.count}>
+                <div className="table-wrap">
+                  <table className="table small">
+                    <thead>
+                      <tr>
+                        <th>{t("Now")}</th>
+                        <th>{t("Moves to")}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {preview.count > preview.items.length && (
-                  <div className="muted small">{t("…and {n} more", { n: preview.count - preview.items.length })}</div>
-                )}
-              </div>
+                    </thead>
+                    <tbody>
+                      {preview.items.map((i) => (
+                        <tr key={i.comic_id}>
+                          <td className="break">{i.from}</td>
+                          <td className="break">
+                            {i.to}
+                            {i.rename && <div className="muted small">{t("New file name")}</div>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {preview.count > preview.items.length && (
+                    <div className="muted small">{t("…and {n} more", { n: preview.count - preview.items.length })}</div>
+                  )}
+                </div>
+              </FoldedList>
             )}
           </div>
         )}
@@ -371,21 +373,22 @@ function DiskCleanup() {
     }
   };
   const nothing = preview && !preview.junk && !preview.temps && !preview.empty && !(moveFiles && preview.misplaced);
-  const list = (title: string, paths: string[], n: number) =>
+  // each list of paths under its heading, folded when long (the counts are in the facts above)
+  const list = (id: string, title: string, paths: string[], n: number) =>
     n > 0 && (
-      <details className="small mt">
-        <summary>
-          {title} ({n})
-        </summary>
-        <ul className="break">
-          {paths.map((p) => (
-            <li key={p}>
-              <code>{p}</code>
-            </li>
-          ))}
-        </ul>
-        {n > paths.length && <div className="muted">{t("…and {n} more", { n: n - paths.length })}</div>}
-      </details>
+      <div className="small mt">
+        <div className="strong">{title}</div>
+        <FoldedList id={`disk-cleanup-${id}`} count={n}>
+          <ul className="break">
+            {paths.map((p) => (
+              <li key={p}>
+                <code>{p}</code>
+              </li>
+            ))}
+          </ul>
+          {n > paths.length && <div className="muted">{t("…and {n} more", { n: n - paths.length })}</div>}
+        </FoldedList>
+      </div>
     );
   return (
     <section className="panel" id="cleanup">
@@ -433,9 +436,9 @@ function DiskCleanup() {
               </div>
             </dl>
           )}
-          {list(t("Leftover working files"), preview.paths.temps, preview.temps)}
-          {list(t("Empty folders"), preview.paths.empty, preview.empty)}
-          {list(t("Junk files (macOS, Windows)"), preview.paths.junk, preview.junk)}
+          {list("temps", t("Leftover working files"), preview.paths.temps, preview.temps)}
+          {list("empty", t("Empty folders"), preview.paths.empty, preview.empty)}
+          {list("junk", t("Junk files (macOS, Windows)"), preview.paths.junk, preview.junk)}
         </div>
       )}
       <label className="check small mt">
@@ -473,37 +476,39 @@ function MissingFilesPanel() {
         )}
       </p>
       {missing && missing.length > 0 ? (
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{t("File")}</th>
-                <th className="hide-phone">{t("Library")}</th>
-                <th>{t("Missing since")}</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {missing.slice(0, 100).map((m) => (
-                <tr key={m.id}>
-                  <td className="small break col-title">{m.path}</td>
-                  {/* on a phone the path (it names the library) gets the width */}
-                  <td className="nowrap hide-phone">{m.library}</td>
-                  <td className="nowrap small wrap-phone">{dateTime(m.missing_since)}</td>
-                  <td className="wrap-phone">
-                    <button className="btn btn-small btn-danger-ghost" onClick={() => setForgetting(m)}>
-                      {t("Forget")}
-                    </button>
-                  </td>
+        <FoldedList id="missing" count={missing.length}>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>{t("File")}</th>
+                  <th className="hide-phone">{t("Library")}</th>
+                  <th>{t("Missing since")}</th>
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {missing.slice(0, 100).map((m) => (
+                  <tr key={m.id}>
+                    <td className="small break col-title">{m.path}</td>
+                    {/* on a phone the path (it names the library) gets the width */}
+                    <td className="nowrap hide-phone">{m.library}</td>
+                    <td className="nowrap small wrap-phone">{dateTime(m.missing_since)}</td>
+                    <td className="wrap-phone">
+                      <button className="btn btn-small btn-danger-ghost" onClick={() => setForgetting(m)}>
+                        {t("Forget")}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {missing.length > 100 && <div className="muted small">{t("Showing 100 of {n}.", { n: missing.length })}</div>}
+        </FoldedList>
       ) : (
         <div className="ok-text small">{t("No missing files.")}</div>
       )}
-      {missing && missing.length > 100 && <div className="muted small">{t("Showing 100 of {n}.", { n: missing.length })}</div>}
       <div className="row gap-s wrap mt">
         <button className="btn btn-danger-ghost" disabled={!count} onClick={() => setForgetting("all")}>
           {t("Forget missing files ({n})", { n: count })}
@@ -607,22 +612,24 @@ function DetectedLanguagesPanel() {
       <p className="muted small">
         {t("Comics whose language the page reading (OCR) decided. \"Detect again\" reads them once more with the current detection; a language set by hand or by the file is never touched. It reads two pages per comic, so many comics take a while.")}
       </p>
-      <div className="table-wrap">
-        <table className="table">
-          <tbody>
-            {data.items.map((row) => (
-              <tr key={row.language}>
-                <td>{t("Detected as {language}: {n}", { language: languageLabel(row.language), n: row.count })}</td>
-                <td className="nowrap">
-                  <button className="btn btn-small" disabled={busy !== null || data.running} onClick={() => redo(row.language)}>
-                    {t("Detect again")}
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <FoldedList id="detected-languages" count={data.items.length}>
+        <div className="table-wrap">
+          <table className="table">
+            <tbody>
+              {data.items.map((row) => (
+                <tr key={row.language}>
+                  <td>{t("Detected as {language}: {n}", { language: languageLabel(row.language), n: row.count })}</td>
+                  <td className="nowrap">
+                    <button className="btn btn-small" disabled={busy !== null || data.running} onClick={() => redo(row.language)}>
+                      {t("Detect again")}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </FoldedList>
       {data.running && <div className="muted small">{t("Language detection is running or waiting in the jobs list.")}</div>}
     </section>
   );
@@ -666,26 +673,28 @@ function BooksOutsideBooks() {
       ) : data.items.length === 0 ? (
         <div className="ok-text small">{t("No books outside the Books library.")}</div>
       ) : (
-        <div className="table-wrap">
-          <table className="table">
-            <tbody>
-              {data.items.map((b) => (
-                <tr key={b.id}>
-                  <td className="small break col-title">
-                    <NavLink to={`/comic/${b.id}`}>{b.path}</NavLink>
-                    {b.files.length > 1 && <div className="muted">{t("Moves together: {files}", { files: b.files.join(", ") })}</div>}
-                  </td>
-                  <td className="nowrap">{b.library}</td>
-                  <td className="wrap-phone">
-                    <button className="btn btn-small" disabled={busy} onClick={() => move([b.id])}>
-                      {t("Move to {library}", { library: data.books_library ?? "" })}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <FoldedList id="books-outside" count={data.items.length}>
+          <div className="table-wrap">
+            <table className="table">
+              <tbody>
+                {data.items.map((b) => (
+                  <tr key={b.id}>
+                    <td className="small break col-title">
+                      <NavLink to={`/comic/${b.id}`}>{b.path}</NavLink>
+                      {b.files.length > 1 && <div className="muted">{t("Moves together: {files}", { files: b.files.join(", ") })}</div>}
+                    </td>
+                    <td className="nowrap">{b.library}</td>
+                    <td className="wrap-phone">
+                      <button className="btn btn-small" disabled={busy} onClick={() => move([b.id])}>
+                        {t("Move to {library}", { library: data.books_library ?? "" })}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </FoldedList>
       )}
     </section>
   );

@@ -10,6 +10,7 @@ import { api, type AuthorMergeProposal } from "../api";
 import { MERGE_WHY, afterMerge, mergeBody, openRows } from "../authorMerge";
 import { t } from "../i18n";
 import { useRun, useToast } from "./Toast";
+import FoldedList from "./FoldedList";
 
 function Who({ a }: { a: AuthorMergeProposal["target"] }) {
   return (
@@ -107,45 +108,47 @@ export default function AuthorsToMerge() {
           {open.length === 0 ? (
             <div className="muted">{t("No authors to merge.")}</div>
           ) : (
-            <div className="author-merge-list">
-              {open.map((r) => {
-                const flip = swapped.has(r.key);
-                return (
-                  <div key={r.key} className="author-merge-row">
-                    <div className="author-merge-pair">
-                      <div>
-                        <div className="muted small">{t("Stays")}</div>
-                        <Who a={flip ? r.source : r.target} />
+            <FoldedList id="authors-to-merge" count={open.length}>
+              <div className="author-merge-list">
+                {open.map((r) => {
+                  const flip = swapped.has(r.key);
+                  return (
+                    <div key={r.key} className="author-merge-row">
+                      <div className="author-merge-pair">
+                        <div>
+                          <div className="muted small">{t("Stays")}</div>
+                          <Who a={flip ? r.source : r.target} />
+                        </div>
+                        <div>
+                          <div className="muted small">{t("Joins it")}</div>
+                          <Who a={flip ? r.target : r.source} />
+                        </div>
                       </div>
-                      <div>
-                        <div className="muted small">{t("Joins it")}</div>
-                        <Who a={flip ? r.target : r.source} />
+                      <div className="muted small">
+                        {t(MERGE_WHY[r.why])}
+                        {r.ambiguous && <div className="warn-text">{t("Could also be another author on this list")}</div>}
+                      </div>
+                      <div className="row gap-s wrap">
+                        <button className="btn btn-small btn-primary" onClick={() => merge(r)}>
+                          {t("Merge")}
+                        </button>
+                        <button
+                          className="btn btn-small"
+                          title={t("The other one stays")}
+                          aria-label={t("The other one stays")}
+                          onClick={() => setSwapped((prev) => { const n = new Set(prev); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n; })}
+                        >
+                          ⇄
+                        </button>
+                        <button className="btn btn-small" onClick={() => different(r)}>
+                          {t("Different people")}
+                        </button>
                       </div>
                     </div>
-                    <div className="muted small">
-                      {t(MERGE_WHY[r.why])}
-                      {r.ambiguous && <div className="warn-text">{t("Could also be another author on this list")}</div>}
-                    </div>
-                    <div className="row gap-s wrap">
-                      <button className="btn btn-small btn-primary" onClick={() => merge(r)}>
-                        {t("Merge")}
-                      </button>
-                      <button
-                        className="btn btn-small"
-                        title={t("The other one stays")}
-                        aria-label={t("The other one stays")}
-                        onClick={() => setSwapped((prev) => { const n = new Set(prev); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n; })}
-                      >
-                        ⇄
-                      </button>
-                      <button className="btn btn-small" onClick={() => different(r)}>
-                        {t("Different people")}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            </FoldedList>
           )}
         </div>
       )}

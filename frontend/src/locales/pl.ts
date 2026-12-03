@@ -6283,4 +6283,5 @@ export const pl: Record<string, string> = {
   "Show the list ({n})": "Pokaż listę ({n})",
   "Show the files ({n} · {size})": "Pokaż pliki ({n} · {size})",
   "Show the other tags ({n})": "Pokaż pozostałe tagi ({n})",
+  "Splits you can undo ({n})": "Podziały do cofnięcia ({n})",
 };

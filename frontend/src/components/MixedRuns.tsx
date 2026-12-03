@@ -9,6 +9,7 @@ import { api, type MixedRunsPage, type MixedRunsRow } from "../api";
 import { t, tn } from "../i18n";
 import { Confirm } from "./Modal";
 import { useRun } from "./Toast";
+import FoldedList from "./FoldedList";
 
 const REASONS: Record<string, string> = {
   repeats: "the same number twice (another volume, year or book)",
@@ -94,48 +95,50 @@ export default function MixedRuns() {
         {page && (
           <div className="mt mixed-runs">
             {page.series.length === 0 && <div className="muted">{t("No series with mixed runs.")}</div>}
-            {page.series.map((r) => (
-              <div key={r.id} className="mixed-run">
-                <div className="row gap-s wrap center-v">
-                  <a href={`/series/${r.id}`} target="_blank" rel="noreferrer" className="strong break">
-                    {r.name}
-                    {r.year ? ` (${r.year})` : ""}
-                  </a>
-                  <span className="muted small">
-                    {r.library} · {tn(r.count, "{n} issue", "{n} issues")}
-                  </span>
-                  {r.strong && <span className="badge badge-warn">{t("clear evidence")}</span>}
+            <FoldedList id="mixed-runs" count={page.series.length}>
+              {page.series.map((r) => (
+                <div key={r.id} className="mixed-run">
+                  <div className="row gap-s wrap center-v">
+                    <a href={`/series/${r.id}`} target="_blank" rel="noreferrer" className="strong break">
+                      {r.name}
+                      {r.year ? ` (${r.year})` : ""}
+                    </a>
+                    <span className="muted small">
+                      {r.library} · {tn(r.count, "{n} issue", "{n} issues")}
+                    </span>
+                    {r.strong && <span className="badge badge-warn">{t("clear evidence")}</span>}
+                  </div>
+                  <ul className="small mixed-run-reasons">
+                    {r.reasons.map((reason) => (
+                      <li key={reason}>
+                        {t(REASONS[reason] ?? reason)}
+                        {r.examples[reason]?.length ? <span className="muted break">: {r.examples[reason].join(" · ")}</span> : null}
+                      </li>
+                    ))}
+                  </ul>
+                  <Status
+                    row={r}
+                    onUndo={() => r.check?.applied && act(() => api.post(`/series/${r.id}/run-check/${r.check!.applied!.check_id}/undo`), t("Undone"))}
+                  />
+                  <div className="row gap-s wrap">
+                    {r.splittable && r.check?.status !== "pending" && !(r.check?.applied && !r.check.applied.undone) && (
+                      <button className="btn btn-small" disabled={busy} onClick={() => act(() => api.post(`/series/${r.id}/run-check`))}>
+                        {t("Fix with AI")}
+                      </button>
+                    )}
+                    {r.year_hint && (
+                      <button
+                        className="btn btn-small btn-ghost"
+                        disabled={busy}
+                        onClick={() => act(() => api.patch(`/series/${r.id}`, { year: r.year_hint!.year }), t("Start year set to {year}", { year: r.year_hint!.year }))}
+                      >
+                        {t("Set start year to {year}", { year: r.year_hint.year })}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <ul className="small mixed-run-reasons">
-                  {r.reasons.map((reason) => (
-                    <li key={reason}>
-                      {t(REASONS[reason] ?? reason)}
-                      {r.examples[reason]?.length ? <span className="muted break">: {r.examples[reason].join(" · ")}</span> : null}
-                    </li>
-                  ))}
-                </ul>
-                <Status
-                  row={r}
-                  onUndo={() => r.check?.applied && act(() => api.post(`/series/${r.id}/run-check/${r.check!.applied!.check_id}/undo`), t("Undone"))}
-                />
-                <div className="row gap-s wrap">
-                  {r.splittable && r.check?.status !== "pending" && !(r.check?.applied && !r.check.applied.undone) && (
-                    <button className="btn btn-small" disabled={busy} onClick={() => act(() => api.post(`/series/${r.id}/run-check`))}>
-                      {t("Fix with AI")}
-                    </button>
-                  )}
-                  {r.year_hint && (
-                    <button
-                      className="btn btn-small btn-ghost"
-                      disabled={busy}
-                      onClick={() => act(() => api.patch(`/series/${r.id}`, { year: r.year_hint!.year }), t("Start year set to {year}", { year: r.year_hint!.year }))}
-                    >
-                      {t("Set start year to {year}", { year: r.year_hint.year })}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+              ))}
+            </FoldedList>
           </div>
         )}
       </section>

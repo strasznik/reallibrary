@@ -30,6 +30,7 @@ import { useAfterMerge, type MergeManyResult } from "./MergeSeriesDialog";
 import OmnibusFormatFixes from "./OmnibusFormatFixes";
 import { Confirm } from "./Modal";
 import { useRun, useToast } from "./Toast";
+import FoldedList from "./FoldedList";
 
 function Name({ s }: { s: SeriesRow }) {
   return (
@@ -129,44 +130,7 @@ export default function TidySeriesNames() {
           <div className="mt">
             {renames.length === 0 && merges.length === 0 && splits.length === 0 && omnibus.length === 0 && <div className="muted">{t("Every series has its name.")}</div>}
             {renames.length > 0 && (
-              <div className="table-wrap">
-                <table className="table small">
-                  <thead>
-                    <tr>
-                      <th>{t("Now")}</th>
-                      <th>{t("New name")}</th>
-                      <th>{t("Comics")}</th>
-                      <th>{t("Why")}</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {renames.map((r) => (
-                      <tr key={r.id}>
-                        <td className="col-title">
-                          <Name s={r} />
-                          <div className="muted small">{r.library}</div>
-                        </td>
-                        <td className="break col-title">{r.to}</td>
-                        <td>{r.comics}</td>
-                        <td className="muted">{t(RENAME_WHY[r.why])}</td>
-                        <td>
-                          <button className="btn btn-small" onClick={() => run(() => rename([r]))}>
-                            {t("Rename")}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {omnibus.length > 0 && (
-              <>
-                <div className="settings-subtitle mt">{t("“Omnibus” in the name")}</div>
-                <p className="muted small">
-                  {t("“Omnibus” is the format, not part of the series name: an omnibus belongs to the series of its TPBs. Each rename goes by itself and can be undone here; files and folders stay.")}
-                </p>
+              <FoldedList id="series-names-renames" count={renames.length}>
                 <div className="table-wrap">
                   <table className="table small">
                     <thead>
@@ -174,75 +138,23 @@ export default function TidySeriesNames() {
                         <th>{t("Now")}</th>
                         <th>{t("New name")}</th>
                         <th>{t("Comics")}</th>
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {omnibus.map((r) => {
-                        const renameId = omnibusDone.get(r.id);
-                        return (
-                          <tr key={r.id}>
-                            <td className="col-title">
-                              <Name s={r} />
-                              <div className="muted small">{r.library}</div>
-                            </td>
-                            <td className="break col-title">{r.to}</td>
-                            <td>{r.comics}</td>
-                            <td>
-                              {renameId === undefined ? (
-                                <button className="btn btn-small" onClick={() => run(() => renameOmnibus(r))}>
-                                  {t("Rename")}
-                                </button>
-                              ) : (
-                                <button className="btn btn-small" onClick={() => run(() => undoOmnibus(r, renameId))}>
-                                  {t("Undo")}
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-            {merges.length > 0 && (
-              <>
-                <div className="settings-subtitle mt">{t("Proposed merges")}</div>
-                <div className="table-wrap">
-                  <table className="table small">
-                    <thead>
-                      <tr>
-                        <th>{t("Stays")}</th>
-                        <th>{t("Joins it")}</th>
                         <th>{t("Why")}</th>
                         <th />
                       </tr>
                     </thead>
                     <tbody>
-                      {merges.map((m) => (
-                        <tr key={mergeKey(m)}>
+                      {renames.map((r) => (
+                        <tr key={r.id}>
                           <td className="col-title">
-                            <Name s={m.target} />
-                            <div className="muted small">
-                              {m.target.library} · {t("{n} comics", { n: m.target.comics })}
-                            </div>
+                            <Name s={r} />
+                            <div className="muted small">{r.library}</div>
                           </td>
+                          <td className="break col-title">{r.to}</td>
+                          <td>{r.comics}</td>
+                          <td className="muted">{t(RENAME_WHY[r.why])}</td>
                           <td>
-                            {m.sources.map((s) => (
-                              <div key={s.id}>
-                                <Name s={s} /> <span className="muted small">· {t("{n} comics", { n: s.comics })}</span>
-                              </div>
-                            ))}
-                          </td>
-                          <td className="muted">
-                            {t(MERGE_WHY[m.why])}
-                            {m.title ? `: ${m.title}` : ""}
-                          </td>
-                          <td>
-                            <button className="btn btn-small" onClick={() => setMerging(m)}>
-                              {t("Merge")}
+                            <button className="btn btn-small" onClick={() => run(() => rename([r]))}>
+                              {t("Rename")}
                             </button>
                           </td>
                         </tr>
@@ -250,47 +162,144 @@ export default function TidySeriesNames() {
                     </tbody>
                   </table>
                 </div>
+              </FoldedList>
+            )}
+            {omnibus.length > 0 && (
+              <>
+                <div className="settings-subtitle mt">{t("“Omnibus” in the name")}</div>
+                <p className="muted small">
+                  {t("“Omnibus” is the format, not part of the series name: an omnibus belongs to the series of its TPBs. Each rename goes by itself and can be undone here; files and folders stay.")}
+                </p>
+                <FoldedList id="series-names-omnibus" count={omnibus.length}>
+                  <div className="table-wrap">
+                    <table className="table small">
+                      <thead>
+                        <tr>
+                          <th>{t("Now")}</th>
+                          <th>{t("New name")}</th>
+                          <th>{t("Comics")}</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {omnibus.map((r) => {
+                          const renameId = omnibusDone.get(r.id);
+                          return (
+                            <tr key={r.id}>
+                              <td className="col-title">
+                                <Name s={r} />
+                                <div className="muted small">{r.library}</div>
+                              </td>
+                              <td className="break col-title">{r.to}</td>
+                              <td>{r.comics}</td>
+                              <td>
+                                {renameId === undefined ? (
+                                  <button className="btn btn-small" onClick={() => run(() => renameOmnibus(r))}>
+                                    {t("Rename")}
+                                  </button>
+                                ) : (
+                                  <button className="btn btn-small" onClick={() => run(() => undoOmnibus(r, renameId))}>
+                                    {t("Undo")}
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </FoldedList>
+              </>
+            )}
+            {merges.length > 0 && (
+              <>
+                <div className="settings-subtitle mt">{t("Proposed merges")}</div>
+                <FoldedList id="series-names-merges" count={merges.length}>
+                  <div className="table-wrap">
+                    <table className="table small">
+                      <thead>
+                        <tr>
+                          <th>{t("Stays")}</th>
+                          <th>{t("Joins it")}</th>
+                          <th>{t("Why")}</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {merges.map((m) => (
+                          <tr key={mergeKey(m)}>
+                            <td className="col-title">
+                              <Name s={m.target} />
+                              <div className="muted small">
+                                {m.target.library} · {t("{n} comics", { n: m.target.comics })}
+                              </div>
+                            </td>
+                            <td>
+                              {m.sources.map((s) => (
+                                <div key={s.id}>
+                                  <Name s={s} /> <span className="muted small">· {t("{n} comics", { n: s.comics })}</span>
+                                </div>
+                              ))}
+                            </td>
+                            <td className="muted">
+                              {t(MERGE_WHY[m.why])}
+                              {m.title ? `: ${m.title}` : ""}
+                            </td>
+                            <td>
+                              <button className="btn btn-small" onClick={() => setMerging(m)}>
+                                {t("Merge")}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </FoldedList>
               </>
             )}
             {splits.length > 0 && (
               <>
                 <div className="settings-subtitle mt">{t("Proposed splits")}</div>
                 <p className="muted small">{t("A line's name alone is no series: its books go to one series per character, as their file names say.")}</p>
-                <div className="table-wrap">
-                  <table className="table small">
-                    <thead>
-                      <tr>
-                        <th>{t("Now")}</th>
-                        <th>{t("Into")}</th>
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {splits.map((p) => (
-                        <tr key={p.id}>
-                          <td className="col-title">
-                            <Name s={p} />
-                            <div className="muted small">
-                              {p.library} · {t("{n} comics", { n: p.comics })}
-                            </div>
-                          </td>
-                          <td>
-                            {p.groups.map((g) => (
-                              <div key={g.key} className="break">
-                                {g.name} <span className="muted small">· {t("{n} comics", { n: g.comic_ids.length })} · {g.joins ? t("joins the library series") : t("new series")}</span>
-                              </div>
-                            ))}
-                          </td>
-                          <td>
-                            <button className="btn btn-small" onClick={() => setSplitting(p)}>
-                              {t("Split")}
-                            </button>
-                          </td>
+                <FoldedList id="series-names-splits" count={splits.length}>
+                  <div className="table-wrap">
+                    <table className="table small">
+                      <thead>
+                        <tr>
+                          <th>{t("Now")}</th>
+                          <th>{t("Into")}</th>
+                          <th />
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {splits.map((p) => (
+                          <tr key={p.id}>
+                            <td className="col-title">
+                              <Name s={p} />
+                              <div className="muted small">
+                                {p.library} · {t("{n} comics", { n: p.comics })}
+                              </div>
+                            </td>
+                            <td>
+                              {p.groups.map((g) => (
+                                <div key={g.key} className="break">
+                                  {g.name} <span className="muted small">· {t("{n} comics", { n: g.comic_ids.length })} · {g.joins ? t("joins the library series") : t("new series")}</span>
+                                </div>
+                              ))}
+                            </td>
+                            <td>
+                              <button className="btn btn-small" onClick={() => setSplitting(p)}>
+                                {t("Split")}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </FoldedList>
               </>
             )}
             {plan.kept.length > 0 && (
