@@ -9102,9 +9102,48 @@ select {
   margin-top: 0.5rem;
 }
 
-/* Admin → Tools → CBR, CB7 and CBT files: the list is folded until opened */
-.convert-list > summary {
-  cursor: pointer;
-  font-weight: 600;
+/* components/FoldedList.tsx: a long list in an admin, tool or review panel, folded until opened. The summary is a
+   full-width tap target with a chevron; its text wraps on a phone. */
+.folded-list {
   margin: 0.4rem 0;
+  min-width: 0;
+}
+.folded-list > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.5rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-sunken);
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.folded-list > summary::-webkit-details-marker {
+  display: none;
+}
+.folded-list > summary::before {
+  content: "›";
+  flex: none;
+  width: 1em;
+  text-align: center;
+  color: var(--fg-muted);
+  transition: transform 0.15s;
+}
+.folded-list[open] > summary::before {
+  transform: rotate(90deg);
+}
+.folded-list > summary:hover {
+  background: var(--bg-hover);
+}
+.folded-list > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.folded-list-body {
+  margin-top: 0.4rem;
+  min-width: 0;
 }

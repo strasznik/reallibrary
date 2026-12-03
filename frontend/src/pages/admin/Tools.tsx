@@ -18,6 +18,7 @@ import PublisherNames from "../../components/PublisherNames";
 import BookAuthorNames from "../../components/BookAuthorNames";
 import BookFileRenames from "../../components/BookFileRenames";
 import SeriesDescriptionsPanel from "../../components/SeriesDescriptionsPanel";
+import FoldedList from "../../components/FoldedList";
 import { Confirm } from "../../components/Modal";
 import { useRun, useToast } from "../../components/Toast";
 import { t, tn } from "../../i18n";
@@ -191,39 +192,38 @@ function ConvertCbr() {
                 {t("Convert {n} to CBZ", { n: chosen.length })} {chosen.length > 0 && <span className="muted">· {bytes(total)}</span>}
               </button>
             </div>
-            {/* folded by default: a library can have thousands of these, the buttons above work without the list */}
-            <details className="convert-list">
-              <summary>{t("Show the files ({n} · {size})", { n: list.length, size: bytes(list.reduce((n, f) => n + f.size, 0)) })}</summary>
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th />
-                    <th>{t("File")}</th>
-                    <th>{t("Library")}</th>
-                    <th>{t("Size")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {list.map((f) => (
-                    <tr key={f.id} onClick={() => toggle(f.id)} className="clickable">
-                      <td>
-                        <input type="checkbox" checked={picked.has(f.id)} onChange={() => toggle(f.id)} onClick={(e) => e.stopPropagation()} />
-                      </td>
-                      <td className="break col-title">
-                        <a href={`/comic/${f.id}`} onClick={(e) => e.stopPropagation()}>
-                          {f.file_name}
-                        </a>
-                        {f.error && <div className="warn-text small">{f.error}</div>}
-                      </td>
-                      <td className="nowrap">{f.library}</td>
-                      <td className="nowrap">{bytes(f.size)}</td>
+            {/* folded: a library can have thousands of these, the buttons above work without the list */}
+            <FoldedList id="convert" count={list.length} summary={t("Show the files ({n} · {size})", { n: list.length, size: bytes(list.reduce((n, f) => n + f.size, 0)) })}>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th />
+                      <th>{t("File")}</th>
+                      <th>{t("Library")}</th>
+                      <th>{t("Size")}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            </details>
+                  </thead>
+                  <tbody>
+                    {list.map((f) => (
+                      <tr key={f.id} onClick={() => toggle(f.id)} className="clickable">
+                        <td>
+                          <input type="checkbox" checked={picked.has(f.id)} onChange={() => toggle(f.id)} onClick={(e) => e.stopPropagation()} />
+                        </td>
+                        <td className="break col-title">
+                          <a href={`/comic/${f.id}`} onClick={(e) => e.stopPropagation()}>
+                            {f.file_name}
+                          </a>
+                          {f.error && <div className="warn-text small">{f.error}</div>}
+                        </td>
+                        <td className="nowrap">{f.library}</td>
+                        <td className="nowrap">{bytes(f.size)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </FoldedList>
           </>
         )}
       </section>
