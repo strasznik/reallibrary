@@ -8,6 +8,7 @@ from collections import deque
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from urllib.parse import unquote
 
 from .config import get_config
 
@@ -27,9 +28,22 @@ _SECRETS = (re.compile(r"(api_key=)[^&\s\"']+", re.IGNORECASE), re.compile(r"(/o
             re.compile(r"(/api/wlater/)[^/\s\"'?]+"))  # a Watch later video's signed address (external players)
 
 
-def redact(text: str) -> str:
+def _mask(text: str) -> str:
     for rx in _SECRETS:
         text = rx.sub(r"\1***", text)
+    return text
+
+
+def redact(text: str) -> str:
+    text = _mask(text)
+    if "%" in text:
+        # uvicorn's access log shows the request target as the client sent it (raw, since 0.55), while the router
+        # matches the decoded path: "/opds%2Fkey/<key>/" reaches the key mount. When only the decoded form shows a
+        # secret, log the decoded form with the secret masked.
+        decoded = unquote(text)
+        masked = _mask(decoded)
+        if masked != decoded:
+            return masked
     return text
 
 
