@@ -39,7 +39,7 @@ the 0.x versions below are the history before it.
 ### Fixes
 - A comic filed into its run no longer leaves it when a later scan or match reads the name of its edition line again.
 - A collected edition is never filed into a run that began after it was printed, and filing an edition no longer moves the start year of an existing series.
-- Dependency updates: uvicorn 0.55 and PyYAML 6.0.4 in the backend; React Router 7.18.5 (fixes two security advisories about server rendering and turbo-stream data loading, neither of which RealLibrary uses), Tiptap 3.35.1 and lucide-react 1.83 in the frontend.
+- Dependency updates: uvicorn 0.55 and PyYAML 6.0.4 in the backend; React Router 8.5.3 (it also carries the 7.18.5 fixes of two security advisories about server rendering and turbo-stream data loading, neither of which RealLibrary uses), TypeScript 7 for the type check, Tiptap 3.35.1 and lucide-react 1.83 in the frontend.
 - The server's request log keeps OPDS keys and signed stream addresses masked also when a client percent-encodes the address (uvicorn 0.55 logs the address as sent).
 
 ## 1.3 (2026-12-01)

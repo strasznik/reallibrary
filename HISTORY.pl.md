@@ -37,7 +37,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 ### Fixes
 - Komiks przypisany do swojego runu nie opuszcza go już, gdy późniejsze skanowanie lub dopasowanie ponownie odczyta nazwę jego linii wydania.
 - Wydanie zbiorcze nigdy nie jest przypisywane do runu, który zaczął się po jego wydaniu, a przypisanie wydania nie przesuwa już roku rozpoczęcia istniejącej serii.
-- Aktualizacje zależności: uvicorn 0.55 i PyYAML 6.0.4 w backendzie; React Router 7.18.5 (poprawia dwie luki bezpieczeństwa dotyczące renderowania po stronie serwera i wczytywania danych przez turbo-stream; RealLibrary nie korzysta z żadnego z nich), Tiptap 3.35.1 i lucide-react 1.83 we frontendzie.
+- Aktualizacje zależności: uvicorn 0.55 i PyYAML 6.0.4 w backendzie; React Router 8.5.3 (zawiera też poprawki z 7.18.5 dwóch luk bezpieczeństwa dotyczących renderowania po stronie serwera i wczytywania danych turbo-stream, z których RealLibrary nie korzysta), TypeScript 7 do sprawdzania typów, Tiptap 3.35.1 i lucide-react 1.83 we frontendzie.
 - Dziennik zapytań serwera nadal maskuje klucze OPDS i podpisane adresy strumieni także wtedy, gdy klient zakoduje adres znakami procentowymi (uvicorn 0.55 zapisuje adres tak, jak go wysłano).
 
 ## 1.3 (2026-12-01)
