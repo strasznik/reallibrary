@@ -1585,6 +1585,7 @@ export const pl: Record<string, string> = {
   // CBR -> CBZ
   "CBR → CBZ": "CBR → CBZ",
   "CBR, CB7 and CBT files": "Pliki CBR, CB7 i CBT",
+  "Show the files ({n} · {size})": "Pokaż pliki ({n} · {size})",
   "Why convert: CBZ is a plain ZIP. Every reader app opens it, a single page can be read without unpacking the whole file, and the metadata (ComicInfo.xml) can be written into it. RAR and 7z cannot be written to, and \"solid\" archives have to be unpacked from the start to reach any page, which is slow on hard drives.": "Po co konwertować: CBZ to zwykły ZIP. Otwiera go każda aplikacja do czytania, pojedynczą stronę da się odczytać bez rozpakowywania całego pliku, a metadane (ComicInfo.xml) można w nim zapisać. Do RAR i 7z nie da się zapisywać, a archiwa „solid” trzeba rozpakowywać od początku, by dojść do dowolnej strony, co na dyskach HDD jest wolne.",
   "The images are copied 1:1 (no quality loss). The original goes to the trash, where it stays until you delete it; the comic keeps its reading progress and metadata. Nothing is converted until you choose files and confirm.": "Obrazy są kopiowane 1:1 (bez utraty jakości). Oryginał trafia do kosza i zostaje tam, dopóki go nie usuniesz. Komiks zachowuje postęp czytania i metadane. Nic nie jest konwertowane, dopóki nie wybierzesz plików i nie potwierdzisz.",
   "No CBR, CB7 or CBT files in the libraries.": "W bibliotekach nie ma plików CBR, CB7 ani CBT.",

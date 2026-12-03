@@ -9,6 +9,9 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- Admin → Tools → CBR, CB7 and CBT files: the list of files is folded by default ("Show the files" opens it); Select all and Convert work without opening it.
+
 ## 1.4 (2026-12-03)
 
 ### Features

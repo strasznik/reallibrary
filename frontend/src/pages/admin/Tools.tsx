@@ -191,6 +191,9 @@ function ConvertCbr() {
                 {t("Convert {n} to CBZ", { n: chosen.length })} {chosen.length > 0 && <span className="muted">· {bytes(total)}</span>}
               </button>
             </div>
+            {/* folded by default: a library can have thousands of these, the buttons above work without the list */}
+            <details className="convert-list">
+              <summary>{t("Show the files ({n} · {size})", { n: list.length, size: bytes(list.reduce((n, f) => n + f.size, 0)) })}</summary>
             <div className="table-wrap">
               <table className="table">
                 <thead>
@@ -220,6 +223,7 @@ function ConvertCbr() {
                 </tbody>
               </table>
             </div>
+            </details>
           </>
         )}
       </section>

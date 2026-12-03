@@ -9101,3 +9101,10 @@ select {
 .runs-owner {
   margin-top: 0.5rem;
 }
+
+/* Admin → Tools → CBR, CB7 and CBT files: the list is folded until opened */
+.convert-list > summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin: 0.4rem 0;
+}

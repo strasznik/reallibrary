@@ -7,6 +7,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Features
+- Admin → Narzędzia → Pliki CBR, CB7 i CBT: lista plików jest domyślnie zwinięta („Pokaż pliki” ją rozwija); „Zaznacz wszystkie” i konwersja działają bez rozwijania.
+
 ## 1.4 (2026-12-03)
 
 ### Features
