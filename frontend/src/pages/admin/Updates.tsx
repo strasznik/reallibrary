@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { api, type AuthStatus, type WebSourcesInfo } from "../../api";
 import { useAiProvider } from "../../components/AiProviderChooser";
+import FoldedList from "../../components/FoldedList";
 import Modal, { Confirm } from "../../components/Modal";
 import { useRun, useToast } from "../../components/Toast";
 import { CreatorFacts } from "../../components/TagGroups";
@@ -139,53 +140,55 @@ function UpdateTasks() {
           {t("A new version can use data that comics imported earlier do not have yet. Fill it in here when you like; nothing else about the comics changes.")}
         </p>
         {!open.length && <p className="strong">{t("Nothing to fill in.")}</p>}
-        {open.map((task) => (
-          <div key={task.key} className={cx("update-task", task.dismissed && !task.proposals && "dismissed")}>
-            <div className="grow">
-              <div className="strong">
-                {t(task.title)} {task.count > 0 && <span className="badge-dot">{task.count}</span>}
+        <FoldedList id="update-tasks" count={open.length}>
+          {open.map((task) => (
+            <div key={task.key} className={cx("update-task", task.dismissed && !task.proposals && "dismissed")}>
+              <div className="grow">
+                <div className="strong">
+                  {t(task.title)} {task.count > 0 && <span className="badge-dot">{task.count}</span>}
+                </div>
+                <p className="muted small">{t(task.why)}</p>
+                {task.blocked && task.count > 0 && <p className="warn-text small">{t(task.blocked)}</p>}
+                {task.proposals > 0 && <ProposalsWaiting n={task.proposals} onReview={() => setReview(task.key as ProposalKind)} />}
               </div>
-              <p className="muted small">{t(task.why)}</p>
-              {task.blocked && task.count > 0 && <p className="warn-text small">{t(task.blocked)}</p>}
-              {task.proposals > 0 && <ProposalsWaiting n={task.proposals} onReview={() => setReview(task.key as ProposalKind)} />}
+              {(task.count > 0 || !!task.ai_count) && (
+                <div className="row gap-s wrap">
+                  {task.count > 0 && (
+                    <button
+                      className="btn btn-small"
+                      disabled={!!task.blocked}
+                      onClick={() => run(() => api.post(`/admin/upgrades/${task.key}/run`), t("Looking up — progress in the jobs panel")).then(() => setTimeout(refresh, 3000))}
+                    >
+                      {t("Fill in")}
+                    </button>
+                  )}
+                  {!!task.ai_count && (
+                    <button
+                      className="btn btn-primary btn-small"
+                      title={t("One AI call per comic; also for comics ComicVine could not help with. You review the results.")}
+                      onClick={async () => {
+                        const provider = await pickAi();
+                        if (!provider) return;
+                        await run(
+                          () => api.post(`/admin/upgrades/${task.key}/run?source=ai&provider=${encodeURIComponent(provider)}`),
+                          t("The AI is looking — progress in the jobs panel"),
+                        );
+                        setTimeout(refresh, 3000);
+                      }}
+                    >
+                      <Sparkles size={14} /> {t("Fill in with AI ({n})", { n: task.ai_count })}
+                    </button>
+                  )}
+                  {!task.dismissed && (
+                    <button className="btn btn-small" onClick={() => run(() => api.post(`/admin/upgrades/${task.key}/dismiss`)).then(refresh)} title={t("Stop the notice; the task stays here")}>
+                      {t("Hide notice")}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-            {(task.count > 0 || !!task.ai_count) && (
-              <div className="row gap-s wrap">
-                {task.count > 0 && (
-                  <button
-                    className="btn btn-small"
-                    disabled={!!task.blocked}
-                    onClick={() => run(() => api.post(`/admin/upgrades/${task.key}/run`), t("Looking up — progress in the jobs panel")).then(() => setTimeout(refresh, 3000))}
-                  >
-                    {t("Fill in")}
-                  </button>
-                )}
-                {!!task.ai_count && (
-                  <button
-                    className="btn btn-primary btn-small"
-                    title={t("One AI call per comic; also for comics ComicVine could not help with. You review the results.")}
-                    onClick={async () => {
-                      const provider = await pickAi();
-                      if (!provider) return;
-                      await run(
-                        () => api.post(`/admin/upgrades/${task.key}/run?source=ai&provider=${encodeURIComponent(provider)}`),
-                        t("The AI is looking — progress in the jobs panel"),
-                      );
-                      setTimeout(refresh, 3000);
-                    }}
-                  >
-                    <Sparkles size={14} /> {t("Fill in with AI ({n})", { n: task.ai_count })}
-                  </button>
-                )}
-                {!task.dismissed && (
-                  <button className="btn btn-small" onClick={() => run(() => api.post(`/admin/upgrades/${task.key}/dismiss`)).then(refresh)} title={t("Stop the notice; the task stays here")}>
-                    {t("Hide notice")}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        ))}
+          ))}
+        </FoldedList>
       </section>
       <DescriptionsPanel onReview={() => setReview("description")} />
       {/* 0.74: "Duplicate tags" (AI) is in Tools -> Tidying up */}
