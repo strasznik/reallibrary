@@ -8,7 +8,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 ## Unreleased
 
 ### Features
-- Admin → Narzędzia → Pliki CBR, CB7 i CBT: lista plików jest domyślnie zwinięta („Pokaż pliki” ją rozwija); „Zaznacz wszystkie” i konwersja działają bez rozwijania.
+- Długie listy w panelach administracji, narzędzi i przeglądu są zwinięte, dopóki ich nie rozwiniesz, a zwinięta lista pokazuje liczbę pozycji: każda lista w Admin → Narzędzia (pliki CBR, CB7 i CBT, Uporządkuj nazwy serii, Nazwy wydawców, Pliki, których brakuje na dysku i pozostałe), Uporządkuj tagi i propozycje tagów, zaliczone sprawdzenia w Kontroli stanu, nieczytelne pliki, kopie zapasowe, kosz i osierocone notatki. Listy do 10 pozycji zostają rozwinięte, a „Zaznacz wszystkie”, „Zmień wszystkie”, „Przenieś wszystkie” i inne przyciski dla całej listy działają bez rozwijania. Strona Tagi pokazuje 40 najczęściej używanych tagów, a resztę zwija; filtr pokazuje wszystkie pasujące.
 
 ## 1.4 (2026-12-03)
 

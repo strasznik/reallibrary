@@ -10,7 +10,7 @@ the 0.x versions below are the history before it.
 ## Unreleased
 
 ### Features
-- Admin → Tools → CBR, CB7 and CBT files: the list of files is folded by default ("Show the files" opens it); Select all and Convert work without opening it.
+- Long lists in the admin, tool and review panels are folded until you open them, with their count on the fold: every list of Admin → Tools (CBR, CB7 and CBT files, Tidy series names, Publisher names, Files missing from disk and the others), Tidy tags and the tag suggestions, the passing health checks, unreadable files, backups, the trash and orphaned notes. Lists of up to 10 rows stay open, and Select all, Rename all, Move all and the other buttons for the whole list work without opening it. The Tags page shows the 40 most used tags and folds the rest; a filter shows every match.
 
 ## 1.4 (2026-12-03)
 
