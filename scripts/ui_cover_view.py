@@ -10,6 +10,10 @@ At 1280 px (English UI):
 * the library opened again without parameters comes back in the Covers layout (remembered in this browser), the
   chip is not marked; a click on it brings the layout and every filter back;
 * My reading lists the view; Home's search results take a sort, and it is still chosen after a reload;
+* Home's comic hits switch between Series and Volumes; the chips TPBs + Omnibuses narrow both (the address keeps
+  the layout and the formats); "Open in <library>" lands on the library page with the same layout, formats, search
+  text and sort, ready for "Save this view"; Back brings the results again, and the layout picked last comes back
+  on a new search;
 * a held mouse button on a cover starts the selection with that cover ticked, without opening it.
 
 On a phone (412 px, touch, Polish UI):
@@ -136,6 +140,7 @@ def desktop(p, cookies, comics_id: int, api: httpx.Client) -> None:
     settle(page)
     check(page.get_by_test_id("search-sort").input_value() == "release_desc", "the search sort is remembered")
     page.screenshot(path=OUT / "cover-view-search.png", full_page=True)
+    search_views(page, comics_id, api)
 
     # a held mouse button on a cover: the selection starts with that cover, the cover does not open
     page.goto(f"{FRONT}/library/{comics_id}?view=comics")
@@ -161,6 +166,73 @@ def desktop(p, cookies, comics_id: int, api: httpx.Client) -> None:
     check(page.locator(".grid .card.is-selected").count() == 1, "a 2.5 s mouse press still leaves its cover ticked")
     check(not errors, f"no page errors {errors}")
     browser.close()
+
+
+def search_views(page: Page, comics_id: int, api: httpx.Client) -> None:
+    """Home's comic hits: Series / Volumes, the format chips, "Open in"."""
+    block = page.get_by_test_id("search-comics")
+    check(block.count() == 1, "the comic and manga hits have a block of their own")
+    block.locator("[data-layout=comics]").click()
+    settle(page)
+    every = len(card_texts(block))
+    check("view=comics" in page.url and every >= 4, f"Volumes: every matching item as a cover ({every})")
+    formats = page.get_by_test_id("search-formats")
+    formats.get_by_role("button", name="TPBs", exact=True).click()
+    settle(page)
+    formats.get_by_role("button", name="Omnibuses", exact=True).click()
+    settle(page)
+    check("format=tpb%2Comnibus" in page.url or "format=tpb,omnibus" in page.url, f"two formats in the address: {page.url}")
+    texts = card_texts(block)
+    want = api.get("/api/comics", params={"q": SERIES, "kind": "comic,manga", "format": "tpb,omnibus", "limit": 100}).json()
+    check(0 < len(texts) == want["total"] < every and all(SERIES in t for t in texts),
+          f"Volumes narrowed to the TPBs and omnibuses ({len(texts)} of {every}, API {want['total']})")
+    page.screenshot(path=OUT / "cover-view-search-volumes.png", full_page=True)
+    # on a slow answer the switch and the chips stay on the page (the previous results stay until the new ones come)
+    page.evaluate("""() => { window.__chipsLost = 0; new MutationObserver(() => {
+      if (!document.querySelector('[data-testid=search-formats]')) window.__chipsLost++; })
+      .observe(document.body, { childList: true, subtree: true }); }""")
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Network.enable")
+    slow = {"offline": False, "latency": 700, "downloadThroughput": -1, "uploadThroughput": -1}
+    cdp.send("Network.emulateNetworkConditions", slow)
+    formats.get_by_role("button", name="Issues", exact=True).click()
+    page.wait_for_timeout(300)
+    busy = block.get_attribute("aria-busy") == "true"
+    settle(page)
+    formats.get_by_role("button", name="Issues", exact=True).click()
+    settle(page)
+    cdp.send("Network.emulateNetworkConditions", {**slow, "latency": 0})
+    check(page.evaluate("window.__chipsLost") == 0 and busy, "a slow answer keeps the chips on the page (marked busy)")
+    block.locator("[data-layout=series]").click()
+    settle(page)
+    series = card_texts(block)
+    check("view=series" in page.url and len(series) >= 1 and all(SERIES in t for t in series),
+          f"Series: the series holding those formats ({series})")
+    block.locator("[data-layout=comics]").click()
+    settle(page)
+    home = page.url
+    link = page.get_by_test_id("open-in")
+    check(link.count() == 1 and "Comics" in link.inner_text(), f"one Open in button: {link.all_inner_texts()}")
+    link.click()
+    settle(page)
+    check(f"/library/{comics_id}?" in page.url and "view=comics" in page.url and "q=Star" in page.url
+          and "sort=release_desc" in page.url, f"the library page with the same search: {page.url}")
+    check(page.get_by_role("button", name="Covers", exact=True).get_attribute("aria-pressed") == "true", "in Covers")
+    lib_chips = page.locator(".format-chips")
+    check(all(lib_chips.get_by_role("button", name=n, exact=True).get_attribute("aria-pressed") == "true"
+              for n in ("TPBs", "Omnibuses")), "TPBs and Omnibuses ticked on the library page")
+    check(page.locator(".search input").input_value() == SERIES, "the search text came along")
+    check(len(card_texts(page)) == len(texts), f"the same items ({len(card_texts(page))} / {len(texts)})")
+    check(page.get_by_role("button", name="Save this view").is_enabled(), "the view can be saved from there")
+    page.screenshot(path=OUT / "cover-view-open-in.png")
+    page.go_back()
+    settle(page)
+    check(page.url == home and len(card_texts(page.get_by_test_id("search-comics"))) == len(texts),
+          f"Back brings the narrowed volumes again ({page.url})")
+    page.goto(f"{FRONT}/?q=Paper%20Knight")
+    settle(page)
+    check(page.get_by_test_id("search-layout").locator("[data-layout=comics]").get_attribute("aria-pressed") == "true",
+          "a new search opens in the layout picked last")
 
 
 def long_press(page: Page, cdp, x: float, y: float, move: float = 0, hold: int = 800) -> None:

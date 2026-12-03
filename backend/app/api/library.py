@@ -291,6 +291,15 @@ def _shelf_ids(db: Session, user: User, shelf: str) -> list[int]:
     return sorted(ids)
 
 
+# a comma-separated list of library kinds ("comic,manga"): Home's search results show comics and manga apart
+KindList = Annotated[str | None, Query(pattern=r"^[a-z_]{1,16}(,[a-z_]{1,16}){0,15}$")]
+
+
+def _kind_ids(kind: str):
+    """The ids of the libraries of these kinds (a subquery; the database only)."""
+    return select(Library.id).where(Library.kind.in_(kind.split(",")))
+
+
 def _book_type_clause(columns, book_type: str):
     """0.53: rows of books (their own rows) of ``book_type``, or without a type for "none"."""
     from ..services.book_types import books_query
@@ -312,17 +321,19 @@ def list_series(
     shelf: str | None = None,  # 0.56: series holding a book on the user's shelf (a status or an own shelf's id)
     format: str | None = None,  # 0.58: series holding a comic of that format ("omnibus", "story_arc", ...)
     universe: str | None = None,  # 0.79: series of that universe (books; services/book_universes.py)
+    kind: KindList = None,  # series of libraries of these kinds ("comic,manga")
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
     return _list_series(db, user, library_id=library_id, publisher_id=publisher_id, q=q, sort=sort, status=status,
-                        book_type=book_type, author_id=author_id, shelf=shelf, format=format, universe=universe)
+                        book_type=book_type, author_id=author_id, shelf=shelf, format=format, universe=universe,
+                        kind=kind)
 
 
 def _list_series(db: Session, user: User, *, library_id: int | None = None, publisher_id: int | None = None,
                  q: str | None = None, sort: str = "name", status: str | None = None, book_type: str | None = None,
                  author_id: int | None = None, shelf: str | None = None, format: str | None = None,
-                 light: bool = True, universe: str | None = None) -> list[dict]:
+                 light: bool = True, universe: str | None = None, kind: str | None = None) -> list[dict]:
     """``GET /series``. ``light``: the series and their comics with the card's columns only; False: whole
     ORM rows, as before (kept for the test that compares the two)."""
     query = select(Series)
@@ -341,6 +352,8 @@ def _list_series(db: Session, user: User, *, library_id: int | None = None, publ
         query = query.where(Series.universe == universe.strip())
     if library_id:
         query = query.where(Series.library_id == library_id)
+    if kind:
+        query = query.where(Series.library_id.in_(_kind_ids(kind)))
     if publisher_id is not None:
         query = query.where(Series.publisher_id.is_(None) if publisher_id == 0 else Series.publisher_id == publisher_id)
     if q:
@@ -636,10 +649,15 @@ def list_comics(
     author_id: int | None = None,  # 0.56: books of that author
     shelf: str | None = None,  # 0.56: books on the user's shelf: a status (want/reading/read/dropped) or a shelf id
     universe: str | None = None,  # 0.79: books of the series of that universe, every cycle and author
+    kind: KindList = None,  # items of libraries of these kinds ("comic,manga")
+    # the answer also counts the matching items per library ("libraries": Home's "Open in" buttons)
+    per_library: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
     query = _visible(select(Comic).options(*list_load()))
+    if kind:
+        query = query.where(Comic.library_id.in_(_kind_ids(kind)))
     if universe and universe.strip():
         query = query.where(Comic.series_id.in_(select(Series.id).where(Series.universe == universe.strip())))
     if shelf:
@@ -702,6 +720,12 @@ def list_comics(
         query = query.where(select(ReadProgress.comic_id).where(rp, ReadProgress.completed.is_(True)).exists())
 
     total = db.scalar(select(func.count()).select_from(query.subquery()))
+    by_library = None
+    if per_library:
+        found = query.subquery()
+        by_library = [{"library_id": lib, "count": n} for lib, n in db.execute(
+            select(found.c.library_id, func.count()).group_by(found.c.library_id)
+            .order_by(func.count().desc(), found.c.library_id))]
     if sort == "read_desc":
         query = query.outerjoin(ReadProgress, rp).order_by(ReadProgress.updated_at.desc().nulls_last(), Comic.id)
     elif sort == "pages_desc":  # an e-book by its estimated pages, not its chapters
@@ -711,8 +735,11 @@ def list_comics(
     comics = list(db.scalars(query.offset(offset).limit(limit)))
     progress = progress_map(db, user.id, [c.id for c in comics])
     noted = _noted(db, user, "comic", [c.id for c in comics])  # 0.90: the user's notes (database only)
-    return {"total": total, "items": [comic_summary(c, progress.get(c.id)) | {"has_notes": c.id in noted}
-                                      for c in comics]}
+    out = {"total": total, "items": [comic_summary(c, progress.get(c.id)) | {"has_notes": c.id in noted}
+                                     for c in comics]}
+    if by_library is not None:
+        out["libraries"] = by_library
+    return out
 
 
 @router.get("/home")

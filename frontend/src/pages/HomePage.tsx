@@ -3,7 +3,7 @@ import { PenLine, Play } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useUser } from "../App";
-import { readSearchSort, SEARCH_SORTS, searchSortKey, searchSorts, writeSearchSort, type SearchSort } from "../libraryViews";
+import { readSearchSort, SEARCH_SORTS, searchKinds, searchSortKey, searchSorts, writeSearchSort, type SearchSort } from "../libraryViews";
 import { api, type AudiobookSummary, type AuthorHit, type ComicSummary, type FinishSeries, type HomeData, type Library, type ListsHome, type PodcastSummary, type SeriesSummary, type VideoSummary } from "../api";
 import { ListItemCard, QueueNext } from "../components/Lists";
 import { AudiobookCard } from "../components/Audiobooks";
@@ -12,6 +12,7 @@ import { PodcastCard } from "../components/Podcasts";
 import { ComicCard, Empty, Grid, hideBrokenImage, SeriesCard, Shelf } from "../components/Cards";
 import { authorPath } from "../components/AuthorLinks";
 import { QuickSearch } from "../components/ExternalSearch";
+import { SearchComicHits, useComicHits } from "../components/SearchComicHits";
 import { comicTitle, positionLabel } from "../util";
 import { t } from "../i18n";
 
@@ -29,10 +30,16 @@ export default function HomePage() {
     writeSearchSort(storage, searchSortKey(user.id), v);
   };
   const sorts = searchSorts(sort);
+  // comics and manga: as series or as volumes, by format (components/SearchComicHits.tsx); the other kinds of items
+  // keep their Series and Files sections below
+  const kinds = searchKinds(libraries);
+  const comicBlock = useComicHits(q, sort, kinds.comic);
+  const otherOn = !!q && !!libraries && (!kinds.comic.length || kinds.other.length > 0);
+  const otherKind = kinds.comic.length ? `&kind=${kinds.other.join(",")}` : "";
   const seriesHits = useQuery({
-    queryKey: ["series", "search", q, sorts.series],
-    queryFn: () => api.get<SeriesSummary[]>(`/series?q=${encodeURIComponent(q)}&sort=${sorts.series}`),
-    enabled: !!q,
+    queryKey: ["series", "search", q, sorts.series, otherKind],
+    queryFn: () => api.get<SeriesSummary[]>(`/series?q=${encodeURIComponent(q)}&sort=${sorts.series}${otherKind}`),
+    enabled: otherOn,
   });
   // 0.35: people whose name matches: a chip opens the author page
   const authorHits = useQuery({
@@ -79,9 +86,9 @@ export default function HomePage() {
   // the read-later queue and the favourites (api/lists.py); a row is hidden while empty
   const lists = useQuery({ queryKey: ["lists", "home"], queryFn: () => api.get<ListsHome>("/lists/home"), staleTime: 0 });
   const comicHits = useQuery({
-    queryKey: ["comics", "search", q, sorts.comics],
-    queryFn: () => api.get<{ total: number; items: ComicSummary[] }>(`/comics?q=${encodeURIComponent(q)}&sort=${sorts.comics}&limit=48`),
-    enabled: !!q,
+    queryKey: ["comics", "search", q, sorts.comics, otherKind],
+    queryFn: () => api.get<{ total: number; items: ComicSummary[] }>(`/comics?q=${encodeURIComponent(q)}&sort=${sorts.comics}&limit=48${otherKind}`),
+    enabled: otherOn,
   });
 
   if (isLoading || !data) return <div className="page-loading" />;
@@ -96,7 +103,14 @@ export default function HomePage() {
 
   return (
     <div className="page">
-      <QuickSearch onLibrarySearch={(text) => setParams(text ? { q: text } : {})} />
+      <QuickSearch
+        onLibrarySearch={(text) => {
+          // a new search keeps the chosen layout and formats (view=, format=)
+          const next = new URLSearchParams(text ? params : undefined);
+          if (text) next.set("q", text);
+          setParams(next);
+        }}
+      />
 
       {q && (
         <section className="search-results">
@@ -127,6 +141,7 @@ export default function HomePage() {
               </div>
             </div>
           )}
+          <SearchComicHits q={q} hits={comicBlock} libraries={libraries} />
           {seriesHits.data && seriesHits.data.length > 0 && (
             <div className="group">
               <h3 className="group-title">{t("Series")}</h3>
@@ -185,8 +200,10 @@ export default function HomePage() {
               </Grid>
             </div>
           )}
-          {seriesHits.data?.length === 0 && comicHits.data?.items.length === 0 && !authorHits.data?.length
-            && !audioHits.data?.items.length && !videoHits.data?.items.length && !podcastHits.data?.items.length && <Empty>{t("Nothing found in your library.")}</Empty>}
+          {(!otherOn || (seriesHits.data && comicHits.data)) && comicBlock.settled && !comicBlock.shown
+            && !seriesHits.data?.length && !comicHits.data?.items.length && !authorHits.data?.length
+            && !audioHits.data?.items.length && !videoHits.data?.items.length && !podcastHits.data?.items.length
+            && !!libraries && <Empty>{t("Nothing found in your library.")}</Empty>}
         </section>
       )}
 

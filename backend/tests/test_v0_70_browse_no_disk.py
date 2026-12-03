@@ -114,6 +114,10 @@ def test_browsing_never_touches_the_library_files(libs, touched):  # noqa: F811
         "/api/libraries", "/api/home", f"/api/series?library_id={ids['lib']}", f"/api/series/{ids['series']}",
         f"/api/comics?series_id={ids['series']}", f"/api/comics?library_id={ids['lib']}", "/api/tags?limit=1000",
         "/api/comics?q=Browsedisk&limit=48", "/api/series?q=Browsedisk", "/api/authors?q=Jane",
+        # Home's search results: comics and manga apart, as series or volumes, by format, counted per library
+        "/api/series?q=Browsedisk&kind=comic,manga&format=issue,tpb&sort=year_asc",
+        "/api/comics?q=Browsedisk&kind=comic,manga&format=issue,tpb&sort=release_asc&limit=48&per_library=true",
+        "/api/series?q=Browsedisk&kind=book", "/api/comics?q=Browsedisk&kind=book&limit=48",
         "/api/authors/works?name=Jane%20Browsedisk", f"/api/libraries/{ids['lib']}/publishers", "/api/arcs",
         "/api/suggest/series?q=Brow", "/api/shelves", "/api/reading/stats", "/api/books/authors",
         f"/api/series?library_id={ids['blib']}", f"/api/series/{ids['book_series']}",

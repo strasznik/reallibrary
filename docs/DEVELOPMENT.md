@@ -81,7 +81,8 @@ pages, manga, e-books, Dump items) to point a dev instance at.
   popup's Save, the Articles pages at 360 and 820 px, the MHTML copy opened from a file), `ui_duplicates.py`,
   `ui_plan_map.py`, `ui_watch_later.py` (the YouTube section's list in every style of the registry at 360/412/820 px, a video's
   page, the bookmarklet's window on a YouTube address; needs a YouTube library with a video, e.g. the DEV
-  placeholders), `ui_book_versions.py`, `ui_cover_view.py` (the Covers layout, saved views, the search sort, the
+  placeholders), `ui_book_versions.py`, `ui_cover_view.py` (the Covers layout, saved views, the search sort, Home's Series / Volumes
+  with format chips and "Open in", the
   long press on a touch screen), `ui_phone_overflow.py` (no page
   scrolls sideways at 360/412 px in the Polish UI; `RC_FONT_SCALE=1.3` tries Android text scaling; long words need
   `overflow-wrap: anywhere` and `min-width: 0` in flex/grid children).
@@ -1322,7 +1323,13 @@ Reading and devices:
   `scripts/test-tour.mjs`). Steps point at `data-tour="..."` attributes on the real elements; keep them when moving
   UI around. Started by the wizard's answer (`/auth/status` `tour_pending`), the "?" button and My account.
 - The library page: `libraryViews.ts` (Series / Covers layouts, the format chips, saved-view parameters and names, the
-  layout per library and the search sort remembered in localStorage) and `components/SavedViews.tsx`; a long press on
+  layout per library and the search sort remembered in localStorage) and `components/SavedViews.tsx`. Home's search
+  results show the comic and manga hits apart (`components/SearchComicHits.tsx`): Series / Volumes and the same
+  format chips (`view=` and `format=` in Home's address, the last layout remembered per user), and "Open in <library>"
+  links to the library page with the same search (`openInLink`: the layout always named, the library's own sort of
+  that layout, only the formats it offers). `GET /series` and `GET /comics` take `kind=comic,manga` (library kinds;
+  the other sections ask for the other kinds), and `GET /comics?per_library=true` adds the matching items per library
+  (`libraries`). A long press on
   a card starts the bulk selection (`longPress.ts` + `components/useLongPress.ts`, the `onLongPress` of `ComicCard` /
   `SeriesCard`: the click after it is swallowed, a finger moving more than 10 px cancels it).
 - Pure logic lives in small modules (`seriesTable.ts`, `mergeSummary.ts`, `bookVersions.ts`, `videoCourse.ts`, ...)
