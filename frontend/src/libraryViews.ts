@@ -180,3 +180,66 @@ export function searchSorts(sort: string): { series: string; comics: string } {
   const row = SEARCH_SORTS.find((s) => s[0] === sort) ?? SEARCH_SORTS[0];
   return { series: row[2], comics: row[3] };
 }
+
+// --- Home's search results: comics and manga as series or volumes ----------------------------------------------------
+
+/** Library kinds whose search hits get the Series / Volumes switch and the format chips on Home. */
+export const COMIC_KINDS = ["comic", "manga"] as const;
+export const searchLayoutKey = (userId: number) => `rc-search-layout:${userId}`;
+
+type LibraryRef = { id: number; name: string; kind: string; is_dump?: boolean };
+
+/** The kinds of the user's libraries (the Dump left out), split into comics and manga and the rest. */
+export function searchKinds(libraries: readonly LibraryRef[] | undefined): { comic: string[]; other: string[] } {
+  const kinds = [...new Set((libraries ?? []).filter((l) => !l.is_dump).map((l) => l.kind))];
+  return {
+    comic: COMIC_KINDS.filter((k) => kinds.includes(k)),
+    other: kinds.filter((k) => !(COMIC_KINDS as readonly string[]).includes(k)),
+  };
+}
+
+/** The search results' layout: the address names it, else the one picked last (this browser), else Series. */
+export function searchLayout(value: string | null | undefined, remembered: Layout | null): Layout {
+  return value === "series" || value === "comics" ? value : remembered ?? "series";
+}
+
+/** The format chips of the comic and manga hits: the chips of every kind present, each once, comics' order first. */
+export function searchFormatChips(kinds: readonly string[]): readonly (readonly [string, string])[] {
+  const out: (readonly [string, string])[] = [];
+  for (const kind of COMIC_KINDS) {
+    if (!kinds.includes(kind)) continue;
+    for (const chip of formatChips(kind)) if (!out.some(([f]) => f === chip[0])) out.push(chip);
+  }
+  return out;
+}
+
+/** The heading of the comic and manga hits (English, for t()). */
+export function searchBlockTitle(kinds: readonly string[]): string {
+  const comic = kinds.includes("comic");
+  const manga = kinds.includes("manga");
+  return comic && manga ? "Comics and manga" : manga ? "Manga" : "Comics";
+}
+
+/** The libraries an "Open in" button goes to: the comic and manga libraries holding hits, in the order of the
+ *  library list; with no hits counted, the only comic or manga library when there is just one. The Dump never. */
+export function openInLibraries<L extends LibraryRef>(libraries: readonly L[] | undefined,
+                                                      withHits: Iterable<number>): L[] {
+  const own = (libraries ?? []).filter((l) => !l.is_dump && (COMIC_KINDS as readonly string[]).includes(l.kind));
+  const hit = new Set(withHits);
+  const found = own.filter((l) => hit.has(l.id));
+  return found.length ? found : own.length === 1 ? own : [];
+}
+
+/** The library page with the search results' text, layout, formats and sort: the library's own sort of that layout
+ *  (a series list has no release year: its release orders are the run's start, services/browse_sort.py) and only
+ *  the formats the library offers (a saved view refuses the others). The layout is always named, so the layout
+ *  remembered for that library does not replace it. */
+export function openInLink(library: { id: number; kind: string }, params: { q: string; layout: Layout; format: string;
+                                                                             sort: string }): string {
+  const sorts = searchSorts(params.sort);
+  let sort: string = params.layout === "comics" ? sorts.comics : sorts.series;
+  if (params.layout === "series") sort = sort.replace(/^release_/, "year_");
+  const offered = formatChips(library.kind).map(([f]) => f);
+  const format = parseFormats(params.format).filter((f) => offered.includes(f)).join(",");
+  return viewLink(library.id, { view: params.layout, q: params.q.trim(), format, sort });
+}

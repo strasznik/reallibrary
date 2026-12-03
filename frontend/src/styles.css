@@ -8732,6 +8732,27 @@ select {
   min-width: 0;
   max-width: 100%;
 }
+/* Home's comic and manga hits: the Series / Volumes switch and the "Open in" buttons wrap on a phone; a long
+   library name breaks inside its button (components/SearchComicHits.tsx) */
+.search-comics-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+  min-width: 0;
+}
+.search-open-in {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.search-comics .segmented .muted {
+  font-size: 0.85em;
+  margin-left: 0.15rem;
+}
 
 /* EXPERIMENTAL Watch later: the list in its styles (components/WatchLater.tsx, watchStyles.ts) and one video
    (pages/WatchLaterPage.tsx) */

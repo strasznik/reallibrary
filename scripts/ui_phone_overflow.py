@@ -12,7 +12,8 @@ States: the Dump (a comics frame with long names and its series list open, a sin
 0.51 pause row), a book page (send to reader, highlights, shelves, ISBN), a book cycle's series page, Reading,
 Search inside books, Admin -> Libraries -> Naming (Tidy series names with its split dialog, Authors to merge), a
 series page's "Split by runs" dialog, a library's Covers layout (format chips, saved views with long names, the save and the edit
-dialogs of saved views) and its Series layout while selecting, Home's search results with their sort, and a series page as covers and as a table and Diagnostics' missing
+dialogs of saved views) and its Series layout while selecting, Home's search results with their sort, its comic hits as
+volumes with formats ticked and with several "Open in" buttons of long library names, and a series page as covers and as a table and Diagnostics' missing
 files with a long path: the tables of these two must fit the phone, not scroll inside .table-wrap.
 
 Needs a running app on the sample library (scripts/make_sample_library.py; its Dump has the long-named
@@ -414,6 +415,46 @@ def home_search(page: Page, c: Ctx) -> None:
     settle(page)
 
 
+def home_search_volumes(page: Page, c: Ctx) -> None:
+    """Home's comic hits as volumes with three formats ticked (the switch, the chips, the Open in button)."""
+    page.goto(FRONT + "/?q=Paper%20Knight&view=comics&format=issue,tpb,omnibus")
+    settle(page)
+    page.get_by_test_id("search-comics").scroll_into_view_if_needed()
+
+
+def home_search_open_in(page: Page, c: Ctx) -> None:
+    """Home's comic hits in the Series layout with an "Open in" button per comic and manga library, each with a long
+    name (made-up answers: the library names and the counts per library)."""
+    long = "Example Archives: The Amazing Paper Knight Hardcover Collection "
+    own: list[int] = []
+
+    def libraries(route: Route) -> None:
+        body = route.fetch().json()
+        for lib in body:
+            if lib["kind"] in ("comic", "manga") and not lib.get("is_dump"):
+                lib["name"] = long + lib["name"]
+                own.append(lib["id"])
+        fulfill_json(route, body)
+
+    def counted(route: Route) -> None:
+        body = route.fetch().json()
+        body["libraries"] = [{"library_id": i, "count": 1} for i in own]
+        fulfill_json(route, body)
+
+    def series(route: Route) -> None:
+        body = route.fetch().json()
+        for n, s in enumerate(body):  # the hits spread over every comic and manga library
+            s["library_id"] = own[n % len(own)] if own else s["library_id"]
+        fulfill_json(route, body)
+
+    page.route(lambda url: url.split("?")[0].endswith("/api/libraries"), libraries)
+    page.route(lambda url: "per_library=true" in url, counted)
+    page.route(lambda url: "/api/series?" in url and "kind=comic" in url, series)
+    page.goto(FRONT + "/?q=Knight&view=series")
+    settle(page)
+    page.get_by_test_id("search-comics").scroll_into_view_if_needed()
+
+
 def library_selecting(page: Page, c: Ctx) -> None:
     """The Series layout while selecting (the bar with "Merge"), started from the Select button."""
     lib = c.comic_series.get("library_id", 1)
@@ -443,6 +484,7 @@ STATES = {
     "series-table": series_table, "series-covers": series_covers, "diagnostics": diagnostics,
     "library-covers": library_covers, "library-selecting": library_selecting,
     "library-save-view": library_save_view, "library-views-edit": library_views_edit, "home-search": home_search,
+    "home-search-volumes": home_search_volumes, "home-search-open-in": home_search_open_in,
 }
 # in these states a list table fits the phone (long titles wrap) instead of scrolling inside
 # .table-wrap

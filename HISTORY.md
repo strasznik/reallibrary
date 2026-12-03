@@ -9,6 +9,9 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- Home's search results show comics and manga as series or as volumes: a Series / Volumes switch (with the number of each) and the format chips of the library page (Issues, One-shots, TPBs, Omnibuses, Story arcs, Manga volumes; several at once) narrow the hits, sorted by the chosen sort; "Show more" loads further volumes. The layout and the formats stay in the address, so Back and a shared link keep them, and the layout picked last comes back on the next search. "Open in <library>" (one button per comic or manga library holding hits) opens that library page with the same search text, layout, formats and sort, ready for "Save this view". Books, audiobooks, videos and the other kinds keep their sections as before.
+
 ## 1.5 (2026-12-03)
 
 ### Features

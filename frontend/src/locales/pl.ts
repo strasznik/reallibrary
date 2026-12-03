@@ -6028,6 +6028,13 @@ export const pl: Record<string, string> = {
   "Only the saved view goes; the items stay in the library.": "Znika tylko zapisany widok; pozycje zostają w bibliotece.",
   "A saved view keeps a library page's layout and filters, e.g. one series in TPBs only. Save one with “Save this view” on a library page.":
     "Zapisany widok zachowuje układ i filtry strony biblioteki, np. jedną serię tylko w TPB. Zapisz go przyciskiem „Zapisz ten widok” na stronie biblioteki.",
+  // Home's search results for comics and manga: series or volumes, format chips, "Open in" (SearchComicHits.tsx)
+  Layout: "Układ",
+  "Open in {name}": "Otwórz w bibliotece {name}",
+  "The same search on the library page, where it can be saved as a view": "To samo wyszukiwanie na stronie biblioteki, gdzie można je zapisać jako widok",
+  "No series name matches.": "Żadna nazwa serii nie pasuje.",
+  "Show the volumes ({n})": "Pokaż tomy ({n})",
+  "No volumes match.": "Żaden tom nie pasuje.",
   // services/saved_views.py
   "A saved view needs a name": "Zapisany widok musi mieć nazwę",
   "The name of the view is too long": "Nazwa widoku jest za długa",

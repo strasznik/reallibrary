@@ -3,6 +3,13 @@
 import assert from "node:assert/strict";
 import {
   defaultName,
+  openInLibraries,
+  openInLink,
+  searchBlockTitle,
+  searchFormatChips,
+  searchKinds,
+  searchLayout,
+  searchLayoutKey,
   formatChips,
   layoutKey,
   moveId,
@@ -106,5 +113,66 @@ for (const [v] of SEARCH_SORTS) {
 assert.deepEqual(searchSorts("year_asc"), { series: "year_asc", comics: "year_asc" });
 assert.deepEqual(searchSorts("name"), { series: "name", comics: "series" });
 assert.deepEqual(searchSorts("bogus"), { series: "relevance", comics: "relevance" });
+
+// Home's search results: comics and manga apart from the other kinds (the Dump left out)
+const libraries = [
+  { id: 1, name: "Comics", kind: "comic" },
+  { id: 2, name: "Dump", kind: "comic", is_dump: true },
+  { id: 3, name: "Books", kind: "book" },
+  { id: 4, name: "Manga", kind: "manga" },
+  { id: 5, name: "Old comics", kind: "comic" },
+  { id: 6, name: "Talks", kind: "audiobook" },
+];
+assert.deepEqual(searchKinds(libraries), { comic: ["comic", "manga"], other: ["book", "audiobook"] });
+assert.deepEqual(searchKinds([{ id: 2, name: "Dump", kind: "comic", is_dump: true }, libraries[2]]),
+  { comic: [], other: ["book"] }); // only the Dump holds comics: nothing to switch
+assert.deepEqual(searchKinds(undefined), { comic: [], other: [] });
+
+// the layout: the address, else the one picked last, else Series
+assert.equal(searchLayout("comics", "series"), "comics");
+assert.equal(searchLayout(null, "comics"), "comics");
+assert.equal(searchLayout("table", null), "series");
+assert.equal(searchLayout(undefined, null), "series");
+writeLayout(storage, searchLayoutKey(1), "comics");
+assert.equal(searchLayout(null, readLayout(storage, searchLayoutKey(1))), "comics");
+assert.equal(readLayout(storage, searchLayoutKey(2)), null); // per user
+assert.notEqual(searchLayoutKey(1), layoutKey(1, 1));
+
+// the chips: every format of the kinds present, once, comics' order first
+assert.deepEqual(searchFormatChips(["comic", "manga"]).map(([f]) => f), ["issue", "one_shot", "tpb", "omnibus", "story_arc", "manga"]);
+assert.deepEqual(searchFormatChips(["manga"]).map(([f]) => f), ["manga", "issue", "one_shot", "tpb", "omnibus"]);
+assert.deepEqual(searchFormatChips([]), []);
+assert.equal(searchBlockTitle(["comic", "manga"]), "Comics and manga");
+assert.equal(searchBlockTitle(["comic"]), "Comics");
+assert.equal(searchBlockTitle(["manga"]), "Manga");
+
+// "Open in": the libraries holding hits, in the list's order; the Dump never; the only one when nothing is counted
+assert.deepEqual(openInLibraries(libraries, [5, 1, 2, 3]).map((l) => l.id), [1, 5]);
+assert.deepEqual(openInLibraries(libraries, new Set([4])).map((l) => l.id), [4]);
+assert.deepEqual(openInLibraries(libraries, []), []); // several comic libraries, none with a hit
+assert.deepEqual(openInLibraries([libraries[0], libraries[1], libraries[2]], []).map((l) => l.id), [1]);
+assert.deepEqual(openInLibraries(undefined, [1]), []);
+
+// the link: the layout always named, the library's sort of that layout, only the formats it offers
+assert.equal(openInLink({ id: 1, kind: "comic" }, { q: " night owl ", layout: "comics", format: "omnibus,tpb", sort: "release_asc" }),
+  "/library/1?view=comics&format=omnibus%2Ctpb&q=night+owl&sort=release_asc");
+assert.equal(openInLink({ id: 1, kind: "comic" }, { q: "night owl", layout: "series", format: "", sort: "release_desc" }),
+  "/library/1?view=series&q=night+owl&sort=year_desc"); // a series list starts runs, it has no release year
+assert.equal(openInLink({ id: 1, kind: "comic" }, { q: "x", layout: "series", format: "", sort: "title" }),
+  "/library/1?view=series&q=x&sort=name");
+assert.equal(openInLink({ id: 1, kind: "comic" }, { q: "x", layout: "comics", format: "", sort: "name" }),
+  "/library/1?view=comics&q=x&sort=series");
+assert.equal(openInLink({ id: 4, kind: "manga" }, { q: "x", layout: "comics", format: "tpb,story_arc", sort: "relevance" }),
+  "/library/4?view=comics&format=tpb&q=x&sort=relevance"); // manga has no story arcs
+assert.equal(openInLink({ id: 4, kind: "manga" }, { q: "x", layout: "series", format: "story_arc", sort: "bogus" }),
+  "/library/4?view=series&q=x&sort=relevance");
+// every sort the link carries is one the library page and a saved view accept (services/browse_sort.py)
+for (const [v] of SEARCH_SORTS) {
+  for (const layout of ["series", "comics"]) {
+    const sort = new URLSearchParams(openInLink({ id: 1, kind: "comic" }, { q: "x", layout, format: "", sort: v }).split("?")[1]).get("sort");
+    assert.ok((layout === "comics" ? COMICS : SERIES).includes(sort), `${layout} ${v} -> ${sort}`);
+    assert.ok(layout === "comics" || !sort.startsWith("release_"), `${v}: the library's Series sorts list no release year`);
+  }
+}
 
 console.log("libraryViews: ok");

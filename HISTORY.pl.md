@@ -7,6 +7,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Features
+- Wyniki wyszukiwania na stronie głównej pokazują komiksy i mangi jako serie albo jako tomy: przełącznik Serie / Tomy (z liczbą każdych) i chipy formatów ze strony biblioteki (Zeszyty, One-shoty, TPB, Omnibusy, Story arcs, Tomy mangi; kilka naraz) zawężają wyniki, posortowane wybranym sortowaniem; „Pokaż więcej” wczytuje kolejne tomy. Układ i formaty zostają w adresie, więc Wstecz i udostępniony link je zachowują, a ostatnio wybrany układ wraca przy następnym wyszukiwaniu. „Otwórz w bibliotece <nazwa>” (jeden przycisk na każdą bibliotekę komiksów lub mang z wynikami) otwiera stronę tej biblioteki z tym samym tekstem, układem, formatami i sortowaniem, gotową do „Zapisz ten widok”. Książki, audiobooki, filmy i pozostałe rodzaje mają swoje sekcje jak dotąd.
+
 ## 1.5 (2026-12-03)
 
 ### Features
