@@ -16,6 +16,7 @@ import { useRun } from "../../components/Toast";
 import { locale, t, tn } from "../../i18n";
 import { alertLine, serviceName, type ServiceAlert } from "../../serviceAlerts";
 import { UnreadablePanel } from "../../components/Unreadable";
+import FoldedList from "../../components/FoldedList";
 import { bytes, cx, dateTime } from "../../util";
 import { sourceLine, type IsbnSourceState } from "../../isbnLookup";
 
@@ -328,34 +329,36 @@ function IoStatsPanel() {
           {data.rows.length === 0 ? (
             <div className="muted small">{t("No disk access in this window.")}</div>
           ) : (
-            <div className="table-wrap">
-              <table className="table io-table">
-                <thead>
-                  <tr>
-                    <th>{t("Source")}</th>
-                    <th className="num">{t("Total")}</th>
-                    {kinds.map((k) => (
-                      <th key={k} className="num">
-                        {kindLabel(k)}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.rows.map((r) => (
-                    <tr key={r.source}>
-                      <td>{sourceLabel(r.source)}</td>
-                      <td className="num strong">{r.total}</td>
+            <FoldedList id="io-stats" count={data.rows.length}>
+              <div className="table-wrap">
+                <table className="table io-table">
+                  <thead>
+                    <tr>
+                      <th>{t("Source")}</th>
+                      <th className="num">{t("Total")}</th>
                       {kinds.map((k) => (
-                        <td key={k} className={cx("num", !r.counts[k] && "muted")}>
-                          {r.counts[k] ?? 0}
-                        </td>
+                        <th key={k} className="num">
+                          {kindLabel(k)}
+                        </th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {data.rows.map((r) => (
+                      <tr key={r.source}>
+                        <td>{sourceLabel(r.source)}</td>
+                        <td className="num strong">{r.total}</td>
+                        {kinds.map((k) => (
+                          <td key={k} className={cx("num", !r.counts[k] && "muted")}>
+                            {r.counts[k] ?? 0}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </FoldedList>
           )}
         </>
       )}
@@ -461,19 +464,21 @@ function UntrackedTrashFiles() {
               {t("{n} files ({size}) in {root}", { n: data.count, size: bytes(data.size), root: data.root })}
               {data.count > data.items.length && <span className="muted"> · {t("first {n} shown", { n: data.items.length })}</span>}
             </div>
-            <div className="table-wrap">
-              <table className="table">
-                <tbody>
-                  {data.items.map((f) => (
-                    <tr key={f.path}>
-                      <td className="small break col-title">{f.path}</td>
-                      <td className="nowrap small">{bytes(f.size)}</td>
-                      <td className="nowrap small muted wrap-phone">{new Date(f.mtime).toLocaleString(locale())}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <FoldedList id="trash-untracked" defaultOpen count={data.count}>
+              <div className="table-wrap">
+                <table className="table">
+                  <tbody>
+                    {data.items.map((f) => (
+                      <tr key={f.path}>
+                        <td className="small break col-title">{f.path}</td>
+                        <td className="nowrap small">{bytes(f.size)}</td>
+                        <td className="nowrap small muted wrap-phone">{new Date(f.mtime).toLocaleString(locale())}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </FoldedList>
           </>
         ))}
     </section>
@@ -517,6 +522,34 @@ function Diagnostics() {
     return t(c.detail); // fixed texts ("Admin → Backups → Back up now") have Polish entries; a path stays as it is
   };
 
+  const problems = (checks ?? []).filter((c) => c.status !== "ok");
+  const passed = (checks ?? []).filter((c) => c.status === "ok");
+  const check = (c: HealthCheck) => {
+    const Icon = STATUS_ICON[c.status];
+    return (
+      <li key={c.key} className={`health-${c.status}`}>
+        <Icon size={18} aria-hidden />
+        <div className="grow">
+          <div className="strong">
+            {c.alert ? serviceName(c.alert, t) : t(c.title)} <span className="health-label">{t(STATUS_TEXT[c.status])}</span>
+          </div>
+          {detail(c) && <div className="muted small break">{detail(c)}</div>}
+          {/* 0.46: below the text, not beside it (on a phone the button squeezed the text) */}
+          {c.alert && (
+            <div className="health-action">
+              <ServiceAlertAck id={c.alert.id} onDone={() => refetch()} />
+            </div>
+          )}
+          {c.key === "fill_after_ban" && (
+            <div className="health-action">
+              <FillAfterBanButton c={c} onDone={() => refetch()} />
+            </div>
+          )}
+        </div>
+      </li>
+    );
+  };
+
   return (
     <div className="settings">
       <section className="panel">
@@ -528,33 +561,13 @@ function Diagnostics() {
             <RefreshCw size={14} className={isFetching ? "spin" : undefined} /> {t("Check again")}
           </button>
         </div>
-        <ul className="health-list">
-          {checks?.map((c) => {
-            const Icon = STATUS_ICON[c.status];
-            return (
-              <li key={c.key} className={`health-${c.status}`}>
-                <Icon size={18} aria-hidden />
-                <div className="grow">
-                  <div className="strong">
-                    {c.alert ? serviceName(c.alert, t) : t(c.title)} <span className="health-label">{t(STATUS_TEXT[c.status])}</span>
-                  </div>
-                  {detail(c) && <div className="muted small break">{detail(c)}</div>}
-                  {/* 0.46: below the text, not beside it (on a phone the button squeezed the text) */}
-                  {c.alert && (
-                    <div className="health-action">
-                      <ServiceAlertAck id={c.alert.id} onDone={() => refetch()} />
-                    </div>
-                  )}
-                  {c.key === "fill_after_ban" && (
-                    <div className="health-action">
-                      <FillAfterBanButton c={c} onDone={() => refetch()} />
-                    </div>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        {/* problems first and open; the passing checks below them, folded when there are many */}
+        {problems.length > 0 && <ul className="health-list">{problems.map(check)}</ul>}
+        {passed.length > 0 && (
+          <FoldedList id="health-ok" count={passed.length} summary={t("Checks that passed ({n})", { n: passed.length })}>
+            <ul className="health-list">{passed.map(check)}</ul>
+          </FoldedList>
+        )}
       </section>
 
       <UnreadablePanel />

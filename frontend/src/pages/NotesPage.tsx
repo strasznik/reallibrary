@@ -10,6 +10,7 @@ import { api } from "../api";
 import { Empty } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
 import { Confirm } from "../components/Modal";
+import FoldedList from "../components/FoldedList";
 import { useRun } from "../components/Toast";
 import { t, tn } from "../i18n";
 import { notesLink, orphanTarget, type NotesRow, type NotesHit, type OwnNames } from "../ownNotes";
@@ -124,44 +125,46 @@ export default function NotesPage() {
             <section className="notes-section" data-testid="notes-orphans">
               <h2><NotebookPen size={18} /> {t("Orphaned notes")}</h2>
               <p className="small muted">{t("Notes and files whose series, item or lesson is no longer in the library. The files stay where they are.")}</p>
-              <ul className="notes-list">
-                {strays.map((r) => (
-                  <li key={`stray-${r.id}`}>
-                    <Clapperboard size={16} />
-                    <div className="grow notes-item">
-                      <Link to={notesLink(r)!}>{r.name}</Link>
-                      <div className="small muted">
-                        {tn(r.stray ?? 0, "{n} lesson or chapter no longer in this course: attach it in the course's “My notes and files”",
-                          "{n} lessons or chapters no longer in this course: attach them in the course's “My notes and files”")}
-                      </div>
-                    </div>
-                  </li>
-                ))}
-                {orphans.map((r) => (
-                  <li key={r.id} data-testid="notes-orphan">
-                    <KindIcon kind={r.base_kind} />
-                    <div className="grow notes-item">
-                      <span>{r.name || t("(no name)")}</span>
-                      <div className="small muted notes-path" title={r.path}>
-                        {[t(KIND_LABEL[r.base_kind] ?? r.base_kind), r.exists ? tn(r.files, "{n} file", "{n} files") : t("folder gone"), r.path].join(" · ")}
-                      </div>
-                      {r.orphan && r.exists && (
-                        <div className="row gap-s wrap center-v">
-                          <input value={targets[r.id] ?? ""} onChange={(e) => setTargets((m) => ({ ...m, [r.id]: e.target.value }))}
-                                 placeholder={r.base_kind === "series" ? t("Address of a series (…/series/123)") : r.base_kind === "video" ? t("Address of a course (…/video/123)") : r.base_kind === "article" ? t("Address of an article (…/article/123)") : t("Address of an item (…/comic/123)")}
-                                 aria-label={t("Attach to")} data-testid="orphan-target" />
-                          <button className="btn btn-small" disabled={!orphanTarget(targets[r.id] ?? "")} onClick={() => void attach(r)} data-testid="orphan-attach">
-                            {t("Attach")}
-                          </button>
+              <FoldedList id="notes-orphans" count={orphans.length + strays.length}>
+                <ul className="notes-list">
+                  {strays.map((r) => (
+                    <li key={`stray-${r.id}`}>
+                      <Clapperboard size={16} />
+                      <div className="grow notes-item">
+                        <Link to={notesLink(r)!}>{r.name}</Link>
+                        <div className="small muted">
+                          {tn(r.stray ?? 0, "{n} lesson or chapter no longer in this course: attach it in the course's “My notes and files”",
+                            "{n} lessons or chapters no longer in this course: attach them in the course's “My notes and files”")}
                         </div>
+                      </div>
+                    </li>
+                  ))}
+                  {orphans.map((r) => (
+                    <li key={r.id} data-testid="notes-orphan">
+                      <KindIcon kind={r.base_kind} />
+                      <div className="grow notes-item">
+                        <span>{r.name || t("(no name)")}</span>
+                        <div className="small muted notes-path" title={r.path}>
+                          {[t(KIND_LABEL[r.base_kind] ?? r.base_kind), r.exists ? tn(r.files, "{n} file", "{n} files") : t("folder gone"), r.path].join(" · ")}
+                        </div>
+                        {r.orphan && r.exists && (
+                          <div className="row gap-s wrap center-v">
+                            <input value={targets[r.id] ?? ""} onChange={(e) => setTargets((m) => ({ ...m, [r.id]: e.target.value }))}
+                                   placeholder={r.base_kind === "series" ? t("Address of a series (…/series/123)") : r.base_kind === "video" ? t("Address of a course (…/video/123)") : r.base_kind === "article" ? t("Address of an article (…/article/123)") : t("Address of an item (…/comic/123)")}
+                                   aria-label={t("Attach to")} data-testid="orphan-target" />
+                            <button className="btn btn-small" disabled={!orphanTarget(targets[r.id] ?? "")} onClick={() => void attach(r)} data-testid="orphan-attach">
+                              {t("Attach")}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      {r.orphan && (
+                        <button className="btn btn-small" onClick={() => setForget(r)} data-testid="orphan-forget">{t("Forget")}</button>
                       )}
-                    </div>
-                    {r.orphan && (
-                      <button className="btn btn-small" onClick={() => setForget(r)} data-testid="orphan-forget">{t("Forget")}</button>
-                    )}
-                  </li>
-                ))}
-              </ul>
+                    </li>
+                  ))}
+                </ul>
+              </FoldedList>
             </section>
           )}
         </>

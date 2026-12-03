@@ -6279,4 +6279,10 @@ export const pl: Record<string, string> = {
   "Series report: {a} groups": "Raport serii: grupy: {a}",
   "Series report": "Raport serii",
   "run picked in the Dump": "run wybrany w Dumpie",
+  // folded long lists (components/FoldedList.tsx)
+  "Show the list ({n})": "Pokaż listę ({n})",
+  "Show the files ({n} · {size})": "Pokaż pliki ({n} · {size})",
+  "Show the other tags ({n})": "Pokaż pozostałe tagi ({n})",
+  "Splits you can undo ({n})": "Podziały do cofnięcia ({n})",
+  "Checks that passed ({n})": "Sprawdzenia bez zastrzeżeń ({n})",
 };

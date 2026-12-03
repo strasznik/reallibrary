@@ -134,6 +134,14 @@ pages, manga, e-books, Dump items) to point a dev instance at.
 - **Lazy pages:** every `lazy(() => import(...))` wraps the import in `chunkReload.chunk(...)` (a chunk gone after an
   update reloads the tab instead of throwing).
 - **Text fields with known values** use `components/ComboInput.tsx` + `GET /api/suggest/{publisher|series|universe|...}`.
+- **Long lists in admin, tool and review panels are folded:** a list in such a panel is folded by default behind a
+  summary with its count (`components/FoldedList.tsx`, logic in `foldedList.ts`); lists of up to `FOLD_AT` (10) rows
+  stay open. Actions on the whole list (Select all, Apply all, Rename all, Move all) stay OUTSIDE the fold so they work
+  without opening it; headings and counts stay outside too, and a capped preview's "...and n more" goes inside. The rows
+  render only while the fold is open. A list that appears only after the user's click ("Show", "Show proposals", "Look in
+  the trash folder") starts open (`defaultOpen`): that click was the opening; it can still be folded. Content views
+  (library grids, series pages, Dump cards, search results, Home rows, the log viewer) are not folded: they are the
+  page's content, not a list to review.
 
 ## Contributing data
 
@@ -1271,7 +1279,7 @@ Reading and devices:
   (`useSettings`, `Toggle`, `NumberSetting`, `reg(key, section)`).
 - Shared components: `Modal` (+ async `Confirm`), `Toast` (`useRun()` wraps API calls and shows errors), `Cards`,
   `BulkSelect` + `BulkEditDialog`, `ComicDialogs`, `CoverZoom`, `JobsDock`, `JobTiming`, `DescriptionPanel`,
-  `TagGroups`, `OfflineButton`, `ComboInput`, `AuthorLinks`, `SeriesRef`, `ServiceAlerts`, `WebSources`.
+  `TagGroups`, `OfflineButton`, `ComboInput`, `AuthorLinks`, `SeriesRef`, `ServiceAlerts`, `WebSources`, `FoldedList`.
 - Actions that need an optional service (an AI provider, a ComicVine key, Whisper for subtitles) use
   `components/useCapability.ts` (`capabilities.ts`: hidden for users, switched off with a setup hint for admins while
   `/auth/status` `features` says the service is not set up; nothing hidden when it is or when the server does not say).

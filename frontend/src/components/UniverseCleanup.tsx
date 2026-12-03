@@ -6,10 +6,9 @@ import { useState } from "react";
 import { api } from "../api";
 import { t } from "../i18n";
 import { dateTime } from "../util";
+import FoldedList from "./FoldedList";
 import { Confirm } from "./Modal";
 import { useRun, useToast } from "./Toast";
-
-const SHOWN = 30; // rows of a list before "Show all"
 
 interface Row {
   name: string;
@@ -62,7 +61,9 @@ interface Options {
   dismiss_suggestions: boolean;
 }
 
-function Rows({ title, hint, group, arrow, keep, onKeep }: {
+function Rows({ id, title, hint, group, arrow, keep, onKeep }: {
+  /** names the fold of this group (its open state is remembered in the tab) */
+  id: string;
   title: string;
   hint?: string;
   group: Group;
@@ -71,48 +72,42 @@ function Rows({ title, hint, group, arrow, keep, onKeep }: {
   keep?: Set<string>;
   onKeep?: (name: string) => void;
 }) {
-  const [all, setAll] = useState(false);
   if (!group.tags) return null;
-  const shown = all ? group.rows : group.rows.slice(0, SHOWN);
+  // the heading with its counts stays outside; a long list of names is folded until opened
   return (
     <section className="cleanup-group">
       <div className="cleanup-group-head">
         <b>{title}</b> <span className="muted small">{t("{a} tags on {b} comics", { a: group.tags, b: group.comics })}</span>
       </div>
       {hint && <p className="muted small">{hint}</p>}
-      <ul className="cleanup-rows">
-        {shown.map((r) => {
-          const kept = !!keep?.has(r.name);
-          const line = (
-            <>
-              <span className="mono">{r.name}</span>
-              {(arrow || kept) && !!r.targets?.length && <> → <b>{r.targets.join(", ")}</b></>}
-              <span className="muted small"> · {r.comics}</span>
-              {!!r.kept_on && <span className="muted small"> · {t("stays on {n} comics you edited", { n: r.kept_on })}</span>}
-            </>
-          );
-          return (
-            <li key={r.name}>
-              {onKeep ? (
-                <label className="check" title={t("Keep as a tag")}>
-                  <input type="checkbox" checked={kept} onChange={() => onKeep(r.name)} />
-                  {line}
-                </label>
-              ) : (
-                line
-              )}
-            </li>
-          );
-        })}
-        {group.rows.length > SHOWN && (
-          <li>
-            <button type="button" className="btn btn-small btn-ghost" onClick={() => setAll(!all)}>
-              {all ? t("Show fewer") : t("Show all ({n})", { n: group.rows.length })}
-            </button>
-          </li>
-        )}
-        {group.tags > group.rows.length && <li className="muted small">{t("… and {n} more", { n: group.tags - group.rows.length })}</li>}
-      </ul>
+      <FoldedList id={`tidy-tags-${id}`} count={group.tags}>
+        <ul className="cleanup-rows">
+          {group.rows.map((r) => {
+            const kept = !!keep?.has(r.name);
+            const line = (
+              <>
+                <span className="mono">{r.name}</span>
+                {(arrow || kept) && !!r.targets?.length && <> → <b>{r.targets.join(", ")}</b></>}
+                <span className="muted small"> · {r.comics}</span>
+                {!!r.kept_on && <span className="muted small"> · {t("stays on {n} comics you edited", { n: r.kept_on })}</span>}
+              </>
+            );
+            return (
+              <li key={r.name}>
+                {onKeep ? (
+                  <label className="check" title={t("Keep as a tag")}>
+                    <input type="checkbox" checked={kept} onChange={() => onKeep(r.name)} />
+                    {line}
+                  </label>
+                ) : (
+                  line
+                )}
+              </li>
+            );
+          })}
+          {group.tags > group.rows.length && <li className="muted small">{t("… and {n} more", { n: group.tags - group.rows.length })}</li>}
+        </ul>
+      </FoldedList>
     </section>
   );
 }
@@ -189,60 +184,67 @@ export default function UniverseCleanup() {
             {isFetching && <span className="muted small">{t("Loading…")}</span>}
             {nothing && <span className="muted">{t("Nothing to tidy.")}</span>}
           </div>
-          <Rows title={t("Merged into their universe")} group={data.merge} arrow />
+          <Rows id="merge" title={t("Merged into their universe")} group={data.merge} arrow />
           {!!data.add.links && (
             <Rows
+              id="add"
               title={t("Added from series names")}
               group={{ tags: data.add.rows.length, comics: data.add.comics, rows: data.add.rows }}
             />
           )}
           {!!data.trim.links && (
             <Rows
+              id="trim"
               title={t("Trimmed: more than {n} automatic tags", { n: data.over_limit.limit })}
               hint={t("An item keeps at most {n} tags from automatic sources: its series' universe first, then one its title names, then the others. Your own tags always stay and are not counted. Items over the limit now: {a}; after: {b}.", { n: data.over_limit.limit, a: data.over_limit.before, b: data.over_limit.after })}
               group={{ tags: data.trim.rows.length, comics: data.trim.comics, rows: data.trim.rows }}
             />
           )}
           <Rows
+            id="remove"
             title={t("Removed: no universe")}
             hint={t("Names the shared list of universes does not know. Tick the ones that are a universe or a franchise for you: they stay as your tags, spelled like their series.")}
             group={data.remove}
             keep={keep}
             onKeep={toggleKeep}
           />
-          <Rows title={t("Removed: markers, issue and scan names, editions")} group={data.junk} />
+          <Rows id="junk" title={t("Removed: markers, issue and scan names, editions")} group={data.junk} />
           <Rows
+            id="books"
             title={data.books.to_genre ? t("Moved to the genres: book subjects") : t("Kept: book subjects")}
             group={data.books}
           />
           <Rows
+            id="owner"
             title={t("Kept: written by you")}
             hint={t("Merge targets you chose and names written with capitals. With the option above, those naming a universe are re-spelled.")}
             group={data.owner}
             arrow
           />
-          <Rows title={t("Kept: on comics whose tags you edited")} group={data.user} />
+          <Rows id="user" title={t("Kept: on comics whose tags you edited")} group={data.user} />
           {!!data.suggestions && <p className="muted small">{t("Waiting suggestions dismissed: {n}", { n: data.suggestions })}</p>}
           {!!data.runs.length && (
             <section className="cleanup-group">
               <div className="cleanup-group-head">
                 <b>{t("Earlier tidy-ups")}</b>
               </div>
-              <ul className="cleanup-rows">
-                {data.runs.map((r) => (
-                  <li key={r.id} className="row gap-s center-v">
-                    <span>{dateTime(r.created_at)}</span>
-                    <span className="muted small">{t("{n} comics", { n: r.summary.comics ?? 0 })}</span>
-                    {r.undone_at ? (
-                      <span className="muted small">{t("undone")}</span>
-                    ) : (
-                      <button className="btn btn-small btn-ghost" onClick={() => undo(r.id)}>
-                        <RotateCcw size={14} /> {t("Undo")}
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <FoldedList id="tidy-tags-runs" count={data.runs.length}>
+                <ul className="cleanup-rows">
+                  {data.runs.map((r) => (
+                    <li key={r.id} className="row gap-s center-v">
+                      <span>{dateTime(r.created_at)}</span>
+                      <span className="muted small">{t("{n} comics", { n: r.summary.comics ?? 0 })}</span>
+                      {r.undone_at ? (
+                        <span className="muted small">{t("undone")}</span>
+                      ) : (
+                        <button className="btn btn-small btn-ghost" onClick={() => undo(r.id)}>
+                          <RotateCcw size={14} /> {t("Undo")}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </FoldedList>
             </section>
           )}
         </>

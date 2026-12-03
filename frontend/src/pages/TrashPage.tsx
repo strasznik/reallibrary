@@ -6,6 +6,7 @@ import { api, ApiError, type TrashData, type TrashItem } from "../api";
 import { Cover, Empty } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
 import { Confirm } from "../components/Modal";
+import FoldedList from "../components/FoldedList";
 import { useToast } from "../components/Toast";
 import { t, tn } from "../i18n";
 import { bytes, dateTime } from "../util";
@@ -78,45 +79,47 @@ export default function TrashPage() {
       <div className="muted small mb">
         {tn(items.length, "{n} file", "{n} files")} · {bytes(total)} · <code>{data?.path}</code>
       </div>
-      <div className="trash-list">
-        {items.map((item) => (
-          <div key={item.id} className="trash-item">
-            <Cover src={item.cover_url} alt={item.file_name} />
-            <div className="trash-info">
-              <div className="strong break">{item.file_name}</div>
-              {(item.snapshot as { format?: string }).format === "article" && (
-                <div className="small break">
-                  <ScrollText size={13} /> {t("Article")}: {item.snapshot.title}
-                  {item.snapshot.series ? ` · ${item.snapshot.series}` : ""}
+      <FoldedList id="trash-files" count={items.length} summary={t("Show the files ({n} · {size})", { n: items.length, size: bytes(total) })}>
+        <div className="trash-list">
+          {items.map((item) => (
+            <div key={item.id} className="trash-item">
+              <Cover src={item.cover_url} alt={item.file_name} />
+              <div className="trash-info">
+                <div className="strong break">{item.file_name}</div>
+                {(item.snapshot as { format?: string }).format === "article" && (
+                  <div className="small break">
+                    <ScrollText size={13} /> {t("Article")}: {item.snapshot.title}
+                    {item.snapshot.series ? ` · ${item.snapshot.series}` : ""}
+                  </div>
+                )}
+                {(item.snapshot as { format?: string }).format === "watch_later" && (
+                  <div className="small break">
+                    <MonitorPlay size={13} /> {t("YouTube")}: {item.snapshot.title}
+                    {item.snapshot.series ? ` · ${item.snapshot.series}` : ""}
+                  </div>
+                )}
+                <div className="muted small break">{item.original_path}</div>
+                <div className="small">
+                  {t(REASON[item.reason])} · {bytes(item.file_size)} · {t("removed {when}", { when: dateTime(item.trashed_at) })}
                 </div>
-              )}
-              {(item.snapshot as { format?: string }).format === "watch_later" && (
-                <div className="small break">
-                  <MonitorPlay size={13} /> {t("YouTube")}: {item.snapshot.title}
-                  {item.snapshot.series ? ` · ${item.snapshot.series}` : ""}
+                <div className="warn-text small">
+                  {item.expires_at
+                    ? t("Deleted permanently on {when}", { when: dateTime(item.expires_at) })
+                    : t("Kept until you empty the trash")}
                 </div>
-              )}
-              <div className="muted small break">{item.original_path}</div>
-              <div className="small">
-                {t(REASON[item.reason])} · {bytes(item.file_size)} · {t("removed {when}", { when: dateTime(item.trashed_at) })}
-              </div>
-              <div className="warn-text small">
-                {item.expires_at
-                  ? t("Deleted permanently on {when}", { when: dateTime(item.expires_at) })
-                  : t("Kept until you empty the trash")}
-              </div>
-              <div className="row gap-s wrap">
-                <button className="btn btn-small" onClick={() => restore(item)}>
-                  <RotateCcw size={14} /> {t("Restore from trash")}
-                </button>
-                <button className="btn btn-small btn-danger-ghost" onClick={() => setConfirm(item)}>
-                  <Trash2 size={14} /> {t("Delete now")}
-                </button>
+                <div className="row gap-s wrap">
+                  <button className="btn btn-small" onClick={() => restore(item)}>
+                    <RotateCcw size={14} /> {t("Restore from trash")}
+                  </button>
+                  <button className="btn btn-small btn-danger-ghost" onClick={() => setConfirm(item)}>
+                    <Trash2 size={14} /> {t("Delete now")}
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      </FoldedList>
     </>
   );
 
@@ -149,23 +152,25 @@ export default function TrashPage() {
             <section className="mb" data-testid="hidden-items">
               <h2>{t("Hidden items")}</h2>
               <p className="muted small">{t("Items of in-place libraries you removed: only hidden in the app, their files stay where they are. Restore shows one again; they are never deleted from here.")}</p>
-              <div className="trash-list">
-                {hidden.map((item) => (
-                  <div key={item.id} className="trash-item">
-                    <Cover src={item.cover_url} alt={item.file_name} />
-                    <div className="trash-info">
-                      <div className="strong break">{item.file_name}</div>
-                      <div className="muted small break">{item.original_path}</div>
-                      <div className="small">{item.library_name} · {t("hidden {when}", { when: dateTime(item.trashed_at) })}</div>
-                      <div className="row gap-s wrap">
-                        <button className="btn btn-small" onClick={() => restore(item)}>
-                          <Eye size={14} /> {t("Show again")}
-                        </button>
+              <FoldedList id="trash-hidden" count={hidden.length}>
+                <div className="trash-list">
+                  {hidden.map((item) => (
+                    <div key={item.id} className="trash-item">
+                      <Cover src={item.cover_url} alt={item.file_name} />
+                      <div className="trash-info">
+                        <div className="strong break">{item.file_name}</div>
+                        <div className="muted small break">{item.original_path}</div>
+                        <div className="small">{item.library_name} · {t("hidden {when}", { when: dateTime(item.trashed_at) })}</div>
+                        <div className="row gap-s wrap">
+                          <button className="btn btn-small" onClick={() => restore(item)}>
+                            <Eye size={14} /> {t("Show again")}
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              </FoldedList>
             </section>
           )}
           {items.length > 0 && trashFiles()}

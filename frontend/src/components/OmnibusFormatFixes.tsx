@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { t } from "../i18n";
 import { useRun, useToast } from "./Toast";
+import FoldedList from "./FoldedList";
 
 type Fix = {
   id: number;
@@ -42,49 +43,51 @@ export default function OmnibusFormatFixes() {
       <p className="muted small">
         {t("These comics were filed as TPBs although their file name says “Omnibus” (they took the format of the series' TPBs). They are omnibuses now, so they are no longer offered as a better version of a TPB. Undo puts TPB back and keeps it; files stay where they are.")}
       </p>
-      <div className="table-wrap">
-        <table className="table small">
-          <thead>
-            <tr>
-              <th>{t("File")}</th>
-              <th>{t("Series")}</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((f) => (
-              <tr key={f.id}>
-                <td className="break">
-                  <a href={`/comic/${f.id}`} target="_blank" rel="noreferrer">
-                    {f.file_name}
-                  </a>
-                </td>
-                <td className="break">
-                  {f.series_id ? (
-                    <a href={`/series/${f.series_id}`} target="_blank" rel="noreferrer">
-                      {f.series}
-                      {f.number ? ` #${f.number}` : ""}
-                    </a>
-                  ) : (
-                    f.series
-                  )}
-                </td>
-                <td>
-                  {f.undone ? (
-                    <span className="muted">{t("Undone")}</span>
-                  ) : f.gone || f.format !== "omnibus" ? (
-                    <span className="muted">{t("Changed since")}</span>
-                  ) : (
-                    <button className="btn btn-small" onClick={() => run(() => undo(f))}>
-                      {t("Undo")}
-                    </button>
-                  )}
-                </td>
+      <FoldedList id="omnibus-formats" count={items.length}>
+        <div className="table-wrap">
+          <table className="table small">
+            <thead>
+              <tr>
+                <th>{t("File")}</th>
+                <th>{t("Series")}</th>
+                <th />
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {items.map((f) => (
+                <tr key={f.id}>
+                  <td className="break">
+                    <a href={`/comic/${f.id}`} target="_blank" rel="noreferrer">
+                      {f.file_name}
+                    </a>
+                  </td>
+                  <td className="break">
+                    {f.series_id ? (
+                      <a href={`/series/${f.series_id}`} target="_blank" rel="noreferrer">
+                        {f.series}
+                        {f.number ? ` #${f.number}` : ""}
+                      </a>
+                    ) : (
+                      f.series
+                    )}
+                  </td>
+                  <td>
+                    {f.undone ? (
+                      <span className="muted">{t("Undone")}</span>
+                    ) : f.gone || f.format !== "omnibus" ? (
+                      <span className="muted">{t("Changed since")}</span>
+                    ) : (
+                      <button className="btn btn-small" onClick={() => run(() => undo(f))}>
+                        {t("Undo")}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </FoldedList>
     </section>
   );
 }

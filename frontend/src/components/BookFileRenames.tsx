@@ -8,6 +8,7 @@ import { api } from "../api";
 import { t, tn } from "../i18n";
 import { refreshLikeJob } from "../jobRefresh";
 import { useRun, useToast } from "./Toast";
+import FoldedList from "./FoldedList";
 
 interface RenamedFile {
   comic_id: number;
@@ -59,27 +60,29 @@ export default function BookFileRenames() {
           {groups.length === 0 ? (
             <div className="muted">{t("No renamed files to undo.")}</div>
           ) : (
-            <div className="author-merge-list">
-              {groups.map((g) => (
-                <div key={g.id} className="author-merge-row">
-                  <div>
-                    {g.files.map((f) => (
-                      <div key={f.comic_id} className="small">
-                        <Link to={`/comic/${f.comic_id}`} target="_blank" className="break">
-                          {f.new_name}
-                        </Link>
-                        <div className="muted small break">{t("Was: {name}", { name: f.old_name })}</div>
-                      </div>
-                    ))}
+            <FoldedList id="file-renames" defaultOpen count={groups.length}>
+              <div className="author-merge-list">
+                {groups.map((g) => (
+                  <div key={g.id} className="author-merge-row">
+                    <div>
+                      {g.files.map((f) => (
+                        <div key={f.comic_id} className="small">
+                          <Link to={`/comic/${f.comic_id}`} target="_blank" className="break">
+                            {f.new_name}
+                          </Link>
+                          <div className="muted small break">{t("Was: {name}", { name: f.old_name })}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="row gap-s wrap">
+                      <button className="btn btn-small" onClick={() => undo(g.id)}>
+                        {t("Undo")}
+                      </button>
+                    </div>
                   </div>
-                  <div className="row gap-s wrap">
-                    <button className="btn btn-small" onClick={() => undo(g.id)}>
-                      {t("Undo")}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </FoldedList>
           )}
         </div>
       )}

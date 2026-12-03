@@ -4,6 +4,7 @@ import { Download, RotateCcw, Save, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { api, uploadFile, type BackupInfo } from "../../api";
 import { Confirm } from "../../components/Modal";
+import FoldedList from "../../components/FoldedList";
 import { useRun, useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import { bytes, dateTime } from "../../util";
@@ -62,45 +63,47 @@ export default function Backups() {
           </button>
           <input ref={fileInput} type="file" accept=".zip" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
         </div>
-        <div className="table-wrap mt">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{t("File")}</th>
-                <th>{t("Size")}</th>
-                <th>{t("Date")}</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {backups?.map((b) => (
-                <tr key={b.name}>
-                  <td className="break">{b.name}</td>
-                  <td className="nowrap">{bytes(b.size)}</td>
-                  <td className="nowrap">{dateTime(b.created_at)}</td>
-                  <td className="row gap-s nowrap">
-                    <a className="btn btn-small" href={`/api/admin/backups/${encodeURIComponent(b.name)}`} download title={t("Download")}>
-                      <Download size={14} />
-                    </a>
-                    <button className="btn btn-small" onClick={() => setRestoring(b.name)} title={t("Restore")}>
-                      <RotateCcw size={14} />
-                    </button>
-                    <button className="btn btn-small btn-danger-ghost" title={t("Delete")} onClick={() => setDeleting(b.name)}>
-                      <Trash2 size={14} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {!backups?.length && (
+        <FoldedList id="backups" count={backups?.length ?? 0}>
+          <div className="table-wrap mt">
+            <table className="table">
+              <thead>
                 <tr>
-                  <td colSpan={4} className="muted">
-                    {t("No backups yet.")}
-                  </td>
+                  <th>{t("File")}</th>
+                  <th>{t("Size")}</th>
+                  <th>{t("Date")}</th>
+                  <th />
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {backups?.map((b) => (
+                  <tr key={b.name}>
+                    <td className="break">{b.name}</td>
+                    <td className="nowrap">{bytes(b.size)}</td>
+                    <td className="nowrap">{dateTime(b.created_at)}</td>
+                    <td className="row gap-s nowrap">
+                      <a className="btn btn-small" href={`/api/admin/backups/${encodeURIComponent(b.name)}`} download title={t("Download")}>
+                        <Download size={14} />
+                      </a>
+                      <button className="btn btn-small" onClick={() => setRestoring(b.name)} title={t("Restore")}>
+                        <RotateCcw size={14} />
+                      </button>
+                      <button className="btn btn-small btn-danger-ghost" title={t("Delete")} onClick={() => setDeleting(b.name)}>
+                        <Trash2 size={14} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {!backups?.length && (
+                  <tr>
+                    <td colSpan={4} className="muted">
+                      {t("No backups yet.")}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </FoldedList>
       </section>
       {s && (
         <section className="panel">

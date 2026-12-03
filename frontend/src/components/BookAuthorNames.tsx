@@ -8,6 +8,7 @@ import { api, type BookAuthorsPlan } from "../api";
 import { t } from "../i18n";
 import { refreshLikeJob } from "../jobRefresh";
 import { useRun, useToast } from "./Toast";
+import FoldedList from "./FoldedList";
 
 export default function BookAuthorNames() {
   const run = useRun();
@@ -56,27 +57,29 @@ export default function BookAuthorNames() {
           {plan.locked.length === 0 ? (
             <div className="muted">{t("Nothing to review.")}</div>
           ) : (
-            <div className="author-merge-list">
-              {plan.locked.map((r) => (
-                <div key={r.comic_id} className="author-merge-row">
-                  <div>
-                    <Link to={`/comic/${r.comic_id}`} target="_blank" className="break">
-                      {r.title}
-                    </Link>
-                    <div className="muted small break">{r.names.join(" | ")}</div>
+            <FoldedList id="book-authors-locked" defaultOpen count={plan.locked.length}>
+              <div className="author-merge-list">
+                {plan.locked.map((r) => (
+                  <div key={r.comic_id} className="author-merge-row">
+                    <div>
+                      <Link to={`/comic/${r.comic_id}`} target="_blank" className="break">
+                        {r.title}
+                      </Link>
+                      <div className="muted small break">{r.names.join(" | ")}</div>
+                    </div>
+                    <div>
+                      <div className="muted small">{t("Proposed")}</div>
+                      <div className="break">{r.proposed.join(", ")}</div>
+                    </div>
+                    <div className="row gap-s wrap">
+                      <button className="btn btn-small btn-primary" onClick={() => apply(r.comic_id)}>
+                        {t("Apply")}
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <div className="muted small">{t("Proposed")}</div>
-                    <div className="break">{r.proposed.join(", ")}</div>
-                  </div>
-                  <div className="row gap-s wrap">
-                    <button className="btn btn-small btn-primary" onClick={() => apply(r.comic_id)}>
-                      {t("Apply")}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </FoldedList>
           )}
         </div>
       )}

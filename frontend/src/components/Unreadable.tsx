@@ -6,6 +6,7 @@ import { api, tooBigToUpload, uploadFile, type AuthStatus, type UnreadableFile }
 import { locale, t } from "../i18n";
 import { bytes } from "../util";
 import { Confirm } from "./Modal";
+import FoldedList from "./FoldedList";
 import { useRun, useToast } from "./Toast";
 
 /** 0.39: why a file cannot be read (services/unreadable.py reason codes), in plain words, with what helps. */
@@ -174,41 +175,43 @@ export function UnreadablePanel() {
         e.target.value = "";
         if (f) void replace(f);
       }} />
-      <ul className="unreadable-list">
-        {items.map((f) => (
-          <li key={f.id} className="unreadable-row">
-            <input type="checkbox" checked={selected.has(f.id)} onChange={() => toggle(f.id)} aria-label={f.file_name} />
-            <div className="grow">
-              <div className="strong break">
-                {f.in_dump ? <Link to="/dump">{f.file_name}</Link> : <Link to={`/comic/${f.id}`}>{f.file_name}</Link>}
+      <FoldedList id="unreadable" count={items.length}>
+        <ul className="unreadable-list">
+          {items.map((f) => (
+            <li key={f.id} className="unreadable-row">
+              <input type="checkbox" checked={selected.has(f.id)} onChange={() => toggle(f.id)} aria-label={f.file_name} />
+              <div className="grow">
+                <div className="strong break">
+                  {f.in_dump ? <Link to="/dump">{f.file_name}</Link> : <Link to={`/comic/${f.id}`}>{f.file_name}</Link>}
+                </div>
+                <div className="small">{reasonText(f.reason)}</div>
+                {f.where && UNREADABLE_WHERE[f.where] && (
+                  <div className="muted small">{t("Failed {where}", { where: t(UNREADABLE_WHERE[f.where]) })}</div>
+                )}
+                <div className="muted small break">
+                  {f.in_dump ? "Dump" : f.library} · {f.folder} · {bytes(f.size)}
+                </div>
+                <div className="muted small">
+                  {t("First seen")}: {when(f.first_seen)} · {t("Last tried")}: {when(f.last_tried)}
+                </div>
+                {f.error && <details className="muted small"><summary>{t("Details")}</summary><code className="break">{f.error}</code></details>}
+                {uploading?.id === f.id && <progress max={1} value={uploading.progress} />}
               </div>
-              <div className="small">{reasonText(f.reason)}</div>
-              {f.where && UNREADABLE_WHERE[f.where] && (
-                <div className="muted small">{t("Failed {where}", { where: t(UNREADABLE_WHERE[f.where]) })}</div>
-              )}
-              <div className="muted small break">
-                {f.in_dump ? "Dump" : f.library} · {f.folder} · {bytes(f.size)}
+              <div className="unreadable-actions">
+                <button className="btn btn-small" onClick={() => retry({ comic_ids: [f.id] })} title={t("Read the file again")}>
+                  <RefreshCw size={14} /> {t("Try again")}
+                </button>
+                <button className="btn btn-small" disabled={!!uploading} onClick={() => pickReplacement(f.id)}>
+                  <Upload size={14} /> {t("Replace with a file")}
+                </button>
+                <button className="btn btn-small btn-ghost" onClick={() => setTrashing([f])}>
+                  <Trash2 size={14} /> {t("Move to trash")}
+                </button>
               </div>
-              <div className="muted small">
-                {t("First seen")}: {when(f.first_seen)} · {t("Last tried")}: {when(f.last_tried)}
-              </div>
-              {f.error && <details className="muted small"><summary>{t("Details")}</summary><code className="break">{f.error}</code></details>}
-              {uploading?.id === f.id && <progress max={1} value={uploading.progress} />}
-            </div>
-            <div className="unreadable-actions">
-              <button className="btn btn-small" onClick={() => retry({ comic_ids: [f.id] })} title={t("Read the file again")}>
-                <RefreshCw size={14} /> {t("Try again")}
-              </button>
-              <button className="btn btn-small" disabled={!!uploading} onClick={() => pickReplacement(f.id)}>
-                <Upload size={14} /> {t("Replace with a file")}
-              </button>
-              <button className="btn btn-small btn-ghost" onClick={() => setTrashing([f])}>
-                <Trash2 size={14} /> {t("Move to trash")}
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
+            </li>
+          ))}
+        </ul>
+      </FoldedList>
       {trashing && (
         <Confirm
           title={t("Move to trash")}

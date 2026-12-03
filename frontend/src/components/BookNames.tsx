@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import { api, type BookNameRow, type BookNamesPlan } from "../api";
 import { t, tn } from "../i18n";
 import { useRun, useToast } from "./Toast";
+import FoldedList from "./FoldedList";
 
 const SOURCES: Record<string, string> = {
   sibling: "another format of the book",
@@ -84,57 +85,61 @@ export default function BookNames() {
           {plan.review.length === 0 ? (
             <div className="muted">{t("Nothing to review.")}</div>
           ) : (
-            <div className="author-merge-list">
-              {plan.review.map((r) => (
-                <div key={r.comic_id} className="author-merge-row">
-                  <div>
-                    <Link to={`/comic/${r.comic_id}`} target="_blank" className="break">
-                      {r.title}
-                    </Link>
-                    {r.series && r.series !== r.title && <div className="muted small">{t("Series name")}: {r.series}</div>}
-                    <div className="muted small break">{r.file_name}</div>
+            <FoldedList id="book-names-review" defaultOpen count={plan.review.length}>
+              <div className="author-merge-list">
+                {plan.review.map((r) => (
+                  <div key={r.comic_id} className="author-merge-row">
+                    <div>
+                      <Link to={`/comic/${r.comic_id}`} target="_blank" className="break">
+                        {r.title}
+                      </Link>
+                      {r.series && r.series !== r.title && <div className="muted small">{t("Series name")}: {r.series}</div>}
+                      <div className="muted small break">{r.file_name}</div>
+                    </div>
+                    <div>
+                      <div className="muted small">{t("Proposed")}</div>
+                      <div className="break">{r.new_title}</div>
+                      {(r.new_series !== r.new_title || r.new_series !== r.series) && (
+                        <div className="muted small">{t("Series name")}: {r.new_series}</div>
+                      )}
+                      {r.edition && <div className="muted small">{t("Edition")}: {r.edition}</div>}
+                      <div className="muted small">{t("From: {source}", { source: sourceLabel(r.source) })}</div>
+                    </div>
+                    <div className="row gap-s wrap">
+                      <button className="btn btn-small btn-primary" onClick={() => apply(r)}>
+                        {t("Apply")}
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <div className="muted small">{t("Proposed")}</div>
-                    <div className="break">{r.new_title}</div>
-                    {(r.new_series !== r.new_title || r.new_series !== r.series) && (
-                      <div className="muted small">{t("Series name")}: {r.new_series}</div>
-                    )}
-                    {r.edition && <div className="muted small">{t("Edition")}: {r.edition}</div>}
-                    <div className="muted small">{t("From: {source}", { source: sourceLabel(r.source) })}</div>
-                  </div>
-                  <div className="row gap-s wrap">
-                    <button className="btn btn-small btn-primary" onClick={() => apply(r)}>
-                      {t("Apply")}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </FoldedList>
           )}
           <p className="small mt"><strong>{t("Renamed books")}</strong></p>
           {plan.renames.length === 0 ? (
             <div className="muted">{t("No renames to undo.")}</div>
           ) : (
-            <div className="author-merge-list">
-              {plan.renames.map((r) => (
-                <div key={r.id} className="author-merge-row">
-                  <div>
-                    <Link to={`/comic/${r.comic_id}`} target="_blank" className="break">
-                      {r.new_title}
-                    </Link>
-                    {r.new_series && r.new_series !== r.new_title && <div className="muted small">{t("Series name")}: {r.new_series}</div>}
-                    <div className="muted small break">{t("Was: {name}", { name: r.old_title ?? "" })}</div>
-                    <div className="muted small">{t("From: {source}", { source: sourceLabel(r.source) })}</div>
+            <FoldedList id="book-names-renames" defaultOpen count={plan.renames.length}>
+              <div className="author-merge-list">
+                {plan.renames.map((r) => (
+                  <div key={r.id} className="author-merge-row">
+                    <div>
+                      <Link to={`/comic/${r.comic_id}`} target="_blank" className="break">
+                        {r.new_title}
+                      </Link>
+                      {r.new_series && r.new_series !== r.new_title && <div className="muted small">{t("Series name")}: {r.new_series}</div>}
+                      <div className="muted small break">{t("Was: {name}", { name: r.old_title ?? "" })}</div>
+                      <div className="muted small">{t("From: {source}", { source: sourceLabel(r.source) })}</div>
+                    </div>
+                    <div className="row gap-s wrap">
+                      <button className="btn btn-small" onClick={() => undo(r.id)}>
+                        {t("Undo")}
+                      </button>
+                    </div>
                   </div>
-                  <div className="row gap-s wrap">
-                    <button className="btn btn-small" onClick={() => undo(r.id)}>
-                      {t("Undo")}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </FoldedList>
           )}
         </div>
       )}

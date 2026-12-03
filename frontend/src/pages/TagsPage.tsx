@@ -7,6 +7,7 @@ import { aliasNote, api, type ComicSummary, type SeriesSummary, type Tag as TagR
 import { useUser } from "../App";
 import { useBulkSelection } from "../components/BulkSelect";
 import { ComicCard, Empty, Grid, hideBrokenImage } from "../components/Cards";
+import FoldedList from "../components/FoldedList";
 import { LoadError } from "../components/LoadError";
 import Modal, { Confirm } from "../components/Modal";
 import { useConfirmTagDelete } from "../components/TagGroups";
@@ -142,50 +143,52 @@ function Suggestions() {
           </>
         )}
       </div>
-      <div className="suggestion-list">
-        {groups.map((g) => {
-          const skip = unticked[g.key] ?? new Set<number>();
-          return (
-            <div key={g.key} className={cx("suggestion", picked.has(g.key) && "picked")}>
-              <div className="row gap-s wrap center-v">
-                <input
-                  type="checkbox"
-                  checked={picked.has(g.key)}
-                  onChange={() => togglePicked(g.key)}
-                  aria-label={t("Select suggestion “{tag}”", { tag: g.name })}
-                />
-                <span className="strong">{g.name}</span>
-                <span className="fmt">{t(TAG_KIND_LABELS[g.kind] ?? g.kind)}</span>
-                <button className="btn btn-ghost btn-small" onClick={() => setOpen(open === g.key ? null : g.key)}>
-                  {t("{n} comic(s)", { n: g.comics.length })}
-                </button>
-                <div className="grow" />
-                <button className="btn btn-small btn-primary" onClick={() => decide(g, "accept")} disabled={busy || skip.size === g.comics.length}>
-                  <Check size={14} /> {t("Accept ({n})", { n: g.comics.length - skip.size })}
-                </button>
-                <button className="btn btn-small" onClick={() => decide(g, "dismiss")} disabled={busy}>
-                  <X size={14} /> {t("Dismiss")}
-                </button>
-              </div>
-              {open === g.key && (
-                <div className="suggestion-comics">
-                  {g.comics.map((c) => (
-                    <label key={c.id} className={cx("suggestion-comic", skip.has(c.id) && "off")}>
-                      <input type="checkbox" checked={!skip.has(c.id)} onChange={() => toggle(g.key, c.id)} />
-                      <img src={c.cover_url} alt="" loading="lazy" onError={hideBrokenImage} />
-                      <span className="small">
-                        {c.series_name}
-                        {c.number ? ` #${c.number}` : ""}
-                        {c.title ? ` — ${c.title}` : ""}
-                      </span>
-                    </label>
-                  ))}
+      <FoldedList id="tag-suggestions" count={groups.length}>
+        <div className="suggestion-list">
+          {groups.map((g) => {
+            const skip = unticked[g.key] ?? new Set<number>();
+            return (
+              <div key={g.key} className={cx("suggestion", picked.has(g.key) && "picked")}>
+                <div className="row gap-s wrap center-v">
+                  <input
+                    type="checkbox"
+                    checked={picked.has(g.key)}
+                    onChange={() => togglePicked(g.key)}
+                    aria-label={t("Select suggestion “{tag}”", { tag: g.name })}
+                  />
+                  <span className="strong">{g.name}</span>
+                  <span className="fmt">{t(TAG_KIND_LABELS[g.kind] ?? g.kind)}</span>
+                  <button className="btn btn-ghost btn-small" onClick={() => setOpen(open === g.key ? null : g.key)}>
+                    {t("{n} comic(s)", { n: g.comics.length })}
+                  </button>
+                  <div className="grow" />
+                  <button className="btn btn-small btn-primary" onClick={() => decide(g, "accept")} disabled={busy || skip.size === g.comics.length}>
+                    <Check size={14} /> {t("Accept ({n})", { n: g.comics.length - skip.size })}
+                  </button>
+                  <button className="btn btn-small" onClick={() => decide(g, "dismiss")} disabled={busy}>
+                    <X size={14} /> {t("Dismiss")}
+                  </button>
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+                {open === g.key && (
+                  <div className="suggestion-comics">
+                    {g.comics.map((c) => (
+                      <label key={c.id} className={cx("suggestion-comic", skip.has(c.id) && "off")}>
+                        <input type="checkbox" checked={!skip.has(c.id)} onChange={() => toggle(g.key, c.id)} />
+                        <img src={c.cover_url} alt="" loading="lazy" onError={hideBrokenImage} />
+                        <span className="small">
+                          {c.series_name}
+                          {c.number ? ` #${c.number}` : ""}
+                          {c.title ? ` — ${c.title}` : ""}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </FoldedList>
     </section>
   );
 }
@@ -238,6 +241,9 @@ function IgnoredTags() {
 
 /** tags per request (most used first); "Show more" asks for the next ones. */
 const TAG_PAGE = 1000;
+/** The cloud shows the most used tags open; the long tail behind them is folded (components/FoldedList.tsx), so a
+ *  phone opens on the tags that matter instead of a wall of a thousand chips. A filter shows every match open. */
+const CLOUD_OPEN = 40;
 
 export default function TagsPage() {
   const [q, setQ] = useState("");
@@ -330,6 +336,57 @@ export default function TagsPage() {
   };
   const max = Math.max(1, ...(tags ?? []).map((tg) => tg.count));
   const visible = tags ?? [];
+  // the most used tags open, the rest folded; a filter's matches all open
+  const head = search ? visible : visible.slice(0, CLOUD_OPEN);
+  const rest = search ? [] : visible.slice(CLOUD_OPEN);
+  const chip = (tg: TagRow) => (
+    <span key={tg.name} className="tag-item" style={{ fontSize: `${0.8 + 0.5 * Math.sqrt(tg.count / max)}rem` }}>
+      {picking && isTag(tg) && (
+        <input
+          type="checkbox"
+          className="tag-pick"
+          checked={picked.has(tg.name)}
+          onChange={() => togglePick(tg.name)}
+          aria-label={t("Select tag “{tag}”", { tag: tg.name })}
+        />
+      )}
+      <Link
+        to={`/tags/${encodeURIComponent(tg.name)}${isTag(tg) ? "" : "?details=1"}`}
+        className="chip"
+        title={t(TAG_KIND_LABELS[tg.kind] ?? tg.kind)}
+      >
+        {tg.name} <span className="muted small">{tg.count}</span>
+      </Link>
+      {user.is_admin && !picking && isTag(tg) && (
+        <button
+          className="tag-delete"
+          onClick={() => startRename(tg.name)}
+          aria-label={t("Rename tag “{tag}”", { tag: tg.name })}
+          title={t("Rename (fix a typo)")}
+        >
+          <Pencil size={13} />
+        </button>
+      )}
+      {user.is_admin && !picking && isTag(tg) && (
+        <button
+          className="tag-delete danger"
+          onClick={() => askDelete(tg.name)}
+          aria-label={t("Delete tag “{tag}”", { tag: tg.name })}
+          title={t("Delete tag")}
+        >
+          <Trash2 size={13} />
+        </button>
+      )}
+    </span>
+  );
+  const cloud = (list: TagRow[]) => <div className="tag-cloud">{list.map(chip)}</div>;
+  const more = tagsQuery.hasNextPage && (
+    <div className="row mt">
+      <button className="btn" onClick={() => tagsQuery.fetchNextPage()} disabled={tagsQuery.isFetchingNextPage}>
+        {tagsQuery.isFetchingNextPage ? t("Loading…") : t("Show more tags")}
+      </button>
+    </div>
+  );
 
   return (
     <div className="page">
@@ -394,55 +451,17 @@ export default function TagsPage() {
       ) : !visible.length ? (
         <Empty>{t("No tags yet — they come from ComicVine, ComicInfo.xml, your edits and accepted suggestions.")}</Empty>
       ) : (
-        <div className="tag-cloud">
-          {visible.map((tg) => (
-            <span key={tg.name} className="tag-item" style={{ fontSize: `${0.8 + 0.5 * Math.sqrt(tg.count / max)}rem` }}>
-              {picking && isTag(tg) && (
-                <input
-                  type="checkbox"
-                  className="tag-pick"
-                  checked={picked.has(tg.name)}
-                  onChange={() => togglePick(tg.name)}
-                  aria-label={t("Select tag “{tag}”", { tag: tg.name })}
-                />
-              )}
-              <Link
-                to={`/tags/${encodeURIComponent(tg.name)}${isTag(tg) ? "" : "?details=1"}`}
-                className="chip"
-                title={t(TAG_KIND_LABELS[tg.kind] ?? tg.kind)}
-              >
-                {tg.name} <span className="muted small">{tg.count}</span>
-              </Link>
-              {user.is_admin && !picking && isTag(tg) && (
-                <button
-                  className="tag-delete"
-                  onClick={() => startRename(tg.name)}
-                  aria-label={t("Rename tag “{tag}”", { tag: tg.name })}
-                  title={t("Rename (fix a typo)")}
-                >
-                  <Pencil size={13} />
-                </button>
-              )}
-              {user.is_admin && !picking && isTag(tg) && (
-                <button
-                  className="tag-delete danger"
-                  onClick={() => askDelete(tg.name)}
-                  aria-label={t("Delete tag “{tag}”", { tag: tg.name })}
-                  title={t("Delete tag")}
-                >
-                  <Trash2 size={13} />
-                </button>
-              )}
-            </span>
-          ))}
-        </div>
-      )}
-      {tagsQuery.hasNextPage && (
-        <div className="row mt">
-          <button className="btn" onClick={() => tagsQuery.fetchNextPage()} disabled={tagsQuery.isFetchingNextPage}>
-            {tagsQuery.isFetchingNextPage ? t("Loading…") : t("Show more tags")}
-          </button>
-        </div>
+        <>
+          {cloud(head)}
+          {rest.length > 0 ? (
+            <FoldedList id="tags-rest" count={totalTags - head.length} summary={t("Show the other tags ({n})", { n: totalTags - head.length })}>
+              {cloud(rest)}
+              {more}
+            </FoldedList>
+          ) : (
+            more
+          )}
+        </>
       )}
       {user.is_admin && <IgnoredTags />}
       {renaming && (

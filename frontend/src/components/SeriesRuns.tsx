@@ -11,6 +11,7 @@ import { t } from "../i18n";
 import { cx } from "../util";
 import { useRun, useToast } from "./Toast";
 import { ApiError, serverText } from "../api";
+import FoldedList from "./FoldedList";
 
 type Action = "merge" | "move" | "new" | "back" | "check";
 interface Group {
@@ -231,19 +232,21 @@ export default function SeriesRuns() {
       {!!data?.log.length && (
         <>
           <div className="panel-subtitle small strong">{t("Accepted groups")}</div>
-          <ul className="cleanup-rows">
-            {data.log.map((l) => (
-              <li key={l.id} className="row gap-s center-v wrap" data-testid="runs-log">
-                <span className={cx("fmt", `runs-${l.action}`)}>{t(ACTION[l.action])}</span>
-                <span className={cx("small", l.undone && "muted")}>{l.summary}{l.undone ? ` (${t("taken back")})` : ""}</span>
-                {l.can_undo && (
-                  <button className="btn btn-small btn-ghost" disabled={busy} onClick={() => undo(l.id)} data-testid="runs-undo">
-                    <RotateCcw size={14} /> {t("Undo")}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+          <FoldedList id="series-runs-log" count={data.log.length}>
+            <ul className="cleanup-rows">
+              {data.log.map((l) => (
+                <li key={l.id} className="row gap-s center-v wrap" data-testid="runs-log">
+                  <span className={cx("fmt", `runs-${l.action}`)}>{t(ACTION[l.action])}</span>
+                  <span className={cx("small", l.undone && "muted")}>{l.summary}{l.undone ? ` (${t("taken back")})` : ""}</span>
+                  {l.can_undo && (
+                    <button className="btn btn-small btn-ghost" disabled={busy} onClick={() => undo(l.id)} data-testid="runs-undo">
+                      <RotateCcw size={14} /> {t("Undo")}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </FoldedList>
         </>
       )}
     </details>

@@ -5,6 +5,7 @@ import { api, ApiError } from "../api";
 import { getLang, t } from "../i18n";
 import { useCapability } from "./useCapability";
 import { useAiProvider } from "./AiProviderChooser";
+import FoldedList from "./FoldedList";
 import { Confirm } from "./Modal";
 import { useToast } from "./Toast";
 
@@ -120,61 +121,65 @@ export default function TagCleanupPanel() {
         </button>
       )}
       {!!proposals?.length && (
-        <ul className="tag-merge-list">
-          {proposals.map((p) => (
-            <li key={p.id} className="tag-merge">
-              <label className="field">
-                <span>{t("Name to keep")}</span>
-                <input value={targets[p.id] ?? p.target} onChange={(e) => setTargets({ ...targets, [p.id]: e.target.value })} />
-              </label>
-              <div className="row gap-s wrap small">
-                {[{ name: p.target, comics: p.target_comics }, ...p.members].filter((m) => m.comics > 0).map((m) => (
-                  <label key={m.name} className="check">
-                    <input type="checkbox" checked={!dropped[p.id]?.has(m.name)} onChange={(e) => toggle(p.id, m.name, e.target.checked)} />
-                    {m.name} <span className="muted">({t("{n} comics", { n: m.comics })})</span>
-                  </label>
-                ))}
-              </div>
-              {p.notes && <p className="muted small">{p.notes}</p>}
-              <div className="row gap-s wrap">
-                <button className="btn btn-small btn-primary" disabled={busy === p.id} onClick={() => merge(p)}>
-                  <Combine size={14} /> {t("Merge")}
-                </button>
-                <button className="btn btn-small btn-ghost" disabled={busy === p.id} onClick={() => reject(p)}>
-                  <X size={14} /> {t("Reject")}
-                </button>
-                <button
-                  className="btn btn-small btn-danger-ghost"
-                  disabled={busy === p.id}
-                  onClick={() => setDropping(p)}
-                  title={t("Delete every ticked tag of this set from all comics and ignore them from now on")}
-                >
-                  <Ban size={14} /> {t("Delete the whole set and ignore")}
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <FoldedList id="tag-merge-proposals" count={proposals.length}>
+          <ul className="tag-merge-list">
+            {proposals.map((p) => (
+              <li key={p.id} className="tag-merge">
+                <label className="field">
+                  <span>{t("Name to keep")}</span>
+                  <input value={targets[p.id] ?? p.target} onChange={(e) => setTargets({ ...targets, [p.id]: e.target.value })} />
+                </label>
+                <div className="row gap-s wrap small">
+                  {[{ name: p.target, comics: p.target_comics }, ...p.members].filter((m) => m.comics > 0).map((m) => (
+                    <label key={m.name} className="check">
+                      <input type="checkbox" checked={!dropped[p.id]?.has(m.name)} onChange={(e) => toggle(p.id, m.name, e.target.checked)} />
+                      {m.name} <span className="muted">({t("{n} comics", { n: m.comics })})</span>
+                    </label>
+                  ))}
+                </div>
+                {p.notes && <p className="muted small">{p.notes}</p>}
+                <div className="row gap-s wrap">
+                  <button className="btn btn-small btn-primary" disabled={busy === p.id} onClick={() => merge(p)}>
+                    <Combine size={14} /> {t("Merge")}
+                  </button>
+                  <button className="btn btn-small btn-ghost" disabled={busy === p.id} onClick={() => reject(p)}>
+                    <X size={14} /> {t("Reject")}
+                  </button>
+                  <button
+                    className="btn btn-small btn-danger-ghost"
+                    disabled={busy === p.id}
+                    onClick={() => setDropping(p)}
+                    title={t("Delete every ticked tag of this set from all comics and ignore them from now on")}
+                  >
+                    <Ban size={14} /> {t("Delete the whole set and ignore")}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </FoldedList>
       )}
       {proposals && !proposals.length && <p className="muted small">{t("No duplicate tags waiting for review.")}</p>}
       {!!merges?.length && (
         <>
           <div className="strong small mt">{t("Recent merges")}</div>
-          <ul className="tag-merge-log small">
-            {merges.map((m) => (
-              <li key={m.id} className={m.undone_at ? "muted" : undefined}>
-                <span className="grow">
-                  {m.members.join(", ")} → <span className="strong">{m.target}</span> · {t("{n} comics", { n: m.comics })}
-                  {m.undone_at && <> · {t("undone")}</>}
-                </span>
-                {!m.undone_at && (
-                  <button className="btn btn-small btn-ghost" onClick={() => setUndoing(m)}>
-                    <Undo2 size={14} /> {t("Undo")}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+          <FoldedList id="tag-merges" count={merges.length}>
+            <ul className="tag-merge-log small">
+              {merges.map((m) => (
+                <li key={m.id} className={m.undone_at ? "muted" : undefined}>
+                  <span className="grow">
+                    {m.members.join(", ")} → <span className="strong">{m.target}</span> · {t("{n} comics", { n: m.comics })}
+                    {m.undone_at && <> · {t("undone")}</>}
+                  </span>
+                  {!m.undone_at && (
+                    <button className="btn btn-small btn-ghost" onClick={() => setUndoing(m)}>
+                      <Undo2 size={14} /> {t("Undo")}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </FoldedList>
         </>
       )}
       {dropping && (
