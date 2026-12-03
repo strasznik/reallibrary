@@ -86,3 +86,16 @@ export function splitLead(text: string): [string, string] {
   }
   return uncut(text);
 }
+
+const HEADLINE = 100;
+
+/** The dialog's one-line headline of a change note and whether a tap unfolds more. A note with a lead shows the lead
+ *  and unfolds the rest; a long note without a place to cut shows its start (cut at a word, "…") and unfolds the whole
+ *  text; a short note is all headline. ``body`` is what the unfolded part shows. */
+export function headline(text: string): { head: string; body: string } {
+  const [lead, rest] = splitLead(text);
+  if (lead) return { head: lead, body: rest };
+  if (text.length <= HEADLINE) return { head: text, body: "" };
+  const cut = text.lastIndexOf(" ", HEADLINE);
+  return { head: text.slice(0, cut > 40 ? cut : HEADLINE).replace(/[\s,;:(–-]+$/, "") + "…", body: text };
+}

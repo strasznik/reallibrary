@@ -4496,6 +4496,23 @@ tr.clickable {
 .whats-new-fixes {
   margin-top: 0.8rem;
 }
+.whats-new-note > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.whats-new-note > summary::-webkit-details-marker {
+  display: none;
+}
+.whats-new-note > summary::after {
+  content: " ›";
+  color: var(--fg-muted);
+}
+.whats-new-note[open] > summary::after {
+  content: " ⌄";
+}
+.whats-new-body {
+  margin-top: 0.25rem;
+}
 .whats-new-fixes summary {
   cursor: pointer;
   font-weight: 600;

@@ -3,7 +3,7 @@
 // Run: node scripts/test-whats-new.mjs (Node 24 runs the TypeScript module directly: its types are stripped.)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { opensByItself, splitLead } from "../src/whatsNew.ts";
+import { headline, opensByItself, splitLead } from "../src/whatsNew.ts";
 
 // --- when it opens by itself
 assert.equal(opensByItself(undefined), false);
@@ -73,3 +73,14 @@ for (const name of ["../../HISTORY.md", "../../HISTORY.pl.md"]) {
 }
 
 console.log("whats-new: ok");
+
+// --- the headline (one bold line per note, a tap unfolds the rest)
+assert.deepEqual(headline("Saved views: keep a layout under a name."), { head: "Saved views:", body: "keep a layout under a name." });
+assert.deepEqual(headline("Short note without a cut"), { head: "Short note without a cut", body: "" });
+{
+  const long = "word ".repeat(60).trim();
+  const h = headline(long);
+  assert.ok(h.head.endsWith("…") && h.head.length <= 101, h.head);
+  assert.equal(h.body, long);
+}
+console.log("headline: ok");

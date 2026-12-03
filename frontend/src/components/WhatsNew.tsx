@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { api, type AuthStatus } from "../api";
 import { t, useLang } from "../i18n";
-import { opensByItself, splitLead, type WhatsNewData, type WhatsNewEntry, type WhatsNewVersion } from "../whatsNew";
+import { headline, opensByItself, type WhatsNewData, type WhatsNewEntry, type WhatsNewVersion } from "../whatsNew";
 import { inlineMarkdown } from "./InlineMarkdown";
 import Modal from "./Modal";
 
@@ -18,20 +18,24 @@ export function openWhatsNew(): void {
   window.dispatchEvent(new Event(OPEN_EVENT));
 }
 
-function Note({ entry, lead }: { entry: WhatsNewEntry; lead: boolean }) {
-  const [first, rest] = lead ? splitLead(entry.text) : ["", entry.text];
+function Note({ entry }: { entry: WhatsNewEntry }) {
+  // one bold line per change; a tap unfolds the rest (long HISTORY lines filled a phone screen each)
+  const { head, body } = headline(entry.text);
+  const points = entry.points.length > 0 && (
+    <ul>
+      {entry.points.map((pt, j) => (
+        <li key={j}>{inlineMarkdown(pt)}</li>
+      ))}
+    </ul>
+  );
+  if (!body && !points) return <li><strong>{inlineMarkdown(head)}</strong></li>;
   return (
     <li>
-      {first && <strong>{inlineMarkdown(first)}</strong>}
-      {first && rest && " "}
-      {rest && inlineMarkdown(rest)}
-      {entry.points.length > 0 && (
-        <ul>
-          {entry.points.map((pt, j) => (
-            <li key={j}>{inlineMarkdown(pt)}</li>
-          ))}
-        </ul>
-      )}
+      <details className="whats-new-note">
+        <summary><strong>{inlineMarkdown(head)}</strong></summary>
+        {body && <div className="whats-new-body">{inlineMarkdown(body)}</div>}
+        {points}
+      </details>
     </li>
   );
 }
@@ -58,7 +62,7 @@ function VersionNotes({ v, heading }: { v: WhatsNewVersion; heading: boolean }) 
           )}
           <ul className="whats-new-list">
             {v.features.map((e, i) => (
-              <Note key={i} entry={e} lead />
+              <Note key={i} entry={e} />
             ))}
           </ul>
         </>
@@ -71,7 +75,7 @@ function VersionNotes({ v, heading }: { v: WhatsNewVersion; heading: boolean }) 
           </summary>
           <ul className="whats-new-list small">
             {v.fixes.map((e, i) => (
-              <Note key={i} entry={e} lead={false} />
+              <Note key={i} entry={e} />
             ))}
           </ul>
         </details>
