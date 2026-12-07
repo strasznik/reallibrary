@@ -141,6 +141,9 @@ player and an honest picture of what you own, *without ever taking anything away
 - **OPDS 1.2** catalog with page streaming for Panels, Chunky, KOReader and others (per-device keys).
 - **Now reading API** for Home Assistant or an e-paper screen: what you read now, how far, and its cover
   ([docs/NOW_READING.md](docs/NOW_READING.md)).
+- **AI clients (MCP)**, off by default: an AI app you run yourself (Claude Code, Codex CLI, LM Studio) searches
+  your library and, with a key that allows changes, edits metadata, tags, lists and reading state for you; every
+  change is logged ([docs/mcp.md](docs/mcp.md)).
 - **Download** the original file.
 - **EPUB copy of a PDF book** on your click: paragraphs, chapters and a table of contents, footnotes as end notes,
   pictures and the cover rebuilt from the PDF's text into a reflowing e-book, saved next to the PDF as the book's main
@@ -413,6 +416,7 @@ following the terms of each service you switch on. What each feature sends:
 | Send to Kindle | Your own mail server (SMTP) | The book or article file, to your Kindle address | Only with a mail server set up and only when you send |
 | YouTube section (**experimental**, off by default) | YouTube, through [yt-dlp](https://github.com/yt-dlp/yt-dlp) (its JavaScript runtime, deno, runs YouTube's player code locally) | The video's address; with an uploaded cookies file, that YouTube session | Only when an administrator saves a video (the address field, the bookmarklet's Save) or presses *Retry*. It **downloads the video**: this may be against YouTube's terms and, depending on the video and where you live, the law; check both, you are responsible. Off with *Download videos from YouTube* |
 | Saved articles | The site of the page you save, and the hosts of its pictures (public addresses only) | A plain request for that page and its pictures, without your cookies or sign-in, with a User-Agent naming the app ("RealLibrary article saver"); nothing about you or the install | Only when you save a page (the address field or the bookmarklet's Save); never again later, never its links. Off with *Fetch saved pages and their pictures* (the bookmarklet then keeps only what your browser sent) |
+| AI clients (MCP, **off by default**) | Whatever AI app you connect yourself (Claude Code, Codex CLI, LM Studio ...) and the AI service that app uses | The server sends nothing out: your AI app asks, and gets library data back (titles, series, descriptions, tags, people, file names, reading state, lists); that app passes it on to its AI service. With a key that allows changes the AI can also edit metadata, tags, lists and reading state (every change is logged). Text from your items and articles can contain instructions meant for the AI ([docs/mcp.md](docs/mcp.md)) | Only when an administrator switches on "AI clients (MCP)" (`mcp_enabled`) and a user makes a key in Account; revoke the key or switch it off to stop it |
 | "Search on ..." links | Only the sites you configure (default ComicVine and AniList) | Nothing by the server: they are plain links your browser opens | Edit or remove them in *Admin → Search links* |
 | API documentation (`/api/docs`, admins only) | `cdn.jsdelivr.net` (Swagger UI) and `fastapi.tiangolo.com` (its icon) | Your **browser** loads the page's scripts and styles | Only when an admin opens that page |
 
@@ -573,6 +577,7 @@ API docs (OpenAPI) are served at `/api/docs`.
 - [`docs/settings.md`](docs/settings.md) and [`docs/setup.md`](docs/setup.md): every setting, and the first-run
   wizard.
 - [`docs/MOVING.md`](docs/MOVING.md): moving a library to another folder or disk.
+- [`docs/mcp.md`](docs/mcp.md): connecting an AI client (Claude Code, Codex CLI, LM Studio) through MCP.
 - [`demo/README.md`](demo/README.md): the demo library of the screenshots (public-domain works) and the script that
   fetches it.
 - [`CLAUDE.md`](CLAUDE.md): a short guide for AI coding agents working on this repository.

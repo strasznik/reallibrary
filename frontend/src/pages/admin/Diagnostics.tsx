@@ -178,6 +178,8 @@ interface LogEntry {
 
 const STATUS_ICON = { ok: CircleCheck, warning: TriangleAlert, error: CircleX, info: Info };
 
+// 1.7: the log lines of AI clients: every change ("MCP <tool> key=... old=... new=...") and every refused call
+const MCP_FILTER = "MCP";
 const STATUS_TEXT = { ok: "OK", warning: "Warning", error: "Problem", info: "Info" };
 
 // human labels for the disk-access counters (kinds come from the server)
@@ -490,8 +492,9 @@ function Diagnostics() {
     queryKey: ["health"],
     queryFn: () => api.get<HealthCheck[]>("/admin/health"),
   });
+  // 1.7: ?log=mcp (the MCP switch's "What the AI changed") opens the log filtered to the AI clients' lines
   const [level, setLevel] = useState("INFO");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(() => (new URLSearchParams(window.location.search).get("log") === "mcp" ? MCP_FILTER : ""));
   const [live, setLive] = useState(true);
   const { data: logs } = useQuery({
     queryKey: ["logs", level, q],
@@ -581,7 +584,7 @@ function Diagnostics() {
         <NavLink to="/admin/tools#tools-repair">{t("Repairs (missing files, cleanups, books outside Books, detecting languages again): Tools")}</NavLink>
       </p>
 
-      <section className="panel">
+      <section className="panel" id="logs">
         <div className="row gap-s wrap center-v mb">
           <div className="panel-title grow" style={{ margin: 0 }}>
             {t("Logs")}
@@ -593,6 +596,16 @@ function Diagnostics() {
             <option value="ERROR">ERROR</option>
           </select>
           <input className="log-search" placeholder={t("Filter…")} value={q} onChange={(e) => setQ(e.target.value)} />
+          <button
+            className={cx("btn btn-small", q === MCP_FILTER && "active")}
+            onClick={() => {
+              setLevel("INFO");
+              setQ(q === MCP_FILTER ? "" : MCP_FILTER);
+            }}
+            title={t("What AI clients changed or were refused (MCP)")}
+          >
+            {t("AI changes")}
+          </button>
           <label className="check small">
             <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> {t("Live")}
           </label>

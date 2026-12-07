@@ -268,6 +268,9 @@ def _defaults() -> dict[str, Any]:
         "track_new_volumes": True,
         # 1.3: once a day the latest release of the app on GitHub (services/update_check.py); off: never asked
         "update_check": True,
+        # 1.7: the MCP endpoint for AI clients (api/mcp.py, /mcp): off = 404, no key works; on: keys made in Account
+        # ("AI clients") read the library and, with "allow changes", edit metadata, tags, lists and reading state
+        "mcp_enabled": False,
         # saved articles (services/articles.py): the server fetches a page and its pictures when the user saves one
         # (the URL field, the bookmarklet); off: no outgoing request at all, only what the browser sent is kept
         "article_fetch": True,

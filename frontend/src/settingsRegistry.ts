@@ -112,6 +112,7 @@ const ROWS: Row[] = [
   ["series_descriptions_daily", "Series descriptions by the AI, per day", "At most this many AI questions a day for the bulk “Series descriptions” (Tools); texts from ComicVine's cache do not count.", "ai-details"],
   ["author_bios_daily", "Author notes by the AI in the background, per day", "0 = only when you click “Write with AI” on an author's page", "ai-details"],
   [null, "AI usage and cost", "Tokens and cost per provider and model, and the prices behind the cost.", "ai-details", "ai-usage"],
+  ["mcp_enabled", "AI clients (MCP)", "An AI app you run yourself (Claude Code, Codex CLI, LM Studio ...) connects to the address /mcp with a key each user makes in Account, searches the library and, with a key that allows changes, edits it. Off: the address does not exist and no key works.", "ai-details"],
 
   // --- Advanced: ComicVine - limits (both budgets stay) ---------------------------------------------------------------------
   ["comicvine_hourly_total", "ComicVine requests per hour", "At most this many ComicVine requests in one hour, all kinds together and yours by hand too (10–190, default 150). ComicVine blocks a key that asks too much; a lower number fills new comics more slowly.", "comicvine-limits"],
@@ -243,6 +244,7 @@ export const KEYWORDS: Record<string, string> = {
   web_search_job_shares: "quota budget percent jobs internet budżet procent zadania",
   series_descriptions_daily: "limit quota llm limit dzienny opisy serii",
   author_bios_daily: "biography authors writers llm biografie autorzy pisarze limit dzienny",
+  mcp_enabled: "mcp model context protocol claude code codex lm studio assistant agent api klient asystent agent",
   "ai-usage": "cost price tokens billing money spending llm koszt cena ceny tokeny opłaty wydatki zużycie",
 
   // Advanced: ComicVine limits

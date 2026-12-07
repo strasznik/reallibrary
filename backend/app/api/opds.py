@@ -22,7 +22,8 @@ from sqlalchemy.orm import Session, aliased
 
 from ..config import APP_NAME
 from ..db import get_db
-from ..models import FMT_ATTACHMENT, ROLE_ATTACHMENT, ROLE_FORMAT, ApiKey, Comic, Library, ReadProgress, Series, User, utcnow
+from ..models import (FMT_ATTACHMENT, KEY_SCOPE_OPDS, ROLE_ATTACHMENT, ROLE_FORMAT, ApiKey, Comic, Library, ReadProgress,
+                      Series, User, utcnow)
 from ..security import current_user, current_user_optional
 from ..services import images, pages
 from ..services.archive import ArchiveError
@@ -68,6 +69,12 @@ def lan_hash(user_id: int, password: str) -> str:
 LAN_MIN, LAN_MAX = 4, 64
 
 
+def reading_app_key():
+    """1.7: the keys of reading apps (OPDS, KOSync / CrossPoint Sync, now reading); a row made before the scope column
+    has none. An AI client's key (scope "mcp", api/mcp.py) never opens the catalog, the files or the sync."""
+    return or_(ApiKey.scope.is_(None), ApiKey.scope == KEY_SCOPE_OPDS)
+
+
 def lan_key_user(db: Session, username: str, password: str, request: Request) -> User | None:
     """0.70: the user whose LAN-only password this is, only from a private address (services/client_ip.py)."""
     from ..services.client_ip import is_lan
@@ -77,7 +84,7 @@ def lan_key_user(db: Session, username: str, password: str, request: Request) ->
     user = db.scalar(select(User).where(func.lower(User.username) == username.strip().lower()))
     if user is None:
         return None
-    row = db.scalar(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.lan_only.is_(True),
+    row = db.scalar(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.lan_only.is_(True), reading_app_key(),
                                          ApiKey.key_hash == lan_hash(user.id, password)))
     if row is None or not is_lan(request):
         return None
@@ -90,7 +97,7 @@ def lan_key_user(db: Session, username: str, password: str, request: Request) ->
 
 
 def _user_for_key(db: Session, key: str, request: Request | None = None) -> User | None:
-    row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(key.strip())))
+    row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(key.strip()), reading_app_key()))
     if row is None:
         return None
     if request is not None:  # a key for an e-paper reader opens only the file types it reads (".epub")
@@ -643,7 +650,8 @@ def _key_dict(k: ApiKey) -> dict:
 
 @keys_router.get("")
 def list_keys(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    return [_key_dict(k) for k in db.scalars(select(ApiKey).where(ApiKey.user_id == user.id).order_by(ApiKey.id))]
+    return [_key_dict(k) for k in db.scalars(select(ApiKey).where(ApiKey.user_id == user.id, reading_app_key())
+                                             .order_by(ApiKey.id))]
 
 
 @keys_router.post("")
@@ -672,7 +680,7 @@ def create_key(body: KeyIn, db: Session = Depends(get_db), user: User = Depends(
 @keys_router.delete("/{key_id}")
 def delete_key(key_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
     row = db.get(ApiKey, key_id)
-    if row is None or row.user_id != user.id:
+    if row is None or row.user_id != user.id or (row.scope or KEY_SCOPE_OPDS) != KEY_SCOPE_OPDS:
         raise HTTPException(404, "Key not found")
     db.delete(row)
     db.commit()

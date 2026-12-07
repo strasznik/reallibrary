@@ -4,6 +4,7 @@ import { bookmarklet } from "../articleBookmarklet";
 import { api, ApiError, type Library } from "../api";
 import { useUser } from "../App";
 import DeviceKeys from "../components/DeviceKeys";
+import McpKeys from "../components/McpKeys";
 import HighlightsPanel from "../components/HighlightsPanel";
 import ReaderDelivery from "../components/ReaderDelivery";
 import { useToast } from "../components/Toast";
@@ -104,6 +105,7 @@ export default function AccountPage() {
       <ReaderDelivery />
       <SaveButtonCard />
       <DeviceKeys />
+      <McpKeys />
       <HighlightsPanel />
       <section className="panel">
         <div className="panel-title">{t("On a tablet")}</div>

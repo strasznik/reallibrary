@@ -7,6 +7,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Features
+- Klienci AI (MCP), domyślnie wyłączeni: administrator włącza Admin → Ustawienia → AI - szczegóły → „Klienci AI (MCP)”, a każdy użytkownik tworzy klucz w Konto → Klienci AI (MCP); aplikacja AI, którą sam uruchamiasz (Claude Code, Codex CLI, LM Studio), łączy się wtedy z `/mcp` na porcie aplikacji z kluczem w nagłówku `Authorization: Bearer`. Przeszukuje bibliotekę, czyta pozycje i serie (z brakującymi numerami), to, co czytasz, Twoje listy i tagi, a administratorom pokazuje, co czeka w Dumpie; żeby odpowiedzieć, nigdy nie budzi dysku biblioteki. Z kluczem utworzonym z „Pozwól na zmiany” edytuje też metadane i tagi pozycji (administratorzy), stan czytania, kolejkę, ulubione i półki, tak jak edytory aplikacji: nigdy nie przenosi, nie zmienia nazwy ani nie usuwa pliku, nigdy nie akceptuje z Dumpa, zostawia pola ustawione przez Ciebie ręcznie, a każda zmiana trafia do logu ze starą wartością (Admin → Diagnostyka → Logi → „Zmiany AI”). Otwarte strony odświeżają się same po takiej zmianie. Przełącznik i „Pozwól na zmiany” ostrzegają, że AI czyta teksty z Twoich pozycji i artykułów, a one mogą zawierać polecenia skierowane do niego. Zobacz `docs/mcp.md`.
+
 ## 1.6 (2026-12-03)
 
 ### Features

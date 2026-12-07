@@ -7,6 +7,7 @@ import { Link, NavLink, useLocation } from "react-router";
 import { api, type AiKind, type AiProviderEntry, type Library, type Settings, type SystemInfo } from "../../api";
 import { AI_KIND_LABELS } from "../../components/AiProviderChooser";
 import AiUsagePanel from "../../components/AiUsagePanel";
+import { McpWarning } from "../../components/McpKeys";
 import SmtpPanel from "../../components/SmtpPanel";
 import WatchLaterSettings from "../../components/WatchLaterSettings";
 import { Confirm } from "../../components/Modal";
@@ -795,6 +796,14 @@ function AiDetails({ s, save }: { s: Settings; save: SaveSettings }) {
       <WebSearchShares s={s} save={save} />
       <NumberSetting {...reg("series_descriptions_daily", "ai-details")} value={s.series_descriptions_daily ?? 100} onSave={(v) => save({ series_descriptions_daily: v })} />
       <NumberSetting {...reg("author_bios_daily", "ai-details")} value={s.author_bios_daily ?? 20} onSave={(v) => save({ author_bios_daily: v })} />
+      <Toggle {...reg("mcp_enabled", "ai-details")} checked={!!s.mcp_enabled} onChange={(v) => save({ mcp_enabled: v })} />
+      <div className="sub-setting">
+        <McpWarning />
+        <p className="muted small">
+          <Link to="/account#ai-clients">{t("Keys: Account → AI clients (MCP)")}</Link> ·{" "}
+          <Link to="/admin/diagnostics?log=mcp#logs">{t("What the AI changed: the log")}</Link>
+        </p>
+      </div>
       <p className="muted small">{t("Claude Pro/Max subscriptions cannot be used by other apps (Anthropic's terms) — use an API key.")}</p>
       {providers.length > 0 ? <AiUsagePanel /> : <p className="muted small" id="ai-usage">{t("AI usage and cost appear once an AI provider is set up.")}</p>}
     </>

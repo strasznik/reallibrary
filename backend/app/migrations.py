@@ -134,6 +134,8 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("comics", "quality_owner", "VARCHAR(16)"),
     ("comics", "version_default", "BOOLEAN DEFAULT 0"),
     ("api_keys", "lan_only", "BOOLEAN DEFAULT 0"),  # 0.70: a short LAN-only password
+    ("api_keys", "scope", "VARCHAR(8) DEFAULT 'opds'"),  # 1.7: "opds" (reading apps) or "mcp" (AI clients)
+    ("api_keys", "allow_write", "BOOLEAN DEFAULT 0"),  # 1.7: an MCP key that may change the database
     ("trash_items", "audiobook_id", "INTEGER"),  # an audiobook in the trash (services/audiobooks.py)
     ("audiobooks", "skipped_json", "TEXT DEFAULT '[]'"),  # empty tracks left out of an audiobook
     ("audiobooks", "web_cover_json", "TEXT"),  # a cover looked for online (services/audiobook_covers.py)

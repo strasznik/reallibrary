@@ -33,6 +33,7 @@ import { useLang } from "../i18n";
 import { useTheme, type ThemeChoice } from "../theme";
 import { cx } from "../util";
 import { refreshAfterJobs } from "../jobRefresh";
+import { DATA_CHANGED_EVENT, refreshAfterDataChange } from "../dataVersion";
 import AppFooter from "./AppFooter";
 import JobsDock from "./JobsDock";
 import ServiceAlerts from "./ServiceAlerts";
@@ -121,6 +122,13 @@ export default function Layout() {
     queryFn: () => api.get<Job[]>("/jobs/active"),
     // no interval here: JobsDock polls this same query, a second timer would only double the requests
   });
+
+  // 1.7: an AI client changed items, tags, lists or reading state (MCP): refresh what it can have changed
+  useEffect(() => {
+    const onChange = () => refreshAfterDataChange(qc);
+    window.addEventListener(DATA_CHANGED_EVENT, onChange);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, onChange);
+  }, [qc]);
 
   // When background work finishes, refresh what the user is looking at: 0.36, only what the job types that ran
   // can have changed (jobRefresh.ts), not every query on the screen

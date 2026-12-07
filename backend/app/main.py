@@ -12,13 +12,13 @@ from . import install_language, iostats, jobs, settings_store, setup_state
 from .compression import ImmutableAssets, TextGZip
 from .http_guards import BodyLimit, SecurityHeaders
 from .api import (admin, articles, audiobooks, auth, books, comics, crosspoint, extras, kosync, library, library_moves,
-                  lists, manage, now_reading, opds, own_files, plans, podcasts, reader, reading, saved_views, setup,
-                  video_subtitles, video_youtube, videos, watch_later)
+                  lists, manage, mcp, now_reading, opds, own_files, plans, podcasts, reader, reading, saved_views,
+                  setup, video_subtitles, video_youtube, videos, watch_later)
 from .config import APP_NAME, APP_VERSION, get_config
 from .db import create_schema, init_engine, session_scope
 from .models import KIND_ARTBOOK, KIND_COMIC, Library, User
 from .security import require_admin
-from .services import write_guard
+from .services import data_version, write_guard
 from .services.client_ip import ForwardedHeaders
 from .services.library import (
     add_audiobooks_library,
@@ -638,7 +638,11 @@ async def csrf_guard(request: Request, call_next):
             return await call_next(request)
         finally:
             iostats.reset_source(token)
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        # 1.7: changed by an AI client (api/mcp.py): open pages refresh what it can have changed (memory only)
+        response.headers[data_version.HEADER] = data_version.current()
+    return response
 
 
 # 0.36: JSON, JS, CSS and HTML gzipped (compression.py: never images, files, streams, OPDS or range requests).
@@ -655,7 +659,7 @@ for router in (auth.router, library.router, comics.router, manage.router, admin.
                plans.router, kosync.router, crosspoint.router, books.router, reader.router, reading.router,
                audiobooks.router, videos.router, video_subtitles.router, video_youtube.router, own_files.router,
                lists.router, setup.router, library_moves.router, podcasts.router, articles.router,
-               saved_views.router, watch_later.router):  # setup (the first-run wizard)  # audiobooks  # 0.56: books.router (authors, cycles)  # lists
+               saved_views.router, watch_later.router, mcp.router, mcp.keys_router):  # setup (the first-run wizard)  # audiobooks  # 0.56: books.router (authors, cycles)  # lists
     app.include_router(router)
 opds.mount(app)
 
@@ -720,11 +724,16 @@ def odps_alias(rest: str, request: Request):
 
 # paths of the reader protocols (OPDS, KOSync/CrossPoint Sync): never the app's HTML page, which a reader cannot parse
 _PROTOCOL_PREFIXES = ("api/", "opds", "odps", "kosync")
+# 1.7: the MCP endpoint (its own route answers; a client that probes OAuth discovery after a 401 gets a plain 404
+# instead of the app's page)
+_PROTOCOL_PATHS = ("mcp", "mcp/", ".well-known/oauth-protected-resource", ".well-known/oauth-authorization-server",
+                   ".well-known/openid-configuration")
 
 
 @app.get("/{full_path:path}", include_in_schema=False)
 def spa(full_path: str):
-    if full_path.lower().startswith(_PROTOCOL_PREFIXES):
+    lowered = full_path.lower()
+    if lowered.startswith(_PROTOCOL_PREFIXES) or lowered.split("?")[0].startswith(_PROTOCOL_PATHS):
         return JSONResponse({"detail": "Not Found"}, status_code=404)
     candidate = (_static / full_path).resolve()
     if full_path and candidate.is_file() and _static.resolve() in candidate.parents:

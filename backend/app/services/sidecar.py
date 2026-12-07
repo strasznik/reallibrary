@@ -120,7 +120,12 @@ def build(comic: Comic, library_kind: str) -> dict:
 
 def write(comic: Comic, library_kind: str) -> bool:
     """Writes the sidecar if its content changed. Returns True when written. Never in an in-place library: there the
-    database is the only store (its backups cover it) and nothing is added next to the user's files."""
+    database is the only store (its backups cover it) and nothing is added next to the user's files. 1.7: never
+    inside ``db_only.scope()`` (an AI client's change: the database only)."""
+    from . import db_only
+
+    if db_only.active():
+        return False
     path = sidecar_path(comic.path)
     from .write_guard import writes_allowed
 

@@ -818,9 +818,13 @@ class TrashItem(Base):
     hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
+KEY_SCOPE_OPDS, KEY_SCOPE_MCP = "opds", "mcp"
+
+
 class ApiKey(Base):
     """Per-device key for OPDS clients (Panels, Chunky, KOReader…): used as the
-    password with HTTP Basic auth, or in the URL. Only a hash is stored."""
+    password with HTTP Basic auth, or in the URL. Only a hash is stored. 1.7: also the keys of AI clients
+    (``scope`` "mcp", sent as ``Authorization: Bearer``; api/mcp.py)."""
 
     __tablename__ = "api_keys"
 
@@ -838,6 +842,12 @@ class ApiKey(Base):
     # 0.70: a short password the user chose instead of a generated key; accepted only from a private (LAN)
     # address (services/client_ip.py) and only with the user name (OPDS Basic auth, KOSync/CrossPoint headers)
     lan_only: Mapped[bool] = mapped_column(Boolean, default=False)
+    # what the key opens: "opds" (reading apps: OPDS, KOSync / CrossPoint Sync, now reading; NULL in rows made before
+    # the column = "opds") or "mcp" (an AI client, api/mcp.py). A key never opens the other one's endpoints.
+    scope: Mapped[str | None] = mapped_column(String(8), default=KEY_SCOPE_OPDS)
+    # an "mcp" key may change the database through the write tools (metadata, tags, lists, reading state); off:
+    # read-only tools only. Chosen when the key is made, never changed later (a new key is made instead)
+    allow_write: Mapped[bool] = mapped_column(Boolean, default=False)
 
     user: Mapped[User] = relationship()
 

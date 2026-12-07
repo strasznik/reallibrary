@@ -89,5 +89,11 @@ files. Use the sample library (`scripts/make_sample_library.py`) or the DEV envi
   channel, a feed, another site or a periodic check, never again unasked. The README says plainly that it may be
   against YouTube's terms and the law and that the user is responsible. Do not widen it (other sites, playlists,
   subscriptions, automatic downloads) without the same kind of decision.
+- **AI clients through MCP may change the library (maintainer's decision, 1.7):** the one exception to "the app proposes,
+  the user decides" and "AI never applies anything by itself". Off by default (`mcp_enabled`); a key changes anything
+  only when the user made it with "allow changes"; the write tools change database state a user can change in the
+  interface, through the same services, and log every change with its old value; they never touch files, the Dump,
+  the trash, settings, users, keys or jobs (`api/mcp.py`, `services/mcp_tools.py`, `docs/mcp.md`). Do not widen it
+  without the same kind of decision.
 - Do not bump `VERSION` in a feature change; releases move the Unreleased entries under a new version heading.
 - Branches: features and fixes go to `next` (topic branches off it are fine); `main` only receives releases.

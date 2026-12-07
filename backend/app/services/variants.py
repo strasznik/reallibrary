@@ -420,7 +420,11 @@ def _library_root(db: Session, path: Path) -> Path | None:
 def follow_all(db: Session) -> int:
     """``follow`` for every series with variant covers (a handful of rows; files move only when out of place).
     The user's own notes and files (``own_files.follow_all``) follow their series and items too: every
-    place that moves series folders calls this."""
+    place that moves series folders calls this. 1.7: nothing inside ``db_only.scope()`` (no file moves)."""
+    from . import db_only
+
+    if db_only.active():
+        return 0
     moved = 0
     for series_id in set(db.scalars(select(VariantCover.series_id).where(VariantCover.trashed.is_(False)))):
         series = db.get(Series, series_id)

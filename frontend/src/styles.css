@@ -2414,6 +2414,11 @@ pre.example {
   overflow-x: auto;
   margin: 0.3rem 0 0;
 }
+/* 1.7: an AI client's set-up text (Account -> AI clients): wraps on a phone instead of scrolling sideways */
+pre.mcp-snippet {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 textarea.mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.85rem;

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import ApiKey, Comic, KoSyncProgress, ReadProgress, User, utcnow
 from ..services.kosync import find_comic, usable
+from .opds import reading_app_key
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +70,8 @@ def sync_user(request: Request, db: Session = Depends(get_db)) -> User:
         raise KoError(429, 2001, "Too many wrong passwords; try again in a few minutes")
     if name and key_md5:
         rows = db.scalars(select(ApiKey).join(User, User.id == ApiKey.user_id)
-                          .where(ApiKey.sync_md5 == key_md5, func.lower(User.username) == name))
+                          .where(ApiKey.sync_md5 == key_md5, func.lower(User.username) == name,
+                                 reading_app_key()))  # 1.7: never an AI client's key (api/mcp.py)
         for row in rows:
             if row.lan_only and not is_lan(request):
                 continue  # 0.70: a short password works only at home

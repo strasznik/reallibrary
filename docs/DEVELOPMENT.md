@@ -86,6 +86,10 @@ pages, manga, e-books, Dump items) to point a dev instance at.
   long press on a touch screen), `ui_phone_overflow.py` (no page
   scrolls sideways at 360/412 px in the Polish UI; `RC_FONT_SCALE=1.3` tries Android text scaling; long words need
   `overflow-wrap: anywhere` and `min-width: 0` in flex/grid children).
+- The MCP endpoint with a real client: `MCP_KEY=<key> uv run scripts/mcp_conformance.py http://localhost:8765/mcp`
+  connects with the official MCP Python SDK (a development dependency of the script only, never in
+  `requirements.txt`) in the `auto`, the modern and the legacy (`initialize`) way, lists the tools and calls a few;
+  `--write` also checks a write tool (a test instance only). `tests/test_mcp.py` covers the rest without the SDK.
 - Browsing never touches the collection: `test_v0_70_browse_no_disk.py` patches `os.stat`/`scandir`/`open` and walks
   Home, library, series, tags, search, authors, books and covers. Keep it passing.
 
@@ -361,7 +365,8 @@ These are the rules the app is built around. A change that breaks one needs a ve
 - **Proposals, not automation.** Descriptions from ComicVine or AI, single fields from ComicVine and AI metadata are
   shown for approval and saved only by the user. Bulk fills (`fill_creators`, `fill_descriptions`) write pending rows to
   the `proposals` table; Admin → Updates lists them and only "Apply" writes them. AI endpoints only return suggestions;
-  the UI applies ticked fields.
+  the UI applies ticked fields. One deliberate exception, the maintainer's decision of 1.7: an AI client connected through MCP
+  (below, "AI never applies anything by itself") applies its changes directly.
 - **Files first, ComicVine second.** Metadata priority, low to high: folders → file name → ComicInfo.xml → sidecar →
   ComicVine → manual edits. Fields edited by hand are locked (`locked_fields_json`) and never overwritten. Automatic
   "ComicVine first" matches replace file-derived series, number, title, dates, publisher and summary only with the
@@ -406,7 +411,18 @@ These are the rules the app is built around. A change that breaks one needs a ve
   quality versions per format (`services/book_versions.py`). Duplicate detection must never trash an alternate format,
   a version or an attachment.
 - **AI never applies anything by itself** (except where the user's own click asks for it, such as "AI Assist" on a
-  Dump frame, which then shows an Undo). Keys never leave the server (`has_key`/`key_hint`).
+  Dump frame, which then shows an Undo). Keys never leave the server (`has_key`/`key_hint`). One deliberate exception,
+  the maintainer's decision of 1.7, taken knowingly (an AI can be wrong, and text in the library's items and articles
+  can carry instructions meant for it): **AI clients through MCP** (`api/mcp.py`, [mcp.md](mcp.md)). An AI app the
+  user runs and talks to (Claude Code, Codex CLI, LM Studio) may change the library directly with a key the user made
+  with "allow changes". Limits that keep it narrow: off by default (`mcp_enabled`, with a warning at the switch and at
+  "allow changes"); read-only keys unless the user ticks it; database state only, the same a user can change in the
+  interface and through the same services (an item's descriptive metadata and tags for administrators; reading state,
+  the queue, favourites and shelves for each user); never a file moved, renamed, deleted or rewritten, never a Dump
+  accept, the trash, settings, users, keys or jobs; fields locked by hand are left alone and the AI's edits add
+  no lock; every change is logged with its old value (Admin → Diagnostics → Logs, "AI changes") so it can be put back.
+  The library data the client reads goes to whatever AI service that client uses (README privacy table). Do not widen
+  it (file actions, Dump accepts, settings, automatic runs without a client asking) without the same kind of decision.
 - **Offline reading** works over plain HTTP (IndexedDB); progress made offline carries `at` and the server keeps the
   newer state. Anything the reader needs offline comes from the stored record.
 - **File names are kept** when filing Dump → library (setting `rename_files`, default off); only the folder comes from
@@ -1291,6 +1307,17 @@ Reading and devices:
   (`services/client_ip.is_lan`), with throttling.
 - `api/now_reading.py` - read-only "now reading" API for home displays (DB + stored covers only;
   [NOW_READING.md](NOW_READING.md)).
+- `api/mcp.py` + `services/mcp_tools.py` - the MCP endpoint for AI clients (`POST /mcp`, off by default: setting
+  `mcp_enabled`; [mcp.md](mcp.md)): Streamable HTTP, stateless JSON answers, the modern protocol (`2026-07-28`,
+  per-request `_meta`, `server/discover`, header checks) and the legacy `initialize` handshake on the same endpoint.
+  Keys are `ApiKey` rows of `scope` "mcp" (`allow_write` chosen when made, `/api/mcp-keys`), sent only as
+  `Authorization: Bearer`; a reading-app key never works there and an MCP key never opens OPDS, KOSync or now reading
+  (`opds.reading_app_key`). Read tools are database-only (`test_mcp.py` walks them with the no-disk patches of
+  `test_v0_70_browse_no_disk`); write tools call the interface's own services inside `services/db_only.scope()` (no
+  sidecar, no ComicInfo.xml job, no file move), log `MCP <tool> ... old=... new=...` to `app.audit` and bump
+  `services/data_version.py` (the `X-Data-Version` header of every `/api/` answer; `frontend/src/dataVersion.ts`
+  refreshes open pages). A new tool keeps these rules and gets a test that reads its result back through the
+  interface's endpoint.
 - `services/offline.py` + `frontend/src/offline.ts` - "Download to browser" (IndexedDB, 8 MB chunks, pages sliced from
   the stored ZIP, offline progress queue); `frontend/public/sw.js` keeps the app shell (HTTPS only).
 - Reader preload: past 80 % the next item is prepared (`?preload=1`), one at a time, yielding the extraction gate.

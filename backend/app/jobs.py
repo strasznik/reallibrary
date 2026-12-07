@@ -3275,7 +3275,12 @@ def _write_comicinfo(ctx: JobContext, params: dict) -> str:
 
 
 def queue_comicinfo(comic_ids: list[int], force: bool = False) -> None:
-    """After edits/matches: embed ComicInfo.xml when the user enabled it (or asked for it)."""
+    """After edits/matches: embed ComicInfo.xml when the user enabled it (or asked for it). 1.7: never inside
+    ``db_only.scope()`` (an AI client's change opens no file)."""
+    from .services import db_only
+
+    if db_only.active():
+        return
     if comic_ids and (force or settings_store.read("write_comicinfo")):
         enqueue("write_comicinfo", {"comic_ids": sorted(set(comic_ids))}, dedupe=False)
 

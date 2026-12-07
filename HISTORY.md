@@ -9,6 +9,9 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- AI clients (MCP), off by default: an administrator switches on Admin → Settings → AI - details → "AI clients (MCP)" and each user makes a key in Account → AI clients (MCP); an AI app you run yourself (Claude Code, Codex CLI, LM Studio) then connects to `/mcp` on the app's port with the key in the `Authorization: Bearer` header. It searches the library, reads items and series (with the missing numbers), what you read, your lists and tags, and for administrators what waits in the Dump; it never wakes a library disk to answer. With a key made with "allow changes" it also edits an item's metadata and tags (administrators), reading state, the read-later queue, favourites and shelves, as the app's own editors do: it never moves, renames or deletes a file, never accepts from the Dump, leaves fields you set by hand alone, and every change is logged with its old value (Admin → Diagnostics → Logs → "AI changes"). Open pages refresh by themselves after such a change. The switch and "allow changes" warn that the AI reads text from your items and articles, which can contain instructions meant for it. See `docs/mcp.md`.
+
 ## 1.6 (2026-12-03)
 
 ### Features

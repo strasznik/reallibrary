@@ -4,6 +4,7 @@ import type { PagesKind } from "./bookPages";
 import type { RunInfo } from "./components/RunInfo";
 import { t } from "./i18n";
 import { serverPattern } from "./serverMessages";
+import { DATA_CHANGED_EVENT, DATA_VERSION_HEADER, noteDataVersion } from "./dataVersion";
 
 export class ApiError extends Error {
   constructor(
@@ -114,6 +115,8 @@ async function send<T>(method: Method, path: string, body?: unknown): Promise<T>
   if (res.status === 401 && !path.startsWith("/auth/")) {
     window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   }
+  // 1.7: an AI client changed the library (MCP): the open page refreshes what it shows (dataVersion.ts)
+  if (noteDataVersion(res.headers.get(DATA_VERSION_HEADER))) window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
   if (!res.ok) {
     let message = `Error ${res.status}`;
     let body: Record<string, unknown> | undefined;
@@ -1272,6 +1275,8 @@ export interface Settings {
   tag_cleanup_batch?: number;
   /** 0.43: web searches per day the AI may run (0 = never) */
   web_search_daily?: number;
+  /** 1.7: the MCP endpoint for AI clients (/mcp; keys in Account) */
+  mcp_enabled?: boolean;
   /** 0.46: the part of the daily web searches each job may use, whole percent (at most 90 together) */
   web_search_job_shares?: Record<string, number>;
   /** the search service for providers without their own (or instead of it); never the key */
