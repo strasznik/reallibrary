@@ -30,6 +30,7 @@ from ..models import (
     KIND_BOOK,
     KIND_MAGAZINE,
     FMT_BOOK,
+    FMT_ANNUAL,
     FMT_ISSUE,
     FMT_ATTACHMENT,
     FMT_STORY_ARC,
@@ -579,6 +580,8 @@ def keeps_own_format(comic: Comic, fmt: str | None) -> bool:
     if fmt == FMT_STORY_ARC or comic.format == FMT_STORY_ARC:
         return True  # a story arc is the file name's word (or the user's pick), never a sibling's
     named = name_format(comic.original_name or comic.file_name)
+    if named == FMT_ANNUAL and fmt != FMT_ANNUAL:
+        return True  # 1.7: "Annual" in the file name: an annual, never the issue (or volume) format of its series
     if named in (FMT_OMNIBUS, FMT_TPB) and fmt and manga_format(fmt, True) != manga_format(named, True) \
             and format_class(fmt) == "collected":
         # 0.70 (an "Omnibus v01" must not be filed as a TPB beside the TPBs): "Omnibus" (or "TPB") in the file

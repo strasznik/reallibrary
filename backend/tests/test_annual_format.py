@@ -161,3 +161,21 @@ def test_a_new_file_named_annual_is_read_as_an_annual(libs):  # noqa: F811
         comic = import_file(db, make_cbz(libs / "Dump" / "Newann Owl Annual 003 (2003).cbz"))
         assert comic.format == FMT_ANNUAL
         assert db.scalar(select(Comic.format).where(Comic.id == comic.id)) == FMT_ANNUAL
+
+
+def test_the_dump_keeps_an_annual_beside_a_series_led_by_issues_and_files_it(libs):  # noqa: F811
+    with session_scope() as db:
+        lib = _comics_lib(db)
+        # an annual series stored as issues (the user locked one: the series lead says "issue")
+        old = _library_issue(db, lib, "Dzlead Annual", "Dzlead Annual 001 (2019).cbz", "1", 2019)
+        lock(old, "format")
+        comic = import_file(db, make_cbz(libs / "Dump" / "Dzlead Annual 002 (2019).cbz"))
+        assert comic.format == FMT_ANNUAL
+        item = organizer.propose(db, comic)
+        db.flush()
+        assert item.format == FMT_ANNUAL and item.series == "Dzlead Annual"
+        organizer.apply_item(db, item, allow_duplicate=True)
+        db.flush()
+        filed = db.get(Comic, comic.id)
+        assert filed.format == FMT_ANNUAL and filed.series_id == old.series_id
+        assert Path(filed.path).name.count("Annual") == 1

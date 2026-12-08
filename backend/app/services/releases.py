@@ -18,9 +18,12 @@ MAX_PER_RUN = 100  # ComicVine allows ~200 requests per resource per hour; the r
 
 def owned_numbers(comics: list[Comic], *, manga: bool) -> set[float]:
     """Numbers the user has. A manga volume (tankobon) is ComicVine's "issue", so it counts even though its
-    format is collected; for comics only single issues compare with the issue list."""
+    format is collected; for comics only single issues compare with the issue list. 1.7: an annual has a numbering
+    of its own (an Annual #2 owns no issue #2) and counts only in a series of nothing but annuals."""
+    annuals_only = all(c.format == "annual" for c in comics)
     return {c.number_value for c in comics if c.number_value is not None
-            and (manga or c.format not in COLLECTED_FORMATS)}
+            and (manga or c.format not in COLLECTED_FORMATS)
+            and (c.format != "annual" or annuals_only)}
 
 
 def compare(issues: list[dict], owned: set[float], today: str) -> tuple[list[dict], list[dict]]:
