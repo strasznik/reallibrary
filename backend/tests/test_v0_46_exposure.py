@@ -22,9 +22,10 @@ def _comics(libs):  # noqa: F811
 def test_dump_comics_are_hidden_from_other_users(libs):  # noqa: F811
     lib_id, dump_id, dump_lib = _comics(libs)
     with _client("expo46-reader", admin=False) as reader, _client("expo46-admin", admin=True) as admin:
-        listed = reader.get(f"/api/comics?library_id={dump_lib}&limit=500").json()
+        # by its name (the shared test database may hold more Dump files than one page)
+        listed = reader.get(f"/api/comics?library_id={dump_lib}&q=Secret%20Pile&limit=500").json()
         assert dump_id not in [c["id"] for c in listed["items"]]
-        assert dump_id in [c["id"] for c in admin.get(f"/api/comics?library_id={dump_lib}&limit=500").json()["items"]]
+        assert dump_id in [c["id"] for c in admin.get(f"/api/comics?library_id={dump_lib}&q=Secret%20Pile&limit=500").json()["items"]]
         for url in (f"/api/comics/{dump_id}", f"/api/comics/{dump_id}/file", f"/api/comics/{dump_id}/cover",
                     f"/api/comics/{dump_id}/pages/0"):
             assert reader.get(url).status_code == 404, url
