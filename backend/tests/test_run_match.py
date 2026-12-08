@@ -216,7 +216,13 @@ def test_volumes_named_like_the_file_pick_the_run_and_the_candidate_files_open(l
         organizer.propose(db, comic)
         db.flush()
         item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
-        run_match.refresh(db, item, comic)
+        # an answer stored before the rule ("several runs fit"): asked again once at start
+        run_match._store(item, {"decision": {"action": "abstain", "series_id": None, "run": None, "strength": "none",
+                                             "reasons": ["several runs fit about as well"], "candidates": [
+                                                 {"run": 2011, "series_id": a_id, "score": 0},
+                                                 {"run": 2014, "series_id": b_id, "score": -1}]}})
+        assert run_match.uncertain(item)
+        assert run_match.refresh_uncertain(db) >= 1
         card = run_match.card(db, item)
         assert not card["uncertain"] and card["target"]["series_id"] == a_id
         assert card["reasons"] == ["it already holds Omnibus v01, v02 of the same name"]

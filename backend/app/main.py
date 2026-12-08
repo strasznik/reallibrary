@@ -220,6 +220,7 @@ def bootstrap() -> None:
     unreadable.remove_check_leftovers()  # 0.39: full-page checks a restart cut short (before any job runs)
     _clean_arc_names()  # 0.69: before any job runs (a scan writes the same tags and sidecars)
     _omnibus_formats()  # 0.70: before any job runs (a scan reads the sidecars it rewrites)
+    _run_choices_once()  # 1.7: before any job runs (an accept reads the answers)
     # With watching on, one startup pass catches changes made while the app was down.
     jobs.start(initial_scan=bool(watch) and not pending)
     _move_thumbs_out_of_data(cfg, thumbs_value)
@@ -341,6 +342,25 @@ def _omnibus_formats() -> None:
                 write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(out["comic_ids"])))))
     except Exception:  # a format fix never stops the app
         log.exception("Cannot fix the omnibus formats")
+
+
+def _run_choices_once() -> None:
+    """1.7: the Dump files waiting for the user's pick of a run are asked again once (``run_match.refresh_uncertain``),
+    so volumes named like the file can decide them. Database only; a pick the user made stays."""
+    from .services import run_match
+
+    key = "run_choices_same_name_17"
+    try:
+        with session_scope() as db:
+            done = settings_store.get_setting(db, "_startup_passes_done") or []
+            if key in done:
+                return
+            asked = run_match.refresh_uncertain(db)
+            settings_store.set_setting(db, "_startup_passes_done", done + [key])
+        if asked:
+            log.info("Dump: %d files waiting for a run choice were asked again", asked)
+    except Exception:  # never stops the app
+        log.exception("Cannot ask the Dump run choices again")
 
 
 def _book_names_once() -> None:

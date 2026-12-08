@@ -603,6 +603,20 @@ def card(db: Session | None, item: OrganizeItem | None) -> dict | None:
     return out
 
 
+def refresh_uncertain(db: Session) -> int:
+    """The Dump proposals waiting for the user's pick of a run (an uncertain answer, no pick yet) are asked again, so
+    a rule added since (volumes named like the file) can answer them. A pick the user made stays. Database only;
+    the number asked again."""
+    rows = db.execute(select(OrganizeItem, Comic).join(Comic, Comic.id == OrganizeItem.comic_id).where(
+        OrganizeItem.status.in_(("proposed", "error")), OrganizeItem.match_json.is_not(None))).all()
+    done = 0
+    for item, comic in rows:
+        if uncertain(item):
+            refresh(db, item, comic)
+            done += 1
+    return done
+
+
 def refresh_title(db: Session, library_id: int, name: str, *, skip: int | None = None) -> int:
     """After an accept: the proposals still in the Dump for the same head title are asked again (the library they
     were decided against has changed). Database only."""
