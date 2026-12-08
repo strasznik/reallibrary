@@ -66,6 +66,9 @@ class Rec:
     volume: int | None = None  # ComicInfo <Volume> when it is a year
     publisher: str | None = None
     pending: bool = False  # its collected list has not been read yet
+    # the line its file is named after ("Example Hero Omnibus v07" -> "examplehero"; ``series_key`` of the parsed
+    # file name), for collected editions only: volumes named alike belong together (``same_name_volumes``)
+    file_line: str = ""
 
     @property
     def collected(self) -> bool:
@@ -508,6 +511,8 @@ def _decide(rec: Rec, series: list[SeriesView], catalogue: dict[int, dict] | Non
                         [(r.start, r.series[0].id if r.series else None, None) for r in runs])
     best, run, why = scored[0]
     if rec.pending and len(scored) > 1:
+        if (named := _same_name_join(rec, [r for _, r, _ in scored], candidates)) is not None:
+            return named
         return Decision("abstain", None, None, "none", ["its collected list has not been read yet"], candidates)
     lead = best - scored[1][0] if len(scored) > 1 else 99
     if len(runs) == 1 and best >= 0 and "single" not in OFF and (run.start is None or not _reprint(rec) or best > 0):
@@ -518,9 +523,65 @@ def _decide(rec: Rec, series: list[SeriesView], catalogue: dict[int, dict] | Non
     # can be compared with the edition's creators or line
     if best >= ENOUGH + (0 if run.series else UNSEEN) and lead >= LEAD:
         return _to_run(rec, runs, run.start, "strong" if best >= ENOUGH + 2 else "medium", why, line, run)
+    if (named := _same_name_join(rec, [r for _, r, _ in scored], candidates)) is not None:
+        return named
     return Decision("abstain", None, run.start if lead >= LEAD else None, "none",
                     ["not enough evidence for one run" if lead >= LEAD else "several runs fit about as well"],
                     candidates)
+
+
+EDITION_LABELS = {"omnibus": "Omnibus", "tpb": "TPB", "story_arc": "Story Arc", "manga": "Vol."}
+
+
+def volumes_label(fmt: str, numbers: list[float]) -> str:
+    """"Omnibus v01–v04", "TPB v02, v05": the numbers as the file names write them."""
+    nums = sorted({n for n in numbers})
+    def v(n: float) -> str:
+        return f"v{int(n):02d}" if float(n).is_integer() else f"v{n:g}"
+    whole = all(float(n).is_integer() for n in nums)
+    if len(nums) > 2 and whole and nums[-1] - nums[0] == len(nums) - 1:
+        text = f"{v(nums[0])}–{v(nums[-1])}"
+    else:
+        text = ", ".join(v(n) for n in nums[:6]) + (", ..." if len(nums) > 6 else "")
+    return f"{EDITION_LABELS.get(fmt, fmt)} {text}"
+
+
+def _same_name_members(rec: Rec, series: list[SeriesView]) -> dict[int, list[Rec]]:
+    if not rec.collected or not rec.file_line:
+        return {}
+    out: dict[int, list[Rec]] = {}
+    for s in series:
+        for m in s.members:
+            if m.collected and m.fmt == rec.fmt and m.file_line == rec.file_line and m.number is not None \
+                    and m.id != rec.id and not (m.language and rec.language and m.language != rec.language):
+                out.setdefault(s.id, []).append(m)
+    return out
+
+
+def same_name_volumes(rec: Rec, series: list[SeriesView]) -> dict[int, list[float]]:
+    """Per series id: the numbers of its numbered volumes named like the file ("Example Hero Omnibus v01"-"v04" for
+    "Example Hero Omnibus v07"): the same format, the same line in the file name, another language never counts."""
+    return {sid: [m.number for m in members] for sid, members in _same_name_members(rec, series).items()}
+
+
+def _same_name_join(rec: Rec, runs: list[RunInfo], candidates: list[tuple]) -> Decision | None:
+    """Where the matcher would ask: exactly one of the runs it could not rule out holds numbered volumes named like
+    the file (the same format and line), and the file continues them (its number is free or a copy of the same book,
+    the years follow the numbers: ``_continues``; a "v01" of 2014 never joins another "v01" of 2002): that series.
+    Several (or none, or no continuation): None, the question stays."""
+    found: dict[int, tuple[RunInfo, list[Rec]]] = {}
+    for run in runs:
+        for sid, members in _same_name_members(rec, run.series).items():
+            found[sid] = (run, found.get(sid, (run, []))[1] + members)
+    if len(found) != 1:
+        return None
+    (sid, (run, members)), = found.items()
+    if not _continues(members, rec):
+        return None
+    return Decision("join", sid, run.start, "medium",
+                    [f"it already holds {volumes_label(rec.fmt, [m.number for m in members])} of the same name"],
+                    candidates,
+                    exact=run.exact and run.start is not None)
 
 
 def _to_run(rec: Rec, runs: list[RunInfo], year: int | None, strength: str, reasons: list[str], line: Line,

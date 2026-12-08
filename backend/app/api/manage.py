@@ -505,6 +505,28 @@ def dump_count(db: Session = Depends(get_db), user: User = Depends(current_user)
     return {"count": len(dump_cache.snapshot_info(db, allow_stale=True)[0].ids)}
 
 
+RUN_FILES_LIMIT = 300
+
+
+@router.get("/dump/run-files/{series_id}")
+def run_files(series_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """The files of a run a Dump card offers as a candidate ("Uncertain which run this belongs to: choose"), so the
+    user can look into it before picking: per file its format, number, year, language and file name, in the
+    series' reading order (at most ``RUN_FILES_LIMIT``; ``total`` says how many there are). Database only."""
+    from ..models import Series
+    from .common import series_order
+
+    series = db.get(Series, series_id)
+    if series is None:
+        raise HTTPException(404, "Series not found")
+    rows = list(db.scalars(select(Comic).options(lazyload("*")).where(
+        Comic.series_id == series_id, Comic.trashed.is_(False), Comic.missing.is_(False), Comic.book_id.is_(None))))
+    ordered = series_order(rows)
+    return {"series_id": series.id, "name": series.name, "year": series.year, "total": len(ordered),
+            "files": [{"id": c.id, "format": c.format, "number": c.number, "year": c.year, "language": c.language,
+                       "special": bool(c.special), "file_name": c.file_name} for c in ordered[:RUN_FILES_LIMIT]]}
+
+
 class ItemEdit(BaseModel):
     library_id: DbId | None = None
     publisher: str | None = None

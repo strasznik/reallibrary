@@ -984,7 +984,16 @@ export interface DumpItem {
     run: number | null;
     strength: string;
     reasons: string[];
-    candidates: { choice: string; series_id: number | null; run: number | null; name: string; year: number | null; count: number }[];
+    candidates: {
+      choice: string;
+      series_id: number | null;
+      run: number | null;
+      name: string;
+      year: number | null;
+      count: number;
+      /** numbered volumes of that series named like the file ("Omnibus v01–v04") */
+      same_name?: string | null;
+    }[];
     /** the matcher asked and the user has not answered: the accept waits */
     uncertain: boolean;
     choice: string | null;
