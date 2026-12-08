@@ -35,7 +35,8 @@ from .filename_parser import number_value, series_key
 
 log = logging.getLogger(__name__)
 
-FORMATS = ("issue", "one_shot", "annual", "tpb", "omnibus", "story_arc", "unknown")
+# 1.7: no "annual": annuals keep their own rules (a year series of annuals, library.annual_year), like specials
+FORMATS = ("issue", "one_shot", "tpb", "omnibus", "story_arc", "unknown")
 CHOOSE = "Uncertain which run this belongs to: choose the series on its card (or type a start year)"
 CHANGED = "The library changed since this proposal was made: look at the series it proposes now"
 EXACT_SOURCES = ("list", "comicvine", "owner")
