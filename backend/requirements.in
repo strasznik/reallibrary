@@ -2,7 +2,7 @@
 #   uv pip compile requirements.in --universal --python-version 3.13 -o requirements.txt
 fastapi
 uvicorn[standard]
-sqlalchemy>=2.1.9
+sqlalchemy>=2.1.10
 pydantic-settings
 argon2-cffi
 httpx
