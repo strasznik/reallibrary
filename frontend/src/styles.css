@@ -936,6 +936,11 @@ select {
   color: #fff !important;
   border: 0;
 }
+.fmt-annual {
+  background: #b45309 !important;
+  color: #fff !important;
+  border: 0;
+}
 .fmt-error {
   background: var(--warn) !important;
 }

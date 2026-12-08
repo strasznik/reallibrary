@@ -64,6 +64,7 @@ RUN_INFO = "run_info"  # 0.66: an AI split's information about the run (``Organi
 # Number, year and title stay per volume.
 SHARED = ("library_id", "format", "publisher", "series", "universe")  # 0.79: "universe" (books)
 FORMAT_LABEL = {"tpb": "TPB", "omnibus": "Omnibus", "story_arc": "Story Arc", "one_shot": "One-Shot", "issue": "", "unknown": "", "manga": "",
+                "annual": "",  # 1.7: "Annual" is part of an annual's series name already
                 "book": "", "artbook": ""}
 UNKNOWN_PUBLISHER = "Unknown Publisher"
 WRONG_LIBRARY_KIND = "This library cannot hold this file type"

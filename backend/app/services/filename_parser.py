@@ -29,7 +29,7 @@ class ParsedName:
     year: int | None = None
     count: int | None = None  # "(01 of 06)"
     title: str | None = None
-    format_hint: str | None = None  # one_shot | tpb | omnibus
+    format_hint: str | None = None  # one_shot | annual | tpb | omnibus
     tags: list[str] = field(default_factory=list)
     month: int | None = None  # a cover date written as yyyymm after the number ("Title_001_195211")
     publisher: str | None = None  # "(Publisher, 1951)"
@@ -44,6 +44,9 @@ _FORMAT_WORDS = [
     (r"one[\s-]?shot", "one_shot"),
 ]
 _FORMAT_RE = [(re.compile(rf"(?<![\w-])(?:{p})(?![\w-])", re.I), f) for p, f in _FORMAT_WORDS]
+# 1.7: "Annual" says the format but stays in the series name ("X Annual" is a series of its own, library.is_annual),
+# so it is no format word above; "Annuals" (plural) names a collection of them
+_ANNUAL_WORD = re.compile(r"(?<![\w-])annual(?![\w-])", re.I)
 
 _NOISE_PAREN = re.compile(
     r"digital|webrip|web-dl|c2c|scan|empire|zone|dcp|minutemen|f\d+|\bhd\b|\bhq\b|"
@@ -227,6 +230,8 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
         return " "
 
     text = re.sub(r"\(([^)]*)\)", paren, text)
+    # brackets read: an "Annual" inside them is a note ("#04a (Example Annual #01)", a reprint), not the format
+    annual_word = bool(_ANNUAL_WORD.search(text))
 
     # Loose "1 of 6"
     if of := _OF_RE.search(text):
@@ -351,6 +356,9 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
             out.number, out.number_kind = number, "vol"
         if title and out.title is None:
             out.title = title
+    # 1.7: an annual, unless another format word said more ("X Annual TPB") or it is a numbered volume ("vNN")
+    if annual_word and out.format_hint is None and out.number_kind != "vol":
+        out.format_hint = "annual"
     return out
 
 
@@ -545,16 +553,17 @@ def split_omnibus(series: str | None) -> tuple[str | None, str | None, bool]:
     return stripped, normalize_number(m["num"]) if m["num"] else None, True
 
 
-# 0.48: words that make a file a special of its series (annual, one-shot, holiday special, Free Comic Book Day)
+# 0.48: words that make a file a special of its series (one-shot, holiday special, Free Comic Book Day; 1.7: an
+# annual is a format of its own, ``format_hint`` "annual", no special)
 _SPECIAL_WORDS = re.compile(
-    r"(?<![\w-])(?:annual|one[\s-]?shot|special|free\s+comic\s+book\s+day|fcbd)(?![\w-])", re.I)
+    r"(?<![\w-])(?:one[\s-]?shot|special|free\s+comic\s+book\s+day|fcbd)(?![\w-])", re.I)
 _SPECIAL_NUMBERS = {0.0, 0.5, -1.0}  # #0, #1/2 (#½), #-1
 
 
 def special_hint(file_name: str, series_name: str | None = None) -> bool:
-    """0.48: a file dropped onto a series is a special when its name says so: "Annual", "One-Shot", "Special",
-    "Free Comic Book Day", or the number #0, #½ (#1/2), #-1. A word that is part of the series' own name ("X
-    Annual", "Venom Super Special") does not count."""
+    """0.48: a file dropped onto a series is a special when its name says so: "One-Shot", "Special",
+    "Free Comic Book Day", or the number #0, #½ (#1/2), #-1. A word that is part of the series' own name ("Venom
+    Super Special") does not count. 1.7: "Annual" makes no special any more (the annual format)."""
     stem = re.sub(r"\.[A-Za-z0-9]{2,4}$", "", file_name).replace("_", " ")
     words = {m.group(0).lower() for m in _SPECIAL_WORDS.finditer(stem)}
     if series_name:

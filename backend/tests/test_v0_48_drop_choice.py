@@ -39,8 +39,8 @@ def _manga_series(libs, name: str) -> int:  # noqa: F811
 
 # --- the dialog's defaults -----------------------------------------------------------------------------------------
 
-def test_special_hint_reads_annual_one_shot_and_number_zero_but_not_the_series_own_name():
-    assert special_hint("X-Force Annual 001 (1992).cbz")
+def test_special_hint_reads_one_shot_and_number_zero_but_not_the_series_own_name():
+    assert not special_hint("X-Force Annual 001 (1992).cbz")  # 1.7: an annual is a format, no special
     assert special_hint("Batman #0 (2012).cbz") and special_hint("Spawn #1/2.cbz") and special_hint("X #-1.cbz")
     assert special_hint("Hulk One-Shot (2020).cbz") and special_hint("Avengers Holiday Special (2021).cbz")
     assert not special_hint("Saga 012 (2014).cbz")
@@ -56,10 +56,10 @@ def test_upload_guess_proposes_format_number_year_and_special_from_the_name(libs
         "Ztest Guess #0.cbz"]}, headers=H)
     assert res.status_code == 200, res.text
     body = res.json()
-    assert body["choices"] == ["issue", "tpb", "omnibus"]
+    assert body["choices"] == ["issue", "annual", "tpb", "omnibus"]
     got = [(g["format"], g["special"], g["number"], g["year"]) for g in body["guesses"]]
     assert got == [("issue", False, "4", 2021), ("tpb", False, "1", 2022), ("tpb", False, "2", 2019),
-                   ("omnibus", False, "1", 2018), ("issue", True, "1", 2020), ("issue", True, "0", None)]
+                   ("omnibus", False, "1", 2018), ("annual", False, "1", 2020), ("issue", True, "0", None)]
 
 
 def test_upload_guess_in_a_manga_library_offers_and_picks_a_manga_volume(libs):  # noqa: F811

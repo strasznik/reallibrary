@@ -332,7 +332,7 @@ SCHEMA = {
         "month": _nullable({"type": "integer"}),
         "title": _nullable({"type": "string", "description": "Story/issue title, not the series"}),
         "publisher": _nullable({"type": "string"}),
-        "format": _nullable({"type": "string", "enum": ["issue", "one_shot", "tpb", "omnibus", "manga", "artbook", "book"]}),
+        "format": _nullable({"type": "string", "enum": ["issue", "one_shot", "annual", "tpb", "omnibus", "manga", "artbook", "book"]}),
         "kind": _nullable({"type": "string", "enum": ["comic", "manga", "artbook", "book"]}),
         "language": _nullable({"type": "string", "description": "ISO 639-1 code of the comic's text: en, pl, ja, ..."}),
         "summary": _nullable({"type": "string", "description": "At least 5 spoiler-light sentences: premise, main characters, setting, tone"}),

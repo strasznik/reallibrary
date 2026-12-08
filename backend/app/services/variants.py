@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..config import get_config
-from ..models import (COLLECTED_FORMATS, FMT_ISSUE, FMT_MANGA, FMT_OMNIBUS, FMT_TPB, KIND_COMIC, KIND_MANGA,
+from ..models import (COLLECTED_FORMATS, FMT_ANNUAL, FMT_ISSUE, FMT_MANGA, FMT_OMNIBUS, FMT_TPB, KIND_COMIC, KIND_MANGA,
                      VOLUME_FORMATS, Comic, Library, Series, TrashItem, VariantCover, utcnow)
 from . import images, safe_move
 
@@ -197,8 +197,8 @@ def add_variant(db: Session, series: Series, part: Path, name: str, *, comic_id:
 # --- 0.48: how a dropped comic joins the series -----------------------------------------------
 
 # the formats the drop dialog offers per library kind, the usual one first ("Special" is offered on top of them)
-DROP_FORMATS = {KIND_COMIC: (FMT_ISSUE, FMT_TPB, FMT_OMNIBUS), KIND_MANGA: (FMT_MANGA, FMT_ISSUE, FMT_TPB, FMT_OMNIBUS)}
-NOT_A_DROP_FORMAT = "Choose Issue, TPB, Omnibus or Special (Manga volume in a manga library)"
+DROP_FORMATS = {KIND_COMIC: (FMT_ISSUE, FMT_ANNUAL, FMT_TPB, FMT_OMNIBUS), KIND_MANGA: (FMT_MANGA, FMT_ISSUE, FMT_TPB, FMT_OMNIBUS)}
+NOT_A_DROP_FORMAT = "Choose Issue, Annual, TPB, Omnibus or Special (Manga volume in a manga library)"
 NUMBER_TOO_LONG = "The number is too long (at most 20 characters)"
 
 
@@ -208,8 +208,8 @@ def drop_choices(library: Library) -> tuple[str, ...]:
 
 def drop_guess(name: str, library: Library, series_name: str | None = None) -> dict:
     """The drop dialog's defaults for one file, from its name only (``parse_filename``): "Omnibus" -> omnibus,
-    "vXX" / "Vol." / "TPB" -> TPB (a manga volume in Manga), "#NNN" -> issue; special only when the name says
-    annual, one-shot, special, #0, #1/2 (``special_hint``)."""
+    "vXX" / "Vol." / "TPB" -> TPB (a manga volume in Manga), "Annual" -> annual (1.7: a format of its own, no
+    special), "#NNN" -> issue; special only when the name says one-shot, special, #0, #1/2 (``special_hint``)."""
     from .filename_parser import parse_filename, special_hint
 
     parsed = parse_filename(name)
@@ -219,12 +219,15 @@ def drop_guess(name: str, library: Library, series_name: str | None = None) -> d
         fmt = FMT_OMNIBUS
     elif parsed.format_hint == "tpb" or parsed.number_kind == "vol":
         fmt = volume
+    elif parsed.format_hint == FMT_ANNUAL and FMT_ANNUAL in choices:
+        fmt = FMT_ANNUAL
     elif parsed.number_kind in ("issue", "chapter"):
         fmt = FMT_ISSUE
     else:
         fmt = choices[0] if choices else FMT_ISSUE
     return {"name": name, "format": fmt if fmt in choices else (choices[0] if choices else None),
-            "special": special_hint(name, series_name), "number": parsed.number, "year": parsed.year}
+            "special": fmt != FMT_ANNUAL and special_hint(name, series_name), "number": parsed.number,
+            "year": parsed.year}
 
 
 def check_drop(library: Library, fmt: str | None, number: str | None) -> tuple[str | None, str | None]:

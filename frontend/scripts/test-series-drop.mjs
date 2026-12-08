@@ -36,7 +36,8 @@ assert.equal(regularToast("manga", "manga", t), "Now a regular manga volume");
 assert.equal(regularToast("issue", "manga", t), "Now a regular chapter");
 assert.equal(regularToast("story_arc", "comic", t), "Now a regular comic");
 // "Regular as:" on the comic page: the drop formats, the current one first when it is another
-assert.deepEqual(regularChoices("tpb", "comic"), ["issue", "tpb", "omnibus"]);
-assert.deepEqual(regularChoices("one_shot", "comic"), ["one_shot", "issue", "tpb", "omnibus"]);
+assert.deepEqual(regularChoices("tpb", "comic"), ["issue", "annual", "tpb", "omnibus"]);
+assert.deepEqual(regularChoices("one_shot", "comic"), ["one_shot", "issue", "annual", "tpb", "omnibus"]);
+assert.deepEqual(regularChoices("annual", "comic"), ["issue", "annual", "tpb", "omnibus"]);
 assert.deepEqual(regularChoices("manga", "manga"), ["manga", "issue", "tpb", "omnibus"]);
 console.log("series drop: ok");

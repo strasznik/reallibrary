@@ -12,10 +12,10 @@ ComicVine volumes (two runs in one series). Database only (the caller's loaded r
 
 import json
 
-from ..models import COLLECTED_FORMATS, FMT_STORY_ARC, Comic
+from ..models import COLLECTED_FORMATS, FMT_ANNUAL, FMT_STORY_ARC, Comic
 from .collected import AI_WEB
 from .filename_parser import number_value, series_key
-from .library import other_language
+from .library import is_annual, other_language
 
 SINGLE_FORMATS = ("issue", "one_shot", "unknown")
 # the marker a format shows: Z/I (single issue), T (TPB; a story arc is a hand-made TPB) or O (omnibus)
@@ -102,7 +102,7 @@ def apart(a: Comic, b: Comic) -> bool:
 
 
 def _file(c: Comic, labels: dict[int, str]) -> dict:
-    kind = "issue" if c.format in SINGLE_FORMATS else c.format
+    kind = "issue" if c.format in SINGLE_FORMATS or c.format == FMT_ANNUAL else c.format
     return {"id": c.id, "kind": kind, "mark": MARK.get(c.format, "issue"),
             "label": labels.get(c.id) or c.file_name, "file": c.file_name, "language": c.language}
 
@@ -112,8 +112,10 @@ def series_coverage(series_name: str, comics: list[Comic], *, overlaps: bool = T
     ``magazine``: a magazine's issues count in any format (an EPUB issue is format "book")
     and the map starts at the first issue owned (a magazine at #249 is not missing #1-248)."""
     singles: dict[float, list[Comic]] = {}
+    # 1.7: annuals are a numbering of their own: counted only in a series of annuals ("X Annual")
+    annuals = is_annual(series_name)
     for c in comics:
-        if (c.format in SINGLE_FORMATS or magazine) and c.number_value is not None:
+        if (c.format in SINGLE_FORMATS or magazine or (annuals and c.format == FMT_ANNUAL)) and c.number_value is not None:
             singles.setdefault(c.number_value, []).append(c)
 
     covered: dict[float, list[Comic]] = {}

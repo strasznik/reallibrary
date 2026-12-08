@@ -49,9 +49,10 @@ def forget_dirs() -> None:
     """A library added, moved or switched on: its folder is checked again at the next list."""
     _DIR_CACHE.clear()
 
-FORMAT_ORDER = {"issue": 0, "one_shot": 0, "unknown": 0, "book": 0, "manga": 1, "tpb": 1, "omnibus": 2, "story_arc": 3}
+FORMAT_ORDER = {"issue": 0, "one_shot": 0, "unknown": 0, "book": 0, "annual": 0.5, "manga": 1, "tpb": 1, "omnibus": 2, "story_arc": 3}
 # A manga: the volumes first, then the chapters that came out after the last volume
-MANGA_FORMAT_ORDER = {"manga": 0, "tpb": 0, "omnibus": 1, "story_arc": 1, "issue": 2, "unknown": 2, "one_shot": 3}
+MANGA_FORMAT_ORDER = {"manga": 0, "tpb": 0, "omnibus": 1, "story_arc": 1, "issue": 2, "unknown": 2, "one_shot": 3,
+                      "annual": 3}
 
 
 def cover_version(c: Comic) -> str:

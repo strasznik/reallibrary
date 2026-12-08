@@ -65,7 +65,7 @@ SYSTEM = (
     "'art by'). Years: 'po 2011', 'od 2011', 'after/since 2011' -> year_from 2011; 'przed 2000', 'before 2000' -> "
     "year_to 1999; 'z 2011', 'in 2011' -> both 2011; 'lata 90.' / 'the 90s' -> 1990..1999. Reading status: "
     "'nieprzeczytane'/'unread' -> unread, 'w trakcie'/'zaczęte'/'in progress' -> reading, "
-    "'przeczytane'/'read' -> read. Formats: issue (zeszyt), one_shot, tpb (wydanie zbiorcze), omnibus, manga "
+    "'przeczytane'/'read' -> read. Formats: issue (zeszyt), one_shot, annual, tpb (wydanie zbiorcze), omnibus, manga "
     "(tomik mangi), book (książka). Language of the comics only when the search names it ('po polsku', "
     "'in English' -> pl, en). Answer with JSON matching the schema."
 )

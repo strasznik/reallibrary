@@ -5,6 +5,7 @@ import { locale, t, tn } from "./i18n";
 const FORMAT_LABELS: Record<Format, string> = {
   issue: "Issue",
   one_shot: "One-shot",
+  annual: "Annual",
   tpb: "TPB",
   omnibus: "Omnibus",
   story_arc: "Story Arc",
@@ -18,6 +19,7 @@ const FORMAT_LABELS: Record<Format, string> = {
 const MANGA_FORMAT_LABELS: Record<Format, string> = {
   issue: "Chapter",
   one_shot: "One-shot",
+  annual: "Annual",
   tpb: "TPB",
   omnibus: "Omnibus",
   story_arc: "Story Arc",
@@ -28,7 +30,7 @@ const MANGA_FORMAT_LABELS: Record<Format, string> = {
   unknown: "Unknown",
 };
 
-export const FORMATS: Format[] = ["issue", "one_shot", "tpb", "omnibus", "story_arc", "manga", "artbook", "book", "unknown"];
+export const FORMATS: Format[] = ["issue", "one_shot", "annual", "tpb", "omnibus", "story_arc", "manga", "artbook", "book", "unknown"];
 
 /**
  * The formats a library of this kind offers (the server's models.KIND_FORMATS, 0.28): Books and Artbooks only
@@ -36,7 +38,7 @@ export const FORMATS: Format[] = ["issue", "one_shot", "tpb", "omnibus", "story_
  * No kind (the Dump without a target): every format. A comic's current format stays pickable.
  */
 const KIND_FORMATS: Record<string, Format[]> = {
-  comic: ["issue", "one_shot", "tpb", "omnibus", "story_arc", "manga", "unknown"],
+  comic: ["issue", "one_shot", "annual", "tpb", "omnibus", "story_arc", "manga", "unknown"],
   manga: ["issue", "one_shot", "tpb", "omnibus", "manga", "unknown"],
   artbook: ["book"],
   book: ["book"],

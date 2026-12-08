@@ -38,7 +38,7 @@ CREATORS = {"writer": "Writer", "author": "Writer", "penciller": "Penciller", "a
             "colorist": "Colorist", "letterer": "Letterer", "cover": "CoverArtist", "editor": "Editor"}
 TAGS = {"character": "Characters", "team": "Teams", "location": "Locations", "arc": "StoryArc",
         "genre": "Genre", "tag": "Tags", "concept": "Tags"}
-FORMATS = {"tpb": "TPB", "omnibus": "Omnibus", "story_arc": "Story Arc", "one_shot": "One-Shot", "artbook": "Artbook", "manga": "Manga"}
+FORMATS = {"tpb": "TPB", "omnibus": "Omnibus", "story_arc": "Story Arc", "one_shot": "One-Shot", "annual": "Annual", "artbook": "Artbook", "manga": "Manga"}
 MANAGED = {"Title", "Series", "Number", "Volume", "Summary", "Notes", "Year", "Month", "Publisher", "Web",
            "PageCount", "LanguageISO", "Format", "Manga", "Pages", *CREATORS.values(), *TAGS.values()}
 

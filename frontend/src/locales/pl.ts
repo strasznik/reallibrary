@@ -85,6 +85,8 @@ export const pl: Record<string, string> = {
   Issues: "Zeszyty",
   "One-shot": "One-shot",
   "One-shots": "One-shoty",
+  Annual: "Annual",
+  Annuals: "Annuale",
   TPB: "TPB",
   Omnibus: "Omnibus",
   Omnibuses: "Omnibusy",
@@ -2779,9 +2781,10 @@ export const pl: Record<string, string> = {
   "Now a regular volume (Omnibus)": "Teraz zwykły tom (Omnibus)",
   "Now a regular manga volume": "Teraz zwykły tom mangi",
   "Now a regular one-shot": "Teraz zwykły one-shot",
+  "Now a regular annual": "Teraz zwykły annual",
   "Now a regular comic": "Teraz zwykły komiks",
   // 0.48 server messages
-  "Choose Issue, TPB, Omnibus or Special (Manga volume in a manga library)": "Wybierz: zeszyt, TPB, omnibus albo wydanie specjalne (tom mangi w bibliotece mang)",
+  "Choose Issue, Annual, TPB, Omnibus or Special (Manga volume in a manga library)": "Wybierz: zeszyt, annual, TPB, omnibus albo wydanie specjalne (tom mangi w bibliotece mang)",
   "The number is too long (at most 20 characters)": "Numer jest za długi (najwyżej 20 znaków)",
   "A variant cover takes no format, number or year": "Okładka wariantowa nie ma formatu, numeru ani roku",
   "A format is chosen only for a regular comic": "Format wybiera się tylko dla zwykłego komiksu",
@@ -3543,6 +3546,11 @@ export const pl: Record<string, string> = {
   "These comics were filed as TPBs although their file name says “Omnibus” (they took the format of the series' TPBs). They are omnibuses now, so they are no longer offered as a better version of a TPB. Undo puts TPB back and keeps it; files stay where they are.":
     "Te komiksy trafiły do biblioteki jako TPB, choć nazwa pliku mówi „Omnibus” (dostały format TPB-ów z serii). Teraz są omnibusami, więc nie są już podawane jako lepsza wersja TPB. Cofnij przywraca TPB na stałe; pliki zostają na miejscu.",
   "The format is back to TPB and stays so": "Format znów jest TPB i tak zostanie",
+  // 1.7: annual formats set at start (components/AnnualFormatFixes.tsx)
+  "Annual formats set": "Ustawione formaty annual",
+  "These comics were stored as issues or one-shots although their file name says “Annual”. Annual is a format of its own now: annuals have their own section and numbering and do not fill the gaps of the regular issues. Undo puts the old format back and keeps it; files stay where they are.":
+    "Te komiksy były zapisane jako zeszyty albo one-shoty, choć nazwa pliku mówi „Annual”. Annual to teraz osobny format: annuale mają własną sekcję i numerację i nie wypełniają luk zwykłych zeszytów. Cofnij przywraca dawny format na stałe; pliki zostają na miejscu.",
+  "The format is back to what it was and stays so": "Format wrócił do poprzedniego i tak zostanie",
   "Changed since": "Zmienione od tego czasu",
   // 0.70: follow-up jobs after a Dump accept (Admin -> Settings -> Automatic work)
   "Follow-up jobs after a Dump accept": "Zadania po akceptacji w Dump",

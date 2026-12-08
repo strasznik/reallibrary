@@ -40,7 +40,7 @@ DONE, UNSURE = "ai", "ai_unsure"
 ORDERS = ("ai_first", "comicvine_first")
 AI_FIRST, COMICVINE_FIRST = ORDERS
 # the per-format keys of 0.29 (only the migration reads them now)
-METADATA_FORMATS = ("issue", "one_shot", "tpb", "omnibus", "story_arc", "manga")
+METADATA_FORMATS = ("issue", "one_shot", "annual", "tpb", "omnibus", "story_arc", "manga")
 # Books (0.29, "by name and AI"): never ComicVine; the file name (and the book's own metadata), then the AI
 BOOK_SOURCES = ("filename_ai", "filename")
 BOOK_WAIT = "ai_wait"  # library.BOOK_AI_WAIT

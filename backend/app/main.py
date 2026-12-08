@@ -220,6 +220,7 @@ def bootstrap() -> None:
     unreadable.remove_check_leftovers()  # 0.39: full-page checks a restart cut short (before any job runs)
     _clean_arc_names()  # 0.69: before any job runs (a scan writes the same tags and sidecars)
     _omnibus_formats()  # 0.70: before any job runs (a scan reads the sidecars it rewrites)
+    _annual_formats()  # 1.7: likewise
     # With watching on, one startup pass catches changes made while the app was down.
     jobs.start(initial_scan=bool(watch) and not pending)
     _move_thumbs_out_of_data(cfg, thumbs_value)
@@ -341,6 +342,28 @@ def _omnibus_formats() -> None:
                 write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(out["comic_ids"])))))
     except Exception:  # a format fix never stops the app
         log.exception("Cannot fix the omnibus formats")
+
+
+def _annual_formats() -> None:
+    """1.7: comics stored as issues or one-shots although their file name says "Annual" become annuals
+    (services/annual_formats.fix): logged with an Undo in Admin -> Libraries -> Naming, sidecars rewritten, no file
+    moved. Every start; a quick query when there is nothing to do, an undone fix locks the format."""
+    from .models import Comic
+    from .services import annual_formats
+    from .services.tags import write_sidecars
+
+    try:
+        with session_scope() as db:
+            out = annual_formats.fix(db)
+        if out["item_ids"]:
+            log.info("Annual formats: %d Dump proposals say annual now", len(out["item_ids"]))
+        if out["comic_ids"]:
+            log.info("Annual formats: comics %s had \"Annual\" in the file name, now annuals (Undo: "
+                     "Admin -> Libraries -> Naming)", ", ".join(map(str, out["comic_ids"])))
+            with session_scope() as db:
+                write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(out["comic_ids"])))))
+    except Exception:  # a format fix never stops the app
+        log.exception("Cannot fix the annual formats")
 
 
 def _book_names_once() -> None:

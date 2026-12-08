@@ -52,7 +52,7 @@ export function dropUrl(seriesId: number, fileName: string, as: DropAs, number: 
 /** The formats a special may become again on the comic page ("Regular as:"), the server's variants.DROP_FORMATS;
  *  its current format first when it is another one (a one-shot stays a one-shot unless the user picks). */
 export function regularChoices<F extends string>(current: F, libraryKind: string | null | undefined): F[] {
-  const offered = (libraryKind === "manga" ? ["manga", "issue", "tpb", "omnibus"] : ["issue", "tpb", "omnibus"]) as F[];
+  const offered = (libraryKind === "manga" ? ["manga", "issue", "tpb", "omnibus"] : ["issue", "annual", "tpb", "omnibus"]) as F[];
   return offered.includes(current) ? offered : [current, ...offered];
 }
 
@@ -70,6 +70,8 @@ export function regularToast(format: string, libraryKind: string | null | undefi
       return t("Now a regular manga volume");
     case "one_shot":
       return t("Now a regular one-shot");
+    case "annual":
+      return t("Now a regular annual");
     default:
       return t("Now a regular comic");
   }

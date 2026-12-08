@@ -40,15 +40,16 @@ import { byYear, coverageOpenByDefault, missingInGroup, sortIssues } from "../ma
 import { MANAGED } from "../libraryMode";
 import { canGoBackToDump } from "../backToDump";
 
-const SECTION_ORDER: Format[] = ["issue", "one_shot", "unknown", "manga", "tpb", "omnibus", "story_arc", "artbook", "book"];
+const SECTION_ORDER: Format[] = ["issue", "one_shot", "unknown", "annual", "manga", "tpb", "omnibus", "story_arc", "artbook", "book"];
 /** A manga: its volumes first, then the chapters that came out after the last volume (same order as the server). */
-const MANGA_SECTION_ORDER: Format[] = ["manga", "tpb", "omnibus", "story_arc", "issue", "unknown", "one_shot", "artbook", "book"];
+const MANGA_SECTION_ORDER: Format[] = ["manga", "tpb", "omnibus", "story_arc", "issue", "unknown", "one_shot", "annual", "artbook", "book"];
 
 function sectionTitle(format: Format, kind: string): string {
   // a magazine's issues are one section, PDFs and EPUBs (format "book") alike
   if (kind === "magazine") return t("Magazine issues");
   if (format === "issue" || format === "unknown") return kind === "manga" ? t("Chapters") : t("Issues");
   if (format === "one_shot") return t("One-shots");
+  if (format === "annual") return t("Annuals");
   if (format === "manga") return t("Volumes");
   if (format === "tpb") return t("Collected editions (TPB)");
   if (format === "story_arc") return t("Story arcs");
@@ -72,7 +73,7 @@ function withMissing(items: SeriesDetail["comics"], missing: MissingVolume[]): E
     return Number.isFinite(v) ? v : Infinity;
   };
   const same = (c: SeriesDetail["comics"][number], m: MissingVolume) =>
-    family(c.format) === m.format && (m.format !== "issue" || (c.run ?? "None") === m.run);
+    family(c.format) === m.format && ((m.format !== "issue" && m.format !== "annual") || (c.run ?? "None") === m.run);
   for (const m of [...missing].sort((a, b) => a.number_value - b.number_value)) {
     let at = out.findIndex((e) => "comic" in e && same(e.comic, m) && num(e.comic) > m.number_value);
     if (at < 0) {

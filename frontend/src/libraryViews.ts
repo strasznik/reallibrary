@@ -13,6 +13,7 @@ export const FORMAT_CHIPS: Record<string, readonly (readonly [string, string])[]
   comic: [
     ["issue", "Issues"],
     ["one_shot", "One-shots"],
+    ["annual", "Annuals"],
     ["tpb", "TPBs"],
     ["omnibus", "Omnibuses"],
     ["story_arc", "Story arcs"],
@@ -31,6 +32,7 @@ export const FORMAT_CHIPS: Record<string, readonly (readonly [string, string])[]
 export const FORMAT_SHORT: Record<string, string> = {
   issue: "Issues",
   one_shot: "One-shots",
+  annual: "Annuals",
   tpb: "TPB",
   omnibus: "Omnibus",
   story_arc: "Story arc",

@@ -55,6 +55,9 @@ LIBRARY_KINDS = (KIND_COMIC, KIND_MANGA, KIND_ARTBOOK, KIND_BOOK, KIND_AUDIOBOOK
 # Publication formats.
 FMT_ISSUE = "issue"
 FMT_ONE_SHOT = "one_shot"
+# 1.7: a yearly extra-sized issue of a series. Its own numbering (Annual #1, or the year), outside the issue numbering
+# of the series it sits in; a series of annuals ("X Annual") counts its own gaps (services/missing.py, coverage.py)
+FMT_ANNUAL = "annual"
 FMT_TPB = "tpb"
 FMT_OMNIBUS = "omnibus"
 # 0.28: bigger than an omnibus, a whole story arc in one archive. Only a .cbz/.cbr whose name says "story arc"
@@ -65,7 +68,7 @@ FMT_ARTBOOK = "artbook"
 FMT_BOOK = "book"
 FMT_ATTACHMENT = "attachment"  # a file that goes with a book (extras ZIP, maps PDF, audio): never read as pages
 FMT_UNKNOWN = "unknown"
-FORMATS = (FMT_ISSUE, FMT_ONE_SHOT, FMT_TPB, FMT_OMNIBUS, FMT_STORY_ARC, FMT_MANGA, FMT_ARTBOOK, FMT_BOOK, FMT_ATTACHMENT, FMT_UNKNOWN)
+FORMATS = (FMT_ISSUE, FMT_ONE_SHOT, FMT_ANNUAL, FMT_TPB, FMT_OMNIBUS, FMT_STORY_ARC, FMT_MANGA, FMT_ARTBOOK, FMT_BOOK, FMT_ATTACHMENT, FMT_UNKNOWN)
 # What a user may pick in the editors: "attachment" follows the file type (book_files.py), never an edit
 EDITABLE_FORMATS = tuple(f for f in FORMATS if f != FMT_ATTACHMENT)
 # Role of a file in a book (Books library): the book itself (""), another format of the same book, or an
@@ -81,7 +84,7 @@ VOLUME_FORMATS = (FMT_TPB, FMT_OMNIBUS, FMT_STORY_ARC, FMT_MANGA)
 # The formats a library of each kind offers (editors, bulk edit, Dump) and accepts (0.28): Books and
 # Artbooks hold books only; a story arc is a Comics thing; "artbook" is no format of its own any more.
 KIND_FORMATS = {
-    KIND_COMIC: (FMT_ISSUE, FMT_ONE_SHOT, FMT_TPB, FMT_OMNIBUS, FMT_STORY_ARC, FMT_MANGA, FMT_UNKNOWN),
+    KIND_COMIC: (FMT_ISSUE, FMT_ONE_SHOT, FMT_ANNUAL, FMT_TPB, FMT_OMNIBUS, FMT_STORY_ARC, FMT_MANGA, FMT_UNKNOWN),
     KIND_MANGA: (FMT_ISSUE, FMT_ONE_SHOT, FMT_TPB, FMT_OMNIBUS, FMT_MANGA, FMT_UNKNOWN),
     KIND_ARTBOOK: (FMT_BOOK,),
     KIND_BOOK: (FMT_BOOK,),

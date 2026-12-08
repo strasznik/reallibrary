@@ -2303,6 +2303,28 @@ def omnibus_formats_undo(comic_id: PathId, db: Session = Depends(get_db), user: 
     return _series_write(db, work)
 
 
+@router.get("/annual-formats")
+def annual_formats_list(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """1.7: comics the start fix made annuals (an issue or one-shot with "Annual" in the file name), newest first,
+    each with an Undo (``services/annual_formats.py``)."""
+    from ..services import annual_formats
+
+    return {"items": annual_formats.listing(db)}
+
+
+@router.post("/annual-formats/{comic_id}/undo")
+def annual_formats_undo(comic_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """1.7: the comic's format before the fix comes back, locked (``annual_formats.undo``)."""
+    from ..services import annual_formats
+    from .library import _series_write
+
+    def work(session: Session) -> dict:
+        comic = annual_formats.undo(session, comic_id)
+        return {"comic_ids": [comic.id], "id": comic.id, "format": comic.format}
+
+    return _series_write(db, work)
+
+
 # --- tidy up folders (files into the folder template's place) ---------------------------------------------
 
 @router.get("/reorganize")

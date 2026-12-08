@@ -28,6 +28,7 @@ import {
 } from "../seriesNames";
 import { useAfterMerge, type MergeManyResult } from "./MergeSeriesDialog";
 import OmnibusFormatFixes from "./OmnibusFormatFixes";
+import AnnualFormatFixes from "./AnnualFormatFixes";
 import { Confirm } from "./Modal";
 import { useRun, useToast } from "./Toast";
 import FoldedList from "./FoldedList";
@@ -353,6 +354,7 @@ export default function TidySeriesNames() {
         )}
       </section>
       <OmnibusFormatFixes />
+      <AnnualFormatFixes />
     </div>
   );
 }

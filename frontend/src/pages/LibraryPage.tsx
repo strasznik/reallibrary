@@ -434,6 +434,7 @@ function ComicLibraryPage() {
             <option value="">{t("Any format")}</option>
             <option value="issue">{t("Issues")}</option>
             <option value="one_shot">{t("One-shots")}</option>
+            {library?.kind !== "manga" && <option value="annual">{t("Annuals")}</option>}
             <option value="manga">{t("Manga volumes")}</option>
             <option value="tpb">{t("TPBs")}</option>
             <option value="omnibus">{t("Omnibuses")}</option>

@@ -1,4 +1,4 @@
-"""Decides whether a file is a single issue, one-shot, TPB, omnibus or manga volume.
+"""Decides whether a file is a single issue, one-shot, annual, TPB, omnibus or manga volume.
 
 Signals, strongest first: ComicInfo <Format>, explicit words in the file name
 (omnibus/TPB/HC/one-shot), ComicVine (one-issue volumes), then page count.
@@ -8,7 +8,7 @@ In a manga library a collected book is a tankobon volume ("manga"), not a TPB.
 import re
 from pathlib import Path
 
-from ..models import FMT_ISSUE, FMT_MANGA, FMT_OMNIBUS, FMT_ONE_SHOT, FMT_STORY_ARC, FMT_TPB
+from ..models import FMT_ANNUAL, FMT_ISSUE, FMT_MANGA, FMT_OMNIBUS, FMT_ONE_SHOT, FMT_STORY_ARC, FMT_TPB
 
 OMNIBUS_MIN_PAGES = 450
 COLLECTED_MIN_PAGES = 90
@@ -17,7 +17,7 @@ VOLUME_MIN_PAGES = COLLECTED_MIN_PAGES * 0.66
 
 SINGLE = "single"
 COLLECTED = "collected"
-_CLASS = {FMT_ISSUE: SINGLE, FMT_ONE_SHOT: SINGLE, FMT_TPB: COLLECTED, FMT_OMNIBUS: COLLECTED, FMT_STORY_ARC: COLLECTED,
+_CLASS = {FMT_ISSUE: SINGLE, FMT_ONE_SHOT: SINGLE, FMT_ANNUAL: SINGLE, FMT_TPB: COLLECTED, FMT_OMNIBUS: COLLECTED, FMT_STORY_ARC: COLLECTED,
           FMT_MANGA: COLLECTED}
 
 # "Story Arc", "story-arc", "StoryArc", "story_arc" in the name of a CBZ/CBR: the only way a file
@@ -35,7 +35,7 @@ def is_story_arc_name(name: str | Path | None) -> bool:
 
 
 def format_class(fmt: str | None) -> str | None:
-    """"single" (issue, one-shot), "collected" (TPB, omnibus, manga volume) or None (book, artbook, unknown)."""
+    """"single" (issue, one-shot, annual), "collected" (TPB, omnibus, manga volume) or None (book, artbook, unknown)."""
     return _CLASS.get(fmt or "")
 
 
@@ -74,6 +74,9 @@ def evident_class(fmt: str | None, *, page_count: int, number_kind: str, filenam
     return None
 
 
+_ANNUAL_WORD = re.compile(r"(?<![\w-])annual(?![\w-])", re.I)
+
+
 def _from_text(value: str | None) -> str | None:
     if not value:
         return None
@@ -86,6 +89,8 @@ def _from_text(value: str | None) -> str | None:
         return FMT_TPB
     if "one-shot" in v or "one shot" in v or "oneshot" in v:
         return FMT_ONE_SHOT
+    if _ANNUAL_WORD.search(v):  # 1.7: ComicInfo <Format>Annual, a ComicVine volume "X Annual" ("Annuals": a collection)
+        return FMT_ANNUAL
     if v.strip() in ("series", "issue", "single issue", "comic"):
         return FMT_ISSUE
     return None

@@ -13,7 +13,7 @@ says which edition holds it ("you have it in omnibus v02"). Database only.
 import json
 from collections import defaultdict
 
-from ..models import COLLECTED_FORMATS, FMT_MANGA, FMT_OMNIBUS, FMT_TPB, VOLUME_FORMATS, Comic, Series
+from ..models import COLLECTED_FORMATS, FMT_ANNUAL, FMT_MANGA, FMT_OMNIBUS, FMT_TPB, VOLUME_FORMATS, Comic, Series
 
 MAX_SINGLE = 24  # more missing numbers than this in one numbering: one range placeholder instead
 COUNTED_FORMATS = ("issue", "unknown", FMT_TPB, FMT_OMNIBUS, FMT_MANGA)
@@ -43,9 +43,16 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
         return placeholders(series, books) if is_cycle(series, books) else []
     groups: dict[tuple[str, str], list[Comic]] = defaultdict(list)
     magazine = series.library is not None and series.library.kind == "magazine"
+    from .library import is_annual
+
+    # 1.7: annuals have a numbering of their own, counted only in a series of annuals ("X Annual"), never one
+    # numbered by its years ("Annual 1995" misses no "Annual 1994")
+    annuals = is_annual(series.name)
     for c in comics:
         fmt = "issue" if c.format == "unknown" or (magazine and c.format == "book") else c.format
-        if fmt not in COUNTED_FORMATS or c.number_value is None:
+        if fmt == FMT_ANNUAL and annuals and c.number_value is not None and c.number_value < 1000:
+            pass
+        elif fmt not in COUNTED_FORMATS or c.number_value is None:
             continue
         groups[(fmt, str(run_of(c)))].append(c)
     out: list[dict] = []

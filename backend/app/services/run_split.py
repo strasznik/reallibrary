@@ -16,7 +16,7 @@ split. "Merge into..." (0.42) is the way back."""
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import KIND_COMIC, VOLUME_FORMATS, Comic, Series
+from ..models import FMT_ANNUAL, KIND_COMIC, VOLUME_FORMATS, Comic, Series
 
 PINNED = "This series is pinned (you renamed it or set its start year): it is not split"
 NOTHING = "Nothing to split: the collected editions of this series are one run"
@@ -115,8 +115,13 @@ def plan(db: Session, series: Series, *, targets: bool = False, by_owner: bool =
         Comic.series_id == series.id, Comic.missing.is_(False), Comic.trashed.is_(False),
         Comic.year.is_not(None), Comic.book_id.is_(None))).all())
     comics = [c for c in rows if c.format in VOLUME_FORMATS and c.number_value is not None and not c.special]
-    issues = [c for c in rows if c.format not in VOLUME_FORMATS and c.number_value is not None and not c.special]
-    specials = [c for c in rows if c.special]
+    # 1.7: an annual in a series of issues has a numbering of its own: it moves like a special (with the run whose
+    # years it falls in); in a series of annuals ("X Annual") the annuals are its issues
+    from .library import is_annual
+
+    aside = (lambda c: c.special or (c.format == FMT_ANNUAL and not is_annual(series.name)))
+    issues = [c for c in rows if c.format not in VOLUME_FORMATS and c.number_value is not None and not aside(c)]
+    specials = [c for c in rows if aside(c)]
     from .library import holds_issues
 
     has_issues = holds_issues(db, series)  # 0.46: the one "holds single issues" test (issues above: a subset)

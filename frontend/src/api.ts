@@ -196,7 +196,7 @@ export function uploadFile(
 
 // --- types ---------------------------------------------------------------------
 
-export type Format = "issue" | "one_shot" | "tpb" | "omnibus" | "story_arc" | "manga" | "book" | "artbook" | "attachment" | "unknown";
+export type Format = "issue" | "one_shot" | "annual" | "tpb" | "omnibus" | "story_arc" | "manga" | "book" | "artbook" | "attachment" | "unknown";
 export type LibraryKind = "comic" | "manga" | "book" | "artbook" | "audiobook" | "video" | "magazine" | "podcast" | "article" | "watch_later";
 
 export interface User {

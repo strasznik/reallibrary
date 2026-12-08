@@ -29,7 +29,7 @@ import {
 } from "../src/libraryViews.ts";
 
 // format chips per kind: comics offer story arcs, manga does not; books and magazines have none
-assert.deepEqual(formatChips("comic").map(([f]) => f), ["issue", "one_shot", "tpb", "omnibus", "story_arc", "manga"]);
+assert.deepEqual(formatChips("comic").map(([f]) => f), ["issue", "one_shot", "annual", "tpb", "omnibus", "story_arc", "manga"]);
 assert.ok(!formatChips("manga").some(([f]) => f === "story_arc"));
 assert.deepEqual(formatChips("book"), []);
 assert.deepEqual(formatChips("magazine"), []);
@@ -139,7 +139,7 @@ assert.equal(readLayout(storage, searchLayoutKey(2)), null); // per user
 assert.notEqual(searchLayoutKey(1), layoutKey(1, 1));
 
 // the chips: every format of the kinds present, once, comics' order first
-assert.deepEqual(searchFormatChips(["comic", "manga"]).map(([f]) => f), ["issue", "one_shot", "tpb", "omnibus", "story_arc", "manga"]);
+assert.deepEqual(searchFormatChips(["comic", "manga"]).map(([f]) => f), ["issue", "one_shot", "annual", "tpb", "omnibus", "story_arc", "manga"]);
 assert.deepEqual(searchFormatChips(["manga"]).map(([f]) => f), ["manga", "issue", "one_shot", "tpb", "omnibus"]);
 assert.deepEqual(searchFormatChips([]), []);
 assert.equal(searchBlockTitle(["comic", "manga"]), "Comics and manga");
