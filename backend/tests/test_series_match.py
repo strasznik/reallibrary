@@ -129,3 +129,45 @@ def test_one_known_run_keeps_filing_and_a_first_file_starts_a_series():
     home = SeriesView(id=1, name="Example Hero", members=[book(10, "Example Hero", 1, 2012)])
     d = decide(book(11, "Example Hero", 2, 2013), [home])
     assert (d.action, d.series_id, d.strength) == ("join", 1, "weak")
+
+
+def _omnibus_series(sid, start, numbers, file_line, *, year=2022):
+    members = [book(2000 + sid * 100 + n, "Example Hero", n, year, fmt="omnibus", file_line=file_line)
+               for n in numbers]
+    return SeriesView(id=sid, name="Example Hero", members=members, run=start, exact=True)
+
+
+def test_volumes_named_like_the_file_decide_the_run():
+    # the 1963 series holds "Example Hero Omnibus" v01-v04; the 2018 one only the omnibuses of a writer's line
+    a = _omnibus_series(1, 1963, [1, 2, 3, 4], "examplehero")
+    b = _omnibus_series(2, 2018, [1, 2], "exampleherobyannwriter")
+    rec = book(1, "Example Hero", 7, 2026, fmt="omnibus", file_line="examplehero")
+    assert M.same_name_volumes(rec, [a, b]) == {1: [1.0, 2.0, 3.0, 4.0]}
+    d = decide(rec, [a, b])
+    assert d.action == "join" and d.series_id == 1 and d.run == 1963
+    assert d.reasons == ["it already holds Omnibus v01–v04 of the same name"]
+    # a TPB of the same name is another format: no hint
+    tpb = book(1, "Example Hero", 7, 2026, fmt="tpb", file_line="examplehero")
+    assert M.same_name_volumes(tpb, [a, b]) == {}
+
+
+def test_volumes_named_like_the_file_in_two_runs_still_ask():
+    a = _omnibus_series(1, 1963, [1, 2], "examplehero")
+    b = _omnibus_series(2, 2018, [3], "examplehero")
+    rec = book(1, "Example Hero", 7, 2026, fmt="omnibus", file_line="examplehero")
+    assert decide(rec, [a, b]).action == "abstain"
+
+
+def test_volumes_label():
+    assert M.volumes_label("omnibus", [1, 2, 3, 4]) == "Omnibus v01–v04"
+    assert M.volumes_label("tpb", [2, 5]) == "TPB v02, v05"
+    assert M.volumes_label("omnibus", [1, 2]) == "Omnibus v01, v02"
+
+
+def test_a_same_name_volume_of_another_book_does_not_decide():
+    # "Example Hero v01" of 2002 in one run: a "v01" of 2014 with another title is another book, the question stays
+    a = SeriesView(id=1, name="Example Hero", run=1991, exact=True,
+                   members=[book(2001, "Example Hero", 1, 2002, title="Old", file_line="examplehero")])
+    b = run_series(2, 2014, [], exact=True)
+    rec = book(1, "Example Hero", 1, 2014, title="Dirty", file_line="examplehero")
+    assert M._same_name_join(rec, [M.RunInfo(1991, series=[a]), M.RunInfo(2014, series=[b])], []) is None

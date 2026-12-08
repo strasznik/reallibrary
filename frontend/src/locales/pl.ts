@@ -6218,6 +6218,12 @@ export const pl: Record<string, string> = {
   "the same issues are by other writers there": "te same zeszyty mają tam innych scenarzystów",
   "other writers there": "inni scenarzyści w tym runie",
   "volumes of its line are there": "są tam tomy tej linii",
+  "it already holds {volumes} of the same name": "ma już {volumes} o tej samej nazwie",
+  // the run candidates of a Dump card open to show their files (components/RunMatch.tsx)
+  "holds {volumes} of this name": "ma {volumes} o tej nazwie",
+  "Show its files": "Pokaż jej pliki",
+  "Hide its files": "Ukryj jej pliki",
+  "Could not load the files of this series": "Nie udało się wczytać plików tej serii",
   "continues the issues of the line's neighbouring volume": "kontynuuje zeszyty sąsiedniego tomu linii",
   "its number and year continue the line": "numer i rok kontynuują linię",
   "the run already has a paperback of these issues from other years": "run ma już wydanie tych zeszytów z innych lat",

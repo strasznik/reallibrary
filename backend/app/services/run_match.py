@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 
 from ..models import KIND_COMIC, Comic, CvCache, Library, OrganizeItem, Series
 from . import creative_runs, series_match as M
-from .filename_parser import number_value, series_key
+from .filename_parser import number_value, parse_filename, series_key
 
 log = logging.getLogger(__name__)
 
@@ -103,7 +103,13 @@ def forget_catalogue() -> None:
 
 _COLUMNS = (Comic.id, Comic.series_id, Comic.series_name, Comic.edition_line, Comic.format, Comic.number_value,
             Comic.year, Comic.title, Comic.language, Comic.creators_json, Comic.collected_json, Comic.cv_volume_id,
-            Comic.volume, Comic.publisher_name, Comic.collected_status)
+            Comic.volume, Comic.publisher_name, Comic.collected_status, Comic.file_name, Comic.original_name)
+
+
+def _file_line(fmt: str, original_name: str | None, file_name: str | None) -> str:
+    """``Rec.file_line``: the line a collected edition's file is named after (the name it arrived with)."""
+    name = original_name or file_name
+    return series_key(parse_filename(name).series) if fmt in M.COLLECTED and name else ""
 
 
 def _people(creators_json: str | None) -> frozenset[str]:
@@ -133,7 +139,8 @@ def _row_rec(row) -> M.Rec:
                  year=row.year, title=row.title, language=row.language, writers=_people(row.creators_json),
                  ranges=_ranges(row.collected_json), cv_volume_id=row.cv_volume_id,
                  volume=row.volume if row.volume and row.volume >= 1930 else None, publisher=row.publisher_name,
-                 pending=fmt in M.COLLECTED and row.collected_status == "pending")
+                 pending=fmt in M.COLLECTED and row.collected_status == "pending",
+                 file_line=_file_line(fmt, row.original_name, row.file_name))
 
 
 def item_rec(item: OrganizeItem, comic: Comic) -> M.Rec:
@@ -144,7 +151,8 @@ def item_rec(item: OrganizeItem, comic: Comic) -> M.Rec:
                  writers=_people(comic.creators_json), ranges=_ranges(comic.collected_json),
                  cv_volume_id=comic.cv_volume_id, volume=comic.volume if comic.volume and comic.volume >= 1930 else None,
                  publisher=item.publisher or comic.publisher_name,
-                 pending=fmt in M.COLLECTED and comic.collected_status == "pending")
+                 pending=fmt in M.COLLECTED and comic.collected_status == "pending",
+                 file_line=_file_line(fmt, comic.original_name, comic.file_name))
 
 
 def comic_rec(comic: Comic) -> M.Rec:
@@ -307,10 +315,13 @@ def refresh(db: Session, item: OrganizeItem, comic: Comic) -> dict:
     by_id = {v.id: v for v in views}
     by_id.update({v.id: v for v in views if v.id == decision.series_id and v.run == decision.run})  # (its volume)
     candidates = []
+    # volumes named like the file in each candidate series ("Omnibus v01–v04"): the hint on its chip
+    named = M.same_name_volumes(rec, views)
     for run, series_id, score in decision.candidates[:MAX_CANDIDATES]:
         if run is None and series_id is None:
             continue
-        candidates.append({"run": run, "series_id": series_id, "score": score})
+        candidates.append({"run": run, "series_id": series_id, "score": score,
+                           "same_name": M.volumes_label(rec.fmt, named[series_id]) if series_id in named else None})
     data: dict = {"decision": {"action": decision.action, "series_id": decision.series_id, "run": decision.run,
                                "exact": decision.exact, "strength": decision.strength,
                                "reasons": decision.reasons[:6], "candidates": candidates}}
@@ -564,7 +575,8 @@ def card(db: Session | None, item: OrganizeItem | None) -> dict | None:
             continue
         name, year, count = names.get(sid, (head, run, 0))
         candidates.append({"choice": f"s:{sid}" if sid else f"y:{run}", "series_id": sid, "run": run, "name": name,
-                           "year": run or year, "count": count, "score": c.get("score")})
+                           "year": run or year, "count": count, "score": c.get("score"),
+                           "same_name": c.get("same_name")})
     choice = data.get("choice") or {}
     out = {
         "action": d.get("action"), "run": d.get("run"), "strength": d.get("strength"),

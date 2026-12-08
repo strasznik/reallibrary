@@ -189,3 +189,41 @@ def test_masterworks_follow_the_run_and_epic_lines_stay_series():
     assert M.line_of("Marvel Masterworks: Example Hero").head == M.line_of("Example Hero").head
     assert M.head_title("Example Hero Masterworks") == "Example Hero"
     assert M.line_of("Example Hero Epic Collection").head != M.line_of("Example Hero").head
+
+
+def test_volumes_named_like_the_file_pick_the_run_and_the_candidate_files_open(libs):  # noqa: F811
+    """An omnibus whose earlier volumes of the same name sit in one run joins that run; a candidate series lists its
+    files for the card (GET /dump/run-files/{id})."""
+    from pathlib import Path
+
+    from app.main import app
+    from tests.test_trash_and_dump import import_file, make_cbz
+
+    with session_scope() as db:
+        a = _run(db, "Rmomni", 2011, numbers=(1, 2), writer="First Writer")
+        b = _run(db, "Rmomni", 2014, numbers=(1, 2), writer="Second Writer")
+        a_id, b_id = a.id, b.id
+        lib = _comics_lib(db)
+        for n in (1, 2):
+            c = import_file(db, make_cbz(Path(lib.path) / "Rmomni" / f"Rmomni Omnibus v0{n} (2020).cbz"))
+            c.series_name, c.format, c.year, c.language = "Rmomni", "omnibus", 2020, "en"
+            c.number, c.number_value, c.series_id = str(n), float(n), a_id
+        db.flush()
+        comic = import_file(db, make_cbz(libs / "Dump" / "Rmomni Omnibus v03 (2022).cbz"))
+        comic.series_name, comic.format, comic.year, comic.language = "Rmomni", "omnibus", 2022, "en"
+        comic.number, comic.number_value = "3", 3.0
+        comic.creators_json = json.dumps({"writer": ["Third Writer"]})
+        organizer.propose(db, comic)
+        db.flush()
+        item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
+        run_match.refresh(db, item, comic)
+        card = run_match.card(db, item)
+        assert not card["uncertain"] and card["target"]["series_id"] == a_id
+        assert card["reasons"] == ["it already holds Omnibus v01, v02 of the same name"]
+    client = _admin_client(app)
+    files = client.get(f"/api/dump/run-files/{a_id}", headers=H).json()
+    assert files["series_id"] == a_id and files["total"] == 4
+    assert [f["format"] for f in files["files"]] == ["issue", "issue", "omnibus", "omnibus"]
+    assert files["files"][-1]["file_name"] == "Rmomni Omnibus v02 (2020).cbz"
+    assert client.get("/api/dump/run-files/999999", headers=H).status_code == 404
+    assert b_id != a_id

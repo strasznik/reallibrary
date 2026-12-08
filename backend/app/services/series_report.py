@@ -58,7 +58,7 @@ _SNAPSHOT = ("key", "name", "publisher_id", "year", "cv_volume_id", "cv_issue_co
              "run_info_json", "run_start", "run_source", "creative_json")
 _lock = threading.Lock()
 
-_COLUMNS = run_match._COLUMNS + (Comic.file_name, Comic.locked_fields_json, Comic.special, Comic.library_id,
+_COLUMNS = run_match._COLUMNS + (Comic.locked_fields_json, Comic.special, Comic.library_id,
                                  Comic.cv_issue_id)
 
 

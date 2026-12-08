@@ -1,11 +1,50 @@
 // The run matcher's answer on a Dump card (backend services/run_match.py). A series is a run: the card shows the
 // run the file was decided for with the reasons, or "uncertain" with the candidates in the matcher's order (the
 // user picks one, or types a start year for a run the library has no series of), and what speaks against the run
-// it is about to be filed into.
-import { AlertTriangle, GitBranch, HelpCircle } from "lucide-react";
-import { serverText, type DumpItem } from "../api";
+// it is about to be filed into. Each candidate series opens to show its files (GET /dump/run-files/{id}), and a
+// candidate holding volumes named like the file ("Omnibus v01–v04") says so on its chip.
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle, ChevronDown, ChevronUp, GitBranch, HelpCircle } from "lucide-react";
+import { api, serverText, type DumpItem } from "../api";
 import { t } from "../i18n";
-import { cx } from "../util";
+import { cx, formatLabel } from "../util";
+
+type RunFiles = {
+  series_id: number;
+  name: string;
+  year: number | null;
+  total: number;
+  files: { id: number; format: string; number: string | null; year: number | null; language: string | null; special: boolean; file_name: string }[];
+};
+
+/** The files of one candidate series, loaded when it is opened. */
+function RunFilesList({ seriesId }: { seriesId: number }) {
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["dump-run-files", seriesId],
+    queryFn: () => api.get<RunFiles>(`/dump/run-files/${seriesId}`),
+    staleTime: 60_000,
+  });
+  if (isLoading) return <div className="muted">{t("Loading…")}</div>;
+  if (isError || !data) return <div className="muted">{t("Could not load the files of this series")}</div>;
+  return (
+    <div className="run-files" data-testid="run-files">
+      <a href={`/series/${data.series_id}`} target="_blank" rel="noreferrer" className="strong">
+        {runLabel({ name: data.name, year: data.year, count: data.total })}
+      </a>
+      <ul>
+        {data.files.map((f) => (
+          <li key={f.id}>
+            <span className={cx("badge", `fmt-${f.format}`)}>{f.special ? t("Special") : formatLabel(f.format as never)}</span>{" "}
+            {f.number ? <span className="strong">#{f.number}</span> : null} {f.year ? <span className="muted">({f.year})</span> : null}{" "}
+            <span className="break">{f.file_name}</span>
+          </li>
+        ))}
+      </ul>
+      {data.total > data.files.length && <div className="muted">{t("and {n} more", { n: data.total - data.files.length })}</div>}
+    </div>
+  );
+}
 
 export type RunMatch = NonNullable<DumpItem["match"]>;
 
@@ -25,6 +64,7 @@ export function runGate(items: DumpItem[]): { waiting: DumpItem[]; impossible: D
 
 export default function RunMatchLine({ item, onChoose }: { item: DumpItem; onChoose: (choice: string) => void }) {
   const m = item.match;
+  const [open, setOpen] = useState<number | null>(null);
   if (!m) return null;
   const reasons = m.reasons.map((r) => serverText(r)).join("; ");
   const check = m.check;
@@ -38,11 +78,30 @@ export default function RunMatchLine({ item, onChoose }: { item: DumpItem; onCho
           <div className="muted">{reasons}</div>
           <div className="row gap-s wrap run-candidates">
             {m.candidates.map((c) => (
-              <button key={c.choice} type="button" className="btn btn-small" onClick={() => onChoose(c.choice)} data-testid="run-candidate">
-                {c.series_id ? runLabel(c) : t("new: {name}", { name: runLabel(c) })}
-              </button>
+              <span key={c.choice} className={cx("run-candidate", c.same_name && "run-candidate-named")}>
+                <button type="button" className="btn btn-small" onClick={() => onChoose(c.choice)} data-testid="run-candidate">
+                  {c.series_id ? runLabel(c) : t("new: {name}", { name: runLabel(c) })}
+                  {c.same_name && (
+                    <span className="run-same-name small">{t("holds {volumes} of this name", { volumes: c.same_name })}</span>
+                  )}
+                </button>
+                {c.series_id != null && (
+                  <button
+                    type="button"
+                    className="btn btn-small btn-ghost"
+                    aria-expanded={open === c.series_id}
+                    aria-label={open === c.series_id ? t("Hide its files") : t("Show its files")}
+                    title={open === c.series_id ? t("Hide its files") : t("Show its files")}
+                    onClick={() => setOpen(open === c.series_id ? null : c.series_id)}
+                    data-testid="run-candidate-files"
+                  >
+                    {open === c.series_id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  </button>
+                )}
+              </span>
             ))}
           </div>
+          {open != null && m.candidates.some((c) => c.series_id === open) && <RunFilesList seriesId={open} />}
           <div className="muted">{t("Another run: type its start year in \"Start year\" above.")}</div>
         </div>
       ) : m.target ? (

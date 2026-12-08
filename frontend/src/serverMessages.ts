@@ -21,6 +21,7 @@ export const SERVER_MESSAGE_PATTERNS = [
   "the {year} volume",
   "its collected list names the {year} run",
   "#{n} is within its {count} issues",
+  "it already holds {volumes} of the same name",
   "#{n} is beyond its {count} issues",
   "ComicInfo volume {year}",
   "its number and year fit the {year} run",
