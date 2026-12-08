@@ -23,6 +23,7 @@ Only comics in comic libraries have runs: manga, books, magazines, specials and 
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 import logging
 import time
 
@@ -106,10 +107,15 @@ _COLUMNS = (Comic.id, Comic.series_id, Comic.series_name, Comic.edition_line, Co
             Comic.volume, Comic.publisher_name, Comic.collected_status, Comic.file_name, Comic.original_name)
 
 
+@lru_cache(maxsize=65536)
+def _name_line(name: str) -> str:
+    return series_key(parse_filename(name).series)
+
+
 def _file_line(fmt: str, original_name: str | None, file_name: str | None) -> str:
     """``Rec.file_line``: the line a collected edition's file is named after (the name it arrived with)."""
     name = original_name or file_name
-    return series_key(parse_filename(name).series) if fmt in M.COLLECTED and name else ""
+    return _name_line(name) if fmt in M.COLLECTED and name else ""
 
 
 def _people(creators_json: str | None) -> frozenset[str]:
