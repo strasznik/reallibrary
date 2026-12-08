@@ -179,3 +179,11 @@ def test_the_dump_keeps_an_annual_beside_a_series_led_by_issues_and_files_it(lib
         filed = db.get(Comic, comic.id)
         assert filed.format == FMT_ANNUAL and filed.series_id == old.series_id
         assert Path(filed.path).name.count("Annual") == 1
+
+
+def test_new_issues_count_no_annual_as_an_owned_issue():
+    from app.services.releases import owned_numbers
+
+    mixed = [_c(1, "issue", 1), _c(2, "annual", 2)]
+    assert owned_numbers(mixed, manga=False) == {1.0}
+    assert owned_numbers([_c(1, "annual", 1), _c(2, "annual", 3)], manga=False) == {1.0, 3.0}
