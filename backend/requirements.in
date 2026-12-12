@@ -2,7 +2,7 @@
 #   uv pip compile requirements.in --universal --python-version 3.13 -o requirements.txt
 fastapi
 uvicorn[standard]
-sqlalchemy>=2.1.9
+sqlalchemy>=2.1.10
 pydantic-settings
 argon2-cffi
 httpx
@@ -15,7 +15,7 @@ watchfiles
 anthropic
 cryptography
 mutagen  # audiobooks: durations, tags, embedded covers and chapters of MP3/M4B/OGG/Opus/FLAC (pure Python)
-yt-dlp[default]==2026.11.23  # YouTube subtitles of video lessons (services/video_youtube.py); update it with every release (YouTube changes)
+yt-dlp[default]==2026.12.6  # YouTube subtitles of video lessons (services/video_youtube.py); update it with every release (YouTube changes)
 # saved articles (services/article_html.py): the readable part of a page, HTML to Markdown, Markdown to HTML, an
 # allow-list HTML sanitizer, and the YAML front matter of Markdown files
 readability-lxml
