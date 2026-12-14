@@ -146,6 +146,7 @@ export const pl: Record<string, string> = {
   "Reading now": "W trakcie",
   "Next up": "Następne do przeczytania",
   "Recently added": "Ostatnio dodane",
+  Newest: "Najnowsze",
   "Recently finished": "Ostatnio przeczytane",
   "Search the library…": "Szukaj w bibliotece…",
   "Search library": "Szukaj w bibliotece",

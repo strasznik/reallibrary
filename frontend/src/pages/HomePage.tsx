@@ -250,6 +250,14 @@ export default function HomePage() {
           ))}
         </Shelf>
       )}
+      {/* the newest works of the libraries, right under what is being read */}
+      {data.recently_added.length > 0 && (
+        <Shelf title={t("Newest")} tour="recent">
+          {data.recently_added.map((c) => (
+            <ComicCard key={c.id} comic={c} />
+          ))}
+        </Shelf>
+      )}
       {!q && !!audioHome.data?.continue.length && (
         <Shelf title={t("Listening now")}>
           {audioHome.data.continue.map((a) => (
@@ -329,13 +337,6 @@ export default function HomePage() {
       {because?.comic && because.items.length > 0 && (
         <Shelf title={t("Because you read “{title}”", { title: comicTitle(because.comic) })}>
           {because.items.map((c) => (
-            <ComicCard key={c.id} comic={c} />
-          ))}
-        </Shelf>
-      )}
-      {data.recently_added.length > 0 && (
-        <Shelf title={t("Recently added")} tour="recent">
-          {data.recently_added.map((c) => (
             <ComicCard key={c.id} comic={c} />
           ))}
         </Shelf>

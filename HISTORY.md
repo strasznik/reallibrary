@@ -9,6 +9,9 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- Home: the newest works ("Newest", the most recently added) are now right under "Reading now" instead of near the bottom of the page.
+
 ## 1.7 (2026-12-08)
 
 ### Features

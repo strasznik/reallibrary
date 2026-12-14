@@ -7,6 +7,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Features
+- Strona główna: najnowsze pozycje („Najnowsze”, ostatnio dodane) są teraz zaraz pod „W trakcie”, a nie prawie na dole strony.
+
 ## 1.7 (2026-12-08)
 
 ### Features
