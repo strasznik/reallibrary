@@ -5975,7 +5975,6 @@ export const pl: Record<string, string> = {
   "A title is required": "Tytuł jest wymagany",
   "No saved original": "Brak zapisanego oryginału",
   "No saved page": "Brak zapisanej strony",
-  "Picture not found": "Nie znaleziono obrazka",
   "This address has expired; open the original again": "Ten adres wygasł; otwórz oryginał ponownie",
   "filter: all, unread or read; sort: saved or published": "filter: all, unread albo read; sort: saved albo published",
   "The page is too big": "Strona jest za duża",
