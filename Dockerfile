@@ -72,7 +72,7 @@ open('/usr/local/bin/kepubify', 'wb').write(data)" \
 # deno (recommended) ... is also required"; without one YouTube offers fewer formats and the extraction is
 # deprecated). Used by Watch later (services/watch_later.py) and the YouTube subtitles of video lessons. One binary
 # per architecture from deno's GitHub releases, pinned and checked against the SHA-256 the release publishes
-# (v2.9.9 taken 2026-12-14; yt-dlp 2026.11.23 asks for deno >= 2.9.8). About 96 MB (amd64) / 86 MB (arm64) unpacked.
+# (v2.9.9 taken 2026-12-14; yt-dlp asks for deno >= 2.9.8). About 96 MB (amd64) / 86 MB (arm64) unpacked.
 ARG DENO_VERSION=v2.9.9
 ARG DENO_SHA256_AMD64=96d071a7efe3104f3aab665ea4cfd7be8268a9b0e1ecdb4648b0108da91dd909
 ARG DENO_SHA256_ARM64=038787cef2029b4c8260abfea17bbfd7b7af2d62e023d4d629d0006848c36df1

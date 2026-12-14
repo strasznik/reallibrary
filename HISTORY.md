@@ -15,7 +15,7 @@ the 0.x versions below are the history before it.
 
 ### Fixes
 - Change cover on an EPUB book shows the pictures inside the file (the declared cover first, then the illustrations) instead of page thumbnails that never loaded, since an EPUB has no page images; the chosen picture stays the cover after a rescan and a cover rebuild. An e-book without pictures (MOBI, FB2) says so.
-- Dependency updates (minor and patch versions): FastAPI 0.168, SQLAlchemy 2.1.10, uvicorn 0.56, pydantic 2.14.4, anthropic 2.20, cryptography 51.0.1 and others; frontend: React Query 5.108.7, React Router 8.5.4, Vite 8.4.2, lucide-react 1.91, Tiptap 3.35.2; image: current Debian base images with their security updates, ffmpeg 7.1.6, Deno 2.9.9, kepubify 5.1.0 (faster "Download for Kobo" conversion with many fixes; a book sent again may get slightly different reading positions on the Kobo).
+- Dependency updates (minor and patch versions): FastAPI 0.168, SQLAlchemy 2.1.10, uvicorn 0.56, pydantic 2.14.4, anthropic 2.20, cryptography 51.0.1, yt-dlp 2026.12.12 and others; frontend: React Query 5.108.7, React Router 8.5.4, Vite 8.4.2, lucide-react 1.91, Tiptap 3.35.2; image: current Debian base images with their security updates, ffmpeg 7.1.6, Deno 2.9.9, kepubify 5.1.0 (faster "Download for Kobo" conversion with many fixes; a book sent again may get slightly different reading positions on the Kobo).
 
 ## 1.7 (2026-12-08)
 
