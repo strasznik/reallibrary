@@ -7,8 +7,13 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Features
+- Strona główna: najnowsze pozycje („Najnowsze”, ostatnio dodane) są teraz zaraz pod „W trakcie”, a nie prawie na dole strony.
+- Wyszukiwanie znajduje tytuły wpisane w innej formie gramatycznej: słowo pasuje, gdy różni się tylko końcówką („wyprawy” i „wyprawa”, „różane” i „różanych”), bez względu na wielkość liter i polskie znaki, a seria wyskakuje też po tytule którejkolwiek z jej książek. Wyszukiwanie po fragmencie tekstu działa jak dotąd.
+
 ### Fixes
 - Zmiana okładki książki EPUB pokazuje obrazki zapisane w pliku (najpierw okładkę wskazaną w EPUB, potem ilustracje) zamiast miniatur stron, które nigdy się nie wczytywały, bo EPUB nie ma stron-obrazków; wybrany obrazek zostaje okładką także po ponownym skanie i odbudowie okładek. E-book bez obrazków (MOBI, FB2) mówi to wprost.
+- Aktualizacje zależności (wersje poprawkowe i pomniejsze): FastAPI 0.168, SQLAlchemy 2.1.10, uvicorn 0.56, pydantic 2.14.4, anthropic 2.20, cryptography 51.0.1 i inne; frontend: React Query 5.108.7, React Router 8.5.4, Vite 8.4.2, lucide-react 1.91, Tiptap 3.35.2; obraz: aktualne obrazy bazowe Debiana z poprawkami bezpieczeństwa, ffmpeg 7.1.6, Deno 2.9.9, kepubify 5.1.0 (szybsza konwersja przy „Pobierz dla Kobo” z wieloma poprawkami; książka wysłana ponownie może mieć na Kobo lekko inne pozycje czytania).
 
 ## 1.7 (2026-12-08)
 
