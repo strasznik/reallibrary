@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.8 (2026-12-14)
+
 ### Features
 - Home: the newest works ("Newest", the most recently added) are now right under "Reading now" instead of near the bottom of the page.
 - Search finds titles typed in another grammatical form: a word matches when only its ending differs ("wyprawy" and "wyprawa", "różane" and "różanych"), case and diacritics ignored, and a series is found through the title of any of its books. The search by a part of the text works as before.

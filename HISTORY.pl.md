@@ -7,6 +7,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.8 (2026-12-14)
+
 ### Features
 - Strona główna: najnowsze pozycje („Najnowsze”, ostatnio dodane) są teraz zaraz pod „W trakcie”, a nie prawie na dole strony.
 - Wyszukiwanie znajduje tytuły wpisane w innej formie gramatycznej: słowo pasuje, gdy różni się tylko końcówką („wyprawy” i „wyprawa”, „różane” i „różanych”), bez względu na wielkość liter i polskie znaki, a seria wyskakuje też po tytule którejkolwiek z jej książek. Wyszukiwanie po fragmencie tekstu działa jak dotąd.
