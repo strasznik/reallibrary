@@ -9,6 +9,9 @@ export type Translate = (text: string, params?: Record<string, string | number |
 
 /** more specific first where two patterns can match one message */
 export const SERVER_MESSAGE_PATTERNS = [
+  // the cover of an EPUB, chosen from its pictures (backend api/comics.py)
+  "Cannot use this picture: {reason}",
+  "Cannot read the picture: {reason}",
   // a series is a run: the run matcher's reasons and checks (backend services/series_match.py, run_match.py,
   // series_report.py)
   "its collected list names the {year} run, this is the {run} run",

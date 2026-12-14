@@ -892,7 +892,12 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
     comic.pages_json = json.dumps(info.spine)
     comic.page_count = max(info.page_count, 1)
     comic.text_chars = info.text_chars  # an e-book's estimated pages (services/book_pages.py)
-    comic.cover_page = 0
+    from . import book_cover_images
+
+    if book_cover_images.chosen(comic) is not None:  # the picture the user chose from the EPUB stays its cover
+        info.cover = book_cover_images.file_cover(comic, info.cover)
+    else:
+        comic.cover_page = 0
     named = parse_book_filename(file_stem(path.name))  # 0.29: author, title, series, number, year from the name
     if named.get("slug"):  # a shop slug's trailing authors are cut where the library or the file knows them
         from .book_titles import known_authors

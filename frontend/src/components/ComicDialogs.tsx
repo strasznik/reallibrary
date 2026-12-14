@@ -536,10 +536,48 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
 // --- Cover picker -------------------------------------------------------------------
 
 export function CoverPicker({ comic, onClose, onSaved }: { comic: ComicDetail; onClose: () => void; onSaved: () => void }) {
+  // a comic or a PDF offers its pages; an EPUB has no page images, so it offers the pictures it holds
+  // (GET /comics/{id}/cover-choices: mode "pages" | "images" | "none")
+  const choices = useQuery({
+    queryKey: ["cover-choices", comic.id],
+    queryFn: () => api.get<{ mode: "pages" | "images" | "none"; count: number; current: number }>(`/comics/${comic.id}/cover-choices`),
+  });
+  if (!choices.data) {
+    return (
+      <Modal title={t("Choose cover")} onClose={onClose} wide>
+        <div className="muted center">{choices.isError ? t("Error") : t("Loading…")}</div>
+      </Modal>
+    );
+  }
+  if (choices.data.mode === "none") {
+    return (
+      <Modal title={t("Choose cover")} onClose={onClose}>
+        <p className="muted">{t("This e-book has no pictures to choose a cover from.")}</p>
+      </Modal>
+    );
+  }
+  return (
+    <CoverPickerList
+      comic={comic}
+      images={choices.data.mode === "images"}
+      count={choices.data.count}
+      current={choices.data.current}
+      onClose={onClose}
+      onSaved={onSaved}
+    />
+  );
+}
+
+function CoverPickerList({ comic, images, count, current, onClose, onSaved }: {
+  comic: ComicDetail; images: boolean; count: number; current: number; onClose: () => void; onSaved: () => void;
+}) {
   const toast = useToast();
-  const [page, setPage] = useState(comic.cover_page);
-  const [limit, setLimit] = useState(Math.min(comic.page_count, 24));
+  const [page, setPage] = useState(current);
+  const [limit, setLimit] = useState(Math.min(count, 24));
   const [busy, setBusy] = useState(false);
+  const src = (i: number, w: number) =>
+    images ? `/api/comics/${comic.id}/cover-images/${i}?w=${w}` : `/api/comics/${comic.id}/thumbs/${i}?w=${w}`;
+  const label = (i: number) => (images ? t("Picture {n}", { n: i + 1 }) : t("Page {n}", { n: i + 1 }));
 
   const save = async () => {
     setBusy(true);
@@ -565,8 +603,8 @@ export function CoverPicker({ comic, onClose, onSaved }: { comic: ComicDetail; o
           <button className="btn" onClick={onClose}>
             {t("Cancel")}
           </button>
-          <button className="btn btn-primary" onClick={save} disabled={busy || page === comic.cover_page}>
-            {t("Use page {n} as cover", { n: page + 1 })}
+          <button className="btn btn-primary" onClick={save} disabled={busy || page === current}>
+            {images ? t("Use picture {n} as cover", { n: page + 1 }) : t("Use page {n} as cover", { n: page + 1 })}
           </button>
         </>
       }
@@ -576,13 +614,13 @@ export function CoverPicker({ comic, onClose, onSaved }: { comic: ComicDetail; o
           <button className="icon-btn big" disabled={page <= 0} onClick={() => setPage(page - 1)} aria-label={t("Previous page")}>
             <ChevronLeft size={28} />
           </button>
-          <img src={`/api/comics/${comic.id}/thumbs/${page}?w=480`} alt={t("Page {n}", { n: page + 1 })} />
+          <img src={src(page, 480)} alt={label(page)} />
           <button
             className="icon-btn big"
-            disabled={page >= comic.page_count - 1}
+            disabled={page >= count - 1}
             onClick={() => {
               setPage(page + 1);
-              if (page + 1 >= limit) setLimit(Math.min(comic.page_count, limit + 24));
+              if (page + 1 >= limit) setLimit(Math.min(count, limit + 24));
             }}
             aria-label={t("Next page")}
           >
@@ -590,18 +628,20 @@ export function CoverPicker({ comic, onClose, onSaved }: { comic: ComicDetail; o
           </button>
         </div>
         <div className="muted small center">
-          {t("Page {n} of {total}", { n: page + 1, total: comic.page_count })}
+          {images
+            ? t("Picture {n} of {total} in the file", { n: page + 1, total: count })
+            : t("Page {n} of {total}", { n: page + 1, total: count })}
         </div>
         <div className="thumb-strip">
           {Array.from({ length: limit }, (_, i) => (
             <button key={i} className={cx("thumb", i === page && "active")} onClick={() => setPage(i)}>
-              <img src={`/api/comics/${comic.id}/thumbs/${i}?w=160`} alt={t("Page {n}", { n: i + 1 })} loading="lazy" />
+              <img src={src(i, 160)} alt={label(i)} loading="lazy" />
               <span>{i + 1}</span>
             </button>
           ))}
-          {limit < comic.page_count && (
-            <button className="btn" onClick={() => setLimit(Math.min(comic.page_count, limit + 24))}>
-              {t("More pages")}
+          {limit < count && (
+            <button className="btn" onClick={() => setLimit(Math.min(count, limit + 24))}>
+              {images ? t("More pictures") : t("More pages")}
             </button>
           )}
         </div>

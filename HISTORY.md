@@ -9,6 +9,9 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Fixes
+- Change cover on an EPUB book shows the pictures inside the file (the declared cover first, then the illustrations) instead of page thumbnails that never loaded, since an EPUB has no page images; the chosen picture stays the cover after a rescan and a cover rebuild. An e-book without pictures (MOBI, FB2) says so.
+
 ## 1.7 (2026-12-08)
 
 ### Features

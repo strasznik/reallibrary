@@ -523,5 +523,10 @@ def cover_bytes(comic: Comic) -> bytes:
 
     if (online := online_cover_bytes(comic)) is not None:  # 0.56: a book's cover from a catalogue, kept in the data
         return store_cover(comic, online)
+    if has_no_page_images(comic):  # an e-book: its cover is a picture of the file (the user's pick or its own)
+        from .book_cover_images import file_cover
+
+        if (data := file_cover(comic)) is not None:
+            return store_cover(comic, data)
     data, _ext_ = read_page_direct(comic, comic.cover_page, pdf_width=900)
     return store_cover(comic, data)

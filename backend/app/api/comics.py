@@ -514,6 +514,41 @@ def get_page(comic_id: PathId, index: int, w: int = 1800, db: Session = Depends(
     return _image_response(data, ext, DAY)
 
 
+@router.get("/{comic_id}/cover-choices")
+def cover_choices(comic_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """What "Change cover" offers: a comic's (or a PDF's) pages, or the pictures inside an EPUB, which has no page
+    images (services/book_cover_images.py); "none" for an e-book without readable pictures (MOBI, FB2). Reads an
+    EPUB's package only for that answer (the user opened the dialog)."""
+    from ..services import book_cover_images
+
+    comic = _get(db, comic_id)
+    if not pages.has_no_page_images(comic):
+        return {"mode": "pages", "count": comic.page_count, "current": comic.cover_page}
+    if book_cover_images.is_epub(comic):
+        count = len(book_cover_images.epub_images(comic.path))
+        if count:
+            return {"mode": "images", "count": count, "current": book_cover_images.chosen(comic) or 0}
+    return {"mode": "none", "count": 0, "current": 0}
+
+
+@router.get("/{comic_id}/cover-images/{index}")
+def cover_image(comic_id: PathId, index: int, w: int = 300, db: Session = Depends(get_db),
+                user: User = Depends(require_admin)):
+    """One picture of an EPUB, scaled for the cover dialog (``cover_choices`` mode "images")."""
+    from ..services import book_cover_images
+
+    comic = _get(db, comic_id)
+    if not book_cover_images.is_epub(comic):
+        raise HTTPException(404, "Picture not found")
+    try:
+        data = images.thumbnail(book_cover_images.epub_image(comic.path, index), max(100, min(w, 600)), quality=80)
+    except IndexError:
+        raise HTTPException(404, "Picture not found")
+    except Exception as exc:  # noqa: BLE001 - an unreadable file or picture
+        raise HTTPException(500, f"Cannot read the picture: {exc}")
+    return Response(content=data, media_type="image/webp", headers=DAY)
+
+
 @router.get("/{comic_id}/thumbs/{index}")
 def get_thumb(comic_id: PathId, index: int, w: int = 300, db: Session = Depends(get_db),
               user: User = Depends(current_user)):
@@ -1145,6 +1180,8 @@ class CoverIn(BaseModel):
 @router.put("/{comic_id}/cover")
 def set_cover(comic_id: PathId, body: CoverIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     comic = _get(db, comic_id)
+    if pages.has_no_page_images(comic):
+        return _set_ebook_cover(db, comic, body.page)
     if not 0 <= body.page < comic.page_count:
         raise HTTPException(400, "Page not found")
     comic.cover_page = body.page
@@ -1161,6 +1198,35 @@ def set_cover(comic_id: PathId, body: CoverIn, db: Session = Depends(get_db), us
         comic.cover_width, comic.cover_height = images.open_image(data).size
     except Exception:  # noqa: BLE001
         pass
+    save_sidecar(db, comic)
+    db.commit()
+    return {"cover_page": comic.cover_page, "cover_url": cover_url(comic)}
+
+
+def _set_ebook_cover(db: Session, comic: Comic, index: int) -> dict:
+    """The user picks one of an EPUB's pictures as its cover (``book_cover_images``): kept as ``cover_page`` = that
+    picture's index, locked, so a rescan and a cover rebuild take the same picture."""
+    from ..services import book_cover_images
+
+    if not book_cover_images.is_epub(comic):
+        raise HTTPException(400, "This e-book has no pictures to choose a cover from")
+    try:
+        data = book_cover_images.epub_image(comic.path, index)
+        size = images.open_image(data).size
+    except IndexError:
+        raise HTTPException(400, "Picture not found")
+    except Exception as exc:  # noqa: BLE001 - not an image, or an unreadable file
+        raise HTTPException(400, f"Cannot use this picture: {exc}")
+    comic.cover_page = index
+    lock(comic, "cover_page")
+    if comic.cover_source in ("openlibrary", "google"):  # the user's picture replaces a catalogue's cover
+        from ..services.isbn_lookup import drop_online_cover
+
+        drop_online_cover(comic.id)
+    comic.cover_source = "file"
+    pages.store_cover(comic, data)
+    comic.cover_hash = images.dhash(data)
+    comic.cover_width, comic.cover_height = size
     save_sidecar(db, comic)
     db.commit()
     return {"cover_page": comic.cover_page, "cover_url": cover_url(comic)}
@@ -1212,7 +1278,9 @@ def cover_from_file(comic_id: PathId, db: Session = Depends(get_db), user: User 
         if comic.file_ext == ".pdf" or is_page_archive(comic):
             data, _ext = pages.read_page_direct(comic, comic.cover_page, pdf_width=900)
         else:
-            data = read_book(Path(comic.path)).cover
+            from ..services.book_cover_images import file_cover
+
+            data = file_cover(comic)  # the picture the user chose from the EPUB, else its own cover
     except Exception as exc:  # noqa: BLE001 - an unreadable file: the placeholder
         log.warning("Cover from the file %s: %s", comic.path, exc)
         data = None

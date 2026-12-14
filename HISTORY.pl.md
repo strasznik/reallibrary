@@ -7,6 +7,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Fixes
+- Zmiana okładki książki EPUB pokazuje obrazki zapisane w pliku (najpierw okładkę wskazaną w EPUB, potem ilustracje) zamiast miniatur stron, które nigdy się nie wczytywały, bo EPUB nie ma stron-obrazków; wybrany obrazek zostaje okładką także po ponownym skanie i odbudowie okładek. E-book bez obrazków (MOBI, FB2) mówi to wprost.
+
 ## 1.7 (2026-12-08)
 
 ### Features
