@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Base images are pinned by the digest of their multi-arch index (manifest list), taken 2026-11-16, next to the tag
+# Base images are pinned by the digest of their multi-arch index (manifest list), taken 2026-12-14, next to the tag
 # that names them. To refresh: read the current index digest of the tag (the Docker-Content-Digest header):
 #   curl -sI -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.oci.image.index.v1+json" \
 #        https://registry-1.docker.io/v2/library/node/manifests/24-slim | grep -i docker-content-digest
@@ -9,7 +9,7 @@
 
 # --- frontend build -------------------------------------------------------------------
 # built on the build machine's own architecture: the result is static files, the same for every target
-FROM --platform=$BUILDPLATFORM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS frontend
+FROM --platform=$BUILDPLATFORM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS frontend
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -17,7 +17,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # --- runtime ----------------------------------------------------------------------------
-FROM python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -38,7 +38,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # video extracted as SRT (services/video_subtitles.py)
 ARG WITH_UNRAR=1
 ARG UNRAR_VERSION=1:7.1.8-1
-ARG FFMPEG_VERSION=7:7.1.5-0+deb13u1
+ARG FFMPEG_VERSION=7:7.1.6-0+deb13u1
 RUN if [ "${WITH_UNRAR}" = "1" ]; then \
       sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources; \
     fi \
@@ -51,11 +51,11 @@ RUN if [ "${WITH_UNRAR}" = "1" ]; then \
 
 # kepubify: EPUB -> KEPUB for "Download for Kobo" (services/send_reader.py). One static Go binary (~3.6 MB) per
 # architecture, pinned and checked against the SHA-256 of the release file (upstream publishes no checksum file;
-# amd64 taken 2026-11-05, arm64 2026-11-28). TARGETARCH is set by BuildKit (amd64 or arm64).
+# v5.1.0 for both taken 2026-12-14). TARGETARCH is set by BuildKit (amd64 or arm64).
 ARG TARGETARCH
-ARG KEPUBIFY_VERSION=v4.0.4
-ARG KEPUBIFY_SHA256_AMD64=37d7628d26c5c906f607f24b36f781f306075e7073a6fe7820a751bb60431fc5
-ARG KEPUBIFY_SHA256_ARM64=5a15b8f6f6a96216c69330601bca29638cfee50f7bf48712795cff88ae2d03a3
+ARG KEPUBIFY_VERSION=v5.1.0
+ARG KEPUBIFY_SHA256_AMD64=d66472624f07902b06cbf5ea6d92f23901171010586574ff11a58ba0436a0337
+ARG KEPUBIFY_SHA256_ARM64=00d160e8601864c61bf8a951529790ad67adcc60fecf3cb3953fd004f33eafd2
 RUN case "${TARGETARCH:-amd64}" in \
       amd64) file=kepubify-linux-64bit; sum="${KEPUBIFY_SHA256_AMD64}" ;; \
       arm64) file=kepubify-linux-arm64; sum="${KEPUBIFY_SHA256_ARM64}" ;; \
@@ -72,10 +72,10 @@ open('/usr/local/bin/kepubify', 'wb').write(data)" \
 # deno (recommended) ... is also required"; without one YouTube offers fewer formats and the extraction is
 # deprecated). Used by Watch later (services/watch_later.py) and the YouTube subtitles of video lessons. One binary
 # per architecture from deno's GitHub releases, pinned and checked against the SHA-256 the release publishes
-# (taken 2026-12-02; yt-dlp 2026.11.23 asks for deno >= 2.9.8). About 96 MB (amd64) / 86 MB (arm64) unpacked.
-ARG DENO_VERSION=v2.9.8
-ARG DENO_SHA256_AMD64=e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609
-ARG DENO_SHA256_ARM64=d49596c20b9788cf8f5d8ddf644103d4bde56ed239753f0bdb92ba9361d51905
+# (v2.9.9 taken 2026-12-14; yt-dlp 2026.11.23 asks for deno >= 2.9.8). About 96 MB (amd64) / 86 MB (arm64) unpacked.
+ARG DENO_VERSION=v2.9.9
+ARG DENO_SHA256_AMD64=96d071a7efe3104f3aab665ea4cfd7be8268a9b0e1ecdb4648b0108da91dd909
+ARG DENO_SHA256_ARM64=038787cef2029b4c8260abfea17bbfd7b7af2d62e023d4d629d0006848c36df1
 RUN case "${TARGETARCH:-amd64}" in \
       amd64) file=deno-x86_64-unknown-linux-gnu.zip; sum="${DENO_SHA256_AMD64}" ;; \
       arm64) file=deno-aarch64-unknown-linux-gnu.zip; sum="${DENO_SHA256_ARM64}" ;; \
