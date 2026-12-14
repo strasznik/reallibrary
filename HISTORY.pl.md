@@ -7,6 +7,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Fixes
+- Aktualizacje zależności (wersje poprawkowe i pomniejsze): FastAPI 0.168, SQLAlchemy 2.1.10, uvicorn 0.56, pydantic 2.14.4, anthropic 2.20, cryptography 51.0.1 i inne; frontend: React Query 5.108.7, React Router 8.5.4, Vite 8.4.2, lucide-react 1.91, Tiptap 3.35.2.
+
 ## 1.7 (2026-12-08)
 
 ### Features
