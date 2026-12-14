@@ -35,7 +35,7 @@ from ..services.coverage import edition_label, issue_notes, series_coverage
 from ..services.filename_parser import natural_key, normalize_number, number_value, series_key
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
 from ..settings_store import get_setting, provider_chain, set_setting
-from ..services import book_pages, browse_sort, run_info
+from ..services import book_pages, browse_sort, run_info, word_forms
 from ..services import series_cover, variants
 from ..services.missing import missing_numbers
 from .common import (
@@ -357,7 +357,15 @@ def _list_series(db: Session, user: User, *, library_id: int | None = None, publ
     if publisher_id is not None:
         query = query.where(Series.publisher_id.is_(None) if publisher_id == 0 else Series.publisher_id == publisher_id)
     if q:
-        query = query.where(Series.name.icontains(q.strip(), autoescape=True))  # 0.46: "%"/"_" are plain
+        # 0.46: "%"/"_" are plain; 1.8: or another form of its words ("Wyprawy różane" -> "... wypraw różanych"), or a
+        # title of one of its books in any form (the series of the book "Wyprawa różana"), services/word_forms.py
+        terms = [Series.name.icontains(q.strip(), autoescape=True)]
+        if (qwords := word_forms.query_words(q)):
+            terms.append(func.rl_forms(qwords, Series.name) == 1)
+            terms.append(Series.id.in_(select(Comic.series_id).where(
+                Comic.series_id.is_not(None), Comic.trashed.is_(False),
+                or_(Comic.title.icontains(q.strip(), autoescape=True), func.rl_forms(qwords, Comic.title) == 1))))
+        query = query.where(or_(*terms))
     series_list = list(db.scalars(query))
     comics = _series_card_comics(db, [s.id for s in series_list]) if light else None
     items = _series_payload(db, user, series_list, comics)
@@ -696,6 +704,8 @@ def list_comics(
         like = f"%{q.strip()}%"
         terms = [Comic.series_name.ilike(like), Comic.title.ilike(like), Comic.file_name.ilike(like),
                  Comic.publisher_name.ilike(like), Comic.creators_json.ilike(like)]  # writer, artist, ...
+        if (qwords := word_forms.query_words(q)):  # 1.8: another form of the words ("Wyprawy różane" -> "Wyprawa różana")
+            terms += [func.rl_forms(qwords, Comic.title) == 1, func.rl_forms(qwords, Comic.series_name) == 1]
         if (by_isbn := search_clause(q)) is not None:  # 0.31: an ISBN with or without hyphens
             terms.append(by_isbn)
         query = query.where(or_(*terms))
