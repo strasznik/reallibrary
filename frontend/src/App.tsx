@@ -3,6 +3,7 @@ import { createContext, lazy, Suspense, useContext, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { api, UNAUTHORIZED_EVENT, type AuthStatus, type User } from "./api";
 import { t, useLang } from "./i18n";
+import Maintenance from "./components/Maintenance";
 import { AiProviderChooser } from "./components/AiProviderChooser";
 import { chunk } from "./chunkReload";
 import ChunkErrorBoundary from "./components/ChunkErrorBoundary";
@@ -93,6 +94,7 @@ export default function App() {
     queryKey: ["auth"],
     queryFn: () => api.get<AuthStatus>("/auth/status"),
     staleTime: 60_000,
+    refetchInterval: (q) => q.state.data?.maintenance ? 5000 : false,
     networkMode: "always",
     retry: (count, err) => !(err instanceof TypeError) && count < 2, // no server: go offline at once
   });
@@ -195,6 +197,15 @@ export default function App() {
   }
 
   const user = status.user;
+  if (status.maintenance) return (
+    <main className="settings" style={{ maxWidth: 640, margin: "10vh auto", padding: 18 }}>
+      <h1>RealLibrary</h1>
+      {user.is_admin ? <Maintenance active /> : <p role="status">{t("Maintenance in progress")}</p>}
+      <button className="btn" onClick={async () => { await api.post("/auth/logout"); window.location.reload(); }}>
+        {t("Sign out")}
+      </button>
+    </main>
+  );
   return (
     <UserContext.Provider value={user}>
       <AiProviderChooser>

@@ -38,6 +38,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import APP_NAME, APP_VERSION
+from ..library_access import bind_user
 from ..db import get_db
 from ..models import KEY_SCOPE_MCP, KEY_SCOPE_OPDS, ApiKey, User, utcnow
 from ..security import current_user
@@ -149,7 +150,7 @@ def _key_user(request: Request, db: Session) -> tuple[ApiKey, User]:
     if row.last_used_at is None or (now - row.last_used_at).total_seconds() > 900:  # one write per quarter hour
         row.last_used_at = now
         db.commit()
-    return row, row.user
+    return row, bind_user(db, row.user)
 
 
 # --- the endpoint --------------------------------------------------------------------------------------------------

@@ -252,7 +252,7 @@ def check_path(value: str, library_root: str | None = None, mode: str = LIBRARY_
         return {"ok": False, "problem": ABSOLUTE_PATH}
     p = Path(os.path.normpath(p))
     problem = None
-    if _exists(p) and not os.path.isdir(p):
+    if os.path.lexists(p) and not os.path.isdir(p):
         problem = NOT_A_FOLDER
     elif mode == LIBRARY_IN_PLACE:  # read only: the folder must be there; it never has to be writable
         if not _exists(p):
@@ -656,33 +656,43 @@ def plan_libraries(libraries: list, dump_path, trash_path, existing: list[tuple[
     return {"libraries": chosen, "dump": dump, "trash": trash}
 
 
-def _mkdirs(folder: Path, created: list[Path]) -> None:
-    """``folder.mkdir(parents=True, exist_ok=True)``, noting in ``created`` every folder it makes (parents first), so
-    a refused Finish can take them away again (``remove_created``)."""
-    missing = []
-    p = folder
-    while not _exists(p) and p != p.parent:
-        missing.append(p)
-        p = p.parent
-    created.extend(reversed(missing))  # noted first: a mkdir failing half-way leaves no unnoted folder
-    folder.mkdir(parents=True, exist_ok=True)
+# Record identity after creation. A path may already belong to another process on a shared disk.
+Created = tuple[Path, os.stat_result]
 
 
-def remove_created(created: list[Path]) -> None:
-    """Undoes ``make_folders`` / ``apply_disk`` after a refusal: the folders and marker files they made, deepest first;
-    a folder something else has put a file into since stays (rmdir only empties)."""
-    for p in reversed(created):
+def _mkdirs(folder: Path, created: list[Created]) -> None:
+    if folder.is_dir():
+        return
+    if folder != folder.parent:
+        _mkdirs(folder.parent, created)
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        if not folder.is_dir():
+            raise
+    else:
+        created.append((folder, folder.lstat()))
+
+
+def remove_created(created: list[Created]) -> None:
+    """Only undo our own successful creations, deepest first. Never follow or remove a link."""
+    import stat
+
+    for p, original in reversed(created):
         try:
-            if p.is_dir() and not p.is_symlink():
+            current = p.lstat()
+            if not os.path.samestat(current, original) or stat.S_ISLNK(current.st_mode):
+                continue
+            if stat.S_ISDIR(original.st_mode):
                 p.rmdir()
-            else:
-                p.unlink(missing_ok=True)
+            elif stat.S_ISREG(original.st_mode) and current.st_mtime_ns == original.st_mtime_ns:
+                p.unlink()
         except OSError:
             pass
     created.clear()
 
 
-def make_folders(plan: dict, created: list[Path] | None = None) -> list[Path]:
+def make_folders(plan: dict, created: list[Created] | None = None) -> list[Created]:
     """Creates the library folders, the Dump with its kind folders and the trash, and checks the trash is on the disk
     of a library (a move to the trash is a rename there). Raises SetupError naming the folder. Returns (in ``created``) what it made, and on a refusal takes it away again before raising."""
     from .library import missing_dump_hints
@@ -755,7 +765,7 @@ def pick_disk(library_paths: list[str], kind: str, mount: str | None) -> dict | 
     return disk
 
 
-def apply_disk(db, kind: str, disk: dict | None, created: list[Path]) -> str | None:
+def apply_disk(db, kind: str, disk: dict | None, created: list[Created]) -> str | None:
     """The reader cache or the thumbnails folder on ``disk`` (from ``pick_disk``): the folder marked (what it makes is
     noted in ``created``) and the settings stored (no commit). A fresh install has nothing to move. Returns the value
     for ``use_disk`` (the in-memory folder, set after the commit), or None when ``disk`` is None."""
@@ -770,9 +780,11 @@ def apply_disk(db, kind: str, disk: dict | None, created: list[Path]) -> str | N
     marker = folder / (READER_MARKER if kind == "reader" else THUMBS_MARKER)
     try:
         _mkdirs(folder, created)
-        if not _exists(marker):
-            created.append(marker)
-        reader_cache.mark(folder, kind)
+        if not os.path.lexists(marker):
+            reader_cache.mark(folder, kind, exclusive=True)
+            created.append((marker, marker.lstat()))
+        elif marker.is_symlink() or not marker.is_file():
+            raise SetupError(f"Invalid cache marker: {marker}")
     except OSError as exc:
         raise SetupError(f"Cannot write to {folder}: {exc.strerror or exc}") from None
     env_dir = cfg.reader_cache_dir if kind == "reader" else cfg.thumbs_dir

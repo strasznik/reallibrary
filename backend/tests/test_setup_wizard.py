@@ -478,6 +478,7 @@ class _Fake(BaseHTTPRequestHandler):
         pass
 
     def _answer(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))  # drain POST before closing the socket
         type(self).seen.append((self.command, self.path, dict(self.headers)))
         found = type(self).routes.get((self.command, self.path))
         if found is None:
@@ -1338,3 +1339,40 @@ with session_scope() as db:
     assert out["settings"] == {"auto_ai_fill": True, "auto_ai_publishers": True, "auto_ai_run_check": True,
                                "ai_kind_vote": "click"}
 
+
+
+def test_refused_finish_keeps_dangling_link(tmp_path):
+    link = tmp_path / "Offline"
+    link.symlink_to(tmp_path / "missing", target_is_directory=True)
+    assert not svc.check_path(str(link))["ok"]
+    plan = svc.plan_libraries([dict(kind="comic", name="Mine", path=str(link))],
+                              str(tmp_path / "Dump"), str(tmp_path / "Trash"), [])
+    with pytest.raises(svc.SetupError):
+        svc.make_folders(plan)
+    assert link.is_symlink()
+
+
+def test_finish_does_not_remove_replacement(tmp_path):
+    created = []
+    folder = tmp_path / "parent" / "created"
+    svc._mkdirs(folder, created)
+    folder.rename(tmp_path / "moved")
+    folder.write_text("not ours")
+    svc.remove_created(created)
+    assert folder.read_text() == "not ours"
+
+
+def test_restart_respects_first_night(tmp_path):
+    run_fresh(tmp_path, FINISH + '''
+client.post("/api/setup/account", json={"username":"admin","password":"password123"}, headers=H)
+assert client.post("/api/setup/finish", json=finish_body(scan_now=False), headers=H).status_code == 200
+with session_scope() as db:
+    settings_store.set_setting(db, "watch_enabled", True)
+''')
+    seed = 'jobs.start = lambda initial_scan: result.update(scan=initial_scan)'
+    assert run_fresh(tmp_path, '''
+with session_scope() as db:
+    assert settings_store.get_setting(db, jobs.SCAN_TONIGHT)
+    settings_store.set_setting(db, jobs.SCAN_TONIGHT, None)
+''', seed=seed)["scan"] is False
+    assert run_fresh(tmp_path, 'pass', seed=seed)["scan"] is True

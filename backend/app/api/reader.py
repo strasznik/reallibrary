@@ -142,7 +142,7 @@ def converted_kobo(comic_id: PathId, db: Session = Depends(get_db), user: User =
             raise HTTPException(404, "The file is missing from disk")
         from .. import iostats
 
-        iostats.record("file_read")
+        iostats.record("file_read", read=file.file_size)
     return FileResponse(path, media_type="application/epub+zip" if plan["ext"].endswith("epub") else "application/pdf",
                         filename=send_reader.download_name(file, plan["ext"]))
 

@@ -503,6 +503,11 @@ def _send_article(db: Session, ctx, params: dict) -> str:
 
 
 def run_send_kindle(db: Session, ctx, params: dict) -> str:
+    from ..library_access import bind_user
+
+    owner = db.get(User, int(params.get("user_id") or 0))
+    if owner:
+        bind_user(db, owner)  # a grant may have changed since the user queued delivery
     if params.get("article_id"):  # a saved article (services/articles.py): its EPUB
         return _send_article(db, ctx, params)
     comic = db.get(Comic, int(params.get("comic_id") or 0))
@@ -527,7 +532,7 @@ def run_send_kindle(db: Session, ctx, params: dict) -> str:
         path, ext = Path(file.path), file.file_ext
         if not path.is_file():
             raise SendError("The file is missing from disk")
-        iostats.record("file_read")
+        iostats.record("file_read", read=file.file_size)
     size = path.stat().st_size
     limit = int(cfg.get("max_mb") or DEFAULT_SMTP["max_mb"])
     if size > limit * 1024 * 1024:

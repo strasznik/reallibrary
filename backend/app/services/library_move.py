@@ -1702,7 +1702,7 @@ def _copy_row(run: _Run, row: LibraryMoveFile) -> None:
             good = _hash_of(src, "link") == row.sha256
         if good:
             if row.kind == "file":
-                iostats.record("full_hash")
+                iostats.record("full_hash", read=seen.st_size)
             # the date and size noted are those of the bytes just read (unchanged while they were read)
             _set(db, row.id, copy_kind=_kind_of(seen), copy_size=seen.st_size, copy_mtime_ns=seen.st_mtime_ns,
                  state=VERIFIED, error=None)
@@ -1745,7 +1745,8 @@ def _copy_row(run: _Run, row: LibraryMoveFile) -> None:
         else:
             sha, before = copy_file(src, temp, run.add_bytes)
             basis = _basis(before)
-            iostats.record("file_move")
+            # Source read, destination write and verification read. No extra stat on the disks.
+            iostats.record("file_move", read=before.st_size * 2, written=before.st_size)
     except _Changed:
         db.rollback()
         run.done_bytes = bytes_before

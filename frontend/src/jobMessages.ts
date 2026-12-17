@@ -250,6 +250,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "not applied: {reason}", // dump_frame_ai
   "stopped: {reason}", // isbn_lookup
   "Nothing to convert: {name}", // convert_book
+  "Backup verified",
   "Created {name}", // backup
   "Not run: {reason}",
   "Waiting: {reason}",

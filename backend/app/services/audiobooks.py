@@ -1632,7 +1632,10 @@ def verify(db: Session, token: str, audiobook_id: int, *, now: float | None = No
     good = _mac(db, f"{uid}.{aid}.{exp}", scope)
     if not hmac.compare_digest(good.encode("ascii"), mac.encode("ascii")):
         return None
-    return db.get(User, user_id)
+    from ..library_access import bind_user
+
+    user = db.get(User, user_id)
+    return bind_user(db, user) if user else None
 
 
 def reset_links(db: Session) -> None:

@@ -4,6 +4,7 @@ import { aliasNote, api, type Format } from "../api";
 import { formatLabel, FORMATS, LANGUAGES } from "../util";
 import ComboInput, { useSuggestions } from "./ComboInput";
 import Modal from "./Modal";
+import BulkPreview from "./BulkPreview";
 import { useRun, useToast } from "./Toast";
 import { t } from "../i18n";
 import { useBookTypes } from "../bookTypes";
@@ -20,7 +21,8 @@ export default function BulkEditDialog({ ids, onClose, onSaved, books = false }:
   const qc = useQueryClient();
   const run = useRun();
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<Record<string, unknown> | null>(null);
+  const busy = !!preview;
   const publisherOptions = useSuggestions("publisher");
   const seriesOptions = useSuggestions("series");
   const [form, setForm] = useState({
@@ -73,13 +75,15 @@ export default function BulkEditDialog({ ids, onClose, onSaved, books = false }:
       toast(t("Fill in at least one field — empty fields stay unchanged."), "error");
       return;
     }
-    setBusy(true);
+    setPreview(body);
+  };
+  const apply = async () => {
+    const body = preview;
     const ok = await run(async () => {
       const res = await api.post<{ updated: number }>("/comics/bulk", body);
       toast([t("Updated {n} comics", { n: res.updated }), aliasNote(res)].filter(Boolean).join(" "), "success");
     });
-    setBusy(false);
-    if (!ok) return;
+    if (!ok) return false;
     qc.invalidateQueries();
     onSaved();
     onClose();
@@ -96,7 +100,7 @@ export default function BulkEditDialog({ ids, onClose, onSaved, books = false }:
             {t("Cancel")}
           </button>
           <button className="btn btn-primary" form="bulk-edit" disabled={busy}>
-            {books ? t("Apply to {n} books", { n: ids.length }) : t("Apply to {n} comics", { n: ids.length })}
+            {t("Preview changes")}
           </button>
         </>
       }
@@ -190,6 +194,10 @@ export default function BulkEditDialog({ ids, onClose, onSaved, books = false }:
           <input value={form.remove_tags} onChange={set("remove_tags")} placeholder={t("unchanged")} />
         </label>
       </form>
+      {preview && <BulkPreview action="edit" ids={ids} changes={preview}
+        title={t("Preview changes")} text={t("Only the fields you chose will change.")}
+        confirmLabel={books ? t("Apply to {n} books", { n: ids.length }) : t("Apply to {n} comics", { n: ids.length })}
+        onClose={() => setPreview(null)} onConfirm={apply} />}
       <p className="muted small">{t("Edited fields are locked against ComicVine and scans, like in the single-comic editor.")}</p>
     </Modal>
   );

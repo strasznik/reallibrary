@@ -88,6 +88,11 @@ def test_scan_tonight_tick_uses_the_next_night(monkeypatch):
         jobs._scan_tonight()
         assert queued == []
         _at(monkeypatch, real_datetime(2026, 11, 27, 3, 1))
+        monkeypatch.setattr(jobs, "enqueue", lambda *_: None)
+        jobs._scan_tonight()
+        with session_scope() as db:
+            assert settings_store.get_setting(db, jobs.SCAN_TONIGHT)
+        monkeypatch.setattr(jobs, "enqueue", lambda job_type: queued.append(job_type) or 1)
         jobs._scan_tonight()
         assert queued == ["scan"]
         with session_scope() as db:

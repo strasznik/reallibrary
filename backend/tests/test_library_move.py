@@ -215,7 +215,7 @@ def _full_copy(lib, target=None) -> int:
     return move_id
 
 
-def test_the_copy_verifies_keeps_dates_and_switches_every_stored_path(lib):
+def test_the_copy_verifies_keeps_dates_and_switches_every_stored_path(lib, request):
     src, new = lib["src"], lib["root"] / "new"
     comic_id = lib["comics"][0]
     old_path = str(src / "Publisher" / "Hero" / "Hero 001 (2020).cbz")
@@ -229,7 +229,17 @@ def test_the_copy_verifies_keeps_dates_and_switches_every_stored_path(lib):
         db.add(TrashItem(original_path=str(src / "gone.cbz"), trash_path="/elsewhere/gone.cbz", file_name="gone.cbz",
                          snapshot_json=json.dumps({"folder": str(src / "Publisher")})))
         db.add(Setting(key="_move_test_setting", value=json.dumps({"where": [str(src / "a")]})))
-        db.add(Job(type="scan_paths", status="queued", params_json=json.dumps({"paths": [str(src / "b.cbz")]})))
+        scan = Job(type="scan_paths", status="queued", params_json=json.dumps({"paths": [str(src / "b.cbz")]}))
+        db.add(scan)
+        db.flush()
+        scan_id = scan.id
+
+    def cleanup_scan():
+        # A failed copy must not leave a queued path for the next watcher test.
+        with session_scope() as db:
+            db.execute(delete(Job).where(Job.id == scan_id))
+
+    request.addfinalizer(cleanup_scan)
     move_id = _full_copy(lib)
     result = _copy(move_id)
     assert result.startswith("Copied 7 files"), result
@@ -253,12 +263,12 @@ def test_the_copy_verifies_keeps_dates_and_switches_every_stored_path(lib):
         assert item.original_path == str(new / "gone.cbz") and item.trash_path == "/elsewhere/gone.cbz"
         assert json.loads(item.snapshot_json)["folder"] == str(new / "Publisher")
         assert json.loads(db.get(Setting, "_move_test_setting").value) == {"where": [str(new / "a")]}
-        job = db.scalar(select(Job).where(Job.type == "scan_paths", Job.status == "queued").order_by(Job.id.desc()))
+        job = db.get(Job, scan_id)
+        assert job.status == "queued"
         assert json.loads(job.params_json)["paths"] == [str(new / "b.cbz")]
         db.delete(place)
         db.delete(item)
         db.delete(db.get(Setting, "_move_test_setting"))
-        db.delete(job)
         db.execute(delete(ReadProgress).where(ReadProgress.comic_id == comic_id))
 
 

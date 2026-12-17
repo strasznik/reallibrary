@@ -10,7 +10,7 @@ A self-hosted library, reader and player for comics, manga, e-books, magazines, 
 (RealComics until 0.03). Built for a home NAS with spinning hard drives, made to read, listen and watch comfortably
 on a tablet, and careful with every file you own.
 
-[What's new](HISTORY.md) (the running version is in the app's footer) · [Roadmap](docs/ROADMAP.md) · Designed and built by **real**
+[What's new](HISTORY.md) (the running version is in the app's footer) · [Administration and upgrades](docs/deployment.md) · [Roadmap](docs/ROADMAP.md) · Designed and built by **real**
 
 </div>
 

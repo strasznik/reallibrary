@@ -226,7 +226,14 @@ c.put("/api/admin/settings", json={"rename_files": True})
 up = c.put("/api/upload", params={"name": f"Smoke Rename {int(time.time()) % 100000} (2021).cbz"},
            content=src_path.read_bytes()).json()
 wait_idle()
-ren_item = next((i for i in c.get("/api/dump").json()["items"] if i["comic"]["file_name"] == Path(up["path"]).name), None)
+# A completed upload may still be waiting for the scanner's quiet period and next scheduler tick.
+deadline = time.monotonic() + 180
+while True:
+    ren_item = next((i for i in c.get("/api/dump").json()["items"]
+                     if i["comic"]["file_name"] == Path(up["path"]).name), None)
+    if ren_item or time.monotonic() >= deadline:
+        break
+    time.sleep(2)
 if ren_item:
     c.patch(f"/api/dump/items/{ren_item['id']}", json={"publisher": "Smoke Comics", "series": "Smoke Rename"})
     show("apply (rename)", c.post("/api/dump/apply", json={"item_ids": [ren_item["id"]], "allow_duplicates": [ren_item["id"]]}))  # a copy of a library file
@@ -256,7 +263,7 @@ check(all("best_id" in g and all("quality" in m for m in g["members"]) for g in 
 
 print("### admin")
 show("settings", c.get("/api/admin/settings"), keys=["ai_providers", "folder_template", "watch_enabled"])
-# several AI providers: keys never come back, a PUT without a key keeps it, the chooser needs ?provider=
+# several AI providers: keys never come back, a PUT without a key keeps it, an explicit unknown provider must never fall back
 r = c.put("/api/admin/settings", json={"ai_providers": [
     {"id": "smoke-a", "kind": "openai", "label": "Smoke A", "api_key": "sk-smoke-secret-1234", "base_url": "http://127.0.0.1:9/v1"},
     {"id": "smoke-b", "kind": "local", "label": "Smoke B", "base_url": "http://127.0.0.1:9/v1"}]})
@@ -266,8 +273,8 @@ r = c.put("/api/admin/settings", json={"ai_providers": [{k: v for k, v in p.item
                                                          for p in r.json()["ai_providers"]]})
 check(r.json()["ai_providers"][0]["has_key"], "AI provider key lost on save")
 check([p["id"] for p in c.get("/api/auth/status").json()["ai_providers"]] == ["smoke-a", "smoke-b"], "auth status providers")
-r = c.post(f"/api/comics/{cid}/ai-suggest")
-check(r.status_code == 400 and r.json()["detail"] == "Choose an AI provider", "AI without a chosen provider")
+r = c.post(f"/api/comics/{cid}/ai-suggest", params={"provider": "unconfigured"})
+check(r.status_code == 400 and r.json()["detail"] == "Unknown AI provider", "AI with an unknown provider")
 check(c.put("/api/admin/settings", json={"ai_providers": [{"kind": "chatgpt"}, {"kind": "chatgpt"}]}).status_code == 400,
       "two ChatGPT providers accepted")
 c.put("/api/admin/settings", json={"ai_providers": []})

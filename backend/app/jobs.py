@@ -31,7 +31,7 @@ from pathlib import Path
 from sqlalchemy import bindparam, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, InvalidRequestError, OperationalError
 
-from . import iostats, locks, settings_store
+from . import iostats, locks, maintenance_mode, settings_store
 from .services import description_language
 from .config import get_config
 from .db import session_scope
@@ -54,6 +54,7 @@ JOB_LABELS = {
     "duplicates": "Detecting duplicates",
     "series_report": "Checking the series against their runs",
     "backup": "Backup",
+    "verify_backup": "Verify backup",
     "restore": "Restoring a backup",
     "refresh_comic": "Re-reading a comic",
     "trash_purge": "Deleting expired files from the trash",
@@ -462,7 +463,7 @@ class JobContext:
         (the user's pause stops AI jobs through ``held_by_pause``, as before). Every job, any tier, while
         the application stops (``stop``): it goes back to the queue with what it had left and continues after the
         restart (it was cut off and marked "interrupted" before)."""
-        if _stop.is_set() and self.job_type is not None:
+        if (_stop.is_set() or maintenance_mode.paused()) and self.job_type is not None:
             return True
         if self.job_type in BACKGROUND_MEDIA_JOBS:
             # background media work (video thumbnails) gives way to subtitle jobs; 0.90: at any tier (the
@@ -1127,6 +1128,11 @@ def _run_guarded(job_id: int, lane: "queue.Queue[int]") -> None:
     after a pause. A dead lane would leave the job queued forever and, on the fast lane, every accepted item
     hidden until a restart (later accepts merge into the queued job)."""
     name = "fast" if lane is _fast_queue else "ai" if lane is _ai_queue else "media" if lane is _media_queue else "main"
+    # The row stays queued across a restart. Wait without a DB transaction or a file lock.
+    while not maintenance_mode.enter(name):
+        _beats[name] = time.time()
+        if _stop.wait(0.25):
+            return
     _running[name] = job_id
     try:
         _run(job_id, fast=lane is _fast_queue)
@@ -1137,6 +1143,7 @@ def _run_guarded(job_id: int, lane: "queue.Queue[int]") -> None:
             lane.put(job_id)
     finally:
         _running.pop(name, None)
+        maintenance_mode.leave(name)
         _beats[name] = time.time()
 
 
@@ -1234,10 +1241,14 @@ def _fast_worker() -> None:
         try:
             job_id = _fast_queue.get(timeout=1)
         except queue.Empty:
+            if not maintenance_mode.enter("follow_up"):
+                continue
             try:
                 run_pending_follow_up()
             except Exception:
                 log.exception("Queueing the follow-up jobs failed")
+            finally:
+                maintenance_mode.leave("follow_up")
             continue
         _run_guarded(job_id, _fast_queue)
 
@@ -1479,6 +1490,8 @@ def _queue_in_place_checks() -> None:
     from .services.change_detect import queue_due
 
     with session_scope() as db:
+        if settings_store.get_setting(db, SCAN_TONIGHT):
+            return
         ids = queue_due(db)
     if ids:
         log.info("In-place libraries: scheduled check of %d librar%s", len(ids), "y" if len(ids) == 1 else "ies")
@@ -1508,6 +1521,8 @@ def _scheduler() -> None:
 
     while not _stop.wait(60):
         if setup_state.pending():  # nothing until the setup wizard ends (no network, no library)
+            continue
+        if not maintenance_mode.enter("scheduler"):
             continue
         try:
             _scan_tonight()  # the wizard's "scan tonight"
@@ -1560,6 +1575,8 @@ def _scheduler() -> None:
                     db.delete(sess)
         except Exception:  # noqa: BLE001
             log.exception("Scheduler tick failed")
+        finally:
+            maintenance_mode.leave("scheduler")
 
 
 SCAN_TONIGHT = "_setup_scan_tonight"  # setting: the time the wizard ended with "scan tonight" (local ISO time)
@@ -1572,9 +1589,11 @@ def _scan_tonight() -> None:
         since = settings_store.get_setting(db, SCAN_TONIGHT)
         if not since or not first_night_due(since, datetime.now()):
             return
-        settings_store.set_setting(db, SCAN_TONIGHT, None)
     log.info("Scanning the libraries (chosen in the setup wizard: tonight)")
-    enqueue("scan")
+    if enqueue("scan") is not None:  # leave it due for the next tick if the queue is unavailable
+        with session_scope() as db:
+            if settings_store.get_setting(db, SCAN_TONIGHT) == since:
+                settings_store.set_setting(db, SCAN_TONIGHT, None)
 
 
 def _prune_cv_cache() -> None:
@@ -3109,6 +3128,14 @@ def _backup(ctx: JobContext, params: dict) -> str:
     path = create_backup(params.get("label", ""))
     prune(int(settings_store.read("backup_keep") or 10))
     return f"Created {path.name}"
+
+
+@handler("verify_backup")
+def _verify_backup(ctx: JobContext, params: dict) -> str:
+    from .services.backup import resolve, verify_backup
+
+    verify_backup(resolve(params["name"]))
+    return "Backup verified"
 
 
 @handler("restore")

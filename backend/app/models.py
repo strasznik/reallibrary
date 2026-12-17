@@ -118,6 +118,15 @@ class User(Base):
     # the app version whose "What's new" this user has seen (services/whats_new.py); a new account gets the running
     # version, so only a later update shows the dialog
     last_seen_version: Mapped[str | None] = mapped_column(String(32))
+    limited_libraries: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+
+
+class LibraryGrant(Base):
+    """An empty allow-list is distinct from full access. A reused library id never inherits a grant."""
+    __tablename__ = "library_grants"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id", ondelete="CASCADE"), primary_key=True)
 
 
 class AuthSession(Base):

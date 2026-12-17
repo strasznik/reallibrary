@@ -4159,6 +4159,7 @@ tr.clickable {
 }
 .book-file {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   padding: 0.35rem 0;
@@ -4172,6 +4173,7 @@ tr.clickable {
   font-weight: 600;
 }
 .book-file-name {
+  flex: 1 1 12rem; /* let the actions wrap in a narrow tablet column */
   min-width: 0;
   overflow-wrap: break-word; /* by words; a single over-long word still breaks rather than overflow */
 }
@@ -9209,3 +9211,7 @@ select {
   margin-top: 0.4rem;
   min-width: 0;
 }
+
+.bulk-preview { max-height: 38dvh; overflow-y: auto; padding-inline-start: 2rem; }
+.bulk-preview li { padding: .5rem .3rem; overflow-wrap: anywhere; }
+.bulk-preview li + li { border-top: 1px solid var(--border); }

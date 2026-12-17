@@ -52,6 +52,7 @@ export default function Backups() {
           {t(
             "A backup holds the database (reading progress, metadata, users) and settings — including the ComicVine key, so keep it safe. Comic files are not included.",
           )}{" "}
+          {t("New backups are restored to a temporary database and checked before rotation.")}{" "}
           {t("Last backup")}: {dateTime(s?.last_backup_at)}.
         </p>
         <div className="row gap-s wrap">
@@ -77,10 +78,15 @@ export default function Backups() {
               <tbody>
                 {backups?.map((b) => (
                   <tr key={b.name}>
-                    <td className="break">{b.name}</td>
+                    <td className="break">{b.name}
+                      <div className="muted small">{b.verified ? t("Backup verified") : t("Verification pending")}</div>
+                    </td>
                     <td className="nowrap">{bytes(b.size)}</td>
                     <td className="nowrap">{dateTime(b.created_at)}</td>
                     <td className="row gap-s nowrap">
+                      <button className="btn btn-small" onClick={() => run(
+                        () => api.post(`/admin/backups/${encodeURIComponent(b.name)}/verify`), t("Verification queued")
+                      )}>{t("Verify backup")}</button>
                       <a className="btn btn-small" href={`/api/admin/backups/${encodeURIComponent(b.name)}`} download title={t("Download")}>
                         <Download size={14} />
                       </a>

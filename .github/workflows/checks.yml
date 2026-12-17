@@ -1,0 +1,38 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main, next]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libarchive-tools tesseract-ocr tesseract-ocr-pol tesseract-ocr-jpn djvulibre-bin
+      - run: python -m pip install -r backend/requirements.txt pytest
+      - run: npm ci --prefix frontend
+      - run: python scripts/check_environment.py
+      - run: npm --prefix frontend run i18n:check
+      - run: npm --prefix frontend test
+      - run: npm --prefix frontend run build
+      - run: python -m pytest -q
+        working-directory: backend

@@ -11,6 +11,7 @@ import {
   type IoStats,
   type SystemInfo,
 } from "../../api";
+import Maintenance from "../../components/Maintenance";
 import FolderUsageChart from "../../components/FolderUsageChart";
 import { useRun } from "../../components/Toast";
 import { locale, t, tn } from "../../i18n";
@@ -192,6 +193,11 @@ const IO_KIND_LABELS: Record<string, string> = {
   archive_write: "archive rewritten",
   file_move: "file moved",
   file_read: "whole file sent to a browser",
+  audio_stream: "audio playback",
+  video_stream: "video playback",
+  archive_member: "archive member",
+  file_delete: "file deleted",
+  file_write: "file written",
   variant_read: "variant cover read for its thumbnail",
 };
 
@@ -210,6 +216,7 @@ const IO_SOURCE_LABELS: Record<string, string> = {
   duplicates: "Duplicate search",
   series_report: "Series report",
   backup: "Backup",
+  verify_backup: "Verify backup",
   restore: "Backup restore",
   refresh_comic: "Re-reading a comic",
   trash_purge: "Emptying the trash",
@@ -314,6 +321,7 @@ function IoStatsPanel() {
       </div>
       <p className="muted small">
         {t("Reads and writes that touch the library disks (NAS/HDD). The reader cache and the database are not counted.")}
+        {" "}{t("Byte totals cover measured operations only. Downloads use the catalog size. Archive opens and moves may have no byte count.")}
         {data?.since && <> {t("Since {when}.", { when: dateTime(data.since) })}</>}
       </p>
       {data && (
@@ -338,6 +346,9 @@ function IoStatsPanel() {
                     <tr>
                       <th>{t("Source")}</th>
                       <th className="num">{t("Total")}</th>
+                      <th>{t("Read volume")}</th>
+                      <th>{t("Write volume")}</th>
+                      <th>{t("Measured")}</th>
                       {kinds.map((k) => (
                         <th key={k} className="num">
                           {kindLabel(k)}
@@ -350,6 +361,9 @@ function IoStatsPanel() {
                       <tr key={r.source}>
                         <td>{sourceLabel(r.source)}</td>
                         <td className="num strong">{r.total}</td>
+                        <td className="num nowrap">{r.measured ? bytes(r.read) : "—"}</td>
+                        <td className="num nowrap">{r.measured ? bytes(r.written) : "—"}</td>
+                        <td className="num">{r.measured}/{r.total}</td>
                         {kinds.map((k) => (
                           <td key={k} className={cx("num", !r.counts[k] && "muted")}>
                             {r.counts[k] ?? 0}
@@ -573,6 +587,7 @@ function Diagnostics() {
         )}
       </section>
 
+      <Maintenance />
       <UnreadablePanel />
 
       <UntrackedTrashFiles />

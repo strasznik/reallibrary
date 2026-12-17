@@ -2,6 +2,7 @@
 # A .env file is optional (see .env.example): it sets the folders below, ports and defaults the wizard starts from.
 services:
   reallibrary:
+    stop_grace_period: 30s
     build: .
     image: reallibrary:local
     container_name: reallibrary

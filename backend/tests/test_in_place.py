@@ -118,11 +118,18 @@ def drain(limit=200):
     """Runs every queued job as the worker would, until nothing waits (or ``limit`` jobs ran)."""
     from app.models import Job
     ran = []
+    # Consume the actual lanes: calling _run on a row left in the queue makes every
+    # later background job yield forever to a priority item already completed.
     for _ in range(limit):
         with session_scope() as db:
-            job = db.query(Job).filter(Job.status == "queued").order_by(Job.id).first()
-            if job is None:
+            lane = next((q for q in (jobs._fast_queue, jobs._queue, jobs._ai_queue, jobs._media_queue)
+                         if not q.empty()), None)
+            if lane is None:
+                assert db.query(Job).filter(Job.status == "queued").first() is None
                 return ran
+            job = db.get(Job, lane.get_nowait())
+            if job is None or job.status != "queued":
+                continue
             job_id, job_type = job.id, job.type
         try:
             jobs._run(job_id)
