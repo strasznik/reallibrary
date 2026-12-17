@@ -105,6 +105,10 @@ def _clear_queue():
     client's start runs the lanes, and the handler is a stub here)."""
     global _mark
     with session_scope() as db:
+        # thumbnail jobs earlier tests left waiting (no worker runs them) would read as queued by this test
+        for job in db.scalars(select(Job).where(Job.type == vt.JOB, Job.status == "queued")):
+            job.status = "done"
+        db.flush()
         _mark = db.scalar(select(Job.id).order_by(Job.id.desc()).limit(1)) or 0
 
 
