@@ -38,7 +38,8 @@ change of purpose is recorded in those documents in the same change.
 - [`docs/settings.md`](docs/settings.md) (every setting), [`docs/setup.md`](docs/setup.md) (the first-run wizard),
   [`dev/README.md`](dev/README.md) (the placeholder DEV environment).
 
-Use the [topic index](AGENTS.md) for data safety, deployment and the module guides.
+Use the [topic index](AGENTS.md) for data safety, deployment and the module guides. Every commit uses the identity in
+[Commit identity](AGENTS.md#commit-identity); check it before each commit and push.
 
 ## Tests and checks
 
