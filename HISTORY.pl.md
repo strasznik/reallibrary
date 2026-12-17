@@ -18,6 +18,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Nieudana konfiguracja pozostawia wcześniejsze katalogi i dowiązania symboliczne bez zmian. Restart zachowuje termin pierwszego skanu zaplanowanego na noc.
 - Na tabletach dłuższe nazwy plików książek mają więcej miejsca. W wąskich kolumnach przyciski przechodzą pod nazwę.
 - Przykładowe konfiguracje Compose dają aplikacji 30 sekund na bezpieczne zakończenie pracy.
+- Zaktualizowane zależności: anthropic 2.22.0, FastAPI 0.168.2, uvicorn 0.58.0, jiter 0.21.0, lxml-html-clean 0.4.8, markdown-it-py 4.4.0, PyYAML 6.0.5, urllib3 2.8.1, OpenTelemetry API 1.46.2; w aplikacji webowej Vite 8.4.4, React Router 8.5.5, TanStack Query 5.108.8 i lucide-react 1.94.0.
 - Cofnięcie przeniesienia pliku po nieudanym zapisie w bazie nie zabiera już innego pliku, który system plików umieścił w tym samym miejscu.
 - Gdy folder biblioteki istnieje pod kilkoma przyjmowanymi nazwami (np. jednocześnie "Books" i "ebooks"), zawsze używana jest nazwa domyślna; wcześniej wybór zależał od kolejności, w jakiej system plików wypisywał foldery.
 

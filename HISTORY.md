@@ -20,6 +20,7 @@ the 0.x versions below are the history before it.
 - Failed setup leaves pre-existing folders and symbolic links alone. A restart respects the first scan scheduled for tonight.
 - Book file names have room to wrap on tablets, with actions underneath in narrow columns.
 - The Compose examples allow 30 seconds for a graceful shutdown.
+- Dependencies updated: anthropic 2.22.0, FastAPI 0.168.2, uvicorn 0.58.0, jiter 0.21.0, lxml-html-clean 0.4.8, markdown-it-py 4.4.0, PyYAML 6.0.5, urllib3 2.8.1, OpenTelemetry API 1.46.2; in the web app Vite 8.4.4, React Router 8.5.5, TanStack Query 5.108.8 and lucide-react 1.94.0.
 - Undoing a file move after a failed database write no longer takes back a different file that the file system placed at the same spot meanwhile.
 - When a library folder exists under more than one accepted name (for example both "Books" and "ebooks"), the default name is always the one used; before, the choice depended on the order the file system listed the folders in.
 
