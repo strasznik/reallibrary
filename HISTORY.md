@@ -20,6 +20,7 @@ the 0.x versions below are the history before it.
 - Failed setup leaves pre-existing folders and symbolic links alone. A restart respects the first scan scheduled for tonight.
 - Book file names have room to wrap on tablets, with actions underneath in narrow columns.
 - The Compose examples allow 30 seconds for a graceful shutdown.
+- Undoing a file move after a failed database write no longer takes back a different file that the file system placed at the same spot meanwhile.
 
 ## 1.8 (2026-12-14)
 

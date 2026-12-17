@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -370,6 +371,10 @@ def _count_sql(fn) -> list[str]:
     seen = []
 
     def note(_conn, _cursor, statement, *_a, **_k):
+        # only the request's own queries: the test client runs the sync endpoint in AnyIO's worker threads, while
+        # job workers or watchers left by earlier tests may query the same engine meanwhile
+        if not threading.current_thread().name.startswith("AnyIO worker thread"):
+            return
         if "auth_sessions" not in statement and "UPDATE users" not in statement:  # a session's "last seen" touch
             seen.append(statement)
 

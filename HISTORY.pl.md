@@ -18,6 +18,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Nieudana konfiguracja pozostawia wcześniejsze katalogi i dowiązania symboliczne bez zmian. Restart zachowuje termin pierwszego skanu zaplanowanego na noc.
 - Na tabletach dłuższe nazwy plików książek mają więcej miejsca. W wąskich kolumnach przyciski przechodzą pod nazwę.
 - Przykładowe konfiguracje Compose dają aplikacji 30 sekund na bezpieczne zakończenie pracy.
+- Cofnięcie przeniesienia pliku po nieudanym zapisie w bazie nie zabiera już innego pliku, który system plików umieścił w tym samym miejscu.
 
 ## 1.8 (2026-12-14)
 
