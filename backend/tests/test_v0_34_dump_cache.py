@@ -21,11 +21,14 @@ from tests.query_threads import foreground
 
 
 @pytest.fixture(autouse=True)
-def _every_pass_counts_as_quick(monkeypatch):
-    """These tests check that a cached list equals a fresh grouping. A pass slower than ``QUICK`` (a busy CI runner
-    over the shared test Dump) lets the list serve a stale snapshot by design (0.41, tested in
-    test_v0_41_dump_regroup), which would make them depend on the machine's speed."""
+def _independent_of_the_machines_speed(monkeypatch):
+    """These tests check that a cached list equals a fresh grouping, so nothing may depend on how fast the runner is:
+    - a pass slower than ``QUICK`` (a busy CI runner over the shared test Dump) lets the list serve a stale snapshot
+      by design (0.41, tested in test_v0_41_dump_regroup);
+    - the list proposes Dump files without a proposal itself for at most ``INLINE_SECONDS``: on a slow runner the
+      first list proposes only part of what earlier tests left, the second list the rest, and the two differ."""
     monkeypatch.setattr(dump_cache, "QUICK", float("inf"))
+    monkeypatch.setattr(manage, "INLINE_SECONDS", float("inf"))
 
 def _fresh() -> dump_cache.Snapshot:
     with session_scope() as db:

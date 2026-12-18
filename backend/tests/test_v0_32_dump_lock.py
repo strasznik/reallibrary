@@ -197,10 +197,12 @@ def _propose_cost(comic_id: int) -> tuple[int, int]:
 
 
 def test_propose_does_not_read_the_whole_dump(libs):  # noqa: F811
+    # the cheaper of two runs each: a cache that expires by time (write guard roots, folder cover counts, ...)
+    # between the two sizes on a slow runner adds a query or two that have nothing to do with the Dump's size
     with _dump_rows("Costa", 1) as (target,), _dump_rows("Costb", 20, proposed=True):
-        small = _propose_cost(target)
+        small = min(_propose_cost(target), _propose_cost(target))
         with _dump_rows("Costc", 400, proposed=True):
-            big = _propose_cost(target)
+            big = min(_propose_cost(target), _propose_cost(target))
     assert big[1] == small[1] == 0  # no other proposal is loaded (its series is its own)
     assert big[0] <= small[0] + 1, (small, big)
 
