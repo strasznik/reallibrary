@@ -891,6 +891,8 @@ def test_auth_status_counts_proposals_once_with_the_same_numbers(libs, monkeypat
         return dict(waiting)
 
     monkeypatch.setattr(proposals, "counts", counts)
+    # only proposals count here: files earlier tests left (books, collected editions) must not add a task
+    monkeypatch.setattr(upgrades, "TASKS", [dict(t, count=lambda _db: []) for t in upgrades.TASKS])
     admin = SimpleNamespace(id=1, username="admin", is_admin=True)
     with session_scope() as db:
         settings_store.set_setting(db, upgrades.DISMISSED, [])
