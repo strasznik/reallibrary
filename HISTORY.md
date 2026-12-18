@@ -21,6 +21,7 @@ the 0.x versions below are the history before it.
 - Book file names have room to wrap on tablets, with actions underneath in narrow columns.
 - The Compose examples allow 30 seconds for a graceful shutdown.
 - Undoing a file move after a failed database write no longer takes back a different file that the file system placed at the same spot meanwhile.
+- When a library folder exists under more than one accepted name (for example both "Books" and "ebooks"), the default name is always the one used; before, the choice depended on the order the file system listed the folders in.
 
 ## 1.8 (2026-12-14)
 

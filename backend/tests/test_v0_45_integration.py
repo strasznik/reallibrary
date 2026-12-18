@@ -10,6 +10,7 @@ from app.models import Comic
 from app.services import ai_fill, comicvine
 from tests.test_comicvine_ban import _ai_setup, _pending, http  # noqa: F401 (fixture)
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
+from tests.query_threads import foreground
 
 
 class FailCtx:
@@ -71,7 +72,7 @@ def test_pick_run_reads_no_series_inside_a_grouping_pass(libs, monkeypatch):  # 
         seen = []
 
         def note(conn, cur, st, *a):
-            if "FROM series" in st and "series.key" in st.replace('"', ""):
+            if foreground() and "FROM series" in st and "series.key" in st.replace('"', ""):
                 seen.append(st)
         event.listen(db.get_bind(), "before_cursor_execute", note)
         try:

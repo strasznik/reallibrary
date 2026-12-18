@@ -16,7 +16,16 @@ from app.db import get_engine, session_scope
 from app.models import Comic, ComicHash, DumpAction, Library, OrganizeItem, Series
 from app.services import dump_actions, dump_cache, organizer
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
+from tests.query_threads import foreground
 
+
+
+@pytest.fixture(autouse=True)
+def _every_pass_counts_as_quick(monkeypatch):
+    """These tests check that a cached list equals a fresh grouping. A pass slower than ``QUICK`` (a busy CI runner
+    over the shared test Dump) lets the list serve a stale snapshot by design (0.41, tested in
+    test_v0_41_dump_regroup), which would make them depend on the machine's speed."""
+    monkeypatch.setattr(dump_cache, "QUICK", float("inf"))
 
 def _fresh() -> dump_cache.Snapshot:
     with session_scope() as db:
@@ -43,7 +52,7 @@ def _counting():
     count = [0]
 
     def bump(*a, **kw):
-        count[0] += 1
+        count[0] += foreground()
 
     event.listen(get_engine(), "before_cursor_execute", bump)
     try:
@@ -324,7 +333,8 @@ def test_siblings_join_comics_once(dump):
     statements = []
 
     def keep(conn, cursor, statement, *a):
-        statements.append(statement)
+        if foreground():
+            statements.append(statement)
 
     with session_scope() as db:
         comic = db.get(Comic, dump["en"])

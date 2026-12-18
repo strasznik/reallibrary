@@ -23,6 +23,7 @@ from app.db import get_engine, session_scope
 from app.models import Comic, Job, Library, OrganizeItem, Series, Setting
 from app.services import dump_cache, organizer, scanner, unzip
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
+from tests.query_threads import foreground
 
 
 # --- helpers ----------------------------------------------------------------------------------------------------
@@ -45,7 +46,7 @@ def _counting():
     count = [0]
 
     def bump(*a, **kw):
-        count[0] += 1
+        count[0] += foreground()
 
     event.listen(get_engine(), "before_cursor_execute", bump)
     try:

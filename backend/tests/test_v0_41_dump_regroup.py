@@ -193,8 +193,10 @@ def test_one_pass_at_a_time_under_concurrent_polls(dump, slow, monkeypatch):
     assert not errors and slow["most"] == 1
 
 
-def test_a_small_dump_still_groups_in_the_request(dump):
+def test_a_small_dump_still_groups_in_the_request(dump, monkeypatch):
     """A quick pass is made in the request as before 0.41: a proposal shows in its group at once."""
+    # "quick" by definition here: the real pass over the shared test Dump may take over a second on a busy CI runner
+    monkeypatch.setattr(dump_cache, "QUICK", float("inf"))
     dump_cache.invalidate("test")
     _poll()
     _background_proposal(dump["new"])

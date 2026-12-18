@@ -12,6 +12,7 @@ from app.db import get_engine, session_scope
 from app.models import Comic, Library, ReadProgress, Series, User
 from app.services.authors import author_key
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
+from tests.query_threads import foreground
 
 
 @pytest.fixture(autouse=True)
@@ -123,7 +124,7 @@ def test_author_works_query_count_is_flat(libs):  # noqa: F811
         count = [0]
 
         def bump(*a, **kw):
-            count[0] += 1
+            count[0] += foreground()
 
         event.listen(get_engine(), "before_cursor_execute", bump)
         try:

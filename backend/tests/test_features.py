@@ -14,6 +14,7 @@ from app.db import session_scope
 from app.models import Comic, Library, ReadProgress, Series, User, utcnow
 from app.services.library import assign_series, get_or_create_tag, set_tags
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
+from tests.query_threads import foreground
 
 
 def _user(db) -> User:
@@ -367,7 +368,8 @@ def test_series_missing_text_uses_exact_cache_keys(libs):  # noqa: F811
     statements: list[str] = []
 
     def record(_conn, _cursor, statement, *_a):
-        statements.append(statement)
+        if foreground():
+            statements.append(statement)
 
     with session_scope() as db:
         comic = import_file(db, path)

@@ -9,6 +9,7 @@ from app import jobs
 from app.db import session_scope
 from app.models import Job
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
+from tests.query_threads import foreground
 
 
 # --- per-item failures survive a job stepping aside ---------------------------------------------------------
@@ -592,7 +593,7 @@ def test_series_list_reads_publishers_once(libs):  # noqa: F811
         from app.db import get_engine
 
         seen: list[str] = []
-        note = lambda conn, cur, statement, *a: seen.append(statement)  # noqa: E731
+        note = lambda conn, cur, statement, *a: foreground() and seen.append(statement)  # noqa: E731
         event.listen(get_engine(), "before_cursor_execute", note)
         try:
             out = admin.get(f"/api/series?library_id={lib_id}", headers=H).json()

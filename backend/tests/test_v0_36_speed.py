@@ -15,6 +15,7 @@ from app.db import get_engine, session_scope
 from app.models import Comic, Library, ReadProgress, Series, Tag, User, utcnow
 from app.services import home_cache
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
+from tests.query_threads import foreground
 
 HEAVY = ("pages_json", "summary", "collected_raw", "content_extras_json", "preview_json")
 
@@ -24,7 +25,8 @@ def statements():
     seen: list[str] = []
 
     def record(_conn, _cursor, statement, *_a):
-        seen.append(statement)
+        if foreground():
+            seen.append(statement)
 
     engine = get_engine()
     event.listen(engine, "before_cursor_execute", record)

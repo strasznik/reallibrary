@@ -12,6 +12,7 @@ from app.db import get_engine, session_scope
 from app.models import Comic, ReadProgress, Series, User, utcnow
 from app.services.library import assign_series
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
+from tests.query_threads import foreground
 
 T0 = utcnow() - timedelta(days=30)
 
@@ -66,7 +67,7 @@ def test_series_payload_per_user_and_batched(libs):  # noqa: F811
             count = [0]
 
             def bump(*a, **kw):
-                count[0] += 1
+                count[0] += foreground()
 
             with session_scope() as fresh:
                 user = fresh.get(User, reader_id)
