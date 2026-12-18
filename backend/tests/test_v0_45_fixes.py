@@ -460,12 +460,16 @@ def test_dump_snapshot_is_renewed_after_the_ttl(libs, monkeypatch):  # noqa: F81
 
 # --- the Dump list answers 304 while nothing changed; the replacement index is light and kept ----------------
 
-def test_dump_list_etag_and_cached_replacement_index(libs):  # noqa: F811
+def test_dump_list_etag_and_cached_replacement_index(libs, monkeypatch):  # noqa: F811
+    from app.api import manage
     from app.main import app
     from app.models import Comic
     from app.services import dump_cache, replace
     from tests.test_delete_tag import H, _client
 
+    # every list sees the same Dump: on a slow runner the list's own proposals (at most INLINE_SECONDS) cover only
+    # part of what earlier tests left, the next list proposes more, and its answer is new (200, not 304)
+    monkeypatch.setattr(manage, "INLINE_PROPOSALS", 0)
     with session_scope() as db:
         twin = import_file(db, make_cbz(libs / "Comics" / "Etag Saga 045" / "Etag Saga 045 001 (2020).cbz"))
         dump_file = import_file(db, make_cbz(libs / "Dump" / "Etag Saga 045 001 (2020).cbz"))
