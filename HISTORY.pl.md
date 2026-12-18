@@ -7,6 +7,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.9 (2026-12-18)
+
 ### Features
 - W panelu Admin → Diagnostyka można przed restartem wstrzymać nowe żądania i zadania w tle oraz sprawdzić, które operacje jeszcze trwają.
 - W panelu Admin → Użytkownicy można przyznać czytelnikowi dostęp do wybranych bibliotek. Dotychczasowe konta zachowują uprawnienia do czasu ich zmiany.

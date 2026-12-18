@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.9 (2026-12-18)
+
 ### Features
 - Admin → Diagnostics can pause new requests and background jobs before a restart and shows which operations are still running.
 - Admin → Users can give a reader access to selected libraries. Existing accounts keep their access until edited.
