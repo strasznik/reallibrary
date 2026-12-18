@@ -113,15 +113,19 @@ def quick_hash(path: Path) -> str:
     """Size + first/last MiB — cheap fingerprint to find identical-file candidates."""
     from .. import iostats
 
-    iostats.record("quick_hash")
     size = path.stat().st_size
     h = hashlib.blake2b(digest_size=16)
     h.update(str(size).encode())
     with open(path, "rb") as fh:
-        h.update(fh.read(_CHUNK))
+        data = fh.read(_CHUNK)
+        n = len(data)
+        h.update(data)
         if size > 2 * _CHUNK:
             fh.seek(-_CHUNK, 2)
-            h.update(fh.read(_CHUNK))
+            data = fh.read(_CHUNK)
+            n += len(data)
+            h.update(data)
+    iostats.record("quick_hash", read=n)
     return h.hexdigest()
 
 
@@ -129,9 +133,11 @@ def full_hash(path: Path) -> str:
     """SHA-256 of the whole file (verifiable with `sha256sum`)."""
     from .. import iostats
 
-    iostats.record("full_hash")
+    n = 0
     h = hashlib.sha256()
     with open(path, "rb") as fh:
         while chunk := fh.read(8 * _CHUNK):
+            n += len(chunk)
             h.update(chunk)
+    iostats.record("full_hash", read=n)
     return h.hexdigest()

@@ -106,7 +106,7 @@ def get(db: Session, user_id: int, build: Callable[[Session], Any]) -> Any:
     """The user's Home page: the kept one when nothing changed since it was made, else ``build(session)`` (and
     kept). The page is built in a session of its own, opened after the version was read: the request's session
     may hold a read transaction older than that version (SQLite WAL keeps the snapshot of its first read)."""
-    if _has_own_changes(db):
+    if "library_scope" in db.info or _has_own_changes(db):
         return build(db)  # this session's own writes are not visible elsewhere yet: as before, nothing kept
     bind = db.get_bind()
     with _lock:

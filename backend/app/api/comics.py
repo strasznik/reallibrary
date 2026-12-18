@@ -479,7 +479,7 @@ def offline_file(comic_id: PathId, source: str = "original", db: Session = Depen
     if not path.exists():
         raise HTTPException(404, "Prepare the download first")
     if source == "original":
-        iostats.record("file_read")  # the whole library file; a bundle comes from the reader cache
+        iostats.record("file_read", read=comic.file_size)  # the whole library file; a bundle comes from the reader cache
     if source == "original" and offline.mode(comic) == "file":  # an EPUB book: the file as it is
         from .opds import MIME_BY_EXT
 
@@ -1004,6 +1004,57 @@ class BulkEdit(BaseModel):
     add_tags: list[str] | None = None
     remove_tags: list[str] | None = None
     book_type: str | None = None  # 0.53: books only (their own rows); "" = none
+
+
+class PreviewIn(BaseModel):
+    comic_ids: IdList
+    action: str
+    format: str | None = None
+    book_type: str | None = None
+
+
+@router.post("/bulk-preview")
+def preview_selection(body: PreviewIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """Read only catalog rows, including the other files that would follow a selected book."""
+    if body.action not in ("edit", "trash", "dump"):
+        raise HTTPException(400, "Unknown action")
+    from ..models import LIBRARY_IN_PLACE
+
+    def rows(condition):
+        return db.execute(select(Comic.id, Comic.path, Comic.file_size, Comic.book_id, Comic.format,
+                                 Comic.missing, Library.kind, Library.mode)
+                          .join(Library, Comic.library_id == Library.id)
+                          .where(condition, Comic.trashed.is_(False), Library.is_dump.is_(False))).all()
+
+    selected = rows(Comic.id.in_(body.comic_ids))
+    files = {r.id: r for r in selected}
+    parents, groups, moving = set(), set(), set()
+    for r in selected:
+        main = r.book_id or r.id
+        if body.action == "trash" and not r.book_id:
+            groups.add(r.id)
+        elif body.action == "dump" and r.kind in ("book", "magazine"):
+            groups.add(main)
+        elif body.action == "edit":
+            if body.book_type is not None and r.kind == "book":
+                parents.add(main)
+            if body.format == "book" and r.kind in ("comic", "manga") and r.format != "book":
+                moving.add(main)
+                groups.add(main)
+    if parents or groups:
+        for r in rows(Comic.id.in_(parents | groups) | (Comic.book_id.in_(groups) & Comic.missing.is_(False))):
+            files[r.id] = r
+
+    def effect(r):
+        if r.missing:
+            return "missing"
+        if r.mode == LIBRARY_IN_PLACE:
+            return {"trash": "hide", "edit": "database", "dump": "skip"}[body.action]
+        return "books" if (r.book_id or r.id) in moving else body.action
+
+    return {"files": [{"id": r.id, "path": r.path, "size": r.file_size, "effect": effect(r)}
+                      for r in sorted(files.values(), key=lambda row: row.path.casefold())],
+            "unavailable": len(set(body.comic_ids)) - len(selected)}
 
 
 @router.post("/bulk")

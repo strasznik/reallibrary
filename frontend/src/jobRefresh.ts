@@ -131,6 +131,7 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   reading_plan: ["plans", "plan", "plan-universes", "ai-usage"],
   reading_plan_recalc: ["plans", "plan", "plan-universes", "ai-usage"],
   backup: ["backups"],
+  verify_backup: ["backups"],
   move_thumbs: ["system", "settings", "health", "reader-cache"],
   move_reader_cache: ["system", "settings", "health", "reader-cache"],
   // Admin -> Libraries -> Move: a switch points every item at the new folder (paths in the detail pages)

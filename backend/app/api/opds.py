@@ -21,6 +21,7 @@ from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from ..config import APP_NAME
+from ..library_access import bind_user
 from ..db import get_db
 from ..models import (FMT_ATTACHMENT, KEY_SCOPE_OPDS, ROLE_ATTACHMENT, ROLE_FORMAT, ApiKey, Comic, Library, ReadProgress,
                       Series, User, utcnow)
@@ -93,7 +94,7 @@ def lan_key_user(db: Session, username: str, password: str, request: Request) ->
     if row.last_used_at is None or now - row.last_used_at > timedelta(minutes=15):
         row.last_used_at = now
         db.commit()
-    return user
+    return bind_user(db, user)
 
 
 def _user_for_key(db: Session, key: str, request: Request | None = None) -> User | None:
@@ -107,7 +108,7 @@ def _user_for_key(db: Session, key: str, request: Request | None = None) -> User
     if row.last_used_at is None or now - row.last_used_at > timedelta(minutes=15):
         row.last_used_at = now
         db.commit()
-    return row.user
+    return bind_user(db, row.user)
 
 
 def opds_user(request: Request, key: str | None = None, db: Session = Depends(get_db),
@@ -136,7 +137,7 @@ def opds_user(request: Request, key: str | None = None, db: Session = Depends(ge
         if password and not session_user:
             throttle.failed(request)
     if session_user:  # opened in a logged-in browser
-        return session_user
+        return bind_user(db, session_user)
     raise HTTPException(401, "API key required", headers={"WWW-Authenticate": f'Basic realm="{APP_NAME} OPDS"'})
 
 

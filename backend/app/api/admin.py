@@ -14,13 +14,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, load_only
 
-from .. import jobs, settings_store, tls, watcher
+from .. import jobs, maintenance_mode, settings_store, tls, watcher
 from .common import DbId, IdList, PathId, cover_url, forget_dirs
 from ..config import APP_VERSION, get_config
 from ..db import get_db
 from ..models import (CHANGE_DETECTION, FMT_MANGA, FMT_TPB, KIND_AUDIOBOOK, KIND_BOOK, KIND_COMIC, KIND_MANGA,
                       LIBRARY_IN_PLACE, LIBRARY_KINDS, LIBRARY_MANAGED, LIBRARY_MODES, Comic, Job,
-                      Library, Series, User)
+                      Library, LibraryGrant, Series, User)
 from ..security import COOKIE_NAME, end_other_sessions, hash_password, require_admin, validate_password
 from ..services import backup
 from ..services.comicvine import ComicVine, ComicVineError
@@ -30,6 +30,20 @@ from .auth import user_dict
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 SECRET_KEYS = {"comicvine_api_key", "google_books_api_key"}
+
+
+class MaintenanceIn(BaseModel):
+    enabled: bool
+
+
+@router.get("/maintenance")
+def maintenance_status(user: User = Depends(require_admin)):
+    return maintenance_mode.status()
+
+
+@router.put("/maintenance")
+def change_maintenance(body: MaintenanceIn, user: User = Depends(require_admin)):
+    return maintenance_mode.status(body.enabled)
 
 
 # --- badges -----------------------------------------------------------------------------
@@ -1352,13 +1366,19 @@ def purge_missing(body: ForgetIn | None = None, db: Session = Depends(get_db), u
 # --- users -----------------------------------------------------------------------------------
 
 class UserEdit(BaseModel):
+    library_ids: IdList | None = None  # omitted = keep, null = all, [] = none
     is_admin: bool | None = None
     password: str | None = None
 
 
 @router.get("/users")
 def list_users(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    return [user_dict(u) | {"created_at": u.created_at.isoformat() + "Z"} for u in db.scalars(select(User).order_by(User.id))]
+    grants = {}
+    for grant in db.scalars(select(LibraryGrant)):
+        grants.setdefault(grant.user_id, []).append(grant.library_id)
+    return [user_dict(u) | {"created_at": u.created_at.isoformat() + "Z",
+                            "library_ids": sorted(grants.get(u.id, [])) if u.limited_libraries else None}
+            for u in db.scalars(select(User).order_by(User.id))]
 
 
 @router.patch("/users/{user_id}")
@@ -1371,6 +1391,19 @@ def edit_user(user_id: PathId, body: UserEdit, request: Request, db: Session = D
         if target.id == user.id and not body.is_admin:
             raise HTTPException(400, "You cannot remove your own admin rights")
         target.is_admin = body.is_admin
+    changed = "library_ids" in body.model_fields_set
+    if changed:
+        if target.is_admin:
+            raise HTTPException(400, "Administrators have access to all libraries")
+        ids = set(body.library_ids or [])
+        available = set(db.scalars(select(Library.id).where(Library.is_dump.is_(False))))
+        if not ids <= available:
+            raise HTTPException(400, "Library not available")
+        target.limited_libraries = body.library_ids is not None
+        db.query(LibraryGrant).filter_by(user_id=target.id).delete(synchronize_session=False)
+        db.add_all(LibraryGrant(user_id=target.id, library_id=i) for i in ids)
+    if changed or body.is_admin is not None:
+        end_other_sessions(db, target.id, request.cookies.get(COOKIE_NAME) if target.id == user.id else None)
     if body.password:
         validate_password(body.password)
         target.password_hash = hash_password(body.password)
@@ -1378,6 +1411,10 @@ def edit_user(user_id: PathId, body: UserEdit, request: Request, db: Session = D
         # password stays signed in on this device
         end_other_sessions(db, target.id, request.cookies.get(COOKIE_NAME) if target.id == user.id else None)
     db.commit()
+    if changed or body.is_admin is not None:
+        from ..services import home_cache
+
+        home_cache.invalidate("library access")
     return user_dict(target)
 
 
@@ -1417,10 +1454,19 @@ def download_backup(name: str, user: User = Depends(require_admin)):
 @router.delete("/backups/{name}")
 def delete_backup(name: str, user: User = Depends(require_admin)):
     try:
-        backup.resolve(name).unlink()
+        backup.delete_backup(backup.resolve(name))
     except (ValueError, FileNotFoundError):
         raise HTTPException(404, "Backup not found")
     return {"ok": True}
+
+
+@router.post("/backups/{name}/verify")
+def verify_backup(name: str, user: User = Depends(require_admin)):
+    try:
+        backup.resolve(name)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "Backup not found")
+    return {"job_id": jobs.enqueue("verify_backup", {"name": name}, by_owner=True, dedupe=False)}
 
 
 @router.post("/backups/{name}/restore")

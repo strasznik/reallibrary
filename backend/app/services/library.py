@@ -1215,15 +1215,19 @@ def default_direction(library: Library) -> str:
 
 
 def existing_folder(parent: Path, *names: str) -> Path | None:
-    """A folder under `parent` called like one of `names`, whatever the case ("books", "Books", "BOOKS")."""
+    """A folder under `parent` called like one of `names`, whatever the case ("books", "Books", "BOOKS").
+    When several exist, the first of `names` wins (callers give the default name first), so the answer does not
+    depend on the order the filesystem lists them in; case variants of one name are taken in sorted order."""
     wanted = {n.lower() for n in names}
+    found: dict[str, Path] = {}
     try:
-        for entry in parent.iterdir():
-            if entry.name.lower() in wanted and entry.is_dir():
-                return entry
+        for entry in sorted(parent.iterdir(), key=lambda e: e.name):
+            key = entry.name.lower()
+            if key in wanted and key not in found and entry.is_dir():
+                found[key] = entry
     except OSError:
         pass
-    return None
+    return next((found[n.lower()] for n in names if n.lower() in found), None)
 
 
 DUMP_HINTS = {  # the Dump's kind folders made at startup, and the names that already count as each (any case)

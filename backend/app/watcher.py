@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from . import settings_store
+from . import maintenance_mode, settings_store
 from .db import session_scope
 from .models import Library
 
@@ -170,6 +170,9 @@ class _Batcher:
 def _hand_over(batcher: _Batcher, batch: list[str], now: float, enqueue) -> bool:
     """Queues a batch as one scan_paths job. 0.40: a failure (the database locked past its busy timeout) puts the
     paths back into the batcher and is logged once; before, the batch was gone and the loop slept 60 s."""
+    if not maintenance_mode.enter("watcher"):
+        batcher.give_back(batch, now)
+        return False
     try:
         enqueue("scan_paths", {"paths": batch})
     except Exception as exc:  # noqa: BLE001 - nothing may cost the batch
@@ -178,6 +181,8 @@ def _hand_over(batcher: _Batcher, batch: list[str], now: float, enqueue) -> bool
             log.warning("Watcher: cannot queue %d change(s) now (%s); trying again", len(batch), exc)
         batcher.failing = True
         return False
+    finally:
+        maintenance_mode.leave("watcher")
     if batcher.failing:
         log.info("Watcher: the changes kept back are queued now")
     batcher.failing = False
@@ -248,7 +253,10 @@ def _loop(stop: threading.Event) -> None:
                 # may still have been delivering them): one stat-only pass catches up. Restarts
                 # happen only on admin actions (settings, libraries), so this stays rare.
                 log.info("Watcher restarted: scanning for changes made meanwhile")
-                enqueue("scan", {"auto": True})
+                from .jobs import SCAN_TONIGHT
+
+                if not settings_store.read(SCAN_TONIGHT):
+                    enqueue("scan", {"auto": True})
         except Exception as exc:  # noqa: BLE001 - e.g. inotify watch limit reached
             log.warning("Watcher error: %s", exc)
             _status.update(state="error", error=str(exc))

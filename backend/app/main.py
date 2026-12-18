@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import select
 
-from . import install_language, iostats, jobs, settings_store, setup_state
+from . import maintenance_mode, install_language, iostats, jobs, settings_store, setup_state
 from .compression import ImmutableAssets, TextGZip
 from .http_guards import BodyLimit, SecurityHeaders
 from .api import (admin, articles, audiobooks, auth, books, comics, crosspoint, extras, kosync, library, library_moves,
@@ -195,6 +195,9 @@ def bootstrap() -> None:
         except OSError:
             pass
         watch = settings_store.get_setting(db, "watch_enabled")
+        # A self-signed certificate can restart the server immediately after Finish.
+        # The scheduler owns the first scan, including when we missed its time while down.
+        scheduled_scan = settings_store.get_setting(db, jobs.SCAN_TONIGHT)
         from .config import set_reader_override
 
         set_reader_override(settings_store.get_setting(db, "reader_cache_path") or None)
@@ -223,7 +226,7 @@ def bootstrap() -> None:
     _annual_formats()  # 1.7: likewise
     _run_choices_once()  # 1.7: before any job runs (an accept reads the answers)
     # With watching on, one startup pass catches changes made while the app was down.
-    jobs.start(initial_scan=bool(watch) and not pending)
+    jobs.start(initial_scan=bool(watch) and not pending and not scheduled_scan)
     _move_thumbs_out_of_data(cfg, thumbs_value)
     _index_content_once()
     _fill_after_ban_once()
@@ -691,6 +694,7 @@ async def csrf_guard(request: Request, call_next):
 app.add_middleware(TextGZip, minimum_size=1024)
 # 0.74: at most 1 MB per request body except the upload routes (http_guards.BIG_BODIES)
 app.add_middleware(BodyLimit)
+app.add_middleware(maintenance_mode.Gate)
 # 0.74: nosniff, Referrer-Policy, and on pages the Content-Security-Policy and X-Frame-Options
 app.add_middleware(SecurityHeaders)
 # 0.74: forwarding headers believed only from a trusted proxy; outermost, so every layer sees the real client

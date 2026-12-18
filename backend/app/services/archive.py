@@ -233,7 +233,8 @@ class ComicContainer:
 
         self.path = path
         cfg = get_config()
-        if cfg.cache_dir not in path.parents and cfg.reader_root not in path.parents:  # the cache does not count
+        self._skip_io = cfg.cache_dir in path.parents or cfg.reader_root in path.parents
+        if not self._skip_io:  # the cache does not count
             iostats.record("archive_open")
 
     def page_names(self) -> list[str]:
@@ -323,7 +324,12 @@ class ZipContainer(ComicContainer):
         return {i.filename: (i.file_size, i.CRC) for i in self._zf.infolist() if not i.is_dir()}
 
     def read(self, name: str) -> bytes:
-        return zip_read_capped(self._zf, name, MAX_PAGE_BYTES)  # the declared size first
+        from .. import iostats
+
+        data = zip_read_capped(self._zf, name, MAX_PAGE_BYTES)
+        if self._zf.filename and not self._skip_io:
+            iostats.record("archive_member", read=self._zf.getinfo(name).compress_size)
+        return data
 
     def close(self) -> None:
         self._zf.close()

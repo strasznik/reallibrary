@@ -36,6 +36,7 @@ def libs():
                 Library(name="Comics", path=str(cfg.library_dir / "Comics"), kind="comic"),
                 Library(name="Dump", path=str(cfg.library_dir / "Dump"), kind="comic", is_dump=True),
             ])
+        if db.scalar(select(User.id).limit(1)) is None:
             db.add(User(username="u", password_hash="x"))
     return cfg.library_dir
 

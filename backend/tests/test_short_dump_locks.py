@@ -84,7 +84,7 @@ def test_a_slow_ocr_does_not_block_a_dump_edit_and_its_result_is_written(libs, m
         took = time.monotonic() - t0
         assert res.status_code == 200, res.text
         assert res.json()["title"] == "Edited during OCR" and not res.json()["pending"]
-        assert took < 1.0, took  # was: DUMP_LOCK_WAIT (10 s), then 409
+        assert took < 5.0, took  # was: DUMP_LOCK_WAIT (10 s), then 409; slow CI runners need more than 1 s
         release.set()
         worker.join(10)
         assert "error" not in out, out

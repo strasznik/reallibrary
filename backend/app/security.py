@@ -90,7 +90,9 @@ def current_user_optional(request: Request, db: Session = Depends(get_db)) -> Us
     sess = db.get(AuthSession, _token_hash(token))
     if sess is None or sess.expires_at < utcnow():
         return None
-    return sess.user
+    from .library_access import bind_user
+
+    return bind_user(db, sess.user)
 
 
 def current_user(user: User | None = Depends(current_user_optional)) -> User:

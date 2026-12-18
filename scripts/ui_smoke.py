@@ -117,7 +117,7 @@ WIDE_JS = """() => {
   }
   return out.slice(0, 3).join(' | ');
 }"""
-# A book's files on a phone: each name keeps at least 40 % of its row (the buttons go under it).
+# A book's files on a phone or tablet: each name keeps at least 40 % of its row (the buttons go under it).
 FILE_NAMES_JS = """() => [...document.querySelectorAll('.book-file-name')].map(n => {
   const row = n.closest('.book-file').getBoundingClientRect().width;
   return {name: n.textContent.trim().slice(0, 30), share: n.getBoundingClientRect().width / row};
@@ -199,6 +199,7 @@ def check_ai_dialog(page, size_name: str, errors: list[str]) -> None:
     def status(route):
         res = route.fetch()
         body = res.json() | {"ai_providers": [{"id": "fake", "label": "Fake AI"}], "ai_ask_provider": False}
+        body["features"] = {**body.get("features", {}), "ai": True}
         route.fulfill(response=res, json=body)
 
     page.route("**/api/auth/status", status)
@@ -258,7 +259,7 @@ with sync_playwright() as p:
             wide = page.evaluate(WIDE_JS)
             if wide:
                 errors.append(f"element wider than the screen on {name}: {wide}")
-            if size_name in ("phone", "android"):
+            if size_name in ("phone", "android") or name == "book":
                 names = page.evaluate(FILE_NAMES_JS)
                 if names:
                     errors.append(f"book file name squeezed by its buttons on {name}: {names}")

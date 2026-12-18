@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sqlite3
+from contextlib import closing
 import tempfile
 import time
 import zipfile
@@ -44,7 +45,7 @@ def list_backups() -> list[dict]:
     out = []
     for p in sorted(_all_backups(), reverse=True):
         st = p.stat()
-        out.append({"name": p.name, "size": st.st_size, "created_at": datetime.fromtimestamp(st.st_mtime).isoformat()})
+        out.append({"name": p.name, "verified": verified(p, st), "size": st.st_size, "created_at": datetime.fromtimestamp(st.st_mtime).isoformat()})
     return out
 
 
@@ -57,8 +58,64 @@ def resolve(name: str) -> Path:
     return path
 
 
+def _receipt(path: Path) -> Path:
+    return path.with_suffix(".zip.verified")
+
+
+def _stamp(st: os.stat_result) -> str:
+    return f"{st.st_size}:{st.st_mtime_ns}"
+
+
+def verified(path: Path, st: os.stat_result) -> bool:
+    try:
+        return _receipt(path).read_text() == _stamp(st)
+    except (OSError, UnicodeError):
+        return False
+
+
+def _remember(path: Path, stamp: str) -> None:
+    try:
+        _receipt(path).write_text(stamp)
+    except OSError:
+        pass  # verification succeeded, only the optional badge is missing
+
+
+def verify_backup(path: Path, *, remember: bool = True) -> None:
+    """Rehearse the same SQLite backup API used by restore, isolated from the live engine."""
+    stamp = _stamp(path.stat())
+    validate(path)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            with zipfile.ZipFile(path) as archive:
+                member = next(m for m in DB_MEMBERS if m in archive.namelist())
+                if "settings.json" in archive.namelist():
+                    if not isinstance(json.loads(archive.read("settings.json")), dict):
+                        raise ValueError("Invalid backup settings")
+                archive.extract(member, tmp)  # fixed member names, verified CRC
+            with closing(sqlite3.connect(Path(tmp) / member)) as src, \
+                    closing(sqlite3.connect(Path(tmp) / "trial.db")) as trial:
+                src.execute("PRAGMA trusted_schema=OFF")
+                src.backup(trial)
+                trial.execute("PRAGMA trusted_schema=OFF")
+                names = {row[0] for row in trial.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if not {"users", "libraries", "settings", "comics"} <= names or \
+                        trial.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise ValueError("Backup verification failed")
+    except (sqlite3.DatabaseError, zipfile.BadZipFile) as exc:
+        raise ValueError("Backup verification failed") from exc
+    if stamp != _stamp(path.stat()):
+        raise ValueError("Backup changed during verification")
+    if remember:
+        _remember(path, stamp)
+
+
+def delete_backup(path: Path) -> None:
+    path.unlink()
+    _receipt(path).unlink(missing_ok=True)
+
+
 def create_backup(label: str = "") -> Path:
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     suffix = f"-{label}" if label else ""
     target = backup_dir() / f"reallibrary-backup-{stamp}{suffix}.zip"
     with tempfile.TemporaryDirectory() as tmp:
@@ -83,7 +140,10 @@ def create_backup(label: str = "") -> Path:
                 zf.writestr("manifest.json", json.dumps(manifest, indent=2))
             with open(part, "rb") as fh:
                 os.fsync(fh.fileno())
+            snap.unlink()  # release the snapshot before the isolated restore
+            verify_backup(part, remember=False)
             os.replace(part, target)
+            _remember(target, _stamp(target.stat()))
         except BaseException:
             part.unlink(missing_ok=True)
             raise
@@ -95,7 +155,7 @@ def create_backup(label: str = "") -> Path:
 def prune(keep: int) -> None:
     backups = sorted(_all_backups(), key=lambda p: p.stat().st_mtime, reverse=True)
     for old in backups[max(1, keep):]:
-        old.unlink(missing_ok=True)
+        delete_backup(old)
     # A ".part" is a backup being written (never counted, never kept); one older than a day was left by a crash.
     cutoff = time.time() - STALE_PART_S
     for part in backup_dir().glob(f"*-backup-*.zip{PART_SUFFIX}"):
@@ -120,7 +180,7 @@ def validate(path: Path) -> None:
 
 
 def restore_backup(path: Path) -> None:
-    validate(path)
+    verify_backup(path)
     with tempfile.TemporaryDirectory() as tmp:
         with zipfile.ZipFile(path) as zf:
             member = next(m for m in DB_MEMBERS if m in zf.namelist())

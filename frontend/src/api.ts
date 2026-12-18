@@ -211,6 +211,7 @@ export interface AuthStatus {
   has_users: boolean;
   /** the first-run setup wizard has not finished: /setup is shown instead of the app */
   setup_pending?: boolean;
+  maintenance?: boolean;
   /** the instance's colour palette (a user's own choice on the device wins) */
   default_palette?: string;
   registration_open: boolean;
@@ -1508,6 +1509,7 @@ export interface MoveFile {
 }
 
 export interface BackupInfo {
+  verified?: boolean;
   name: string;
   size: number;
   created_at: string;
@@ -1719,7 +1721,7 @@ export interface IoStats {
   since: string;
   kinds: string[];
   totals: Record<string, number>;
-  rows: { source: string; total: number; counts: Record<string, number> }[];
+  rows: { source: string; total: number; read: number; written: number; measured: number; counts: Record<string, number> }[];
 }
 
 /** A universe for reading plans (services/reading_plans.universes). */

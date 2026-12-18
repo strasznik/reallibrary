@@ -105,6 +105,10 @@ def _clear_queue():
     client's start runs the lanes, and the handler is a stub here)."""
     global _mark
     with session_scope() as db:
+        # thumbnail jobs earlier tests left waiting (no worker runs them) would read as queued by this test
+        for job in db.scalars(select(Job).where(Job.type == vt.JOB, Job.status == "queued")):
+            job.status = "done"
+        db.flush()
         _mark = db.scalar(select(Job.id).order_by(Job.id.desc()).limit(1)) or 0
 
 
@@ -412,7 +416,9 @@ def test_dump_video_courses_get_frames_too(libs):  # noqa: F811
     assert "-f" in _admin().get(f"/api/videos/{cid}").json()["cover_url"]
 
 
-def test_the_job_is_background_work_on_the_media_lane():
+def test_the_job_is_background_work_on_the_media_lane(monkeypatch):
+    # a media lane of the test's own: the session's lanes hold the jobs earlier tests queued (no worker runs)
+    monkeypatch.setattr(jobs, "_media_queue", jobs.PriorityLane())
     assert jobs.lane_of(vt.JOB) == "media"
     assert jobs.tier_for(vt.JOB) == jobs.TIER_BACKGROUND and jobs.tier_for(vt.JOB, by_owner=True) == jobs.TIER_OWNER
     assert jobs.pausable(vt.JOB, jobs.TIER_BACKGROUND) and not jobs.pausable(vt.JOB, jobs.TIER_OWNER)

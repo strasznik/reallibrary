@@ -10,6 +10,7 @@ name: reallibrary-dev
 
 services:
   reallibrary:
+    stop_grace_period: 30s
     build: ..
     image: reallibrary:dev
     container_name: reallibrary-dev

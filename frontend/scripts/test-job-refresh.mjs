@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { JOB_QUERIES, queriesFor, refreshAfterJobs } from "../src/jobRefresh.ts";
 
+const verified = queriesFor(["verify_backup"]);
+assert.ok(verified.has("backups") && verified.has("jobs") && !verified.has("comics"));
 // a Dump job refreshes the Dump, not the library lists or the admin diagnostics
 const dump = queriesFor(["dump_analyze"]);
 assert.ok(dump.has("dump") && dump.has("dump-count"));

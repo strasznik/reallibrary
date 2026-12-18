@@ -130,18 +130,17 @@ def used_bytes(root: Path, names: tuple[str, ...] = WORKING) -> int:
     return total
 
 
-def mark(folder: Path, kind: str = "reader") -> None:
+def mark(folder: Path, kind: str = "reader", *, exclusive: bool = False) -> None:
     """Writes the marker that says "this is the reader cache" / "the thumbnails folder" (see config)."""
     from ..config import READER_MARKER, THUMBS_MARKER
     from .write_guard import guard_write
 
     guard_write(folder, "make a cache folder")
     folder.mkdir(parents=True, exist_ok=True)
-    if kind == "reader":
-        (folder / READER_MARKER).write_text("RealLibrary reader cache: extracted comics, safe to delete.\n")
-    else:
-        (folder / THUMBS_MARKER).write_text(
-            "RealLibrary thumbnails: covers and page previews. Rebuilding them reads every comic file.\n")
+    marker = folder / (READER_MARKER if kind == "reader" else THUMBS_MARKER)
+    with marker.open("x" if exclusive else "w", encoding="utf-8") as out:
+        out.write("RealLibrary reader cache: extracted comics, safe to delete.\n" if kind == "reader" else
+                  "RealLibrary thumbnails: covers and page previews. Rebuilding them reads every comic file.\n")
 
 
 def mark_once(db, folder: Path, kind: str = "reader") -> None:

@@ -392,12 +392,14 @@ def test_books_library_added_once_to_older_installs(libs):  # noqa: F811
         for lib in db.scalars(select(Library).where(Library.kind == "book")):
             db.delete(lib)
         db.flush()
-        (libs / "ebooks").mkdir(exist_ok=True)  # a user's own folder, another case: used as it is
-        assert add_books_library(db, libs / "Books") is True
-        assert add_books_library(db, libs / "Books") is False
+        root = libs / "older-install"  # its own folder: earlier tests leave a "Books" folder under `libs`
+        (root / "ebooks").mkdir(parents=True, exist_ok=True)  # a user's own folder, another case: used as it is
+        assert add_books_library(db, root / "Books") is True
+        assert add_books_library(db, root / "Books") is False
         lib = db.scalar(select(Library).where(Library.kind == "book"))
-        assert lib.name == "Books" and lib.enabled is True and Path(lib.path) == libs / "ebooks"
-        (libs / "ebooks").rmdir()
+        assert lib.name == "Books" and lib.enabled is True and Path(lib.path) == root / "ebooks"
+        (root / "ebooks").rmdir()
+        root.rmdir()
         db.delete(lib)
         db.flush()
         assert add_books_library(db, libs / "Books") is True
@@ -407,6 +409,16 @@ def test_books_library_added_once_to_older_installs(libs):  # noqa: F811
         assert "enabled" in {row[1] for row in conn.execute(text("PRAGMA table_info(libraries)"))}
         assert "location" in {row[1] for row in conn.execute(text("PRAGMA table_info(read_progress)"))}
 
+
+def test_existing_folder_prefers_the_first_name_on_any_filesystem(tmp_path):
+    from app.services.library import existing_folder
+
+    for name in ("ebooks", "Books", "e-books"):  # the order a filesystem lists them in must not matter
+        (tmp_path / name).mkdir()
+    assert existing_folder(tmp_path, "Books", "books", "ebooks", "e-books") == tmp_path / "Books"
+    assert existing_folder(tmp_path, "ebooks", "e-books") == tmp_path / "ebooks"
+    assert existing_folder(tmp_path, "BOOKS") == tmp_path / "Books"
+    assert existing_folder(tmp_path, "Comics") is None
 
 def test_moved_collection_mount_rewrites_stored_paths(libs, tmp_path):  # noqa: F811
     """compose changed /comics -> /collection: paths in the database follow, files are not touched."""

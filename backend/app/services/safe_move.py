@@ -137,7 +137,9 @@ def same_file(path: str | Path, before: Stamp | None) -> bool:
     if now is None:
         return False
     if (now.dev, now.ino) == (before.dev, before.ino):
-        return True
+        # A file system may give a deleted file's inode to the next new file at once, so the same inode with
+        # another size or time is another file (or one changed meanwhile): never treat it as ours.
+        return now.size == before.size and now.mtime_ns == before.mtime_ns
     return now.size == before.size and abs(now.mtime_ns - before.mtime_ns) < 2_000_000_000
 
 

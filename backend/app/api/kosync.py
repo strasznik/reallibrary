@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..library_access import bind_user
 from ..db import get_db
 from ..models import ApiKey, Comic, KoSyncProgress, ReadProgress, User, utcnow
 from ..services.kosync import find_comic, usable
@@ -79,7 +80,7 @@ def sync_user(request: Request, db: Session = Depends(get_db)) -> User:
             if row.last_used_at is None or now - row.last_used_at > timedelta(minutes=15):
                 row.last_used_at = now
                 db.commit()
-            return row.user
+            return bind_user(db, row.user)
     if name or key_md5:
         throttle.failed(request)
     raise UNAUTHORIZED
