@@ -143,9 +143,10 @@ def write(comic: Comic, library_kind: str) -> bool:
     payload["updated_at"] = utcnow().isoformat(timespec="seconds") + "Z"
     tmp = path.with_name(path.name + ".tmp")
     try:
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+        tmp.write_bytes(data)
         os.replace(tmp, path)
-        iostats.record("sidecar_write")
+        iostats.record("sidecar_write", written=len(data))
         return True
     except OSError as exc:
         log.warning("Cannot write sidecar %s: %s", path, exc)

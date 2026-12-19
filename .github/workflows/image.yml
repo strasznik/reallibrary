@@ -16,7 +16,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
   image:
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

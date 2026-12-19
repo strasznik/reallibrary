@@ -34,17 +34,21 @@ change of purpose is recorded in those documents in the same change.
 ## Read first
 
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) - mission, layout, product rules, jobs and locks, backend and frontend
-  maps, gotchas. Read the *Product rules* and *Jobs, lanes and locks* sections before changing behaviour.
+  maps, gotchas. Read the *Product rules* and [Jobs, lanes and locks](docs/jobs.md) before changing behaviour.
 - [`docs/settings.md`](docs/settings.md) (every setting), [`docs/setup.md`](docs/setup.md) (the first-run wizard),
   [`dev/README.md`](dev/README.md) (the placeholder DEV environment).
+
+Use the [topic index](AGENTS.md) for data safety, deployment and the module guides. Every commit uses the identity in
+[Commit identity](AGENTS.md#commit-identity); check it before each commit and push.
 
 ## Tests and checks
 
 ```bash
+backend/.venv/bin/python scripts/check_environment.py              # installed dependencies
 cd backend && .venv/bin/python -m pytest -q tests/test_<area>.py   # targeted while iterating
 cd backend && .venv/bin/python -m pytest -q                         # the whole suite before you finish (long)
 cd frontend && npm run build && npm run i18n:check                  # type-check, build, Polish entries
-cd frontend && node scripts/test-<module>.mjs                       # logic checks of the modules you touched
+cd frontend && npm test                                            # all frontend logic checks
 ```
 
 Never run `scripts/smoke_api.py` or `scripts/ui_smoke.py` against a real library: they upload, edit, trash and restore

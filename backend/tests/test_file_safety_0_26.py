@@ -569,3 +569,17 @@ def test_moving_a_comic_into_books_makes_it_a_book(libs):  # noqa: F811
         assert res.json()["format"] == "book"
     finally:
         client.__exit__(None, None, None)
+
+
+def test_same_inode_with_other_content_is_not_the_moved_file(tmp_path):
+    # Deterministic stand-in for inode reuse: the same inode now holds other bytes.
+    path = tmp_path / "a.cbz"
+    path.write_bytes(b"MINE")
+    before = safe_move.stamp(path)
+    assert safe_move.same_file(path, before)
+    with open(path, "ab") as fh:
+        fh.write(b" AND MORE")
+    assert safe_move.stamp(path).ino == before.ino
+    assert not safe_move.same_file(path, before)
+    os.utime(path, ns=(before.mtime_ns, before.mtime_ns))
+    assert not safe_move.same_file(path, before)  # the size still differs

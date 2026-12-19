@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
-import { api, type User } from "../../api";
+import { api, type User, type AdminLibrary } from "../../api";
 import { useUser } from "../../App";
 import Modal, { Confirm } from "../../components/Modal";
 import { useRun } from "../../components/Toast";
@@ -43,11 +43,50 @@ function Registration() {
   );
 }
 
+type Account = User & { created_at: string; library_ids: number[] | null };
+
+function LibraryAccess({ user, close }: { user: Account; close: () => void }) {
+  const qc = useQueryClient();
+  const run = useRun();
+  const [all, setAll] = useState(user.library_ids === null);
+  const [selected, setSelected] = useState<number[]>(user.library_ids ?? []);
+  const [busy, setBusy] = useState(false);
+  const { data, isError } = useQuery({ queryKey: ["admin-libraries"], queryFn: () => api.get<AdminLibrary[]>("/admin/libraries") });
+  const save = async () => {
+    setBusy(true);
+    const ok = await run(() => api.patch("/admin/users/" + user.id, { library_ids: all ? null : selected }), t("Saved"));
+    setBusy(false);
+    if (ok) {
+      qc.invalidateQueries({ queryKey: ["users"] });
+      close();
+    }
+  };
+  return <Modal title={t("Library access for {name}", { name: user.username })} onClose={close}
+    footer={<><button className="btn" onClick={close}>{t("Cancel")}</button>
+      <button className="btn btn-primary" disabled={!data || busy || isError} onClick={save}>{t("Save")}</button></>}>
+    <label className="check"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
+      {t("All current and future libraries")}</label>
+    {!all && <fieldset className="mt">
+      <legend>{t("Allowed libraries")}</legend>
+      {data?.filter((lib) => !lib.is_dump).map((lib) => (
+        <label key={lib.id} className="check mb"><input type="checkbox" checked={selected.includes(lib.id)}
+          onChange={(e) => setSelected(e.target.checked ? [...selected, lib.id] : selected.filter(id => id !== lib.id))} />
+          {lib.name}{!lib.enabled && " · " + t("Disabled")}</label>
+      ))}
+      {!selected.length && <p className="alert alert-warn">{t("No libraries will be available.")}</p>}
+      <p className="muted small">{t("Shared reading plans are hidden for restricted accounts.")}</p>
+    </fieldset>}
+    {isError && <p role="alert">{t("Library not available")}</p>}
+    <p className="muted small">{t("Saving signs this reader out. Previously downloaded files stay on their devices.")}</p>
+  </Modal>;
+}
+
 function Users() {
   const me = useUser();
   const qc = useQueryClient();
   const runRequest = useRun();
-  const { data: users } = useQuery({ queryKey: ["users"], queryFn: () => api.get<(User & { created_at: string })[]>("/admin/users") });
+  const { data: users } = useQuery({ queryKey: ["users"], queryFn: () => api.get<Account[]>("/admin/users") });
+  const [access, setAccess] = useState<Account | null>(null);
   const [removing, setRemoving] = useState<User | null>(null);
   const [resetting, setResetting] = useState<User | null>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -91,7 +130,10 @@ function Users() {
                     onChange={(e) => run(() => api.patch(`/admin/users/${u.id}`, { is_admin: e.target.checked }), t("Saved"))}
                   />
                 </td>
-                <td className="row gap-s nowrap">
+                <td className="row gap-s wrap">
+                  {!u.is_admin && <button className="btn btn-small" onClick={() => setAccess(u)}>
+                    {t("Libraries")} · {u.library_ids === null ? t("All") : u.library_ids.length}
+                  </button>}
                   <button className="btn btn-small" onClick={() => setResetting(u)}>
                     {t("Set password")}
                   </button>
@@ -106,6 +148,7 @@ function Users() {
           </tbody>
         </table>
       </div>
+      {access && <LibraryAccess user={access} close={() => setAccess(null)} />}
       {resetting && (
         <Modal
           title={t("New password for {name}", { name: resetting.username })}

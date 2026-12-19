@@ -9,6 +9,23 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.9 (2026-12-18)
+
+### Features
+- Admin → Diagnostics can pause new requests and background jobs before a restart and shows which operations are still running.
+- Admin → Users can give a reader access to selected libraries. Existing accounts keep their access until edited.
+- Backups are checked by restoring the database in a temporary directory. Admin → Backups can also check an older archive.
+- Bulk edit, trash and return to Dump show the affected files and sizes before confirmation.
+- Diagnostics shows measured bytes read and written by source alongside the operation counts.
+
+### Fixes
+- Failed setup leaves pre-existing folders and symbolic links alone. A restart respects the first scan scheduled for tonight.
+- Book file names have room to wrap on tablets, with actions underneath in narrow columns.
+- The Compose examples allow 30 seconds for a graceful shutdown.
+- Dependencies updated: anthropic 2.22.0, FastAPI 0.168.2, uvicorn 0.58.0, jiter 0.21.0, lxml-html-clean 0.4.8, markdown-it-py 4.4.0, PyYAML 6.0.5, urllib3 2.8.1, OpenTelemetry API 1.46.2; in the web app Vite 8.4.4, React Router 8.5.5, TanStack Query 5.108.8 and lucide-react 1.94.0.
+- Undoing a file move after a failed database write no longer takes back a different file that the file system placed at the same spot meanwhile.
+- When a library folder exists under more than one accepted name (for example both "Books" and "ebooks"), the default name is always the one used; before, the choice depended on the order the file system listed the folders in.
+
 ## 1.8 (2026-12-14)
 
 ### Features

@@ -113,6 +113,8 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
     Watching and uploading files.
 13. **Read the files that are already there?** "Yes, start now" (a scan is queued when Finish ends the setup) or
     "Tonight (at 3:00)" (one scan at the first scheduler tick from the next 3:00 on; setting `_setup_scan_tonight`).
+    Restarts, including a TLS restart, keep this choice. Startup catch-up and scheduled in-place checks wait for the
+    scheduler to queue that scan. New uploads can still be processed separately.
 
 ### AI
 

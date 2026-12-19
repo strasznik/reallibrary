@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import sqlite3
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -740,6 +741,7 @@ def test_watcher_paths_never_merge_into_a_job_the_worker_already_took(monkeypatc
 
 
 def test_settled_waits_for_a_file_still_being_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs, "_stop", threading.Event())  # this worker is running, even after shutdown tests
     monkeypatch.setattr(jobs, "SETTLE_SECONDS", 1)
     path = tmp_path / "Fresh 001.cbz"
     path.write_bytes(b"PK")

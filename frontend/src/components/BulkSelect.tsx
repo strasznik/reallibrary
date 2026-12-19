@@ -6,7 +6,7 @@ import { useUser } from "../App";
 import BulkEditDialog from "./BulkEditDialog";
 import { BulkListButtons } from "./Lists";
 import { BulkShelvesDialog } from "./Shelves";
-import { Confirm } from "./Modal";
+import BulkPreview from "./BulkPreview";
 import { useRun, useToast } from "./Toast";
 import { t } from "../i18n";
 import { bulkTrashToast, type BulkTrashResult } from "../trashToast";
@@ -108,7 +108,7 @@ export function BulkBar({ ids, onDone, onTrashed, shelves, books, hides, toDump 
       {shelving && <BulkShelvesDialog ids={[...ids]} onClose={() => setShelving(false)} onDone={onDone} />}
       {editing && <BulkEditDialog ids={[...ids]} onClose={() => setEditing(false)} onSaved={onDone} books={books} />}
       {dumping && (
-        <Confirm
+        <BulkPreview ids={[...ids]} action="dump"
           title={t("Send {n} items back to the Dump?", { n })}
           text={t("The files move into the Dump folder (a book with its other formats, versions and attachments) and leave their series. The Dump analyses them again and proposes places; nothing is filed until you accept. Reading progress, notes, highlights, lists and the fields you set by hand stay with them.")}
           confirmLabel="Back to the Dump"
@@ -123,7 +123,7 @@ export function BulkBar({ ids, onDone, onTrashed, shelves, books, hides, toDump 
         />
       )}
       {trashing && (
-        <Confirm
+        <BulkPreview ids={[...ids]} action="trash"
           title={hides ? t("Hide {n} items?", { n }) : t("Move {n} comics to the trash?", { n })}
           text={hides
             ? t("This library keeps its files in place: nothing on the disk changes. The items are hidden in the app and can be shown again from the trash page (Restore).")

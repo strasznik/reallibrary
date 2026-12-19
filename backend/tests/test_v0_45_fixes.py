@@ -9,6 +9,7 @@ from app import jobs
 from app.db import session_scope
 from app.models import Job
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
+from tests.query_threads import foreground
 
 
 # --- per-item failures survive a job stepping aside ---------------------------------------------------------
@@ -459,12 +460,16 @@ def test_dump_snapshot_is_renewed_after_the_ttl(libs, monkeypatch):  # noqa: F81
 
 # --- the Dump list answers 304 while nothing changed; the replacement index is light and kept ----------------
 
-def test_dump_list_etag_and_cached_replacement_index(libs):  # noqa: F811
+def test_dump_list_etag_and_cached_replacement_index(libs, monkeypatch):  # noqa: F811
+    from app.api import manage
     from app.main import app
     from app.models import Comic
     from app.services import dump_cache, replace
     from tests.test_delete_tag import H, _client
 
+    # every list sees the same Dump: on a slow runner the list's own proposals (at most INLINE_SECONDS) cover only
+    # part of what earlier tests left, the next list proposes more, and its answer is new (200, not 304)
+    monkeypatch.setattr(manage, "INLINE_PROPOSALS", 0)
     with session_scope() as db:
         twin = import_file(db, make_cbz(libs / "Comics" / "Etag Saga 045" / "Etag Saga 045 001 (2020).cbz"))
         dump_file = import_file(db, make_cbz(libs / "Dump" / "Etag Saga 045 001 (2020).cbz"))
@@ -592,7 +597,7 @@ def test_series_list_reads_publishers_once(libs):  # noqa: F811
         from app.db import get_engine
 
         seen: list[str] = []
-        note = lambda conn, cur, statement, *a: seen.append(statement)  # noqa: E731
+        note = lambda conn, cur, statement, *a: foreground() and seen.append(statement)  # noqa: E731
         event.listen(get_engine(), "before_cursor_execute", note)
         try:
             out = admin.get(f"/api/series?library_id={lib_id}", headers=H).json()

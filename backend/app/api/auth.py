@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import setup_state
+from .. import maintenance_mode, setup_state
 from ..config import APP_AUTHOR, APP_VERSION, get_config
 from ..db import get_db
 from ..models import User
@@ -82,6 +82,7 @@ def auth_status(db: Session = Depends(get_db), user: User | None = Depends(curre
     upgrades_pending, proposals_pending, tasks = _admin_pending(db) if user and user.is_admin else (0, 0, [])
     return {
         "version": APP_VERSION,
+        "maintenance": maintenance_mode.paused(),
         "author": APP_AUTHOR,
         "has_users": has_users,
         # the first-run setup wizard has not finished: the app shows /setup instead of everything else

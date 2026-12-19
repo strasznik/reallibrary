@@ -42,15 +42,19 @@ def _schema():
 
 
 @pytest.fixture(autouse=True)
-def _no_background_threads(monkeypatch):
+def _no_background_threads():
     """`with TestClient(app)` runs the real lifespan: without this, jobs.start would start the worker and the
     scheduler threads (running jobs other tests left queued, over the shared library, in the background) and
-    jobs.stop would leave the module-level stop event set for the rest of the session."""
+    jobs.stop would leave the module-level stop event set for the rest of the session.
+    A MonkeyPatch of its own: a test's ``monkeypatch.undo()`` must not take this away (it did, and a test client
+    started afterwards left real worker threads running for the rest of the session, taking other tests' jobs)."""
     from app import jobs, watcher
 
-    monkeypatch.setattr(jobs, "start", lambda *a, **kw: None)
-    monkeypatch.setattr(jobs, "stop", lambda *a, **kw: None)
-    monkeypatch.setattr(watcher, "start", lambda *a, **kw: None)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(jobs, "start", lambda *a, **kw: None)
+        mp.setattr(jobs, "stop", lambda *a, **kw: None)
+        mp.setattr(watcher, "start", lambda *a, **kw: None)
+        yield
 
 
 @pytest.fixture(autouse=True)

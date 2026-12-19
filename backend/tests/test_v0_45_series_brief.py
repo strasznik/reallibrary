@@ -10,6 +10,7 @@ from app.models import Comic, Library, OrganizeItem, Series
 from app.services import ai_frames, organizer, series_brief
 from app.services.library import main_authors
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
+from tests.query_threads import foreground
 
 
 def _series(db, libs, name: str, n_series: int, writers=("Mark Fennimore",)):  # noqa: F811
@@ -46,7 +47,8 @@ def _count_queries(work) -> int:
     seen = []
 
     def count(conn, cursor, statement, *args):
-        seen.append(statement)
+        if foreground():
+            seen.append(statement)
 
     engine = get_engine()
     event.listen(engine, "before_cursor_execute", count)

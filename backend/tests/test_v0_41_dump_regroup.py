@@ -87,6 +87,11 @@ def test_background_proposals_do_not_make_polls_wait(dump, slow, monkeypatch):
     for _ in range(3):
         _snap, stale, took = _poll()
         assert stale and took < SLOW / 2
+    # the pass runs in a thread that may not have started yet on a busy machine: wait for it, then check it is one
+    deadline = time.monotonic() + 5
+    while slow["passes"] == passes and time.monotonic() < deadline:
+        time.sleep(0.01)
+    _poll()
     assert slow["passes"] == passes + 1  # one pass, however many polls
     gate.set()
     slow["gate"] = None
@@ -188,8 +193,10 @@ def test_one_pass_at_a_time_under_concurrent_polls(dump, slow, monkeypatch):
     assert not errors and slow["most"] == 1
 
 
-def test_a_small_dump_still_groups_in_the_request(dump):
+def test_a_small_dump_still_groups_in_the_request(dump, monkeypatch):
     """A quick pass is made in the request as before 0.41: a proposal shows in its group at once."""
+    # "quick" by definition here: the real pass over the shared test Dump may take over a second on a busy CI runner
+    monkeypatch.setattr(dump_cache, "QUICK", float("inf"))
     dump_cache.invalidate("test")
     _poll()
     _background_proposal(dump["new"])
