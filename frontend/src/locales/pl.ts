@@ -6047,6 +6047,7 @@ export const pl: Record<string, string> = {
   "Not a web page": "To nie jest strona internetowa",
   "Not a picture": "To nie jest obrazek",
   "The picture is too big": "Obrazek jest za duży",
+  "The site packed its answer in a way that is not supported": "Strona spakowała odpowiedź w nieobsługiwany sposób",
   "The site did not answer in time": "Strona nie odpowiedziała na czas",
   "Too many redirects": "Za dużo przekierowań",
   "No readable text found on the page": "Na stronie nie znaleziono tekstu do czytania",

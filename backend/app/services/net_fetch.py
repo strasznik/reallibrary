@@ -40,6 +40,7 @@ READ_TIMEOUT = 20.0
 REQUEST_SECONDS = 60.0  # one request, its redirects included
 USER_AGENT = "Mozilla/5.0 (compatible; RealLibrary article saver)"
 PAGE_TYPES = ("text/html", "application/xhtml+xml")
+ENCODINGS = ("", "identity", "gzip", "deflate")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
 _6TO4 = ipaddress.ip_network("2002::/16")
@@ -203,7 +204,7 @@ class Fetcher:
             parts = urllib.parse.urlsplit(target.url)
             direct = urllib.parse.urlunsplit((target.scheme, netloc, parts.path or "/", parts.query, ""))
             host_header = target.host + (f":{target.port}" if target.port != default_port else "")
-            headers = {"Host": host_header, "User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate, br",
+            headers = {"Host": host_header, "User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate",
                        "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5" if kind == "page"
                        else "image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml;q=0.8,*/*;q=0.1"}
             if referer and not (referer.startswith("https:") and target.scheme == "http"):
@@ -229,6 +230,10 @@ class Fetcher:
                     declared = resp.headers.get("content-length")
                     if declared and declared.isdigit() and int(declared) > max_bytes:
                         raise FetchError("The page is too big" if kind == "page" else "The picture is too big")
+                    # one layer of gzip/deflate only: the cap below is checked per decoded chunk, and one chunk of
+                    # brotli, zstd or a doubly packed answer can already unpack to gigabytes
+                    if resp.headers.get("content-encoding", "").strip().lower() not in ENCODINGS:
+                        raise FetchError("The site packed its answer in a way that is not supported")
                     body = bytearray()
                     for chunk in resp.iter_bytes():  # decoded: a compressed bomb stops at the cap
                         body += chunk

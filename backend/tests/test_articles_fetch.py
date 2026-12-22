@@ -166,6 +166,23 @@ def test_size_is_capped_after_decompression_and_types_are_checked():
     assert len(bomb) < 1024 * 1024  # the cap counts the bytes after decompression
 
 
+@pytest.mark.parametrize("encoding", ["br", "zstd", "gzip, gzip", "gzip, br", "deflate, gzip"])
+def test_only_one_layer_of_gzip_or_deflate_is_unpacked(encoding, monkeypatch):
+    """Brotli, zstd and a doubly packed answer unpack one network chunk to gigabytes, before the cap is looked at:
+    never asked for, and refused before a byte is unpacked when a site sends them anyway."""
+    monkeypatch.setattr(httpx.Response, "iter_bytes", lambda *a, **k: pytest.fail("unpacked"))
+    asked = []
+
+    def packed(request):  # a stream: httpx would unpack a ready body itself
+        asked.append(request.headers["accept-encoding"])
+        return httpx.Response(200, headers=HTML | {"content-encoding": encoding}, stream=httpx.ByteStream(b"packed"))
+
+    with REAL_FETCHER(resolver=resolver(), transport=httpx.MockTransport(packed)) as f:
+        with pytest.raises(net_fetch.FetchError, match="packed"):
+            f.get("https://example.com/packed", max_bytes=1024)
+    assert asked == ["gzip, deflate"]
+
+
 # --- saving a page --------------------------------------------------------------------------------------------------
 
 PAGE_PAGES = {
