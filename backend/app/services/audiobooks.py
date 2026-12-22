@@ -1063,6 +1063,13 @@ def candidates(dest: Path, db: Session | None = None, taken: Callable[[Path], bo
             yield cand
 
 
+KEPT_STARTS = 3  # app starts that try a move which could not be finished or undone, before its journal is set aside
+SET_ASIDE = "moves-set-aside"
+# The journals a start or a failed undo could not settle (their library is not mounted, a file would not move): the
+# next scan tries them again (``retry_moves``). A move in progress is never among them.
+_unsettled: set[Path] = set()
+
+
 def _journal_dir(kind: str = "audiobook") -> Path:
     """Where the journals of unfinished moves wait: ``<data>/audiobook-moves`` (``video-moves`` for the
     video courses, which share this machinery, services/videos.py)."""
@@ -1143,6 +1150,20 @@ class Move:
             f"{self.kind}_id": audiobook_id, "target": str(self.target), "claimed": [str(c) for c in self.claimed],
             "plan": [[str(a), str(b)] for a, b in self.plan]}, ensure_ascii=False).encode("utf-8"), fsync=True)
 
+    def _keep_journal(self, stuck: list[tuple[Path, Path]]) -> None:
+        """An undo that could not put every file back: the journal stays (a move of one file gets one now), so a later
+        scan or start puts them back."""
+        try:
+            if self.journal is None:
+                self.plan = stuck
+                self.write_journal(None)
+            _write_journal(self.journal, json.loads(self.journal.read_text(encoding="utf-8")) | {"forward": False})
+        except (OSError, ValueError) as exc:
+            log.error("Audiobook move: no record of the files that could not go back: %s", exc)
+        if self.journal is not None:
+            _unsettled.add(self.journal)
+            self.journal = None
+
     def run(self) -> None:
         try:
             for src, dest in self.plan:
@@ -1153,15 +1174,20 @@ class Move:
             raise
 
     def undo(self) -> None:
+        stuck = []
         for src, dest in reversed(self.done):
             try:
                 _put(dest, src)
             except OSError as exc:
                 log.error("Audiobook move: %s could not go back to %s: %s", dest, src, exc)
+                stuck.append((src, dest))
         self.done = []
         for folder in sorted(self.claimed, key=lambda p: -len(str(p))):
             _prune(folder)
-        self.finish()
+        if stuck:
+            self._keep_journal(stuck)
+        else:
+            self.finish()
 
     def finish(self) -> None:
         if self.journal is not None:
@@ -1283,35 +1309,129 @@ def pending_moves(kind: str = "audiobook") -> list[Path]:
 def recover_moves(db: Session, *, done: Callable[[dict], bool] | None = None, kind: str = "audiobook") -> int:
     """At startup: moves a crash left half done. When the database already names the move's target (the commit
     happened) the move is finished, else it is undone (the files go back where the database says they are).
-    ``kind`` "video" with its own ``done``: the video courses' journals (services/videos.py)."""
+    ``kind`` "video" with its own ``done``: the video courses' journals (services/videos.py). A move whose files are at
+    neither end now (the library is not mounted yet) or would not move keeps its journal and is tried again."""
     count = 0
     for journal in pending_moves(kind):
-        try:
-            data = json.loads(journal.read_text(encoding="utf-8"))
-            plan = [(Path(a), Path(b)) for a, b in data["plan"]]
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            log.error("Audiobook move journal %s unreadable (%s): left for a look by hand", journal, exc)
+        data = _read_journal(journal)
+        if data is None:
             continue
-        if done is not None:
+        if isinstance(data.get("forward"), bool):  # decided at the first try: the row may have changed since
+            forward = data["forward"]
+        elif done is not None:
             forward = done(data)
         else:
             a = db.get(Audiobook, data["audiobook_id"]) if data.get("audiobook_id") else None
             forward = a is not None and a.path == data.get("target")
-        steps = plan if forward else [(b, a) for a, b in reversed(plan)]
-        for src, dest in steps:
-            if (src.exists() or src.is_symlink()) and not (dest.exists() or dest.is_symlink()):
-                try:
-                    _put(src, dest)
-                except OSError as exc:
-                    log.error("Audiobook move recovery: %s -> %s failed: %s", src, dest, exc)
-        if not forward:
-            for folder in sorted((Path(c) for c in data.get("claimed") or []), key=lambda p: -len(str(p))):
-                _prune(folder)
-        log.warning("Audiobook move interrupted before: %s (%d steps) %s", data.get("target"), len(plan),
-                    "finished" if forward else "undone")
-        journal.unlink(missing_ok=True)
-        count += 1
+        count += _settle(db, journal, data, forward, start=True)
     return count
+
+
+def moves_waiting() -> bool:
+    return bool(_unsettled)
+
+
+def retry_moves(db: Session) -> None:
+    """Before a scan: the moves a start or an undo could not settle, tried again (of every kind; their library may be
+    mounted now), so a book split over two folders is put together before the scan reads the folders."""
+    for journal in sorted(_unsettled):
+        data = _read_journal(journal) if journal.exists() else None
+        if data is None:
+            _unsettled.discard(journal)
+        else:
+            _settle(db, journal, data, data.get("forward") is True, start=False)
+
+
+def _read_journal(journal: Path) -> dict | None:
+    try:
+        data = json.loads(journal.read_text(encoding="utf-8"))
+        data["plan"] = [[str(Path(a)), str(Path(b))] for a, b in data["plan"]]
+        return data
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.error("Audiobook move journal %s unreadable (%s): left for a look by hand", journal, exc)
+        return None
+
+
+def _write_journal(journal: Path, data: dict) -> None:
+    from . import atomic
+
+    atomic.write_bytes(journal, json.dumps(data, ensure_ascii=False).encode("utf-8"), fsync=True)
+
+
+def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: bool) -> bool:
+    """Finishes (``forward``) or undoes the journal's move. True: every step is at its end and the journal is gone."""
+    def there(path: Path) -> bool:
+        return path.exists() or path.is_symlink()
+
+    plan = [(Path(a), Path(b)) for a, b in data["plan"]]
+    left = []
+    for src, dest in plan if forward else [(b, a) for a, b in reversed(plan)]:
+        if there(dest) and not there(src):
+            continue
+        if there(src) and not there(dest):
+            try:
+                _put(src, dest)
+                continue
+            except OSError as exc:
+                log.log(logging.ERROR if start else logging.DEBUG, "Audiobook move recovery: %s -> %s failed: %s",
+                        src, dest, exc)
+        left.append((src, dest))
+    if not forward:
+        for folder in sorted((Path(c) for c in data.get("claimed") or []), key=lambda p: -len(str(p))):
+            _prune(folder)
+    if left:
+        _keep(db, journal, data | {"forward": forward}, left, start=start)
+        return False
+    log.warning("Audiobook move interrupted before: %s (%d steps) %s", data.get("target"), len(plan),
+                "finished" if forward else "undone")
+    journal.unlink(missing_ok=True)
+    _unsettled.discard(journal)
+    return True
+
+
+def _keep(db: Session, journal: Path, data: dict, left: list[tuple[Path, Path]], *, start: bool) -> None:
+    """A move that is not settled: its journal waits for the next scan or start. Not for ever: after ``KEPT_STARTS``
+    starts with the library in place it is set aside (``<data>/moves-set-aside``, never deleted) and the files that are
+    still at the wrong end are listed in Admin -> Diagnostics."""
+    from .replace import note_leftover
+
+    away = any(_away(db, path) for step in left for path in step)
+    if start and not away:
+        data["starts"] = int(data.get("starts") or 0) + 1
+    try:
+        _write_journal(journal, data)
+        if data.get("starts", 0) >= KEPT_STARTS:
+            aside = journal.parent.with_name(SET_ASIDE) / f"{journal.parent.name}-{journal.name}"
+            aside.parent.mkdir(exist_ok=True)
+            journal.rename(aside)
+            _unsettled.discard(journal)
+            log.error("Audiobook move to %s could not be %s: %d file(s) or folder(s) left, set aside as %s",
+                      data.get("target"), "finished" if data["forward"] else "undone", len(left), aside)
+            db.commit()  # note_leftover writes in a session of its own
+            for src, _dest in left[:20]:
+                if src.exists():
+                    note_leftover(src)
+            return
+    except OSError as exc:
+        log.error("Audiobook move journal %s not updated: %s", journal, exc)
+    if journal not in _unsettled:
+        _unsettled.add(journal)
+        log.warning("Audiobook move to %s waits (%s): %d file(s) or folder(s) left", data.get("target"),
+                    "its library is not there now" if away else "a file is not where the move left it", len(left))
+
+
+def _away(db: Session, path: Path) -> bool:
+    """The library (or trash folder) that holds ``path`` is not there now: gone, or an empty mount point."""
+    from .scanner import library_for_path
+
+    library = library_for_path(list(db.scalars(select(Library))), path)
+    if library is None:
+        trash = settings_store.trash_dir(db)
+        return trash in path.parents and not trash.is_dir()
+    try:
+        return next(Path(library.path).iterdir(), None) is None
+    except OSError:
+        return True
 
 
 def split_empty(unit: Unit) -> list[str]:

@@ -208,7 +208,7 @@ Not settings for users; listed so the table is complete. `_`-prefixed keys are n
 | `_dump_full_at` | `jobs._scheduler` | Last full `dump_analyze` |
 | `_background_paused_until` | `services/background_pause.py` (0.51), `jobs.py`, `GET/POST /api/jobs/pause`, `POST /api/jobs/resume` | "Pause background work": epoch seconds the pause lasts until (None or past = no pause; survives a restart) |
 | `_tag_aliases` | `tag_merge.py` | Merged tag names |
-| `_leftovers_to_review` | `replace.py`, `disk_cleanup.py` | Staged replace files listed in Diagnostics |
+| `_leftovers_to_review` | `replace.py`, `disk_cleanup.py`, `articles.py`, `audiobooks.py` | Files the app could not put back, listed in Diagnostics |
 | `_unzip_depth` | `unzip.py` | Nesting depth of unpacked ZIPs |
 | `_dump_actions_restored_at` | `dump_actions.py` | Backup-restore stamp |
 | `_fill_after_ban_due` | `fill_after_ban.py` | When the web check of comics filled without ComicVine continues |

@@ -1146,6 +1146,7 @@ def scan_library(db: Session, library: Library, *, progress: Callable[[str], Non
     scan cut short by a restart goes on after ``resume_after`` (the last path it finished): files up to it are
     only checked for changes, like a normal scan. ``checkpoint(path)`` is told the last finished path every
     ``FORCE_CHECKPOINT_EVERY`` re-read files and at the end."""
+    audiobooks.retry_moves(db)  # an interrupted move that waited for its library: finished before the folders are read
     root = Path(library.path)
     stats = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
     if not root.is_dir():
@@ -1377,6 +1378,9 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
     stats: dict = {"processed": 0, "missing": 0, "busy": [], "ids": []}
     folders: dict[int, tuple[Library, set[Path]]] = {}
     paths = list(paths)
+    if audiobooks.moves_waiting():
+        with hold():
+            audiobooks.retry_moves(db)
     # paths in an audiobook library or Dump/Audiobooks: their area is scanned once, as whole books
     audio = [p for p in paths if audiobooks.in_area(library_for_path(libraries, p), p)]
     if audio:
