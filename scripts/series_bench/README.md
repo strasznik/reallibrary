@@ -19,6 +19,13 @@ runs there (`organizer.propose`, `accept_target`, `library.assign_series`) in a 
 or is moved. A backend whose Dump asks when unsure (`services/run_match.py`) is driven like a user would: the
 question is answered with the series of the answer (or its run's year), or left unanswered with `--abstained out`.
 
+## Books named after their story
+
+`contents_bench.py` scores the other question, which run a book's collected list names (`services/contents.py`), on
+lists misread on purpose (`--bad`: how often). A *sure* answer is filed or offered as certain, so its share of wrong
+ones is the number to watch: none without misreadings, about one in a hundred at `--bad 0.1` (nearly all a year misread
+into another run of the same title). Unsure answers are only offered. `tests/test_contents_first.py` keeps both.
+
 ## What is scored
 
 Per file: **correct** (joined the series of its answer, or started one when there was none), **wrong join**

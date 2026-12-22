@@ -577,6 +577,8 @@ def keeps_own_format(comic: Comic, fmt: str | None) -> bool:
         return True  # the user set this comic's format
     if comic.special:
         return True  # a special (an extra from "Attachments") keeps its own format, never a volume's
+    if fmt == "one_shot" and comic.format not in (None, "", FMT_UNKNOWN, fmt):
+        return True  # one book is one-shot by itself: a special of the title never makes its numbered issues one-shots
     if fmt == FMT_STORY_ARC or comic.format == FMT_STORY_ARC:
         return True  # a story arc is the file name's word (or the user's pick), never a sibling's
     named = name_format(comic.original_name or comic.file_name)
@@ -928,12 +930,14 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     if "series" not in edited and not typed and not (lead and lead.get("source") == "edit"):
         # 0.52: one name per series key, on every proposal pass; never over the user's edit of this file
         # or of its frame (``series_lead`` from an edited sibling)
-        from .series_names import dump_name
+        from .series_names import dump_name, library_holds, library_spelling
 
         with db.no_autoflush:
             choice = dump_name(db, item, comic, own_series)
         if choice is not None and series_key(choice.name) == series_key(item.series or ""):
             item.series = choice.name
+        if not library_holds(db, item):
+            item.series = library_spelling(db, item.library_id, item.series) or item.series
     if "series" not in edited and not typed and not (lead and lead.get("source") == "edit") \
             and (stripped := split_omnibus(item.series))[2] \
             and getattr(_library(db, item.library_id), "kind", KIND_COMIC) in NAMED_KINDS:

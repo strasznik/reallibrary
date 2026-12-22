@@ -106,7 +106,7 @@ def test_the_volumes_of_a_line_are_asked_together():
     assert not split and follow[4] in (1, 2, 3)  # the volume without a list goes with the others
     split, follow = contents.lines([(5, b) for b in (*books, unread)], answers, titles, lambda r: r.id == 4)
     assert split == {1, 2, 3} and not follow  # one of them stays: check first
-    other = _rec("Cfhero: Long Line", ("Cfhero", 1, 6, 2020), rid=5, number=5.0)
+    other = _rec("Cfhero: Long Line", ("Cfhero", 1, 6, 2020), rid=5, number=5.0, year=2021)
     answers[5] = _ask(other, _view("Cfhero", 2020, sid=9))
     split, _ = contents.lines([(5, b) for b in (*books, other)], answers, titles, lambda r: False)
     assert split == {1, 2, 3, 5}  # its volumes go to two runs
@@ -229,3 +229,31 @@ def test_dump_leaves_a_name_the_user_typed_and_a_line_the_library_holds(libs):  
         organizer.apply_item(db, item, allow_duplicate=True)
         assert db.get(Comic, item.comic_id).series_id == held.series_id  # next to its first volume
         assert db.scalar(select(Series.key).where(Series.id == held.series_id)).startswith("cfkeepheldline")
+
+
+@pytest.mark.parametrize(("bad", "least"), [(0.0, 1.0), (0.1, 0.97)])
+def test_sure_answers_on_badly_read_lists(bad, least):
+    """scripts/series_bench/contents_bench.py: synthetic libraries with a known answer."""
+    import random
+    import sys
+    from pathlib import Path
+
+    folder = Path(__file__).resolve().parents[2] / "scripts" / "series_bench"
+    if not folder.is_dir():
+        pytest.skip("scripts are not here")
+    sys.path.insert(0, str(folder))
+    try:
+        from contents_bench import library
+    finally:
+        sys.path.remove(str(folder))
+    right = wrong = 0
+    for seed in (1, 2):
+        names, books, views, catalogue = library(random.Random(seed), bad)
+        titles = contents.Titles(names)
+        listed = contents.listed_runs([b for b, _, _ in books], titles)
+        for rec, answer, _ in books:
+            got = contents.answer(rec, titles, lambda h: views.get(h, []), catalogue, listed=listed)
+            if got is not None and got.sure:
+                right, wrong = right + (answer == (got.main.head, got.decision.run)), wrong + (
+                    answer != (got.main.head, got.decision.run))
+    assert right > 300 and right / (right + wrong) >= least

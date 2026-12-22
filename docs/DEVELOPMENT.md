@@ -502,6 +502,9 @@ How a comic gets its run (comic libraries only):
   - *Series report*: unsure answers are groups of their own, so the certain group of the same run stays certain. A book
     in a series the user decided is offered with `by_hand` when its own list names another run.
   - *Two runs a year apart* (`contents.two_runs`): ComicVine lists both, or several books' lists name each.
+- **One title, two spellings.** `series_names.joined_key` drops "and", "&", "+" and "the": a Dump proposal takes the
+  spelling of the library's only series of that title (`library_spelling`), and the report offers series that differ only
+  so, with one start year, as one ("check first"). The stored keys (`series_key`) stay as they are.
 - **The series consistency report** (`services/series_report.py`, Admin -> Tools -> "Series and their runs", job
   `series_report`): on request and from the database only, it takes the files whose run is certain as a clean
   reference, asks the matcher about the rest and lists where the library differs as groups with one target each:

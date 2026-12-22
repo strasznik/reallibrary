@@ -17,6 +17,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Podział zeszytów na runy przez AI wkłada każdy run do jednej serii. Wcześniej każdy zeszyt mógł dostać osobną serię.
 - Admin → Narzędzia → „Serie i ich runy” znajduje runy zapisane jako kilka serii o tym samym tytule i roku rozpoczęcia i proponuje ich połączenie. Każde połączenie można cofnąć.
 - „Serie i ich runy” nie mieszają już dwóch runów, które zaczęły się rok po roku, gdy zna je oba ComicVine lub kilka książek.
+- Tytuł zapisany na dwa sposoby („Example & Other”, „Example and the Other”) to jedna seria: nowy plik dołącza do serii, która już jest w bibliotece, a „Serie i ich runy” proponują połączenie tych, które już się rozdzieliły.
+- Jeden zeszyt specjalny danego tytułu nie zamienia już dodawanych po nim numerowanych zeszytów w one-shoty. Zeszyty zapisane w ten sposób zostaną raz poprawione po aktualizacji.
 - Zeszyt #0 lub #-1 wydany w środku runu nie wyznacza już roku rozpoczęcia tego runu.
 
 ## 1.9 (2026-12-18)

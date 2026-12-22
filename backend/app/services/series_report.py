@@ -312,10 +312,11 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
     plan: dict[tuple, list] = defaultdict(list)
     title_of: dict[tuple[str, int], str] = {}  # (title key, run year) -> the name of a run only the lists know
     for r in rows:
-        if r.id in going:
+        if r.id in going and not (r.id in held and held[r.id].sure):  # (its list says more than its name)
             sid = r.series_id
-            plan[("to", sid, lead[sid], base_key(series[sid].key))].append((r, going[r.id], [ONE_RUN], False))
-        if r.id not in decided or r.id in going:
+            plan[("to", sid, lead[sid], base_key(series[lead[sid]].key))].append((r, going[r.id], [ONE_RUN], False))
+            continue
+        if r.id not in decided:
             continue
         year, strength, why = decided[r.id]
         sid, head = r.series_id, head_of[r.id]
@@ -447,6 +448,14 @@ def _same_run(series: dict, members: dict, recs: dict, run: dict, decided: dict,
     year its files contradict takes nothing in. Single issues are "high"; editions alone are "check first": a book's
     year may be its printing's. A start-year lock is no decision against it (every piece carries the same year); a
     pinned name, a merge, an applied run check or a file the user filed by hand keeps a series out."""
+    from .series_names import joined_key
+
+    # "Example & Other" and "Example and the Other" are one title (then always "check first")
+    def title_of(sid: int) -> str:
+        s = series[sid]
+        return joined_key(s.name) if series_key(s.name or "") == base_key(s.key) else base_key(s.key)
+
+    own_of = {cid: joined_key(M.head_title(recs[cid].name)) for cid in head_of}
     groups: dict[tuple, list[int]] = defaultdict(list)
     for sid in members:
         s = series[sid]
@@ -456,17 +465,17 @@ def _same_run(series: dict, members: dict, recs: dict, run: dict, decided: dict,
             continue
         if known and abs(known[0] - year) > (0 if known[1] else M.EARLY_SLACK):
             continue  # it shows one year and holds another run
-        groups[(base_key(s.key), year)].append(sid)
+        groups[(title_of(sid), year)].append(sid)
     lead: dict[int, int] = {}
     going: dict[int, str] = {}
     for (head, year), sids in groups.items():
         if len(sids) < 2:
             continue
-        fit = {sid: [m for m in members[sid] if _of_run(recs[m.id], m, head_of[m.id], decided.get(m.id), head, year)]
+        fit = {sid: [m for m in members[sid] if _of_run(recs[m.id], m, own_of[m.id], decided.get(m.id), head, year)]
                for sid in sids}
         # a file whose date denies the run its start year was typed for: one of the two is wrong, "check first"
         doubt = {m.id for sid in sids for m in members[sid]
-                 if m not in fit[sid] and head_of[m.id] == head and series[sid].year_locked
+                 if m not in fit[sid] and own_of[m.id] == head and series[sid].year_locked
                  and YEAR_TYPED in item_owner(m)}
         homes = [sid for sid in sids if len(fit[sid]) * 2 > len(members[sid])]
         if not homes:
@@ -489,7 +498,8 @@ def _same_run(series: dict, members: dict, recs: dict, run: dict, decided: dict,
             volume = volume or linked
             held += [recs[m.id] for m in mine]
             lead[sid] = lead[first] = first
-            going.update({m.id: "high" if m.id not in doubt and (
+            alike = base_key(series[sid].key) == base_key(series[first].key)
+            going.update({m.id: "high" if alike and m.id not in doubt and (
                 not recs[m.id].collected or (issues and len(mine) == len(members[sid]))) else "medium" for m in mine})
     return lead, going
 
@@ -505,7 +515,7 @@ def _of_run(rec: M.Rec, row, name_head: str, answer: tuple | None, head: str, ye
     if name_head != head:
         return False
     if rec.collected:
-        named = M._range_year(rec, head)
+        named = M._range_year(rec, M.line_of(rec.name).head)
         return named == year or (named is None and (answer is None or answer[0] in (None, year))
                                  and (not rec.year or rec.year >= year))
     if rec.volume and 1930 <= rec.volume <= 2100:

@@ -45,6 +45,7 @@ CLEAR = 0.65
 OTHER = 0.76
 DENSE = 0.6  # of the numbers between its first and last issue
 KNOWN_LISTS = 2
+LEGACY = 100
 MIN_ISSUES = 2  # issues of the main title a list must name
 SAME = 0.93  # how alike a misread title and a known one must be
 SHORT = 7  # letters: a shorter title is never corrected (one letter makes another title)
@@ -239,15 +240,19 @@ def answer(rec: M.Rec, titles: Titles, views, catalogue: dict[int, dict] | None 
         if got.action != "join" or got.strength not in ("strong", "medium") or not got.exact:
             return None
         return Answer(got, main, False, asked, [text, *signals])
-    if len(main.years) > 1 or got.run != year:
+    if len(main.years) > 1 or got.run != year or (rec.year and rec.year + 1 < year):  # (printed before its run)
         return None
     volumes = M._volumes(catalogue, main.head)
     known = got.exact and target is not None or any(v["start_year"] == year for v in volumes) \
         or (listed or {}).get((main.head, year), 0) > KNOWN_LISTS  # (its own list is one of them)
     if not known and any(v["start_year"] > year for v in volumes):
         return None  # ComicVine lists this title's runs up to later years, and none of this one
-    sure = (known or _in_time(rec, numbers, year)) and _begins(rec.name, main.name) and main.share >= CLEAR \
-        and len(universe_tags.find(rec.name)) < 2
+    # more issues than ComicVine counts in that run; numbers over a hundred are a return to the title's old numbering
+    beyond = any(M.MIN_RUN_ISSUES <= (v.get("count_of_issues") or 0) < max(numbers) <= LEGACY for v in volumes
+                 if v["start_year"] == year)
+    confirmed = known or _in_time(rec, numbers, year)
+    sure = confirmed and not beyond and (not rec.year or rec.year >= year) and _begins(rec.name, main.name) \
+        and main.share >= CLEAR and len(universe_tags.find(rec.name)) < 2
     return Answer(got, main, sure, asked, [f"{text} ({year})", *signals])
 
 
