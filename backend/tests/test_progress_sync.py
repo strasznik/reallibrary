@@ -216,3 +216,15 @@ def test_an_offline_save_is_logged_on_its_own_day(reader):
     with session_scope() as db:
         rows = list(db.scalars(select(ReadingDay).where(ReadingDay.user_id == reader.uid)))
         assert [(r.day, r.pages) for r in rows] == [((date.today() - timedelta(days=3)).isoformat(), 30)]
+
+
+# --- a device that syncs later ----------------------------------------------------------------------------------------
+
+def test_an_older_device_place_does_not_replace_newer_reading_in_the_app(reader):
+    reader.save("epub", 6, location="epubcfi(/6/14!/4/2)", percentage=0.8)
+    reader.device_put("epub", 0.2, timestamp=int(time.time()) - HOUR)
+    assert reader.stored("epub")[:2] == (6, 0.8)
+    assert reader.device_get("epub")["percentage"] == 0.8
+    # without a time of its own a device's save is a live one, as before
+    reader.device_put("epub", 0.3)
+    assert reader.stored("epub")[1] == 0.3

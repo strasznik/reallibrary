@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import Highlight, KoSyncProgress, SyncDeviceProgress, SyncDocument, SyncItem, SyncStats, User
+from ..models import Highlight, KoSyncProgress, ReadProgress, SyncDeviceProgress, SyncDocument, SyncItem, SyncStats, User
 
 BOOKMARK, CLIPPING = "bookmark", "clipping"
 MAX_BATCH = 50
@@ -157,7 +157,7 @@ def store_progress(db: Session, user: User, item: dict) -> dict:
     """Stores one cleaned progress (``clean_progress``): the device's row (a missing position keeps the stored one),
     the stock newest row and, when it is the newest of the book, RealLibrary's reading progress. The caller
     commits. {"document", "timestamp"}."""
-    from ..api.kosync import _to_reading
+    from ..api.kosync import _epoch, _to_reading
     from .kosync import find_comic
 
     document, ts = item["document"], item["timestamp"]
@@ -187,7 +187,11 @@ def store_progress(db: Session, user: User, item: dict) -> dict:
         rec.device, rec.device_id, rec.updated_at = row.device, row.device_id, when
         if comic is not None:
             _link_document(db, user, document, comic.id)
-            _to_reading(db, user, comic, item["percentage"], when)
+            p = db.get(ReadProgress, (user.id, comic.id))
+            if ts < now_s() - 2 and p is not None and p.updated_at and _epoch(p.updated_at) > ts + 2:
+                pass  # read earlier and synced later: the place read in the app since then stays
+            else:
+                _to_reading(db, user, comic, item["percentage"], when)
         else:  # a saved article's EPUB (services/articles.py): the reading state of the article
             from .articles import sync_progress
 
