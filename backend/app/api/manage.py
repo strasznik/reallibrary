@@ -1180,6 +1180,7 @@ class ReplaceIn(BaseModel):
 def replace_with_dump_file(comic_id: PathId, body: ReplaceIn, db: Session = Depends(get_db),
                            user: User = Depends(require_admin)):
     """Use this Dump file as the new version of an existing library comic (keeps its progress)."""
+    from ..services import library_move
     from ..services.archive import ArchiveError
     from ..services.replace import replace_from_dump
 
@@ -1190,22 +1191,28 @@ def replace_with_dump_file(comic_id: PathId, body: ReplaceIn, db: Session = Depe
     if target is None or target.library.is_dump:
         raise HTTPException(404, "Comic not found")
     _refuse_accepted(db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == source.id)))
-    # taken before the first write (locks.py); a scan holding it can take minutes: the request does not wait
-    if not acquire_for_owner(DUMP_LOCK_WAIT):
-        raise HTTPException(409, DUMP_BUSY)
+    if library_move.library_busy(target.library_id) or library_move.library_busy(source.library_id):
+        raise HTTPException(409, library_move.LOCKED)
     try:
-        db.refresh(source)
-        if not source.library.is_dump:  # accepted meanwhile
-            raise HTTPException(409, BEING_MOVED)
-        try:
-            with audit.actor(user.username):
-                comic = replace_from_dump(db, source, target)
-        except (ArchiveError, OSError) as exc:
-            db.rollback()
-            raise HTTPException(400, str(exc))
-        db.commit()
-    finally:
-        DUMP_LOCK.release()
+        with locks.files_for_request():  # never beside a job moving files (FILES_LOCK before DUMP_LOCK)
+            # taken before the first write (locks.py); a scan holding it can take minutes: the request does not wait
+            if not acquire_for_owner(DUMP_LOCK_WAIT):
+                raise HTTPException(409, DUMP_BUSY)
+            try:
+                db.refresh(source)
+                if not source.library.is_dump:  # accepted meanwhile
+                    raise HTTPException(409, BEING_MOVED)
+                try:
+                    with audit.actor(user.username):
+                        comic = replace_from_dump(db, source, target)
+                except (ArchiveError, OSError) as exc:
+                    db.rollback()
+                    raise HTTPException(400, str(exc))
+                db.commit()
+            finally:
+                DUMP_LOCK.release()
+    except FilesBusy as exc:
+        raise HTTPException(409, str(exc)) from None
     return {"ok": True, "comic_id": comic.id}
 
 
