@@ -8,7 +8,9 @@ running connections.
 Note: backups contain the ComicVine API key and password hashes.
 """
 
+import errno
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -23,11 +25,20 @@ from ..config import APP_VERSION, get_config
 from ..db import create_schema, get_engine, session_scope
 from ..settings_store import all_settings, set_setting
 
+log = logging.getLogger(__name__)
+
 NAME_RE = re.compile(r"^(reallibrary|realcomics)-backup-[\w.-]+\.zip$")
 DB_MEMBERS = ("reallibrary.db", "realcomics.db")  # the second: backups made under the app's old name
 APP_NAMES = ("RealLibrary", "RealComics")
 PART_SUFFIX = ".part"
 STALE_PART_S = 24 * 3600
+
+
+NO_ROOM = "Not enough room on the temporary disk to verify the backup"
+
+
+class NoRoom(Exception):
+    """A backup could not be checked for lack of temporary space: it says nothing about the backup itself."""
 
 
 def _all_backups() -> list[Path]:
@@ -102,7 +113,13 @@ def verify_backup(path: Path, *, remember: bool = True) -> None:
                         trial.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     raise ValueError("Backup verification failed")
     except (sqlite3.DatabaseError, zipfile.BadZipFile) as exc:
+        if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+            raise NoRoom(NO_ROOM) from exc
         raise ValueError("Backup verification failed") from exc
+    except OSError as exc:
+        if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise NoRoom(NO_ROOM) from exc
+        raise
     if stamp != _stamp(path.stat()):
         raise ValueError("Backup changed during verification")
     if remember:
@@ -141,9 +158,15 @@ def create_backup(label: str = "") -> Path:
             with open(part, "rb") as fh:
                 os.fsync(fh.fileno())
             snap.unlink()  # release the snapshot before the isolated restore
-            verify_backup(part, remember=False)
+            try:
+                verify_backup(part, remember=False)
+                checked = True
+            except NoRoom as exc:  # an unchecked backup is better than none; the list shows it as not verified
+                checked = False
+                log.warning("%s kept without verification: %s", target.name, exc)
             os.replace(part, target)
-            _remember(target, _stamp(target.stat()))
+            if checked:
+                _remember(target, _stamp(target.stat()))
         except BaseException:
             part.unlink(missing_ok=True)
             raise

@@ -1,4 +1,5 @@
 """Operational controls use an isolated catalog with invented files, without workers or network."""
+import errno
 import threading
 import zipfile
 
@@ -159,3 +160,38 @@ def test_measured_library_bytes(tmp_path):
         iostats.reset_source(token)
     row = next(r for r in iostats.summary()["rows"] if r["source"] == "operations-test")
     assert (row["read"], row["written"], row["measured"], row["total"]) == (14, 10, 3, 4)
+
+
+def _no_room_for_sqlite(monkeypatch):
+    real = backup.sqlite3.connect
+
+    def connect(path, *a, **k):
+        conn = real(path, *a, **k)
+        if str(path).endswith("trial.db"):
+            conn.execute("PRAGMA max_page_count=3")  # what a full disk gives: SQLITE_FULL
+        return conn
+
+    monkeypatch.setattr(backup.sqlite3, "connect", connect)
+
+
+def _no_room_for_the_file(monkeypatch):
+    def extract(self, member, path=None, pwd=None):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(zipfile.ZipFile, "extract", extract)
+
+
+@pytest.mark.parametrize("full", [_no_room_for_sqlite, _no_room_for_the_file])
+def test_a_full_temporary_disk_is_not_a_bad_backup(tmp_path, monkeypatch, full):
+    monkeypatch.setattr(backup, "backup_dir", lambda: tmp_path)
+    good = backup.create_backup("good")
+    with monkeypatch.context() as mp:
+        full(mp)
+        with pytest.raises(backup.NoRoom, match="Not enough room"):
+            backup.verify_backup(good)
+        with pytest.raises(backup.NoRoom):
+            backup.restore_backup(good)  # never restored unchecked
+        new = backup.create_backup("new")  # kept, and shown as not verified
+    shown = {b["name"]: b["verified"] for b in backup.list_backups()}
+    assert shown == {good.name: True, new.name: False}
+    backup.verify_backup(new)

@@ -44,6 +44,7 @@ export const pl: Record<string, string> = {
   "audio playback": "odtwarzanie dźwięku",
   "video playback": "odtwarzanie wideo",
   "Backup verification failed": "Nie udało się zweryfikować kopii",
+  "Not enough room on the temporary disk to verify the backup": "Za mało miejsca na dysku tymczasowym, żeby zweryfikować kopię",
   "Backup changed during verification": "Kopia zmieniła się podczas weryfikacji",
   "Invalid backup settings": "Nieprawidłowe ustawienia w kopii",
   "Administrators have access to all libraries": "Administratorzy mają dostęp do wszystkich bibliotek",
