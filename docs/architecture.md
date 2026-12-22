@@ -383,7 +383,7 @@ Reading and devices:
   refreshes open pages). A new tool keeps these rules and gets a test that reads its result back through the
   interface's endpoint.
 - `services/offline.py` + `frontend/src/offline.ts` - "Download to browser" (IndexedDB, 8 MB chunks, pages sliced from
-  the stored ZIP, offline progress queue); `frontend/public/sw.js` keeps the app shell (HTTPS only).
+  the stored ZIP; the progress queue is `frontend/src/progressQueue.ts`); `frontend/public/sw.js` keeps the app shell (HTTPS only).
 - Reader preload: past 80 % the next item is prepared (`?preload=1`), one at a time, yielding the extraction gate.
 
 ## Frontend map

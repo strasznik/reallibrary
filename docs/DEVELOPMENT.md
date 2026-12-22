@@ -399,8 +399,9 @@ These are the rules the app is built around. A change that breaks one needs a ve
   no lock; every change is logged with its old value (Admin → Diagnostics → Logs, "AI changes") so it can be put back.
   The library data the client reads goes to whatever AI service that client uses (README privacy table). Do not widen
   it (file actions, Dump accepts, settings, automatic runs without a client asking) without the same kind of decision.
-- **Offline reading** works over plain HTTP (IndexedDB); progress made offline carries `at` and the server keeps the
-  newer state. Anything the reader needs offline comes from the stored record.
+- **Offline reading** works over plain HTTP (IndexedDB); progress made offline (or refused by a server that is
+  down, restarting or signed the user out) is queued per user, sent later with its age in seconds, stored under the time
+  it was read, and the server keeps the newer state. Anything the reader needs offline comes from the stored record.
 - **File names are kept** when filing Dump → library (setting `rename_files`, default off); only the folder comes from
   the template.
 - **Search links** are plain user-configured links. Built-in defaults stay limited to metadata sites (ComicVine,

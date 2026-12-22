@@ -46,12 +46,16 @@ export function setPositionsUser(id: number | null): void {
   }
 }
 
+/** The signed-in user, else (the offline shell, signed out) the last one of this browser. Also names whose reading
+ * progress is queued (progressQueue.ts). */
+export function browserUser(): number | null {
+  if (currentUser) return currentUser;
+  const kept = Number(storage()?.getItem(USER_KEY) ?? "");
+  return Number.isInteger(kept) && kept > 0 ? kept : null;
+}
+
 function userKey(): string | null {
-  let id = currentUser;
-  if (!id) {
-    const kept = Number(storage()?.getItem(USER_KEY) ?? "");
-    id = Number.isInteger(kept) && kept > 0 ? kept : null;
-  }
+  const id = browserUser();
   return id ? `${POS_PREFIX}:${id}` : null;
 }
 
