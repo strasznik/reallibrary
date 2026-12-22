@@ -92,6 +92,7 @@ export async function flush(post: Post, currentUser: () => User, now: () => numb
         await post(`/comics/${id}/progress`, { ...progress, age });
         sent++;
       } catch (err) {
+        if ((err as { status?: unknown } | null)?.status === 403) continue; // kept; one refused item holds up no other
         if (passes(err)) break; // tried again later
       }
     }

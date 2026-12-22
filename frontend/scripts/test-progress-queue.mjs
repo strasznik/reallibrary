@@ -116,4 +116,12 @@ assert.equal(sent.length, 0);
 store.set("rc-progress-queue:3", "null");
 assert.equal(queue.pending(3), 0);
 
+// one item the server refuses (403) stays and does not hold up the others
+store.clear();
+await queue.save(offline, 4, 30, { page: 1 });
+await queue.save(offline, 4, 31, { page: 2 });
+assert.equal(await queue.flush(async (path, body) => { if (path.includes("/30/")) throw new Refused(403); return ok(path, body); }, as(4)), 1);
+assert.equal(queue.queued(4, 30).page, 1);
+assert.equal(queue.queued(4, 31), undefined);
+
 console.log("progressQueue: ok");
