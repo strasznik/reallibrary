@@ -10,10 +10,13 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 ### Features
 - Biblioteki komiksów otwierają się w nowym układzie Tytuły: jedna karta na postać lub tytuł, a w środku jej runy, linie wydawnicze i pojedyncze tomy. Serie i pliki zostają bez zmian. Układ Serie jest o jedno kliknięcie dalej, a biblioteka pamięta ostatni wybór.
 - W edytorze serii można ustawić postać lub tytuł, pod którym seria jest pokazywana.
+- Wydanie zbiorcze nazwane od swojej historii trafia do runu, który przedrukowuje: „Example Hero: The Long Night” z zeszytami Example Hero (1974) #12-17 dołącza do Example Hero (1974), a własną nazwę zachowuje jako linię. Dump proponuje to, gdy lista zebranych zeszytów jest jednoznaczna, a gdy nie jest, pozwala to wybrać jednym kliknięciem.
+- „Serie i ich runy” korzystają z tych samych list dla książek, które już są w bibliotece. Gdy lista książki przeczy serii ustawionej ręcznie, zmiana jest proponowana osobno i nigdy nie wchodzi w „Akceptuj wszystkie pewne grupy”.
 
 ### Fixes
 - Podział zeszytów na runy przez AI wkłada każdy run do jednej serii. Wcześniej każdy zeszyt mógł dostać osobną serię.
 - Admin → Narzędzia → „Serie i ich runy” znajduje runy zapisane jako kilka serii o tym samym tytule i roku rozpoczęcia i proponuje ich połączenie. Każde połączenie można cofnąć.
+- „Serie i ich runy” nie mieszają już dwóch runów, które zaczęły się rok po roku, gdy zna je oba ComicVine lub kilka książek.
 - Zeszyt #0 lub #-1 wydany w środku runu nie wyznacza już roku rozpoczęcia tego runu.
 
 ## 1.9 (2026-12-18)

@@ -1015,6 +1015,8 @@ export interface DumpItem {
       /** numbered volumes of that series named like the file ("Omnibus v01–v04") */
       same_name?: string | null;
     }[];
+    /** the run its collected list names, when that is not sure: offered on the card (choice "c") */
+    contents?: { choice: string; series_id: number | null; name: string; year: number | null; count: number; new: boolean; reasons: string[] } | null;
     /** the matcher asked and the user has not answered: the accept waits */
     uncertain: boolean;
     choice: string | null;

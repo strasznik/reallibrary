@@ -6300,6 +6300,12 @@ export const pl: Record<string, string> = {
   "the same issues are by other writers there": "te same zeszyty mają tam innych scenarzystów",
   "other writers there": "inni scenarzyści w tym runie",
   "volumes of its line are there": "są tam tomy tej linii",
+  "it collects {title} #{numbers} ({year})": "zbiera {title} #{numbers} ({year})",
+  "it collects {title} #{numbers}": "zbiera {title} #{numbers}",
+  "the run's title is in the book's name": "nazwa książki zawiera tytuł runu",
+  "the other volumes of its line go there": "tam trafiają pozostałe tomy tej linii",
+  "By its collected list:": "Według listy zebranych zeszytów:",
+  "File it there": "Przypisz tam",
   "it already holds {volumes} of the same name": "ma już {volumes} o tej samej nazwie",
   // the run candidates of a Dump card open to show their files (components/RunMatch.tsx)
   "holds {volumes} of this name": "ma {volumes} o tej nazwie",

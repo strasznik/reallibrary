@@ -136,7 +136,11 @@ def test_a_name_typed_in_the_dump_is_no_run_decision_and_skip_is_kept(libs, monk
         lock(editor, "series_name")  # set in the editor (no Dump mark): a decision
         db.flush()
         groups = _groups(db, "Srtyped")
-        assert not any(editor.id in [i["id"] for i in g["items"]] for g in groups)
+        # its list names the run: offered on its own, never with the certain groups
+        assert [g["by_hand"] for g in groups if editor.id in [i["id"] for i in g["items"]]] == [True]
+        editor.collected_json = json.dumps([{"title": "Srtyped", "start": "7", "end": "12", "year": None}])
+        db.flush()
+        assert not any(editor.id in [i["id"] for i in g["items"]] for g in _groups(db, "Srtyped"))
         gid = group["id"]
     client = _admin_client(app)
     assert client.post("/api/admin/series-report/skip", json={"id": gid}, headers=H).status_code == 200
@@ -157,6 +161,10 @@ def test_a_run_picked_on_the_dump_card_is_a_decision(libs):  # noqa: F811
         assert any(book.id in [i["id"] for i in g["items"]] for g in _groups(db, "Srpick"))
         db.add(OrganizeItem(comic_id=book.id, series="Srpick", status="applied",
                             match_json=json.dumps({"choice": {"series_id": other.id}})))
+        db.flush()
+        # its list names the other run: offered by hand only
+        assert [g["by_hand"] for g in _groups(db, "Srpick") if book.id in [i["id"] for i in g["items"]]] == [True]
+        book.collected_json = json.dumps([{"title": "Srpick", "start": "1", "end": "6", "year": None}])
         db.flush()
         assert not any(book.id in [i["id"] for i in g["items"]] for g in _groups(db, "Srpick"))
         row = next(r for r in series_report.load()["owner"] if r["comic_id"] == book.id)

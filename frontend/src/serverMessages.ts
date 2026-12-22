@@ -24,6 +24,9 @@ export const SERVER_MESSAGE_PATTERNS = [
   "the {year} volume",
   "its collected list names the {year} run",
   "#{n} is within its {count} issues",
+  // the run a collected list names (backend services/contents.py)
+  "it collects {title} #{numbers} ({year})",
+  "it collects {title} #{numbers}",
   "it already holds {volumes} of the same name",
   "#{n} is beyond its {count} issues",
   "ComicInfo volume {year}",

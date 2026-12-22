@@ -1,11 +1,12 @@
 // The run matcher's answer on a Dump card (backend services/run_match.py). A series is a run: the card shows the
 // run the file was decided for with the reasons, or "uncertain" with the candidates in the matcher's order (the
 // user picks one, or types a start year for a run the library has no series of), and what speaks against the run
-// it is about to be filed into. Each candidate series opens to show its files (GET /dump/run-files/{id}), and a
+// it is about to be filed into. A run only its collected list names (a book called after its story) is offered with one
+// click when the list alone is not sure enough. Each candidate series opens to show its files (GET /dump/run-files/{id}), and a
 // candidate holding volumes named like the file ("Omnibus v01–v04") says so on its chip.
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ChevronDown, ChevronUp, GitBranch, HelpCircle } from "lucide-react";
+import { AlertTriangle, BookOpen, ChevronDown, ChevronUp, GitBranch, HelpCircle } from "lucide-react";
 import { api, serverText, type DumpItem } from "../api";
 import { t } from "../i18n";
 import { cx, formatLabel } from "../util";
@@ -117,6 +118,16 @@ export default function RunMatchLine({ item, onChoose }: { item: DumpItem; onCho
           )}
         </div>
       ) : null}
+      {m.contents && !m.choice && (
+        <div className="run-contents" data-testid="run-contents">
+          <BookOpen size={14} /> {t("By its collected list:")}{" "}
+          <span className="strong">{m.contents.new ? t("new: {name}", { name: runLabel(m.contents) }) : runLabel(m.contents)}</span>
+          <span className="muted"> · {m.contents.reasons.map((r) => serverText(r)).join("; ")}</span>{" "}
+          <button type="button" className="btn btn-small" onClick={() => onChoose(m.contents!.choice)} data-testid="run-contents-pick">
+            {t("File it there")}
+          </button>
+        </div>
+      )}
       {check && !m.uncertain && (
         <div className={cx("run-check", check.level === "impossible" && "run-check-impossible")} data-testid="run-check">
           <AlertTriangle size={14} />{" "}

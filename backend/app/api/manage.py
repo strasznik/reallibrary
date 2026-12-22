@@ -543,7 +543,7 @@ class ItemEdit(BaseModel):
     own_book: bool | None = None  # 0.66: true = not joined as a quality version of the library book on accept
     universe: str | None = None  # 0.79: a book's universe ("" = none of the user's; services/book_universes.py)
     # the user's pick among the run matcher's candidates: "s:<series id>", "y:<start year>", "" = none
-    run_choice: Annotated[str, Field(max_length=24, pattern=r"^(|s:\d{1,12}|y:\d{4})$")] | None = None
+    run_choice: Annotated[str, Field(max_length=24, pattern=r"^(|c|s:\d{1,12}|y:\d{4})$")] | None = None
 
 
 def _check_edit(db: Session, item: OrganizeItem, changes: dict) -> None:

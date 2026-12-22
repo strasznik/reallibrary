@@ -486,12 +486,28 @@ How a comic gets its run (comic libraries only):
 - **The run picker**: `GET /api/suggest/series` returns one row per series (id, name, years, issues and editions),
   so two runs of one name are two options; the editors send the picked `series_id` and the Dump card stores it as
   the proposal's `run_choice` (`frontend/src/seriesRuns.ts`, `ComboInput`).
+- **What a book collects names its run** (`services/contents.py`, plain records like the matcher): "Example Hero: The
+  Long Night" that reprints "Example Hero (1974) #12-17" belongs to that run, although no series has the book's name.
+  The matcher looks among the runs of the file's own title only; this module takes the title most listed issues come from
+  (`main_title`: a known title, a misread one is matched to a known spelling) and asks the matcher as if the book had
+  that title. *Sure* needs all of: the list names one run year, something else confirms that run (the library,
+  ComicVine, other books' lists, or a book of its first issues printed when they came out), the book's name begins with
+  the run's title, a clear majority, no second character in the name. No answer at all: two years for one title, a past
+  year ComicVine has no run for, single issues picked from many years, a book whose own name is a run's title, lines that
+  follow a character's whole history (`LINES`). The volumes of a line are asked together (`lines`): split lines are
+  never sure, a volume without a readable list follows two others.
+  - *Dump* (`run_match.by_contents`): a sure answer is the proposal (the series takes the run's title, the book's name
+    stays as its line); an unsure one is a line on the card with "File it there" (`run_choice` "c"). Not asked when the
+    library has a series of the book's own name; only shown when the user typed the series.
+  - *Series report*: unsure answers are groups of their own, so the certain group of the same run stays certain. A book
+    in a series the user decided is offered with `by_hand` when its own list names another run.
+  - *Two runs a year apart* (`contents.two_runs`): ComicVine lists both, or several books' lists name each.
 - **The series consistency report** (`services/series_report.py`, Admin -> Tools -> "Series and their runs", job
   `series_report`): on request and from the database only, it takes the files whose run is certain as a clean
   reference, asks the matcher about the rest and lists where the library differs as groups with one target each:
   MERGE, MOVE, NEW SERIES, BACK TO DUMP, CHECK SERIES RUN. Nothing is applied by itself; an accepted group changes
   the database only (folders follow at the next "Tidy up folders"), is logged (`SeriesFix`) and can be undone;
-  Back to the Dump uses the `back_to_dump` job. What a user decided is only listed: merged or pinned series, a start
+  Back to the Dump uses the `back_to_dump` job. What a user decided is only listed (a book whose own list names another run: offered with `by_hand`): merged or pinned series, a start
   year typed in the Dump or set on a series, a run picked among the candidates on a Dump card, a series name set in
   the editor, an applied run check. A series name
   typed on a Dump card is *not* a run decision (it says what the edition is called): such files are part of the

@@ -10,6 +10,9 @@ from the database (never from a file, never from the network), stores the answer
   (``library._assign_series``);
 * **uncertain** (``abstain``): no automatic proposal. The card lists the candidates in the matcher's order and the
   accept waits for the user's pick (``set_choice``) or a start year typed on the card;
+* **its collected list** (``contents``): an edition named after its story, whose title the library has no series of,
+  goes to the run its list says it reprints when that is sure; an answer that is not sure is only shown on the card
+  ("by its collected list"), and the user files it there with one click (``set_choice`` "c");
 * **nothing to say** (one known run and nothing against it, the first files of a title): the rules of
   ``library._pick_run`` file it as before.
 
@@ -31,7 +34,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import KIND_COMIC, Comic, CvCache, Library, OrganizeItem, Series
-from . import creative_runs, series_match as M
+from . import contents, creative_runs, series_match as M
 from .filename_parser import number_value, parse_filename, series_key
 
 log = logging.getLogger(__name__)
@@ -170,6 +173,49 @@ def base_key(key: str | None) -> str:
     return (key or "").split("@", 1)[0]
 
 
+_titles: dict[int, tuple] = {}  # library -> (made at, made from, known titles, runs the lists name)
+TITLES_KEPT = 60.0  # seconds; an accept of many files does not read the library's titles again for each
+
+
+def known_titles(db: Session, library_id: int, cat: dict) -> tuple[contents.Titles, contents.Counter]:
+    """The titles a collected list is read with and the runs the library's editions name (``contents``)."""
+    now = time.monotonic()
+    kept = _titles.get(library_id)
+    if kept is not None and kept[1] is cat and kept[2] is db.get_bind() and now - kept[0] < TITLES_KEPT:
+        return kept[3], kept[4]
+    rows = list(db.execute(select(*_COLUMNS).where(
+        Comic.library_id == library_id, Comic.trashed.is_(False), Comic.missing.is_(False), Comic.book_id.is_(None),
+        Comic.collected_json.is_not(None))))
+    issues = select(Comic.id).where(Comic.series_id == Series.id, Comic.format.not_in(M.COLLECTED)).exists()
+    names = list(db.scalars(select(Series.name).where(Series.library_id == library_id).order_by(issues.desc(),
+                                                                                                Series.id)))
+    titles = contents.Titles([v["name"] for v in cat.values()] + names)
+    listed = contents.listed_runs([rec for r in rows if (rec := _row_rec(r)).collected], titles)
+    _titles[library_id] = (now, cat, db.get_bind(), titles, listed)
+    return titles, listed
+
+
+def by_contents(db: Session, library_id: int, comic: Comic, rec: M.Rec,
+                own: list[M.SeriesView]) -> tuple[contents.Answer, list] | None:
+    """The run an edition's collected list says it reprints, when that is another title's than its name's, with the
+    library's series of that title. Never when the library has a series of the edition's own name (``own``): the user
+    keeps it, and the series report proposes the whole line at once."""
+    if not rec.collected or not rec.ranges or any(v.members for v in own):
+        return None
+    cat = catalogue(db)
+    with db.no_autoflush:
+        titles, listed = known_titles(db, library_id, cat)
+        views: dict[str, list] = {}
+
+        def of(head: str) -> list[M.SeriesView]:
+            if head not in views:
+                views[head] = series_views(db, library_id, head, exclude=comic.id, cat=cat)
+            return views[head]
+
+        got = contents.answer(rec, titles, of, cat, file_name=comic.original_name or comic.file_name, listed=listed)
+    return (got, of(got.main.head)) if got is not None else None
+
+
 def series_views(db: Session, library_id: int, head: str, *, cv_volume_id: int | None = None,
                  exclude: int | None = None, cat: dict | None = None) -> list[M.SeriesView]:
     """The library's series of a head title (and the one linked to ``cv_volume_id``, whatever its name) with their
@@ -259,7 +305,6 @@ def _catalogue_years(cat: dict, head: str) -> list[int]:
                    if (v.get("count_of_issues") or 0) >= M.MIN_RUN_ISSUES})
 
 
-
 # -------------------------------------------------------------------------------------------- the decision
 
 
@@ -320,6 +365,14 @@ def refresh(db: Session, item: OrganizeItem, comic: Comic) -> dict:
         # when they pick a run the file does not fit
         decision = M.Decision("new" if not decision.candidates or decision.reasons[-1:] == [M.NO_KNOWN_RUN]
                               else "join", None, None, "none", decision.reasons, decision.candidates)
+    book = by_contents(db, item.library_id, comic, rec, views) \
+        if not (decision.action == "join" and decision.strength in ("strong", "medium")) else None
+    if book is not None and "series" in _edited(item):
+        book[0].sure = False  # the user typed the series: the list is only shown
+    if book is not None and book[0].sure:
+        d = book[0].decision
+        decision = M.Decision(d.action, d.series_id, d.run, "strong", book[0].reasons, d.candidates, exact=True)
+        views, rec = book[1], book[0].rec
     by_id = {v.id: v for v in views}
     by_id.update({v.id: v for v in views if v.id == decision.series_id and v.run == decision.run})  # (its volume)
     candidates = []
@@ -333,6 +386,13 @@ def refresh(db: Session, item: OrganizeItem, comic: Comic) -> dict:
     data: dict = {"decision": {"action": decision.action, "series_id": decision.series_id, "run": decision.run,
                                "exact": decision.exact, "strength": decision.strength,
                                "reasons": decision.reasons[:6], "candidates": candidates}}
+    if book is not None:
+        d = book[0].decision
+        if book[0].sure:
+            data["decision"]["title"] = book[0].main.name
+        else:
+            data["contents"] = {"title": book[0].main.name, "series_id": d.series_id if d.action == "join" else None,
+                                "run": d.run, "reasons": book[0].reasons[:3]}
     choice = old.get("choice")
     if isinstance(choice, dict) and (choice.get("run") or db.get(Series, choice.get("series_id") or 0) is not None):
         data["choice"] = choice
@@ -342,6 +402,8 @@ def refresh(db: Session, item: OrganizeItem, comic: Comic) -> dict:
     series_id = target[1] if target is not None and target[0] == "series" else None
     if target is None and decision.action != "abstain":
         series_id = _legacy_series(db, item, comic)  # what the old rules (or the user's start year) will pick
+    if book is not None and (data.get("choice") or {}).get("title"):
+        rec, by_id = book[0].rec, {v.id: v for v in book[1]}  # filed there by the user: checked as a book of that title
     level, reasons = _check(db, rec, series_id, by_id, item.library_id)
     if level:
         data["check"] = {"level": level, "reasons": reasons, "series_id": series_id}
@@ -400,6 +462,20 @@ def _target(data: dict) -> tuple[str, int] | None:
     return None
 
 
+def _edited(item: OrganizeItem) -> set[str]:
+    try:
+        return set(json.loads(item.edited_json or "[]"))
+    except (ValueError, TypeError):
+        return set()
+
+
+def other_title(item: OrganizeItem | None) -> str | None:
+    """The title of the run the edition's collected list names, when the file goes there (not the title of its name)."""
+    data = load(item)
+    choice = data.get("choice") or {}
+    return choice.get("title") if choice else (data.get("decision") or {}).get("title")
+
+
 def stored_target(item: OrganizeItem | None) -> tuple[str, int] | None:
     target = load(item).get("target")
     return (str(target[0]), int(target[1])) if isinstance(target, list) and len(target) == 2 else None
@@ -442,7 +518,8 @@ def _check(db: Session, rec: M.Rec, series_id: int | None, by_id: dict[int, M.Se
 
 
 def set_choice(db: Session, item: OrganizeItem, value: str | None) -> None:
-    """The user's pick on an uncertain card: "s:<series id>", "y:<run start year>", or empty for none."""
+    """The user's pick on an uncertain card: "s:<series id>", "y:<run start year>", "c" (the run its
+    collected list names), or empty for none."""
     data = load(item)
     data.pop("choice", None)
     text = (value or "").strip()
@@ -453,6 +530,9 @@ def set_choice(db: Session, item: OrganizeItem, value: str | None) -> None:
         data["choice"] = {"series_id": series.id}
     elif text.startswith("y:") and text[2:].isdigit() and 1930 <= int(text[2:]) <= 2100:
         data["choice"] = {"run": int(text[2:])}
+    elif text == "c" and (book := data.get("contents")):  # the run its collected list names
+        data["choice"] = {"title": book["title"], **(
+            {"series_id": book["series_id"]} if book.get("series_id") else {"run": book["run"]})}
     elif text:
         raise ValueError("Unknown choice")
     _store(item, data)
@@ -463,7 +543,7 @@ def new_series_name(item: OrganizeItem | None) -> str | None:
     target = stored_target(item)
     if item is None or target is None or target[0] != "year":
         return None
-    return M.head_title(item.series or "") or None
+    return M.head_title(other_title(item) or item.series or "") or None
 
 
 # ----------------------------------------------------------------------------------------------- the accept
@@ -486,7 +566,7 @@ def before_accept(db: Session, item: OrganizeItem, comic: Comic, *, allow_mismat
             raise ValueError(CHOOSE)
         strong = ("strong", "medium")
         if old.get("strength") in strong and new["strength"] in strong and old.get("run") and new.get("run") \
-                and old["run"] != new["run"]:
+                and (old["run"], old.get("title")) != (new["run"], new.get("title")):
             raise ValueError(CHANGED)
     check = data.get("check") or {}
     if check.get("level") == "impossible" and not allow_mismatch:
@@ -505,7 +585,7 @@ def name_for_run(db: Session, item: OrganizeItem, comic: Comic, target: tuple[st
         name = series.name if series is not None and series.library_id == item.library_id else None
         differs = name is not None and series_key(own) != base_key(series.key)
     else:
-        name = M.head_title(own)
+        name = M.head_title(other_title(item) or own)
         differs = bool(name) and series_key(name) != series_key(own)
     if name and differs:
         comic.edition_line = own[:512]
@@ -546,11 +626,13 @@ def after_accept(db: Session, item: OrganizeItem, comic: Comic) -> None:
 
 def stays_in_run(comic: Comic, current: Series | None, name: str) -> bool:
     """A comic filed into a run under its line name stays in that run's series whatever a scan reads as its
-    series name: the name is one of that title's lines."""
+    series name: the name is one of that title's lines, or the very line it was filed under (an edition named after its
+    story, in the run it reprints)."""
     if current is None or not comic.edition_line:
         return False
     head = base_key(current.key)
-    return head in (M.line_of(name).head, M.line_of(comic.edition_line).head, series_key(name))
+    return head in (M.line_of(name).head, M.line_of(comic.edition_line).head, series_key(name)) \
+        or series_key(name) == series_key(comic.edition_line)
 
 
 # ------------------------------------------------------------------------------------------------- the card
@@ -563,6 +645,8 @@ def card(db: Session | None, item: OrganizeItem | None) -> dict | None:
     if not d or item is None:
         return None
     ids = {c["series_id"] for c in d.get("candidates") or [] if c.get("series_id")}
+    if (data.get("contents") or {}).get("series_id"):
+        ids.add(data["contents"]["series_id"])
     target = stored_target(item)
     if target is not None and target[0] == "series":
         ids.add(target[1])
@@ -575,7 +659,10 @@ def card(db: Session | None, item: OrganizeItem | None) -> dict | None:
             Comic.series_id.in_(ids), Comic.trashed.is_(False), Comic.missing.is_(False)).group_by(Comic.series_id)).all())
         for s in db.scalars(select(Series).where(Series.id.in_(ids))):
             names[s.id] = (s.name, s.year, counts.get(s.id, 0))
-    head = M.head_title(item.series or "")
+    head = M.head_title(other_title(item) or item.series or "")
+    book = data.get("contents")
+    if book and book.get("series_id") and book["series_id"] not in names:
+        book = None
     candidates = []
     for c in d.get("candidates") or []:
         sid, run = c.get("series_id"), c.get("run")
@@ -590,7 +677,12 @@ def card(db: Session | None, item: OrganizeItem | None) -> dict | None:
         "action": d.get("action"), "run": d.get("run"), "strength": d.get("strength"),
         "reasons": d.get("reasons") or [], "candidates": candidates,
         "uncertain": uncertain(item),
-        "choice": f"s:{choice['series_id']}" if choice.get("series_id") else f"y:{choice['run']}" if choice.get("run") else None,
+        # the run its collected list names, when that is not sure: offered, never taken by itself
+        "contents": {"choice": "c", "series_id": book["series_id"], "new": not book["series_id"],
+                     "name": names[book["series_id"]][0] if book["series_id"] else M.head_title(book["title"]),
+                     "year": book["run"], "count": names[book["series_id"]][2] if book["series_id"] else 0,
+                     "reasons": book["reasons"]} if book and not choice else None,
+        "choice": "c" if choice.get("title") else f"s:{choice['series_id']}" if choice.get("series_id") else f"y:{choice['run']}" if choice.get("run") else None,
         "target": None, "check": None,
         "line": item.series if target is not None and series_key(head) != series_key(item.series or "") else None,
     }
