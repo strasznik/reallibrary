@@ -252,6 +252,9 @@ class Series(Base):
     # as one series once confirmed: {"volumes": [2011, 2014], "writer": "Ann Writer", "source": "comicvine" | "ai" |
     # "owner", "evidence": ...}; its single issues carry their volume's start year in ``Comic.volume``
     creative_json: Mapped[str | None] = mapped_column(Text)
+    # the character or title the user shows this series under in the library's Titles view; empty = worked out from its
+    # name, titles and collected lists (services/title_groups.py)
+    title_group: Mapped[str | None] = mapped_column(String(255))
     # 0.76 ("set this cover as the series cover"): the comic or book (its own row) whose current cover is the
     # series cover; NULL = automatic (the first in series order). Only used while that comic is still a listed item of
     # this series (``series_cover.chosen``): trashed, missing, moved away = the automatic cover again. Deleting the

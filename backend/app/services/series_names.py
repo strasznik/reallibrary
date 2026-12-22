@@ -297,6 +297,43 @@ def dump_name(db: Session, item, comic, own: str | None) -> Choice | None:
                    publisher=item.publisher or comic.publisher_name)
 
 
+_JOINERS = re.compile(r"&|\+|\b(?:and|the)\b", re.I)
+_spellings: dict[int, tuple] = {}  # library -> (made from, {title without its joining words: {series key: name}})
+
+
+def joined_key(name: str | None) -> str:
+    """The key of a name without its joining words: "Example & Other - The Redeemer" and "Example and Other:
+    Redeemer" are one title written two ways."""
+    return series_key(_JOINERS.sub(" ", name or "")) or series_key(name or "")
+
+
+def library_holds(db: Session, item) -> bool:
+    """The item's library has a series of exactly this key."""
+    from .organizer import _library_runs
+
+    return bool(item.library_id and _library_runs(db, item.library_id, series_key(item.series or "")))
+
+
+def library_spelling(db: Session, library_id: int | None, name: str | None) -> str | None:
+    """How the comic library writes this title when it differs only in "and", "&" or "the" (one such title only):
+    the file joins that series instead of starting a second one."""
+    from ..models import KIND_COMIC, Library, Series
+
+    library = db.get(Library, library_id) if library_id else None
+    if library is None or library.is_dump or library.kind != KIND_COMIC or not (name or "").strip():
+        return None
+    made_from = (id(db.get_bind()), *db.execute(select(func.count(Series.id), func.max(Series.id)).where(
+        Series.library_id == library.id)).one())
+    kept = _spellings.get(library.id)
+    if kept is None or kept[0] != made_from:
+        known: dict[str, dict[str, str]] = {}
+        for title in db.scalars(select(Series.name).where(Series.library_id == library.id).order_by(Series.id)):
+            known.setdefault(joined_key(title), {}).setdefault(series_key(title or ""), title)
+        kept = _spellings[library.id] = (made_from, known)
+    found = kept[1].get(joined_key(name)) or {}
+    return next(iter(found.values())) if len(found) == 1 and series_key(name) not in found else None
+
+
 def _series_languages(db: Session, series_ids) -> list[str]:
     from ..models import Comic
 

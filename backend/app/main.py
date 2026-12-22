@@ -224,6 +224,7 @@ def bootstrap() -> None:
     _clean_arc_names()  # 0.69: before any job runs (a scan writes the same tags and sidecars)
     _omnibus_formats()  # 0.70: before any job runs (a scan reads the sidecars it rewrites)
     _annual_formats()  # 1.7: likewise
+    _one_shot_issues_once()  # before the run choices: the matcher reads the formats
     _run_choices_once()  # 1.7: before any job runs (an accept reads the answers)
     # With watching on, one startup pass catches changes made while the app was down.
     jobs.start(initial_scan=bool(watch) and not pending and not scheduled_scan)
@@ -368,6 +369,30 @@ def _annual_formats() -> None:
                 write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(out["comic_ids"])))))
     except Exception:  # a format fix never stops the app
         log.exception("Cannot fix the annual formats")
+def _one_shot_issues_once() -> None:
+    """Numbered issues an older Dump rule stored as one-shots become issues (services/one_shot_formats.py). Once."""
+    from sqlalchemy import select
+
+    from .models import Comic
+    from .services import one_shot_formats
+    from .services.tags import write_sidecars
+
+    key = "one_shot_issues"
+    try:
+        with session_scope() as db:
+            done = settings_store.get_setting(db, "_startup_passes_done") or []
+            if key in done:
+                return
+            ids = one_shot_formats.fix(db)
+            settings_store.set_setting(db, "_startup_passes_done", done + [key])
+        if ids:
+            log.info("One-shot formats: %d numbered comics are issues now: %s", len(ids), ", ".join(map(str, ids)))
+            with session_scope() as db:
+                write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(ids)))))
+    except Exception:  # a format fix never stops the app
+        log.exception("Cannot fix the one-shot formats")
+
+
 def _run_choices_once() -> None:
     """1.7: the Dump files waiting for the user's pick of a run are asked again once (``run_match.refresh_uncertain``),
     so volumes named like the file can decide them. Database only; a pick the user made stays."""

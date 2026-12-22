@@ -577,6 +577,8 @@ def keeps_own_format(comic: Comic, fmt: str | None) -> bool:
         return True  # the user set this comic's format
     if comic.special:
         return True  # a special (an extra from "Attachments") keeps its own format, never a volume's
+    if fmt == "one_shot" and comic.format not in (None, "", FMT_UNKNOWN, fmt):
+        return True  # one book is one-shot by itself: a special of the title never makes its numbered issues one-shots
     if fmt == FMT_STORY_ARC or comic.format == FMT_STORY_ARC:
         return True  # a story arc is the file name's word (or the user's pick), never a sibling's
     named = name_format(comic.original_name or comic.file_name)
@@ -753,14 +755,18 @@ def own_excluded(target: tuple | None) -> frozenset[int]:
 def own_series(db: Session, library_id: int, key: str, year: int, *,
                exclude=frozenset(), comic=None) -> tuple[Series | None, str]:
     """0.44: the series of its own an AI run without evidence goes to: ``key@year`` (then ``key@year-2``, ...),
-    the first such key that is free (returned to be created) or holds collected editions only (made by an
-    earlier file of the run: joined). 1.3: a series of single issues of this name that started in that year is the
-    run itself when the edition's own evidence says so (``library._reprinted_run`` of ``comic``: its collected ranges,
-    issue numbers, ComicInfo volume year): it joins it. An AI's start year alone is no such evidence. 0.45: never one of
+    the first such key that is free (returned to be created), holds collected editions only (made by an
+    earlier file of the run: joined) or, for a single issue, holds the run's issues so far. 1.3: a series of single
+    issues of this name that started in that year is the run itself when the edition's own evidence says so
+    (``library._reprinted_run`` of ``comic``: its collected ranges, issue numbers, ComicInfo volume year): it joins it. An AI's start year alone is no such evidence. 0.45: never one of
     ``exclude``, the library runs the run rule kept this run apart from (``_volume_dump_runs``: v01-v03
     of 2012-2016 are no part of ``key@2012`` holding v03/v04 of 2018, whatever its key says)."""
-    from .library import EARLY_SLACK, holds_issues
+    from .library import EARLY_SLACK, holds_issues, issue_fits
 
+    # a single issue joins the run of this name and start year (the series the run's earlier issues made, or the
+    # library's own): a series is a title and its start year. Only an issue that series cannot hold (its number is
+    # there from other years) gets the next key
+    single = comic is not None and comic.format not in VOLUME_FORMATS
     # 1.3: the collected editions of a run join the run's own issues: the series of single issues of this name that
     # started in that year (``EARLY_SLACK``) is the run, unless the run rule kept this run apart from it
     from .library import _reprinted_run
@@ -771,6 +777,10 @@ def own_series(db: Session, library_id: int, key: str, year: int, *,
         best = _reprinted_run(db, comic, issues)
         if best is not None:
             return best, best.key
+    if single:
+        same = next((s for s in issues if s.year == year and issue_fits(db, s, comic)), None)
+        if same is not None:
+            return same, same.key
     n = 1
     while True:
         candidate = f"{key}@{year}" if n == 1 else f"{key}@{year}-{n}"
@@ -780,7 +790,7 @@ def own_series(db: Session, library_id: int, key: str, year: int, *,
         if series.id in exclude:
             n += 1
             continue
-        if not holds_issues(db, series):
+        if not holds_issues(db, series) or (single and issue_fits(db, series, comic)):
             return series, candidate
         n += 1
 
@@ -920,12 +930,14 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     if "series" not in edited and not typed and not (lead and lead.get("source") == "edit"):
         # 0.52: one name per series key, on every proposal pass; never over the user's edit of this file
         # or of its frame (``series_lead`` from an edited sibling)
-        from .series_names import dump_name
+        from .series_names import dump_name, library_holds, library_spelling
 
         with db.no_autoflush:
             choice = dump_name(db, item, comic, own_series)
         if choice is not None and series_key(choice.name) == series_key(item.series or ""):
             item.series = choice.name
+        if not library_holds(db, item):
+            item.series = library_spelling(db, item.library_id, item.series) or item.series
     if "series" not in edited and not typed and not (lead and lead.get("source") == "edit") \
             and (stripped := split_omnibus(item.series))[2] \
             and getattr(_library(db, item.library_id), "kind", KIND_COMIC) in NAMED_KINDS:

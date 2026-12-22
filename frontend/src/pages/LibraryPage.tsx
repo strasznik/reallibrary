@@ -1,9 +1,9 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBookTypes } from "../bookTypes";
 import { Circle, CircleCheck, Combine, Globe, Pencil, RefreshCw, Search, Sparkles, SquareCheck, TextSearch, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { api, ApiError, type BookUniverse, type ComicSummary, type Library, type PublisherSummary, type SeriesSummary } from "../api";
+import { api, ApiError, type BookUniverse, type ComicSummary, type Library, type PublisherSummary, type SeriesSummary, type TitleSummary } from "../api";
 import { universePath } from "../bookUniverses";
 import { useUser } from "../App";
 import { useAiProvider } from "../components/AiProviderChooser";
@@ -18,7 +18,7 @@ import { VideoLibrary } from "../components/Videos";
 import { PodcastLibrary } from "../components/Podcasts";
 import { ArticleLibrary } from "../components/Articles";
 import { WatchLaterLibrary } from "../components/WatchLater";
-import { ComicCard, Empty, Grid, PublisherCard, SeriesCard } from "../components/Cards";
+import { ComicCard, Empty, Grid, PublisherCard, SeriesCard, TitleCard } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
 import { useShelves } from "../components/Shelves";
 import { useRun, useToast } from "../components/Toast";
@@ -29,9 +29,9 @@ import { useCapability } from "../components/useCapability";
 import { canGoBackToDump } from "../backToDump";
 import { MANAGED } from "../libraryMode";
 import { SavedViewsBar } from "../components/SavedViews";
-import { formatChips, layoutKey, otherFilters, parseFormats, readLayout, toggleFormat, viewParams, writeLayout } from "../libraryViews";
+import { formatChips, layoutKey, otherFilters, parseFormats, readLayout, startLayout, titleSections, toggleFormat, viewParams, writeLayout, type Layout } from "../libraryViews";
 
-type View = "series" | "publishers" | "comics";
+type View = Layout | "publishers";
 
 // "relevance" is offered while there is a search text (services/browse_sort.py)
 const SERIES_SORTS = [
@@ -147,9 +147,12 @@ function ComicLibraryPage() {
   // the layout the user picked last in this library (this browser) unless the address names one
   const storage = typeof localStorage === "undefined" ? undefined : localStorage;
   const remembered = readLayout(storage, layoutKey(user.id, libraryId));
-  const view = (params.get("view") as View) || remembered || "series";
-  // newest releases first unless another order is chosen
-  const sort = params.get("sort") || "year_desc";
+  const { data: libraries } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
+  const library = libraries?.find((l) => l.id === libraryId);
+  const title = params.get("title") || ""; // one character or title (backend services/title_groups.py)
+  const view = (params.get("view") as View) || startLayout(library?.kind, remembered, title);
+  // newest releases first unless another order is chosen; the titles by name
+  const sort = params.get("sort") || (view === "titles" ? "name" : "year_desc");
   const status = params.get("status") || "";
   const format = params.get("format") || "";
   const q = params.get("q") || "";
@@ -186,15 +189,13 @@ function ComicLibraryPage() {
   // leaving the files view or changing the filters drops the selection
   const { stop: stopSelecting } = select;
   const aiKey = AI_FILTERS.map(([k]) => aiFilters[k]).join("|");
-  useEffect(() => stopSelecting(), [view, libraryId, q, status, format, tag, language, bookType, authorId, shelf, universe, publisherId, sort, aiKey, stopSelecting]);
+  useEffect(() => stopSelecting(), [view, libraryId, q, status, format, tag, language, bookType, authorId, shelf, universe, title, publisherId, sort, aiKey, stopSelecting]);
   useEffect(() => {
     const t = setTimeout(() => search !== q && set({ q: search }), 350);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search]);
 
-  const { data: libraries } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
-  const library = libraries?.find((l) => l.id === libraryId);
   const { data: bookTypes } = useBookTypes(library?.kind === "book");
   const isBooks = library?.kind === "book";
   const chips = formatChips(library?.kind);
@@ -224,11 +225,29 @@ function ComicLibraryPage() {
   if (universe && isBooks) filterQs.set("universe", universe);
   if (format) filterQs.set("format", format); // 0.58: the series view filters by format too
 
+  const titlesQuery = useQuery({
+    queryKey: ["series", "titles", filterQs.toString()],
+    queryFn: () => api.get<TitleSummary[]>(`/titles?${filterQs}`),
+    enabled: view === "titles",
+  });
+  const seriesQs = new URLSearchParams(filterQs);
+  if (title) seriesQs.set("title", title);
   const seriesQuery = useQuery({
-    queryKey: ["series", filterQs.toString()],
-    queryFn: () => api.get<SeriesSummary[]>(`/series?${filterQs}`),
+    queryKey: ["series", seriesQs.toString()],
+    queryFn: () => api.get<SeriesSummary[]>(`/series?${seriesQs}`),
     enabled: view === "series",
   });
+  const titleLink = (key: string) => {
+    const next = new URLSearchParams(params);
+    next.delete("sort");
+    next.set("view", "series");
+    next.set("title", key);
+    return `/library/${libraryId}?${next}`;
+  };
+  useEffect(() => {
+    if (title) window.scrollTo(0, 0); // from a card far down the titles to the top of its series
+  }, [title]);
+  const titleName = title.startsWith("u:") ? title.slice(2) : seriesQuery.data?.[0]?.title_name ?? "…";
   const publishersQuery = useQuery({
     queryKey: ["publishers", libraryId],
     queryFn: () => api.get<PublisherSummary[]>(`/libraries/${libraryId}/publishers`),
@@ -311,6 +330,10 @@ function ComicLibraryPage() {
   const publisherName = publisherId
     ? publishersQuery.data?.find((p) => String(p.id) === publisherId)?.name ?? "…"
     : null;
+  const sections = titleSections(title ? seriesQuery.data ?? [] : []);
+  const seriesParts: [string, SeriesSummary[]][] = title
+    ? ([["Runs", sections.runs], ["Collection lines", sections.lines], ["Single books", sections.books]] as [string, SeriesSummary[]][]).filter(([, part]) => part.length)
+    : [["", seriesQuery.data ?? []]];
   const comics = comicsQuery.data?.pages.flatMap((p) => p.items) ?? [];
   const total = comicsQuery.data?.pages[0]?.total;
   // 0.49: the selected series in the grid's order, as the Merge dialog names them
@@ -372,6 +395,7 @@ function ComicLibraryPage() {
         <div className="segmented">
           {(
             [
+              ...(library?.kind === "comic" ? [["titles", "Titles"] as const] : []),
               ["series", "Series"],
               ["publishers", "Publishers"],
               // every item as a cover, no series grouping (a Books library lists its files)
@@ -384,7 +408,7 @@ function ComicLibraryPage() {
               aria-pressed={view === v}
               onClick={() => {
                 if (v !== "publishers") writeLayout(storage, layoutKey(user.id, libraryId), v);
-                set({ view: v, sort: null, publisher: v === "publishers" ? null : publisherId });
+                set({ view: v, sort: null, title: null, publisher: v === "publishers" ? null : publisherId });
               }}
             >
               {t(label)}
@@ -429,7 +453,7 @@ function ComicLibraryPage() {
         )}
         {/* 0.77: a magazine library has no comic formats to filter by (TPB, omnibus, manga volumes); comics and
             manga tick formats as chips below, several at once */}
-        {!chips.length && (view === "comics" || (view === "series" && !isBooks)) && library?.kind !== "magazine" && (
+        {!chips.length && (view === "comics" || view === "titles" || (view === "series" && !isBooks)) && library?.kind !== "magazine" && (
           <select value={format} onChange={(e) => set({ format: e.target.value })} aria-label={t("Format")}>
             <option value="">{t("Any format")}</option>
             <option value="issue">{t("Issues")}</option>
@@ -545,7 +569,7 @@ function ComicLibraryPage() {
         )}
       </div>
 
-      {(view === "series" || view === "comics") && chips.length > 0 && (
+      {view !== "publishers" && chips.length > 0 && (
         <div className="chips format-chips" role="group" aria-label={t("Formats")}>
           <button type="button" className={cx("chip", !pickedFormats.length && "active")} aria-pressed={!pickedFormats.length} onClick={() => set({ format: null })}>
             {t("Any format")}
@@ -567,7 +591,7 @@ function ComicLibraryPage() {
           })}
         </div>
       )}
-      {(view === "series" || view === "comics") && library && <SavedViewsBar libraryId={libraryId} current={viewParams(params, view)} blocked={otherFilters(params).length > 0} />}
+      {view !== "publishers" && library && <SavedViewsBar libraryId={libraryId} current={viewParams(params, view)} blocked={otherFilters(params).length > 0} />}
 
       {aiNotice && (
         <p className="muted small ai-notice">
@@ -577,12 +601,17 @@ function ComicLibraryPage() {
           </button>
         </p>
       )}
-      {(publisherName || tag || (view === "comics" && anyAiFilter)) && (
+      {(title || publisherName || tag || (view === "comics" && anyAiFilter)) && (
         <div className="chips">
           {view === "comics" &&
             AI_FILTERS.filter(([k]) => aiFilters[k]).map(([k, label]) => (
               <FilterChip key={k} label={t(label)} value={aiFilters[k]} numeric={k.startsWith("year")} onChange={(v) => set({ [k]: v })} />
             ))}
+          {title && view === "series" && (
+            <button className="chip active" onClick={() => set({ title: null, view: "titles", sort: null })} title={t("Back to all titles")}>
+              {t("Title")}: {titleName} <X size={12} />
+            </button>
+          )}
           {publisherName && (
             <button className="chip active" onClick={() => set({ publisher: null })}>
               {t("Publisher")}: {publisherName} <X size={12} />
@@ -615,6 +644,21 @@ function ComicLibraryPage() {
         </Grid>
       )}
 
+      {view === "titles" &&
+        (titlesQuery.isLoading ? (
+          <div className="page-loading" />
+        ) : titlesQuery.error && !titlesQuery.data ? (
+          <LoadError error={titlesQuery.error} onRetry={titlesQuery.refetch} busy={titlesQuery.isFetching} />
+        ) : !titlesQuery.data?.length ? (
+          <Empty>{q ? t("No series match your search.") : t("No series yet.")}</Empty>
+        ) : (
+          <Grid>
+            {titlesQuery.data.map((x) => (
+              <TitleCard key={x.key} title={x} to={titleLink(x.key)} />
+            ))}
+          </Grid>
+        ))}
+
       {view === "series" &&
         (seriesQuery.isLoading ? (
           <div className="page-loading" />
@@ -623,17 +667,22 @@ function ComicLibraryPage() {
         ) : !seriesQuery.data?.length ? (
           <Empty>{q ? t("No series match your search.") : t("No series yet.")}</Empty>
         ) : (
-          <Grid>
-            {seriesQuery.data.map((s) => (
-              <SeriesCard
-                key={s.id}
-                series={s}
-                noWriters={library?.kind === "magazine"}
-                select={select.active ? { selected: select.ids.has(s.id), onToggle: () => select.toggle(s.id) } : undefined}
-                onLongPress={() => select.startWith(s.id)}
-              />
-            ))}
-          </Grid>
+          seriesParts.map(([label, part]) => (
+            <Fragment key={label || "all"}>
+              {label && <h2 className="title-section">{t(label)} <span className="muted">({part.length})</span></h2>}
+              <Grid>
+                {part.map((s) => (
+                  <SeriesCard
+                    key={s.id}
+                    series={s}
+                    noWriters={library?.kind === "magazine"}
+                    select={select.active ? { selected: select.ids.has(s.id), onToggle: () => select.toggle(s.id) } : undefined}
+                    onLongPress={() => select.startWith(s.id)}
+                  />
+                ))}
+              </Grid>
+            </Fragment>
+          ))
         ))}
       {view === "series" && select.active && (
         <div className="bulk-bar" role="toolbar" aria-label={t("Selected series")}>

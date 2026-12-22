@@ -9,6 +9,20 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- Comic libraries open with a new Titles layout: one card per character or title, with its runs, collection lines and single books inside. Series and files stay as they are. The Series layout is one click away, and the library remembers the last choice.
+- The series editor can set the character or title a series is shown under.
+- A collected edition named after its story goes to the run it reprints: "Example Hero: The Long Night" with Example Hero (1974) #12-17 inside joins Example Hero (1974) and keeps its own name as its line. The Dump proposes this when the list of collected issues is clear, and offers it with one click when it is not.
+- "Series and their runs" uses the same lists for books already in the library. When a book's list contradicts a series you set by hand, the change is offered separately and is never part of "Accept all certain groups".
+
+### Fixes
+- An AI run split of single issues files each run into one series. Before, every issue could get a series of its own.
+- Admin → Tools → "Series and their runs" finds runs stored as several series with the same title and start year and proposes to merge them. Each merge can be taken back.
+- "Series and their runs" no longer mixes two runs that started a year apart when ComicVine or several books know both.
+- A title written two ways ("Example & Other", "Example and the Other") is one series: a new file joins the series the library has, and "Series and their runs" proposes to merge the ones already there.
+- One special of a title no longer turns the numbered issues added after it into one-shots. Issues stored that way are corrected once after the update.
+- A #0 or #-1 issue published in the middle of a run no longer sets the run's start year.
+
 ## 1.9 (2026-12-18)
 
 ### Features

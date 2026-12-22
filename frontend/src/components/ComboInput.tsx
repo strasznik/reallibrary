@@ -12,7 +12,7 @@ const row = (o: Option): ComboOption => (typeof o === "string" ? { value: o, lab
 /** Existing values of a text field (publishers, series of a library, universes), most used first. `kind` "book": a
  *  book's field whatever its library (a book's "Universe" lists the book universes, never Marvel / DC). */
 export function useSuggestions(
-  field: "publisher" | "series" | "universe" | "author" | "cycle",
+  field: "publisher" | "series" | "universe" | "author" | "cycle" | "title_group",
   libraryId?: number | null,
   enabled = true,
   kind?: "book",

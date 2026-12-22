@@ -24,6 +24,8 @@ import {
   toggleFormat,
   viewLink,
   viewParams,
+  startLayout,
+  titleSections,
   writeLayout,
   writeSearchSort,
 } from "../src/libraryViews.ts";
@@ -72,6 +74,7 @@ assert.equal(defaultName({ view: "comics", q: "space opera", format: "tpb,omnibu
 assert.equal(defaultName({ view: "comics", format: "omnibus" }, label), "Omnibus");
 assert.equal(defaultName({ view: "comics" }, label), "Okładki");
 assert.equal(defaultName({ view: "series" }, label), "Serie");
+assert.equal(defaultName({ view: "titles" }, (x) => x), "Titles");
 assert.equal(defaultName({ view: "comics", q: "x".repeat(150) }, label).length, 100);
 
 // moving one library's views keeps the other libraries' views in their places
@@ -88,6 +91,19 @@ assert.equal(readLayout(storage, layoutKey(1, 2)), null);
 writeLayout(storage, layoutKey(1, 2), "comics");
 assert.equal(readLayout(storage, layoutKey(1, 2)), "comics");
 assert.equal(readLayout(storage, layoutKey(2, 2)), null); // another user
+writeLayout(storage, layoutKey(1, 5), "titles");
+assert.equal(readLayout(storage, layoutKey(1, 5)), "titles");
+// a comic library opens with its titles, the others with their series; a chosen title lists its series
+assert.equal(startLayout("comic", null, ""), "titles");
+assert.equal(startLayout("comic", "series", ""), "series");
+assert.equal(startLayout("comic", "comics", "u:Night Owl"), "series");
+assert.equal(startLayout("manga", null, ""), "series");
+assert.equal(startLayout("manga", "titles", ""), "series");
+assert.equal(startLayout(undefined, null, ""), "series");
+const one = (name, count, formats) => ({ name, count, formats });
+const parts = titleSections([one("Night Owl", 12, ["issue"]), one("Night Owl Epic Collection", 3, ["tpb"]),
+  one("Night Owl: Dawn", 1, ["tpb"]), one("Night Owl by Ann Writer", 2, ["omnibus"]), one("Night Owl Special", 1, ["issue"])]);
+assert.deepEqual([parts.runs.length, parts.lines.length, parts.books.length], [3, 1, 1]);
 store.set(layoutKey(1, 3), "table");
 assert.equal(readLayout(storage, layoutKey(1, 3)), null); // an unknown value
 const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };

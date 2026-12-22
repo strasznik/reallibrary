@@ -612,8 +612,25 @@ export interface SeriesSummary {
   next_comic_id: number | null;
   last_added: string;
   last_read: string | null;
+  /** the name of the character or title the list was asked for (?title=) */
+  title_name?: string;
   /** comics added after the user finished the whole series and not opened since ("NEW" on the card) */
   new_count?: number;
+}
+
+/** A character or title above the series (GET /titles, backend services/title_groups.py) */
+export interface TitleSummary {
+  key: string;
+  name: string;
+  series: number;
+  count: number;
+  read_count: number;
+  in_progress: boolean;
+  new_count: number;
+  year: number | null;
+  cover_url: string;
+  /** the only series of the title: the card opens it */
+  series_id: number | null;
 }
 
 /** 0.45: how a series is named wherever it is picked or merged (services/series_brief.py). */
@@ -667,6 +684,9 @@ export interface SeriesDetail {
   run_check?: SeriesRunCheck | null;
   /** 0.79: the book AI's universe proposal while the series has none (admins only) */
   universe_ai?: string | null;
+  /** the characters or titles it is shown under, and the one the user chose (services/title_groups.py) */
+  titles?: { key: string; name: string }[];
+  title_group?: string | null;
   /** 0.45: who locked the start year ("owner" | "rule"), pinned (renamed / merged into) */
   year_locked_by?: "owner" | "rule" | null;
   name_locked?: boolean;
@@ -995,6 +1015,8 @@ export interface DumpItem {
       /** numbered volumes of that series named like the file ("Omnibus v01–v04") */
       same_name?: string | null;
     }[];
+    /** the run its collected list names, when that is not sure: offered on the card (choice "c") */
+    contents?: { choice: string; series_id: number | null; name: string; year: number | null; count: number; new: boolean; reasons: string[] } | null;
     /** the matcher asked and the user has not answered: the accept waits */
     uncertain: boolean;
     choice: string | null;
