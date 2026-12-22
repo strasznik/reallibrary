@@ -22,6 +22,15 @@ the 0.x versions below are the history before it.
 - A title written two ways ("Example & Other", "Example and the Other") is one series: a new file joins the series the library has, and "Series and their runs" proposes to merge the ones already there.
 - One special of a title no longer turns the numbered issues added after it into one-shots. Issues stored that way are corrected once after the update.
 - A #0 or #-1 issue published in the middle of a run no longer sets the run's start year.
+- Reading progress made offline on several devices: the later reading wins, whichever device is back online first, and it counts for the day it was read.
+- E-readers (KOSync) are no longer sent back to an old place after reading on in the browser.
+- CrossPoint: a place read earlier and synced later no longer replaces newer reading in the app.
+- OPDS: downloading a file that is missing from disk says so instead of a server error.
+- The reading position is kept and sent later also when the server is restarting, under maintenance or has signed you out; on a shared browser each user's unsent progress is their own.
+- Search inside books: a reader with selected libraries no longer misses matches because of books in other libraries.
+- Saved articles: a page or picture packed to unpack to a huge size can no longer exhaust the server's memory.
+- CBR and CB7: an archive too large to unpack, or larger than the free space, is refused before it fills the cache disk.
+- Backups: when the temporary disk has no room to verify a new backup, it is kept and shown as not verified instead of being discarded.
 
 ## 1.9 (2026-12-18)
 

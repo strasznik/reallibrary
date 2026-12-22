@@ -20,6 +20,15 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Tytuł zapisany na dwa sposoby („Example & Other”, „Example and the Other”) to jedna seria: nowy plik dołącza do serii, która już jest w bibliotece, a „Serie i ich runy” proponują połączenie tych, które już się rozdzieliły.
 - Jeden zeszyt specjalny danego tytułu nie zamienia już dodawanych po nim numerowanych zeszytów w one-shoty. Zeszyty zapisane w ten sposób zostaną raz poprawione po aktualizacji.
 - Zeszyt #0 lub #-1 wydany w środku runu nie wyznacza już roku rozpoczęcia tego runu.
+- Postęp czytania offline na kilku urządzeniach: wygrywa późniejsze czytanie, niezależnie od tego, które urządzenie pierwsze wróci do sieci, i liczy się do dnia, w którym się odbyło.
+- Czytniki (KOSync) nie są już cofane do starego miejsca po dalszym czytaniu w przeglądarce.
+- CrossPoint: miejsce przeczytane wcześniej, a zsynchronizowane później, nie zastępuje już nowszego czytania w aplikacji.
+- OPDS: pobieranie pliku, którego nie ma na dysku, daje jasną odpowiedź zamiast błędu serwera.
+- Miejsce czytania jest zachowywane i wysyłane później także wtedy, gdy serwer się restartuje, jest w trybie konserwacji albo wylogował użytkownika; we wspólnej przeglądarce niewysłany postęp każdego użytkownika jest osobny.
+- Szukanie w książkach: czytelnik z wybranymi bibliotekami nie traci już trafień przez książki z innych bibliotek.
+- Zapisane artykuły: strona lub obrazek spakowane tak, by rozpakować się do ogromnego rozmiaru, nie wyczerpią już pamięci serwera.
+- CBR i CB7: archiwum za duże do rozpakowania albo większe niż wolne miejsce jest odrzucane, zanim zapełni dysk pamięci podręcznej.
+- Kopie zapasowe: gdy na dysku tymczasowym brakuje miejsca na weryfikację, nowa kopia zostaje i jest pokazana jako niezweryfikowana, zamiast zostać usunięta.
 
 ## 1.9 (2026-12-18)
 
