@@ -8,13 +8,41 @@ import shutil
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from app.db import session_scope
 from app.models import ROLE_ATTACHMENT, Comic, Library
 from app.services import book_files, scanner
-from tests.test_file_safety_0_26 import _books_lib, _pdf
+from tests.test_file_safety_0_26 import _pdf
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
+
+
+@pytest.fixture
+def own_library(libs):  # noqa: F811
+    """Libraries of this test alone: a scan of the shared ones would find the files other tests left and hid."""
+    ids = []
+
+    def make(kind: str) -> tuple[int, Path]:
+        root = libs / f"Shield {kind}"
+        root.mkdir(parents=True)
+        with session_scope() as db:
+            db.add(lib := Library(name=root.name, path=str(root), kind=kind))
+            db.flush()
+            ids.append(lib.id)
+        return ids[-1], root
+
+    yield make
+    with session_scope() as db:
+        for lib in db.scalars(select(Library).where(Library.id.in_(ids))).all():
+            db.execute(update(Comic).where(Comic.library_id == lib.id).values(book_id=None))
+            db.execute(delete(Comic).where(Comic.library_id == lib.id))
+            shutil.rmtree(lib.path)
+            db.delete(lib)
+
+
+def _scan(lib_id: int) -> dict:
+    with session_scope() as db:
+        return scanner.scan_library(db, db.get(Library, lib_id))
 
 
 def _unreadable(monkeypatch, *folders: Path):
@@ -34,40 +62,39 @@ def _missing(comic_id: int) -> bool:
         return db.get(Comic, comic_id).missing
 
 
-def test_comics_in_an_unreadable_folder_are_not_marked_missing(libs, monkeypatch):  # noqa: F811
-    hidden = make_cbz(libs / "Comics" / "Shieldpub" / "Shielded" / "Shielded 001.cbz")
-    gone = make_cbz(libs / "Comics" / "Shieldpub" / "Vanished" / "Vanished 001.cbz")
+def test_comics_in_an_unreadable_folder_are_not_marked_missing(own_library, monkeypatch):
+    lib_id, root = own_library("comic")
+    hidden = make_cbz(root / "Shieldpub" / "Shielded" / "Shielded 001.cbz")
+    gone = make_cbz(root / "Shieldpub" / "Vanished" / "Vanished 001.cbz")
     with session_scope() as db:
         hidden_id, gone_id = import_file(db, hidden).id, import_file(db, gone).id
-        lib = db.scalar(select(Library).where(Library.name == "Comics"))
-        errors = scanner.scan_library(db, lib)["errors"]
+    assert _scan(lib_id)["errors"] == 0
     gone.unlink()
-    with monkeypatch.context() as mp, session_scope() as db:
+    with monkeypatch.context() as mp:
         _unreadable(mp, hidden.parent)
-        lib = db.scalar(select(Library).where(Library.name == "Comics"))
-        stats = scanner.scan_library(db, lib)
-        assert stats["errors"] == errors + 1 and stats["missing"] == 1
+        stats = _scan(lib_id)
+        assert stats["errors"] == 1 and stats["missing"] == 1
     assert not _missing(hidden_id) and _missing(gone_id)  # a file really gone is still found out
     shutil.rmtree(hidden.parent)
-    with session_scope() as db:
-        scanner.scan_library(db, db.scalar(select(Library).where(Library.name == "Comics")))
+    make_cbz(root / "Shieldpub" / "Other" / "Other 001.cbz")
+    _scan(lib_id)
     assert _missing(hidden_id)  # a folder really gone too
 
 
-def test_a_hand_made_link_survives_an_unreadable_folder(libs, monkeypatch):  # noqa: F811
+def test_a_hand_made_link_survives_an_unreadable_folder(own_library, monkeypatch):
+    lib_id, root = own_library("book")
     with session_scope() as db:
-        lib = _books_lib(db, libs)
-        main = import_file(db, _pdf(Path(lib.path) / "Shieldnovel" / "Shieldnovel.pdf"))
-        extra = import_file(db, _pdf(Path(lib.path) / "Elsewhere" / "Maps of the coast.pdf"))
+        main = import_file(db, _pdf(root / "Shieldnovel" / "Shieldnovel.pdf"))
+        extra = import_file(db, _pdf(root / "Elsewhere" / "Maps of the coast.pdf"))
         book_files.link(db, extra, main, ROLE_ATTACHMENT)
         db.commit()
         main_id, extra_id, folder = main.id, extra.id, Path(main.path).parent
-    with monkeypatch.context() as mp, session_scope() as db:
+    with monkeypatch.context() as mp:
         _unreadable(mp, folder)
-        scanner.scan_library(db, _books_lib(db, libs))
+        _scan(lib_id)
+    _scan(lib_id)
+    assert not _missing(main_id)
     with session_scope() as db:
-        scanner.scan_library(db, _books_lib(db, libs))
-        assert not db.get(Comic, main_id).missing
         assert db.get(Comic, extra_id).book_id == main_id
 
 
