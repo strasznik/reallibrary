@@ -29,6 +29,14 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Zapisane artykuły: strona lub obrazek spakowane tak, by rozpakować się do ogromnego rozmiaru, nie wyczerpią już pamięci serwera.
 - CBR i CB7: archiwum za duże do rozpakowania albo większe niż wolne miejsce jest odrzucane, zanim zapełni dysk pamięci podręcznej.
 - Kopie zapasowe: gdy na dysku tymczasowym brakuje miejsca na weryfikację, nowa kopia zostaje i jest pokazana jako niezweryfikowana, zamiast zostać usunięta.
+- Plik wrzucony do skrzynki artykułów nie ginie, gdy zapisanie go jako artykułu się nie uda: wraca do skrzynki (pod wolną nazwą, gdy jego nazwa jest zajęta), także po awarii.
+- Audiobook, kurs wideo, podcast, artykuł lub zapisany film, którego przenoszenie przerwano, jest składany z powrotem także wtedy, gdy przy starcie jego biblioteka nie była zamontowana; przeniesienie, którego nie da się dokończyć, widać w Diagnostyce.
+- Przenoszenie komiksu do Książek: problem w późniejszym kroku nie zostawia już pliku w jednym folderze, a wpisu w bibliotece wskazującego inny.
+- Folder, którego nie da się odczytać podczas skanowania, nie oznacza już swoich plików jako brakujących ani nie rozłącza ręcznie podpiętych załączników; skan zgłasza błąd.
+- Łączenie wydawców nie zatrzymuje się na pliku, którego nie da się przenieść: plik zostaje w swoim folderze i jest policzony jako nieudany; „Uporządkuj foldery” może go przenieść później.
+- Zastąpienie komiksu plikiem z Dumpu nie działa równocześnie z innym zadaniem przenoszącym pliki ani z przenoszeniem biblioteki: prosi o ponowienie później.
+- Zastąpienie komiksu plikiem z Dumpu nie blokuje już innych zmian podczas długiego kopiowania.
+- Zapis ComicInfo.xml zachowuje uprawnienia, grupę i właściciela pliku, jeśli dysk na to pozwala.
 
 ## 1.9 (2026-12-18)
 

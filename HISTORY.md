@@ -31,6 +31,14 @@ the 0.x versions below are the history before it.
 - Saved articles: a page or picture packed to unpack to a huge size can no longer exhaust the server's memory.
 - CBR and CB7: an archive too large to unpack, or larger than the free space, is refused before it fills the cache disk.
 - Backups: when the temporary disk has no room to verify a new backup, it is kept and shown as not verified instead of being discarded.
+- A file dropped into the Articles inbox is never lost when saving it as an article fails: it goes back to the inbox (under a free name when its name was taken), also after a crash.
+- An audiobook, video course, podcast, article or saved video whose move was interrupted is put together again also when its library was not mounted at the start; a move that cannot be finished is listed in Diagnostics.
+- Moving a comic to Books: a problem in a later step no longer leaves the file in one folder and the library pointing at another.
+- A folder that cannot be read during a scan no longer marks its files as missing or undoes attachments linked by hand; the scan reports an error.
+- Merging publishers goes on past a file that cannot be moved: it stays in its folder and is counted as failed; "Tidy up folders" can move it later.
+- Replacing a comic with a Dump file never runs while another job is moving files or the library is being moved: it asks to try again later.
+- Replacing a comic with a Dump file no longer blocks other changes during a long copy.
+- Writing ComicInfo.xml keeps the file's permissions, group and owner where the disk allows it.
 
 ## 1.9 (2026-12-18)
 
