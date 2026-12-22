@@ -7,6 +7,11 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Fixes
+- Podział zeszytów na runy przez AI wkłada każdy run do jednej serii. Wcześniej każdy zeszyt mógł dostać osobną serię.
+- Admin → Narzędzia → „Serie i ich runy” znajduje runy zapisane jako kilka serii o tym samym tytule i roku rozpoczęcia i proponuje ich połączenie. Każde połączenie można cofnąć.
+- Zeszyt #0 lub #-1 wydany w środku runu nie wyznacza już roku rozpoczęcia tego runu.
+
 ## 1.9 (2026-12-18)
 
 ### Features

@@ -241,7 +241,8 @@ def series_run(series: Series, members: list[M.Rec], cat: dict, head: str | None
         if not issues or votes >= 2:
             return year, True, "list"
     if issues:
-        n, y = issues[0]
+        # a #0 or #-1 can come out in the middle of a run: the first regular issue says when it began
+        n, y = next((i for i in issues if i[0] >= 1), issues[0])
         could = [r for r in runs if M._could_publish(r, n, y)]
         if len(could) == 1:
             return could[0], True, "comicvine"

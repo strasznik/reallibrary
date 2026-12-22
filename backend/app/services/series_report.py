@@ -11,6 +11,9 @@ each answer with the series the file sits in. One group = one target series:
 * **NEW SERIES** - the files' run has no series yet ("Example Hero (1964)");
 * **BACK TO DUMP** - a file cannot belong to its series' run and the matcher cannot name its run: the user files
   it again;
+* **MERGE** also puts a run back together that is stored as several series of one title and one start year
+  (``_same_run``: an applied AI split once gave every single issue a series of its own). The start-year lock those
+  series carry came with the split, so it does not keep them out;
 * **CHECK SERIES RUN** - most of a series contradicts its own year or ComicVine link: nothing is proposed, the
   user looks at the series.
 
@@ -46,7 +49,9 @@ log = logging.getLogger(__name__)
 MERGE, MOVE, NEW, BACK, CHECK, CREATIVE = "merge", "move", "new", "back", "check", "creative"
 NEAR = "the run years differ by one: the same run under another year, or the title's next run? Check first"
 NEAR_NEW = "another run of this title starts a year from this one: one run under two years, or two runs? Check first"
+ONE_RUN = "the same title and start year: one run stored as several series"
 LINE_SPLIT = "this line splits across runs: its volumes go to different series here. Check first"
+YEAR_SET, YEAR_TYPED = "start year set on the series", "start year typed in the Dump"
 BY_HAND = "This group includes a series you decided: accept it on its own"
 UNCONFIRMED = "not confirmed by ComicVine or the AI: accept only when you know it is one creative run"
 FILE = "series_report.json"
@@ -158,7 +163,7 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
         if s.name_locked:
             out.append("series merged or joined" if s.name_locked_by == "merge" else "series name pinned")
         if s.year_locked and s.year_locked_by in (None, "owner"):
-            out.append("start year set on the series")
+            out.append(YEAR_SET)
         if sid in merged and "series merged or joined" not in out:
             out.append("series merged or joined")
         if sid in checked:
@@ -169,7 +174,7 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
         out = []
         marks = edited.get(r.id, set())
         if "run_year" in marks:
-            out.append("start year typed in the Dump")
+            out.append(YEAR_TYPED)
         if r.id in picked:
             out.append("run picked in the Dump")
         if "series_name" in _json_set(r.locked_fields_json) and "series" not in marks:
@@ -273,9 +278,13 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
         hits = [sid for sid in mine if run.get(sid) and run[sid][0] is not None and abs(run[sid][0] - year) == 1]
         return (best(hits), True) if hits else (None, False)
 
+    lead, going = _same_run(series, members, recs, run, decided, head_of, series_owner, item_owner, best)
     plan: dict[tuple, list] = defaultdict(list)
     for r in rows:
-        if r.id not in decided:
+        if r.id in going:
+            sid = r.series_id
+            plan[("to", sid, lead[sid], base_key(series[sid].key))].append((r, going[r.id], [ONE_RUN], False))
+        if r.id not in decided or r.id in going:
             continue
         year, strength, why = decided[r.id]
         sid, head = r.series_id, head_of[r.id]
@@ -298,6 +307,7 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
                     plan[(BACK, sid, None, head)].append((r, "medium", [bad], False))
             continue
         target, near = target_of(head, year)
+        target = lead.get(target, target)
         if target == sid:
             continue
         if own:
@@ -380,6 +390,93 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
     _creative(db, library, groups, stats, pairs, series=series, members=members, recs=recs, run=run,
               by_head=by_head, series_owner=series_owner, item_owner=item_owner, decided=decided, head_of=head_of,
               rows=rows)
+
+
+def _same_run(series: dict, members: dict, recs: dict, run: dict, decided: dict, head_of: dict, series_owner,
+              item_owner, best) -> tuple[dict[int, int], dict[int, str]]:
+    """({series id: the series that keeps the run}, {file id: "high" | "medium"}) for every run stored as several
+    series: one title key and one start year. A file goes along only when it can be the run's itself (``_of_run``) and
+    its number is free there (``_together``); the kept series must be mostly such files too, so a series that shows a
+    year its files contradict takes nothing in. Single issues are "high"; editions alone are "check first": a book's
+    year may be its printing's. A start-year lock is no decision against it (every piece carries the same year); a
+    pinned name, a merge, an applied run check or a file the user filed by hand keeps a series out."""
+    groups: dict[tuple, list[int]] = defaultdict(list)
+    for sid in members:
+        s = series[sid]
+        known = run[sid] if run.get(sid) and run[sid][0] is not None else None
+        year = s.year or (known[0] if known and known[1] else None)
+        if not year or creative_runs.volumes_of(s) or M.is_annual(s.name or ""):
+            continue
+        if known and abs(known[0] - year) > (0 if known[1] else M.EARLY_SLACK):
+            continue  # it shows one year and holds another run
+        groups[(base_key(s.key), year)].append(sid)
+    lead: dict[int, int] = {}
+    going: dict[int, str] = {}
+    for (head, year), sids in groups.items():
+        if len(sids) < 2:
+            continue
+        fit = {sid: [m for m in members[sid] if _of_run(recs[m.id], m, head_of[m.id], decided.get(m.id), head, year)]
+               for sid in sids}
+        # a file whose date denies the run its start year was typed for: one of the two is wrong, "check first"
+        doubt = {m.id for sid in sids for m in members[sid]
+                 if m not in fit[sid] and head_of[m.id] == head and series[sid].year_locked
+                 and YEAR_TYPED in item_owner(m)}
+        homes = [sid for sid in sids if len(fit[sid]) * 2 > len(members[sid])]
+        if not homes:
+            continue
+        # the series of the run's single issues is its home, unless the user decided another one of them
+        with_issues = [sid for sid in homes if any(not recs[m.id].collected for m in fit[sid])]
+        pinned = [sid for sid in homes if any(d != YEAR_SET for d in series_owner(sid))]
+        first = best(pinned or with_issues or homes)
+        held = [recs[m.id] for m in fit[first]]
+        volume = series[first].cv_volume_id if first in with_issues else None
+        for sid in sorted(set(sids) - {first}):
+            mine = [m for m in members[sid] if m.id in doubt or m in fit[sid]]
+            issues = any(not recs[m.id].collected for m in mine)
+            linked = series[sid].cv_volume_id if issues else None  # an edition's volume is the edition's own
+            if not mine or [d for d in series_owner(sid) if d != YEAR_SET] \
+                    or any(d != YEAR_TYPED for m in mine for d in item_owner(m)) \
+                    or (volume and linked and volume != linked) \
+                    or not _together(held, [recs[m.id] for m in mine], year):
+                continue
+            volume = volume or linked
+            held += [recs[m.id] for m in mine]
+            lead[sid] = lead[first] = first
+            going.update({m.id: "high" if m.id not in doubt and (
+                not recs[m.id].collected or (issues and len(mine) == len(members[sid]))) else "medium" for m in mine})
+    return lead, going
+
+
+def _of_run(rec: M.Rec, row, name_head: str, answer: tuple | None, head: str, year: int) -> bool:
+    """This file can belong to the run of ``head`` that started in ``year``: its own evidence names no other title or
+    run, and its date is possible for its number."""
+    if name_head != head:
+        return False
+    if rec.collected:
+        named = M._range_year(rec, head)
+        return named == year or (named is None and (answer is None or answer[0] in (None, year))
+                                 and (not rec.year or rec.year >= year))
+    if rec.volume and 1930 <= rec.volume <= 2100:
+        return rec.volume == year
+    if not rec.year:
+        return True
+    if rec.number is None or row.special:
+        return rec.year >= year - M.EARLY_SLACK
+    return M._could_publish(year, rec.number, rec.year)
+
+
+def _together(held: list, mine: list, year: int) -> bool:
+    """The files of two series can be one run's: no number held by both from years further apart than the slack
+    between a cover and an on-sale date. A file that names the run's year itself (ComicInfo volume) is the run's
+    whatever its date says."""
+    def dated(recs):
+        return [r for r in recs if r.number is not None and r.year and r.volume != year]
+
+    years: dict[tuple, set[int]] = defaultdict(set)
+    for r in dated(held):
+        years[(r.collected, r.number, r.language)].add(r.year)
+    return all(any(abs(y - r.year) <= M.EARLY_SLACK for y in seen) for r in dated(mine)
+               if (seen := years.get((r.collected, r.number, r.language))))
 
 
 RESTART = 3  # a volume of a creative run starts its numbers again (#1-3); higher: the same volume, continued

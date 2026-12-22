@@ -496,6 +496,14 @@ How a comic gets its run (comic libraries only):
   the editor, an applied run check. A series name
   typed on a Dump card is *not* a run decision (it says what the edition is called): such files are part of the
   proposals and the typed name stays as their line name.
+- **One title and one start year is one series.** A single issue filed as "a series of its own"
+  (`organizer.own_series`) joins the series of that title and year when that series can hold its number; only an
+  issue it cannot hold gets the next key (`name@year-2`). The report finds runs already stored as several such series
+  (`series_report._same_run`) and proposes a merge: "certain" for single issues whose number and date fit the run,
+  "check first" for editions alone (a book's year may be its printing's) and for a date that denies the start year;
+  a series that shows a year most of its files deny takes nothing in. A start-year lock alone does not keep a piece out (every piece
+  carries the same year), while a pinned name, a merge, an applied run check, a file filed by hand, another ComicVine
+  volume or a clashing number does.
 - The benchmark `scripts/series_bench` (synthetic libraries with a known answer) scores the app's own Dump path and
   the matcher; run it after any change to the matcher's rules.
 

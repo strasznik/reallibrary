@@ -9,6 +9,11 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Fixes
+- An AI run split of single issues files each run into one series. Before, every issue could get a series of its own.
+- Admin → Tools → "Series and their runs" finds runs stored as several series with the same title and start year and proposes to merge them. Each merge can be taken back.
+- A #0 or #-1 issue published in the middle of a run no longer sets the run's start year.
+
 ## 1.9 (2026-12-18)
 
 ### Features
