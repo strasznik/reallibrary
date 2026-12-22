@@ -27,6 +27,7 @@ databases only (no disk), so the scheduler and the follow-up of a scan ask it fr
 from __future__ import annotations
 
 import html
+import json
 import logging
 import re
 import sqlite3
@@ -587,30 +588,36 @@ def _pieces(snippet: str) -> list[list]:
     return out
 
 
+def _readable(conn: sqlite3.Connection, readable_ids) -> list[int]:
+    """The indexed files ``readable_ids`` lets through (asked in parts: SQLite takes a limited number of values)."""
+    ids = [r[0] for r in conn.execute("SELECT comic_id FROM docs ORDER BY comic_id")]
+    return [cid for i in range(0, len(ids), 900) for cid in sorted(readable_ids(ids[i:i + 900]))]
+
+
 def search(db: Session, text: str, *, readable_ids, limit: int = 30) -> dict:
     """Books whose text matches, best first, with up to ``HITS_PER_BOOK`` places each: the chapter (EPUB spine index)
     or page (PDF), its name, and a snippet. ``readable_ids(ids)`` keeps the files the user may see now (switched-off
-    libraries, trashed books and the Dump drop out here even before the next index pass)."""
+    libraries, trashed books and the Dump drop out here even before the next index pass). It is asked about every
+    indexed file before the search, not about the hits after it: hits the user may not see must not use up MAX_HITS."""
     query = build_query(text)
     if query is None:
         return {"query": text, "books": [], "total_books": 0}
     conn = connect()
     try:
+        allowed = _readable(conn, readable_ids)
         try:
             rows = conn.execute(
                 "SELECT t.comic_id, t.unit, t.label, snippet(chunks, 0, ?, ?, '…', 14), d.kind "
                 "FROM chunks JOIN chunk_text t ON t.id = chunks.rowid JOIN docs d ON d.comic_id = t.comic_id "
-                "WHERE chunks MATCH ? ORDER BY bm25(chunks) LIMIT ?", (OPEN, CLOSE, query, MAX_HITS)).fetchall()
+                "WHERE chunks MATCH ? AND t.comic_id IN (SELECT value FROM json_each(?)) ORDER BY bm25(chunks) LIMIT ?",
+                (OPEN, CLOSE, query, json.dumps(allowed), MAX_HITS)).fetchall()
         except sqlite3.OperationalError as exc:  # a query FTS5 cannot take after all: no results, not a 500
             log.info("Full-text search: %r -> %r failed: %s", text, query, exc)
             rows = []
     finally:
         conn.close()
-    allowed = readable_ids(sorted({r[0] for r in rows}))
     books: dict[int, dict] = {}
     for cid, unit, label, snip, kind in rows:
-        if cid not in allowed:
-            continue
         entry = books.setdefault(cid, {"comic_id": cid, "kind": kind, "hits": [], "more": 0})
         if len(entry["hits"]) >= HITS_PER_BOOK:
             entry["more"] += 1
@@ -622,11 +629,16 @@ def search(db: Session, text: str, *, readable_ids, limit: int = 30) -> dict:
     return {"query": text, "books": ordered[:limit], "total_books": len(ordered), "capped": len(rows) >= MAX_HITS}
 
 
-def status() -> dict:
+def status(readable_ids=None) -> dict:
+    """What is indexed; with ``readable_ids`` (``search``) only the books the user may see are counted."""
     conn = connect()
     try:
-        counts = dict(conn.execute("SELECT status, COUNT(*) FROM docs GROUP BY status").fetchall())
-        chars = conn.execute("SELECT COALESCE(SUM(chars), 0) FROM docs").fetchone()[0]
+        where, args = "", ()
+        if readable_ids is not None:
+            where = " WHERE comic_id IN (SELECT value FROM json_each(?))"
+            args = (json.dumps(_readable(conn, readable_ids)),)
+        counts = dict(conn.execute(f"SELECT status, COUNT(*) FROM docs{where} GROUP BY status", args).fetchall())
+        chars = conn.execute(f"SELECT COALESCE(SUM(chars), 0) FROM docs{where}", args).fetchone()[0]
     finally:
         conn.close()
     path = db_path()

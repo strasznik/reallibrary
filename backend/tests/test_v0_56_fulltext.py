@@ -211,3 +211,45 @@ def test_the_setting_switches_automatic_indexing_off(libs, monkeypatch):  # noqa
         with session_scope() as db:
             settings_store.set_setting(db, "fulltext_index", True)
             db.commit()
+
+
+def test_hits_the_reader_may_not_see_do_not_use_up_the_search(libs, monkeypatch):  # noqa: F811
+    """The hits looked at are limited: books of a library the reader was not given are left out before that limit, and
+    the counts on the search page are of the reader's own books."""
+    from app.main import app
+    from app.models import LibraryGrant, User
+
+    uid = _user("granted-reader", "granted-pass-1")
+    with session_scope() as db:
+        shared = _lib(db, libs, name="Shared Books")
+        others = _lib(db, libs, name="Other Books")
+        long_text = "Quillwort. " + "Filler words of a much longer chapter. " * 40
+        mine = _epub(db, libs, "Granted Quill", [long_text], lib_name="Shared Books").id
+        for n in range(4):  # better matches (short texts), so they come first
+            _epub(db, libs, f"Other Quill {n}", ["Quillwort quillwort."], lib_name="Other Books")
+        db.flush()
+        db.get(User, uid).limited_libraries = True
+        db.add(LibraryGrant(user_id=uid, library_id=shared.id))
+        db.commit()
+        other_ids = {c.id for c in db.scalars(select(Comic).where(Comic.library_id == others.id))}
+    _run()
+    monkeypatch.setattr(fulltext, "MAX_HITS", 3)
+    assert _ids(_hits("quillwort")) <= other_ids and _hits("quillwort")["capped"]
+    with TestClient(app) as client:
+        _signed_in(client, "granted-reader", "granted-pass-1")
+        found = client.get("/api/fulltext", params={"q": "quillwort"}).json()
+        assert [b["comic_id"] for b in found["books"]] == [mine] and found["capped"] is False
+        assert client.get("/api/fulltext/status").json()["indexed"] == 1
+
+
+def test_readable_files_are_asked_about_in_parts(monkeypatch):
+    conn = fulltext.connect()
+    try:
+        conn.executemany("INSERT INTO docs (comic_id, stamp, status) VALUES (?, 'x', 'ok')",
+                         [(i,) for i in range(900001, 902001)])
+        asked = []
+        got = fulltext._readable(conn, lambda ids: asked.append(len(ids)) or {i for i in ids if i > 901990})
+        assert [i for i in got if i > 900000] == list(range(901991, 902001)) and max(asked) <= 900
+    finally:
+        conn.rollback()
+        conn.close()
