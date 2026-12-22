@@ -222,7 +222,9 @@ Audiobooks, videos, magazines, notes:
 
 - `services/audiobooks.py` - library kind `audiobook`, intake `Dump/Audiobooks`, rows `Audiobook`/`AudioTrack`/
   `AudioProgress`. A unit owns only its own files; moves are journaled in `<data>/audiobook-moves` until the commit
-  and finished or undone at start (`recover_moves`); a move is refused while files are still being copied. Streams via
+  and finished or undone at start (`recover_moves`). A journal goes only when every file is at its end: while the
+  library is not mounted it waits (the next scan tries again, `retry_moves`), and after `KEPT_STARTS` starts that could
+  not settle it, it goes to `<data>/moves-set-aside` and the files are listed in Diagnostics. A move is refused while files are still being copied. Streams via
   the session or signed URLs (`_audio_url_secret`, "Open in player" M3U). `audiobook_covers.py` (a picture file next
   to the audiobook from a linked book or online catalogues, only on a title + author match; off by default),
   `audiobook_merge.py` (parts of one audiobook via a `.audiobook-parts.json` marker), `audiobook_series.py`,

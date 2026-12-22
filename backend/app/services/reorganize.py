@@ -160,12 +160,14 @@ def apply(db: Session, library_id: int | None = None, progress=None) -> dict:
         dest = Path(lib.path, item["to"])
         if comic.book_id in stems:
             dest = _follow_stem(dest, *stems[comic.book_id])
+        moves: list[tuple] = []  # the file while its move is not committed: goes back on any failure
         try:
             if not src.exists():
                 stuck.add(comic.id)
                 continue
             before = safe_move.stamp(src)
             dest = safe_move.move_file(src, dest, db=db)  # never over a file that took the name meanwhile
+            moves.append((src, dest, before))
             safe_move.move_sidecar(src, dest)
             iostats.record("file_move")
             comic.path, comic.file_name = str(dest), dest.name
@@ -174,9 +176,10 @@ def apply(db: Session, library_id: int | None = None, progress=None) -> dict:
                     book_file_names.remember(db, comic, comic.book_id or comic.id, src.name, dest.name, batch=batch)
                 else:
                     note_rename(comic, src.name, dest.name)
-            # file by file: a stop halfway leaves each moved file where the database says; a failed commit puts
-            # the file back (verified)
-            safe_move.commit_or_move_back(db, [(src, dest, before)])
+            # file by file: a stop halfway leaves each moved file where the database says; a failure up to the
+            # commit puts the file back (verified, below)
+            db.commit()
+            moves.clear()
             audit.record("tidy rename" if dest.name != src.name else "tidy up", comic.id, dest.name, src, dest)
             prune_empty(src.parent, Path(lib.path))
             moved += 1
@@ -190,6 +193,8 @@ def apply(db: Session, library_id: int | None = None, progress=None) -> dict:
                 renamed_rows.append(comic)
         except Exception as exc:  # noqa: BLE001 - one file that cannot move must not stop the others
             db.rollback()
+            for original, moved_to, stamp in moves:
+                safe_move.move_back(original, moved_to, stamp)
             log.warning("Cannot move %s to %s: %s", src, dest, exc)
             failed += 1
             stuck.add(item["comic_id"])

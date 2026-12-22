@@ -284,6 +284,32 @@ def discard_staging(stage: Path) -> None:
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def _users_files(folder: Path) -> list[Path]:
+    """The dropped file and its pictures inside an unfinished article: the only files in it that are the user's. An
+    OSError when the folder cannot be listed: unknown is not empty."""
+    def failed(exc: OSError) -> None:
+        if not isinstance(exc, FileNotFoundError):
+            raise exc
+
+    return sorted(Path(d, n) for d, _ds, names in os.walk(folder / ORIGINAL_DIR, onerror=failed) for n in names)
+
+
+def _give_back(db: Session, folder: Path, base: Path) -> bool:
+    """An unfinished article goes: the user's files in it back below ``base`` (under a free name when theirs is taken),
+    then the folder with what the app wrote. False: a file could not go back, so the folder stays as it is."""
+    from . import safe_move
+
+    try:
+        for f in _users_files(folder):
+            got = safe_move.move_file(f, base / f.relative_to(folder / ORIGINAL_DIR), db=db)
+            log.warning("Article: %s of an unfinished article is back as %s", f.name, got)
+    except OSError as exc:
+        log.error("Article: the dropped file in %s could not be put back: %s", folder, exc)
+        return False
+    shutil.rmtree(folder, ignore_errors=True)
+    return True
+
+
 def markdown_file(new: New) -> str:
     fields = {"title": new.title, "source": new.url, "site": new.site_name or ah.site_of(new.url),
               "author": new.byline, "saved": _iso(new.saved_at),
@@ -295,7 +321,8 @@ def file_article(db: Session, library: Library, new: New, stage: Path, pictures:
                  user_id: int | None) -> Article:
     """Writes the article's files into ``stage`` (pictures are there already), moves a dropped original in, then
     renames the folder to its place and adds the row. Commits. On a failure everything is taken back: the dropped
-    file goes back where it was and the folder is removed."""
+    file goes back where it was (under a free name when another file took its name meanwhile) and the folder is
+    removed; a folder still holding a file of the user's is kept."""
     from . import safe_move
     from .atomic import write_bytes
     from .audiobooks import _rename_dir, candidates
@@ -304,13 +331,13 @@ def file_article(db: Session, library: Library, new: New, stage: Path, pictures:
     new.saved_at = saved
     moved: list[tuple[Path, Path, object]] = []  # (from, to, stamp) of the user's files moved in
     target: Path | None = None
+    base = (new.asset_root or new.original.parent) if new.original is not None else None  # the dropped file's folder
     try:
         write_bytes(stage / MD_NAME, markdown_file(new).encode("utf-8"))
         if new.mhtml is not None:
             write_bytes(stage / MHTML_NAME, new.mhtml)
         original_name = MHTML_NAME if new.mhtml is not None else None
         if new.original is not None:
-            base = new.asset_root or new.original.parent
             for src in (new.original, *new.assets):
                 rel = Path(src).relative_to(base)
                 dest = stage / ORIGINAL_DIR / rel
@@ -354,9 +381,10 @@ def file_article(db: Session, library: Library, new: New, stage: Path, pictures:
                 safe_move.move_back(src, now_at, before, sidecar=False)
             except Exception as exc:  # noqa: BLE001 - logged loudly: the user's file is not where it was
                 log.warning("Article: %s could not be put back from %s: %s", src, now_at, exc)
-        if target is not None and target.is_dir():
-            shutil.rmtree(target, ignore_errors=True)
-        discard_staging(stage)
+        if home.is_dir() and not _give_back(db, home, base or home.parent) and target is None:
+            from .replace import note_leftover  # (a finished folder that stays is an article for the next scan)
+
+            note_leftover(home)
         raise
     audit.record("save article", None, a.title, None, target, article=a.id, source=a.source)
     if moved:  # the folders the dropped files came from, when nothing else is left in them (never the inbox)
@@ -901,7 +929,31 @@ def recover_moves(db: Session) -> int:
         row = db.get(Article, aid) if aid else None
         return row is not None and row.path == (data.get("target") or "")
 
-    return recover(db, done=done, kind=JOURNAL)
+    return recover(db, done=done, kind=JOURNAL) + recover_staging(db)
+
+
+def recover_staging(db: Session) -> int:
+    """At startup: an article a crash left half written (its hidden folder) goes; a dropped file already moved into it
+    is the user's and goes back to the inbox, where the next scan imports it. A folder whose file cannot go back
+    stays and is listed in Admin -> Diagnostics."""
+    from .replace import note_leftover
+
+    count = 0
+    for library in db.scalars(select(Library).where(Library.kind == KIND_ARTICLE, Library.is_dump.is_(False))).all():
+        if library.in_place:
+            continue
+        try:
+            stages = [Path(e.path) for e in os.scandir(library.path)
+                      if e.name.startswith(STAGING) and e.is_dir(follow_symlinks=False)]
+        except OSError:
+            continue  # not mounted now: the next start looks again
+        for stage in stages:
+            if _give_back(db, stage, inbox_of(library.path)):
+                count += 1
+            else:
+                db.commit()  # note_leftover writes in a session of its own
+                note_leftover(stage)
+    return count
 
 
 def epub_dir() -> Path:

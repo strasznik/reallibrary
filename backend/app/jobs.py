@@ -4159,7 +4159,8 @@ def _merge_publishers(ctx: JobContext, params: dict) -> str:
         out = merge(db, params.get("target") or "", list(params.get("sources") or []),
                     progress=lambda i, n, name: ctx.update(progress=i, total=n, message=name))
     return (f"Merged into {params.get('target')}: {out['comics']} comics, {out['moved']} files moved to its folder, "
-            f"{out['publishers_removed']} publisher entries removed")
+            f"{out['publishers_removed']} publisher entries removed"
+            + (f", {out['failed']} failed" if out["failed"] else ""))
 
 
 @handler("reading_plan")

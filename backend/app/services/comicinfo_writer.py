@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import shutil
+import stat
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime
@@ -189,6 +190,21 @@ def supported(comic: Comic) -> bool:
         return False
 
 
+def _keep_owner_and_mode(path: Path, before: os.stat_result) -> None:
+    """The rewritten archive is a new file: it gets the owner, group and permissions of the one it replaces (other apps
+    and users of the share keep their access). Best effort: a share may refuse either."""
+    for uid in (before.st_uid, -1):  # only root may give a file away; its group often can be set
+        try:
+            os.chown(path, uid, before.st_gid)
+            break
+        except OSError:
+            continue
+    try:
+        os.chmod(path, stat.S_IMODE(before.st_mode))
+    except OSError as exc:
+        log.debug("Permissions of %s not kept: %s", path, exc)
+
+
 def write_into_cbz(comic: Comic) -> str:
     """Returns "written", "unchanged" or "unsupported". Updates the comic's file
     fingerprint so the next scan does not treat the file as changed."""
@@ -235,6 +251,7 @@ def write_into_cbz(comic: Comic) -> str:
             dst.writestr(zipfile.ZipInfo("ComicInfo.xml", date_time=stamp), new_xml,
                          compress_type=zipfile.ZIP_DEFLATED)
             dst.comment = src.comment
+        _keep_owner_and_mode(tmp, before)
         # the new archive is on the disk before it takes the name: a power cut after the rename must not leave a
         # file whose name points at blocks never written (the original is gone by then)
         atomic.fsync_file(tmp)

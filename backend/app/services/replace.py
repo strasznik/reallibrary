@@ -12,6 +12,7 @@ attachment-type file, never opened.
 import json
 import logging
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -85,13 +86,14 @@ def _trash_old_file(db: Session, comic: Comic, old_path: Path, reason: str = "re
     from .trash import _safe_component
     from .. import settings_store
 
-    trash_root = settings_store.trash_dir(db)
-    try:
-        rel = old_path.relative_to(comic.library.path)
-        dest = trash_root / _safe_component(comic.library.name) / rel
-    except ValueError:
-        dest = trash_root / old_path.name
-    dest = safe_move.move_file(old_path, dest, db=db)  # never over a file already in the trash
+    with db.no_autoflush:  # the hashes waiting in the session are written with the checkpoint, not before a long copy
+        trash_root = settings_store.trash_dir(db)
+        try:
+            rel = old_path.relative_to(comic.library.path)
+            dest = trash_root / _safe_component(comic.library.name) / rel
+        except ValueError:
+            dest = trash_root / old_path.name
+        dest = safe_move.move_file(old_path, dest, db=db)  # never over a file already in the trash
     audit.record("trash", comic.id, old_path.name, old_path, dest, reason=reason)
     db.add(TrashItem(
         original_path=str(old_path), trash_path=str(dest), file_name=old_path.name,
@@ -229,7 +231,7 @@ def _check_unchanged(comic: Comic, expected: FileState | None) -> None:
 
 def replace_file(db: Session, comic: Comic, new_file: Path, reason: str = "replaced",
                  new_sha256: str | None = None, new_list: Path | None = None,
-                 expected: FileState | None = None) -> Comic:
+                 expected: FileState | None = None, checkpoint: Callable[[], None] | None = None) -> Comic:
     """``new_sha256``: the SHA-256 of ``new_file`` when the caller knows it (a Dump file); the file is moved,
     not rewritten, so it stays true and is kept as the hash this version entered the library with.
     Holds DUMP_LOCK (locks.py): an accept from the Dump on the fast lane never takes the same new name in the
@@ -240,16 +242,19 @@ def replace_file(db: Session, comic: Comic, new_file: Path, reason: str = "repla
     the comic.
     0.45: ``expected`` (``file_state`` when the slow part started): refused with ChangedMeanwhile when the row or
     the file changed since (``_check_unchanged``, under the lock); without it the row is still checked (same path,
-    not trashed)."""
+    not trashed).
+    ``checkpoint``: the caller's own database changes that belong to the replace, made once the files are in place and
+    committed with them (never before: a write open during a long copy keeps every other writer waiting)."""
     from .write_guard import NO_REWRITE, refuse_in_place
 
     refuse_in_place(getattr(comic, "library", None), NO_REWRITE)
     with DUMP_LOCK:
-        return _replace_file(db, comic, new_file, reason, new_sha256, new_list, expected)
+        return _replace_file(db, comic, new_file, reason, new_sha256, new_list, expected, checkpoint)
 
 
 def _replace_file(db: Session, comic: Comic, new_file: Path, reason: str, new_sha256: str | None,
-                  new_list: Path | None = None, expected: FileState | None = None) -> Comic:
+                  new_list: Path | None = None, expected: FileState | None = None,
+                  checkpoint: Callable[[], None] | None = None) -> Comic:
     _check_unchanged(comic, expected)
     kind = replace_kind(comic)
     info = validate_replacement(comic, new_file)
@@ -284,6 +289,7 @@ def _replace_file(db: Session, comic: Comic, new_file: Path, reason: str, new_sh
         # Whatever stopped it (an OSError, a database error recording the trash item, a stop of the job): the new
         # file is the user's (a Dump file) or a temp file its caller cleans up, so it goes back where it came
         # from, never deleted here; the old file comes back from the trash; never over another file.
+        db.rollback()  # first: a leftover is recorded in a session of its own (note_leftover)
         _undo(new_file, staged, new_stamp, old_path, trashed, old_stamp)
         raise
     audit.record("replace", comic.id, target.name, new_file, target, old=str(old_path),
@@ -301,6 +307,8 @@ def _replace_file(db: Session, comic: Comic, new_file: Path, reason: str, new_sh
         if new_sha256:
             comic.full_hash = new_sha256
             hashes.remember(db, comic.id, hashes.SHA256, new_sha256, "replace")
+        if checkpoint is not None:
+            checkpoint()
         db.commit()
     except BaseException:
         db.rollback()
@@ -607,17 +615,20 @@ def _replace_from_dump(db: Session, dump_comic: Comic, target: Comic) -> Comic:
     from .write_guard import NO_REWRITE, refuse_in_place
 
     refuse_in_place(target.library, NO_REWRITE)
-    source = Path(dump_comic.path)
-    item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == dump_comic.id))
-    if item is not None:
-        db.delete(item)
-    pages.drop_caches(dump_comic.id)
+    source, dump_id = Path(dump_comic.path), dump_comic.id
     dump_sha256 = dump_comic.full_hash  # the file is moved, not rewritten: its hash stays true
-    db.delete(dump_comic)
-    db.flush()
+
+    def leave_dump() -> None:
+        item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == dump_id))
+        if item is not None:
+            db.delete(item)
+        db.delete(dump_comic)
+
     from .story_arc import companion_txt
 
-    comic = replace_file(db, target, source, new_sha256=dump_sha256, new_list=companion_txt(source))
+    comic = replace_file(db, target, source, new_sha256=dump_sha256, new_list=companion_txt(source),
+                         checkpoint=leave_dump)
+    pages.drop_caches(dump_id)
     # the target keeps its own metadata; the Dump file's sidecar goes only once the file has really moved
     sidecar.sidecar_path(source).unlink(missing_ok=True)
     return comic
