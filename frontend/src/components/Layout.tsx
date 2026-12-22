@@ -400,7 +400,7 @@ function AiProblemNotice() {
       {data.ai_problem.at == null
         ? t("AI is set to ChatGPT, but the app is not signed in — AI features will not work until you sign in.")
         : t("The ChatGPT session has expired or was revoked — AI features will not work until you sign in again.")}{" "}
-      <NavLink to={{ pathname: "/admin", hash: "#ai" }}>{data.ai_problem.at == null ? t("Sign in") : t("Sign in again")}</NavLink>
+      <NavLink to={{ pathname: "/admin/metadata", hash: "#ai" }}>{data.ai_problem.at == null ? t("Sign in") : t("Sign in again")}</NavLink>
     </NoticeBar>
   );
 }

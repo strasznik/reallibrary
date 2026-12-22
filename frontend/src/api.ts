@@ -265,7 +265,7 @@ export interface AiProviderBrief {
   model: string;
 }
 
-/** One provider card in Admin → Settings → AI. The key never comes back: `has_key` / `key_hint` only. */
+/** One provider card in Admin → Metadata and AI. The key never comes back: `has_key` / `key_hint` only. */
 export interface AiProviderEntry extends AiProviderBrief {
   base_url: string;
   has_key: boolean;

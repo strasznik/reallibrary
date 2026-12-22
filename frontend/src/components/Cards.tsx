@@ -488,7 +488,7 @@ export function MissingCard({ missing, link, url }: { missing: MissingVolume; li
       </div>
     </>
   );
-  const title = link ? t("Search for “{q}” on {site}", { q: missing.query, site: link.name }) : t("Add a search link in Admin → Search links");
+  const title = link ? t("Search for “{q}” on {site}", { q: missing.query, site: link.name }) : t("Add a search link in Admin → Look and reading");
   return url ? (
     <a className="card is-missing" href={url} target="_blank" rel="noreferrer noopener" title={title}>
       {body}

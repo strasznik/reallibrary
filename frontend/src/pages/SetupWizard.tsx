@@ -145,10 +145,10 @@ const API_KINDS: { id: ApiKind; name: string; hint: string }[] = [
   { id: "chatgpt", name: "ChatGPT subscription (experimental)", hint: "Your ChatGPT Plus/Pro plan instead of a key." },
 ];
 const WEB_SEARCH: Record<string, string> = {
-  openai: "This provider can search the web when the model does not know an answer; switch it on and test it later in Admin → Settings → AI.",
-  anthropic: "This provider can search the web when the model does not know an answer; switch it on and test it later in Admin → Settings → AI.",
-  chatgpt: "This provider can search the web when the model does not know an answer; switch it on and test it later in Admin → Settings → AI.",
-  openrouter: "OpenRouter can search the web for any model, paid per search (also with free models); switch it on and test it later in Admin → Settings → AI.",
+  openai: "This provider can search the web when the model does not know an answer; switch it on and test it later in Admin → Metadata and AI.",
+  anthropic: "This provider can search the web when the model does not know an answer; switch it on and test it later in Admin → Metadata and AI.",
+  chatgpt: "This provider can search the web when the model does not know an answer; switch it on and test it later in Admin → Metadata and AI.",
+  openrouter: "OpenRouter can search the web for any model, paid per search (also with free models); switch it on and test it later in Admin → Metadata and AI.",
   foundry: "This provider has no web search of its own; the next screen offers one (SearXNG or Brave Search).",
   local: "A local model has no web search of its own; the next screen offers one (SearXNG or Brave Search).",
 };
@@ -464,7 +464,7 @@ export default function SetupWizard() {
         <div className="setup-card">
           <h1>{httpsNote.error ? t("HTTPS is not switched on") : t("HTTPS from the next start")}</h1>
           {httpsNote.error ? (
-            <div className="alert alert-error">{t("The certificate could not be made: {reason}. The app stays on plain http; set HTTPS up later in Admin → HTTPS.", { reason: httpsNote.error })}</div>
+            <div className="alert alert-error">{t("The certificate could not be made: {reason}. The app stays on plain http; set HTTPS up later in Admin → System → HTTPS.", { reason: httpsNote.error })}</div>
           ) : (
             <p className="setup-lead">{t("The certificate is made. This app does not run under its own start script, so it cannot restart by itself: after the next start of the container it opens at {url}.", { url: httpsNote.url })}</p>
           )}
@@ -594,7 +594,7 @@ export default function SetupWizard() {
             <p>{t("RealLibrary never changes your files: it does not edit, rename in place, convert or overwrite them. It moves files into place and catalogues them.")}</p>
             <p>{t("New files go into the Dump, an inbox: drop files there, the app proposes the library, series and name, you accept, and the file moves to its folder unchanged, byte for byte.")}</p>
             <p>{t("Removing something moves it to the trash; nothing is deleted unless you empty the trash.")}</p>
-            <p>{t("Moving from another RealLibrary? Finish this setup, then restore your backup in Admin → Backups (Upload a backup, then Restore); it replaces these settings and libraries.")}</p>
+            <p>{t("Moving from another RealLibrary? Finish this setup, then restore your backup in Admin → System → Backups (Upload a backup, then Restore); it replaces these settings and libraries.")}</p>
           </>
         ),
       };
@@ -841,7 +841,7 @@ export default function SetupWizard() {
         title: t("Find covers for audiobooks online?"),
         text: t("Audiobooks without a cover get one from a matching book or from the iTunes catalogue."),
         body: <YesNo label={t("Find covers for audiobooks online?")} value={d.covers} onChange={(v) => set({ covers: v })} />,
-        more: <p>{t("Videos: subtitles by speech recognition (Whisper) can be set up later in Admin → Settings.")}</p>,
+        more: <p>{t("Videos: subtitles by speech recognition (Whisper) can be set up later in Admin → Libraries.")}</p>,
       };
     return summaryScreen();
   }
@@ -1002,7 +1002,7 @@ export default function SetupWizard() {
           ]}
         />
       ),
-      more: <p>{t("What is sent: a short search query the AI writes from the file and series names (never the cover). The results (titles, addresses, short snippets) go to your AI. Searches count towards the daily limit in Admin → Settings → AI.")}</p>,
+      more: <p>{t("What is sent: a short search query the AI writes from the file and series names (never the cover). The results (titles, addresses, short snippets) go to your AI. Searches count towards the daily limit in Admin → Metadata and AI.")}</p>,
     };
   }
 
@@ -1031,7 +1031,7 @@ export default function SetupWizard() {
     const d = draft!;
     return {
       title: t("How do you open the app?"),
-      text: t("HTTPS encrypts the connection. Choose what fits; it can be changed later in Admin → HTTPS."),
+      text: t("HTTPS encrypts the connection. Choose what fits; it can be changed later in Admin → System → HTTPS."),
       body: (
         <>
         <Choice
@@ -1053,7 +1053,7 @@ export default function SetupWizard() {
       more: (
         <>
           <p>{t("The app's own certificate: made for the address in your browser now ({host}) and localhost, valid about two years. After Finish the app restarts and opens at the https address. Locked out? docker exec reallibrary python -m app.manage https off", { host: window.location.hostname })}</p>
-          <p>{t("Reverse proxy: also add the proxy's address under Admin → HTTPS → Trusted proxies, so the app knows the request came over https.")}</p>
+          <p>{t("Reverse proxy: also add the proxy's address under Admin → System → HTTPS → Trusted proxies, so the app knows the request came over https.")}</p>
           {!p?.https_supervised && <p className="warn-text">{t("This app does not run under its own start script (python -m app.serve), so it cannot switch to HTTPS by itself; the certificate is made and used at the next start that way.")}</p>}
         </>
       ),
@@ -1611,7 +1611,7 @@ function AiConnect({ draft, set }: { draft: Draft; set: (p: Partial<Draft>) => v
       <details className="setup-more">
         <summary>{t("What is sent and what it costs")}</summary>
         <p>{t("For each item: the file name, the folder, the page count, the metadata already known and, if you allow it, the cover image. Nothing else from your library.")}</p>
-        <p>{local ? t("A local AI costs nothing and nothing leaves your network.") : ai.kind === "chatgpt" ? t("Uses the limits of your ChatGPT plan.") : t("Online services bill per request; filling a big collection can cost a few dollars. Limits and prices are shown in Admin → Settings → AI.")}</p>
+        <p>{local ? t("A local AI costs nothing and nothing leaves your network.") : ai.kind === "chatgpt" ? t("Uses the limits of your ChatGPT plan.") : t("Online services bill per request; filling a big collection can cost a few dollars. Limits and prices are shown in Admin → Metadata and AI.")}</p>
       </details>
     </div>
   );

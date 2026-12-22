@@ -105,7 +105,7 @@ function fillAfterBanDetail(c: HealthCheck): string {
   const parts = [t("{n} comics", { n: c.count ?? 0 })];
   if (c.job === "running") parts.push(t("The job is running"));
   else if (c.job === "queued") parts.push(t("The job is waiting in the jobs list"));
-  else if (c.reason === "no_web") parts.push(t("No switched-on AI provider can search the web (Admin → Settings → AI: Web search, then Test web search)"));
+  else if (c.reason === "no_web") parts.push(t("No switched-on AI provider can search the web (Admin → Metadata and AI: Web search, then Test web search)"));
   else if (c.reason === "budget") parts.push(t("Today's web searches for this job are used up; it continues after midnight"));
   else if (c.due) parts.push(t("Continues by itself at {time}", { time: new Date(c.due * 1000).toLocaleString(locale()) }));
   return parts.join(" · ");
@@ -536,7 +536,7 @@ function Diagnostics() {
     }
     if (c.key === "backup" && c.age_days !== undefined) return c.age_days === 0 ? t("Today") : tn(c.age_days, "1 day ago", "{n} days ago");
     if (c.key === "chatgpt" || c.key === "comicvine_pause") return [t(c.detail), c.at && new Date(c.at * 1000).toLocaleString(locale())].filter(Boolean).join(" · ");
-    return t(c.detail); // fixed texts ("Admin → Backups → Back up now") have Polish entries; a path stays as it is
+    return t(c.detail); // fixed texts ("Admin → System → Backups → Back up now") have Polish entries; a path stays as it is
   };
 
   const problems = (checks ?? []).filter((c) => c.status !== "ok");

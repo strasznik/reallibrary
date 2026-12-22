@@ -74,7 +74,7 @@ export default function McpKeys() {
       <p className="small muted">
         {t("An AI app you run yourself (Claude Code, Codex CLI, LM Studio ...) can search your library, see what you read and, with a key that allows changes, edit it for you. Make a key for each app; it can be revoked at any time.")}
       </p>
-      {!data.enabled && <div className="alert alert-warn small">{t("The MCP endpoint is switched off (Admin → Settings → AI clients (MCP))")}</div>}
+      {!data.enabled && <div className="alert alert-warn small">{t("The MCP endpoint is switched off (Admin → Metadata and AI → AI clients (MCP))")}</div>}
       {!user.is_admin && (
         <p className="small muted">{t("Your key can change your own reading state, queue, favourites and shelves; editing metadata and tags needs an administrator's key.")}</p>
       )}

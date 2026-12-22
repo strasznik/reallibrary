@@ -69,7 +69,7 @@ export function CategoryAiReview() {
       <p className="muted small">
         {t("The AI proposes a category of this list for every new course in the Dump (from the names of the course, its lessons and attachments; never the videos). Here it can do the same for the courses without one. Nothing is changed until you accept; a rejected proposal is not made again.")}
       </p>
-      {!data.ai && <p className="small warn-text">{t("No AI provider is switched on (Admin → Settings → AI).")}</p>}
+      {!data.ai && <p className="small warn-text">{t("No AI provider is switched on (Admin → Metadata and AI).")}</p>}
       <div className="row gap-s wrap center-v">
         <button className="btn" disabled={busy || !data.ai || !data.eligible} onClick={() => queue(false)} data-testid="video-category-ai-queue">
           <Sparkles size={14} /> {tn(data.eligible, "Propose a category with AI for {n} course without one", "Propose categories with AI for {n} courses without one")}

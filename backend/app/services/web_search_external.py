@@ -155,7 +155,7 @@ def search(cfg: dict, query: str, *, client=None) -> list[dict]:
     if not query:
         raise ExternalSearchError("Empty search query")
     if not configured(cfg):
-        raise ExternalSearchError("No web search service is set up (Admin → Settings → AI → Web search)")
+        raise ExternalSearchError("No web search service is set up (Admin → Metadata and AI → Web search)")
     get = (client or httpx).get
     if cfg["kind"] == "searxng":
         url = cfg["url"].rstrip("/") + "/search"

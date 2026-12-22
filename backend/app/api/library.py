@@ -2316,7 +2316,7 @@ def classify_books(body: BookClassifyIn, db: Session = Depends(get_db), user: Us
     from ..services.ai_fill import providers_for
 
     if not providers_for(db):
-        raise HTTPException(400, "No AI configured or switched on (Admin → Settings → AI)")
+        raise HTTPException(400, "No AI configured or switched on (Admin → Metadata and AI)")
     return {"job_id": book_classify.queue(db, again=body.again)}
 
 
@@ -2329,7 +2329,7 @@ def classify_dump_books(db: Session = Depends(get_db), user: User = Depends(requ
     from ..services.ai_fill import providers_for
 
     if not providers_for(db):
-        raise HTTPException(400, "No AI configured or switched on (Admin → Settings → AI)")
+        raise HTTPException(400, "No AI configured or switched on (Admin → Metadata and AI)")
     if not book_types.type_list(db):
         raise HTTPException(400, "No book types yet (Admin → Libraries → Book types)")
     return {"job_id": dump_book_types.queue(db)}

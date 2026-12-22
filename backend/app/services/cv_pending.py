@@ -40,7 +40,7 @@ BATCH = 10  # comics per run: about 40 ComicVine requests, well inside the hourl
 NOTHING, OFF, PAUSED, NO_AI = "nothing", "off", "paused", "no_ai"
 REASONS = {
     NOTHING: "No comic waits for ComicVine",
-    OFF: "ComicVine is not used automatically (Admin → Settings → Where the data comes from) or has no key",
+    OFF: "ComicVine is not used automatically (Admin → Technical settings) or has no key",
     PAUSED: "ComicVine is paused or its key was rejected",
     NO_AI: "The AI fill is off or no AI provider is switched on (the AI picks the book among ComicVine's results)",
 }

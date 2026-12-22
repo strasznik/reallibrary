@@ -2,26 +2,28 @@
 // (Node 24 runs the TypeScript module directly: its types are stripped.)
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { ADMIN_GROUPS, ADMIN_REDIRECTS, adminHref, currentSection, MOVED_ANCHORS, movedTo, TOOL_GROUPS } from "../src/adminMenu.ts";
+import { ADMIN_GROUPS, ADMIN_REDIRECTS, adminHref, currentSection, HIDDEN_SECTIONS, MOVED_ANCHORS, movedTo, TOOL_GROUPS } from "../src/adminMenu.ts";
 
 const paths = ADMIN_GROUPS.flatMap((g) => g.items.map((i) => i.path));
 // every section in exactly one group
 assert.equal(new Set(paths).size, paths.length, `a section is in two groups: ${paths}`);
-assert.deepEqual(ADMIN_GROUPS.map((g) => g.label), ["Library", "Work and status", "System", "Account"]);
-// 0.48: 9 sections; 0.74: + Tools in "Work and status"
+assert.deepEqual(ADMIN_GROUPS.map((g) => g.label), ["Settings", "Work"]);
 assert.deepEqual(ADMIN_GROUPS.map((g) => g.items.map((i) => i.path)),
-  [["", "libraries", "search"], ["tools", "jobs", "diagnostics"], ["backups", "https", "updates"], ["users"]]);
+  [["", "libraries", "files", "metadata", "look", "system", "users"], ["tools", "jobs", "diagnostics", "updates"]]);
+for (const h of HIDDEN_SECTIONS) assert.ok(!paths.includes(h) && currentSection(`/admin/${h}`) === h);
 
-// every address of the 14 tabs before 0.48 still leads somewhere: a section, or a redirect to one
+// every address of the earlier menus still leads somewhere: a section, or a redirect to one
 const OLD = ["", "updates", "history", "libraries", "naming", "search", "backups", "https", "convert", "users", "jobs",
-  "system", "diagnostics", "password"];
+  "system", "diagnostics", "password", "tools"];
 for (const old of OLD) assert.ok(paths.includes(old) !== (old in ADMIN_REDIRECTS), `"${old}": a section or a redirect, not both`);
 assert.deepEqual(ADMIN_REDIRECTS, {
   naming: { path: "libraries", hash: "#naming" },
   convert: { path: "tools", hash: "#convert" },
-  system: { path: "diagnostics", hash: "#stats" },
   history: { path: "updates", hash: "#history" },
   password: { path: "users", hash: "#password" },
+  search: { path: "look", hash: "#search" },
+  backups: { path: "system", hash: "#backups" },
+  https: { path: "system", hash: "#https" },
 });
 
 // every menu entry has a route in AdminPage.tsx, and every route there is in the menu
@@ -32,7 +34,7 @@ const admin = [page, ...readdirSync(adminDir).filter((f) => /\.tsx?$/.test(f)).s
 const routes = new Set([...page.matchAll(/<Route\s+path="([\w-]+)"/g)].map((m) => m[1]));
 if (/<Route\s+index\b/.test(page)) routes.add("");
 for (const p of paths) assert.ok(routes.has(p), `menu entry without a route: "${p}"`);
-for (const r of routes) assert.ok(paths.includes(r), `route not in the menu: "${r}"`);
+for (const r of routes) assert.ok(paths.includes(r) || HIDDEN_SECTIONS.includes(r), `route not in the menu: "${r}"`);
 // the redirects are routes too, and each lands on a section of the menu holding the element its hash names
 assert.match(page, /Object\.entries\(ADMIN_REDIRECTS\)\.map\(/);
 for (const [from, to] of Object.entries(ADMIN_REDIRECTS)) {
@@ -44,7 +46,10 @@ for (const [from, to] of Object.entries(ADMIN_REDIRECTS)) {
 // every label is translated (the menu calls t() with a variable, so npm run i18n:check does not see them)
 const pl = readFileSync(new URL("../src/locales/pl.ts", import.meta.url), "utf8");
 const known = new Set([...pl.matchAll(/^\s*(?:"((?:[^"\\]|\\.)*)"|([A-Za-z_]\w*))\s*:/gm)].map((m) => m[1] ?? m[2]));
-for (const label of [...ADMIN_GROUPS.map((g) => g.label), ...ADMIN_GROUPS.flatMap((g) => g.items.map((i) => i.label))])
+const overview = readFileSync(new URL("Overview.tsx", adminDir), "utf8");
+const holds = Object.fromEntries([...overview.slice(overview.indexOf("PAGE_HOLDS")).matchAll(/^  (\w+): "([^"]+)",$/gm)].map((m) => [m[1], m[2]]));
+assert.deepEqual(Object.keys(holds), ADMIN_GROUPS[0].items.map((i) => i.path).filter(Boolean)); // the Overview names every page
+for (const label of [...Object.values(holds), ...ADMIN_GROUPS.map((g) => g.label), ...ADMIN_GROUPS.flatMap((g) => g.items.map((i) => i.label))])
   assert.ok(known.has(label), `no Polish for "${label}"`);
 
 assert.equal(adminHref(""), "/admin");
@@ -80,6 +85,6 @@ for (const [path, hash] of [["/admin/jobs", "#convert"], ["/admin/diagnostics", 
   assert.deepEqual(movedTo(path, hash), { path: "tools", hash });
 assert.equal(movedTo("/admin/libraries", "#naming"), null); // the templates stay in Libraries
 assert.equal(movedTo("/admin/diagnostics", "#unreadable"), null); // the unreadable files stay in Diagnostics
-assert.equal(movedTo("/admin", "#maintenance"), null); // Settings anchors are Settings' own (settingsRegistry.ts)
+assert.equal(movedTo("/admin", "#maintenance"), null); // the settings' own anchors are settingsRegistry.ts's
 assert.equal(movedTo("/admin/diagnostics", ""), null);
 console.log("admin menu: ok");

@@ -168,7 +168,7 @@ export default function ComicPage() {
   const replace = async (file: File) => {
     const tooBig = tooBigToUpload(file, auth?.max_upload_gb);
     if (tooBig) {
-      toast(t("Larger than the upload limit ({size}, Admin → Settings)", { size: tooBig }), "error");
+      toast(t("Larger than the upload limit ({size}, Admin → Files and disks)", { size: tooBig }), "error");
       return;
     }
     setReplacing(0);

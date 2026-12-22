@@ -828,10 +828,10 @@ def provider_settings(db: Session, provider_id: str | None, *, allow_disabled: b
         if chosen is None:
             raise AIError("Unknown AI provider")
         if not allow_disabled and not provider_enabled(chosen):
-            raise AIError("This AI provider is switched off (Admin → Settings → AI)")
+            raise AIError("This AI provider is switched off (Admin → Metadata and AI)")
     elif not providers:
-        raise AIError("All AI providers are switched off (Admin → Settings → AI)" if ai_providers(db)
-                      else "AI is not configured (Admin → Settings → AI)")
+        raise AIError("All AI providers are switched off (Admin → Metadata and AI)" if ai_providers(db)
+                      else "AI is not configured (Admin → Metadata and AI)")
     else:
         chosen = providers[0]  # the highest priority
     return _settings_of(db, chosen)

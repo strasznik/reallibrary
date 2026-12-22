@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import Modal from "./Modal";
 import { useToast } from "./Toast";
 
-/** Human names of the provider kinds (Admin → Settings → AI and the chooser). */
+/** Human names of the provider kinds (Admin → Metadata and AI and the chooser). */
 export const AI_KIND_LABELS: Record<AiProviderBrief["kind"], string> = {
   local: "Local model (Ollama, LM Studio…)",
   anthropic: "Anthropic (Claude) — API key",
@@ -25,7 +25,7 @@ export const AUTO_PROVIDER = "auto";
 
 /**
  * `useAiProvider()` → `pick()`: the id of the AI provider to use for the next AI action. One switched-on
- * provider: its id. Several: "auto" (the priority order set in Admin → Settings → AI), or, when the admin asked
+ * provider: its id. Several: "auto" (the priority order set in Admin → Metadata and AI), or, when the admin asked
  * for it ("Ask which AI to use"), the one picked in "Which AI should do this?". None: says so and resolves to
  * null (as does Cancel). Pass the id as `?provider=`.
  */
@@ -41,7 +41,7 @@ export function AiProviderChooser({ children }: { children: ReactNode }) {
 
   const pick = useCallback<Pick>(() => {
     if (!providers.length) {
-      toast(t("AI is not configured (Admin → Settings → AI)"), "error");
+      toast(t("AI is not configured (Admin → Metadata and AI)"), "error");
       return Promise.resolve(null);
     }
     if (providers.length === 1) return Promise.resolve(providers[0].id);

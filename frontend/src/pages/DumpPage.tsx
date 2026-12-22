@@ -550,7 +550,7 @@ export default function DumpPage() {
       const tooBig = tooBigToUpload(f, auth?.max_upload_gb);
       if (tooBig) {
         setUploads((u) =>
-          u.map((x, j) => (j === idx ? { ...x, error: t("Larger than the upload limit ({size}, Admin → Settings)", { size: tooBig }) } : x)),
+          u.map((x, j) => (j === idx ? { ...x, error: t("Larger than the upload limit ({size}, Admin → Files and disks)", { size: tooBig }) } : x)),
         );
         continue;
       }

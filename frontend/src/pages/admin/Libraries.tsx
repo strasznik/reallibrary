@@ -1,18 +1,18 @@
-// Admin -> Libraries (moved out of pages/AdminPage.tsx in 0.90, a chunk loaded on first use): the libraries, book
-// types, video categories, covers and subtitles, and Naming ("#naming", the old /admin/naming).
+// Admin -> Libraries: the libraries, then folded what belongs to one kind of them: naming ("#naming", the old
+// /admin/naming), book types, video categories, covers and subtitles, articles and YouTube.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ChevronDown, ChevronUp, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import LibraryIcon from "../../components/LibraryIcon";
 import { useEffect, useState } from "react";
-import { NavLink } from "react-router";
 import { api, type AdminLibrary, type Settings } from "../../api";
 import { Confirm } from "../../components/Modal";
 import { useRun } from "../../components/Toast";
 import { t, tn } from "../../i18n";
 import { cx } from "../../util";
-import { NumberSetting, reg, Toggle, useSettings } from "../../components/SettingControls";
+import { Fold, NumberSetting, reg, Toggle, useSettings } from "../../components/SettingControls";
 import BookTypesPanel from "../../components/BookTypesPanel";
 import VideoCategoriesPanel from "../../components/VideoCategoriesPanel";
+import WatchLaterSettings from "../../components/WatchLaterSettings";
 import WhisperPanel from "../../components/WhisperPanel";
 import VideoCoversPanel from "../../components/VideoCoversPanel";
 import { MoveDialog, MovePanel, useLibraryMoves } from "../../components/LibraryMovePanel";
@@ -63,7 +63,7 @@ function Libraries() {
   };
 
   return (
-    <div className="settings">
+    <>
       <section className="panel" id="library-move">
         <div className="panel-title">{t("Libraries")}</div>
         <p className="muted small">
@@ -114,7 +114,7 @@ function Libraries() {
           })}
         </div>
       </section>
-      <section className="panel">
+      <section className="panel" id="add-library">
         <div className="panel-title">{t("Add library")}</div>
         <div className="form-grid">
           <label className="field">
@@ -157,7 +157,7 @@ function Libraries() {
         {form.kind === "watch_later" && (
           <div className="alert small" id="watch-later" data-testid="watch-later-warning">
             <p><b>{t("Experimental: the YouTube section downloads videos from YouTube.")}</b></p>
-            <p>{t("An administrator saves a YouTube video (its address, or the “Save to RealLibrary” button on the video) and the server downloads it with yt-dlp, with its subtitles, into this library (one per install, always organised by the app). Downloading this way may be against YouTube's terms of service and, depending on the video and where you live, the law: check both. You are responsible for using it. Adding the library switches the downloads on (Admin → Settings → YouTube turns them off).")}</p>
+            <p>{t("An administrator saves a YouTube video (its address, or the “Save to RealLibrary” button on the video) and the server downloads it with yt-dlp, with its subtitles, into this library (one per install, always organised by the app). Downloading this way may be against YouTube's terms of service and, depending on the video and where you live, the law: check both. You are responsible for using it. Adding the library switches the downloads on (“Articles and YouTube” on this page turns them off).")}</p>
           </div>
         )}
         <p className="small muted" id="podcasts">
@@ -207,7 +207,7 @@ function Libraries() {
       )}
       {trashWarning && trashWarning.length > 0 && (
         <div className="alert alert-warn small" data-testid="trash-other-disk">
-          {t("The trash folder is on another disk than {names}: moving their files to the trash copies them (slower) instead of a rename. Choose a trash folder on that disk in the Trash section below.", { names: trashWarning.join(", ") })}
+          {t("The trash folder is on another disk than {names}: moving their files to the trash copies them (slower) instead of a rename. Choose a trash folder on that disk in Admin → Files and disks → Trash.", { names: trashWarning.join(", ") })}
         </div>
       )}
       {s && libs?.some((l) => l.mode === "in_place") && (
@@ -215,30 +215,10 @@ function Libraries() {
           <div className="panel-title">{t("In-place libraries")}</div>
           <p className="muted small">{t("An in-place library is only read: nothing in its folder is created, renamed, moved or deleted. Changes made outside the app are noticed by change events where the file system delivers them; elsewhere (network shares, FUSE mounts) by a light listing on a schedule and at night. “Scan now” checks a library at once.")}</p>
           <NumberSetting
-            {...reg("in_place_check_hours", "libraries")}
+            {...reg("in_place_check_hours")}
             value={s.in_place_check_hours}
             suffix={t("hours")}
             onSave={(v) => save({ in_place_check_hours: v })}
-          />
-        </section>
-      )}
-      {s && (
-        <section className="panel" id="trash">
-          <div className="panel-title">{t("Trash")}</div>
-          <p className="muted small">
-            {t("Removed files go here first and stay until you delete them or empty the trash. An optional retention period deletes them on its own.")}{" "}
-            <NavLink to="/trash">{t("Open the trash")}</NavLink>
-          </p>
-          <label className="field" id="set-trash_path">
-            <span>{t("Trash folder")}</span>
-            <input className="wide" defaultValue={s.trash_path} onBlur={(e) => e.target.value !== s.trash_path && save({ trash_path: e.target.value })} />
-          </label>
-          {/* 0.74: the same setting as Settings -> Basic -> Trash */}
-          <NumberSetting
-            {...reg("trash_retention_days", "libraries")}
-            value={s.trash_retention_days}
-            suffix={t("days")}
-            onSave={(v) => save({ trash_retention_days: v })}
           />
         </section>
       )}
@@ -253,7 +233,7 @@ function Libraries() {
           onClose={() => setRemoving(null)}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -425,11 +405,11 @@ function Naming() {
   const set = (k: keyof Settings) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
 
   return (
-    <div className="settings">
+    <>
       <section className="panel">
         <div className="panel-title">{t("Organizing templates (Dump → library)")}</div>
         <Toggle
-          {...reg("rename_files", "libraries")}
+          {...reg("rename_files")}
           checked={s.rename_files}
           onChange={(v) => save({ rename_files: v })}
         />
@@ -511,22 +491,43 @@ function Naming() {
           }
         />
       </section>
-    </div>
+    </>
   );
 }
 
-/** /admin/libraries: the libraries, then the book and video panels, then Naming ("#naming"). */
-export default function LibrariesSection() {
+/** What the server fetches from the internet for you: saved pages, and videos from YouTube (EXPERIMENTAL). */
+function Saving() {
+  const { settings: s, save } = useSettings();
+  if (!s) return <div className="page-loading" />;
   return (
     <>
-      <Libraries />
-      <BookTypesPanel />
-      <VideoCategoriesPanel />
-      <VideoCoversPanel />
-      <WhisperPanel />
-      <div id="naming" className="admin-section">
-        <Naming />
-      </div>
+      <Toggle {...reg("article_fetch")} checked={s.article_fetch !== false} onChange={(v) => save({ article_fetch: v })} />
+      <div className="settings-subtitle">{t("YouTube (experimental)")}</div>
+      <WatchLaterSettings s={s} save={save} />
     </>
+  );
+}
+
+const NAMING_HOLDS = ["set-rename_files", "set-folder_template", "set-folder_template_book", "set-folder_template_book_single", "set-file_template_comic", "set-file_template_manga", "set-issue_padding", "set-manga_publishers"];
+
+export default function LibrariesSection() {
+  return (
+    <div className="settings">
+      <Libraries />
+      <Fold id="naming" label={t("Folder and file names")} holds={NAMING_HOLDS}>
+        <Naming />
+      </Fold>
+      <Fold id="fold-book-types" label={t("Book types")} holds={["book-types"]}>
+        <BookTypesPanel />
+      </Fold>
+      <Fold id="fold-video" label={t("Video courses")} holds={["video-categories", "video-covers", "whisper"]}>
+        <VideoCategoriesPanel />
+        <VideoCoversPanel />
+        <WhisperPanel />
+      </Fold>
+      <Fold id="saving" label={t("Articles and YouTube")}>
+        <Saving />
+      </Fold>
+    </div>
   );
 }

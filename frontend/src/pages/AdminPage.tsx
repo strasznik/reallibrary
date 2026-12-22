@@ -6,16 +6,19 @@ import { PageLoading } from "../App";
 import { chunk } from "../chunkReload";
 import { t } from "../i18n";
 import SettingsSearch from "../components/SettingsSearch";
-import { ADMIN_GROUPS, ADMIN_REDIRECTS, adminHref, currentSection, movedTo } from "../adminMenu";
+import { ADMIN_GROUPS, ADMIN_REDIRECTS, adminHref, currentSection, HIDDEN_SECTIONS, movedTo } from "../adminMenu";
+import { anchorTarget } from "../settingsRegistry";
 
-const GeneralSettings = lazy(() => chunk(import("./admin/Settings")));
+const OverviewSection = lazy(() => chunk(import("./admin/Overview")));
 const LibrariesSection = lazy(() => chunk(import("./admin/Libraries")));
-const SearchLinksEditor = lazy(() => chunk(import("./admin/SearchLinks")));
+const FilesSection = lazy(() => chunk(import("./admin/Files")));
+const MetadataSection = lazy(() => chunk(import("./admin/Metadata")));
+const LookSection = lazy(() => chunk(import("./admin/Look")));
+const SystemSection = lazy(() => chunk(import("./admin/System")));
+const TechnicalSection = lazy(() => chunk(import("./admin/Technical")));
 const Tools = lazy(() => chunk(import("./admin/Tools")));
 const Jobs = lazy(() => chunk(import("./admin/Jobs")));
 const DiagnosticsSection = lazy(() => chunk(import("./admin/Diagnostics")));
-const Backups = lazy(() => chunk(import("./admin/Backups")));
-const Https = lazy(() => chunk(import("./admin/Https")));
 const UpdatesSection = lazy(() => chunk(import("./admin/Updates")));
 const UsersSection = lazy(() => chunk(import("./admin/Users")));
 
@@ -41,7 +44,7 @@ function AdminMenu() {
         ))}
       </nav>
       <div className="admin-menu-select">
-        <select aria-label={t("Admin panel")} value={current ?? ""} onChange={(e) => navigate(adminHref(e.target.value))}>
+        <select aria-label={t("Admin panel")} value={current && !HIDDEN_SECTIONS.includes(current) ? current : ""} onChange={(e) => navigate(adminHref(e.target.value))}>
           {ADMIN_GROUPS.map((g) => (
             <optgroup key={g.label} label={t(g.label)}>
               {g.items.map((i) => (
@@ -57,35 +60,43 @@ function AdminMenu() {
   );
 }
 
-/** 0.48: "/admin/users#password" and the other joined sections, 0.74: every anchor of a tab other than Settings (the
- *  tools, the settings search's "#set-..." on Libraries, Backups, ...): scrolled to once the element is there and the
- *  content above it stopped moving (its lists load one after another). Settings scrolls to its own anchors (it first
- *  opens the group holding one). An action that moved to Tools (``movedTo``: "/admin/diagnostics#missing", ...) is
- *  redirected there first. */
+/** An address of a page that became a part of another one. Its own "#anchor" is kept. */
+function OldAddress({ path, hash }: { path: string; hash: string }) {
+  const at = useLocation();
+  return <Navigate to={{ pathname: adminHref(path), hash: at.hash || hash }} state={at.state} replace />;
+}
+
+/** Every "#anchor" of the panel: a setting that lives on another page now, or an action that moved to Tools, is opened
+ *  there; then the element is scrolled to once it is there and the content above it stopped moving (the lists load one
+ *  after another; a folded part opens by itself, see Fold). */
 function useScrollToHash() {
   const { pathname, hash, state } = useLocation();
   const navigate = useNavigate();
   useEffect(() => {
+    const section = currentSection(pathname);
+    if (section === null) return; // an old address: redirected first
+    const raw = decodeURIComponent(hash.slice(1));
+    const setting = anchorTarget(hash);
     const moved = movedTo(pathname, hash);
-    if (moved) {
-      navigate({ pathname: adminHref(moved.path), hash: moved.hash }, { replace: true });
+    const to = moved ?? (setting && (setting.path !== section || setting.id !== raw) ? { path: setting.path, hash: `#${setting.id}` } : null);
+    if (to) {
+      navigate({ pathname: adminHref(to.path), hash: to.hash }, { replace: true, state });
       return;
     }
-    const id = decodeURIComponent(hash.slice(1));
-    if (!id || currentSection(pathname) === "") return;
+    if (!raw) return;
     let last: number | null = null;
     let still = 0;
     let tries = 0;
     const timer = window.setInterval(() => {
       tries += 1;
-      const el = document.getElementById(id);
+      const el = document.getElementById(raw);
       const top = el ? el.getBoundingClientRect().top + window.scrollY : null;
       still = top !== null && top === last ? still + 1 : 0;
       last = top;
       if ((el && still >= 3) || tries > 80) {
         window.clearInterval(timer);
         el?.scrollIntoView({ behavior: "smooth", block: "start" });
-        if (el && id.startsWith("set-")) {
+        if (el && setting) {
           el.classList.add("flash");
           window.setTimeout(() => el.classList.remove("flash"), 2200);
         }
@@ -109,18 +120,20 @@ export default function AdminPage() {
         <div className="admin-content">
           <Suspense fallback={<PageLoading />}>
             <Routes>
-              <Route index element={<GeneralSettings />} />
+              <Route index element={<OverviewSection />} />
               <Route path="libraries" element={<LibrariesSection />} />
-              <Route path="search" element={<SearchLinksEditor />} />
+              <Route path="files" element={<FilesSection />} />
+              <Route path="metadata" element={<MetadataSection />} />
+              <Route path="look" element={<LookSection />} />
+              <Route path="system" element={<SystemSection />} />
+              <Route path="technical" element={<TechnicalSection />} />
               <Route path="tools" element={<Tools />} />
               <Route path="jobs" element={<Jobs />} />
               <Route path="diagnostics" element={<DiagnosticsSection />} />
-              <Route path="backups" element={<Backups />} />
-              <Route path="https" element={<Https />} />
               <Route path="updates" element={<UpdatesSection />} />
               <Route path="users" element={<UsersSection />} />
               {Object.entries(ADMIN_REDIRECTS).map(([from, to]) => (
-                <Route key={from} path={from} element={<Navigate to={{ pathname: adminHref(to.path), hash: to.hash }} replace />} />
+                <Route key={from} path={from} element={<OldAddress path={to.path} hash={to.hash} />} />
               ))}
             </Routes>
           </Suspense>

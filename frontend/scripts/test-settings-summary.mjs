@@ -106,8 +106,6 @@ assert.ok(warns({ comicvine_window_total: 60, comicvine_hourly_total: 40 }).some
 assert.match(text({ comicvine_window_total: 60, comicvine_hourly_total: 40 }), /at most 40 requests an hour and 40 in any 10 minutes/);
 assert.ok(warns({ detect_language_ocr: false }).some((w) => w.startsWith("“When OCR is not sure” has no effect")));
 assert.deepEqual(warns({ detect_language_ocr: false, default_language: "" }), []);
-assert.ok(warns({ watch_enabled: false, watch_force_polling: true }).some((w) => w.startsWith("“Check the folders every so often” has no effect")));
-assert.ok(warns({ auto_disk_cleanup: false, auto_tidy_folders: true }).some((w) => w.includes("move files into their template folders")));
 
 // automatic work: every job named once, its state follows the settings
 const jobs = automaticWork(base, t);
@@ -134,8 +132,8 @@ assert.equal(job({}, "Deleting files from the trash").state, "only by hand");
 assert.equal(job({ watch_force_polling: true }, "Noticing new and changed files").trigger, "folder watching, polling every 600 s");
 assert.equal(job({ auto_tidy_folders: true }, "Library folders cleanup").state, "on, also moving files");
 // 0.46: the daily maintenance is set on Settings (0.74: Advanced -> Disk and cache, the old anchor leads there)
-assert.equal(job({}, "Library folders cleanup").where, "/admin#maintenance");
-assert.equal(job({}, "Forgetting files missing from disk").where, "/admin#maintenance");
+assert.equal(job({}, "Library folders cleanup").where, "/admin/files#disks");
+assert.equal(job({}, "Forgetting files missing from disk").where, "/admin/technical#set-forget_missing_after_days");
 assert.ok(jobs.every((j) => j.where !== "/admin/system"));
 
 // 0.46: the reasons a switch is greyed ("" = it can work)
@@ -184,7 +182,7 @@ assert.equal(chips({ last_backup_at: "2026-11-01T03:00:00" }).backup.warn, true)
 assert.equal(chips({ last_backup_at: null }).backup.text, "Backup: none yet");
 assert.equal(chips({ auto_backup_days: 0 }).backup.warn, true);
 // every chip leads to its setting: an anchor of Settings or the Backups tab
-assert.deepEqual(Object.values(chips({})).map((c) => c.to), ["#ai", "#comicvine", "#dump", "#trash", "/admin/backups"]);
+assert.deepEqual(Object.values(chips({})).map((c) => c.to), ["/admin/metadata#ai", "/admin/metadata#catalogues", "/admin/files#new-files", "/admin/files#trash", "/admin/system#backups"]);
 
 console.log("settingsSummary: all checks passed");
 

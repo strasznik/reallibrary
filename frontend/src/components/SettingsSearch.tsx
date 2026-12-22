@@ -1,18 +1,19 @@
 // "Search in settings": one component for the field in the Admin panel's header (every Admin tab) and for the search
 // dialog opened with Ctrl+K / Cmd+K / "/" from any page (SettingsPalette). The matching and ranking live in
-// settingsRegistry.ts; a chosen hit opens its Admin tab and scrolls to the setting (AdminPage / Settings).
+// settingsRegistry.ts; a chosen hit opens its Admin page and scrolls to the setting (AdminPage).
 import { Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
+import { ADMIN_GROUPS } from "../adminMenu";
 import { t } from "../i18n";
 import { searchSettings, type SearchHit } from "../settingsRegistry";
 import { moveActive, shortcutLabel } from "../settingsPalette";
 import { cx } from "../util";
 
+/** "Files and disks › Disks and cleaning up": the page and the section, once when they have one name */
 export function hitPlace(h: SearchHit): string {
-  return h.section.view
-    ? `${t("Settings")} › ${h.section.view === "basic" ? t("Basic") : t("Advanced")} › ${t(h.section.label)}`
-    : t(h.section.label);
+  const page = ADMIN_GROUPS.flatMap((g) => g.items).find((i) => i.path === h.section.path);
+  return [...new Set([page && t(page.label), t(h.section.label)])].filter(Boolean).join(" › ");
 }
 
 export default function SettingsSearch({ variant = "header", onDone }: { variant?: "header" | "palette"; onDone?: () => void }) {

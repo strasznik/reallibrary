@@ -65,7 +65,7 @@ assert.equal(jobMessage("Dump book types: 3 books asked, 2 got a type from the A
 assert.equal(jobMessage("Run check of Dump frames: 2 one run, 1 several runs, 0 unsure (of 3)", tPl),
   "Sprawdzenie runów ramek w Dump: jeden run: 2, kilka runów: 1, niepewne: 0 (z 3)");
 // a text part is translated when it is a known sentence; the ComicVine switch text has its own entry
-const off = "ComicVine is not used automatically (Admin → Settings → Where the data comes from: “Use ComicVine automatically”)";
+const off = "ComicVine is not used automatically (Admin → Technical settings: “Use ComicVine automatically”)";
 assert.equal(jobMessage(`Not run: ${off}`, tPl), `Nie uruchomiono: ${pl[off]}`);
 // a stop message holding pieces translated already (they are put back inside it)
 assert.equal(jobMessage("Stopped after 3 AI errors in a row: timeout (filled 2, 1 failed)", tPl),

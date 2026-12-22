@@ -22,10 +22,10 @@ for (const cap of ["ai", "comicvine", "subtitles"]) {
   assert.equal(admin.hint, SETUP_HINT[cap]);
   assert.equal(admin.to, SETUP_LINK[cap]);
 }
-assert.match(SETUP_HINT.ai, /AI providers/);
+assert.match(SETUP_HINT.ai, /Metadata and AI/);
 assert.match(SETUP_HINT.comicvine, /ComicVine/);
 assert.match(SETUP_HINT.subtitles, /Whisper/);
-assert.equal(SETUP_LINK.ai, "/admin#ai");
+assert.equal(SETUP_LINK.ai, "/admin/metadata#ai");
 assert.equal(SETUP_LINK.subtitles, "/admin/libraries#whisper");
 
 // the hint is translated by the caller's t

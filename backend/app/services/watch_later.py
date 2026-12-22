@@ -94,7 +94,7 @@ COOKIE_DOMAINS = ("youtube.com", "google.com")  # the only lines of an uploaded 
 
 NOT_FOUND = "Video not found"
 NO_LIBRARY = "There is no YouTube library: an administrator adds one in Admin → Libraries"
-DOWNLOAD_OFF = "Downloading videos is switched off (Admin → Settings → YouTube)"
+DOWNLOAD_OFF = "Downloading videos is switched off (Admin → Libraries → Articles and YouTube)"
 IN_PLACE_REFUSED = "A YouTube library is always managed: the app writes every video it downloads into it"
 ONE_LIBRARY = "There is a YouTube library already"
 ADMIN_ONLY = "Only an administrator can download videos"
@@ -106,7 +106,7 @@ PLAYLIST_REFUSED = "Playlists are not downloaded: open one video of it and save 
 CHANNEL_REFUSED = "Channels are not downloaded: open one video and save its address"
 PLAYLIST_IGNORED = "Only this video is saved, not the playlist it was opened from"
 LIVE_REFUSED = "Live streams and premieres that have not started cannot be saved"
-TOO_BIG = "The video is bigger than the size cap ({size} MB, Admin → Settings → YouTube)"
+TOO_BIG = "The video is bigger than the size cap ({size} MB, Admin → Libraries → Articles and YouTube)"
 NO_ROOM = "Not enough free space on the library's disk for this video (about {size} MB needed)"
 NO_FILE = "yt-dlp finished without a video file"
 INTERRUPTED = "The download was interrupted (the app stopped): press Retry"

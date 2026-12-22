@@ -61,7 +61,7 @@ NO_TEXT = "No text was found in this PDF: it cannot be made into an EPUB"
 HAS_EPUB = "This book already has an EPUB: confirm to add the copy as another quality version"
 RUNNING = "An EPUB copy of this book is being made already"
 GONE = "The PDF changed or is gone since the job started; nothing was added"
-NO_AI = "AI is not configured (Admin → Settings → AI)"
+NO_AI = "AI is not configured (Admin → Metadata and AI)"
 
 
 class PdfEpubError(Exception):

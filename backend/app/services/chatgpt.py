@@ -207,7 +207,7 @@ def access_token(db: Session, min_valid: int = 60) -> str:
         return token
     refresh, client_id = _get(db, "_chatgpt_refresh_token"), _get(db, "_chatgpt_client_id")
     if not refresh or not client_id:
-        raise ChatGPTError("Not connected to ChatGPT (Admin → Settings → AI)")
+        raise ChatGPTError("Not connected to ChatGPT (Admin → Metadata and AI)")
     body = {"grant_type": "refresh_token", "client_id": client_id, "refresh_token": refresh, "resource": RESOURCE}
     try:
         resp = httpx.post(TOKEN_URL, data=body, timeout=30)

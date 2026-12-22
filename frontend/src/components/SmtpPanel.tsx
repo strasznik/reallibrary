@@ -1,4 +1,4 @@
-// 0.56: Admin -> Settings -> E-mail (#email): the SMTP server "Send to Kindle" mails books through. The password is
+// 0.56: Admin -> System -> E-mail (#email): the SMTP server "Send to Kindle" mails books through. The password is
 // never sent back (password_set only): an empty field keeps the stored one, "Remove the password" clears it.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Mail, Send } from "lucide-react";
@@ -44,7 +44,7 @@ export default function SmtpPanel() {
   };
 
   return (
-    <section className="panel admin-section">
+    <section className="panel">
       <div className="panel-title">
         <Mail size={16} /> {t("E-mail (Send to Kindle)")}
       </div>

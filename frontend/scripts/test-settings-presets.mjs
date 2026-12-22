@@ -1,4 +1,4 @@
-// 0.74: checks src/settingsPresets.ts (Admin -> Settings -> Basic, "Automatic filling of new items").
+// 0.74: checks src/settingsPresets.ts (Admin -> Metadata and AI, "Automatic filling of new items").
 // Run: node scripts/test-settings-presets.mjs (Node 24 runs the TypeScript module directly: its types are stripped.)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

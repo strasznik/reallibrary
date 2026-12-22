@@ -1,7 +1,7 @@
-// 0.48: the Admin panel's sections as a grouped side menu (a select on a phone) instead of one
-// row of tabs; 14 sections became 9 (Naming under Libraries, CBR -> CBZ under Jobs, Statistics atop
-// Diagnostics, Version history under Updates, Change password under Users; the old addresses redirect).
-// 0.74: a 10th section, Tools, holds every one-off action (TOOL_GROUPS); the old anchors of the
+// The Admin panel's sections as a grouped side menu (a select on a phone): the settings, one page per topic, and the
+// work (tools, jobs, diagnostics). Sections that were pages of their own (Search links, Backups, HTTPS, Naming, ...) are
+// parts of these; the old addresses redirect.
+// 0.74: Tools holds every one-off action (TOOL_GROUPS); the old anchors of the
 // actions lead there (MOVED_ANCHORS, movedTo). Pure data, so scripts/test-admin-menu.mjs checks that every section is
 // in exactly one group and every action in exactly one tool group.
 
@@ -18,52 +18,49 @@ export interface AdminGroup {
 
 export const ADMIN_GROUPS: AdminGroup[] = [
   {
-    label: "Library",
+    label: "Settings",
     items: [
-      { path: "", label: "Settings" },
-      { path: "libraries", label: "Libraries" }, // + Naming (#naming)
-      { path: "search", label: "Search links" },
+      { path: "", label: "Overview" }, // what works now, what is where, the way to the technical settings
+      { path: "libraries", label: "Libraries" }, // + Naming (#naming), articles and YouTube (#saving)
+      { path: "files", label: "Files and disks" },
+      { path: "metadata", label: "Metadata and AI" },
+      { path: "look", label: "Look and reading" }, // + Search links (#search)
+      { path: "system", label: "System" }, // backups, HTTPS, e-mail, new versions
+      { path: "users", label: "Users" }, // + Change password (#password)
     ],
   },
   {
-    label: "Work and status",
+    label: "Work",
     items: [
       { path: "tools", label: "Tools" }, // 0.74: every one-off action (+ CBR -> CBZ, #convert)
       { path: "jobs", label: "Jobs" }, // the job history
       { path: "diagnostics", label: "Diagnostics" }, // + Statistics on top (#stats); read only since 0.74
-    ],
-  },
-  {
-    label: "System",
-    items: [
-      { path: "backups", label: "Backups" },
-      { path: "https", label: "HTTPS" },
       { path: "updates", label: "Gaps after updates" }, // + Version history (#history)
-    ],
-  },
-  {
-    label: "Account",
-    items: [
-      { path: "users", label: "Users" }, // + Change password (#password)
     ],
   },
 ];
 
-/** 0.48: sections that became a part of another one; their old addresses lead there (client-side). */
+/** Pages without a menu entry: reached from the Overview and the settings search. */
+export const HIDDEN_SECTIONS = ["technical"];
+
+/** Sections that became a part of another one; their old addresses lead there (client-side). An address that already
+ *  names a place on the page (its own "#anchor") keeps it. */
 export const ADMIN_REDIRECTS: Record<string, { path: string; hash: string }> = {
   naming: { path: "libraries", hash: "#naming" },
   convert: { path: "tools", hash: "#convert" }, // 0.74: was jobs#convert
-  system: { path: "diagnostics", hash: "#stats" },
   history: { path: "updates", hash: "#history" },
   password: { path: "users", hash: "#password" },
+  search: { path: "look", hash: "#search" },
+  backups: { path: "system", hash: "#backups" },
+  https: { path: "system", hash: "#https" },
 };
 
 export const adminHref = (path: string) => `/admin${path ? `/${path}` : ""}`;
 
-/** The section a location shows: "/admin/jobs" -> "jobs", "/admin" -> "" (null: none of the menu's). */
+/** The section a location shows: "/admin/jobs" -> "jobs", "/admin" -> "" (null: no such page). */
 export function currentSection(pathname: string): string | null {
   const rest = pathname.replace(/^\/admin\/?/, "").split("/")[0] ?? "";
-  return ADMIN_GROUPS.some((g) => g.items.some((i) => i.path === rest)) ? rest : null;
+  return HIDDEN_SECTIONS.includes(rest) || ADMIN_GROUPS.some((g) => g.items.some((i) => i.path === rest)) ? rest : null;
 }
 
 /** 0.74: one button of Tools: a job started with POST /jobs {type} (label and hint are English UI strings) */

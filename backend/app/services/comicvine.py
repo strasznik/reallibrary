@@ -86,7 +86,7 @@ class ComicVineOff(ComicVineError):
         super().__init__(message or AUTO_OFF_MESSAGE)
 
 
-AUTO_OFF_MESSAGE = ("ComicVine is not used automatically (Admin → Settings → Where the data comes from: “Use "
+AUTO_OFF_MESSAGE = ("ComicVine is not used automatically (Admin → Technical settings: “Use "
                     "ComicVine automatically”)")
 AUTO_SETTING = "comicvine_auto"  # 0.46: ONE global switch (0.46: was auto_ai_comicvine, kept for a rollback)
 

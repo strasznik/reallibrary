@@ -44,7 +44,7 @@ export default function ReaderDelivery() {
           {t("Sender address to approve:")} <code>{data.from_addr}</code> · {t("at most {n} MB per book", { n: data.max_mb ?? "?" })}
         </p>
       ) : (
-        <p className="small muted">{t("E-mail is not set up yet (an administrator does it in Admin → Settings → E-mail)")}</p>
+        <p className="small muted">{t("E-mail is not set up yet (an administrator does it in Admin → System → E-mail)")}</p>
       )}
       <p className="small muted">
         {t("Kobo has no e-mail delivery. On a book's page, “Download for Kobo” gives a KEPUB (Kobo's own reader: page numbers, reading statistics); copy it to the Kobo over USB. With KOReader on the Kobo you need no KEPUB: add the catalog address and the progress sync server from “Reading apps” below, and KOReader downloads EPUBs and keeps your place in step with the browser.")}

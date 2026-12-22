@@ -446,7 +446,7 @@ function DiskCleanup() {
         {t("Also move files into their template folders (as Tools → Tidy up folders)")}
       </label>
       <p className="muted small">
-        {t("Once a day by itself:")} <NavLink to="/admin#maintenance">{t("Settings → Disk and cache")}</NavLink>
+        {t("Once a day by itself:")} <NavLink to="/admin/files#disks">{t("Files and disks")}</NavLink>
       </p>
     </section>
   );
@@ -515,7 +515,7 @@ function MissingFilesPanel() {
         </button>
       </div>
       <p className="muted small">
-        {t("Forget them by themselves after a number of days:")} <NavLink to="/admin#maintenance">{t("Settings → Disk and cache")}</NavLink>
+        {t("Forget them by themselves after a number of days:")} <NavLink to="/admin/technical#set-forget_missing_after_days">{t("Technical settings")}</NavLink>
       </p>
       {forgetting && (
         <Confirm
