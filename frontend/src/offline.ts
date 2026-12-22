@@ -7,7 +7,9 @@
  * DecompressionStream). Reading progress made offline is queued and sent when the server is reachable.
  * IndexedDB works over plain HTTP too; only opening the whole app without a network needs HTTPS.
  */
-import { api, ApiError, type ComicDetail } from "./api";
+import { api, type ComicDetail } from "./api";
+import { browserUser } from "./audioLocal";
+import * as queue from "./progressQueue";
 import { isEpubBook as epubBook } from "./readerChoice";
 
 export interface PageRef {
@@ -201,47 +203,17 @@ export async function pageBlob(id: number, index: number): Promise<Blob> {
 
 // --- reading progress made offline ----------------------------------------------------------------
 
-const QUEUE_KEY = "rc-progress-queue";
-// `location` (an EPUB CFI) came with books; entries queued before it have none
-type Queued = Record<string, { page: number; completed?: boolean; at: string; location?: string }>;
-
-function readQueue(): Queued {
-  try {
-    return JSON.parse(localStorage.getItem(QUEUE_KEY) || "{}") as Queued;
-  } catch {
-    return {};
-  }
-}
-function writeQueue(q: Queued) {
-  try {
-    localStorage.setItem(QUEUE_KEY, JSON.stringify(q));
-  } catch {
-    /* storage unavailable: progress is simply not kept offline */
-  }
-}
-
 /**
- * Saves reading progress (for a book also the position inside the chapter, an EPUB CFI); without a connection
- * it is queued (the latest position per item) and sent later.
+ * Saves reading progress (for a book also the position inside the chapter, an EPUB CFI); when it cannot go through now
+ * it is queued for this user (the latest position per item) and sent later (progressQueue.ts).
  */
 export async function saveProgress(comicId: number, page: number, completed?: boolean, location?: string,
                                    percentage?: number | null): Promise<void> {
-  const at = new Date().toISOString();
-  const body: { page: number; completed?: boolean; location?: string; percentage?: number } = { page };
-  if (completed !== undefined) body.completed = completed;
-  if (location) body.location = location;
-  if (percentage != null) body.percentage = percentage; // shared with e-paper readers (KOSync)
-  try {
-    await api.post(`/comics/${comicId}/progress`, body);
-  } catch (err) {
-    if (err instanceof TypeError || !navigator.onLine) {  // network error, not a server answer
-      const q = readQueue();
-      q[comicId] = location ? { page, completed, at, location } : { page, completed, at };
-      writeQueue(q);
-      return;
-    }
-    throw err;
-  }
+  const progress: queue.SavedProgress = { page };
+  if (completed !== undefined) progress.completed = completed;
+  if (location) progress.location = location;
+  if (percentage != null) progress.percentage = percentage; // shared with e-paper readers (KOSync)
+  await queue.save(api.post, browserUser(), comicId, progress);
 }
 
 /**
@@ -250,7 +222,7 @@ export async function saveProgress(comicId: number, page: number, completed?: bo
  * when it was downloaded instead of where it was left.
  */
 export function withQueuedProgress(detail: ComicDetail): ComicDetail {
-  const q = readQueue()[detail.id];
+  const q = queue.queued(browserUser(), detail.id);
   if (!q) return detail;
   const p = detail.progress;
   if (p && Date.parse(p.updated_at) >= Date.parse(q.at)) return detail; // the server already has newer progress
@@ -258,34 +230,14 @@ export function withQueuedProgress(detail: ComicDetail): ComicDetail {
   const completed = q.completed ?? ((!q.location && q.page >= detail.page_count - 1) || !!p?.completed);
   // a book reopens at the queued position inside the chapter (entries from before books keep the old one)
   const location = q.location !== undefined ? q.location : (p?.location ?? null);
-  return { ...detail, progress: { page: q.page, completed, updated_at: q.at, location } };
+  return { ...detail, progress: { page: q.page, completed, updated_at: q.at, location, percentage: q.percentage ?? null } };
 }
 
-/** Sends progress saved while offline. The server keeps whatever is newer, so another device is not undone. */
-export async function flushProgress(): Promise<number> {
-  const q = readQueue();
-  let sent = 0;
-  for (const [id, item] of Object.entries(q)) {
-    try {
-      await api.post(`/comics/${id}/progress`, {
-        page: item.page,
-        completed: item.completed,
-        at: item.at,
-        ...(item.location ? { location: item.location } : {}),
-      });
-      delete q[id];
-      sent++;
-    } catch (err) {
-      if (err instanceof TypeError) break; // still offline
-      // signed out, CSRF refused or the server failing: keep it and try again later
-      if (!(err instanceof ApiError) || err.status === 401 || err.status === 403 || err.status >= 500) break;
-      delete q[id]; // the server refused this one (comic gone, bad request): drop it
-    }
-  }
-  writeQueue(q);
-  return sent;
+/** Sends the progress that waits. The server keeps whatever is newer, so another device is not undone. */
+export function flushProgress(): Promise<number> {
+  return queue.flush(api.post, browserUser);
 }
 
 export function pendingProgress(): number {
-  return Object.keys(readQueue()).length;
+  return queue.pending(browserUser());
 }

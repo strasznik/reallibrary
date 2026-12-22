@@ -178,6 +178,7 @@ def _is_safe_member(name: str) -> bool:
 # Generous: the largest real page seen is far below; a 300 MB "page" is a broken or hostile file.
 MAX_PAGE_BYTES = 300 * 1024 * 1024
 MAX_XML_BYTES = 64 * 1024 * 1024  # container.xml, an OPF, ComicInfo.xml, Office metadata
+MAX_EXTRACT_BYTES = 64 * 1024 ** 3  # everything one pass over a solid archive (RAR, 7z) may write to disk
 
 
 def check_member_size(name: str, size: int | None, cap: int | None = None) -> None:
@@ -185,6 +186,22 @@ def check_member_size(name: str, size: int | None, cap: int | None = None) -> No
     if size is not None and size > cap:
         raise ArchiveError(f"Member {name} is too large to read ({size // (1024 * 1024)} MB, at most "
                            f"{cap // (1024 * 1024)} MB)")
+
+
+def check_extract(dest: Path, names: list[str], sizes: dict[str, int | None]) -> None:
+    """Before a solid archive is unpacked into ``dest`` in one pass, by the sizes its listing declares: a page at most
+    ``MAX_PAGE_BYTES`` (as when it is read alone), all members within ``MAX_EXTRACT_BYTES`` and the room on the disk
+    (an OSError: the disk's problem, not a broken file)."""
+    for name in names:
+        if _is_page(name):
+            check_member_size(name, sizes.get(name))
+    total = sum(sizes.get(name) or 0 for name in names)
+    if total > MAX_EXTRACT_BYTES:
+        raise ArchiveError(f"The archive is too large to unpack ({total // 1024 ** 3} GB, at most "
+                           f"{MAX_EXTRACT_BYTES // 1024 ** 3} GB)")
+    folder = next((p for p in (dest, *dest.parents) if p.is_dir()), None)
+    if folder is not None and total > shutil.disk_usage(folder).free:
+        raise OSError(errno.ENOSPC, "No room to unpack the archive", str(folder))
 
 
 def zip_read_capped(zf: zipfile.ZipFile, name: str, cap: int | None = None) -> bytes:
@@ -446,6 +463,7 @@ class RarContainer(ComicContainer):
 
     def extract_pages(self, dest: Path, names: list[str], on_progress=None) -> None:
         safe = [n for n in names if _is_safe_member(n) and not self._is_link(n)]
+        check_extract(dest, safe, self._listed_sizes())
         done = False
         if BSDTAR and not self._bsdtar_failed:
             try:
@@ -481,11 +499,14 @@ class RarContainer(ComicContainer):
         if on_progress:
             on_progress(len(safe))
 
+    def _listed_sizes(self) -> dict[str, int | None]:
+        return {i.filename: i.file_size for i in self._rf.infolist()} if getattr(self, "_rf", None) else {}
+
     def _check_extracted(self, dest: Path, names: list[str]) -> None:
         """0.39: neither ``bsdtar -q`` nor ``unrar x -n@list`` reports a requested member it did not find
         (both exit 0), so every member asked for must be there afterwards, with its size from the archive's own
         listing (or at least one byte)."""
-        listed = {i.filename: i.file_size for i in self._rf.infolist()} if getattr(self, "_rf", None) else {}
+        listed = self._listed_sizes()
         for name in names:
             try:  # 0.74: lstat, a regular file inside dest; a link is never followed
                 size = _regular_inside(dest, name).lstat().st_size
@@ -599,6 +620,9 @@ class RarContainer(ComicContainer):
         wildcard character: the whole archive. The members go through a UTF-8 list file (-scfl -n@list)."""
         dest.mkdir(parents=True, exist_ok=True)
         whole = not names or any(ch in n for n in names for ch in "*?")
+        if whole:
+            sizes = self._listed_sizes()
+            check_extract(dest, list(sizes), sizes)
         self._unrar(["x", "-o+", "-idq"], [] if whole else names, dest=dest)
 
     def _unrar(self, options: list[str], names: list[str], dest: Path | None = None) -> subprocess.CompletedProcess:
@@ -671,6 +695,7 @@ class SevenZipContainer(ComicContainer):
     def extract_pages(self, dest: Path, names: list[str], on_progress=None) -> None:
         listed = set(self._names)  # symlink members are not listed, so never extracted
         safe = [n for n in names if _is_safe_member(n) and n in listed]
+        check_extract(dest, safe, getattr(self, "_sizes", {}))
         with py7zr.SevenZipFile(self.path, "r") as zf:
             zf.extract(path=dest, targets=safe)
 

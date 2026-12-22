@@ -27,6 +27,7 @@ databases only (no disk), so the scheduler and the follow-up of a scan ask it fr
 from __future__ import annotations
 
 import html
+import json
 import logging
 import re
 import sqlite3
@@ -43,6 +44,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_config
 from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library
+from .archive import ArchiveError, zip_read_capped
 
 log = logging.getLogger(__name__)
 
@@ -296,8 +298,8 @@ def _toc_labels(zf: zipfile.ZipFile, opf, base: PurePosixPath, manifest: dict, n
     if nav is not None and full(nav.get("href", ""), base) in names:
         nav_path = full(nav.get("href", ""), base)
         try:
-            raw = zf.read(nav_path).decode("utf-8", "replace")
-        except (KeyError, OSError, zipfile.BadZipFile):
+            raw = zip_read_capped(zf, nav_path).decode("utf-8", "replace")
+        except (KeyError, OSError, zipfile.BadZipFile, ArchiveError):
             raw = ""
         for href, inner in re.findall(r'<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', raw, re.S | re.I):
             text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", inner)).split())
@@ -312,8 +314,8 @@ def _toc_labels(zf: zipfile.ZipFile, opf, base: PurePosixPath, manifest: dict, n
         return labels
     ncx_path = full(ncx_item.get("href", ""), base)
     try:
-        ncx = ET.fromstring(zf.read(ncx_path))
-    except (KeyError, ET.ParseError, OSError, zipfile.BadZipFile):
+        ncx = ET.fromstring(zip_read_capped(zf, ncx_path))
+    except (KeyError, ET.ParseError, OSError, zipfile.BadZipFile, ArchiveError):
         return labels
     for point in ncx.iter(f"{{{_NS['ncx']}}}navPoint"):
         text_el = point.find("ncx:navLabel/ncx:text", _NS)
@@ -338,11 +340,11 @@ def read_epub(path: Path) -> list[tuple[int, str | None, str]]:
     with zf:
         names = set(zf.namelist())
         try:
-            container = ET.fromstring(zf.read("META-INF/container.xml"))
+            container = ET.fromstring(zip_read_capped(zf, "META-INF/container.xml"))
             rootfile = container.find(".//c:rootfile", _NS)
             opf_path = rootfile.get("full-path") if rootfile is not None else None
-            opf = ET.fromstring(zf.read(opf_path)) if opf_path in names else None
-        except (KeyError, ET.ParseError) as exc:
+            opf = ET.fromstring(zip_read_capped(zf, opf_path)) if opf_path in names else None
+        except (KeyError, ET.ParseError, ArchiveError) as exc:
             raise BookError(f"EPUB without a readable package document: {exc}") from exc
         if opf is None:
             raise BookError("EPUB without a package document (OPF)")
@@ -587,30 +589,36 @@ def _pieces(snippet: str) -> list[list]:
     return out
 
 
+def _readable(conn: sqlite3.Connection, readable_ids) -> list[int]:
+    """The indexed files ``readable_ids`` lets through (asked in parts: SQLite takes a limited number of values)."""
+    ids = [r[0] for r in conn.execute("SELECT comic_id FROM docs ORDER BY comic_id")]
+    return [cid for i in range(0, len(ids), 900) for cid in sorted(readable_ids(ids[i:i + 900]))]
+
+
 def search(db: Session, text: str, *, readable_ids, limit: int = 30) -> dict:
     """Books whose text matches, best first, with up to ``HITS_PER_BOOK`` places each: the chapter (EPUB spine index)
     or page (PDF), its name, and a snippet. ``readable_ids(ids)`` keeps the files the user may see now (switched-off
-    libraries, trashed books and the Dump drop out here even before the next index pass)."""
+    libraries, trashed books and the Dump drop out here even before the next index pass). It is asked about every
+    indexed file before the search, not about the hits after it: hits the user may not see must not use up MAX_HITS."""
     query = build_query(text)
     if query is None:
         return {"query": text, "books": [], "total_books": 0}
     conn = connect()
     try:
+        allowed = _readable(conn, readable_ids)
         try:
             rows = conn.execute(
                 "SELECT t.comic_id, t.unit, t.label, snippet(chunks, 0, ?, ?, '…', 14), d.kind "
                 "FROM chunks JOIN chunk_text t ON t.id = chunks.rowid JOIN docs d ON d.comic_id = t.comic_id "
-                "WHERE chunks MATCH ? ORDER BY bm25(chunks) LIMIT ?", (OPEN, CLOSE, query, MAX_HITS)).fetchall()
+                "WHERE chunks MATCH ? AND t.comic_id IN (SELECT value FROM json_each(?)) ORDER BY bm25(chunks) LIMIT ?",
+                (OPEN, CLOSE, query, json.dumps(allowed), MAX_HITS)).fetchall()
         except sqlite3.OperationalError as exc:  # a query FTS5 cannot take after all: no results, not a 500
             log.info("Full-text search: %r -> %r failed: %s", text, query, exc)
             rows = []
     finally:
         conn.close()
-    allowed = readable_ids(sorted({r[0] for r in rows}))
     books: dict[int, dict] = {}
     for cid, unit, label, snip, kind in rows:
-        if cid not in allowed:
-            continue
         entry = books.setdefault(cid, {"comic_id": cid, "kind": kind, "hits": [], "more": 0})
         if len(entry["hits"]) >= HITS_PER_BOOK:
             entry["more"] += 1
@@ -622,11 +630,16 @@ def search(db: Session, text: str, *, readable_ids, limit: int = 30) -> dict:
     return {"query": text, "books": ordered[:limit], "total_books": len(ordered), "capped": len(rows) >= MAX_HITS}
 
 
-def status() -> dict:
+def status(readable_ids=None) -> dict:
+    """What is indexed; with ``readable_ids`` (``search``) only the books the user may see are counted."""
     conn = connect()
     try:
-        counts = dict(conn.execute("SELECT status, COUNT(*) FROM docs GROUP BY status").fetchall())
-        chars = conn.execute("SELECT COALESCE(SUM(chars), 0) FROM docs").fetchone()[0]
+        where, args = "", ()
+        if readable_ids is not None:
+            where = " WHERE comic_id IN (SELECT value FROM json_each(?))"
+            args = (json.dumps(_readable(conn, readable_ids)),)
+        counts = dict(conn.execute(f"SELECT status, COUNT(*) FROM docs{where} GROUP BY status", args).fetchall())
+        chars = conn.execute(f"SELECT COALESCE(SUM(chars), 0) FROM docs{where}", args).fetchone()[0]
     finally:
         conn.close()
     path = db_path()

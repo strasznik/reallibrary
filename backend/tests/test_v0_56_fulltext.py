@@ -3,6 +3,7 @@ incremental, never the Dump or a trashed book, scanned PDFs left out."""
 
 import os
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -211,3 +212,69 @@ def test_the_setting_switches_automatic_indexing_off(libs, monkeypatch):  # noqa
         with session_scope() as db:
             settings_store.set_setting(db, "fulltext_index", True)
             db.commit()
+
+
+def test_hits_the_reader_may_not_see_do_not_use_up_the_search(libs, monkeypatch):  # noqa: F811
+    """The hits looked at are limited: books of a library the reader was not given are left out before that limit, and
+    the counts on the search page are of the reader's own books."""
+    from app.main import app
+    from app.models import LibraryGrant, User
+
+    uid = _user("granted-reader", "granted-pass-1")
+    with session_scope() as db:
+        shared = _lib(db, libs, name="Shared Books")
+        others = _lib(db, libs, name="Other Books")
+        long_text = "Quillwort. " + "Filler words of a much longer chapter. " * 40
+        mine = _epub(db, libs, "Granted Quill", [long_text], lib_name="Shared Books").id
+        for n in range(4):  # better matches (short texts), so they come first
+            _epub(db, libs, f"Other Quill {n}", ["Quillwort quillwort."], lib_name="Other Books")
+        db.flush()
+        db.get(User, uid).limited_libraries = True
+        db.add(LibraryGrant(user_id=uid, library_id=shared.id))
+        db.commit()
+        other_ids = {c.id for c in db.scalars(select(Comic).where(Comic.library_id == others.id))}
+    _run()
+    monkeypatch.setattr(fulltext, "MAX_HITS", 3)
+    assert _ids(_hits("quillwort")) <= other_ids and _hits("quillwort")["capped"]
+    with TestClient(app) as client:
+        _signed_in(client, "granted-reader", "granted-pass-1")
+        found = client.get("/api/fulltext", params={"q": "quillwort"}).json()
+        assert [b["comic_id"] for b in found["books"]] == [mine] and found["capped"] is False
+        assert client.get("/api/fulltext/status").json()["indexed"] == 1
+
+
+def test_readable_files_are_asked_about_in_parts(monkeypatch):
+    conn = fulltext.connect()
+    try:
+        conn.executemany("INSERT INTO docs (comic_id, stamp, status) VALUES (?, 'x', 'ok')",
+                         [(i,) for i in range(900001, 902001)])
+        asked = []
+        got = fulltext._readable(conn, lambda ids: asked.append(len(ids)) or {i for i in ids if i > 901990})
+        assert [i for i in got if i > 900000] == list(range(901991, 902001)) and max(asked) <= 900
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+@pytest.mark.parametrize("member", ["META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml"])
+def test_an_oversized_package_member_is_not_read(tmp_path, monkeypatch, member):
+    """A few kilobytes in the file can unpack to gigabytes: the declared size is checked first, as everywhere else."""
+    from app.services import archive
+    from app.services.books import BookError
+
+    path = bookfiles.make_epub(tmp_path / "Plain.epub", "Plain", ["Ann Author"], texts=["Some text."])
+    packed = tmp_path / "Packed.epub"
+    with zipfile.ZipFile(path) as src, zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as out:
+        for info in src.infolist():
+            out.writestr(info.filename, src.read(info) + (b"\n" * 200_000 if info.filename == member else b""))
+    monkeypatch.setattr(archive, "MAX_XML_BYTES", 100_000)
+    seen = []
+    real = zipfile.ZipFile.read
+    monkeypatch.setattr(zipfile.ZipFile, "read",
+                        lambda self, name, *a: seen.append(getattr(name, "filename", name)) or real(self, name, *a))
+    if member.endswith("nav.xhtml"):  # only the chapter names come from it
+        assert "Some text." in fulltext.read_epub(packed)[0][2]
+    else:
+        with pytest.raises(BookError):
+            fulltext.read_epub(packed)
+    assert member not in seen

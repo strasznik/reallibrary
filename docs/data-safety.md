@@ -11,6 +11,7 @@
   Diagnostics counts logical bytes where the operation already knows them. A verified copy reads the source
   and rereads the destination. Downloads report catalog size, even if a client disconnects early.
 - Backups use the online SQLite backup API. Verification reads the ZIP, restores a temporary database and
-  checks core tables and SQLite integrity. A failed trial prevents publication or restoration. The badge
+  checks core tables and SQLite integrity. A failed trial prevents publication or restoration. When the
+  temporary disk has no room for the trial, a new backup is kept without the badge and a restore stops. The badge
   records the last successful check for a given archive size and modification time. Recheck after transfer.
   Protect the archive like the live database. It includes credentials and excludes the collection itself.

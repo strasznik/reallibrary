@@ -1,6 +1,6 @@
 import json
 import logging
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 import os
 import uuid
@@ -18,7 +18,7 @@ from .. import audit, iostats, jobs, locks
 from ..db import get_db
 from ..models import COLLECTED_FORMATS, EDITABLE_FORMATS, ROLE_ATTACHMENT, Comic, Library, ReadProgress, Series, User, utcnow
 from ..security import current_user, require_admin
-from ..services import book_files, images, magazines, pages, series_cover, variants
+from ..services import book_files, images, magazines, pages, reading_log, series_cover, variants
 from ..services.archive import MIME, ArchiveError
 from ..services.books import BookError, is_page_archive, read_book
 from ..services.collected import _ranges_from_chunk, ranges_to_json
@@ -569,12 +569,35 @@ def get_thumb(comic_id: PathId, index: int, w: int = 300, db: Session = Depends(
 class ProgressIn(BaseModel):
     page: int
     completed: bool | None = None
-    # when the page was read; set by the browser when it sends progress saved while offline
-    at: datetime | None = None
+    # a live save carries no time (the server's clock stamps it); one sent later from the offline queue says how many
+    # seconds ago the page was read (the device's clock offset cancels out). Below 0: that clock was moved meanwhile
+    age: float | None = Field(default=None, ge=-10**9, le=10**9)
+    at: datetime | None = None  # clients before `age`: when the page was read, by the device's clock
     # e-books: the position inside the chapter (EPUB CFI); `page` is the chapter (spine) index
     location: str | None = None
     # e-books: how far through the whole book (0..1), shared with e-paper readers (KOSync)
     percentage: float | None = None
+
+
+def _read_at(body: ProgressIn, now: datetime) -> datetime | None:
+    """When the page of a save sent later was read (naive UTC); None for a live save."""
+    if body.age is not None:
+        return now - timedelta(seconds=body.age)
+    if body.at is None or body.at.tzinfo is None:
+        return body.at
+    return body.at.astimezone(UTC).replace(tzinfo=None)
+
+
+def _older(p: ReadProgress, body: ProgressIn, page: int, at: datetime, now: datetime) -> bool:
+    """Whether a save sent later is older than the stored progress. A time in the future comes from a wrong clock and
+    says nothing about the order: such a save counts only when it is further on (or finishes the item)."""
+    if at <= now:
+        return bool(p.updated_at and p.updated_at > at)
+    if body.completed and not p.completed:
+        return False
+    if page != p.page:
+        return page < p.page
+    return (body.percentage or 0) <= (p.percentage or 0)
 
 
 @router.post("/{comic_id}/progress")
@@ -582,8 +605,12 @@ def save_progress(comic_id: PathId, body: ProgressIn, db: Session = Depends(get_
     comic = _get(db, comic_id, user)
     page = max(0, min(body.page, max(comic.page_count - 1, 0)))
     p = db.get(ReadProgress, (user.id, comic.id))
-    if p is not None and body.at is not None and p.updated_at and p.updated_at > body.at.replace(tzinfo=None):
+    now = utcnow()
+    at = _read_at(body, now)
+    if p is not None and at is not None and _older(p, body, page, at, now):
         return {"page": p.page, "completed": p.completed, "location": p.location}  # read further elsewhere: keep the newer state
+    # the progress is as old as the reading, not as its arrival: another device's save sent later still compares right
+    when = now if at is None else min(at, now)
     if p is None:
         p = ReadProgress(user_id=user.id, comic_id=comic.id)
         db.add(p)
@@ -597,30 +624,34 @@ def save_progress(comic_id: PathId, body: ProgressIn, db: Session = Depends(get_
     else:
         completed = page >= comic.page_count - 1 or bool(p.completed)
     location = (body.location or "")[:2000] or None
-    percentage = max(0.0, min(1.0, body.percentage)) if body.percentage is not None else p.percentage
+    if body.percentage is not None:
+        percentage = max(0.0, min(1.0, body.percentage))
+    elif page != p.page or location != p.location:
+        percentage = reading_log.share_of(comic, p, page, completed)
+    else:
+        percentage = p.percentage
     if p.page == page and p.completed == completed and p.location == location and p in db and not db.new \
             and percentage == p.percentage:
         return {"page": p.page, "completed": p.completed, "location": p.location}  # nothing changed: no write
-    from ..services import reading_log
-
     fresh = p in db.new  # 0.56: the reading log (stats) counts what this save adds
     newly_done = completed and not p.completed  # the read-later queue looks only then
     reading_log.note(db, user.id, comic, before_page=None if fresh else p.page,
-                     before_share=None if fresh else p.percentage, page=page, share=percentage, at=body.at)
+                     before_share=None if fresh else p.percentage, page=page, share=percentage, at=when)
     p.page = page
     p.location = location
     p.percentage = percentage
     if completed and not p.completed:
-        p.completed_at = utcnow()
+        p.completed_at = when
     p.completed = completed
-    p.updated_at = utcnow()
+    p.updated_at = when
     if completed and comic.book_id:  # another format of a book read to the end: the book counts as read
         book = db.get(ReadProgress, (user.id, comic.book_id))
         if book is None:
             book = ReadProgress(user_id=user.id, comic_id=comic.book_id, page=0)
             db.add(book)
         if not book.completed:
-            book.completed, book.completed_at, book.updated_at = True, utcnow(), utcnow()
+            book.completed, book.completed_at = True, when
+            book.updated_at = max(book.updated_at or when, when)
     if newly_done:
         from ..services import queue
 

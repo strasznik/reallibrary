@@ -169,18 +169,19 @@ def put_goal(body: GoalIn, db: Session = Depends(get_db), user: User = Depends(c
 
 # --- search inside books ---------------------------------------------------------------------------------------------
 
+def _readable(db: Session, ids: list[int]) -> set[int]:
+    if not ids:
+        return set()
+    libs = select(Library.id).where(Library.kind == KIND_BOOK)
+    return set(db.scalars(select(Comic.id).where(
+        Comic.id.in_(ids), Comic.missing.is_(False), Comic.trashed.is_(False), Comic.library_id.in_(libs),
+        Comic.library_id.not_in(hidden_library_ids()))))
+
+
 @router.get("/fulltext")
 def search_books(q: str = Query("", max_length=300), db: Session = Depends(get_db),
                  user: User = Depends(current_user)):
-    def readable(ids: list[int]) -> set[int]:
-        if not ids:
-            return set()
-        libs = select(Library.id).where(Library.kind == KIND_BOOK)
-        return set(db.scalars(select(Comic.id).where(
-            Comic.id.in_(ids), Comic.missing.is_(False), Comic.trashed.is_(False), Comic.library_id.in_(libs),
-            Comic.library_id.not_in(hidden_library_ids()))))
-
-    found = fulltext.search(db, q, readable_ids=readable)
+    found = fulltext.search(db, q, readable_ids=lambda ids: _readable(db, ids))
     files = {c.id: c for c in db.scalars(select(Comic).where(Comic.id.in_([b["comic_id"] for b in found["books"]])))}
     book_ids = {cid: (c.book_id or c.id) for cid, c in files.items()}
     books = {c.id: c for c in db.scalars(select(Comic).where(Comic.id.in_(set(book_ids.values()))))}
@@ -198,7 +199,9 @@ def search_books(q: str = Query("", max_length=300), db: Session = Depends(get_d
 @router.get("/fulltext/status")
 def search_status(db: Session = Depends(get_db), user: User = Depends(current_user)):
     todo, _gone = fulltext.pending(db)
-    return {**fulltext.status(), "pending": len(todo), "enabled": fulltext.enabled(db)}
+    # an administrator sees the whole index (books on their way out of it too), a reader what the search looks at
+    counts = fulltext.status(None if user.is_admin else lambda ids: _readable(db, ids))
+    return {**counts, "pending": len(todo), "enabled": fulltext.enabled(db)}
 
 
 @router.post("/fulltext/index")
