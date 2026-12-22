@@ -284,7 +284,9 @@ def _remove_empty(folder: Path, root: Path) -> None:
 
 def merge(db: Session, target: str, sources: list[str], progress=None) -> dict:
     """A source of the target's key in another spelling ("MARVEL" into "Marvel") is merged by its exact
-    spelling (``spellings``): its comics, Dump proposals and Publisher row; other spellings of the key stay."""
+    spelling (``spellings``): its comics, Dump proposals and Publisher row; other spellings of the key stay.
+    A file that cannot be moved stays in its folder ("failed"), its comic gets the name all the same, and the merge
+    goes on: "Tidy up folders" proposes the move again."""
     from ..settings_store import get_setting, set_setting
     from .library import get_or_create_publisher, save_sidecar
     from .organizer import refresh_destination
@@ -317,7 +319,7 @@ def merge(db: Session, target: str, sources: list[str], progress=None) -> dict:
     set_setting(db, SPELLINGS, known)
 
     target_folder = _folder(target)
-    renamed = moved = 0
+    renamed = moved = failed = 0
     template = (get_setting(db, "folder_template") or "").strip()
     by_folder = template.startswith("{publisher}")
     comics = [c for c in db.scalars(select(Comic).where(Comic.publisher_name.is_not(None), Comic.missing.is_(False)))
@@ -338,15 +340,19 @@ def merge(db: Session, target: str, sources: list[str], progress=None) -> dict:
                 rel_top = Path(comic.path).relative_to(lib.path).parts[0]
             except (ValueError, IndexError):
                 rel_top = None
-            if rel_top == old_folder != target_folder and _move_folder(db, comic, target_folder, moves):
-                moved += 1
-        save_sidecar(db, comic)
+            try:
+                if rel_top == old_folder != target_folder and _move_folder(db, comic, target_folder, moves):
+                    moved += 1
+            except OSError as exc:
+                log.warning("Publisher merge: %s stays in its folder, it cannot be moved: %s", comic.path, exc)
+                failed += 1
         # file by file: a stop halfway leaves every moved file where the database says; a failed commit puts the
         # file back (verified, never over another file)
         safe_move.commit_or_move_back(db, moves)
         for src, dest, _before in moves:  # 0.46: committed, so the file stays there
             audit.record("publisher merge", comic.id, dest.name, src, dest, publisher=target)
         moves.clear()
+        save_sidecar(db, comic)  # after the commit: a failure here never leaves a moved file with its old path
 
     for item in db.scalars(select(OrganizeItem).where(OrganizeItem.publisher.is_not(None))):
         if merged(item.publisher):
@@ -369,7 +375,7 @@ def merge(db: Session, target: str, sources: list[str], progress=None) -> dict:
     follow_all(db)  # 0.29: variant covers follow their series into the kept publisher's folder
     log.info("Publishers %s merged into %s: %d comics, %d files moved", sorted(keys | spellings), target, renamed,
              moved)
-    return {"comics": renamed, "moved": moved, "publishers_removed": len(gone)}
+    return {"comics": renamed, "moved": moved, "failed": failed, "publishers_removed": len(gone)}
 
 
 def library_publisher_names(db: Session) -> list[dict]:
