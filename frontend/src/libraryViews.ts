@@ -2,7 +2,7 @@
 // Pure logic (no React, no i18n): scripts/test-library-views.mjs checks it. Saved views live on the server
 // (api/saved_views.py); the last layout per library and the last search sort live in this browser (localStorage).
 
-export type Layout = "series" | "comics"; // "comics" (the URL value since 0.x): the Covers layout, no series grouping
+export type Layout = "titles" | "series" | "comics"; // "titles": by character and title (comic libraries); "comics" (the URL value since 0.x): the Covers layout, no series grouping
 export type Storage_ = Pick<Storage, "getItem" | "setItem">;
 
 /** The URL parameters a saved view keeps (the server checks them again: services/saved_views.py). */
@@ -75,7 +75,7 @@ export function viewParams(params: URLSearchParams, layout?: Layout): Record<str
  *  filters). While one is on, no saved view matches the page and "Save this view" waits until it is removed, so a
  *  view never leaves out a filter the user sees. */
 export const OTHER_FILTERS = ["publisher", "tag", "series", "writer", "artist", "year_from", "year_to", "book_type",
-  "author_id", "shelf", "universe"] as const;
+  "author_id", "shelf", "universe", "title"] as const;
 
 export function otherFilters(params: URLSearchParams): string[] {
   return OTHER_FILTERS.filter((k) => (params.get(k) ?? "").trim() !== "");
@@ -106,7 +106,7 @@ export function defaultName(params: Record<string, string>, label: (english: str
   const text = q ? q.charAt(0).toUpperCase() + q.slice(1) : "";
   const formats = parseFormats(params.format).map((f) => label(FORMAT_SHORT[f] ?? f)).join(" + ");
   const name = [text, formats].filter(Boolean).join(" · ");
-  return (name || label(params.view === "comics" ? "Covers" : "Series")).slice(0, 100);
+  return (name || label(params.view === "comics" ? "Covers" : params.view === "titles" ? "Titles" : "Series")).slice(0, 100);
 }
 
 /** Move the item ``id`` one place up (-1) or down (+1) in ``ids`` among the ids of ``within`` only (the views of
@@ -123,6 +123,27 @@ export function moveId(ids: number[], id: number, step: -1 | 1, within?: Set<num
   return out;
 }
 
+/** The layout a library page opens with: a chosen title lists its series, a comic library starts with its titles. */
+export function startLayout(kind: string | undefined, remembered: Layout | null, title: string): Layout {
+  if (title) return "series";
+  if (remembered && (remembered !== "titles" || kind === "comic")) return remembered;
+  return kind === "comic" ? "titles" : "series";
+}
+
+const LINES = /\b(epic collection|masterworks|visionaries|compendium)\b/i;
+
+/** The series of one character or title in the order of its page: the runs (issues, or more than one book), the
+ *  collection lines that follow the whole history, the single books. The order inside each part is the list's. */
+export function titleSections<S extends { name: string; count: number; formats: readonly string[] }>(series: readonly S[]) {
+  const parts = { runs: [] as S[], lines: [] as S[], books: [] as S[] };
+  for (const s of series) {
+    if (LINES.test(s.name)) parts.lines.push(s);
+    else if (s.count > 1 || s.formats.includes("issue")) parts.runs.push(s);
+    else parts.books.push(s);
+  }
+  return parts;
+}
+
 // --- remembered choices (this browser) -------------------------------------------------------------------------------
 
 export const layoutKey = (userId: number, libraryId: number) => `rc-library-layout:${userId}:${libraryId}`;
@@ -130,7 +151,7 @@ export const layoutKey = (userId: number, libraryId: number) => `rc-library-layo
 export function readLayout(storage: Storage_ | undefined, key: string): Layout | null {
   try {
     const v = storage?.getItem(key);
-    return v === "series" || v === "comics" ? v : null;
+    return v === "titles" || v === "series" || v === "comics" ? v : null;
   } catch {
     return null;
   }

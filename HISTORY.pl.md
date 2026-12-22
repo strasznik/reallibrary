@@ -7,6 +7,10 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Features
+- Biblioteki komiksów otwierają się w nowym układzie Tytuły: jedna karta na postać lub tytuł, a w środku jej runy, linie wydawnicze i pojedyncze tomy. Serie i pliki zostają bez zmian. Układ Serie jest o jedno kliknięcie dalej, a biblioteka pamięta ostatni wybór.
+- W edytorze serii można ustawić postać lub tytuł, pod którym seria jest pokazywana.
+
 ### Fixes
 - Podział zeszytów na runy przez AI wkłada każdy run do jednej serii. Wcześniej każdy zeszyt mógł dostać osobną serię.
 - Admin → Narzędzia → „Serie i ich runy” znajduje runy zapisane jako kilka serii o tym samym tytule i roku rozpoczęcia i proponuje ich połączenie. Każde połączenie można cofnąć.

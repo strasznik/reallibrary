@@ -28,7 +28,7 @@ MAX_VIEWS = 200
 MAX_TEXT = 200
 # The library kinds whose page has the Series / Covers layouts and the filters a view keeps
 KINDS = (KIND_COMIC, KIND_MANGA, KIND_MAGAZINE, KIND_ARTBOOK, KIND_BOOK)
-LAYOUTS = ("series", "comics")  # "comics": the Covers layout (every item as a cover, no series)
+LAYOUTS = ("titles", "series", "comics")  # "titles": by character and title (comic libraries); "comics": Covers
 STATUSES = ("unread", "reading", "read")
 _LANGUAGE = re.compile(r"^(unknown|[a-z]{2,3})$")
 
@@ -52,7 +52,7 @@ def clean_params(params: dict, kind: str) -> dict[str, str]:
         raise ViewError("Unknown view settings")
     out: dict[str, str] = {}
     view = str(params.get("view") or "series")
-    if view not in LAYOUTS:
+    if view not in LAYOUTS or (view == "titles" and kind != KIND_COMIC):
         raise ViewError("Unknown layout")
     out["view"] = view
     fmt = params.get("format") or ""

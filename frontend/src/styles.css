@@ -204,6 +204,11 @@ h2 {
   font-size: 1.15rem;
   margin: 0;
 }
+
+/* the parts of one title's page (LibraryPage: runs, collection lines, single books) */
+.title-section {
+  margin: 24px 0 12px;
+}
 h3 {
   margin: 0;
   font-size: 1.05rem;

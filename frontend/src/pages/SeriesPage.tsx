@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import RunInfoLine from "../components/RunInfo";
 import { BookOpen, CircleCheck, Circle, Combine, Download, LayoutGrid, Pencil, RotateCcw, Sparkles, SquareCheck, Table, Undo2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { aliasNote, api, type Format, type MissingVolume, type SeriesDetail, type WebSourcesInfo } from "../api";
 import { useUser } from "../App";
@@ -299,6 +299,12 @@ export default function SeriesPage() {
         <div className="detail-info">
           <div className="eyebrow">
             <Link to={`/library/${s.library_id}?view=series&publisher=${s.publisher_id}`}>{s.publisher ?? t("Unknown publisher")}</Link>
+            {s.titles?.map((x) => (
+              <Fragment key={x.key}>
+                {" · "}
+                <Link to={`/library/${s.library_id}?view=series&title=${encodeURIComponent(x.key)}`} title={t("Every series of this character or title")}>{x.name}</Link>
+              </Fragment>
+            ))}
           </div>
           <h1>
             {s.name}
@@ -712,6 +718,8 @@ function EditSeriesDialog({ series: s, onClose }: { series: SeriesDetail; onClos
   const [name, setName] = useState(s.name);
   const [publisher, setPublisher] = useState(s.publisher ?? "");
   const [universe, setUniverse] = useState(s.front_line?.universe_custom ? s.front_line.universe ?? "" : "");
+  const [titleGroup, setTitleGroup] = useState(s.title_group ?? "");
+  const titleOptions = useSuggestions("title_group", s.library_id, s.library_kind === "comic");
   const publisherOptions = useSuggestions("publisher");
   const books = s.library_kind === "book";
   // a Books series lists the book universes (the library's, then well-known ones), never Marvel / DC
@@ -738,10 +746,11 @@ function EditSeriesDialog({ series: s, onClose }: { series: SeriesDetail; onClos
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
-    const body: { name?: string; publisher?: string | null; universe?: string } = {};
+    const body: { name?: string; publisher?: string | null; universe?: string; title_group?: string } = {};
     if (name.trim() && name.trim() !== s.name) body.name = name.trim();
     if ((publisher.trim() || null) !== (s.publisher ?? null)) body.publisher = publisher.trim() || null;
     if (universe.trim() !== (s.front_line?.universe_custom ? s.front_line.universe ?? "" : "")) body.universe = universe.trim();
+    if (titleGroup.trim() !== (s.title_group ?? "")) body.title_group = titleGroup.trim();
     if (!Object.keys(body).length) return onClose();
     setBusy(true);
     const ok = await run(() => api.patch(`/series/${s.id}`, body), t("Series saved"));
@@ -784,6 +793,13 @@ function EditSeriesDialog({ series: s, onClose }: { series: SeriesDetail; onClos
             placeholder={s.front_line?.universe && !s.front_line.universe_custom ? s.front_line.universe : books ? t("e.g. Metro 2033") : t("e.g. Ultimate Universe")}
           />
         </label>
+        {s.library_kind === "comic" && (
+          <label className="field">
+            <span>{t("Character or title")}</span>
+            <ComboInput value={titleGroup} options={titleOptions} onChange={setTitleGroup} placeholder={s.title_group ? "" : s.titles?.map((x) => x.name).join(", ")} />
+            <small className="muted">{t("Where the Titles view shows this series. Empty: worked out from its name and contents.")}</small>
+          </label>
+        )}
         <div className="row gap-s wrap center-v">
           <button type="button" className="btn btn-small" disabled={busy} onClick={askAi}>
             <Sparkles size={14} /> {t("Suggest universe and publisher with AI")}

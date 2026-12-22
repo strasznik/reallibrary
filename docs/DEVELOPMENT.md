@@ -507,6 +507,15 @@ How a comic gets its run (comic libraries only):
 - The benchmark `scripts/series_bench` (synthetic libraries with a known answer) scores the app's own Dump path and
   the matcher; run it after any change to the matcher's rules.
 
+#### Titles: the level above the runs
+
+A library of collected editions has thousands of runs, most holding one book. The Titles layout (comic libraries, their
+first layout; `GET /api/titles`, `GET /api/series?title=<key>`) shows one card per character or title and lists its
+series in three parts: runs, collection lines, single books. `services/title_groups.py` works the groups out from the
+database (series names, file titles, collected lists; kept in memory per library until a series or a comic changes).
+It is a view only: it changes no series and moves no file, so its rules may guess where the run matcher may not.
+A series can be in several groups. The user's choice (`Series.title_group`, the series editor) stands alone.
+
 #### Runs a year apart, and creative runs
 
 - **A year's difference is never the same run by itself.** Sources name one run under two years (an indicia year

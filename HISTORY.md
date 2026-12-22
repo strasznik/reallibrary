@@ -9,6 +9,10 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- Comic libraries open with a new Titles layout: one card per character or title, with its runs, collection lines and single books inside. Series and files stay as they are. The Series layout is one click away, and the library remembers the last choice.
+- The series editor can set the character or title a series is shown under.
+
 ### Fixes
 - An AI run split of single issues files each run into one series. Before, every issue could get a series of its own.
 - Admin → Tools → "Series and their runs" finds runs stored as several series with the same title and start year and proposes to merge them. Each merge can be taken back.

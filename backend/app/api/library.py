@@ -14,6 +14,7 @@ from ..db import get_db
 from ..models import (
     COLLECTED_FORMATS,
     KIND_BOOK,
+    KIND_COMIC,
     KIND_MAGAZINE,
     KIND_MANGA,
     Comic,
@@ -36,7 +37,7 @@ from ..services.filename_parser import natural_key, normalize_number, number_val
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
 from ..settings_store import get_setting, provider_chain, set_setting
 from ..services import book_pages, browse_sort, run_info, word_forms
-from ..services import series_cover, variants
+from ..services import series_cover, title_groups, variants
 from ..services.missing import missing_numbers
 from .common import (
     MAX_ID, comic_summary, cover_url, DbId, dir_exists, IdList, next_to_read, PathId, progress_map, run_of,
@@ -322,12 +323,32 @@ def list_series(
     format: str | None = None,  # 0.58: series holding a comic of that format ("omnibus", "story_arc", ...)
     universe: str | None = None,  # 0.79: series of that universe (books; services/book_universes.py)
     kind: KindList = None,  # series of libraries of these kinds ("comic,manga")
+    title: str | None = None,  # the series of one character or title (``GET /titles``, services/title_groups.py)
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    return _list_series(db, user, library_id=library_id, publisher_id=publisher_id, q=q, sort=sort, status=status,
-                        book_type=book_type, author_id=author_id, shelf=shelf, format=format, universe=universe,
-                        kind=kind)
+    items = _list_series(db, user, library_id=library_id, publisher_id=publisher_id, q=q, sort=sort, status=status,
+                         book_type=book_type, author_id=author_id, shelf=shelf, format=format, universe=universe,
+                         kind=kind)
+    return title_groups.members(db, items, title) if title else items
+
+
+@router.get("/titles")
+def list_titles(
+    library_id: int | None = None,
+    publisher_id: int | None = None,
+    q: str | None = None,
+    sort: str = "name",
+    status: str | None = None,
+    format: str | None = None,
+    kind: KindList = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """The library by character and title: the series of ``GET /series`` with the same filters, grouped."""
+    items = _list_series(db, user, library_id=library_id, publisher_id=publisher_id, q=q, sort=sort, status=status,
+                         format=format, kind=kind)
+    return title_groups.cards(db, items, sort)
 
 
 def _list_series(db: Session, user: User, *, library_id: int | None = None, publisher_id: int | None = None,
@@ -551,6 +572,10 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
         "front_line": front_line(db, s, comics, series_name=s.name, publisher=s.publisher.name if s.publisher else None,
                                  kind=s.library.kind),
         # 0.79: the book AI's universe proposal while the series has none (admins: accepting it is theirs)
+        # the characters or titles it is shown under (services/title_groups.py), and the user's own choice
+        "titles": [{"key": k, "name": n} for k, n in title_groups.of_library(db, s.library_id).get(s.id, [])]
+        if s.library.kind == KIND_COMIC else [],
+        "title_group": s.title_group,
         "universe_ai": s.universe_ai if user.is_admin and not s.universe else None,
     }
 
@@ -1090,6 +1115,7 @@ class SeriesEdit(BaseModel):
     description: str | None = None  # "" clears it; ComicVine fills only an empty one, so an edit is kept
     universe: str | None = None  # "" = guess it from the publisher again
     year: Year | None = None  # 0.46: the user's start year ("Set start year to ..."): an ``owner`` year lock
+    title_group: str | None = None  # the character or title it is shown under ("" = worked out again)
 
 
 @router.post("/series/{series_id}/ai-suggest")
@@ -1137,6 +1163,8 @@ def edit_series(series_id: PathId, body: SeriesEdit, db: Session = Depends(get_d
         from ..services import series_rules
 
         series_rules.lock_year(s, data["year"], series_rules.OWNER)  # the user's year: nothing moves it later
+    if "title_group" in data:
+        s.title_group = " ".join((data["title_group"] or "").split())[:255] or None
     touched: list[Comic] = []
     if "universe" in data:
         if s.library.kind == KIND_BOOK:  # a book series: the library's (or built-in) spelling
@@ -2151,6 +2179,14 @@ def suggest_values(field: str, library_id: int | None = None, db: Session = Depe
             counts[name] += 0
     elif field == "series":
         return _series_runs(db, library_id)
+    elif field == "title_group":  # the characters and titles of a comic library, then the known universes
+        from ..services import universe_tags
+
+        for groups in title_groups.of_library(db, library_id).values() if library_id else ():
+            for _, name in groups:
+                counts[name] += 1
+        for name in universe_tags.display_names():
+            counts[name] += 0
     elif field == "author":  # 0.56: book authors (display names), most books first
         from ..services import book_authors
 

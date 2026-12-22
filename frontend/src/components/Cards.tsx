@@ -2,9 +2,9 @@ import { coverDate } from "../magazine";
 import { ChevronLeft, ChevronRight, CircleCheck, NotebookPen, Paperclip, Repeat2, Search, Square, SquareCheck, TriangleAlert } from "lucide-react";
 import { Children, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from "react";
 import { Link } from "react-router";
-import { ApiError, type ComicSummary, type MissingVolume, type PublisherSummary, type SearchLink, type SeriesSummary } from "../api";
+import { ApiError, type ComicSummary, type MissingVolume, type PublisherSummary, type SearchLink, type SeriesSummary, type TitleSummary } from "../api";
 import { cx, formatLabel, numberLabel, progressFraction, readState, seriesLabel, yearSpan } from "../util";
-import { t } from "../i18n";
+import { t, tn } from "../i18n";
 import { AuthorLinks } from "./AuthorLinks";
 import BestVersion, { type VersionMarks } from "./BestVersion";
 import { useLongPress } from "./useLongPress";
@@ -264,6 +264,40 @@ export function SeriesCard({ series, badge, select, noWriters, onLongPress }: { 
   return (
     <Link to={`/series/${series.id}`} className={className} {...press}>
       {body}
+    </Link>
+  );
+}
+
+/** A character or title: opens its series, or the series itself when it is the only one. */
+export function TitleCard({ title, to }: { title: TitleSummary; to: string }) {
+  const done = title.read_count === title.count;
+  return (
+    <Link to={title.series_id ? `/series/${title.series_id}` : to} className={cx("card", done && "is-read")}>
+      <div className="card-cover stack">
+        <Cover src={title.cover_url} alt={title.name} />
+        <span className="count-pill">{title.count}</span>
+        {title.new_count > 0 && (
+          <div className="card-badges">
+            <span className="fmt fmt-new">{t("New")}</span>
+          </div>
+        )}
+        {done && (
+          <span className="read-check" title={t("Everything read")}>
+            <CircleCheck size={20} />
+          </span>
+        )}
+        {title.read_count > 0 && !done && (
+          <div className="progress-line">
+            <div style={{ width: `${(title.read_count / title.count) * 100}%` }} />
+          </div>
+        )}
+      </div>
+      <div className="card-text">
+        <div className="card-title" title={title.name}>
+          {title.name}
+        </div>
+        <div className="card-sub">{tn(title.series, "{n} series", "{n} series")}</div>
+      </div>
     </Link>
   );
 }
