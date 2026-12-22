@@ -44,6 +44,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_config
 from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library
+from .archive import ArchiveError, zip_read_capped
 
 log = logging.getLogger(__name__)
 
@@ -297,8 +298,8 @@ def _toc_labels(zf: zipfile.ZipFile, opf, base: PurePosixPath, manifest: dict, n
     if nav is not None and full(nav.get("href", ""), base) in names:
         nav_path = full(nav.get("href", ""), base)
         try:
-            raw = zf.read(nav_path).decode("utf-8", "replace")
-        except (KeyError, OSError, zipfile.BadZipFile):
+            raw = zip_read_capped(zf, nav_path).decode("utf-8", "replace")
+        except (KeyError, OSError, zipfile.BadZipFile, ArchiveError):
             raw = ""
         for href, inner in re.findall(r'<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', raw, re.S | re.I):
             text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", inner)).split())
@@ -313,8 +314,8 @@ def _toc_labels(zf: zipfile.ZipFile, opf, base: PurePosixPath, manifest: dict, n
         return labels
     ncx_path = full(ncx_item.get("href", ""), base)
     try:
-        ncx = ET.fromstring(zf.read(ncx_path))
-    except (KeyError, ET.ParseError, OSError, zipfile.BadZipFile):
+        ncx = ET.fromstring(zip_read_capped(zf, ncx_path))
+    except (KeyError, ET.ParseError, OSError, zipfile.BadZipFile, ArchiveError):
         return labels
     for point in ncx.iter(f"{{{_NS['ncx']}}}navPoint"):
         text_el = point.find("ncx:navLabel/ncx:text", _NS)
@@ -339,11 +340,11 @@ def read_epub(path: Path) -> list[tuple[int, str | None, str]]:
     with zf:
         names = set(zf.namelist())
         try:
-            container = ET.fromstring(zf.read("META-INF/container.xml"))
+            container = ET.fromstring(zip_read_capped(zf, "META-INF/container.xml"))
             rootfile = container.find(".//c:rootfile", _NS)
             opf_path = rootfile.get("full-path") if rootfile is not None else None
-            opf = ET.fromstring(zf.read(opf_path)) if opf_path in names else None
-        except (KeyError, ET.ParseError) as exc:
+            opf = ET.fromstring(zip_read_capped(zf, opf_path)) if opf_path in names else None
+        except (KeyError, ET.ParseError, ArchiveError) as exc:
             raise BookError(f"EPUB without a readable package document: {exc}") from exc
         if opf is None:
             raise BookError("EPUB without a package document (OPF)")

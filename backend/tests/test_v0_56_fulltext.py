@@ -3,6 +3,7 @@ incremental, never the Dump or a trashed book, scanned PDFs left out."""
 
 import os
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -253,3 +254,27 @@ def test_readable_files_are_asked_about_in_parts(monkeypatch):
     finally:
         conn.rollback()
         conn.close()
+
+
+@pytest.mark.parametrize("member", ["META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml"])
+def test_an_oversized_package_member_is_not_read(tmp_path, monkeypatch, member):
+    """A few kilobytes in the file can unpack to gigabytes: the declared size is checked first, as everywhere else."""
+    from app.services import archive
+    from app.services.books import BookError
+
+    path = bookfiles.make_epub(tmp_path / "Plain.epub", "Plain", ["Ann Author"], texts=["Some text."])
+    packed = tmp_path / "Packed.epub"
+    with zipfile.ZipFile(path) as src, zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as out:
+        for info in src.infolist():
+            out.writestr(info.filename, src.read(info) + (b"\n" * 200_000 if info.filename == member else b""))
+    monkeypatch.setattr(archive, "MAX_XML_BYTES", 100_000)
+    seen = []
+    real = zipfile.ZipFile.read
+    monkeypatch.setattr(zipfile.ZipFile, "read",
+                        lambda self, name, *a: seen.append(getattr(name, "filename", name)) or real(self, name, *a))
+    if member.endswith("nav.xhtml"):  # only the chapter names come from it
+        assert "Some text." in fulltext.read_epub(packed)[0][2]
+    else:
+        with pytest.raises(BookError):
+            fulltext.read_epub(packed)
+    assert member not in seen
