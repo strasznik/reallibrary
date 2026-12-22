@@ -6,6 +6,7 @@ and then only the bits needed: archive listing, ComicInfo.xml, the cover page
 and 2 MiB for the quick hash.
 """
 
+import errno
 import json
 import logging
 import contextlib
@@ -167,14 +168,20 @@ def is_library_file(library: Library, path: Path) -> bool:
     return True
 
 
-def library_files(library: Library, root: Path) -> Iterable[tuple[Path, os.stat_result]]:
+def library_files(library: Library, root: Path,
+                  unlisted: set[str] | None = None) -> Iterable[tuple[Path, os.stat_result]]:
     return ((p, st) for p, st in walk_comics(root, library_exts(library), skip=skip_dirs_for(library),
-                                             skip_paths=own_place_dirs(library)) if is_library_file(library, p))
+                                             skip_paths=own_place_dirs(library), unlisted=unlisted)
+            if is_library_file(library, p))
 
 
 def walk_comics(root: Path, exts: set[str] = COMIC_EXTS, *, skip=None,
-                skip_paths: frozenset[str] = frozenset()) -> Iterable[tuple[Path, os.stat_result]]:
+                skip_paths: frozenset[str] = frozenset(),
+                unlisted: set[str] | None = None) -> Iterable[tuple[Path, os.stat_result]]:
+    """``unlisted``: gets the folders and files that could not be looked at (no permission, an I/O error): what is there
+    is unknown, not gone (``_shielded``)."""
     skip = SKIP_DIRS if skip is None else skip
+    unlisted = set() if unlisted is None else unlisted
     stack = [root]
     while stack:
         current = stack.pop()
@@ -189,10 +196,21 @@ def walk_comics(root: Path, exts: set[str] = COMIC_EXTS, *, skip=None,
                                 stack.append(Path(entry.path))
                         elif entry.is_file() and is_comic_file(Path(entry.name), exts):
                             yield Path(entry.path), entry.stat()
-                    except OSError:
-                        continue
+                    except OSError as exc:
+                        if exc.errno not in (errno.ENOENT, errno.ELOOP):  # gone since the listing, a link to itself
+                            log.debug("Cannot look at %s: %s", entry.path, exc)
+                            unlisted.add(entry.path)
+        except (FileNotFoundError, NotADirectoryError) as exc:
+            log.warning("Cannot list %s: %s", current, exc)
         except OSError as exc:
             log.warning("Cannot list %s: %s", current, exc)
+            unlisted.add(str(current))
+
+
+def _shielded(path: str, unlisted: set[str]) -> bool:
+    """``path`` or a folder above it could not be looked at: whether it is still there is unknown (the same rule as a
+    library move's, ``library_move._shielded``)."""
+    return bool(unlisted) and (path in unlisted or any(str(p) in unlisted for p in Path(path).parents))
 
 
 def library_for_path(libraries: list[Library], path: Path) -> Library | None:
@@ -1213,7 +1231,8 @@ def _units(stats: dict, kind: str) -> dict:
 def _scan_files(db: Session, library: Library, root: Path, stats: dict, *, progress, force: bool,
                 resume_after: str | None, checkpoint) -> dict:
     known = {c.path: c for c in db.scalars(select(Comic).where(Comic.library_id == library.id))}
-    found: list[tuple[Path, os.stat_result]] = sorted(library_files(library, root), key=lambda f: str(f[0]))
+    unlisted: set[str] = set()
+    found: list[tuple[Path, os.stat_result]] = sorted(library_files(library, root, unlisted), key=lambda f: str(f[0]))
     # only rows that point at a file now count (trashed and missing ones have none
     # here): trashed Dump rows must not make an emptied Dump look unmounted and skip its scan
     live = sum(1 for c in known.values() if not c.trashed and not c.missing)
@@ -1223,8 +1242,12 @@ def _scan_files(db: Session, library: Library, root: Path, stats: dict, *, progr
         stats["skipped"] = True
         return stats
     found_paths = {str(p) for p, _ in found}
+    if unlisted:  # a permission, a share answering with errors: unknown is not missing
+        stats["errors"] += len(unlisted)
+        log.warning("Library %s: %d folder(s) or file(s) could not be read, the files known there are not marked "
+                    "missing: %s", library.name, len(unlisted), ", ".join(sorted(unlisted)[:5]))
     for path_str, comic in known.items():
-        if path_str not in found_paths and not comic.missing:
+        if path_str not in found_paths and not comic.missing and not _shielded(path_str, unlisted):
             comic.missing = True
             stats["missing"] += 1
     db.commit()
@@ -1343,6 +1366,17 @@ def looks_unmounted(db: Session, library: Library) -> bool:
     live = db.scalar(select(func.count(Comic.id)).where(Comic.library_id == library.id, Comic.missing.is_(False),
                                                       Comic.trashed.is_(False))) or 0
     return live > UNMOUNTED_KNOWN
+
+
+def _is_gone(path: Path) -> bool:
+    """Nothing is at ``path``. A path that cannot be looked at (its folder cannot be read) is not gone."""
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        pass
+    return False
 
 
 def _mark_gone(db: Session, library: Library, path: Path, stats: dict) -> None:
@@ -1467,7 +1501,7 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
                 log.warning("Podcasts not scanned: %s", exc)
     # Gone paths first, whatever the batch order: a renamed or moved file ("Saga 002" -> "Saga #002", a folder
     # moved from Marvel to Image) is re-attached to its old row by quick hash only once that row is missing.
-    gone = [p for p in paths if not p.exists()]
+    gone = [p for p in paths if _is_gone(p)]
     gone_set = set(gone)
     paths = gone + [p for p in paths if p not in gone_set]
     work: list[tuple[str, Library, Path]] = []
@@ -1477,12 +1511,15 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
         library = library_for_path(libraries, path)
         if library is None:
             continue
-        if path.is_dir():
-            work += [("file", library, file_path) for file_path, _st in library_files(library, path)]
-        elif path.is_file() and is_library_file(library, path):
-            work.append(("file", library, path))
-        elif not path.exists():
-            work.append(("gone", library, path))
+        try:
+            if path.is_dir():
+                work += [("file", library, file_path) for file_path, _st in library_files(library, path)]
+            elif path.is_file() and is_library_file(library, path):
+                work.append(("file", library, path))
+            elif _is_gone(path):
+                work.append(("gone", library, path))
+        except OSError as exc:  # a folder above it cannot be read: this path is left as it is, the others go on
+            log.warning("Cannot look at %s: %s", path, exc)
     total = len(work)
     for i, (kind, library, path) in enumerate(work):
         if progress is not None:
