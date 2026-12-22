@@ -228,3 +228,11 @@ def test_an_older_device_place_does_not_replace_newer_reading_in_the_app(reader)
     # without a time of its own a device's save is a live one, as before
     reader.device_put("epub", 0.3)
     assert reader.stored("epub")[1] == 0.3
+
+
+# --- a file that is gone ----------------------------------------------------------------------------------------------
+
+def test_opds_download_of_a_file_missing_from_disk_is_not_found(reader):
+    key = reader.client.post("/api/keys", json={"name": "files"}, headers=H).json()["key"]
+    assert reader.client.get(f"/opds/comics/{reader.ids['comic']}/file?key={key}").status_code == 404
+    assert reader.client.get(f"/opds/comics/{reader.ids['epub']}/file?key={key}").status_code == 200

@@ -11,6 +11,7 @@ import hashlib
 import io
 import secrets
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -548,6 +549,8 @@ def download(request: Request, comic_id: PathId, key: str | None = None, db: Ses
         # 0.29: never a PDF or attachment (0.51: a book in a comic archive is offered too; 0.70: MOBI / AZW3 to a key
         # that asks for them)
         raise HTTPException(404, "Books are offered as EPUB only (or the formats of the device key)")
+    if not Path(comic.path).exists():
+        raise HTTPException(404, "The file is missing from disk")
     return FileResponse(comic.path, media_type=MIME_BY_EXT.get(comic.file_ext, "application/octet-stream"),
                         filename=comic.file_name)
 
