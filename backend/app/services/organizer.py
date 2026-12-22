@@ -2118,8 +2118,8 @@ def move_book_to_books(db: Session, comic: Comic, target: Library | None = None)
     """Moves an evident book with its other formats and attachments (``book_group``) into the Books library
     through ``move_to_library`` (one FILE line each, never over a file), makes them books there and links them
     as one book (``book_files.regroup``). Returns the moves ((from, to, stamp), for safe_move.commit_or_move_back).
-    Raises ValueError when there is no Books library or a file cannot go there; files moved before that are
-    moved back."""
+    Raises ValueError when there is no Books library or a file cannot go there; on any failure the files moved
+    before it are moved back."""
     from . import book_files
 
     target = target or books_library(db)
@@ -2139,19 +2139,19 @@ def move_book_to_books(db: Session, comic: Comic, target: Library | None = None)
             elif member.format not in (FMT_BOOK, FMT_ATTACHMENT):
                 member.format = FMT_BOOK
             member.collected_status = "na"  # its metadata status: library.settle_book_meta (assign_series below)
-    except Exception:
+        for member in group:
+            assign_series(db, member, target)
+        db.flush()
+        for folder in {Path(m.path).parent for m in group}:
+            book_files.regroup(db, target, folder)
+        cleanup_empty_series(db)
+        for member in group:
+            save_sidecar(db, member)
+    except BaseException:  # the caller gets the moves only on a return: whatever failed, they are undone here
         db.rollback()
         for original, moved_to, before in reversed(moves):
             safe_move.move_back(original, moved_to, before)
         raise
-    for member in group:
-        assign_series(db, member, target)
-    db.flush()
-    for folder in {Path(m.path).parent for m in group}:
-        book_files.regroup(db, target, folder)
-    cleanup_empty_series(db)
-    for member in group:
-        save_sidecar(db, member)
     return moves
 
 

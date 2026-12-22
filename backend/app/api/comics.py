@@ -962,6 +962,7 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
     if comic.library.is_dump:
         propose(db, comic)
     db.commit()
+    moves.clear()  # committed: a failure in the follow-ups below never moves the files back
     if not comic.library.is_dump:
         from ..services.variants import follow_all
 
@@ -1155,10 +1156,12 @@ def _bulk_edit(body: BulkEdit, db: Session, user: User, moves: list):
         moved.update(c.id for c in comics if c.library.kind == "book")
     db.flush()
     cleanup_empty_series(db)
+    moved_to_books = len(moves)
     if moves:  # files moved: the rows and the sidecars go with them or not at all
         for comic in comics:
             save_sidecar(db, comic)
-        safe_move.commit_or_move_back(db, moves)
+        db.commit()  # a failure up to here: the caller moves the files back
+        moves.clear()  # committed: a failure in the follow-ups below never does
     else:
         # 0.32: committed first, the sidecars written after: a sidecar per comic on a sleeping HDD inside the
         # transaction kept the database locked for every other writer while hundreds of comics were edited
@@ -1173,7 +1176,7 @@ def _bulk_edit(body: BulkEdit, db: Session, user: User, moves: list):
     follow_all(db)  # 0.29: variant covers follow their series
     jobs.queue_comicinfo([c.id for c in comics])
     jobs.link_book_authors()  # 0.56
-    return {"updated": len(comics), **({"moved_to_books": len(moves)} if moves else {}),
+    return {"updated": len(comics), **({"moved_to_books": moved_to_books} if moved_to_books else {}),
             **({"tag_aliases": applied} if applied else {})}
 
 
