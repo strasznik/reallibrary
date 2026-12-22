@@ -620,6 +620,7 @@ def page(request: Request, comic_id: PathId, index: int, width: int | None = Non
 
         reading_log.note(db, user.id, comic, before_page=None if progress in db.new else progress.page,
                          before_share=None, page=index, share=None)  # 0.56: the reading log (stats)
+        progress.percentage = reading_log.share_of(comic, progress, index, finished or bool(progress.completed))
         progress.page = index
         if finished and not progress.completed:
             progress.completed, progress.completed_at = True, utcnow()

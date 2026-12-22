@@ -22,9 +22,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import Comic, ReadingDay
+from ..models import Comic, ReadingDay, ReadProgress
 
 EBOOK_EXTS = (".epub", ".kepub", ".mobi", ".azw", ".azw3", ".fb2", ".prc", ".pdb")
 
@@ -42,10 +43,22 @@ def local(at: datetime | None) -> datetime:
     return at.astimezone()
 
 
+def share_of(comic: Comic, p: ReadProgress, page: int, completed: bool) -> float | None:
+    """The percentage for a position saved without one: the stored one belongs to the place left behind, and an e-reader
+    (KOSync) would be sent back there. Page-based files: from the page; an e-book: unknown (None) until the next save
+    that says it. Progress that never had a percentage gets none."""
+    if p.percentage is None:
+        return None
+    if completed:
+        return 1.0
+    return (page + 1) / comic.page_count if page_based(comic) and comic.page_count else None
+
+
 def note(db: Session, user_id: int, comic: Comic, *, before_page: int | None, before_share: float | None,
          page: int | None, share: float | None, at: datetime | None = None) -> ReadingDay | None:
-    """Add one saved position to the day's row. ``before_*``: the position before this save (None = none yet).
-    The caller commits (with the progress itself)."""
+    """Add one saved position to the day's row. ``before_*``: the position before this save (None = none yet; a page
+    without a share: a place whose percentage is not known, ``share_of``). The caller commits (with the progress
+    itself)."""
     when = local(at)
     pages = 0.0
     gained = 0.0
@@ -53,6 +66,10 @@ def note(db: Session, user_id: int, comic: Comic, *, before_page: int | None, be
         if page is not None:
             pages = min(max(0, page - (before_page or 0)), max(comic.page_count, 1))
     elif share is not None:
+        if before_share is None and before_page is not None:  # what the log has already counted is not read again
+            with db.no_autoflush:
+                before_share = db.scalar(select(func.sum(ReadingDay.share)).where(
+                    ReadingDay.user_id == user_id, ReadingDay.comic_id == comic.id))
         gained = max(0.0, min(1.0, share) - (before_share or 0.0))
     if pages <= 0 and gained <= 0:
         return None  # opened, gone back, or the same place: no reading to count (and no day for the streak)
