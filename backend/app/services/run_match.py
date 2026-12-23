@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 
 from ..models import KIND_COMIC, Comic, CvCache, Library, OrganizeItem, Series
 from . import contents, creative_runs, series_match as M
+from .fan_made import fan_made
 from .filename_parser import number_value, parse_filename, series_key
 
 log = logging.getLogger(__name__)
@@ -108,7 +109,8 @@ def forget_catalogue() -> None:
 
 _COLUMNS = (Comic.id, Comic.series_id, Comic.series_name, Comic.edition_line, Comic.format, Comic.number_value,
             Comic.year, Comic.title, Comic.language, Comic.creators_json, Comic.collected_json, Comic.cv_volume_id,
-            Comic.volume, Comic.publisher_name, Comic.collected_status, Comic.file_name, Comic.original_name)
+            Comic.volume, Comic.publisher_name, Comic.collected_status, Comic.file_name, Comic.original_name,
+            Comic.collected_source)
 
 
 @lru_cache(maxsize=65536)
@@ -145,12 +147,14 @@ def _fmt(fmt: str | None) -> str:
 
 def _row_rec(row) -> M.Rec:
     fmt = _fmt(row.format)
+    fan = fan_made(row)
     return M.Rec(id=row.id, name=row.edition_line or row.series_name or "", fmt=fmt, number=row.number_value,
-                 year=row.year, title=row.title, language=row.language, writers=_people(row.creators_json),
+                 year=None if fan else row.year, title=row.title, language=row.language, writers=_people(row.creators_json),
                  ranges=_ranges(row.collected_json), cv_volume_id=row.cv_volume_id,
                  volume=row.volume if row.volume and row.volume >= 1930 else None, publisher=row.publisher_name,
                  pending=fmt in M.COLLECTED and row.collected_status == "pending",
-                 file_line=_file_line(fmt, row.original_name, row.file_name))
+                 file_line=_file_line(fmt, row.original_name, row.file_name), guessed=row.collected_source in M.GUESSED,
+                 fan=fan)
 
 
 def _item_year(item: OrganizeItem, comic: Comic) -> int | None:
@@ -162,14 +166,16 @@ def _item_year(item: OrganizeItem, comic: Comic) -> int | None:
 def item_rec(item: OrganizeItem, comic: Comic) -> M.Rec:
     """The Dump file as its proposal describes it."""
     fmt = _fmt(item.format or comic.format)
+    fan = fan_made(comic, fmt)
     return M.Rec(id=comic.id, name=item.series or comic.series_name or "", fmt=fmt,
-                 number=number_value(item.number), year=_item_year(item, comic), title=item.title,
+                 number=number_value(item.number), year=None if fan else _item_year(item, comic), title=item.title,
                  language=comic.language,
                  writers=_people(comic.creators_json), ranges=_ranges(comic.collected_json),
                  cv_volume_id=comic.cv_volume_id, volume=comic.volume if comic.volume and comic.volume >= 1930 else None,
                  publisher=item.publisher or comic.publisher_name,
                  pending=fmt in M.COLLECTED and comic.collected_status == "pending",
-                 file_line=_file_line(fmt, comic.original_name, comic.file_name))
+                 file_line=_file_line(fmt, comic.original_name, comic.file_name),
+                 guessed=comic.collected_source in M.GUESSED, fan=fan)
 
 
 def comic_rec(comic: Comic) -> M.Rec:

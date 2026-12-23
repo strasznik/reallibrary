@@ -36,6 +36,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from .fan_made import fan_made
 from .filename_parser import series_key
 
 COLLECTED = {"tpb", "omnibus", "story_arc", "manga"}
@@ -50,6 +51,9 @@ NEXT_TO = 3  # how far apart the numbers of two neighbouring issues are at most 
 RELAUNCHED = 2  # years within which the same number again means a relaunch, not two runs kept in one series
 OFF: frozenset[str] = frozenset()  # ablations for the benchmark (``decide(off=...)``): writers, recency, counts,
 # line, dates, catalogue_filter, range_year, single
+
+
+GUESSED = ("ai", "ai_web")  # sources of a list nobody read from the book
 
 
 @dataclass
@@ -71,6 +75,8 @@ class Rec:
     # the line its file is named after ("Example Hero Omnibus v07" -> "examplehero"; ``series_key`` of the parsed
     # file name), for collected editions only: volumes named alike belong together (``same_name_volumes``)
     file_line: str = ""
+    guessed: bool = False  # its list comes from the AI's knowledge, not from the book's own pages
+    fan: bool = False  # a fan-made collection (``fan_made``): it has no year of print, its number is its maker's
 
     @property
     def collected(self) -> bool:
@@ -447,6 +453,7 @@ def _other_book(series: list[SeriesView], rec: Rec, line: Line) -> bool:
         return False
     for m in (m for s in series for m in s.members):
         if m.collected and m.number == rec.number and _class(m.fmt) == _class(rec.fmt) and m.id != rec.id \
+                and m.fan == rec.fan \
                 and line_of(m.name).key == line.key and not (m.language and rec.language and m.language != rec.language):
             a, b = _ascii(m.title or "").strip(), _ascii(rec.title or "").strip()
             if a and b and a != b:
@@ -797,9 +804,11 @@ def rec_from_comic(comic, name: str | None = None) -> Rec:
         if isinstance(creators, dict) else frozenset()
     volume = getattr(comic, "volume", None)
     fmt = comic.format or "issue"
+    fan = fan_made(comic)
     return Rec(id=comic.id, name=name or comic.series_name or "", fmt=fmt,
-               number=getattr(comic, "number_value", None), year=comic.year, title=getattr(comic, "title", None),
+               number=getattr(comic, "number_value", None), year=None if fan else comic.year, title=getattr(comic, "title", None),
                language=getattr(comic, "language", None), writers=writers, ranges=tuple(ranges),
                cv_volume_id=getattr(comic, "cv_volume_id", None), volume=volume if volume and volume >= 1930 else None,
                publisher=getattr(comic, "publisher_name", None),
-               pending=fmt in COLLECTED and getattr(comic, "collected_status", None) == "pending")
+               pending=fmt in COLLECTED and getattr(comic, "collected_status", None) == "pending",
+               guessed=getattr(comic, "collected_source", None) in GUESSED, fan=fan)

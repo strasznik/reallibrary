@@ -95,7 +95,7 @@ _BARE_NUMBER = re.compile(r"(?<![\w.\-/])(\d{1,3})\s*[.)]?\s*$")
 _LINE_RANGE = re.compile(r"#?\s*(?<![\w.\-/])(\d{1,4})" + _DASH + r"#?\s*(\d{1,4})(?![\w-])")
 
 _LEAD = re.compile(
-    r"^(?:(?:and|also|plus|includ(?:es|ing)|featuring|as|in|of|from|(?-i:i)|oraz|w|jako|z|the\s+pages\s+of|issues?\s+of|"
+    r"^(?:by\s*:\s*|(?:and|also|plus|includ(?:es|ing)|featuring|as|in|of|from|(?-i:i)|oraz|w|jako|z|the\s+pages\s+of|issues?\s+of|"
     r"this\s+(?:volume|book|collection)(?:\s+(?:are|is))?|the\s+(?:double|giant|over)[\s-]?sized(?:\s+issue)?|"
     r"(?:the\s+)?(?:complete|entire)\s+(?:(?:limited|mini|maxi)[\s-]*)?series|(?:materials?|stories|selections?|portions?|"
     r"excerpts?|pages|chapters)\s+(?:originally\s+published\s+)?(?:from|of|in)|materia\w*|opublikowan\w*|wydan\w*|"

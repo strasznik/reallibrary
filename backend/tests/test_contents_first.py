@@ -1,6 +1,7 @@
 """What an edition collects names its run (services/contents.py): a book called after its story goes to the run its
 collected list says it reprints, in the series report and in the Dump, and never on a misread or a themed list."""
 
+import dataclasses
 import json
 from collections import Counter
 
@@ -55,7 +56,49 @@ def test_a_misread_title_is_a_known_one_or_nothing():
     assert titles.find("Cflong Nane Of Heroes") == "cflongnameofheroes"
     assert titles.find("Material from Cfhero") == "cfhero"
     assert titles.find("Cfhera") is None  # a short title is never corrected
-    assert _ask(_rec("Unknown Tale", ("Never Heard Of It", 1, 6, 2014))) is None
+    assert _ask(_rec("Unknown Tale", ("Never Heard Of It", 1, 6, None))) is None
+
+
+def test_a_title_only_the_list_knows():
+    # another name than the book's: a proposal; the book's own name spells it too: sure
+    other = _ask(_rec("Unknown Tale", ("Never Heard Of It", 1, 6, 2014)))
+    assert (other.main.name, other.main.known, other.decision.action, other.decision.run) == \
+        ("Never Heard Of It", False, "new", 2014) and not other.sure
+    own = _ask(_rec("Never Heard Of It: First Steps", ("Never Heard Of It", 1, 6, 2014)))
+    assert own.sure and own.decision.run == 2014
+    # the AI's list is a proposal, whatever it says
+    guessed = dataclasses.replace(_rec("Never Heard Of It: First Steps", ("Never Heard Of It", 1, 6, 2014)), guessed=True)
+    assert not _ask(guessed).sure
+    # scraps of a page are no titles
+    for scrap in ("written by the famous Ann", "Ne_er He@rd", "for the first time ever collected here"):
+        assert _ask(_rec("Unknown Tale", (scrap, 1, 6, 2014))) is None, scrap
+
+
+def test_its_own_title_in_the_list_keeps_a_book():
+    rec = _rec("Cfhero Corps", ("Cfhero Corps", 4, 4, None), ("Cfhero", 337, 340, 1966))
+    assert _ask(rec, _view("Cfhero", 1966)) is None
+
+
+def test_numbers_beyond_the_start_of_the_next_run_are_not_sure():
+    old, new = _view("Cfhero", 1996, range(1, 14), sid=8), _view("Cfhero", 1998, range(1, 30), sid=9)
+    assert not _ask(_rec("Cfhero: Homecoming", ("Cfhero", 17, 24, 1996)), old, new).sure  # a misread 1998
+    assert _ask(_rec("Cfhero: Homecoming", ("Cfhero", 7, 12, 1996)), old, new).sure
+
+
+def test_a_damaged_title_takes_the_books_own_spelling():
+    got = _ask(_rec("Nebula Centurion: The Return", ("Webula Centurion", 1, 6, 2014)))
+    assert got.main.name == "Nebula Centurion" and got.sure
+    assert contents._own_spelling("H-Treme 4-Force", ("X-Treme X-Force by Ann Writer",)) == "X-Treme X-Force"
+    assert contents._own_spelling("Nebula: Centurion", ("Nebula - Centurion v01",)) == "Nebula: Centurion"
+    assert contents._own_spelling("Nebula 2099", ("Nebula 2009",)) == "Nebula 2099"  # a number is part of the title
+    assert contents._own_spelling("Hera", ("Hero",)) == "Hera"  # too short to tell
+
+
+def test_a_list_cut_short_does_not_move_a_book_out_of_its_own_title():
+    volumes = {1: {"name": "Mighty Cfhero", "start_year": 2014, "count_of_issues": 30, "publisher": None}}
+    titles = contents.Titles([*KNOWN, "Mighty Cfhero"])
+    rec = _rec("Mighty Cfhero by Ann Writer", ("Cfhero", 17, 21, 2014))
+    assert contents.answer(rec, titles, lambda _h: [], volumes) is None
 
 
 def test_a_run_year_nobody_else_knows_is_not_sure():

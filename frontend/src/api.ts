@@ -365,6 +365,8 @@ export interface ComicSummary {
   error: string | null;
   /** 0.29: a special of its series (annual, one-shot, #0...): listed apart, outside the numbering */
   special?: boolean;
+  /** a fan-made collection: single issues somebody bound into one file, not a published book */
+  fan_made?: boolean;
   progress: Progress | null;
 }
 
@@ -848,6 +850,8 @@ export interface CoverageRecalc {
   unknown: number;
   kept: number;
   dropped: number;
+  /** AI ranges of another title than the series' own (kept: the book may belong to that run) */
+  other?: number;
   comicvine_on: boolean;
   /** 0.46: editions handed to the AI step (job coverage_recalc_ai); its counts join these when it ends */
   ai_pending?: number;

@@ -86,6 +86,7 @@ const COLLECTED_STATUS: Record<string, string> = {
 
 const SOURCE_LABEL: Record<string, string> = {
   ocr: "OCR of the indicia page",
+  pages: "names of the pages",
   pdf_text: "PDF text",
   comicvine: "ComicVine description",
   manual: "entered manually",
@@ -290,6 +291,11 @@ export default function ComicPage() {
         <div className="detail-info">
           <div className="row gap-s wrap">
             <span className={`fmt fmt-${c.format}`}>{formatLabel(c.format, c.library_kind)}</span>
+            {c.fan_made && (
+              <span className="fmt" title={t("Single issues somebody bound into one file, not a published book")}>
+                {t("Fan-made")}
+              </span>
+            )}
             {c.language && (
               <span className="fmt fmt-lang" title={languageLabel(c.language)}>
                 {c.language.toUpperCase()}

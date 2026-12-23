@@ -17,14 +17,15 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import COLLECTED_FORMATS, Comic, ContentsText, Library, utcnow
-from . import collected_text
-from .collected import find_in_file, own_name, ranges_to_json
+from . import collected_text, fan_made, page_contents
+from .collected import PAGES, find_in_file, own_name, ranges_to_json
 from .collected_text import CERTAIN, Reading
 
 log = logging.getLogger(__name__)
 
 LONGEST_PAGE = 6000  # characters kept of one page; no page of print in a comic has more to say here
-READ_FROM_FILE = ("ocr", "pdf_text")  # the sources of a list this reader made
+PRINTED = ("ocr", "pdf_text")  # the sources of a list read from the text of the pages
+READ_FROM_FILE = (*PRINTED, PAGES)  # ... or made by this reader at all
 
 
 def keep(db: Session, comic: Comic, texts: list[str], *, whole: bool = True) -> None:
@@ -78,20 +79,24 @@ def read_again(comic: Comic, row: ContentsText | None, page_names: list[str], se
     present list give a certain one (kept pages of the whole file are never read from the disk twice)."""
     own = own_name(comic)
     texts = kept(row)
-    if comic.collected_source in READ_FROM_FILE and comic.collected_raw:
+    printed = comic.collected_source if comic.collected_source in PRINTED else "ocr"
+    if comic.collected_source in PRINTED and comic.collected_raw:
         known = best([*texts, comic.collected_raw], own)
     else:
         known = best(texts, own)
     whole = row is not None and bool(row.whole) and bool(texts)
+    named = page_contents.from_names(page_names, own)
+    if named and (known.score < CERTAIN or fan_made.named(own)):
+        return Outcome(Reading(named, page_contents.sentence(named), CERTAIN), PAGES, texts, whole)
     if known.score >= CERTAIN or whole:
-        return Outcome(known, comic.collected_source or "ocr", texts or [comic.collected_raw or ""], whole)
+        return Outcome(known, printed, texts or [comic.collected_raw or ""], whole)
     seen: list[str] = []
     ranges, sentence, source = find_in_file(Path(comic.path), page_names, comic.page_count, settings["ocr_langs"],
                                             bool(settings["ocr_enabled"]), seen, own=own)
     fresh = collected_text.read(sentence, own) if ranges else Reading()
     if ranges and (fresh.score >= known.score or not known.ranges):
         return Outcome(Reading(ranges, sentence, fresh.score), source, seen, True)
-    return Outcome(known, comic.collected_source or "ocr", seen or texts or [comic.collected_raw or ""], bool(seen))
+    return Outcome(known, printed, seen or texts or [comic.collected_raw or ""], bool(seen))
 
 
 def store(db: Session, comic: Comic, found: Outcome) -> str | None:

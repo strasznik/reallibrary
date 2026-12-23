@@ -9,8 +9,9 @@ It answers only when the evidence is safe, else None (the older answer stands), 
 than a book left where it is:
 
 * one title holds at least ``MOST`` of the listed issues (a crossover has no main run);
-* the title is one the library or the ComicVine cache already knows. A list is often read by OCR: a misread title is
-  matched to a known spelling, never taken as a new name;
+* the title is one the library or the ComicVine cache already knows, or one that is spelled like a title and has its
+  run's year beside it. A list is often read by OCR: a misread title is matched to a known spelling, or to the book's
+  own name;
 * a run year in the list must be the run's own year; two years in one list are a question, not an answer, and a past
   year in which nobody knows a run of a title whose runs are known is a misread one;
 * a book whose name does not hold that title needs more (``OTHER``): nearly all of its issues, in one stretch (single
@@ -20,9 +21,9 @@ than a book left where it is:
 
 An answer is *sure* only when the list names the run's year, something else confirms that run (the library, ComicVine,
 the lists of ``KNOWN_LISTS`` other books, or a book of its first issues printed when they came out: a misread year makes
-a run that never was), the book's own name begins with the
-run's title (a list cut short names whatever was on its first line, and "Hero" may be a misread "Mighty Hero") and names
-no second character, and the title has a clear majority (``CLEAR``). Everything else is a proposal to look at first.
+a run that never was), the book's own name begins with the run's title (a list cut short names whatever was on its first
+line, and "Hero" may be a misread "Mighty Hero") and names no second character, the title has a clear majority
+(``CLEAR``), and the list was read from the book, not answered by the AI. Everything else is a proposal to look at first.
 
 The volumes of one line are asked together (``lines``): a line whose volumes go to different runs, or of which some stay
 behind, is never sure, and a volume without a readable list follows the others.
@@ -46,6 +47,7 @@ OTHER = 0.76
 DENSE = 0.6  # of the numbers between its first and last issue
 KNOWN_LISTS = 2
 LEGACY = 100
+MONTHS = 12  # issues a run has in a year
 MIN_ISSUES = 2  # issues of the main title a list must name
 SAME = 0.93  # how alike a misread title and a known one must be
 SHORT = 7  # letters: a shorter title is never corrected (one letter makes another title)
@@ -72,6 +74,7 @@ class Main:
     issues: int
     years: Counter = field(default_factory=Counter)  # run year the list names -> issues
     ranges: tuple[dict, ...] = ()
+    known: bool = True  # False: only this book's list has the title, neither the library nor ComicVine's cache
 
 
 @dataclass
@@ -118,12 +121,55 @@ def _digits(key: str) -> str:
     return "".join(c for c in key if c.isdigit())
 
 
-def main_title(rec: M.Rec, titles: Titles) -> Main | None:
+def _add(main: Main, r: dict, issues: int) -> None:
+    main.issues += issues
+    main.ranges += ({**r, "title": main.name},)
+    year = r.get("year")
+    if isinstance(year, int) and year >= 1930:
+        main.years[year] += issues
+
+
+def _spelled(title: str) -> bool:
+    """A title nobody knows that reads like one, not like a scrap of a sentence or of damaged print."""
+    words = title.split()
+    return 0 < len(words) <= 9 and title[0].isalnum() and not title[0].islower() \
+        and not re.search(r"[^\w\s:&'!?.,\-–/()+]|_|\d[A-Za-z]{3,}|[a-z][A-Z]{2,}", title) \
+        and sum(w[0].islower() for w in words if len(w) > 3) <= 1
+
+
+OWN_SPELLING = 0.78  # how alike a title nobody knows and words of the book's own name must be
+
+
+def _own_spelling(title: str, names: tuple[str, ...]) -> str:
+    """A title a page reader damaged ("Exomple Hera") as the book's own name spells it, else the title as it is."""
+    key = series_key(title)
+    if len(key) < SHORT:
+        return title
+    size, best = len(title.split()), (OWN_SPELLING, title)
+    for name in names:
+        words = re.findall(r"[^\s,;()\[\]]+", name)
+        for n in range(max(1, size - 2), size + 2):
+            for i in range(len(words) - n + 1):
+                phrase = " ".join(words[i:i + n]).strip(" -–—:")
+                other = series_key(phrase)
+                if other == key:
+                    return title  # spelled the same: the list's own punctuation stays
+                # (a 4 or an 8 is often a damaged "X" or "&"; any other number is part of the title)
+                if abs(len(other) - len(key)) <= 2 and _digits(other) in (_digits(key), _digits(key).strip("48")):
+                    alike = difflib.SequenceMatcher(None, key, other).ratio()
+                    if alike > best[0]:
+                        best = (alike, phrase)
+    return best[1]
+
+
+def main_title(rec: M.Rec, titles: Titles, *, unknown_too: bool = False) -> Main | None:
     """The known title that holds most of the issues ``rec`` reprints; None: no list, a crossover, or a title nobody
-    knows."""
+    knows (``unknown_too``: that one, when it is spelled like a title)."""
     found: dict[str, Main] = {}
     unknown: list[tuple[str, int | None, int]] = []
+    others: dict[str, Main] = {}
     total = 0
+    names = tuple(n for n in (rec.name, rec.title) if n)
     for r in rec.ranges:
         title = (r.get("title") or "").strip()
         if not title or NOISE.search(title) or r.get("start") in (None, ""):
@@ -136,19 +182,20 @@ def main_title(rec: M.Rec, titles: Titles) -> Main | None:
         total += issues
         key = titles.find(title)
         if key is None:
+            title = _own_spelling(title, names)
+            key = titles.find(title)
+        if key is None:
             unknown.append((series_key(title), r.get("year"), issues))
+            if unknown_too and (head := M.line_of(title).head) and _spelled(title):
+                _add(others.setdefault(head, Main(head, title, 0.0, 0, known=False)), r, issues)
             continue
         main = found.setdefault(key, Main(key, titles.names[key], 0.0, 0))
-        main.issues += issues
-        main.ranges += ({**r, "title": main.name},)
-        year = r.get("year")
-        if isinstance(year, int) and year >= 1930:
-            main.years[year] += issues
-    if not found:
+        _add(main, r, issues)
+    if not found and not others:
         return None
-    best = max(found.values(), key=lambda m: m.issues)
+    best = max((*found.values(), *others.values()), key=lambda m: (m.issues, m.known))
     best.share = best.issues / total
-    for key, year, issues in unknown:  # "Example Hero HI (1999)": the title with a letter or two too many
+    for key, year, issues in unknown if best.known else ():  # "Example Hero HI (1999)": the title with a letter or two too many
         if key.startswith(best.head) and len(key) - len(best.head) <= 2 and isinstance(year, int) and year >= 1930:
             best.years[year] += issues
     return best if best.share >= MOST and best.issues >= MIN_ISSUES else None
@@ -206,10 +253,17 @@ def answer(rec: M.Rec, titles: Titles, views, catalogue: dict[int, dict] | None 
     title key, gives the library's series of that title (``M.SeriesView``); ``listed``: ``listed_runs``."""
     if not rec.collected or LINES.search(f"{rec.name} {file_name}"):
         return None
-    main = main_title(rec, titles)
+    main = main_title(rec, titles, unknown_too=True)
     own = M.line_of(rec.name).head
     if main is None or main.head == own:
         return None
+    if any(M.line_of(r.get("title") or "").head == own for r in rec.ranges):
+        return None  # "Hero Corps" that reprints its own #4 beside old issues of "Hero"
+    if main.head in own and own in titles.names and any(
+            abs(v["start_year"] - y) <= 1 for v in M._volumes(catalogue, own) for y in main.years):
+        return None  # "Hero" of a "Mighty Hero" book, whose own title has a run of that year: a list cut short
+    if not main.known and not main.years:
+        return None  # a title only this list has, and no year: nothing says which run
     numbers = [n for r in main.ranges for n in M._numbers(r)]
     in_name = bool(words := _tokens(main.name)) and words <= _tokens(f"{rec.name} {rec.title or ''} {file_name}")
     if not in_name:
@@ -250,9 +304,14 @@ def answer(rec: M.Rec, titles: Titles, views, catalogue: dict[int, dict] | None 
     # more issues than ComicVine counts in that run; numbers over a hundred are a return to the title's old numbering
     beyond = any(M.MIN_RUN_ISSUES <= (v.get("count_of_issues") or 0) < max(numbers) <= LEGACY for v in volumes
                  if v["start_year"] == year)
+    # numbers the run would only reach after the title's next run began: one of the two years is misread
+    starts = {v["start_year"] for v in volumes} | {v.run for v in series if v.run and v.exact} \
+        | {y for (head, y), books in (listed or {}).items() if head == main.head and books >= KNOWN_LISTS}
+    after = min((y for y in starts if y > year), default=None)
+    beyond = beyond or after is not None and MONTHS * (after - year) <= max(numbers) <= LEGACY
     confirmed = known or _in_time(rec, numbers, year)
     sure = confirmed and not beyond and (not rec.year or rec.year >= year) and _begins(rec.name, main.name) \
-        and main.share >= CLEAR and len(universe_tags.find(rec.name)) < 2
+        and main.share >= CLEAR and len(universe_tags.find(rec.name)) < 2 and not rec.guessed
     return Answer(got, main, sure, asked, [f"{text} ({year})", *signals])
 
 

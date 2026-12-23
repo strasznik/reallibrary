@@ -303,6 +303,9 @@ export const pl: Record<string, string> = {
   "OCR of the indicia page": "OCR stopki redakcyjnej",
   "PDF text": "tekst PDF",
   "ComicVine description": "opis ComicVine",
+  "names of the pages": "nazwy stron w pliku",
+  "Fan-made": "Fanowskie",
+  "Single issues somebody bound into one file, not a published book": "Zeszyty połączone przez kogoś w jeden plik, a nie wydana książka",
   "entered manually": "wpisane ręcznie",
 
   // dialogs
@@ -2626,7 +2629,9 @@ export const pl: Record<string, string> = {
   "Last recalculation ({date}):": "Ostatnie przeliczenie ({date}):",
   "{n} editions got a list: OCR {ocr}, AI {ai}, ComicVine {cv}; still unknown {unknown}.": "Listę dostało wydań: {n} (OCR {ocr}, AI {ai}, ComicVine {cv}); nadal nieznane: {unknown}.",
   "{n} kept their list.": "Swoją dotychczasową listę zachowało: {n}.",
-  "{n} AI ranges of other series dropped.": "Odrzucone zakresy AI z innych serii: {n}.",
+  "{n} AI ranges were unusable and dropped.": "Odrzucone nieczytelne zakresy AI: {n}.",
+  "{n} AI ranges are of other series: \"Series and their runs\" tells whether the book belongs there.":
+    "Zakresy AI z innych serii: {n}. „Serie i ich runy” pokazują, czy książka tam należy.",
   "ComicVine was not asked (automatic ComicVine is off).": "Nie pytano ComicVine (automatyczne ComicVine jest wyłączone).",
   "entered by you": "wpisana przez Ciebie",
   "story arc list": "lista z pliku .txt",

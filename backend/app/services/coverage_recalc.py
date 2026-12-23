@@ -5,9 +5,9 @@ Per edition, the first source that names issues wins:
 
 1. the indicia: the ``collected`` job's ``collected.find_in_file`` (PDF text layer, OCR of the first/last pages);
 2. only when that found nothing: the AI, the 0.43/0.45 two-step ``ai._ask_web`` (the model, then its web search
-   when it left the list empty or was unsure). Only ranges whose title is this series (``coverage._belongs``, the
-   rule the coverage map uses: exact for a story arc) are kept; the pages the search cited go to
-   ``Comic.collected_sources_json``;
+   when it left the list empty or was unsure). Ranges of another title are kept: the coverage map leaves them out
+   by itself (``coverage._belongs``), and they tell that the book belongs to another run (``contents``). Only a story
+   arc keeps nothing but its own title's; the pages the search cited go to ``Comic.collected_sources_json``;
 3. ComicVine last, only with the global switch "Use ComicVine automatically" (``comicvine.automatic``): the
    job runs over many editions, so it counts as automatic although a user clicked it, and its client is an
    automatic one (the ``ComicVineOff`` guard). Through the same path as the coverage editor's "From ComicVine"
@@ -46,7 +46,7 @@ log = logging.getLogger(__name__)
 JOB = "coverage_recalc"
 MIN_CONFIDENCE = 0.6  # an AI answer under it is "not known" (and asks for the web search, WebPlan)
 MAX_RANGES = 40
-OCR_SOURCES = ("ocr", "pdf_text")
+OCR_SOURCES = ("ocr", "pdf_text", "pages")  # read from the file
 OWNER_SOURCES = ("manual", "txt")  # typed by a user; a story arc's own .txt list (services/story_arc.py)
 NO_LIST = ("pending", "failed", "na")
 
@@ -151,20 +151,20 @@ def _number(value) -> str | None:
     return text if text and number_value(text) is not None else None
 
 
-def clean(data, series_name: str, story_arc: bool) -> tuple[list[IssueRange], int]:
-    """The answer's ranges this series' coverage counts (``coverage._belongs``), and how many were dropped. An answer
-    under MIN_CONFIDENCE gives none."""
+def clean(data, series_name: str, story_arc: bool) -> tuple[list[IssueRange], int, int]:
+    """The answer's ranges, how many were dropped (unusable, or a story arc's of another title) and how many of the kept
+    ones are of another title than the series'. An answer under MIN_CONFIDENCE gives none."""
     if not isinstance(data, dict):
-        return [], 0
+        return [], 0, 0
     try:
         confidence = float(data.get("confidence") or 0)
     except (TypeError, ValueError):
         confidence = 0.0
     items = data.get("ranges") if isinstance(data.get("ranges"), list) else []
     if confidence < MIN_CONFIDENCE:
-        return [], len(items)
+        return [], len(items), 0
     out: list[IssueRange] = []
-    dropped = 0
+    dropped = other = 0
     seen = set()
     for r in items[:MAX_RANGES]:
         if not isinstance(r, dict):
@@ -172,7 +172,8 @@ def clean(data, series_name: str, story_arc: bool) -> tuple[list[IssueRange], in
             continue
         title = str(r.get("title") or "").strip()[:200] or series_name
         start, end = _number(r.get("start")), _number(r.get("end"))
-        if start is None or not _belongs(title, series_name, exact=story_arc):
+        own = _belongs(title, series_name, exact=story_arc)
+        if start is None or story_arc and not own:
             dropped += 1
             continue
         if end is not None and (end == start or number_value(end) < number_value(start)):
@@ -182,8 +183,9 @@ def clean(data, series_name: str, story_arc: bool) -> tuple[list[IssueRange], in
         if key in seen:
             continue
         seen.add(key)
+        other += not own
         out.append(IssueRange(title=title, start=start, end=end, year=year))
-    return out, dropped + max(0, len(items) - MAX_RANGES)
+    return out, dropped + max(0, len(items) - MAX_RANGES), other
 
 
 # --- the job ----------------------------------------------------------------------------------------------------
@@ -240,11 +242,13 @@ def summary(counts: Counter) -> str:
     if counts["kept"]:
         text += f"; {counts['kept']} kept their list"
     if counts["dropped"]:
-        text += f"; {counts['dropped']} AI ranges of other series dropped"
+        text += f"; {counts['dropped']} AI ranges dropped"
+    if counts["other"]:
+        text += f"; {counts['other']} AI ranges of other series"
     return text
 
 
-COUNTS = ("ocr", "ai", "comicvine", "unknown", "kept", "dropped")
+COUNTS = ("ocr", "ai", "comicvine", "unknown", "kept", "dropped", "other")
 
 
 def _save(db: Session, ctx, comic: Comic, stamp, found, *, redo: bool, final: bool, counts: Counter,
@@ -462,8 +466,9 @@ def run_ai(ctx, params: dict) -> str:
                         continue
                     ctx.fail_item(cid, f"AI: {exc}")
                     break
-                ranges, dropped = clean(data, series_name, story_arc)
+                ranges, dropped, other = clean(data, series_name, story_arc)
                 counts["dropped"] += dropped
+                counts["other"] += other
                 web = data.get("_web") if isinstance(data, dict) and isinstance(data.get("_web"), dict) else None
                 if ranges:
                     searched = bool(web and "ranges" in (web.get("fields") or []))

@@ -2509,6 +2509,12 @@ def _metadata(ctx: JobContext, params: dict) -> str:
                 comic.meta_status = "skipped"  # not waiting for anything: the file is the source
             done.add(comic.id)
         comics = [c for c in comics if comicvine_applies(c)]
+        if not params.get("comic_ids") and not params.get("include_errors"):
+            from .services.fan_made import fan_made
+
+            for comic in filter(fan_made, comics):  # ComicVine lists no such book: only when the user asks
+                comic.meta_status = "skipped"
+            comics = [c for c in comics if not fan_made(c)]
         db.commit()
         for i, comic in enumerate(comics):
             if _fresh(db, comic):
@@ -3921,6 +3927,7 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
 
     from .services import comicvine
     from .services.comicvine import ComicVine, ComicVineError, is_key_rejected, is_limit, is_unavailable
+    from .services.fan_made import fan_made
     from .services.library import comicvine_applies, locked_fields, save_sidecar
 
     with session_scope() as db:
@@ -4051,13 +4058,14 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
             data = None
             cv_later = False  # 0.45: ComicVine could not be asked (a block, a rejected key): a ComicVine pass later
             # 0.46: AI first: ComicVine may come after the AI's answer for a comic it was never asked about
-            want_cv = ai_order and cv is not None and comic.meta_status == "pending" and comicvine_applies(comic)
+            want_cv = ai_order and cv is not None and comic.meta_status == "pending" \
+                and comicvine_applies(comic) and not fan_made(comic)
             ai_usage.tag(comic_id=cid)  # inside the job's context(): undone when the job ends
             while True:  # "retry": the provider was unavailable, the next one in the order asks again
                 settings = description_language.for_comic(db, chain.settings, comic)  # 0.74
                 try:
                     if cv is not None and not ai_order and comic.meta_status == "pending" \
-                            and comicvine_applies(comic):
+                            and comicvine_applies(comic) and not fan_made(comic):
                         try:  # not on ComicVine before: its facts, the AI picking the book
                             # 0.45: no request at all while ComicVine is stopped or paused (checked, nothing sent)
                             if comicvine.key_rejected(cv_key):

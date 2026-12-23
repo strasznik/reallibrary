@@ -20,7 +20,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageOps
 
-from . import collected_text
+from . import collected_text, fan_made, page_contents
 from .archive import PdfContainer, open_container
 from .collected_text import IssueRange, Reading
 from .images import open_image
@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 # ``Comic.collected_source`` of a list the AI gave (0.46, "Recalculate coverage"): "ai" from what the model knows,
 # AI_WEB found with a web search (its pages in ``Comic.collected_sources_json``)
 AI, AI_WEB = "ai", "ai_web"
+PAGES = "pages"  # ... and of one read from the names of the pages (``page_contents``)
 # the second, closer look at a page (``_read_closely``)
 OVERLAP = 0.12  # of a part's size, so that no line is cut in two
 TILED_WIDTH = 4000  # pixels the whole page is enlarged to (at most twice)
@@ -46,7 +47,8 @@ def parse_collected(text: str, own: str = "") -> tuple[list[IssueRange], str | N
 
 def own_name(comic) -> str:
     """The names a comic goes by: its real list usually repeats one of them."""
-    return " ".join(x for x in (comic.series_name, comic.edition_line, comic.title, comic.file_name) if x)
+    return " ".join(x for x in (comic.series_name, comic.edition_line, comic.title, comic.file_name,
+                                comic.original_name) if x)
 
 
 def ranges_to_json(ranges: list[IssueRange]) -> list[dict]:
@@ -140,7 +142,13 @@ def find_in_file(path: Path, page_names: list[str], page_count: int, langs: str,
     same pass (services/isbn.py), never from a second OCR. ``own``: the book's name, which its real list repeats.
 
     The best list of all candidate pages wins (a page of credits or of other books can look like one); the search ends
-    early only at a list that is certain. When no page has one, a few pages are read again part by part."""
+    early only at a list that is certain. Without a certain one the names of the pages decide when they are those of
+    single issues (``page_contents``); else, when no page has a list, a few pages are read again part by part. The
+    pages of a fan-made book speak of the books they were taken from: there the names come first."""
+    named = page_contents.from_names(page_names, own)
+    from_names = (named, page_contents.sentence(named), PAGES)
+    if named and fan_made.named(own):
+        return from_names
     pages = candidate_pages(page_count)
     is_pdf = not page_names
     if is_pdf:
@@ -154,7 +162,7 @@ def find_in_file(path: Path, page_names: list[str], page_count: int, langs: str,
         if got.ranges:
             return got.ranges, got.sentence, "pdf_text"
     if not use_ocr or not tesseract_available():
-        return [], None, None
+        return from_names if named else ([], None, None)
     container = PdfContainer(path) if is_pdf else open_container(path)
     with container:
         prefetched: dict[str, bytes] | None = None
@@ -187,6 +195,8 @@ def find_in_file(path: Path, page_names: list[str], page_count: int, langs: str,
                 best = got
             if best.score >= collected_text.CERTAIN:
                 break
+        if named and best.score < collected_text.CERTAIN:
+            return from_names
         if not best.ranges:
             for i in _close_pages(pages, texts):
                 try:
