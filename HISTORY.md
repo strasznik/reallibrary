@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.11 (2026-12-23)
+
 ### Features
 - The Dump recognises magazines better: country editions ("Title UK 187"), month names, seasons, editions and names left by download sites. An ISSN, a magazine site or a periodical's publisher counts as a sign too.
 - A list of known magazine titles decides without the AI. Titles that also publish bookazines, such as Retro Gamer, are always magazines, whatever the rest of the name says. Add your own titles in Files and disks → Own words for file names and tags; magazines already in your library are known without it.

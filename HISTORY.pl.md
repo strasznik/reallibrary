@@ -7,6 +7,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.11 (2026-12-23)
+
 ### Features
 - Dump lepiej rozpoznaje czasopisma: wydania krajowe („Tytuł UK 187”), nazwy miesięcy, pory roku, numery edycji i dopiski stron z plikami. Znakiem jest też ISSN, strona z czasopismami albo wydawca prasy.
 - Lista znanych tytułów czasopism rozstrzyga bez AI. Tytuły, które wydają też bookaziny, na przykład Retro Gamer, są zawsze czasopismami, niezależnie od reszty nazwy. Własne tytuły dodasz w Pliki i dyski → Własne słowa do nazw plików i tagów; czasopisma z Twojej biblioteki są znane bez tego.
