@@ -40,7 +40,7 @@ def setup(libs, monkeypatch):  # noqa: F811
     ``ocr`` / ``ai`` map a file name to the answer; ``asked`` records who was asked about which file."""
     state = {"ocr": {}, "ai": {}, "asked": [], "http": [], "cv": {}, "real_ask": coverage_recalc.ask}
 
-    def fake_find(path, names, count, langs, use_ocr, seen=None):
+    def fake_find(path, names, count, langs, use_ocr, seen=None, **_names):
         state["asked"].append(("ocr", path.name))
         found = state["ocr"].get(path.name)
         return (found, "Collects ...", "ocr") if found else ([], None, None)

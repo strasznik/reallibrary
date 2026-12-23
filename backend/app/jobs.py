@@ -2646,7 +2646,7 @@ def write_retrying(db, write: Callable[[], None]) -> None:
 @handler("collected")
 def _collected(ctx: JobContext, params: dict) -> str:
     from .services import isbn as isbn_svc
-    from .services.collected import find_in_file, ranges_to_json
+    from .services.collected import find_in_file, own_name, ranges_to_json
     from .services.library import save_sidecar
     from .services.pages import page_names
 
@@ -2686,7 +2686,7 @@ def _collected(ctx: JobContext, params: dict) -> str:
             try:
                 ranges, sentence, source = find_in_file(
                     Path(comic.path), page_names(comic), comic.page_count, s["ocr_langs"], bool(s["ocr_enabled"]),
-                    seen,
+                    seen, own=own_name(comic),
                 )
             except Exception as exc:  # noqa: BLE001
                 error, (ranges, sentence, source) = exc, ([], None, None)

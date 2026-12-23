@@ -46,6 +46,8 @@ ENOUGH, LEAD = 3, 2  # the score a run needs, and its lead over the next one
 UNSEEN = 1  # more is asked of a run the library holds no file of (known from the cached volume list only)
 NO_KNOWN_RUN = "no known run of the title can be what it reprints"
 NEAR_RUN = "a run of this title starts a year from that: the same run under another year, or another run?"
+NEXT_TO = 3  # how far apart the numbers of two neighbouring issues are at most (``_neighbours``)
+RELAUNCHED = 2  # years within which the same number again means a relaunch, not two runs kept in one series
 OFF: frozenset[str] = frozenset()  # ablations for the benchmark (``decide(off=...)``): writers, recency, counts,
 # line, dates, catalogue_filter, range_year, single
 
@@ -629,8 +631,41 @@ def _fits(rec: Rec, run: RunInfo, line: Line) -> list[str] | None:
     return got[1] if got is not None and got[0] >= ENOUGH else None
 
 
+def _neighbours(rec: Rec, runs: list[RunInfo]) -> tuple[SeriesView, RunInfo, list[float]] | None:
+    """The one series that holds the issues next to ``rec`` (#11 and #13 of 2014 for #12 of 2014), with their numbers.
+
+    Asked before the runs' start years, because it needs none: a run kept as two series, or two relaunches whose years
+    both fit, leave one series with the neighbouring numbers. A series counts when it holds an issue of the same year
+    at most ``NEXT_TO`` numbers away, or two such issues of the year before or after. It is ruled out when it holds the
+    file's own number from a year or two away (a short series relaunched the next year has the same few numbers; from
+    decades away the series holds two runs, and the neighbours say so), or when the years would run against the numbers
+    (#13 older than #12). Several series left: None, the runs decide."""
+    n = rec.number
+    if n is None or not rec.year or "neighbours" in OFF:
+        return None
+    found: dict[int, tuple[SeriesView, RunInfo, list[float]]] = {}
+    for run in runs:
+        for s in run.series:
+            held = [m for m in s.members if not m.collected and m.year and m.number is not None and m.id != rec.id
+                    and not (m.language and rec.language and m.language != rec.language)]
+            same = [m for m in held if m.number == n]
+            if same and all(0 < abs(m.year - rec.year) <= RELAUNCHED for m in same):
+                continue
+            near = [m for m in held if 0 < abs(m.number - n) <= NEXT_TO and abs(m.year - rec.year) <= 1]
+            if any((m.year - rec.year) * (m.number - n) < 0 for m in near):
+                continue
+            if len({m.number for m in near}) >= 2 or any(m.year == rec.year for m in near):
+                found.setdefault(s.id, (s, run, sorted({m.number for m in near})))
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
 def _issue(rec: Rec, runs: list[RunInfo], line: Line) -> Decision:
     candidates = [(r.start, r.series[0].id if r.series else None, None) for r in runs]
+    if (beside := _neighbours(rec, runs)) is not None:
+        series, run, numbers = beside
+        return Decision("join", series.id, run.start, "medium",
+                        [f"the series holds its neighbouring issues ({', '.join(f'#{n:g}' for n in numbers[:4])})"],
+                        candidates, exact=run.exact and run.start is not None)
     if not rec.year:
         if len(runs) == 1 and runs[0].series:
             return _to_run(rec, runs, runs[0].start, "weak", ["the only run of the title"], line, runs[0])

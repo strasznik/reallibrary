@@ -171,3 +171,45 @@ def test_a_same_name_volume_of_another_book_does_not_decide():
     b = run_series(2, 2014, [], exact=True)
     rec = book(1, "Example Hero", 1, 2014, title="Dirty", file_line="examplehero")
     assert M._same_name_join(rec, [M.RunInfo(1991, series=[a]), M.RunInfo(2014, series=[b])], []) is None
+
+
+def dated(sid, start, issues, **kw):
+    """A series of single issues given as {number: year}."""
+    return SeriesView(id=sid, name="Example Hero", run=start, exact=start is not None,
+                      members=[issue(sid * 1000 + n, n, y, **kw) for n, y in issues.items()])
+
+
+def test_an_issue_joins_the_series_that_holds_its_neighbours():
+    # one run kept as two series: the start year alone cannot choose between them
+    first, second = dated(1, 2011, {1: 2011, 2: 2011, 3: 2011}), dated(2, 2011, {20: 2013, 21: 2013})
+    d = decide(issue(1, 22, 2013), [first, second])
+    assert (d.action, d.series_id, d.run, d.strength) == ("join", 2, 2011, "medium")
+    assert d.reasons == ["the series holds its neighbouring issues (#20, #21)"]
+    # two runs whose dates both fit
+    old, new = dated(3, 2012, {11: 2013, 13: 2013}), dated(4, 2013, {1: 2013, 2: 2013})
+    assert decide(issue(1, 12, 2013), [old, new]).series_id == 3
+    assert decide(issue(1, 3, 2013), [old, new]).series_id == 4
+    # a series whose run nobody knows yet
+    assert decide(issue(1, 41, 2013), [dated(5, None, {39: 2013, 40: 2013}), old]).series_id == 5
+
+
+def test_neighbours_of_another_run_do_not_count():
+    # a short series relaunched the next year: the same few numbers, a year apart
+    relaunch = dated(1, 1994, {1: 1994, 2: 1994, 3: 1994, 4: 1994})
+    assert M._neighbours(issue(1, 3, 1993), M.known_runs("examplehero", [relaunch], None)) is None
+    # the years run against the numbers
+    later = dated(2, 2015, {5: 2015, 6: 2015})
+    assert M._neighbours(issue(1, 4, 2016), M.known_runs("examplehero", [later], None)) is None
+    # one issue a year away says little, two say enough
+    one, two = dated(3, 2015, {5: 2015}), dated(4, 2015, {4: 2015, 5: 2015})
+    assert M._neighbours(issue(1, 6, 2016), M.known_runs("examplehero", [one], None)) is None
+    assert M._neighbours(issue(1, 6, 2016), M.known_runs("examplehero", [two], None))[0].id == 4
+    # both hold neighbours: still a question
+    a, b = dated(5, 2015, {5: 2015}), dated(6, 2014, {7: 2015})
+    assert M._neighbours(issue(1, 6, 2015), M.known_runs("examplehero", [a, b], None)) is None
+    # a series that holds two runs: the same number from decades ago says nothing about the neighbours
+    mixed = dated(8, 1991, {11: 1992, 12: 1992, 13: 1992, 14: 2020})
+    assert M._neighbours(issue(1, 14, 1992), M.known_runs("examplehero", [mixed], None))[0].id == 8
+    # another language is another run of files
+    foreign = dated(7, 2015, {5: 2015, 7: 2015}, language="de")
+    assert M._neighbours(issue(1, 6, 2015, language="en"), M.known_runs("examplehero", [foreign], None)) is None

@@ -15,10 +15,14 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 
+from PIL import Image, ImageChops, ImageOps
+
+from . import collected_text
 from .archive import PdfContainer, open_container
+from .collected_text import IssueRange, Reading
 from .images import open_image
 
 log = logging.getLogger(__name__)
@@ -26,122 +30,23 @@ log = logging.getLogger(__name__)
 # ``Comic.collected_source`` of a list the AI gave (0.46, "Recalculate coverage"): "ai" from what the model knows,
 # AI_WEB found with a web search (its pages in ``Comic.collected_sources_json``)
 AI, AI_WEB = "ai", "ai_web"
+# the second, closer look at a page (``_read_closely``)
+OVERLAP = 0.12  # of a part's size, so that no line is cut in two
+TILED_WIDTH = 4000  # pixels the whole page is enlarged to (at most twice)
+CLOSE_PAGES = 3
+PRINTED = 12  # words of four letters or more: a page of print, not a drawing
+_LONG_WORD = re.compile(r"[^\W\d_]{4,}")
 
 
-@dataclass
-class IssueRange:
-    title: str
-    start: str
-    end: str | None = None
-    year: int | None = None
-
-    def label(self) -> str:
-        year = f" ({self.year})" if self.year else ""
-        rng = f"#{self.start}" + (f"–{self.end}" if self.end and self.end != self.start else "")
-        return f"{self.title}{year} {rng}".strip()
+def parse_collected(text: str, own: str = "") -> tuple[list[IssueRange], str | None]:
+    """Returns (ranges, matched_sentence): the best list in ``text`` (``collected_text.read``)."""
+    got = collected_text.read(text, own)
+    return got.ranges, got.sentence
 
 
-_TRIGGER = re.compile(
-    r"(?:"
-    r"originally\s+published\s+(?:in\s+(?:single\s+)?(?:magazine|comic\s*book)\s+form\s+)?(?:as|in)"
-    r"|contains?\s+material\s+originally\s+published\s+(?:in\s+(?:single\s+)?magazine\s+form\s+)?(?:as|in)"
-    r"|collect(?:s|ing|ed\s+in|ed)?(?:\s+issues)?"
-    r"|reprint(?:s|ing)"
-    r"|(?:zawiera|obejmuje|zawieraj[aą]cy)\s+(?:materia[łl]y\s+|zeszyty\s+|numery\s+|komiksy\s+)?"
-    r"(?:(?:opublikowane|wydane)\s+)?(?:(?:pierwotnie|oryginalnie)\s+)?(?:w\s+zeszytach|w\s+magazynach|jako|w)?"
-    r"|(?:pierwotnie|oryginalnie)\s+(?:opublikowan[eoay]|wydan[eoay])\s+(?:w\s+zeszytach\s+|w\s+|jako\s+)?"
-    r")\b",
-    re.I,
-)
-_STOP = re.compile(
-    r"copyright|©|\(c\)\s*\d|all\s+rights|first\s+printing|printed\s+in|wszelkie\s+prawa|"
-    r"wydanie\s+i\b|isbn|published\s+by|\n\s*\n",
-    re.I,
-)
-_RANGE = re.compile(
-    r"(?:#|\bno\.?\s*|\bnos\.?\s*|\bissues?\s+|\bnr\.?\s*)?(\d{1,4}(?:\.\d)?)(?:\s*[-–—]\s*#?(\d{1,4}))?",
-    re.I,
-)
-
-
-def _clean_title(raw: str) -> tuple[str, int | None]:
-    year = None
-    if m := re.search(r"\((19\d\d|20\d\d)\)", raw):
-        year = int(m.group(1))
-        raw = raw[: m.start()] + raw[m.end():]
-    raw = re.sub(r"\b(issues?|nos?\.?|nr\.?|numbers?|zeszyt(?:y|ach)?|the\s+comic\s+book)\b", " ", raw, flags=re.I)
-    raw = re.sub(r"[#\s]+$", "", raw)
-    raw = re.sub(r"^\s*(?:and|&|i|oraz|as|in|w)\s+", "", raw, flags=re.I)
-    title = re.sub(r"\s+", " ", raw).strip(" ,.:;-–")
-    if title.isupper() and len(title) > 3:
-        title = re.sub(r"[A-Z0-9']+", lambda m: m.group(0).capitalize(), title)
-        title = re.sub(r"(?<=\s)(Of|The|And|In|A|An)\b", lambda m: m.group(1).lower(), title)
-        title = re.sub(r"\bX-men\b", "X-Men", title)
-    return title, year
-
-
-def parse_collected(text: str) -> tuple[list[IssueRange], str | None]:
-    """Returns (ranges, matched_sentence)."""
-    if not text:
-        return [], None
-    flat = text.replace("’", "'")
-    for trig in _TRIGGER.finditer(flat):
-        chunk = flat[trig.end(): trig.end() + 500]
-        if stop := _STOP.search(chunk):
-            chunk = chunk[: stop.start()]
-        # sentence end: ". " followed by an uppercase word that is not part of a title list
-        if end := re.search(r"\.\s+(?=[A-Z][a-z])", chunk):
-            chunk = chunk[: end.start()]
-        ranges = _ranges_from_chunk(chunk)
-        if ranges:
-            sentence = (flat[trig.start(): trig.end()] + chunk).strip()
-            return ranges, re.sub(r"\s+", " ", sentence)[:400]
-    return [], None
-
-
-def _ranges_from_chunk(chunk: str) -> list[IssueRange]:
-    out: list[IssueRange] = []
-    last_title = ""
-    last_year = None
-    segments = re.split(r",|;|\band\b|\boraz\b|\s&\s|\si\s", chunk.replace("\n", " "))
-    for seg in segments:
-        seg = seg.strip()
-        if not seg:
-            continue
-        seg_year = None
-        if ym := re.search(r"\((19\d\d|20\d\d)\)", seg):
-            seg_year = int(ym.group(1))
-            seg = seg[: ym.start()] + " " + seg[ym.end():]
-        has_marker = "#" in seg or re.search(r"\b(no|nos|nr|issues?)\b", seg, re.I)
-        m = re.search(r"#\s*" + _RANGE.pattern, seg, re.I) if "#" in seg else _RANGE.search(seg)
-        if not m:
-            continue
-        head = seg[: m.start()]
-        title, year = _clean_title(head)
-        year = year or seg_year
-        if not title and not last_title:
-            continue
-        if title and not has_marker and not re.search(r"[A-Z]{2,}", head):
-            # "published in 2012" etc. — numbers without '#' need an UPPERCASE title
-            continue
-        start = m.group(1)
-        if not has_marker and int(float(start)) > 999:
-            continue
-        if title:
-            last_title, last_year = title, year
-        out.append(IssueRange(title=title or last_title, start=start, end=m.group(2), year=year or last_year))
-        # further ranges in the same segment: "#1-6, #8"
-        for extra in _RANGE.finditer(seg, m.end()):
-            if "#" in seg[m.end(): extra.end()]:
-                out.append(IssueRange(title=out[-1].title, start=extra.group(1), end=extra.group(2), year=out[-1].year))
-    # de-duplicate, keep order
-    seen, unique = set(), []
-    for r in out:
-        key = (r.title.lower(), r.start, r.end)
-        if key not in seen:
-            seen.add(key)
-            unique.append(r)
-    return unique
+def own_name(comic) -> str:
+    """The names a comic goes by: its real list usually repeats one of them."""
+    return " ".join(x for x in (comic.series_name, comic.edition_line, comic.title, comic.file_name) if x)
 
 
 def ranges_to_json(ranges: list[IssueRange]) -> list[dict]:
@@ -154,17 +59,13 @@ def tesseract_available() -> bool:
     return shutil.which("tesseract") is not None
 
 
-def _ocr_image(data: bytes, langs: str) -> str:
-    img = open_image(data).convert("L")
-    if img.width < 1400:
-        factor = 1400 / img.width
-        img = img.resize((1400, int(img.height * factor)))
+def _tesseract(img: Image.Image, langs: str, layout: str) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "page.png"
         img.save(src)
         try:
             res = subprocess.run(
-                ["tesseract", str(src), "stdout", "-l", langs, "--psm", "3"],
+                ["tesseract", str(src), "stdout", "-l", langs, "--psm", layout],
                 capture_output=True,
                 timeout=120,
                 check=False,
@@ -174,6 +75,48 @@ def _ocr_image(data: bytes, langs: str) -> str:
     return res.stdout.decode("utf-8", "ignore")
 
 
+def _ocr_image(data: bytes, langs: str) -> str:
+    img = open_image(data).convert("L")
+    if img.width < 1400:
+        factor = 1400 / img.width
+        img = img.resize((1400, int(img.height * factor)))
+    return _tesseract(img, langs, "3")
+
+
+def _tiles(img: Image.Image):
+    """The page in six overlapping parts, each enlarged and twice: dark letters on light, light letters on dark. The
+    lightest and the darkest of the three colours keep coloured letters apart from the drawing behind them."""
+    img = img.convert("RGB")
+    columns, rows = (3, 2) if img.width > img.height else (2, 3)
+    wide, high = img.width / columns, img.height / rows
+    scale = min(2.0, max(1.0, TILED_WIDTH / img.width))
+    for row in range(rows):
+        for column in range(columns):
+            part = img.crop((int(max(0, (column - OVERLAP) * wide)), int(max(0, (row - OVERLAP) * high)),
+                             int(min(img.width, (column + 1 + OVERLAP) * wide)),
+                             int(min(img.height, (row + 1 + OVERLAP) * high))))
+            if scale > 1:
+                part = part.resize((int(part.width * scale), int(part.height * scale)), Image.Resampling.LANCZOS)
+            red, green, blue = part.split()
+            yield ImageOps.autocontrast(ImageChops.lighter(ImageChops.lighter(red, green), blue), cutoff=1)
+            yield ImageOps.invert(ImageOps.autocontrast(ImageChops.darker(ImageChops.darker(red, green), blue), cutoff=1))
+
+
+def _read_closely(data: bytes, langs: str, own: str, seen: list[str] | None) -> Reading:
+    """The small print over a drawing that a whole page's OCR misses (a back cover): the page part by part."""
+    best = Reading()
+    for part in _tiles(open_image(data)):
+        text = _tesseract(part, langs, "11")
+        if seen is not None:
+            seen.append(text)
+        got = collected_text.read(text, own)
+        if got.score > best.score:
+            best = got
+        if best.score >= collected_text.CERTAIN:
+            break
+    return best
+
+
 def candidate_pages(page_count: int) -> list[int]:
     """Indicia usually sits on pages 2-6 or in the last few pages."""
     front = list(range(1, min(page_count, 8)))
@@ -181,11 +124,23 @@ def candidate_pages(page_count: int) -> list[int]:
     return front + back[::-1]
 
 
+def _close_pages(pages: list[int], texts: dict[int, str]) -> list[int]:
+    """The pages worth a second, closer look: the back cover (the last page; some files keep it behind the front cover)
+    and their neighbours, when the first look found print on them and not only a drawing."""
+    if not pages:
+        return []
+    order = dict.fromkeys([max(pages), pages[0], max(pages) - 1, *pages[1:2]])
+    return [i for i in order if i in texts and len(_LONG_WORD.findall(texts[i])) >= PRINTED][:CLOSE_PAGES]
+
+
 def find_in_file(path: Path, page_names: list[str], page_count: int, langs: str, use_ocr: bool,
-                 seen: list[str] | None = None):
+                 seen: list[str] | None = None, own: str = ""):
     """Returns (ranges, sentence, source) or ([], None, None). ``seen`` (0.31): every page text read on the way (the
     PDF text layer, the OCR of each page) is appended to it, so the ISBN printed on the indicia page comes from the
-    same pass (services/isbn.py), never from a second OCR."""
+    same pass (services/isbn.py), never from a second OCR. ``own``: the book's name, which its real list repeats.
+
+    The best list of all candidate pages wins (a page of credits or of other books can look like one); the search ends
+    early only at a list that is certain. When no page has one, a few pages are read again part by part."""
     pages = candidate_pages(page_count)
     is_pdf = not page_names
     if is_pdf:
@@ -193,9 +148,11 @@ def find_in_file(path: Path, page_names: list[str], page_count: int, langs: str,
             texts = [pdf.page_text(i) for i in pages]
         if seen is not None:
             seen.extend(texts)
-        ranges, sentence = parse_collected("\n".join(texts))
-        if ranges:
-            return ranges, sentence, "pdf_text"
+        got = max((collected_text.read(t, own) for t in texts), key=lambda r: r.score, default=Reading())
+        if not got.ranges:
+            got = collected_text.read("\n".join(texts), own)
+        if got.ranges:
+            return got.ranges, got.sentence, "pdf_text"
     if not use_ocr or not tesseract_available():
         return [], None, None
     container = PdfContainer(path) if is_pdf else open_container(path)
@@ -207,26 +164,42 @@ def find_in_file(path: Path, page_names: list[str], page_count: int, langs: str,
                 prefetched = container.read_many([page_names[i] for i in pages])
             except Exception as exc:  # noqa: BLE001 - fall back to per-page reads
                 log.debug("Batch read failed for %s: %s", path, exc)
+
+        def page(i: int) -> bytes | None:
+            if is_pdf:
+                return container.render(i, target_width=2000)
+            return prefetched.get(page_names[i]) if prefetched is not None else container.read(page_names[i])
+
+        best, texts = Reading(), {}
         for i in pages:
             try:
-                if is_pdf:
-                    data = container.render(i, target_width=2000)
-                elif prefetched is not None:
-                    data = prefetched.get(page_names[i])
-                    if data is None:
-                        continue
-                else:
-                    data = container.read(page_names[i])
-                text = _ocr_image(data, langs)
+                data = page(i)
+                if data is None:
+                    continue
+                texts[i] = _ocr_image(data, langs)
             except Exception as exc:  # corrupt page, OCR crash...
                 log.debug("OCR failed for %s page %s: %s", path, i, exc)
                 continue
             if seen is not None:
-                seen.append(text)
-            ranges, sentence = parse_collected(text)
-            if ranges:
-                return ranges, sentence, "ocr"
-    return [], None, None
+                seen.append(texts[i])
+            got = collected_text.read(texts[i], own)
+            if got.score > best.score:
+                best = got
+            if best.score >= collected_text.CERTAIN:
+                break
+        if not best.ranges:
+            for i in _close_pages(pages, texts):
+                try:
+                    data = page(i)
+                    got = _read_closely(data, langs, own, seen) if data is not None else Reading()
+                except Exception as exc:  # noqa: BLE001 - a corrupt page, as above
+                    log.debug("Close OCR failed for %s page %s: %s", path, i, exc)
+                    continue
+                if got.score > best.score:
+                    best = got
+                if best.score >= collected_text.CERTAIN:
+                    break
+    return (best.ranges, best.sentence, "ocr") if best.ranges else ([], None, None)
 
 
 # --- ComicVine ---------------------------------------------------------------------------------------------

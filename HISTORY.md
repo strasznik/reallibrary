@@ -9,6 +9,11 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- A single issue goes to the series that holds its neighbours. With #20 and #22 of the same years in one series, #21 joins it without a question, also when several series share the title.
+- Lists of collected issues are read much better: damaged titles and numbers, lists without the word "collecting", titles with "and" inside, years beside the titles. The best list in the book is taken, not the first page that looks like one.
+- When no page gives a list, up to three pages of print, the back cover first, are read once more in enlarged parts. This finds small print and light text on dark covers.
+
 ## 1.11 (2026-12-23)
 
 ### Features

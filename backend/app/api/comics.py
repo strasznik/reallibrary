@@ -21,7 +21,8 @@ from ..security import current_user, require_admin
 from ..services import book_files, images, magazines, pages, reading_log, series_cover, variants
 from ..services.archive import MIME, ArchiveError
 from ..services.books import BookError, is_page_archive, read_book
-from ..services.collected import _ranges_from_chunk, ranges_to_json
+from ..services.collected import ranges_to_json
+from ..services.collected_text import ranges_in
 from ..services.comicvine import ComicVine, ComicVineError, metadata_from_issue, metadata_from_volume
 from ..services.filename_parser import clean_cv_series, number_value
 from ..services.library import (
@@ -940,7 +941,7 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
         labels = [x.strip() for x in data["collected"] or [] if x.strip()]
         entries = []
         for label in labels:  # "Saga #1-6" -> structured range, so the coverage map understands it
-            ranges = _ranges_from_chunk(label)
+            ranges = ranges_in(label, typed=True)
             entries.extend(ranges_to_json(ranges) if ranges else [{"label": label}])
         comic.collected_json = json.dumps(entries, ensure_ascii=False)
         comic.collected_status = "manual" if labels else ("pending" if comic.format in COLLECTED_FORMATS else "na")

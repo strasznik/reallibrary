@@ -308,7 +308,7 @@ def run(ctx, params: dict) -> str:
     from .. import jobs, settings_store
     from ..db import session_scope
     from . import isbn as isbn_svc
-    from .collected import find_in_file
+    from .collected import find_in_file, own_name
     from .pages import page_names
 
     redo = bool(params.get("redo"))
@@ -346,7 +346,7 @@ def run(ctx, params: dict) -> str:
                 try:
                     ranges, sentence, source = find_in_file(
                         Path(comic.path), page_names(comic), comic.page_count, s["ocr_langs"],
-                        bool(s["ocr_enabled"]), seen)
+                        bool(s["ocr_enabled"]), seen, own=own_name(comic))
                 except Exception as exc:  # noqa: BLE001 - one file; the other sources may still know it
                     error, ranges, sentence, source = exc, [], None, None
                 if ranges:

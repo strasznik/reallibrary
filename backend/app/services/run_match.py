@@ -153,11 +153,18 @@ def _row_rec(row) -> M.Rec:
                  file_line=_file_line(fmt, row.original_name, row.file_name))
 
 
+def _item_year(item: OrganizeItem, comic: Comic) -> int | None:
+    """The proposal's year; without one, the year the file got after it was proposed (a metadata match), unless the
+    user emptied the field."""
+    return item.year or (None if "year" in _edited(item) else comic.year)
+
+
 def item_rec(item: OrganizeItem, comic: Comic) -> M.Rec:
     """The Dump file as its proposal describes it."""
     fmt = _fmt(item.format or comic.format)
     return M.Rec(id=comic.id, name=item.series or comic.series_name or "", fmt=fmt,
-                 number=number_value(item.number), year=item.year, title=item.title, language=comic.language,
+                 number=number_value(item.number), year=_item_year(item, comic), title=item.title,
+                 language=comic.language,
                  writers=_people(comic.creators_json), ranges=_ranges(comic.collected_json),
                  cv_volume_id=comic.cv_volume_id, volume=comic.volume if comic.volume and comic.volume >= 1930 else None,
                  publisher=item.publisher or comic.publisher_name,
