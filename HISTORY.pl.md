@@ -39,6 +39,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Zastąpienie komiksu plikiem z Dumpu nie działa równocześnie z innym zadaniem przenoszącym pliki ani z przenoszeniem biblioteki: prosi o ponowienie później.
 - Zastąpienie komiksu plikiem z Dumpu nie blokuje już innych zmian podczas długiego kopiowania.
 - Zapis ComicInfo.xml zachowuje uprawnienia, grupę i właściciela pliku, jeśli dysk na to pozwala.
+- Aktualizacje zależności (wersje poprawkowe i pomniejsze): FastAPI 0.168.4, Starlette 1.11, anthropic 2.25, pypdfium2 5.16; frontend: TypeScript 7.1, React Query 5.108.9, React Router 8.5.5, Vite 8.4.5, lucide-react 1.95, Tiptap 3.35.3; obraz: aktualne obrazy bazowe Debiana z poprawkami bezpieczeństwa, Deno 2.9.10.
 
 ## 1.9 (2026-12-18)
 

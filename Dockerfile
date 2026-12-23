@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Base images are pinned by the digest of their multi-arch index (manifest list), taken 2026-12-14, next to the tag
+# Base images are pinned by the digest of their multi-arch index (manifest list), taken 2026-12-23, next to the tag
 # that names them. To refresh: read the current index digest of the tag (the Docker-Content-Digest header):
 #   curl -sI -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.oci.image.index.v1+json" \
 #        https://registry-1.docker.io/v2/library/node/manifests/24-slim | grep -i docker-content-digest
@@ -9,7 +9,7 @@
 
 # --- frontend build -------------------------------------------------------------------
 # built on the build machine's own architecture: the result is static files, the same for every target
-FROM --platform=$BUILDPLATFORM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS frontend
+FROM --platform=$BUILDPLATFORM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS frontend
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -17,7 +17,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # --- runtime ----------------------------------------------------------------------------
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -51,7 +51,7 @@ RUN if [ "${WITH_UNRAR}" = "1" ]; then \
 
 # kepubify: EPUB -> KEPUB for "Download for Kobo" (services/send_reader.py). One static Go binary (~3.6 MB) per
 # architecture, pinned and checked against the SHA-256 of the release file (upstream publishes no checksum file;
-# v5.1.0 for both taken 2026-12-14). TARGETARCH is set by BuildKit (amd64 or arm64).
+# v5.1.0 for both taken 2026-12-23). TARGETARCH is set by BuildKit (amd64 or arm64).
 ARG TARGETARCH
 ARG KEPUBIFY_VERSION=v5.1.0
 ARG KEPUBIFY_SHA256_AMD64=d66472624f07902b06cbf5ea6d92f23901171010586574ff11a58ba0436a0337
@@ -72,10 +72,10 @@ open('/usr/local/bin/kepubify', 'wb').write(data)" \
 # deno (recommended) ... is also required"; without one YouTube offers fewer formats and the extraction is
 # deprecated). Used by Watch later (services/watch_later.py) and the YouTube subtitles of video lessons. One binary
 # per architecture from deno's GitHub releases, pinned and checked against the SHA-256 the release publishes
-# (v2.9.9 taken 2026-12-14; yt-dlp asks for deno >= 2.9.8). About 96 MB (amd64) / 86 MB (arm64) unpacked.
-ARG DENO_VERSION=v2.9.9
-ARG DENO_SHA256_AMD64=96d071a7efe3104f3aab665ea4cfd7be8268a9b0e1ecdb4648b0108da91dd909
-ARG DENO_SHA256_ARM64=038787cef2029b4c8260abfea17bbfd7b7af2d62e023d4d629d0006848c36df1
+# (v2.9.10 taken 2026-12-23; yt-dlp asks for deno >= 2.9.8). About 96 MB (amd64) / 86 MB (arm64) unpacked.
+ARG DENO_VERSION=v2.9.10
+ARG DENO_SHA256_AMD64=8ce63c0f2940d01c56d01c24669876398f2308ace98791f0648e882e09cb2b63
+ARG DENO_SHA256_ARM64=1bd35139f9c0834e9b79d251584109cbe645954262f6378de313dae527d98e2c
 RUN case "${TARGETARCH:-amd64}" in \
       amd64) file=deno-x86_64-unknown-linux-gnu.zip; sum="${DENO_SHA256_AMD64}" ;; \
       arm64) file=deno-aarch64-unknown-linux-gnu.zip; sum="${DENO_SHA256_ARM64}" ;; \
