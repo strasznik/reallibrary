@@ -74,7 +74,14 @@ function recalcSummary(r: CoverageRecalc): string {
   if (r.kept) text += " " + t("{n} kept their list.", { n: r.kept });
   if (r.dropped)
     text +=
-      " " + t("{n} AI ranges of other series dropped.", { n: r.dropped });
+      " " + t("{n} AI ranges were unusable and dropped.", { n: r.dropped });
+  if (r.other)
+    text +=
+      " " +
+      t(
+        "{n} AI ranges are of other series: \"Series and their runs\" tells whether the book belongs there.",
+        { n: r.other },
+      );
   if (!r.comicvine_on)
     text += " " + t("ComicVine was not asked (automatic ComicVine is off).");
   if (r.ai_running)

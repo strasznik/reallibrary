@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import FMT_ATTACHMENT, VOLUME_FORMATS, Comic, DuplicateGroup, DuplicateMember, utcnow
+from .fan_made import fan_made
 from .images import full_hash, hamming
 
 log = logging.getLogger(__name__)
@@ -139,6 +140,8 @@ def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
                     continue  # different issues of one series often share cover templates
                 if bool(a.special) != bool(b.special):
                     continue  # a special next to a numbered issue: another book (0.29)
+                if fan_made(a) != fan_made(b):
+                    continue  # a fan-made collection often borrows the cover of a printed one
                 if a.language and b.language and a.language != b.language:
                     continue  # one volume in two languages: the same art on the cover, another book
                 if _pages_alike(a, b) and a.format == b.format \
@@ -228,8 +231,11 @@ def same_book(a: Comic, b: Comic) -> bool:
     they are two: both carry their own title and the titles differ (single issues: and their covers do not look
     alike), or (a collected edition) their covers are
     other artwork altogether (``replace.COVER_FAR``) and their page counts lie far apart. A variant cover alone
-    (titles agree or are missing, pages alike) stays a copy."""
+    (titles agree or are missing, pages alike) stays a copy. A fan-made collection is no copy of a printed book."""
     from .replace import COVER_FAR, COVER_SIMILAR
+
+    if fan_made(a) != fan_made(b):
+        return False
 
     ta, tb = book_title(a), book_title(b)
     ca, cb = getattr(a, "cover_hash", None), getattr(b, "cover_hash", None)

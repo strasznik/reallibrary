@@ -63,7 +63,8 @@ def decode(data: bytes) -> str:
 def parse_list(text: str) -> list[dict]:
     """One entry per non-empty line: the issue ranges the line names ("Batman (2011) #1-7" -> one range), or the
     line itself as a label when it names none."""
-    from .collected import _ranges_from_chunk, ranges_to_json
+    from .collected import ranges_to_json
+    from .collected_text import ranges_in
 
     out: list[dict] = []
     for raw in text.splitlines():
@@ -73,7 +74,7 @@ def parse_list(text: str) -> list[dict]:
         line = line.lstrip("-*•").strip()
         if not line:
             continue
-        ranges = _ranges_from_chunk(line if "#" in line else line)
+        ranges = ranges_in(line, typed=True)
         if ranges:
             out.extend(ranges_to_json(ranges))
         else:

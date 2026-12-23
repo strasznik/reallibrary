@@ -176,7 +176,7 @@ def test_indicia_text_of_the_collected_pass(libs, monkeypatch):  # noqa: F811
     from ComicInfo.xml stays the primary one."""
     from app.services import collected
 
-    def fake_find(path, names, count, langs, use_ocr, seen=None):
+    def fake_find(path, names, count, langs, use_ocr, seen=None, **_names):
         seen.append(f"Collects SAGA #1-6. First printing 2012. ISBN {TEN}")
         return [collected.IssueRange("Saga", "1", "6")], "Collects SAGA #1-6", "ocr"
 

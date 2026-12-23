@@ -1,7 +1,7 @@
 """0.46: "Recalculate coverage" on the series page (job ``coverage_recalc``, services/coverage_recalc.py):
 indicia OCR first, the AI (with its web search) only when OCR finds nothing, ComicVine last and only with the
 automatic ComicVine switch on; owner-made lists are never touched; "redo" reads the other lists again; ranges of
-another series are dropped; the summary counts each source. No real AI or ComicVine call: the OCR, the AI and
+another series are kept (a story arc's are dropped); the summary counts each source. No real AI or ComicVine call: the OCR, the AI and
 ComicVine's httpx are mocked. Made-up names only."""
 
 import json
@@ -40,7 +40,7 @@ def setup(libs, monkeypatch):  # noqa: F811
     ``ocr`` / ``ai`` map a file name to the answer; ``asked`` records who was asked about which file."""
     state = {"ocr": {}, "ai": {}, "asked": [], "http": [], "cv": {}, "real_ask": coverage_recalc.ask}
 
-    def fake_find(path, names, count, langs, use_ocr, seen=None):
+    def fake_find(path, names, count, langs, use_ocr, seen=None, **_names):
         state["asked"].append(("ocr", path.name))
         found = state["ocr"].get(path.name)
         return (found, "Collects ...", "ocr") if found else ([], None, None)
@@ -231,7 +231,7 @@ def test_redo_reads_the_other_lists_again(setup, libs):  # noqa: F811
     assert msg.startswith("1 editions got a list: OCR 1, AI 0, ComicVine 0; still unknown 0; 1 kept their list")
 
 
-def test_ai_ranges_of_another_series_are_dropped(setup, libs):  # noqa: F811
+def test_ai_ranges_of_another_series_are_kept_but_not_for_a_story_arc(setup, libs):  # noqa: F811
     sid, ids = _series(libs, "Recalc Mix", {"Recalc Mix v01.cbz": {},
                                             "Recalc Mix - The Long Story Arc.cbz": {"format": "story_arc"}})
     answer = {"ranges": [{"title": "Recalc Mix", "start": "1", "end": "6", "year": None},
@@ -247,11 +247,11 @@ def test_ai_ranges_of_another_series_are_dropped(setup, libs):  # noqa: F811
         db.flush()
         arc.series_id, arc_series = s.id, s.id
     msg, _ = _run(sid)
-    assert _labels(ids["Recalc Mix v01.cbz"]) == ["Recalc Mix #1–6", "Recalc Mix #7"]
-    assert "1 AI ranges of other series dropped" in msg
+    assert _labels(ids["Recalc Mix v01.cbz"]) == ["Recalc Mix #1–6", "Totally Other Hero #1–3", "Recalc Mix #7"]
+    assert msg.endswith("; 1 AI ranges of other series") and "dropped" not in msg
     msg, _ = _run(arc_series)
     assert _comic(ids["Recalc Mix - The Long Story Arc.cbz"]).collected_status == "failed"
-    assert "3 AI ranges of other series dropped" in msg
+    assert "3 AI ranges dropped" in msg
     # an unsure answer gives no list at all
     assert coverage_recalc.clean(answer | {"confidence": 0.3}, "Recalc Mix", False)[0] == []
 

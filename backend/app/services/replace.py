@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from .. import audit, iostats
 from ..locks import DUMP_LOCK
 from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library, OrganizeItem, ReadProgress, Series, TrashItem, utcnow
-from . import hashes, images, pages, safe_move, sidecar
+from . import fan_made, hashes, images, pages, safe_move, sidecar
 from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
 from .books import ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, BookInfo, file_ext, file_stem, placeholder_cover, read_book
 from .filename_parser import series_key
@@ -552,6 +552,7 @@ def replacement_check(db: Session, comic: Comic, index: dict | None = None, *, i
     twins, runs = _candidates(db, comic, index, fmt)
     ev = run_evidence(comic, item, group)
     unsure: list[int] = []
+    fan = fan_made.fan_made(comic, fmt)
     for other in twins:
         if other.id == comic.id or (comic.language and other.language and comic.language != other.language):
             continue  # the same volume in another language is another book, not an upgrade
@@ -562,6 +563,8 @@ def replacement_check(db: Session, comic: Comic, index: dict | None = None, *, i
         if other.key != key:
             continue
         verdict = run_verdict(other, ev, runs.get((other.library_id, key), 1))
+        if verdict is not None and fan != fan_made.fan_made(db.get(Comic, other.id)):
+            continue  # a fan-made collection is no better version of a printed book (or the reverse)
         if verdict == SAME:
             found = db.get(Comic, other.id)
             if cover_compare(comic, found)["verdict"] != "different_far":

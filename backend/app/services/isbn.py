@@ -111,10 +111,11 @@ def apply(comic: Comic, found: list[tuple[str, str]], *, replace: bool = True) -
     current one came from the file too (a new reading of the same file); one from the AI or the user stays.
     The rest, and a primary that was replaced, are kept as alternates. Never when the user edited the ISBN
     (locked). Returns whether anything changed."""
+    from .fan_made import fan_made
     from .library import locked_fields
 
-    if "isbn" in locked_fields(comic):
-        return False
+    if "isbn" in locked_fields(comic) or fan_made(comic):
+        return False  # an ISBN on a fan-made collection's pages is of a book they were taken from
     clean: list[tuple[str, str]] = []
     for value, source in found:
         if (isbn := normalize_isbn(value)) and isbn not in [c[0] for c in clean]:

@@ -130,14 +130,16 @@ def evidence(series: Series, comics) -> dict:
 
 def _book_repeats(comics) -> list[tuple[Comic, Comic]]:
     """0.66: pairs of comics of one number, language and class (``library.volume_class``; single issues as one
-    class) that are two books, not copies of one (``duplicates.same_book``)."""
+    class) that are two books, not copies of one (``duplicates.same_book``). A fan-made collection counts its volumes
+    its own way: its number beside a printed book's says nothing."""
     from .duplicates import same_book
+    from .fan_made import fan_made
 
     groups: dict[tuple, list[Comic]] = {}
     for c in comics:
         if not c.special and c.book_id is None and c.number_value is not None and not c.missing and not c.trashed:
             fmt = c.format if c.format in VOLUME_FORMATS else "issue"
-            groups.setdefault(((c.language or "").lower(), fmt, c.number_value), []).append(c)
+            groups.setdefault(((c.language or "").lower(), fmt, c.number_value, fan_made(c)), []).append(c)
     out = []
     for same in groups.values():
         for i, a in enumerate(same):

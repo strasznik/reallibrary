@@ -621,7 +621,8 @@ def run_upgrade(key: str, source: str = "comicvine", provider: str | None = None
                                        by_owner=True)}
     if task["blocked"]:
         raise HTTPException(400, task["blocked"])
-    return {"job_id": jobs.enqueue(task["job"], by_owner=True)}
+    background = any(t.get("background") for t in upgrades.TASKS if t["key"] == key)
+    return {"job_id": jobs.enqueue(task["job"], by_owner=not background)}
 
 
 @router.post("/upgrades/{key}/dismiss")

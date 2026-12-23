@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..models import KIND_MANGA, VOLUME_FORMATS, Comic, ReadProgress
 from ..services import book_pages, previews
+from ..services.fan_made import fan_made
 from ..services.filename_parser import natural_key
 
 # 0.46: what a request may name. A database id is 1..2**62 (SQLite holds 63 bits; a bigger number answered
@@ -118,6 +119,7 @@ def comic_summary(c: Comic, progress: ReadProgress | None = None) -> dict:
         "file_name": c.file_name,
         "error": c.error,
         "special": bool(c.special),
+        "fan_made": fan_made(c),  # single issues somebody bound into one file (services/fan_made.py)
         # 1.3: a collected edition: the issues it reprints ("#7–12"), shown next to its format on the card
         "reprints": _reprints(c),
         "progress": progress_dict(progress),

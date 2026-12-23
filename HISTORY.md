@@ -9,6 +9,15 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- A single issue goes to the series that holds its neighbours. With #20 and #22 of the same years in one series, #21 joins it without a question, also when several series share the title.
+- Lists of collected issues are read much better: damaged titles and numbers, lists without the word "collecting", titles with "and" inside, years beside the titles. The best list in the book is taken, not the first page that looks like one.
+- When no page gives a list, up to three pages of print, the back cover first, are read once more in enlarged parts. This finds small print and light text on dark covers.
+- The text of the pages searched for collected issues is kept in the database, so a better reader never has to open the files again. Admin → Updates offers "Collected issues: read again" once: it corrects the lists found earlier, mostly without the files, and looks once more at the books without a list.
+- A book named after its story also gets a proposed run when its list names a title your library does not know yet. A damaged title takes the spelling of the book's own name, and issues of other titles in the AI's lists are kept instead of dropped.
+- Books put together from single issues tell what they hold by the names of their pages ("Example Hero 012-003.jpg"). The list is read from those names when no page has a printed one, without opening a page.
+- Fan-made collections are recognised by their name ("Fan-Made", "Unofficial Collection") and get a "Fan-made" badge. They stay in the run they reprint, but they are never offered as a duplicate or a better version of a published book, their year is not taken for a year of print, no ISBN is read from their pages and ComicVine is asked about them only when you ask.
+
 ## 1.11 (2026-12-23)
 
 ### Features

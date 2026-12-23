@@ -89,6 +89,12 @@ def isbn_unread(db: Session) -> list[int]:
         func.instr(func.coalesce(Comic.locked_fields_json, ""), '"isbn"') == 0).order_by(Comic.path)))
 
 
+def contents_unread(db: Session) -> list[int]:
+    from . import contents_text
+
+    return contents_text.unread(db)
+
+
 TASKS = [
     {
         "key": "creators",
@@ -122,6 +128,18 @@ TASKS = [
         "count": isbn_unread,
         "job": "isbn_read",
         "needs_comicvine": False,
+    },
+    {
+        "key": "contents",
+        "title": "Collected issues: read again",
+        "why": "This version finds the list of collected issues in many more books and reads damaged lists correctly. "
+               "The list decides which run a collected edition belongs to. Filling in goes over the lists found earlier "
+               "and over the books without one. Most lists are corrected without opening a file; a book without a list "
+               "is read once, about half a minute each, in the background. Lists you typed or corrected stay.",
+        "count": contents_unread,
+        "job": "contents_reread",
+        "needs_comicvine": False,
+        "background": True,  # hours in a large library: everything else goes first
     },
 ]
 

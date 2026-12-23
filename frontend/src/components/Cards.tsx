@@ -115,6 +115,11 @@ export function ComicCard({
           ) : (
             <FormatBadge format={comic.format} kind={comic.library_kind} />
           )}
+          {comic.fan_made && (
+            <span className="fmt" title={t("Single issues somebody bound into one file, not a published book")}>
+              {t("Fan-made")}
+            </span>
+          )}
           {comic.reprints && (
             // 1.3: a collected edition: which issues it reprints
             <span className="fmt fmt-reprint" title={t("Reprints {list}", { list: comic.reprints })}>

@@ -53,6 +53,7 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   forget_missing: LIBRARY_JOB,
   apply_proposals: LIBRARY_JOB,
   isbn_read: LIBRARY_JOB,
+  contents_reread: LIBRARY_JOB,
   issn_read: LIBRARY_JOB,
   page_previews: LIBRARY_JOB,
   content_hashes: [...LIBRARY_JOB, "duplicates"],

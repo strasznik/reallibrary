@@ -7,6 +7,15 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Features
+- Pojedynczy zeszyt trafia do serii, w której są jego sąsiednie numery. Gdy w jednej serii są #20 i #22 z tych samych lat, #21 dołącza do niej bez pytania, także gdy kilka serii ma ten sam tytuł.
+- Listy zebranych zeszytów są czytane dużo lepiej: uszkodzone tytuły i numery, listy bez słowa „collecting”, tytuły ze słowem „and” w środku, lata obok tytułów. Brana jest najlepsza lista w książce, a nie pierwsza strona, która ją przypomina.
+- Gdy żadna strona nie daje listy, najwyżej trzy strony z drukiem, zaczynając od tylnej okładki, są czytane jeszcze raz w powiększonych częściach. Tak znajduje się drobny druk i jasny tekst na ciemnych okładkach.
+- Tekst stron przeszukanych pod kątem zebranych zeszytów zostaje w bazie, więc lepszy czytnik nie musi już otwierać plików. Panel administratora → Aktualizacje proponuje raz „Zebrane zeszyty: przeczytaj ponownie”: poprawia wcześniej znalezione listy, zwykle bez otwierania plików, i jeszcze raz sprawdza książki bez listy.
+- Książka nazwana od swojej historii dostaje propozycję runu także wtedy, gdy jej lista wymienia tytuł, którego biblioteka jeszcze nie zna. Uszkodzony tytuł przejmuje pisownię z nazwy książki, a zeszyty innych tytułów z list AI zostają, zamiast znikać.
+- Książki złożone z pojedynczych zeszytów mówią, co zawierają, nazwami swoich stron („Example Hero 012-003.jpg”). Gdy żadna strona nie ma drukowanej listy, powstaje ona z tych nazw, bez otwierania stron.
+- Zbiory fanowskie są rozpoznawane po nazwie („Fan-Made”, „Unofficial Collection”) i dostają oznaczenie „Fanowskie”. Zostają w runie, który przedrukowują, ale nigdy nie są proponowane jako duplikat ani lepsza wersja wydanej książki, ich rok nie jest brany za rok druku, z ich stron nie jest czytany ISBN, a ComicVine dostaje o nie pytanie tylko na Twoje życzenie.
+
 ## 1.11 (2026-12-23)
 
 ### Features

@@ -467,8 +467,9 @@ How a comic gets its run (comic libraries only):
   run that began after the edition, or whose issue could not be out by the edition's year, is impossible; the rest is
   weighed (the run's issue count, the creators of the files already in the run, how soon the edition followed its
   issues, the volumes of its own line already there). The best run needs enough points and a clear lead
-  (`ENOUGH`, `LEAD`; one point more for a run the library holds no file of, `UNSEEN`). A single issue joins the run
-  that could have reached its number in its year. The runs of a title are the library's series and the cached
+  (`ENOUGH`, `LEAD`; one point more for a run the library holds no file of, `UNSEEN`). A single issue joins the
+  series that holds the issues next to it (`_neighbours`: the same years, no copy of its number from another year),
+  else the run that could have reached its number in its year. The runs of a title are the library's series and the cached
   ComicVine volumes of that name (`run_match.catalogue`: a database read of `cv_cache`, never a request) without
   the entries that are no runs (one to three issues, another publisher).
 - **A series' run** has an explicit start year, `Series.run_start`, with its source in `Series.run_source`: `list` (a
@@ -503,8 +504,9 @@ How a comic gets its run (comic libraries only):
 - **What a book collects names its run** (`services/contents.py`, plain records like the matcher): "Example Hero: The
   Long Night" that reprints "Example Hero (1974) #12-17" belongs to that run, although no series has the book's name.
   The matcher looks among the runs of the file's own title only; this module takes the title most listed issues come from
-  (`main_title`: a known title, a misread one is matched to a known spelling) and asks the matcher as if the book had
-  that title. *Sure* needs all of: the list names one run year, something else confirms that run (the library,
+  (`main_title`: a known title, a misread one is matched to a known spelling or to the book's own name; a title nobody
+  knows only when the list names its year too, and then never without a question) and asks the matcher as if the book
+  had that title. *Sure* needs all of: the list names one run year, something else confirms that run (the library,
   ComicVine, other books' lists, or a book of its first issues printed when they came out), the book's name begins with
   the run's title, a clear majority, no second character in the name. No answer at all: two years for one title, a past
   year ComicVine has no run for, single issues picked from many years, a book whose own name is a run's title, lines that
@@ -516,6 +518,16 @@ How a comic gets its run (comic libraries only):
   - *Series report*: unsure answers are groups of their own, so the certain group of the same run stays certain. A book
     in a series the user decided is offered with `by_hand` when its own list names another run.
   - *Two runs a year apart* (`contents.two_runs`): ComicVine lists both, or several books' lists name each.
+- **Where the lists come from.** `services/collected_text.py` reads a list from a page's text and scores it; the best
+  page of the file wins (`collected.find_in_file`: the PDF text, else OCR of the first and last pages, else the names of
+  the pages, else a closer look at three pages in enlarged parts). `services/page_contents.py` reads the names of the
+  pages: "Example Hero 012-003.jpg" is a page of #12. The page texts are kept (`contents_texts`,
+  `services/contents_text.py`): after a change of the reader raise `collected_text.VERSION`, and Admin -> Updates offers
+  the job `contents_reread`, which opens a file only when its texts are not kept yet.
+- **Fan-made collections** (`services/fan_made.py`, known by a word in the name, nothing stored) are filed in the run they
+  reprint like a published book, but their year is no printing's (`Rec.year` is empty), their volume number does not
+  clash with a published book's, they are no duplicate or better version of one, no ISBN is read from their pages and
+  ComicVine is asked only on request.
 - **One title, two spellings.** `series_names.joined_key` drops "and", "&", "+" and "the": a Dump proposal takes the
   spelling of the library's only series of that title (`library_spelling`), and the report offers series that differ only
   so, with one start year, as one ("check first"). The stored keys (`series_key`) stay as they are.
