@@ -128,6 +128,9 @@ def test_dump_list_proposes_a_few_queues_the_rest_and_never_blocks_a_writer(libs
         return real(db, comic)
 
     monkeypatch.setattr(manage, "propose", probing)
+    # the number of files is what limits this list: on a slow runner the first proposal (cold caches) alone took the
+    # whole second, and with one proposal there is no "between two"
+    monkeypatch.setattr(manage, "INLINE_SECONDS", 5.0)
     with _dump_rows("Lockl", 500) as ids:
         _only(ids, monkeypatch)
         started = time.monotonic()
@@ -144,7 +147,7 @@ def test_dump_list_proposes_a_few_queues_the_rest_and_never_blocks_a_writer(libs
         assert waiting and all(i["id"] is None for i in waiting)  # shown as "analysing"
         newest = sorted(ids, reverse=True)[:len(proposed)]  # the newest first (same added_at: by list order)
         assert proposed <= set(ids) and len(newest) == len(proposed)
-        assert elapsed < 5, elapsed
+        assert elapsed < 15, elapsed
 
 
 def test_dump_list_waits_at_most_briefly_for_another_writer(libs, monkeypatch):  # noqa: F811
