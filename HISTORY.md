@@ -13,6 +13,7 @@ the 0.x versions below are the history before it.
 - A single issue goes to the series that holds its neighbours. With #20 and #22 of the same years in one series, #21 joins it without a question, also when several series share the title.
 - Lists of collected issues are read much better: damaged titles and numbers, lists without the word "collecting", titles with "and" inside, years beside the titles. The best list in the book is taken, not the first page that looks like one.
 - When no page gives a list, up to three pages of print, the back cover first, are read once more in enlarged parts. This finds small print and light text on dark covers.
+- The text of the pages searched for collected issues is kept in the database, so a better reader never has to open the files again. Admin → Updates offers "Collected issues: read again" once: it corrects the lists found earlier, mostly without the files, and looks once more at the books without a list.
 
 ## 1.11 (2026-12-23)
 

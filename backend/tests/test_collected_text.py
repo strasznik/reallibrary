@@ -34,6 +34,8 @@ def got(text, own=""):
     ("Collecting Example Hero #141-45", [("Example Hero", "141", "145", None)]),
     # a series numbered downwards
     ("Collecting Example Team-Up #893-889", [("Example Team-Up", "889", "893", None)]),
+    ("COLLECTING 1 AM HERO #1-5", [("I Am Hero", "1", "5", None)]),
+    ("Originally published in magazine for as EXAMPLE HERO #97-100", [("Example Hero", "97", "100", None)]),
     # "and" inside a title, and between two titles
     ("Collecting Hero and Sidekick #1-5, Hero & Sidekick Annual #1 and Villain #4",
      [("Hero and Sidekick", "1", "5", None), ("Hero & Sidekick Annual", "1", None, None), ("Villain", "4", None, None)]),
@@ -46,6 +48,15 @@ def got(text, own=""):
     ("collects Example 2099 (1992) #1-10", [("Example 2099", "1", "10", 1992)]),
     ("Originally published in single magazine form as 100 EXAMPLES 1-5, HERO 0, HERO ANNUAL 2",
      [("100 Examples", "1", "5", None), ("Hero", "0", None, None), ("Hero Annual", "2", None, None)]),
+    # the numbers before the title
+    ("Collecting issues #1-6 of Example Hero: Graduation, written by Ann, this volume also contains design material",
+     [("Example Hero: Graduation", "1", "6", None)]),
+    ("Collects issues #37-43 of Example Bots, Example Bots: War's End #1-4. and Example Bots: Fate by writer Ann",
+     [("Example Bots", "37", "43", None), ("Example Bots: War's End", "1", "4", None)]),
+    ("collects issues 7-12 of the Some Press comic book series Example Rabbit Volume Three, first published in 1998",
+     [("Example Rabbit", "7", "12", None)]),
+    ("COLLECTING ALL 16 ISSUES OF EXAMPLE TEAM-UP, PLUS THE HERO SUPER SPECIAL!", [("Example Team-Up", "1", "16", None)]),
+    ("collects the complete 7 issue run of EXAMPLE DARE by Ann and Bob", [("Example Dare", "1", "7", None)]),
     # words before the title, abbreviations, a list that goes on after a gap
     ("Collected in this volume: the complete limited series EXAMPLE: BLAZE #1-3", [("Example: Blaze", "1", "3", None)]),
     ("Collecting Dr. Example #1-5, Mr. Sample (2017) #1-12. Dr. Example returns",
@@ -64,7 +75,8 @@ def test_damaged_lists(text, expected):
     "collects the entire 8-issue mini-series into one thick volume — that's 40 extra pages",
     "Collected Editions JANE EXAMPLE Senior VP - Sales & Trade Marketing JOHN SAMPLE VP - Business Affairs 8",
     "He was born in 1974 and lived 12-14 years there. Ages 9-12 only. EXAMPLE 1974-1975",
-    "This volume contains violence and gore. Issue 5, page 5", "Collecting issues #1-6 of the hit series!", "", None,
+    "This volume contains violence and gore. Issue 5, page 5", "Collecting issues #1-6 of the hit series!", "Collects issues 1-14 of the hit series by Writer and Artist",
+    "", None,
 ])
 def test_what_is_no_list(text):
     assert got(text) == []
@@ -77,6 +89,14 @@ def test_a_list_that_never_says_collecting():
     assert got("NEXT MONTH\nVILLAIN 1-4\n", "Example Hero") == []
     # credits name issues too
     assert got("Colorists\nANN PAINTER (#1-3)\nVC's BOB LETTERER #4-6\n", "Example Hero") == []
+
+
+def test_a_comma_inside_a_title():
+    assert got("COLLECTING HERO: BLACK, WHITE & BLOOD (2023) #1-4") == [("Hero: Black, White & Blood", "1", "4", 2023)]
+    text = "Collecting Stars, Stripes and Heroes #1-6, Villain #2"
+    assert got(text, "Stars, Stripes and Heroes (2019)") == [("Stars, Stripes and Heroes", "1", "6", None),
+                                                             ("Villain", "2", None, None)]
+    assert "Black, White" in read("COLLECTING HERO: Black, White & Blood #1-4").sentence
 
 
 def test_the_better_passage_and_its_score():

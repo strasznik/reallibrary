@@ -45,13 +45,15 @@ ACCEPT = 1.5  # a passage scored lower is no list
 CERTAIN = 5.0  # an opened list with a range of the book's own title: no further page can say it better
 SENTENCE = 600  # characters of the passage kept with the comic
 LONGEST = 900  # characters a list may run on after its opening words
+VERSION = 2  # of this reader; a higher one reads the kept page texts again (``contents_text``)
 MAX_ISSUES = 300  # in one range; more is a misread number
 PROSE = 6  # words of running text before the first number that a list still may have
+COMMA = "\u201a"  # a comma that belongs to a title (``_keep_commas``)
 COUNTDOWN = 40
 
 _OPENERS = re.compile(
     r"(?:contains?\s+)?(?:materials?\s+)?(?:originally\s+)?(?:published|serialis?z?ed|presented|printed)\s+(?:in\s+)?"
-    r"(?:(?:single|digital)['’]?\s+)?(?:(?:magazine|comic(?:\s*book)?|issue)\s+form(?:at)?\s+)?(?:as|in)\b(?:\s+issues?\s+of)?"
+    r"(?:(?:single|digital)['’]?\s+)?(?:(?:magazine|comic(?:\s*book)?|issue)\s+for(?:m(?:at)?)?\s+)?(?:as|in)\b(?:\s+issues?\s+of)?"
     r"|\bcollect(?:s|ing|ed\s+in|ed)?\b(?:\s+(?:issues?|together)\b)?(?:\s+of\b)?"
     r"|\breprint(?:s|ing)\b"
     r"|\bcontain(?:s|ing)\b"
@@ -71,9 +73,19 @@ _GOES_ON = re.compile(r"(?:[,;:&]|\b(?:and|oraz|i|plus|as|in|collecting|collects
 
 _YEAR = re.compile(r"[(\[{]\s*(?:((?:19|20)\d\d)[A-D8]?|[eo0Oz]0([0-3]\d))(?:\s*[-–—]\s*(?:\d{2,4}|present)?)?(?:\s+series)?\s*[)\]}]",
                    re.IGNORECASE)
-_SPLIT = re.compile(r"(,|;|\band\b|\boraz\b|\bplus\b|\s&\s|\si\s)", re.IGNORECASE)
-_JOINS = re.compile(r"\s*(?:and|&|i)\s*", re.IGNORECASE)  # a word that may also stand inside a title
+_SPLIT = re.compile(r"(,|;|\band\b|\boraz\b|\bplus\b|\s&\s|\s(?-i:i)\s)", re.IGNORECASE)
+_COMMA_PAIR = re.compile(r"\b[A-Za-z]+, [A-Za-z]+\b")
+_JOINS = re.compile(r"\s*(?:and|&|(?-i:i))\s*", re.IGNORECASE)  # a word that may also stand inside a title
 
+# "issues 1-6 of Example Hero", "#7-12 of the Some Press comic book series Example Hero Volume Three"
+_NUMBERS_OF = re.compile(
+    r"(?:^\s*|\b(?i:issues?)\s+)#?\s*(\d{1,4}(?:\s*[-–—]\s*#?\d{1,4})?)\s+(?i:of)\s+(?i:the\s+)?"
+    r"(?:(?:[\w'.]+\s+){0,4}?(?i:comic(?:\s*book)?|mini|limited)[\s-]*(?i:series)\s+)?"
+    r"([A-Z][\w'!&:.\- ]{2,80}?)(?=\s*(?:[,;(\n]|\.(?:\s|$)|\b(?i:and|along|plus|written|by|with|originally)\b|$))")
+# "all 16 issues of Example Hero", "the complete 7 issue run of Example Hero"
+_ALL_OF = re.compile(r"\b(?i:(?:the\s+)?(?:all|complete|entire)\s+(\d{1,3})[\s-]+issues?\s+(?:(?:run|series|mini-?series)\s+)?"
+                     r"of\s+(?:the\s+)?)"
+                     r"([A-Z][\w'!&:.\- ]{2,80}?)(?=\s*(?:[,;(\n]|\.(?:\s|$)|\b(?i:and|along|plus|written|by|with)\b|$))")
 
 _DASH = r"\s*[-–—~]\s*"
 _MARKED = re.compile(r"(?:#|\b(?:nos?|nr|issues?|numbers?|progs?|zeszyt\w*)\b\.?)\s*#?\s*(-?\d{1,4}(?:\.\d{1,2})?)"
@@ -83,13 +95,13 @@ _BARE_NUMBER = re.compile(r"(?<![\w.\-/])(\d{1,3})\s*[.)]?\s*$")
 _LINE_RANGE = re.compile(r"#?\s*(?<![\w.\-/])(\d{1,4})" + _DASH + r"#?\s*(\d{1,4})(?![\w-])")
 
 _LEAD = re.compile(
-    r"^(?:(?:and|also|plus|includ(?:es|ing)|featuring|as|in|of|from|i|oraz|w|jako|z|the\s+pages\s+of|issues?\s+of|"
+    r"^(?:(?:and|also|plus|includ(?:es|ing)|featuring|as|in|of|from|(?-i:i)|oraz|w|jako|z|the\s+pages\s+of|issues?\s+of|"
     r"this\s+(?:volume|book|collection)(?:\s+(?:are|is))?|the\s+(?:double|giant|over)[\s-]?sized(?:\s+issue)?|"
     r"(?:the\s+)?(?:complete|entire)\s+(?:(?:limited|mini|maxi)[\s-]*)?series|(?:materials?|stories|selections?|portions?|"
     r"excerpts?|pages|chapters)\s+(?:originally\s+published\s+)?(?:from|of|in)|materia\w*|opublikowan\w*|wydan\w*|"
     r"pierwotnie|oryginalnie|zeszyt\w*|magazyn\w*|numer\w*|komiks\w*|collect(?:s|ing|ed)?|reprint(?:s|ing)?)\b[\s:.]*|&\s*)+",
     re.IGNORECASE)
-_FORM = re.compile(r"^.*\b(?:magazine|comic(?:\s*book)?|issue)\s+form(?:at)?\s+(?:as|in|1n)\b\s*", re.IGNORECASE)
+_FORM = re.compile(r"^.*\b(?:magazine|comic(?:\s*book)?|issue)\s+for(?:m(?:at)?)?\s+(?:as|in|1n)\b\s*", re.IGNORECASE)
 _TAIL = re.compile(r"[\s,.:;\-–—]*\b(?:vol(?:ume)?\.?\s*(?:\d{1,2}|[ivx]+|one|two|three|four|five)|issues?|nos?\.?|nr\.?|"
                    r"numbers?|progs?|zeszyt\w*|the\s+comic\s+book)\s*$", re.IGNORECASE)
 _BESIDE = re.compile(r"^(?:(?:king[\s-]size|giant[\s-]size)\s+)?(?:annuals?|specials?)$", re.IGNORECASE)
@@ -113,7 +125,7 @@ _PLAIN = {"the", "of", "and", "by", "in", "vol", "volume", "book", "collection",
 def _one_title(before: str, after: str) -> bool:
     """ "Hero" + "Sidekick" are one title around an "and"; "Hero: Origins" + "Hero: Endings" are two."""
     a, b = (_LEAD.sub("", x.strip()).casefold().split() for x in (before, after))
-    return bool(a and b) and ":" not in before and len(a) <= 5 and a[0] != b[0]
+    return bool(a and b) and (COMMA in before or ":" not in before and len(a) <= 5 and a[0] != b[0])
 
 
 def words(text: str | None) -> set[str]:
@@ -123,6 +135,7 @@ def words(text: str | None) -> set[str]:
 def _repair(text: str) -> str:
     """The usual damage of a page reader undone, where only one reading makes sense."""
     text = text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    text = re.sub(r"\b1(?=\s+(?:Am|AM)\b)", "I", text)
     text = re.sub(r"(?<=\d)\s*=\s*(?=\d)", "-", text)
     text = re.sub(r"(?<=\d)\s*-\s*\"\s*(?=\d)", "-", text)
     text = re.sub(r"(?<=[\s*#+])[Il|](?=\s?[-–—]\s?\d)", "1", text)  # "HERO I-6", "*|-6"
@@ -134,6 +147,13 @@ def _repair(text: str) -> str:
     text = re.sub(r"(?<=[A-Za-z)])#", " #", text)
     text = re.sub(r"(?<=[A-Za-z])(?=\((?:19|20)\d\d\))", " ", text)
     return _GLUED.sub(lambda m: m.group(1) + " ", text)
+
+
+def _keep_commas(text: str, own: str) -> str:
+    """The commas inside a title ("Hero: Black, White & Blood") made ``COMMA``, so that they do not end it: those of the
+    book's own name and of the known form."""
+    inside = {m.group(0).casefold() for m in _COMMA_PAIR.finditer(own)} | {"black, white"}
+    return _COMMA_PAIR.sub(lambda m: m.group(0).replace(",", COMMA) if m.group(0).casefold() in inside else m.group(0), text)
 
 
 def _passage(text: str, start: int) -> str:
@@ -156,7 +176,7 @@ def _title(raw: str) -> str:
     before = None
     while before != raw:
         before, raw = raw, _TAIL.sub("", re.sub(r"[#\s,.:;\-–—|_\"(]+$", "", raw))
-    title = re.sub(r"^[^\w(]+", "", raw).strip()
+    title = re.sub(r"^[^\w(]+", "", raw).strip().replace(COMMA, ",")
     if title.count("(") != title.count(")"):
         title = re.sub(r"\s*\([^)]*$", "", title)
     if title.isupper() and len(title) > 3:
@@ -194,7 +214,9 @@ def ranges_in(chunk: str, *, typed: bool = False) -> list[IssueRange]:
     of a title and not a credit."""
     out: list[IssueRange] = []
     title, year = "", None
-    parts = _SPLIT.split(chunk.replace("\n", " "))
+    chunk = _NUMBERS_OF.sub(lambda m: f" {m.group(2)} #{m.group(1).replace('#', '')} ", chunk.replace("\n", " "))
+    chunk = _ALL_OF.sub(lambda m: f" {m.group(2)} #1-{m.group(1)} ", chunk)
+    parts = _SPLIT.split(chunk)
     carried = ""  # "Hero and" of "Hero and Sidekick #1-5": no number yet, and the word may belong to the title
     for i, (seg, after) in enumerate(zip(parts[::2], [*parts[1::2], ""], strict=True)):
         seg, carried = carried + seg, ""
@@ -284,7 +306,7 @@ def read(text: str | None, own: str = "") -> Reading:
     a real list usually repeats."""
     if not text:
         return Reading()
-    text, mine = _repair(text), words(own)
+    text, mine = _keep_commas(_repair(text), own), words(own)
     best = Reading()
     passages = [(m.group(0) + (chunk := _passage(text, m.end())), chunk, True) for m in _OPENERS.finditer(text)]
     if (lines := _unopened(text)) is not None:
@@ -295,5 +317,5 @@ def read(text: str | None, own: str = "") -> Reading:
             continue
         score = _score(ranges, chunk, mine, opened)
         if score >= ACCEPT and score > best.score:
-            best = Reading(ranges, re.sub(r"\s+", " ", whole).strip()[:SENTENCE], score)
+            best = Reading(ranges, re.sub(r"\s+", " ", whole).strip()[:SENTENCE].replace(COMMA, ","), score)
     return best

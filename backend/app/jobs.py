@@ -36,7 +36,19 @@ from .services import description_language
 from .config import get_config
 from .db import session_scope
 from .locks import DUMP_LOCK
-from .models import COLLECTED_FORMATS, NO_COMICVINE_KINDS, VOLUME_FORMATS, AuthSession, Comic, Job, Library, OrganizeItem, Series, utcnow
+from .models import (
+    COLLECTED_FORMATS,
+    NO_COMICVINE_KINDS,
+    VOLUME_FORMATS,
+    AuthSession,
+    Comic,
+    ContentsText,
+    Job,
+    Library,
+    OrganizeItem,
+    Series,
+    utcnow,
+)
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +92,7 @@ JOB_LABELS = {
     "reorganize_folders": "Tidying up folders",
     "disk_cleanup": "Cleaning up the library folders",
     "isbn_read": "Reading ISBNs from the files",
+    "contents_reread": "Reading the lists of collected issues again",
     "dump_unzip": "Unpacking ZIP files in the Dump",
     "cover_sizes": "Reading cover sizes for comparing copies",
     "read_retry": "Trying unreadable files again",
@@ -1813,6 +1826,7 @@ def chatgpt_keep_alive() -> None:
 AUTO_RESUME = {"scan", "scan_paths", "metadata", "collected", "duplicates", "dump_analyze", "detect_language",
                "tag_suggestions", "page_previews", "check_new_volumes", "content_hashes",
                "forget_missing", "db_cleanup", "backup", "fill_creators", "ai_fill", "books_ai", "isbn_read",
+               "contents_reread",
                "cover_sizes", "dump_frame_ai", "read_retry", "dump_publishers", "page_sizes", "fill_after_ban",
                "cv_pending_fill", "dump_run_check", "series_run_check", "series_run_check_owner", "plan_tie_ins",
                "book_classify", "series_describe", "pdf_recount", "author_bio",
@@ -2645,6 +2659,7 @@ def write_retrying(db, write: Callable[[], None]) -> None:
 
 @handler("collected")
 def _collected(ctx: JobContext, params: dict) -> str:
+    from .services import contents_text
     from .services import isbn as isbn_svc
     from .services.collected import find_in_file, own_name, ranges_to_json
     from .services.library import save_sidecar
@@ -2693,9 +2708,11 @@ def _collected(ctx: JobContext, params: dict) -> str:
             indicia = isbn_svc.find_all("\n".join(seen))
 
             def write(comic=comic, ranges=ranges, sentence=sentence, source=source, indicia=indicia,
-                      error=error) -> None:
+                      error=error, seen=seen) -> None:
                 if error is not None:  # 0.39: inside write(), so a retried write after "locked" keeps it
                     note_unreadable(comic, error, "collected")
+                else:
+                    contents_text.keep(db, comic, seen)  # for a better reader, without the file
                 if ranges:
                     comic.collected_status = "found"
                     comic.collected_json = json.dumps(ranges_to_json(ranges), ensure_ascii=False)
@@ -3571,6 +3588,69 @@ def _isbn_read(ctx: JobContext, params: dict) -> str:
     _requeue_changed("isbn_read", params, changed)
     n = tally(ctx, found=found, items=len(ids))
     return f"ISBN found for {n['found']} of {n['items']}"
+
+
+@handler("contents_reread")
+def _contents_reread(ctx: JobContext, params: dict) -> str:
+    """Update task (Admin -> Updates, "Collected issues: read again"): the collected editions no reader of this version
+    has looked at (services/contents_text.py). Texts already kept are enough for most of them; a file is opened only
+    when they give no certain list. Background work (tier 3): it steps aside for everything else and continues."""
+    from .services import contents_text
+    from .services import isbn as isbn_svc
+    from .services.coverage_recalc import owner_list
+    from .services.library import save_sidecar
+    from .services.pages import page_names
+
+    with session_scope() as db:
+        s = settings_store.all_settings(db)
+        ids = rest_only(params, params.get("comic_ids") or contents_text.unread(db))
+        ctx.update(total=len(ids))
+        counts = {"new": 0, "better": 0, "none": 0}
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, None, {**counts, "items": i})
+            comic = db.get(Comic, comic_id)
+            if comic is None or comic.missing or comic.trashed or owner_list(comic):
+                continue
+            ctx.update(progress=i, message=comic.file_name)
+            row = db.get(ContentsText, comic_id)
+            stamp = file_stamp(db, comic)
+            found = error = None
+            try:
+                names = page_names(comic)
+                db.commit()  # nothing of this session stays open during the OCR
+                found = contents_text.read_again(comic, row, names, s)
+            except Exception as exc:  # noqa: BLE001 - one unreadable file must not stop the task
+                error = exc
+                log.warning("Collected issues: cannot read %s again: %s", comic.path, exc)
+                ctx.fail_item(comic_id, str(exc))
+            with dump_write(db, comic, stamp) as current:
+                if not current or owner_list(comic):
+                    continue  # gone, or a user wrote the list meanwhile
+
+                def write(comic=comic, found=found, error=error) -> str | None:
+                    if error is not None:
+                        note_unreadable(comic, error, "collected")
+                        return None
+                    what = contents_text.store(db, comic, found)
+                    indicia = isbn_svc.find_all("\n".join(found.texts))
+                    added = isbn_svc.apply(comic, [(x, "indicia") for x in indicia],
+                                           replace=comic.isbn_source == "indicia") if indicia else False
+                    if what or added:
+                        db.flush()
+                        save_sidecar(db, comic)
+                    return what
+
+                outcome: list[str | None] = []
+                try:
+                    write_retrying(db, lambda: outcome.append(write()))
+                except OperationalError as exc:
+                    ctx.fail_item(comic_id, str(exc))
+                    continue
+            if outcome and outcome[-1]:
+                counts[outcome[-1]] += 1
+        ctx.update(progress=len(ids))
+    n = tally(ctx, **counts, items=len(ids))
+    return f"Read {n['items']} collected editions: {n['new']} new lists, {n['better']} corrected, {n['none']} removed"
 
 
 @handler("isbn_lookup")

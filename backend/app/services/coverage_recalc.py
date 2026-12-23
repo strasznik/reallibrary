@@ -248,20 +248,23 @@ COUNTS = ("ocr", "ai", "comicvine", "unknown", "kept", "dropped")
 
 
 def _save(db: Session, ctx, comic: Comic, stamp, found, *, redo: bool, final: bool, counts: Counter,
-          error: BaseException | None = None, indicia: list | None = None) -> None:
+          error: BaseException | None = None, indicia: list | None = None, seen: list | None = None) -> None:
     """Writes one edition's outcome and counts it. ``found``: (source, ranges, sentence, cited pages) or None;
     ``final``: no later source will be asked (phase 1 hands the edition to the AI step otherwise: then only an
     unreadable file or an ISBN of the indicia is written, and nothing is counted)."""
     from .. import jobs
+    from . import contents_text
     from . import isbn as isbn_svc
     from .library import save_sidecar
 
-    if found is None and not final and error is None and not indicia:
+    if found is None and not final and error is None and not indicia and not seen:
         return  # nothing to write yet: the AI step decides
 
     def write() -> None:
         if error is not None:
             jobs.note_unreadable(comic, error, "collected")
+        elif seen:
+            contents_text.keep(db, comic, seen)
         if found is not None:
             source, ranges, sentence, sources = found
             comic.collected_status = "found"
@@ -356,7 +359,7 @@ def run(ctx, params: dict) -> str:
             elif found is None:
                 found = cv.ask(comic, ctx)  # no AI: ComicVine is the last source here
             _save(db, ctx, comic, stamp, found, redo=redo, final=found is not None or not ai_on, counts=counts,
-                  error=error, indicia=isbn_svc.find_all("\n".join(seen)))
+                  error=error, indicia=isbn_svc.find_all("\n".join(seen)), seen=seen)
             if error is not None:
                 log.warning("Coverage: reading %s failed: %s", comic.path, error)
         ctx.update(progress=len(ids))

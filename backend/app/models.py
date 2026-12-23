@@ -8,6 +8,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Table,
     Text,
@@ -555,6 +556,19 @@ class ComicHash(Base):
     hash: Mapped[str] = mapped_column(String(64), index=True)
     origin: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ContentsText(Base):
+    """The page texts the collected-issues reader saw in a comic (services/contents_text.py), so that a better reader
+    goes over them again without opening the file. Rows go with the comic (ON DELETE CASCADE)."""
+
+    __tablename__ = "contents_texts"
+
+    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True)
+    reader: Mapped[int] = mapped_column(Integer, index=True)  # collected_text.VERSION of the last reading
+    whole: Mapped[bool] = mapped_column(Boolean, default=True)  # False: only the passage an older version kept
+    data: Mapped[bytes | None] = mapped_column(LargeBinary)  # zlib of a JSON list, one text per page or part
+    read_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class OwnPlace(Base):

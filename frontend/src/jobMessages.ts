@@ -96,6 +96,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "every online source is paused", // audiobook_covers
   "the catalogues cannot be asked now (paused or not answering)", // isbn_lookup
   "ISBN found for {a} of {b}", // isbn_read
+  "Read {a} collected editions: {b} new lists, {c} corrected, {d} removed", // contents_reread
   "ISSN found for {a} of {b}", // issn_read
   "{a} books wait for the AI", // books_ai
   "Books indexed: {a}", // fulltext_index

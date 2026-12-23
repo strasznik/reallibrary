@@ -2269,6 +2269,10 @@ export const pl: Record<string, string> = {
   "ISBN: read from files": "ISBN: odczytaj z plików",
   "Since 0.31 the ISBN of a book or a collected edition is read from the file itself: EPUB and PDF metadata, the copyright pages, ComicInfo.xml and the indicia text the collected-issues detection already read (no new OCR, nothing asked online, no file is changed). Only an ISBN with a valid check digit is kept; the one you typed stays. Items added earlier were never read for it.":
     "Od wersji 0.31 numer ISBN książki lub wydania zbiorczego jest odczytywany z samego pliku: z metadanych EPUB i PDF, ze stron redakcyjnych, z ComicInfo.xml i z tekstu strony redakcyjnej, który wykrywanie zawartości wydań zbiorczych już odczytało (bez nowego OCR, bez pytania w internecie, żaden plik nie jest zmieniany). Zapisywany jest tylko ISBN z poprawną cyfrą kontrolną; wpisany przez Ciebie zostaje. Pozycji dodanych wcześniej nie sprawdzano.",
+  "Collected issues: read again": "Zebrane zeszyty: przeczytaj ponownie",
+  "Reading the lists of collected issues again": "Ponowne czytanie list zebranych zeszytów",
+  "This version finds the list of collected issues in many more books and reads damaged lists correctly. The list decides which run a collected edition belongs to. Filling in goes over the lists found earlier and over the books without one. Most lists are corrected without opening a file; a book without a list is read once, about half a minute each, in the background. Lists you typed or corrected stay.":
+    "Ta wersja znajduje listę zebranych zeszytów w znacznie większej liczbie książek i poprawnie czyta uszkodzone listy. Lista rozstrzyga, do którego runu należy wydanie zbiorcze. Uzupełnianie przechodzi przez listy znalezione wcześniej i przez książki bez listy. Większość list zostanie poprawiona bez otwierania pliku; książka bez listy jest czytana raz, około pół minuty, w tle. Listy wpisane lub poprawione przez Ciebie zostają.",
   // 0.31: ZIP files in the Dump
   "Unpack ZIP files in the Dump": "Rozpakowuj pliki ZIP w Dump",
   "A ZIP holding comics or books (CBZ, CBR, PDF, EPUB, ...) is unpacked into a folder of the same name in the Dump once it has been copied, and the ZIP goes to the trash. A ZIP of page images stays a comic; a ZIP next to a book of the same name stays its attachment. Password-protected, damaged or unsafe ZIPs are left as they are, with the reason.":
@@ -2752,6 +2756,7 @@ export const pl: Record<string, string> = {
   "Reading plan again (AI)": "Plan czytania od nowa (AI)",
   "AI fill of new comics, manga and books": "Uzupełnianie nowych komiksów, mang i książek przez AI",
   "Reading ISBNs": "Odczyt ISBN",
+  "Collected issues again": "Zebrane zeszyty ponownie",
   "Unpacking ZIPs": "Rozpakowywanie ZIP-ów",
   "Cover sizes": "Rozmiary okładek",
   "Unreadable files again": "Nieczytelne pliki ponownie",
@@ -4189,6 +4194,8 @@ export const pl: Record<string, string> = {
   "Checked {a} manga series, {b} with new volumes": "Sprawdzone serie mang: {a}, z nowymi tomami: {b}",
   "the catalogues cannot be asked now (paused or not answering)": "nie można teraz pytać katalogów (wstrzymane albo nie odpowiadają)",
   "ISBN found for {a} of {b}": "Znaleziony ISBN: {a} z {b}",
+  "Read {a} collected editions: {b} new lists, {c} corrected, {d} removed":
+    "Przeczytane wydania zbiorcze: {a}; nowe listy: {b}, poprawione: {c}, usunięte: {d}",
   "{a} books wait for the AI": "Książki czekające na AI: {a}",
   "Books indexed: {a}": "Zindeksowane książki: {a}",
   "without a text layer: {a}": "bez warstwy tekstu: {a}",

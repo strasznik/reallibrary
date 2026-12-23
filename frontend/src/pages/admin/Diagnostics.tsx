@@ -244,6 +244,7 @@ const IO_SOURCE_LABELS: Record<string, string> = {
   reorganize_folders: "Tidying up folders",
   disk_cleanup: "Library folders cleanup",
   isbn_read: "Reading ISBNs",
+  contents_reread: "Collected issues again",
   issn_read: "Reading magazine ISSNs",
   dump_unzip: "Unpacking ZIPs",
   cover_sizes: "Cover sizes",
