@@ -33,7 +33,8 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session
 
-from ..models import FMT_BOOK, FMT_ISSUE, KIND_COMIC, KIND_MAGAZINE, KIND_MANGA, Comic, Library, OrganizeItem, Series
+from ..models import (FMT_BOOK, FMT_ISSUE, KIND_COMIC, KIND_MAGAZINE, KIND_MANGA, LOCK_MERGE, Comic, Library, OrganizeItem,
+                      Series)
 
 # --- data ------------------------------------------------------------------------------------------------------
 
@@ -251,15 +252,27 @@ def forget_titles(db: Session) -> None:
 
 
 def special_of(name: str, titles: tuple[Known, ...]) -> tuple[Known, str] | None:
-    """(the magazine, the topic) of a name that is a special of a known title ("Example Weekly Extra", "Example Weekly
-    - How to Buy a Bike"), else None."""
+    """(the magazine, the topic) of a name that belongs to a known title without being one: a special ("Example Weekly
+    Extra", "Example Weekly - How to Buy a Bike"; any words after a title marked "always"), or one year of it ("Example
+    Weekly UK 2023": topic ""). None for a title itself, a country's edition ("Example Weekly UK") and any other name."""
     folded, clean = _folded(name)
     for k in titles:
         m = _title_pattern(k.title).match(folded)
-        if m is None or not clean[m.end():].strip(" -–:"):
+        if m is None:
             continue
         after = clean[m.end():]
         words = after.strip(" -–:")
+        if not words:
+            if k.own:
+                continue
+            return None
+        left = _REGION.sub("", words).strip(" -–:")
+        if not left:
+            return None
+        if re.fullmatch(r"[(\[]?(?:19[7-9]|20[0-3])\d[)\]]?", left):
+            return k, ""
+        if k.always and re.search(r"[^\W\d_]", left):
+            return k, _special(k, after, None).topic or words
         if re.match(r"\s*[-–:]\s", after) or _EXTRA.search(words) or _CLEAR_SPECIAL.match(words):
             return k, words
     return None
@@ -1221,45 +1234,145 @@ def card(db: Session | None, item: OrganizeItem | None, comic: Comic) -> dict | 
 
 # --- a special filed as a magazine of its own --------------------------------------------------------------------
 
-def parent_magazine(db: Session, series: Series) -> dict | None:
-    """The magazine of the same library a series is a special of by its name ("Example Weekly Extra", "Example Weekly -
-    How to Buy a Bike"): {id, name, topic}, offered on the series page; None for any other series, and for one whose
-    issues are numbered over several years (a magazine of its own after all)."""
+APART = "_magazines_apart"  # setting: [library id, series key] of the series the user keeps on their own
+
+
+def _belongs(db: Session, series: Series, rows: list) -> tuple[object, str] | None:
+    """(the row of the title's own series, the topic) for a series filed beside its magazine (``special_of``); None for
+    one whose issues are numbered over several years (a magazine of its own after all) or that the user named."""
     from .filename_parser import series_key
 
-    if series.library is None or series.library.kind != KIND_MAGAZINE or series.library.is_dump:
+    if series.name_locked and series.name_locked_by != LOCK_MERGE:
         return None
-    rows = db.execute(select(Series.id, Series.name, Series.key).where(Series.library_id == series.library_id,
-                                                                       Series.id != series.id)).all()
-    found = special_of(series.name, known_titles(tuple(Known(name, own=True) for _, name, _ in rows if name)))
+    others = [r for r in rows if r.id != series.id]
+    found = special_of(series.name, known_titles(tuple(Known(r.name, own=True) for r in others if r.name)))
     if found is None:
         return None
     key = series_key(found[0].title)
-    target = next((r for r in rows if r.key.split("@")[0] == key), None) \
-        or next((r for r in rows if _squash(r.name) == _squash(found[0].title)), None)
+    target = next((r for r in others if r.key.split("@")[0] == key), None) \
+        or next((r for r in others if _squash(r.name) == _squash(found[0].title)), None)
     if target is None:
         return None
-    numbered = db.scalar(select(func.count(func.distinct(Comic.year))).where(
+    years = db.scalar(select(func.count(func.distinct(Comic.year))).where(
         Comic.series_id == series.id, Comic.number.is_not(None), Comic.trashed.is_(False), Comic.missing.is_(False)))
-    return None if (numbered or 0) > 1 else {"id": target.id, "name": target.name, "topic": found[1]}
+    return None if (years or 0) > 1 else (target, found[1])
 
 
-_SPECIAL_FIELDS = ("special", "title", "number", "number_value", "number_kind", "locked_fields_json")
+def parent_magazine(db: Session, series: Series, rows: list | None = None) -> dict | None:
+    """The magazine of the same library a series belongs to by its name ("Example Weekly Extra", "Example Weekly The Book
+    of Bikes", "Example Weekly UK 2023"): {id, name, topic, items: what each file becomes there (``reread``)}. Offered on
+    the series page and in the library's list (``misfiled``), never done alone; None for any other series."""
+    from ..settings_store import get_setting
+
+    if series.library is None or series.library.kind != KIND_MAGAZINE or series.library.is_dump:
+        return None
+    if [series.library_id, series.key] in (get_setting(db, APART) or []):
+        return None
+    if rows is None:
+        rows = _series_rows(db, series.library_id)
+    found = _belongs(db, series, rows)
+    if found is None:
+        return None
+    target, topic = found
+    comics = db.scalars(select(Comic).where(Comic.series_id == series.id, Comic.trashed.is_(False)).order_by(Comic.id))
+    items = []
+    for c in comics:
+        new = reread(c, target.name, topic)
+        items.append({"id": c.id, "file": c.original_name or c.file_name,
+                      **{f: new.get(f, getattr(c, f)) for f in ("special", "number", "title", "year", "month")}})
+    return {"id": target.id, "name": target.name, "topic": topic, "items": items}
 
 
-def into_special(comic: Comic, topic: str) -> dict:
-    """An issue of such a series becomes a special of its magazine, named by the topic ("Extra 3", "Extra - its own
-    title"). What it was, for the undo (``series_merge``)."""
+def _series_rows(db: Session, library_id: int) -> list:
+    return list(db.execute(select(Series.id, Series.name, Series.key).where(Series.library_id == library_id)).all())
+
+
+def misfiled(db: Session, library_id: int) -> list[dict]:
+    """The series of a Magazines library that belong to another one by their names, for the user's review."""
+    rows = _series_rows(db, library_id)
+    out = []
+    for series in db.scalars(select(Series).where(Series.library_id == library_id).order_by(Series.name)):
+        found = parent_magazine(db, series, rows)
+        if found is not None:
+            out.append({"id": series.id, "name": series.name, "target": {"id": found["id"], "name": found["name"]},
+                        "items": found["items"]})
+    return out
+
+
+def keep_apart(db: Session, series: Series) -> None:
+    """The user's "a magazine of its own": never offered again."""
+    from ..settings_store import get_setting, set_setting
+
+    entry = [series.library_id, series.key]
+    kept = [e for e in (get_setting(db, APART) or []) if e != entry]
+    set_setting(db, APART, [*kept, entry])
+
+
+_REREAD_FIELDS = ("special", "title", "number", "number_value", "number_kind", "year", "month", "edition",
+                  "locked_fields_json")
+
+
+def _says_nothing(text: str | None, magazine: str) -> bool:
+    """A title that is only the file's name or a site tag: "Example Weekly The Book of Bikes 2023", "example.net"."""
+    if not text or is_site_tag(text):
+        return True
+    m = _title_pattern(magazine).match(fold(text))
+    return m is not None
+
+
+def reread(comic: Comic, magazine: str, topic: str) -> dict:
+    """What a file of a series beside its magazine is there: an issue when its name has a number ("Example Weekly UK
+    12 2023"), else a special named by the topic ("Extra 3", "Extra - its own title", "The Book of Bikes"). The year,
+    the month and the edition come from the name it arrived with. The user's locked values stay."""
+    from .books import file_stem
+    from .filename_parser import number_value
+    from .library import locked_fields
+
+    locked = locked_fields(comic)
+    guess = None
+    for name in dict.fromkeys(n for n in (comic.original_name, comic.file_name) if n):
+        found = parse(file_stem(name), generic=True, sure=True, own=(Known(magazine, own=True),))
+        if found is not None and _squash(found.title) == _squash(magazine):
+            guess = found
+            break
+    special = bool(topic) if guess is None else guess.special
+    if "special" in locked:
+        special = bool(comic.special)
+    own_title = comic.title if "title" in locked or not _says_nothing(comic.title, magazine) else None
+    new: dict = {"special": special}
+    if special:
+        name = (guess.topic if guess and guess.special else None) or topic
+        if comic.number and topic:
+            name = f"{topic} {plain_number(comic.number)}"
+        if own_title and ("title" in locked or (topic and fold(topic) in fold(own_title))):
+            name = own_title
+        elif own_title and fold(own_title) not in fold(name):
+            name = f"{name} - {own_title}"
+        new |= {"title": name[:512] or None, "number": None, "number_value": None, "number_kind": "none"}
+    else:
+        number = comic.number if "number" in locked or guess is None or not guess.number else guess.number
+        new |= {"title": own_title or (guess.topic if guess and not guess.special else None), "number": number,
+                "number_value": number_value(number) if number else None, "number_kind": "issue" if number else "none"}
+    if guess is not None:
+        if guess.year and "year" not in locked:
+            new["year"] = guess.year
+        if guess.month and "month" not in locked:
+            new["month"] = guess.month
+        if guess.edition and not comic.edition and "edition" not in locked:
+            new["edition"] = guess.edition
+    return new
+
+
+def into_magazine(comic: Comic, magazine: str, topic: str) -> dict:
+    """``reread`` written to the file's row and kept (locked: its name on disk still says the old thing). What it was,
+    for the undo (``series_merge``)."""
     from .library import lock
 
-    was = {f: getattr(comic, f) for f in _SPECIAL_FIELDS}
-    name = f"{topic} {plain_number(comic.number)}" if comic.number else topic
-    if comic.title and fold(comic.title) not in fold(name):
-        name = comic.title if fold(topic) in fold(comic.title) else f"{name} - {comic.title}"
-    comic.special, comic.title = True, name[:512]
-    comic.number = comic.number_value = None
-    comic.number_kind = "none"
-    lock(comic, "special", "title", "number")
+    was = {f: getattr(comic, f) for f in _REREAD_FIELDS}
+    new = reread(comic, magazine, topic)
+    for field, value in new.items():
+        setattr(comic, field, value)
+    lock(comic, "special", "title", "number", *(f for f in ("year", "month", "edition") if f in new))
     return was
 
 

@@ -1294,26 +1294,46 @@ def merge_series(series_id: PathId, body: SeriesMergeIn, db: Session = Depends(g
     return out
 
 
-@router.post("/series/{series_id}/into-specials")
-def series_into_specials(series_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """A special filed as a magazine of its own ("Example Weekly Extra") goes into its magazine as a special: a merge
-    whose undo (``/series-merges/{id}/undo``) gives the series, the numbers and the titles back. No file moves (Tidy up
-    folders does that)."""
+@router.get("/libraries/{library_id}/magazines-to-join")
+def magazines_to_join(library_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """The series of a Magazines library that are specials or single years of another one, with what each file becomes.
+    A proposal: nothing is written. ``joined``: the recent joins, each with its undo."""
+    from ..services import series_merge
+
+    return {"items": magazines.misfiled(db, library_id), "joined": series_merge.reread_merges(db, library_id)}
+
+
+@router.post("/series/{series_id}/into-magazine")
+def series_into_magazine(series_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """A series that is a part of another magazine ("Example Weekly Extra") goes into it, its files as specials or
+    issues: a merge whose undo (``/series-merges/{id}/undo``) gives the series, the numbers and the titles back. No
+    file moves (Tidy up folders does that)."""
     from ..services import series_merge
 
     def work(session: Session) -> dict:
         source = _series_or_gone(session, series_id)
         parent = magazines.parent_magazine(session, source)
         if parent is None:
-            raise ValueError("This series is not a special of another magazine in the library")
+            raise ValueError("This series is not a part of another magazine in the library")
         return series_merge.merge(session, source, _series_or_gone(session, parent["id"]), by=user.username,
-                                  special=parent["topic"])
+                                  topic=parent["topic"])
 
     if db.get(Series, series_id) is None:
         raise HTTPException(404, "Series not found")
     out = _series_write(db, work)
     _join_own_notes(db, out["target_id"], user)
     return out
+
+
+@router.post("/series/{series_id}/own-magazine")
+def series_own_magazine(series_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """The user's "a magazine of its own": the join is not offered again."""
+    series = db.get(Series, series_id)
+    if series is None:
+        raise HTTPException(404, "Series not found")
+    magazines.keep_apart(db, series)
+    db.commit()
+    return {"ok": True}
 
 
 def _join_own_notes(db: Session, series_id: int, user: User) -> None:

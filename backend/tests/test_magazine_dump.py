@@ -140,6 +140,7 @@ def test_the_ai_answer_uses_the_title_in_the_name(libs):  # noqa: F811
 def test_the_ocr_waits_for_the_kind(libs, monkeypatch):  # noqa: F811
     with session_scope() as db:
         _mag_lib(db, libs)
+        db.query(Comic).filter_by(collected_status="pending").update({"collected_status": "na"})  # other tests' files
         comic = import_file(db, make_cbz(libs / "Dump" / "Zz Hero v01 (2019).cbz", 120))
         assert comic.collected_status == "pending"
         assert not jobs.collected_ready(db)  # no proposal yet
@@ -162,6 +163,7 @@ def test_the_ocr_waits_for_the_kind(libs, monkeypatch):  # noqa: F811
         db.flush()
         assert comic.format == item.format == "tpb" and comic.collected_status == "pending"
         assert comic.meta_status == "pending" and magazines.SETTLED not in _edited(item)
+        db.rollback()
 
 
 def test_an_old_failed_ocr_status_is_cleared_once(libs):  # noqa: F811

@@ -289,6 +289,7 @@ def _defaults() -> dict[str, Any]:
         "_upgrades_dismissed": [],  # update tasks an admin chose to hide (services/upgrades.py)
         "_upgrade_checked_creators": [],  # comics already tried by "fill_creators"
         "_upgrade_checked_creators_ai": [],  # ... and by its "Fill in with AI" variant
+        "_magazines_apart": [],  # series the user keeps beside a magazine of a like name (services/magazines.keep_apart)
         "_startup_passes_done": [],  # one-time data passes already run at start (main.bootstrap)
         # the colour palette everyone sees unless they chose their own (Account); "paper" = the
         # colours before palettes existed. Sent in /auth/status and /setup/status (also before signing in)
