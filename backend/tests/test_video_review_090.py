@@ -627,13 +627,30 @@ def test_a_running_whisper_job_stops_at_once_keeps_its_files_and_ends_stopped(li
     t0 = time.monotonic()
     assert jobs.request_stop(job_id) == "stopping"
     assert _status(job_id) == ("running", jobs.STOP_REQUESTED)
-    assert _admin().get(f"/api/videos/{cid}/subtitles/job").json()["active"]["stop_requested"] is True
+    # The stop is immediate: the runner may already have ended the job here, then nothing is active.
+    active = _admin().get(f"/api/videos/{cid}/subtitles/job").json()["active"]
+    assert active is None or active["stop_requested"] is True
     runner.join(30)
     assert time.monotonic() - t0 < 3  # no wait for the request to end
     status, message = _status(job_id)
     assert status == jobs.STOPPED and message.startswith("Stopped by you (Subtitles: 0 extracted from the files, 1 made")
     assert len(list(path.rglob("*.en.srt"))) == 1 and not jobs.stop_pending(job_id)
     assert list(vs.audio_dir().glob("*.ogg")) == []
+
+
+def test_the_course_job_shows_a_requested_stop(libs, whisper):  # noqa: F811
+    """The course page's "stopping" state, on a running row no runner works on (so it cannot end meanwhile)."""
+    cid, _path = _sub_course(libs, "Zstopr Course")
+    job_id = _row_job(vs.JOB, "running", {"course_id": cid, "lessons": None, "overwrite": False})
+    try:
+        assert jobs.request_stop(job_id) == "stopping"
+        active = _admin().get(f"/api/videos/{cid}/subtitles/job").json()["active"]
+        assert active["id"] == job_id and active["stop_requested"] is True
+    finally:
+        with jobs._stop_lock:
+            jobs._stop_requests.discard(job_id)
+        with session_scope() as db:
+            db.get(Job, job_id).status = "done"
 
 
 def test_a_running_thumbnail_job_stops_between_lessons_and_keeps_what_it_made(libs, monkeypatch, media_lane):  # noqa: F811
