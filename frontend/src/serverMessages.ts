@@ -20,6 +20,7 @@ export const SERVER_MESSAGE_PATTERNS = [
   "includes your series {names}: accepting this group is your new decision for it",
   "the edition line {name} collects both volumes",
   "the same main writer on its volumes: {writer}",
+  "its name gives the run's writer: {writer}",
   "the {year} run, a year from that, fits it",
   "the {year} volume",
   "its collected list names the {year} run",

@@ -57,6 +57,8 @@ LINE_SPLIT = "this line splits across runs: its volumes go to different series h
 YEAR_SET, YEAR_TYPED = "start year set on the series", "start year typed in the Dump"
 BY_HAND = "This group includes a series you decided: accept it on its own"
 UNCONFIRMED = "not confirmed by ComicVine or the AI: accept only when you know it is one creative run"
+TWO_VOLUMES = "its list starts at #1 twice: it collects two volumes of the title"
+STRAYS = "its series also holds files of another run: accept the group that moves them first, then run the report again"
 FILE = "series_report.json"
 MAX_ITEMS = 400  # files listed per group in the answer (all of them are accepted)
 GONE = "This group is no longer in the report: run it again"
@@ -343,6 +345,8 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
                 else:
                     plan[(BACK, sid, None, head)].append((r, "medium", [bad], False))
             continue
+        if strength == "strong" and recs[r.id].collected and _restarts(recs[r.id], head):
+            strength, why = "medium", [TWO_VOLUMES, *why]
         target, near = target_of(head, year)
         target = lead.get(target, target)
         if target == sid:
@@ -509,6 +513,13 @@ def _shows_run(rows: list, recs: dict, year: int) -> bool:
     return bool(issues) and 2 * sum(M._could_publish(year, r.number, r.year) for r in issues) > len(issues)
 
 
+def _restarts(rec: M.Rec, head: str) -> bool:
+    """An edition that collects two volumes of its title (#1-5 and #1-23): the year its list gives most of the
+    issues is no proof of one run, whatever the list says."""
+    first = [n for r in M.own_ranges(rec, head) if len(n := M._numbers(r)) > 1 and min(n) <= 1]
+    return len(first) > 1 and len({tuple(sorted(n)) for n in first}) > 1
+
+
 def _of_run(rec: M.Rec, row, name_head: str, answer: tuple | None, head: str, year: int) -> bool:
     """This file can belong to the run of ``head`` that started in ``year``: its own evidence names no other title or
     run, and its date is possible for its number."""
@@ -663,12 +674,25 @@ def _creative(db: Session, library: Library, groups: list, stats: Counter, pairs
             yours = [sid for sid in homes if series_owner(sid)]
             target = homes[0] if homes else None
             items, volume_of = [], {}
+            strays = 0  # files of the target series that belong to another run: accepting would sweep them in
             for r in rows:
                 if head_of.get(r.id) != head:
                     continue
                 year = decided.get(r.id, (None,))[0]
                 if r.series_id in homes and year not in years:
+                    if year is not None and min(abs(year - y) for y in years) > 1:
+                        strays += r.series_id == target
+                        continue  # filed among this run's books, but its own list or number names another run
                     year = run[r.series_id][0]  # a file of a volume's own series goes with it
+                elif year is None and recs[r.id].collected and (r.year or 0) >= years[0] \
+                        and writer.split()[-1] in M.line_of(recs[r.id].name).creators:
+                    # "<Title> by <Writer>" whose list nobody read: its line goes there, it does not stay behind
+                    if series_owner(r.series_id) or item_owner(r):
+                        continue
+                    volume_of[r.id] = None
+                    if r.series_id != target:
+                        items.append(r)
+                    continue
                 if year not in years or (r.series_id not in homes and (series_owner(r.series_id) or item_owner(r))):
                     continue
                 volume_of[r.id] = year
@@ -685,6 +709,8 @@ def _creative(db: Session, library: Library, groups: list, stats: Counter, pairs
                     evidence.append([live[pair][3], 1])
             evidence.append([f"the same main writer on its volumes: {name}", 1])
             notes = [] if confirmed else [UNCONFIRMED]
+            if strays:
+                notes.append(STRAYS)
             if yours:
                 names = ", ".join(dict.fromkeys(
                     f"{series[sid].name} ({series[sid].year})" if series[sid].year else series[sid].name
@@ -694,7 +720,8 @@ def _creative(db: Session, library: Library, groups: list, stats: Counter, pairs
             ids = sorted(r.id for r in items)
             groups.append({
                 "id": hashlib.sha1(f"{library.id}|{CREATIVE}|{head}|{writer}|{years}|{ids}".encode()).hexdigest()[:16],
-                "library_id": library.id, "action": CREATIVE, "confidence": "high" if confirmed else "medium",
+                "library_id": library.id, "action": CREATIVE,
+                "confidence": "high" if confirmed and not strays else "medium",
                 "target": {"series_id": target, "name": f"{title} by {name}",
                            "year": (series[target].year if target else None) or years[0], "run": years[0],
                            "new": target is None, "volumes": years},
@@ -703,12 +730,14 @@ def _creative(db: Session, library: Library, groups: list, stats: Counter, pairs
                 "count": len(items), "strong": len(items) if confirmed else 0,
                 "items": [{"id": r.id, "series_id": r.series_id, "file_name": r.file_name, "name": recs[r.id].name,
                            "number": r.number_value, "year": r.year, "format": r.format, "sure": confirmed,
-                           "volume": volume_of[r.id], "why": [f"the {volume_of[r.id]} volume"]}
-                          for r in sorted(items, key=lambda r: (volume_of[r.id], r.number_value or 0, r.id))],
+                           "volume": volume_of[r.id], "why": [f"the {volume_of[r.id]} volume" if volume_of[r.id]
+                                                              else f"its name gives the run's writer: {name}"]}
+                          for r in sorted(items, key=lambda r: (volume_of[r.id] or years[-1] + 1, r.number_value or 0,
+                                                             r.id))],
                 "evidence": evidence[:6], "notes": notes, "typed": [], "files": "none",
                 "by_hand": bool(yours),  # never part of "accept all certain groups"
                 "creative": {"volumes": years, "writer": name, "source": source, "head": head,
-                             "title": title, "target_volumes": {str(i): v for i, v in volume_of.items()}},
+                             "title": title, "target_volumes": {str(i): v for i, v in volume_of.items() if v}},
             })
             stats[CREATIVE] += 1
 

@@ -9,6 +9,11 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Fixes
+- "Series and their runs": one writer's run over several volumes no longer takes a book whose own list of collected issues names another run, and no longer leaves volumes of the writer's line behind. When the run's first series holds files of another run, the group is a "check first".
+- "Series and their runs": an omnibus that collects two volumes of a title is never a certain proposal.
+- The notice about a new version works: the daily check found no answer on GitHub before.
+
 ## 1.10 (2026-12-23)
 
 ### Features

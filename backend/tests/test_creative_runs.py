@@ -332,3 +332,50 @@ def test_issue_volumes_more_than_six_years_apart_are_no_candidate(libs):  # noqa
         _run(db, "Crfar", 1988, numbers=range(1, 200))  # held up to the year of the relaunch
         _run(db, "Crfar", 2004, numbers=range(1, 7))
         assert not [g for g in _groups(db, "Crfar") if g["action"] == "creative"]
+
+
+def test_a_creative_run_leaves_the_files_of_another_run_and_takes_its_whole_line(libs):  # noqa: F811
+    """A series that mixes two writers' volumes: a book whose own list names a later run stays out of the group;
+    a volume of the writer's line that has no collected list goes along."""
+    with session_scope() as db:
+        a, b = _volumes(db, "Crmixed", matched=True)
+        own = _book(db, "Crmixed", "v01", "1", 2015, head="Crmixed", first=1, last=6, run_year=2014, into=b)
+        other = _book(db, "Crmixed", "v04", "4", 2022, head="Crmixed", first=19, last=24, run_year=2020,
+                      writer="Bo Penn", into=b)
+        unread = _book(db, "Crmixed by Ann Writer", "Omnibus v01", "1", 2024, head="Crmixed", first=1, last=2,
+                       run_year=None, fmt="omnibus")
+        unread.collected_json, unread.creators_json = "[]", "{}"
+        db.flush()
+        groups = _groups(db, "Crmixed")
+        group = next(g for g in groups if g["action"] == "creative")
+        ids = [i["id"] for i in group["items"]]
+        assert group["confidence"] == "high" and own.id in ids and unread.id in ids and other.id not in ids
+        away = next(g for g in groups if other.id in [i["id"] for i in g["items"]])
+        assert away["action"] == "new" and away["target"]["run"] == 2020
+        series_report.apply(db, group["id"], by="tester")
+        assert own.series_id == unread.series_id == a.id and other.series_id == b.id
+
+
+def test_a_creative_run_whose_first_series_holds_another_run_is_a_check_first(libs):  # noqa: F811
+    with session_scope() as db:
+        a, _b = _volumes(db, "Crstray", matched=True)
+        other = _book(db, "Crstray", "v04", "4", 2022, head="Crstray", first=19, last=24, run_year=2020,
+                      writer="Bo Penn", into=a)
+        group = next(g for g in _groups(db, "Crstray") if g["action"] == "creative")
+        assert group["confidence"] == "medium" and series_report.STRAYS in group["notes"]
+        away = next(g for g in series_report.load()["groups"] if other.id in [i["id"] for i in g["items"]])
+        series_report.apply(db, away["id"], by="tester")  # moved first: the run is certain again
+        group = next(g for g in _groups(db, "Crstray") if g["action"] == "creative")
+        assert group["confidence"] == "high" and series_report.STRAYS not in group["notes"]
+
+
+def test_an_edition_of_two_volumes_is_never_certain(libs):  # noqa: F811
+    with session_scope() as db:
+        for n, (first, last) in enumerate(((1, 5), (6, 12)), start=1):
+            _book(db, "Crtwice", f"v0{n}", str(n), 2017, head="Crtwice", first=first, last=last, run_year=2016)
+        both = _book(db, "Crtwice", "Omnibus", "1", 2024, head="Crtwice", first=1, last=5, run_year=2012, fmt="omnibus")
+        both.collected_json = json.dumps([{"title": "Crtwice", "start": "1", "end": "5", "year": 2012},
+                                          {"title": "Crtwice", "start": "1", "end": "23", "year": 2012}])
+        db.flush()
+        group = next(g for g in _groups(db, "Crtwice") if both.id in [i["id"] for i in g["items"]])
+        assert group["confidence"] == "medium" and series_report.TWO_VOLUMES in [e[0] for e in group["evidence"]]

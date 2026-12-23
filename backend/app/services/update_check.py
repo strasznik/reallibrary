@@ -1,16 +1,17 @@
-"""1.3: "A new version is available": once a day the app asks GitHub for the latest release of its own repository
+"""1.3: "A new version is available": once a day the app asks GitHub for the version tags of its own repository
 and shows a newer version, with a link to its release notes, to the admins (a notice above every page and Admin ->
 Updates). On by default; the setting ``update_check`` turns it off.
 
 This is the one call the app makes on its own without a feature the user switched on (a deliberate exception to "no
 telemetry", recorded in CLAUDE.md, docs/DEVELOPMENT.md and the README's privacy table). It sends nothing about the
-install: one anonymous GET of the public releases API with a fixed User-Agent (no version, no id, no cookie), at most
+install: one anonymous GET of the public tags API with a fixed User-Agent (no version, no id, no cookie), at most
 once a day, from the scheduler only (never on a page request, never while the setup wizard is pending). No network,
 a timeout, a rate limit or an unexpected answer is logged at INFO and tried again the next day: no error banner, no
 ``service_alerts`` episode (the check is a courtesy, not a service the user set up).
 
 Versions are labels "1.N" with N a counter (1.9 < 1.10): compared by the counter as a whole number, never as text or a
-decimal. Pages read only the stored result (setting ``_update_available``).
+decimal. Every version is a git tag "v1.N"; the tags are asked, not ``releases/latest``, which answers 404 as long as a
+repository has tags but no GitHub Release. Pages read only the stored result (setting ``_update_available``).
 """
 
 from __future__ import annotations
@@ -32,11 +33,11 @@ STATE = "_update_available"  # {"version", "url", "checked_at"} of the last answ
 EVERY = timedelta(hours=24)
 TIMEOUT = 10.0
 USER_AGENT = "RealLibrary update check"  # fixed: no version, no install id
-API = REPO_URL.replace("https://github.com/", "https://api.github.com/repos/", 1) + "/releases/latest"
+API = REPO_URL.replace("https://github.com/", "https://api.github.com/repos/", 1) + "/tags?per_page=100"
 RELEASES = REPO_URL + "/releases"
 _LABEL = re.compile(r"^v?(\d+)\.(\d+)$")
 
-Fetch = Callable[[str], dict]
+Fetch = Callable[[str], list]
 
 
 def counter(label: str | None) -> tuple[int, int] | None:
@@ -52,7 +53,7 @@ def newer(latest: str | None, current: str | None = None) -> bool:
     return a is not None and b is not None and a > b
 
 
-def _http_get(url: str) -> dict:
+def _http_get(url: str) -> list:
     import httpx
 
     res = httpx.get(url, timeout=TIMEOUT, follow_redirects=True,
@@ -82,7 +83,7 @@ def due(db: Session, now: datetime | None = None) -> bool:
 
 
 def check(db: Session, fetch: Fetch | None = None, now: datetime | None = None) -> dict | None:
-    """Asks for the latest release once and stores the answer. Returns the stored state, or None when the check
+    """Asks for the version tags once and stores the highest one. Returns the stored state, or None when the check
     is off. Never raises for the network or the answer."""
     if not settings_store.get_setting(db, SETTING):
         return None
@@ -90,14 +91,12 @@ def check(db: Session, fetch: Fetch | None = None, now: datetime | None = None) 
     state = {**_state(db), "checked_at": now.isoformat()}
     try:
         data = (fetch or FETCH)(API)
-        tag = data.get("tag_name") if isinstance(data, dict) else None
-        if counter(tag) is None or data.get("draft") or data.get("prerelease"):
-            raise ValueError(f"no release label in the answer ({str(tag)[:40]!r})")
-        version = tag.lstrip("v")
-        url = data.get("html_url")
-        if not isinstance(url, str) or not url.startswith(RELEASES):
-            url = f"{RELEASES}/tag/{tag}"
-        state.update(version=version, url=url)
+        names = [t.get("name") for t in data if isinstance(t, dict)] if isinstance(data, list) else []
+        tags = [name for name in names if isinstance(name, str) and counter(name)]
+        if not tags:
+            raise ValueError("no version tag in the answer")
+        tag = max(tags, key=counter)  # (GitHub promises no order)
+        state.update(version=tag.lstrip("v"), url=f"{RELEASES}/tag/{tag}")
     except Exception as exc:  # noqa: BLE001 - offline, a timeout, a rate limit, an odd answer: quietly next day
         log.info("Update check: no answer from GitHub (%s); tried again tomorrow", type(exc).__name__)
     settings_store.set_setting(db, STATE, state)

@@ -7,6 +7,11 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Fixes
+- „Serie i ich runy”: run jednego scenarzysty rozłożony na kilka woluminów nie zabiera już książki, której własna lista zebranych zeszytów wskazuje inny run, i nie zostawia tomów z linii tego scenarzysty. Gdy pierwsza seria runu zawiera pliki innego runu, grupa jest oznaczona „najpierw sprawdź”.
+- „Serie i ich runy”: omnibus, który zbiera dwa woluminy tytułu, nigdy nie jest pewną propozycją.
+- Powiadomienie o nowej wersji działa: codzienne sprawdzanie nie dostawało wcześniej odpowiedzi z GitHuba.
+
 ## 1.10 (2026-12-23)
 
 ### Features

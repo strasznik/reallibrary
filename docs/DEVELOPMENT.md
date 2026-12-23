@@ -409,7 +409,7 @@ These are the rules the app is built around. A change that breaks one needs a ve
   articles are the one exception, see below).
 - **No telemetry.** External calls exist only for features the user switched on, with the user's own keys. One
   deliberate exception, the maintainer's decision of 1.3: the new-version notice (`services/update_check.py`) asks
-  GitHub's public releases API for the app's latest release once a day, on by default (setting `update_check`). It
+  GitHub's public API for the app's version tags once a day, on by default (setting `update_check`). It
   sends nothing about the install (a fixed User-Agent, no version, no id), runs only from the scheduler (never on a
   request, never during setup), stores the answer for the pages, and an error (offline, a rate limit) is logged at INFO
   and retried the next day, never an alert. Versions compare by the counter after "1." as a whole number.

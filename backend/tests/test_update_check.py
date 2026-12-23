@@ -35,7 +35,7 @@ def test_the_check_stores_a_newer_release_and_the_pages_read_it(fresh, monkeypat
 
     def fetch(url):
         asked.append(url)
-        return {"tag_name": "v1.10", "html_url": update_check.RELEASES + "/tag/v1.10", "draft": False}
+        return [{"name": "v1.9"}, {"name": "v1.10"}, {"name": "v1.8"}, {"name": "nightly"}]  # in any order
 
     with session_scope() as db:
         assert update_check.due(db)
@@ -69,18 +69,14 @@ def test_offline_is_quiet_and_tried_again_tomorrow(fresh, caplog):
 
 def test_an_odd_answer_or_a_prerelease_is_ignored(fresh):
     with session_scope() as db:
-        update_check.check(db, lambda url: {"tag_name": "nightly"})
-        assert update_check.available(db) is None
-        update_check.check(db, lambda url: {"tag_name": "v1.11", "prerelease": True})
-        assert update_check.available(db) is None
-        # a link elsewhere is never shown: the release page of the repository instead
-        update_check.check(db, lambda url: {"tag_name": "v1.11", "html_url": "https://example.invalid/x"})
-        assert update_check.available(db)["url"] == update_check.RELEASES + "/tag/v1.11"
+        for answer in ([], [{"name": "nightly"}, {"name": "v1.11-beta"}], {"message": "Not Found"}, [None, {"name": 7}]):
+            update_check.check(db, lambda url, answer=answer: answer)
+            assert update_check.available(db) is None
 
 
 def test_switched_off_it_never_asks_and_shows_nothing(fresh):
     with session_scope() as db:
-        update_check.check(db, lambda url: {"tag_name": "v1.12"})
+        update_check.check(db, lambda url: [{"name": "v1.12"}])
         settings_store.set_setting(db, update_check.SETTING, False)
         assert not update_check.due(db)
         assert update_check.check(db, lambda url: pytest.fail("asked while off")) is None
@@ -92,7 +88,7 @@ def test_the_status_tells_admins_only(fresh):
     from tests.test_delete_tag import _client
 
     with session_scope() as db:
-        update_check.check(db, lambda url: {"tag_name": "v1.10"})
+        update_check.check(db, lambda url: [{"name": "v1.10"}])
     admin = _client(app, "update-admin", admin=True)
     guest = _client(app, "update-guest", admin=False)
     try:
