@@ -6,7 +6,8 @@ import { Link } from "react-router";
 import type { Settings } from "../../api";
 import { Hint, InactiveReason, NumberSetting, reg, SelectSetting, Toggle, useSettings, type SaveSettings, type SettingsPatch } from "../../components/SettingControls";
 import { t } from "../../i18n";
-import { isChanged, TECHNICAL_GROUPS, technicalOf, type SettingEntry } from "../../settingsRegistry";
+import { presetKeysInUse } from "../../settingsPresets";
+import { changedTechnical, TECHNICAL_GROUPS, technicalOf, type SettingEntry } from "../../settingsRegistry";
 import { aiProvidersWhyNot, booksWhyNot, comicvineWhyNot, orderWhyNot, overwriteWhyNot, webSearchWhyNot } from "../../settingsSummary";
 import { cx, LANGUAGES } from "../../util";
 import { WATCH_STYLES } from "../../watchStyles";
@@ -101,7 +102,7 @@ function TextArea({ e, value, onSave }: { e: ReturnType<typeof reg>; value: stri
   );
 }
 
-function Row({ e, s, save }: { e: SettingEntry; s: Settings; save: SaveSettings }) {
+function Row({ e, s, save, changed }: { e: SettingEntry; s: Settings; save: SaveSettings; changed: boolean }) {
   const qc = useQueryClient();
   if (!e.key) {
     // the language of the install: chosen in the wizard, shown only
@@ -147,7 +148,7 @@ function Row({ e, s, save }: { e: SettingEntry; s: Settings; save: SaveSettings 
   return (
     <>
       {control}
-      {isChanged(key, s, s.defaults) && (
+      {changed && (
         <div className="changed-line small">
           <span className="chip changed-badge">{t("changed")}</span>
           <button type="button" className="hint-more" aria-label={`${r.label}: ${t("Back to the default")}`} onClick={() => void store(byDefault)}>
@@ -162,6 +163,7 @@ function Row({ e, s, save }: { e: SettingEntry; s: Settings; save: SaveSettings 
 export default function TechnicalSection() {
   const { settings: s, save } = useSettings();
   if (!s) return <div className="page-loading" />;
+  const changed = new Set(changedTechnical(s, presetKeysInUse(s)).map((e) => e.anchor));
   return (
     <div className="settings" id="technical">
       <p className="muted small">
@@ -173,7 +175,7 @@ export default function TechnicalSection() {
         <section key={g.id} className="panel" id={g.id}>
           <div className="panel-title">{t(g.label)}</div>
           {technicalOf(g.items, s).map((e) => (
-            <Row key={e.anchor} e={e} s={s} save={save} />
+            <Row key={e.anchor} e={e} s={s} save={save} changed={changed.has(e.anchor)} />
           ))}
         </section>
       ))}

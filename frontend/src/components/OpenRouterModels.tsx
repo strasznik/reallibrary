@@ -1,5 +1,5 @@
 // OpenRouter's model list as a picker: search, context length, USD per 1M tokens in / out, image
-// input, the free (":free") ones marked. Used by Admin -> Settings -> AI and the setup wizard.
+// input, the free (":free") ones marked. Used by Admin -> Metadata and AI and the setup wizard.
 import { useMemo, useState } from "react";
 import type { OpenRouterModel } from "../api";
 import { t } from "../i18n";

@@ -2284,7 +2284,7 @@ export const pl: Record<string, string> = {
   "Unpacking started": "Rozpakowywanie rozpoczęte",
   "Waiting to be unpacked: this ZIP holds comics or books": "Czeka na rozpakowanie: ten ZIP zawiera komiksy lub książki",
   "This file is not a ZIP waiting to be unpacked": "Ten plik nie jest ZIP-em czekającym na rozpakowanie",
-  "Unpacking ZIP files is switched off (Admin -> Settings)": "Rozpakowywanie plików ZIP jest wyłączone (Panel administratora -> Ustawienia)",
+  "Unpacking ZIP files is switched off (Admin -> Technical settings)": "Rozpakowywanie plików ZIP jest wyłączone (Panel administratora -> Ustawienia techniczne)",
   "The ZIP is password-protected": "ZIP jest zabezpieczony hasłem",
   "Nothing to unpack": "Nie ma czego rozpakować",
   "Not enough free space on the disk to unpack it (10 GB always stay free)": "Za mało miejsca na dysku, by go rozpakować (10 GB zawsze zostaje wolne)",
@@ -3613,7 +3613,7 @@ export const pl: Record<string, string> = {
   "Nothing was waiting": "Nic nie czekało",
   // 0.70: Diagnostics -> Disk access
   "variant cover read for its thumbnail": "odczyt okładki wariantowej do miniatury",
-  // 0.70: device keys (components/DeviceKeys.tsx), home network and proxies (Admin -> HTTPS), CrossPoint Sync
+  // 0.70: device keys (components/DeviceKeys.tsx), home network and proxies (Admin -> System -> HTTPS), CrossPoint Sync
   "Home-network password saved for {name}": "Zapisano hasło sieci domowej dla {name}",
   "Only these book formats (e-paper readers): the catalog shows nothing else": "Tylko te formaty książek (czytniki e-papierowe): katalog nie pokaże niczego innego",
   "None ticked: everything (comics and EPUB books). Xteink with CrossPoint reads EPUB; a Kindle reads MOBI and AZW3.":
@@ -3760,7 +3760,7 @@ export const pl: Record<string, string> = {
   "No such track": "Nie ma takiej ścieżki",
   "The title cannot be empty": "Tytuł nie może być pusty",
   "Book not found in a Books library": "Nie znaleziono książki w bibliotece książek",
-  "No AI provider is switched on (Admin -> Settings -> AI)": "Żaden dostawca AI nie jest włączony (Admin -> Ustawienia -> AI)",
+  "No AI provider is switched on (Admin -> Metadata and AI)": "Żaden dostawca AI nie jest włączony (Admin -> Metadane i AI)",
   "A library holding files cannot switch to or from Audiobooks; add a new library instead": "Biblioteka z plikami nie może zmienić rodzaju na audiobooki ani z audiobooków; dodaj nową bibliotekę",
   "Asking the AI which book an audiobook reads": "Pytanie AI, którą książkę czyta audiobook",
   "Audiobook links (AI)": "Powiązania audiobooków (AI)",
@@ -4247,7 +4247,7 @@ export const pl: Record<string, string> = {
   "The AI found no matching item": "AI nie znalazło pasującej pozycji",
   "The audiobook is gone": "Audiobooka już nie ma",
   "The course is gone": "Kursu już nie ma",
-  "No AI configured or switched on (Admin -> Settings -> AI)": "Brak skonfigurowanego lub włączonego AI (Admin -> Ustawienia -> AI)",
+  "No AI configured or switched on (Admin -> Metadata and AI)": "Brak skonfigurowanego lub włączonego AI (Admin -> Metadane i AI)",
   "The series no longer exists": "Ta seria już nie istnieje",
   "No book types yet (Admin -> Libraries -> Book types)": "Brak typów książek (Admin -> Biblioteki -> Typy książek)",
   "No video course categories yet (Admin -> Libraries -> Video course categories)": "Brak kategorii kursów wideo (Admin -> Biblioteki -> Kategorie kursów wideo)",
@@ -5232,7 +5232,7 @@ export const pl: Record<string, string> = {
   "Not a directory": "To nie jest folder",
   "No space left on device": "Brak miejsca na dysku",
 
-  // the install language and the name-recognition lists (Admin -> Settings -> Advanced)
+  // the install language and the name-recognition lists (Admin -> Technical settings)
   "Install language": "Język instalacji",
   "The language of the folders the app writes for your own notes and files, of the tags the AI gives books and of the starting list of book types. Chosen in the setup wizard; it does not change, so one library never mixes two languages.":
     "Język folderów, które aplikacja zakłada na Twoje notatki i pliki, tagów, które AI nadaje książkom, i początkowej listy typów książek. Wybrany w kreatorze konfiguracji; nie zmienia się, więc jedna biblioteka nigdy nie miesza dwóch języków.",
@@ -6350,7 +6350,7 @@ export const pl: Record<string, string> = {
   "the edition line {name} collects both volumes": "linia wydań {name} zbiera oba woluminy",
   "this line splits across runs: its volumes go to different series here. Check first": "ta linia rozdziela się między runy: jej tomy trafiają tu do różnych serii. Najpierw sprawdź",
   "This group includes a series you decided: accept it on its own": "Ta grupa obejmuje serię, o której sam zdecydowałeś: zaakceptuj ją osobno",
-  // 1.7: AI clients (MCP): Account -> AI clients, Admin -> Settings -> AI - details, the log filter
+  // 1.7: AI clients (MCP): Account -> AI clients, Admin -> Metadata and AI, the log filter
   "with this key the AI can change metadata, tags, lists and reading state by itself. It reads text from your items and articles, which can contain instructions meant for it. Every change is logged.": "z tym kluczem AI może samo zmieniać metadane, tagi, listy i stan czytania. Czyta teksty z Twoich pozycji i artykułów, a one mogą zawierać polecenia skierowane do niego. Każda zmiana trafia do logu.",
   "an AI connected through MCP can change metadata, tags, lists and reading state (with a key that allows changes). It reads text from your items and articles, which can contain instructions meant for it, and it sends what it reads to the AI service it uses. Every change is logged (Admin → Diagnostics → Logs, “AI changes”).": "AI podłączone przez MCP może zmieniać metadane, tagi, listy i stan czytania (z kluczem, który pozwala na zmiany). Czyta teksty z Twoich pozycji i artykułów, a one mogą zawierać polecenia skierowane do niego, i wysyła to, co przeczyta, do usługi AI, z której korzysta. Każda zmiana trafia do logu (Admin → Diagnostyka → Logi, „Zmiany AI”).",
   "AI clients (MCP)": "Klienci AI (MCP)",

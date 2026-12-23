@@ -173,7 +173,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     since = _since(params)
     providers = providers_for(db)
     if not providers:
-        return "No AI configured or switched on (Admin -> Settings -> AI)"
+        return "No AI configured or switched on (Admin -> Metadata and AI)"
     types = book_types.type_list(db)
     if not types:
         return "No book types yet (Admin -> Libraries -> Book types)"

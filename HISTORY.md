@@ -14,6 +14,8 @@ the 0.x versions below are the history before it.
 - The series editor can set the character or title a series is shown under.
 - A collected edition named after its story goes to the run it reprints: "Example Hero: The Long Night" with Example Hero (1974) #12-17 inside joins Example Hero (1974) and keeps its own name as its line. The Dump proposes this when the list of collected issues is clear, and offers it with one click when it is not.
 - "Series and their runs" uses the same lists for books already in the library. When a book's list contradicts a series you set by hand, the change is offered separately and is never part of "Accept all certain groups".
+- Settings are easier: one page per topic (Libraries, Files and disks, Metadata and AI, Look and reading, System, Users) with an overview of what works now. Pairs of switches that belong together are one choice, and each setting is explained in a sentence or two with the rest under "more".
+- About thirty settings that almost nobody changes moved to a page of their own, Technical settings. What you set earlier keeps working; the page marks what was changed and can put the default back. Old links lead to the new places.
 
 ### Fixes
 - An AI run split of single issues files each run into one series. Before, every issue could get a series of its own.

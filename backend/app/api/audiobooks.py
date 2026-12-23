@@ -642,7 +642,7 @@ def audiobook_link_ai(audiobook_id: PathId, provider: str | None = None, db: Ses
 
     a = _get(db, audiobook_id, user)
     if not ai_available(db):
-        raise HTTPException(400, "No AI provider is switched on (Admin -> Settings -> AI)")
+        raise HTTPException(400, "No AI provider is switched on (Admin -> Metadata and AI)")
     return _queue_ai({"audiobook_id": a.id, "provider": provider})
 
 
@@ -655,5 +655,5 @@ def book_link_ai(comic_id: PathId, provider: str | None = None, db: Session = De
     if book is None:
         raise HTTPException(404, "Book not found in a Books library")
     if not ai_available(db):
-        raise HTTPException(400, "No AI provider is switched on (Admin -> Settings -> AI)")
+        raise HTTPException(400, "No AI provider is switched on (Admin -> Metadata and AI)")
     return _queue_ai({"book_id": book.id, "provider": provider})

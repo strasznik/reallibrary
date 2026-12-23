@@ -468,7 +468,7 @@ def _reject_key(api_key: str, status: int) -> None:
     _key_rejected = _fingerprint(api_key)
     _save_pause()
     log.warning("ComicVine rejected the API key (HTTP %s): no ComicVine request until the key is changed or saved "
-                "again in Admin -> Settings", status)
+                "again in Admin -> Metadata and AI", status)
 
 
 def _answered() -> None:

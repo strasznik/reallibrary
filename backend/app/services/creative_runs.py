@@ -168,7 +168,7 @@ def ask_pairs(db: Session, pairs: list[dict], ctx=None) -> dict:
     if not todo:
         return out
     if not chain_settings:
-        out["stopped"] = "No AI configured or switched on (Admin -> Settings -> AI)"
+        out["stopped"] = "No AI configured or switched on (Admin -> Metadata and AI)"
         return out
     db.commit()
     chain = ProviderChain(chain_settings)

@@ -12,6 +12,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - W edytorze serii można ustawić postać lub tytuł, pod którym seria jest pokazywana.
 - Wydanie zbiorcze nazwane od swojej historii trafia do runu, który przedrukowuje: „Example Hero: The Long Night” z zeszytami Example Hero (1974) #12-17 dołącza do Example Hero (1974), a własną nazwę zachowuje jako linię. Dump proponuje to, gdy lista zebranych zeszytów jest jednoznaczna, a gdy nie jest, pozwala to wybrać jednym kliknięciem.
 - „Serie i ich runy” korzystają z tych samych list dla książek, które już są w bibliotece. Gdy lista książki przeczy serii ustawionej ręcznie, zmiana jest proponowana osobno i nigdy nie wchodzi w „Akceptuj wszystkie pewne grupy”.
+- Ustawienia są prostsze: jedna strona na temat (Biblioteki, Pliki i dyski, Metadane i AI, Wygląd i czytanie, System, Użytkownicy) i przegląd tego, co teraz działa. Pary przełączników, które należą do siebie, są jednym wyborem, a każde ustawienie opisuje jedno lub dwa zdania, reszta jest pod „więcej”.
+- Około trzydziestu ustawień, których prawie nikt nie zmienia, ma osobną stronę Ustawienia techniczne. To, co było ustawione wcześniej, działa dalej; strona oznacza zmienione ustawienia i pozwala wrócić do domyślnych. Stare linki prowadzą w nowe miejsca.
 
 ### Fixes
 - Podział zeszytów na runy przez AI wkłada każdy run do jednej serii. Wcześniej każdy zeszyt mógł dostać osobną serię.

@@ -77,10 +77,10 @@ MAX_FILES = 60  # ai_frames.MAX_FILES: one call
 YIELD_TO = ("ai_fill", "dump_frame_ai", "reading_plan", "reading_plan_recalc", "tag_cleanup", "coverage_recalc_ai",
             JOB_OWNER, "plan_tie_ins")
 YIELDED = "Paused for another AI job; continues after it"
-NOT_ON = "The AI check of series runs is switched off (Admin -> Settings -> Where the data comes from)"
-NO_WEB = "No switched-on AI provider can search the web (Admin -> Settings -> AI: Web search, then Test web search)"
+NOT_ON = "The AI check of series runs is switched off (Admin -> Metadata and AI)"
+NO_WEB = "No switched-on AI provider can search the web (Admin -> Metadata and AI: Web search, then Test web search)"
 BUDGET = "Today's web searches for this job are used up; it continues after midnight"
-NO_AI = "No AI configured or switched on (Admin -> Settings -> AI)"
+NO_AI = "No AI configured or switched on (Admin -> Metadata and AI)"
 STALE = "The series changed since the AI looked at it: ask the AI again"
 NO_SPLIT = "This AI answer does not split the series"
 DECIDED = "This proposal was already decided"

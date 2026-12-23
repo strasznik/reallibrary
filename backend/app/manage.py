@@ -79,7 +79,7 @@ def cmd_https(args) -> None:
         return
     if args.action == "on":
         if not tls.has_certificate():
-            sys.exit("No certificate stored: add one in Admin -> HTTPS first.")
+            sys.exit("No certificate stored: add one in Admin -> System -> HTTPS first.")
         tls.set_enabled(True)
         print("HTTPS switched on. Restart the container to apply: docker restart reallibrary")
         return

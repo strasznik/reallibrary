@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pl } from "../src/locales/pl.ts";
 import { currentSection } from "../src/adminMenu.ts";
+import { presetKeysInUse } from "../src/settingsPresets.ts";
 import {
   ALSO,
   anchorTarget,
@@ -102,6 +103,12 @@ const techDefaults = { confirm_tag_delete: false, write_sidecars: true, auto_ai_
 assert.deepEqual(changedTechnical({ ...tech, description_language_mode: "app", defaults: techDefaults }).map((e) => e.key), ["confirm_tag_delete"]);
 assert.deepEqual(changedTechnical({ ...tech, description_language_mode: "publication", defaults: techDefaults }).map((e) => e.key), ["auto_ai_language", "confirm_tag_delete"]);
 assert.deepEqual(changedTechnical(tech), []); // no defaults sent
+// the switches of the chosen automatic filling are that choice, not changes; a mix of one's own is
+const fill = { auto_ai_fill: false, auto_ai_publishers: false, auto_ai_run_check: false, comicvine_auto: false, isbn_lookup_auto: false };
+const fillDefaults = { auto_ai_fill: true, auto_ai_publishers: true, auto_ai_run_check: true, comicvine_auto: true, isbn_lookup_auto: false };
+const changedNow = (s) => changedTechnical({ ...s, defaults: fillDefaults }, presetKeysInUse(s));
+assert.deepEqual(changedNow(fill), []);
+assert.deepEqual(changedNow({ ...fill, auto_ai_publishers: true }).map((e) => e.key), ["auto_ai_fill", "auto_ai_run_check", "comicvine_auto"]);
 assert.deepEqual(technicalOf(["auto_ai_language"], { description_language_mode: "app" }), []);
 
 // --- the settings search ----------------------------------------------------------------------------------------------

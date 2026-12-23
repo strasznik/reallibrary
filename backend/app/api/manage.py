@@ -1159,7 +1159,7 @@ def unpack_again(comic_id: PathId, db: Session = Depends(get_db), user: User = D
     if comic.unpack_status not in ("failed", "pending"):
         raise HTTPException(400, "This file is not a ZIP waiting to be unpacked")
     if not unzip.enabled(db):
-        raise HTTPException(400, "Unpacking ZIP files is switched off (Admin -> Settings)")
+        raise HTTPException(400, "Unpacking ZIP files is switched off (Admin -> Technical settings)")
     comic.unpack_status, comic.unpack_note, comic.error = "pending", None, None
     item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
     if item is not None and item.status == "error":

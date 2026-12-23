@@ -38,7 +38,7 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
    section is turned on further on (optional lookups fetch only metadata, covers and, on request, subtitles of video
    lessons); what the app does; that it never edits, renames in place,
    converts or overwrites a file (it moves and catalogues); what the Dump is; that removing means the trash; and how to
-   move from another RealLibrary (finish the setup, then Admin → Backups → upload the backup and restore it: it
+   move from another RealLibrary (finish the setup, then Admin → System → Backups → upload the backup and restore it: it
    replaces the settings and libraries made here).
 2. **Choose colours you like**: four palettes (Paper, Graphite, Sage, Dusk), each shown light | dark, applied to the
    page at once, plus the light / dark / system switch. Becomes the instance default `default_palette`; everyone can
@@ -59,9 +59,9 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
    break there). More: the disks the container sees (file system, SSD/HDD where Linux can tell, free space, network
    share, writable).
 6. **Which disk holds the reader cache?** (only if hard drive + SSD) → `reader_cache_path`. Default: `RC_READER_CACHE_DIR`,
-   else the data folder. Later: Admin → Settings → Reader cache.
+   else the data folder. Later: Admin → Files and disks.
 7. **Which disk holds covers and page previews?** (only if hard drive + SSD) → `thumbs_path`. Default: `RC_THUMBS_DIR`,
-   else the data folder. Later: Admin → Settings → Advanced → Disk and cache.
+   else the data folder. Later: Admin → Files and disks.
    A disk that is not listed is not mounted into the container: the screen shows a `volumes:` snippet and says to
    restart the container.
 
@@ -107,10 +107,10 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
     than the libraries (accepts would copy instead of move). The Dump's kind folders (Manga, Books, ...) are made;
     `Dump/Podcasts` only when Podcasts is ticked (or later, with the first podcast library).
 11. **Where should the trash be?** → `trash_path`. Default `RC_TRASH_DIR`, else `RC_LIBRARY_DIR/_Trash`. It must be on
-    the disk of a library (checked again by Finish). Later: Admin → Settings → Trash.
+    the disk of a library (checked again by Finish). Later: Admin → Files and disks.
 12. **Check network folders for changes regularly?** (only if a library folder is on a network share: NFS, SMB/CIFS,
-    SSHFS, ...) → `watch_force_polling` (every `watch_poll_seconds`, 600). Later: Admin → Settings → Advanced →
-    Watching and uploading files.
+    SSHFS, ...) → `watch_force_polling` (every `watch_poll_seconds`, 600). Later: Admin → Files and disks →
+    New files.
 13. **Read the files that are already there?** "Yes, start now" (a scan is queued when Finish ends the setup) or
     "Tonight (at 3:00)" (one scan at the first scheduler tick from the next 3:00 on; setting `_setup_scan_tonight`).
     Restarts, including a TLS restart, keep this choice. Startup catch-up and scheduled in-place checks wait for the
@@ -120,7 +120,7 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
 
 14. **Should an AI help fill in the details?** No AI for now / an online service / my own AI at home. More: what is
     sent (file name, folder, page count, known metadata, optionally the cover). "No AI for now" also switches the
-    automatic AI work off (filling new items, Dump publishers, the run check), so Admin -> Settings shows a named choice
+    automatic AI work off (filling new items, Dump publishers, the run check), so Admin → Metadata and AI shows a named choice
     ("Off" or "ISBN lookup only"); after adding a provider later, pick "AI only" or "AI + ComicVine" there.
     1.4: with an AI, the same screen asks when the AI checks what a Dump file is (`ai_kind_vote`: always, when the other
     sources are unsure (default), only on a click, never); "No AI for now" stores "never".
@@ -131,7 +131,7 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
     for a local server), where to get a key, **Test and list models**, the model picker (OpenRouter: searchable, with
     context length, USD per 1M tokens in/out, image input and the free models marked), what is sent and what it costs,
     and whether the provider can search the web:
-    - OpenAI, Anthropic, ChatGPT: own web search (switched on and tested later in Admin → Settings → AI).
+    - OpenAI, Anthropic, ChatGPT: own web search (switched on and tested later in Admin → Metadata and AI).
     - OpenRouter: web search for any model through its "web" plugin, paid per search (also with free models).
     - Azure AI Foundry, local models: no web search of their own; the next screen offers SearXNG or Brave Search.
     Keys: OpenAI `platform.openai.com/api-keys`, Anthropic `console.anthropic.com` (API Keys), OpenRouter
@@ -163,20 +163,20 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
       and its dashboard shows the current prices.
 
 The provider is saved by Finish → `ai_providers` (one entry; native web search off until tested; with SearXNG or Brave
-`web_search_mode: "external"` and the service in `web_search_external`). Later: Admin → Settings → AI.
+`web_search_mode: "external"` and the service in `web_search_external`). Later: Admin → Metadata and AI.
 
 ### Sources
 
 23. **Use ComicVine for comics?** → `comicvine_auto`; with "yes" a key field and **Test** (`comicvine_api_key`; empty
     keeps `RC_COMICVINE_API_KEY`). Key: sign up at comicvine.gamespot.com, then comicvine.gamespot.com/api. Later:
-    Admin → Settings → ComicVine.
+    Admin → Metadata and AI.
 24. **Look up books by ISBN?** → `isbn_lookup_auto` (the Polish National Library, Biblioteka Narodowa `data.bn.org.pl`,
-    and Open Library, no key; also ISSN for magazines). Off unless you say yes here. Later: Admin → Settings → Advanced → Data sources.
+    and Open Library, no key; also ISSN for magazines). Off unless you say yes here. Later: Admin → Metadata and AI.
 25. **Use Google Books too?** with "yes" a key field and **Test** → `google_books_api_key` (Google Cloud console: a
     project, the Books API enabled, an API key). Later: the same place.
 26. **Find covers for audiobooks online?** → `audiobook_web_covers` (a linked book, the iTunes Search catalogue, Open
     Library, Google Books with a key). Off unless you say yes here. More:
-    video subtitles (Whisper) are set up later in Admin → Settings.
+    video subtitles (Whisper) are set up later in Admin → Libraries.
 
 ### Extras
 
@@ -186,13 +186,13 @@ The provider is saved by Finish → `ai_providers` (one entry; native web search
     The own certificate: Finish makes a self-signed certificate for the address the wizard was opened with and
     `localhost` (`tls.self_signed`), switches HTTPS on and, under `python -m app.serve` (the image), restarts the app on
     the HTTPS port (8443); the wizard then sends the browser to the https address. Reverse proxy → `cookie_secure`
-    (the Secure cookie; its default is `RC_COOKIE_SECURE`). Plain http → `cookie_secure` off. Later: Admin → HTTPS.
+    (the Secure cookie; its default is `RC_COOKIE_SECURE`). Plain http → `cookie_secure` off. Later: Admin → System → HTTPS.
     "Behind my reverse proxy" is accepted only when the wizard itself is open through the proxy's https address (the
     request is https, or carries `X-Forwarded-Proto: https` / `Forwarded: proto=https`): switched on over plain http,
-    the browser would drop the Secure cookie and nobody could sign in. Admin → Settings refuses it the same way.
+    the browser would drop the Secure cookie and nobody could sign in. Admin → System refuses it the same way.
 29. **Send books to a Kindle by e-mail?** with "yes" the SMTP server (host, security, port, user, password, sender) and a
     test e-mail (`POST /api/setup/smtp/test`, the unsaved server) → `send_smtp` (the password never comes back). Later:
-    Admin → Settings → E-mail (Kindle).
+    Admin → System → E-mail.
 30. **Read on an e-reader or a reading app?** a device name and **Create key** (the existing `POST /api/keys`): the key
     is shown once with the OPDS address (`/opds/`), the KOReader Sync server (`/kosync`), the user name and the key to
     copy. Optional; later: My account → Reading apps.
@@ -268,30 +268,30 @@ Below the Small minimum nothing is offered for creation; the screen offers inste
 
 | Setting | Wizard screen | Default (environment) | Change later |
 |---|---|---|---|
-| `default_palette` | Choose colours | `paper` | Admin → Settings → Display |
+| `default_palette` | Choose colours | `paper` | Admin → Look and reading |
 | `allow_registration` | May other people create accounts? | `RC_ALLOW_REGISTRATION` | Admin → Users |
-| `reader_cache_path` | Reader cache disk | `RC_READER_CACHE_DIR`, else `<data>/cache` | Admin → Settings → Reader cache |
-| `thumbs_path` | Covers disk | `RC_THUMBS_DIR`, else `<data>/cache` | Admin → Settings → Disk and cache |
+| `reader_cache_path` | Reader cache disk | `RC_READER_CACHE_DIR`, else `<data>/cache` | Admin → Files and disks |
+| `thumbs_path` | Covers disk | `RC_THUMBS_DIR`, else `<data>/cache` | Admin → Files and disks |
 | libraries | Kinds + one folder screen each | `RC_LIBRARY_DIR/<Kind>` | Admin → Libraries |
 | `Library.mode` | Organise or leave in place | `managed` | Admin → Libraries (per library) |
 | the Dump | Dump (none when every library is in place) | `RC_DUMP_DIR`, else `RC_LIBRARY_DIR/Dump` | Admin → Libraries ("Add a Dump" when there is none) |
-| `trash_path` | Trash (in place only: `<data>/trash`) | `RC_TRASH_DIR`, else `RC_LIBRARY_DIR/_Trash` | Admin → Settings → Trash |
-| `watch_force_polling` | Network folders | off | Admin → Settings → Watching |
-| the Articles library, `article_fetch` | Turn on Articles? (yes: the library with its inbox, and the fetch switch) | none; `article_fetch` on | Admin → Libraries; Admin → Settings → Data sources |
-| the YouTube library, `watch_later_download`, `watch_later_style` | Turn on the YouTube section? (experimental; yes: the library, downloads on, the list style) | none; downloads off | Admin → Libraries; Admin → Settings → YouTube |
-| `ai_providers` | AI screens | none | Admin → Settings → AI |
-| `auto_ai_language` | the language of the wizard | `en` | Admin → Settings → Data sources |
-| `install_language` | the language of the wizard (stored once, never changed) | `en` | read only: Admin → Settings → Language and OCR |
-| `comicvine_auto`, `comicvine_api_key` | ComicVine | on, `RC_COMICVINE_API_KEY` | Admin → Settings → ComicVine |
-| `isbn_lookup_auto` | Books by ISBN | off | Admin → Settings → Data sources |
-| `google_books_api_key` | Google Books | none | Admin → Settings → Data sources |
-| `audiobook_web_covers` | Audiobook covers | off | Admin → Settings → Data sources |
-| `web_search_external` | Should the AI search the web? + Connect | off | Admin → Settings → AI → Web search for providers without their own |
-| `cookie_secure` | Extras → HTTPS (reverse proxy: on, plain http: off) | `RC_COOKIE_SECURE` | Admin → HTTPS |
-| `_https_enabled` + a certificate | Extras → HTTPS (the app's own certificate) | off | Admin → HTTPS |
-| `send_smtp` | Extras → Send to Kindle | none | Admin → Settings → E-mail (Kindle) |
-| `auto_backup_days`, `backup_keep` | Extras → Backups | 7, 10 | Admin → Backups |
-| `ocr_langs` | Extras → OCR languages | `RC_OCR_LANGS`, else `eng` + the install language's code | Admin → Settings → Language and OCR |
+| `trash_path` | Trash (in place only: `<data>/trash`) | `RC_TRASH_DIR`, else `RC_LIBRARY_DIR/_Trash` | Admin → Files and disks |
+| `watch_force_polling` | Network folders | off | Admin → Files and disks |
+| the Articles library, `article_fetch` | Turn on Articles? (yes: the library with its inbox, and the fetch switch) | none; `article_fetch` on | Admin → Libraries |
+| the YouTube library, `watch_later_download`, `watch_later_style` | Turn on the YouTube section? (experimental; yes: the library, downloads on, the list style) | none; downloads off | Admin → Libraries; the style: Admin → Technical settings |
+| `ai_providers` | AI screens | none | Admin → Metadata and AI |
+| `auto_ai_language` | the language of the wizard | `en` | Admin → Metadata and AI |
+| `install_language` | the language of the wizard (stored once, never changed) | `en` | read only: Admin → Technical settings |
+| `comicvine_auto`, `comicvine_api_key` | ComicVine | on, `RC_COMICVINE_API_KEY` | Admin → Metadata and AI |
+| `isbn_lookup_auto` | Books by ISBN | off | Admin → Metadata and AI |
+| `google_books_api_key` | Google Books | none | Admin → Metadata and AI |
+| `audiobook_web_covers` | Audiobook covers | off | Admin → Metadata and AI |
+| `web_search_external` | Should the AI search the web? + Connect | off | Admin → Metadata and AI → Web search for providers without their own |
+| `cookie_secure` | Extras → HTTPS (reverse proxy: on, plain http: off) | `RC_COOKIE_SECURE` | Admin → System → HTTPS |
+| `_https_enabled` + a certificate | Extras → HTTPS (the app's own certificate) | off | Admin → System → HTTPS |
+| `send_smtp` | Extras → Send to Kindle | none | Admin → System → E-mail |
+| `auto_backup_days`, `backup_keep` | Extras → Backups | 7, 10 | Admin → System → Backups |
+| `ocr_langs` | Extras → OCR languages | `RC_OCR_LANGS`, else `eng` + the install language's code | Admin → Technical settings |
 | `_tour_pending` | First steps → the tour | — | (internal; cleared when the tour ends) |
 | `_setup_done` | Finish | — | (internal) |
 

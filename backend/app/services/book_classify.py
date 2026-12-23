@@ -163,7 +163,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
 
     providers = providers_for(db)
     if not providers:
-        return "No AI configured or switched on (Admin -> Settings -> AI)"
+        return "No AI configured or switched on (Admin -> Metadata and AI)"
     chain = ProviderChain(providers)
     types = book_types.type_list(db)
     in_use = book_types.tags_in_use(db)

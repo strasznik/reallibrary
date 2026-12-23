@@ -10,7 +10,7 @@ Sources (each checked by a real request before it was written):
   by-ISBN cover address has a stricter limit of its own).
 * **Google Books** (``google``): ``/books/v1/volumes?q=isbn:<isbn>``. Without a key Google answers from a shared
   anonymous quota that can be exhausted: keyless requests may get HTTP 429 "Queries per day" (quota 0). An API key of the user's own Google Cloud project
-  (setting ``google_books_api_key``, Admin -> Settings -> Advanced -> Data sources - details) is added as ``&key=`` when set;
+  (setting ``google_books_api_key``, Admin -> Metadata and AI -> Online catalogues) is added as ``&key=`` when set;
   empty = 0.90: Google is not asked at all (outcome "skipped"; it was asked and refused every time, and the
   items never settled). The key is a secret like the ComicVine key: never sent to the browser (only
   ``_set`` / ``_hint``), never in a log line (``logs.redact`` masks ``&key=``; ``_request`` drops the httpx exception

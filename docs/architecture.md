@@ -355,7 +355,7 @@ Audiobooks, videos, magazines, notes:
   editable.
 - `services/data_lists.py` + `app/data/*.json` - the shipped name-recognition lists (shop suffixes of book file names,
   tag stop-words, tool markers, scan words, source tags of file names, starter book tags per language, the
-  publisher list and the values that are no publisher; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Settings → Name recognition lists). Consumers
+  publisher list and the values that are no publisher; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
   call `merged(name)` / `merged_set(name)` (shipped + overlay); `load_all()` checks every file at start. See
   *Contributing data*.
 

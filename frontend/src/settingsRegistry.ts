@@ -360,9 +360,10 @@ export function technicalOf(items: string[], s: Partial<Settings>): SettingEntry
     .filter((e) => e !== undefined);
 }
 
-/** The technical settings that differ from their default. */
-export function changedTechnical(s: Partial<Settings>, defaults = s.defaults): SettingEntry[] {
-  return technicalOf(TECHNICAL_GROUPS.flatMap((g) => g.items), s).filter((e) => e.key && isChanged(e.key, s, defaults));
+/** The technical settings changed one by one. ``chosen``: the switches a choice of "Automatic filling of new items" set
+ *  (settingsPresets.presetKeysInUse): they are that choice, not changes. */
+export function changedTechnical(s: Partial<Settings>, chosen: readonly string[] = []): SettingEntry[] {
+  return technicalOf(TECHNICAL_GROUPS.flatMap((g) => g.items), s).filter((e) => e.key && !chosen.includes(e.key) && isChanged(e.key, s, s.defaults));
 }
 
 /** lower case, no diacritics ("Wielkość okładek" -> "wielkosc okladek"), so "okladk" finds it */

@@ -37,7 +37,7 @@ docker exec reallibrary python -m app.manage https status
 # locked out (broken or expired certificate, wrong port): back to plain HTTP
 docker exec reallibrary python -m app.manage https off && docker restart reallibrary
 
-# switch it on again (a certificate must be stored, see Admin -> HTTPS)
+# switch it on again (a certificate must be stored, see Admin -> System -> HTTPS)
 docker exec reallibrary python -m app.manage https on && docker restart reallibrary
 ```
 
@@ -62,10 +62,10 @@ docker compose pull && docker compose up -d
 ```
 
 Building from the repository instead: `docker compose up -d --build`. Database changes are applied
-automatically at start-up; take a backup first (Admin -> Backups, or copy `data/`).
+automatically at start-up; take a backup first (Admin -> System -> Backups, or copy `data/`).
 
 ## Backups
 
-Admin -> Backups creates them (and automatically every 7 days by default). They are ZIP files in
+Admin -> System -> Backups creates them (and automatically every 7 days by default). They are ZIP files in
 `data/backups/`; copy that folder off the server from time to time. They hold the database and settings, not
 the comic files.

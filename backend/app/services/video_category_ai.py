@@ -4,7 +4,7 @@ made: the AI proposes a category of the user's list for video courses.
 * When: every NEW course read in Dump/Videos (``videos.scan_root`` -> ``queue_new``: no category, no user's lock, never
   asked before) is marked "queued" and one background job ``video_category_ai`` (AI lane, tier 3,
   ``jobs.BACKGROUND_AI_JOBS``: "Pause background work" holds it, it steps aside for the user's AI requests) asks the AI
-  about each, one request at a time, through the provider chain of Admin -> Settings -> AI (``ai_fill.providers_for``).
+  about each, one request at a time, through the provider chain of Admin -> Metadata and AI (``ai_fill.providers_for``).
   Only while the automatic AI fill is on (``ai_fill.ai_available``) and the list is not empty. The user's one-off
   "Propose categories with AI" (Admin -> Libraries -> Video course categories, ``queue_batch``) marks every course
   without a category that was never asked (``again``: also the ones the AI had nothing for or the user rejected) and
@@ -272,7 +272,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     params = params or {}
     providers = providers_for(db)
     if not providers:
-        return "No AI configured or switched on (Admin -> Settings -> AI)"
+        return "No AI configured or switched on (Admin -> Metadata and AI)"
     names = video_categories.category_list(db)
     if not names:
         return "No video course categories yet (Admin -> Libraries -> Video course categories)"

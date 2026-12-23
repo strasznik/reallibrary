@@ -63,7 +63,7 @@ def _defaults() -> dict[str, Any]:
     lib = cfg.library_dir
     return {
         "comicvine_api_key": cfg.comicvine_api_key,
-        # AI providers (Admin -> Settings -> AI): [{id, kind, label, api_key, model, base_url, enabled}], kind one
+        # AI providers (Admin -> Metadata and AI): [{id, kind, label, api_key, model, base_url, enabled}], kind one
         # of AI_KINDS. The list's order is the priority order (1 = first): AI actions use the first switched-on
         # provider and background jobs fall back to the next one when it is unavailable. api_key is never sent to
         # the browser. enabled false = switched off: kept with its key and model, but never offered or called
@@ -304,7 +304,7 @@ def _defaults() -> dict[str, Any]:
         # publishers merged by the user: {series_key(alias): name to use} (services/publishers.py)
         "publisher_aliases": {},
         # additions of this install to the shipped name-recognition lists (app/data/*.json, services/data_lists.py;
-        # Admin -> Settings -> Name recognition lists): one entry per line, merged on top of the shipped list
+        # Admin -> Files and disks -> Own words for file names and tags): one entry per line, merged on top of the shipped list
         "extra_shop_suffixes": [],
         "extra_tag_stop_words": [],
         "extra_tag_markers": [],

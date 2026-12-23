@@ -7,6 +7,7 @@ import { ADMIN_GROUPS, adminHref } from "../../adminMenu";
 import { api, type Library, type Settings } from "../../api";
 import { useSettings } from "../../components/SettingControls";
 import { locale, t } from "../../i18n";
+import { presetKeysInUse } from "../../settingsPresets";
 import { changedTechnical } from "../../settingsRegistry";
 import { automaticWork, settingsSummary, statusChips } from "../../settingsSummary";
 import { cx } from "../../util";
@@ -110,7 +111,7 @@ export default function OverviewSection() {
   // the ChatGPT sign-in helper sends the browser back to /admin?chatgpt_callback=…: the AI providers finish it
   if (new URLSearchParams(search).has("chatgpt_callback")) return <Navigate to={{ pathname: "/admin/metadata", search, hash: "#ai" }} replace />;
   if (!s) return <div className="page-loading" />;
-  const changed = changedTechnical(s).length;
+  const changed = changedTechnical(s, presetKeysInUse(s)).length;
   return (
     <div className="settings">
       <StatusStrip s={s} autoOpen={autoOpen} onAuto={setAutoOpen} />

@@ -1,4 +1,4 @@
-"""How many tokens each AI provider used and what it cost (Admin -> Settings -> AI usage).
+"""How many tokens each AI provider used and what it cost (Admin -> Metadata and AI -> AI usage).
 
 Every call that services/ai.py sends (``_ask``) leaves one ``AiUsage`` row: the provider, the model, the token
 counts the provider reported in the response's ``usage`` (none reported: null, never estimated), the job or the

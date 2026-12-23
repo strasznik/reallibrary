@@ -5,7 +5,7 @@ for and how to contribute. The files are read and checked once at start (``load_
 ``main.bootstrap``): a broken file stops the start with a message naming the file and the problem, instead of the
 app quietly recognising less.
 
-Every name-recognition list has an overlay setting (``extra_*``, Admin -> Settings -> Name recognition lists): entries one install
+Every name-recognition list has an overlay setting (``extra_*``, Admin -> Files and disks -> Own words for file names and tags): entries one install
 needs on top of the shipped list. A consumer always uses ``merged(name)`` = shipped + overlay, so a fresh install
 behaves by the shipped lists and an install with an overlay keeps its own additions. The overlays are kept in
 memory and read again after a settings save (``invalidate``, also called by ``settings_store`` when one is written).

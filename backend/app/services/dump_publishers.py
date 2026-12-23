@@ -58,7 +58,7 @@ AI_STEP_JOBS = OWNER_AI_JOBS + ("coverage_recalc_ai",
                                 "dump_book_types",  # "Check the types of Dump books"
                                 "pdf_epub_ai")  # 1.4: "Improve the structure with AI" of a PDF's EPUB copy
 FREE_SOURCES = ("library", "comicvine")
-NOT_AVAILABLE = "No AI configured or switched on, or the automatic AI is off (Admin -> Settings -> AI)"
+NOT_AVAILABLE = "No AI configured or switched on, or the automatic AI is off (Admin -> Metadata and AI)"
 YIELDED = "Paused for your AI request; continues after it"
 
 

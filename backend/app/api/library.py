@@ -1963,7 +1963,7 @@ def search_links(db: Session = Depends(get_db), user: User = Depends(current_use
     links = [l for l in get_setting(db, "search_links") or []
              if isinstance(l, dict) and l.get("name") and "{query}" in str(l.get("url", ""))]
     main = get_setting(db, "main_search_link") or ""
-    # the main engine (Admin -> Search links): missing volumes on the series page open their search there
+    # the main engine (Admin -> Look and reading -> Search links): missing volumes on the series page open their search there
     return [l | {"main": l["name"] == main} for l in links]
 
 

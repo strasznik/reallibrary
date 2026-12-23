@@ -75,6 +75,11 @@ export function currentPreset(s: Partial<Settings>): PresetId | "custom" {
   return hit ? hit.id : "custom";
 }
 
+/** The switches the choice made now stands for (none for "custom": a mix of one's own). */
+export function presetKeysInUse(s: Partial<Settings>): PresetKey[] {
+  return currentPreset(s) === "custom" ? [] : PRESET_KEYS;
+}
+
 export interface PresetChange {
   key: PresetKey;
   from: boolean | string;

@@ -76,7 +76,7 @@ export default function Backups() {
               <thead>
                 <tr>
                   <th>{t("File")}</th>
-                  <th>{t("Size")}</th>
+                  <th className="hide-phone">{t("Size")}</th>
                   <th>{t("Date")}</th>
                   <th />
                 </tr>
@@ -84,12 +84,13 @@ export default function Backups() {
               <tbody>
                 {backups?.map((b) => (
                   <tr key={b.name}>
-                    <td className="break">{b.name}
+                    <td className="col-title">{b.name}
                       <div className="muted small">{b.verified ? t("Backup verified") : t("Verification pending")}</div>
                     </td>
-                    <td className="nowrap">{bytes(b.size)}</td>
-                    <td className="nowrap">{dateTime(b.created_at)}</td>
-                    <td className="row gap-s nowrap">
+                    <td className="nowrap hide-phone">{bytes(b.size)}</td>
+                    <td className="nowrap wrap-phone">{dateTime(b.created_at)}</td>
+                    <td className="nowrap wrap-phone">
+                      <div className="row gap-s wrap">
                       <button className="btn btn-small" onClick={() => run(
                         () => api.post(`/admin/backups/${encodeURIComponent(b.name)}/verify`), t("Verification queued")
                       )}>{t("Verify backup")}</button>
@@ -102,6 +103,7 @@ export default function Backups() {
                       <button className="btn btn-small btn-danger-ghost" title={t("Delete")} onClick={() => setDeleting(b.name)}>
                         <Trash2 size={14} />
                       </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
