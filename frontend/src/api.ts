@@ -658,6 +658,25 @@ export interface JoinRuns {
   series: SeriesBrief[];
 }
 
+/** What a file becomes when its series joins the magazine it belongs to. */
+export interface JoinedFile {
+  id: number;
+  file: string;
+  special: boolean;
+  number: string | null;
+  title: string | null;
+  year: number | null;
+  month: number | null;
+}
+
+/** A series of a Magazines library that belongs to another one there (``/libraries/{id}/magazines-to-join``). */
+export interface MagazineToJoin {
+  id: number;
+  name: string;
+  target: { id: number; name: string };
+  items: JoinedFile[];
+}
+
 export interface SeriesDetail {
   /** 0.90: the user's own notes or files exist (admins; database only) */
   has_notes?: boolean;
@@ -669,8 +688,8 @@ export interface SeriesDetail {
   same_label?: boolean;
   library_id: number;
   library_kind: LibraryKind;
-  /** the magazine this one is a special of by its name ("Example Weekly Extra"), offered to the admin */
-  parent_magazine?: { id: number; name: string; topic: string } | null;
+  /** the magazine this one is a part of by its name ("Example Weekly Extra"), offered to the admin */
+  parent_magazine?: { id: number; name: string; topic: string; items: JoinedFile[] } | null;
   /** 0.76: the header cover: the item the user chose as the series cover, else the first one */
   cover_url?: string | null;
   /** 0.76: the item chosen as the series cover (null: automatic, the first in series order) */

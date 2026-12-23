@@ -23,6 +23,7 @@ import { UniverseProposal } from "../components/BookUniverse";
 import { AuthorLinks } from "../components/AuthorLinks";
 import { mainSearchLink, ReleasesPanel, SearchLinks, searchUrl, useSearchLinks } from "../components/ExternalSearch";
 import Modal, { Confirm } from "../components/Modal";
+import { joinedAs } from "../components/MagazinesToJoin";
 import MergeSeriesDialog, { useAfterMerge } from "../components/MergeSeriesDialog";
 import RunSplitDialog from "../components/RunSplitDialog";
 import RunCheckPanel from "../components/RunCheckPanel";
@@ -222,11 +223,11 @@ export default function SeriesPage() {
   }));
 
   const years = s.comics.map((c) => c.year).filter((y): y is number => !!y);
-  // a magazine whose name says it is a special of another one ("Example Weekly Extra"): offered, never done alone
-  const intoSpecials = async () => {
+  // a magazine whose name says it is a part of another one ("Example Weekly Extra"): offered, never done alone
+  const intoMagazine = async () => {
     let out: { merge_id: number; target_id: number; moved: number } | null = null;
     const ok = await run(async () => {
-      out = await api.post<{ merge_id: number; target_id: number; moved: number }>(`/series/${s.id}/into-specials`);
+      out = await api.post<{ merge_id: number; target_id: number; moved: number }>(`/series/${s.id}/into-magazine`);
     });
     const done = out as { merge_id: number; target_id: number; moved: number } | null;
     if (!ok || !done) return;
@@ -258,10 +259,21 @@ export default function SeriesPage() {
         </div>
       )}
       {user.is_admin && s.parent_magazine && (
-        <div className="notice small row gap-s wrap" data-testid="parent-magazine">
-          <span className="grow">{t("By its name this is a special of “{name}”, not a magazine of its own.", { name: s.parent_magazine.name })}</span>
-          <button className="btn btn-small" onClick={() => void intoSpecials()}>
-            <Star size={14} aria-hidden /> {t("Move it to the specials of “{name}”", { name: s.parent_magazine.name })}
+        <div className="notice small row gap-s wrap parent-magazine" data-testid="parent-magazine">
+          <span className="grow">
+            {t("By its name this belongs to “{name}”, it is not a magazine of its own.", { name: s.parent_magazine.name })}{" "}
+            <strong>{s.parent_magazine.items.slice(0, 3).map(joinedAs).join("; ")}{s.parent_magazine.items.length > 3 ? "…" : ""}</strong>
+          </span>
+          <button className="btn btn-small" onClick={() => void intoMagazine()}>
+            <Combine size={14} aria-hidden /> {t("Join it to “{name}”", { name: s.parent_magazine.name })}
+          </button>
+          <button
+            className="btn btn-small btn-ghost"
+            onClick={async () => {
+              if (await run(() => api.post(`/series/${s.id}/own-magazine`))) qc.invalidateQueries();
+            }}
+          >
+            {t("Keep separate")}
           </button>
         </div>
       )}
