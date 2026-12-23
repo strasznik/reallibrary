@@ -20,7 +20,7 @@ import { Confirm, TrashNote } from "../components/Modal";
 import RunInfoLine from "../components/RunInfo";
 import RunMatchLine, { runGate } from "../components/RunMatch";
 import { AttachmentChip, BookAttachmentChip, BookAttachmentNote, DumpExtrasNote, KindEvidenceRow } from "../components/DumpExtras";
-import { MagazineChip, MagazineNote } from "../components/DumpMagazine";
+import { MagazineChip, MagazineNote, SpecialSwitch } from "../components/DumpMagazine";
 import { booksLibraryId } from "../magazine";
 import { useRun, useToast } from "../components/Toast";
 import { UnreadableBadge } from "../components/Unreadable";
@@ -600,6 +600,11 @@ export default function DumpPage() {
 
   // 1.4: "Ask the AI" on a card: one short question about what the file is (job dump_kind_check); the answer comes
   // back as a vote and a new proposal when the job ends (jobRefresh)
+  // a magazine: an ordinary issue or a special (the server proposes the number, the topic and the place again)
+  const setSpecial = async (item: DumpItem, special: boolean) => {
+    if (await run(() => api.post(`/comics/${item.comic.id}/special`, { special }))) refresh();
+  };
+
   const askKindAi = async (item: DumpItem) => {
     try {
       await api.post(`/dump/items/${item.comic.id}/kind-ai`, {});
@@ -988,6 +993,9 @@ export default function DumpPage() {
                   value={item.number}
                   onSave={(v) => patch(item, { number: v }, alone)}
                 />
+                {lib?.kind === "magazine" && (
+                  <EditableField label={t("Topic")} value={item.title} onSave={(v) => patch(item, { title: v }, true)} wide={!!item.magazine?.special} />
+                )}
               </>
             )}
             <EditableField
@@ -1062,6 +1070,7 @@ export default function DumpPage() {
               const books = booksLibraryId(data?.libraries ?? []);
               return books != null ? () => void patch(item, { library_id: books }, true) : undefined;
             })()}
+            onSpecial={(special) => void setSpecial(item, special)}
           />
           {item.library_match && (
             <div className="replace-box match-box small">
@@ -1492,7 +1501,7 @@ export default function DumpPage() {
           {frameAiFor(key) && <FrameAiPanel key={`${frameAiFor(key)?.id}-${frameAiFor(key)?.status}`} suggestion={frameAiFor(key) as FrameAiSuggestion} members={members} kind={lib?.kind} />}
           <ul className="dump-members">
             {members.map((m) => (
-              <li key={m.comic.id} className={cx("dump-member", selected.has(m.id) && "selected")}>
+              <li key={m.comic.id} className={cx("dump-member", selected.has(m.id) && "selected", m.magazine?.special && "has-topic")}>
                 <input
                   type="checkbox"
                   aria-label={m.comic.file_name}
@@ -1509,6 +1518,7 @@ export default function DumpPage() {
                   </span>
                   <KindEvidenceRow item={m} libraries={data?.libraries ?? []} onPick={(id) => void patch(m, { library_id: id }, true)} onAskAi={() => void askKindAi(m)} />
                   <RunMatchLine item={m} onChoose={(choice) => patch(m, { run_choice: choice }, true)} />
+                  {m.magazine && <div><SpecialSwitch item={m} onSpecial={(special) => void setSpecial(m, special)} /></div>}
                   <span className="muted small">
                     {bytes(m.comic.file_size)}
                     {pagesLabel(m.comic) && <> · <span title={pagesHint(m.comic)}>{pagesLabel(m.comic)}</span></>}
@@ -1578,7 +1588,9 @@ export default function DumpPage() {
                   )}
                 </div>
                 <div className="dump-member-number">
-                  <EditableField label={t("Number / volume")} value={m.number} onSave={(v) => patch(m, { number: v })} />
+                  {m.magazine?.special
+                    ? <EditableField label={t("Topic")} value={m.title} onSave={(v) => patch(m, { title: v }, true)} />
+                    : <EditableField label={m.magazine ? t("Issue number") : t("Number / volume")} value={m.number} onSave={(v) => patch(m, { number: v })} />}
                 </div>
                 <div className="dump-member-actions">
                   <Link className="icon-btn" to={`/read/${m.comic.id}`} title={t("Preview")} aria-label={t("Preview")}>

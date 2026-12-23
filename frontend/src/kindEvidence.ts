@@ -13,20 +13,22 @@ export type KindEvidence = { votes: KindVote[]; decision: KindDecision; ask_ai?:
 export const STRONG_SOURCES = ["comicvine", "isbn", "ai"];
 // what the file itself says that the card does not show anyway (its type is in its name): the text layer of a PDF
 const FILE_REASONS = ["file_text", "file_scanned"];
+// a periodical seen without asking anyone: its title in the name, an ISSN, a download site or publisher of magazines
+export const MAGAZINE_REASONS = ["magazine_title", "issn", "magazine_site", "magazine_publisher"];
 
 /** The votes worth a chip, strong sources first (in their order), then the file's text layer. */
 export function visibleVotes(e: KindEvidence | null | undefined): KindVote[] {
   if (!e) return [];
-  const rank = (v: KindVote) => (STRONG_SOURCES.includes(v.source) ? STRONG_SOURCES.indexOf(v.source) : 9);
+  const rank = (v: KindVote) => (STRONG_SOURCES.includes(v.source) ? STRONG_SOURCES.indexOf(v.source) : MAGAZINE_REASONS.includes(v.reason) ? 5 : 9);
   return e.votes
-    .filter((v) => STRONG_SOURCES.includes(v.source) || FILE_REASONS.includes(v.reason))
+    .filter((v) => STRONG_SOURCES.includes(v.source) || FILE_REASONS.includes(v.reason) || MAGAZINE_REASONS.includes(v.reason))
     .sort((a, b) => rank(a) - rank(b));
 }
 
 /** The card shows the evidence when a source beyond the file type said something, or it offers "Ask the AI". */
 export function showsEvidence(e: KindEvidence | null | undefined): boolean {
   if (!e) return false;
-  return visibleVotes(e).some((v) => STRONG_SOURCES.includes(v.source)) || !!e.ask_ai;
+  return visibleVotes(e).some((v) => STRONG_SOURCES.includes(v.source) || MAGAZINE_REASONS.includes(v.reason)) || !!e.ask_ai;
 }
 
 /** "conflict", "certain" (strong votes agree) or null (only weak votes: the older rules decided). */

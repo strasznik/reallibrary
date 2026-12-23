@@ -83,10 +83,11 @@ const WORD_LISTS = [
   "extra_tag_markers",
   "extra_tag_stop_words",
   "extra_book_tags",
+  "extra_magazine_titles",
 ] as const;
 type WordList = (typeof WORD_LISTS)[number];
 
-/** The eight lists of the owner's words as one editor: pick a list, edit it. An address of one of them picks it. */
+/** The nine lists of the owner's words as one editor: pick a list, edit it. An address of one of them picks it. */
 function Words({ s, save }: { s: Settings; save: SaveSettings }) {
   const { hash, state } = useLocation();
   const [list, setList] = useState<WordList>("extra_publisher_aliases");

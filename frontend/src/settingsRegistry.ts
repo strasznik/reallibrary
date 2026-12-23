@@ -93,6 +93,7 @@ const ROWS: Row[] = [
   ["extra_book_tags", "Starter tags for books", "Tags the AI prefers for books when none of the tags your library already uses fits. One tag per line, added to the built-in list.", "words"],
   ["extra_publisher_aliases", "Publisher spellings", "Other spellings of a publisher, one publisher per line: “Name to use: other spelling, other spelling”. New books, comics and Dump proposals get the name to use; a line wins over the built-in list for the spellings it names. A name you locked or merged yourself never changes.", "words"],
   ["extra_non_publishers", "Values that are no publisher", "Values a publisher field may hold that name no publisher (a placeholder, a self-publishing service, a shop): such an item gets no publisher. One per line, added to the built-in list.", "words"],
+  ["extra_magazine_titles", "Magazine titles", "A Dump file whose name starts with one of these titles is always a magazine: with a number or a date an issue, with other words a special. One title per line, added to the built-in list; magazines already in your Magazines library are known without it.", "words"],
   ["auto_disk_cleanup", "Daily cleanup", "Removes junk, leftover working files and empty folders once a day, only when there is something to remove. Moving files too: a publisher guessed wrongly by the AI would then move files into a wrong folder by itself.", "disks"],
   ["trash_retention_days", "Delete files from the trash after", "0 = never on its own (only “Delete now” or “Empty trash”)", "disks"],
   ["trash_path", "Trash folder", "Removed files go here first and stay until you delete them or empty the trash. An optional retention period deletes them on its own.", "disks"],
@@ -253,6 +254,7 @@ export const KEYWORDS: Record<string, string> = {
   extra_book_tags: "starter tags book genres subjects tagi startowe gatunki tematy książek",
   extra_publisher_aliases: "publisher aliases spellings names imprints aliasy wydawców pisownia nazwy wydawców imprinty",
   extra_non_publishers: "no publisher unknown placeholder self-published shop brak wydawcy nieznany samodzielnie sklep",
+  extra_magazine_titles: "magazine titles periodicals journals newspapers specials bookazine magazyny gazety czasopisma tytuły prasa wydania specjalne",
 
   confirm_tag_delete: "tags confirm delete question tagi potwierdzenie usuwanie pytanie",
   email: "email e-mail smtp mail server send to kindle poczta serwer pocztowy wysyłanie",

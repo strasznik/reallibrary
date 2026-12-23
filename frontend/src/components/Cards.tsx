@@ -1,10 +1,10 @@
-import { coverDate } from "../magazine";
 import { ChevronLeft, ChevronRight, CircleCheck, NotebookPen, Paperclip, Repeat2, Search, Square, SquareCheck, TriangleAlert } from "lucide-react";
 import { Children, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from "react";
 import { Link } from "react-router";
 import { ApiError, type ComicSummary, type MissingVolume, type PublisherSummary, type SearchLink, type SeriesSummary, type TitleSummary } from "../api";
+import { coverDate, coverMonth, issueNumber } from "../magazine";
 import { cx, formatLabel, numberLabel, progressFraction, readState, seriesLabel, yearSpan } from "../util";
-import { t, tn } from "../i18n";
+import { locale, t, tn } from "../i18n";
 import { AuthorLinks } from "./AuthorLinks";
 import BestVersion, { type VersionMarks } from "./BestVersion";
 import { useLongPress } from "./useLongPress";
@@ -86,16 +86,18 @@ export function ComicCard({
   const press = useLongPress(select ? undefined : onLongPress);
   const state = readState(comic);
   const frac = progressFraction(comic);
-  const num = numberLabel(comic);
+  const magazine = comic.library_kind === "magazine";
+  const special = magazine && !!comic.special;
+  const num = special ? "" : numberLabel(magazine ? { ...comic, number: issueNumber(comic.number), number_kind: "issue", format: "issue" } : comic);
   // inside a series the card names the item itself: which volume, its title and who wrote it
   const inSeries = !showSeries;
   const heading = showSeries
     ? seriesLabel(comic)
-    : [num, comic.title].filter(Boolean).join(": ") || seriesLabel(comic);
-  // 0.77: a magazine issue shows its cover date ("05/2024") where a comic shows its year
-  const when = comic.library_kind === "magazine" ? coverDate(comic.year, comic.month) || null : comic.year;
+    : special ? comic.title || t("Special") : [num, comic.title].filter(Boolean).join(": ") || seriesLabel(comic);
+  // 0.77: a magazine issue shows its cover date where a comic shows its year: in words on its series page
+  const when = magazine ? (inSeries ? coverMonth(comic, locale()) : coverDate(comic.year, comic.month)) || null : comic.year;
   // an edition filed in its run under the run's name keeps its line ("Example Hero by Ann Writer")
-  const sub = inSeries ? [comic.edition_line, authors?.join(", "), when] : [num, when];
+  const sub = inSeries ? [comic.edition_line, authors?.join(", "), when] : [special ? comic.title || t("Special") : num, when];
   const body = (
     <>
       <div className="card-cover">
@@ -192,6 +194,14 @@ export function ComicCard({
   );
 }
 
+/** A magazine's contents: "12 numbered issues · 3 specials". */
+export function issueCounts(issues: number, specials: number): string {
+  return [
+    issues || !specials ? tn(issues, "{n} numbered issue", "{n} numbered issues") : null,
+    specials ? tn(specials, "{n} special", "{n} specials") : null,
+  ].filter(Boolean).join(" · ");
+}
+
 /** ``select`` (0.49, a library's series grid): the card toggles instead of opening the series. */
 /** ``noWriters`` (0.77): a magazine: no author line (its "author" is the publisher, shown on the series page). */
 export function SeriesCard({ series, badge, select, noWriters, onLongPress }: { series: SeriesSummary; badge?: string; select?: CardSelect; noWriters?: boolean; /** a long press starts the selection with this series ticked */ onLongPress?: () => void }) {
@@ -243,6 +253,7 @@ export function SeriesCard({ series, badge, select, noWriters, onLongPress }: { 
             {select ? series.writers.join(", ") : <AuthorLinks names={series.writers} inCard />}
           </div>
         )}
+        {noWriters && <div className="card-sub">{issueCounts(series.count - (series.special_count ?? 0), series.special_count ?? 0)}</div>}
         <div className="card-sub">
           {[
             series.read_count ? t("{n}/{total} read", { n: series.read_count, total: series.count }) : null,

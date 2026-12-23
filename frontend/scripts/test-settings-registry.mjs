@@ -138,6 +138,7 @@ for (const q of ["typy książek", "typy ksiazek", "kategorie", "book types", "c
 }
 // by the hint text and by the section
 assert.ok(found("komga").includes("set-write_comicinfo"));
+assert.ok(found("czasopisma").includes("set-extra_magazine_titles"));
 assert.ok(found("ustawienia techniczne").includes("set-cache_expire_days"));
 // a label match comes before a hint match
 const spoil = searchSettings("spoiler", tPl);

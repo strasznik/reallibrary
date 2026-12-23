@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import RunInfoLine from "../components/RunInfo";
-import { BookOpen, CircleCheck, Circle, Combine, Download, LayoutGrid, Pencil, RotateCcw, Sparkles, SquareCheck, Table, Undo2 } from "lucide-react";
+import { BookOpen, CircleCheck, Circle, Combine, Download, LayoutGrid, Pencil, RotateCcw, Sparkles, SquareCheck, Star, Table, Undo2 } from "lucide-react";
 import { Fragment, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { aliasNote, api, type Format, type MissingVolume, type SeriesDetail, type WebSourcesInfo } from "../api";
@@ -8,7 +8,7 @@ import { useUser } from "../App";
 import { useAiProvider } from "../components/AiProviderChooser";
 import { BulkBar, useBulkSelection } from "../components/BulkSelect";
 import { ListButtons } from "../components/Lists";
-import { ComicCard, Cover, Grid, LoadFailed, MissingCard } from "../components/Cards";
+import { ComicCard, Cover, Grid, issueCounts, LoadFailed, MissingCard } from "../components/Cards";
 import BookCyclePanel from "../components/BookCyclePanel";
 import ComboInput, { useSuggestions } from "../components/ComboInput";
 import CoveragePanel from "../components/CoveragePanel";
@@ -36,7 +36,7 @@ import { getLang, t } from "../i18n";
 import { useCapability } from "../components/useCapability";
 import WebSources from "../components/WebSources";
 import { coverBody, headerCover, isCoverTile } from "../seriesCover";
-import { byYear, coverageOpenByDefault, missingInGroup, sortIssues } from "../magazine";
+import { byYear, coverageOpenByDefault, issueNumber, missingInGroup, sortIssues } from "../magazine";
 import { MANAGED } from "../libraryMode";
 import { canGoBackToDump } from "../backToDump";
 
@@ -218,10 +218,21 @@ export default function SeriesPage() {
   const specials = s.specials ?? [];
   const issueChoices = [...s.comics, ...specials].map((c) => ({
     id: c.id,
-    label: c.number ? `#${c.number}${c.title ? ` – ${c.title}` : ""}` : c.title || c.file_name,
+    label: c.number ? `#${isMagazine ? issueNumber(c.number) : c.number}${c.title ? ` – ${c.title}` : ""}` : c.title || c.file_name,
   }));
 
   const years = s.comics.map((c) => c.year).filter((y): y is number => !!y);
+  // a magazine whose name says it is a special of another one ("Example Weekly Extra"): offered, never done alone
+  const intoSpecials = async () => {
+    let out: { merge_id: number; target_id: number; moved: number } | null = null;
+    const ok = await run(async () => {
+      out = await api.post<{ merge_id: number; target_id: number; moved: number }>(`/series/${s.id}/into-specials`);
+    });
+    const done = out as { merge_id: number; target_id: number; moved: number } | null;
+    if (!ok || !done) return;
+    qc.invalidateQueries();
+    navigate(`/series/${done.target_id}`, { state: { merged: { mergeId: done.merge_id, source: s.name, moved: done.moved } } });
+  };
   const span = years.length ? (Math.min(...years) === Math.max(...years) ? `${years[0]}` : `${Math.min(...years)}–${Math.max(...years)}`) : null;
 
   return (
@@ -244,6 +255,14 @@ export default function SeriesPage() {
               {f}
             </div>
           ))}
+        </div>
+      )}
+      {user.is_admin && s.parent_magazine && (
+        <div className="notice small row gap-s wrap" data-testid="parent-magazine">
+          <span className="grow">{t("By its name this is a special of “{name}”, not a magazine of its own.", { name: s.parent_magazine.name })}</span>
+          <button className="btn btn-small" onClick={() => void intoSpecials()}>
+            <Star size={14} aria-hidden /> {t("Move it to the specials of “{name}”", { name: s.parent_magazine.name })}
+          </button>
         </div>
       )}
       {user.is_admin && s.join_runs && (
@@ -317,7 +336,7 @@ export default function SeriesPage() {
             {headAuthors.length > 0 ? " · " : ""}
             {[
               span,
-              t("{n} items", { n: s.comics.length }),
+              isMagazine ? issueCounts(s.comics.length, specials.length) : t("{n} items", { n: s.comics.length }),
               t("{n} read", { n: read }),
               Array.from(new Set(s.comics.map((c) => c.language).filter(Boolean)))
                 .map((l) => languageLabel(l))
@@ -523,7 +542,7 @@ export default function SeriesPage() {
       )}
       {view === "covers" && [...sections.entries()].map(([title, items], groupIndex) => (
         <section key={title} className="group">
-          {sections.size > 1 && (
+          {(sections.size > 1 || (isMagazine && specials.length > 0)) && (
             <h2 className="group-title">
               {title} <span className="muted">{items.length}</span>
             </h2>
@@ -594,17 +613,19 @@ export default function SeriesPage() {
         </section>
       ))}
       {view === "covers" && specials.length > 0 && (
-        <section className="group" aria-label={t("Specials")}>
+        <section className={cx("group", isMagazine && "magazine-specials")} id="specials" aria-label={t("Specials")}>
           <h2 className="group-title">
+            {isMagazine && <Star size={18} aria-hidden />}
             {t("Specials")} <span className="muted">{specials.length}</span>
           </h2>
+          {isMagazine && <p className="muted small">{t("Special editions and bookazines by topic, outside the issue numbers.")}</p>}
           <Grid>
             {specials.map((c) => (
               <ComicCard
                 key={c.id}
                 comic={c}
                 showSeries={false}
-                authors={c.authors}
+                authors={isMagazine ? undefined : c.authors}
                 select={select.active ? { selected: select.ids.has(c.id), onToggle: () => select.toggle(c.id) } : undefined}
                   onLongPress={user.is_admin ? () => select.startWith(c.id) : undefined}
               />
