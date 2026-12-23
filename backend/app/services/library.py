@@ -31,6 +31,7 @@ from ..models import (
 from . import series_rules, sidecar
 from .collected import parse_collected, ranges_to_json
 from .comicvine import CvMetadata
+from .fan_made import fan_made
 from .filename_parser import clean_cv_series, number_value, real_number, real_volume, series_key
 
 log = logging.getLogger(__name__)
@@ -640,12 +641,13 @@ def volume_class(fmt: str | None) -> str | None:
 
 def _collected_volumes(db: Session, series: Series, comic) -> list[tuple[float, int, str | None]]:
     """(number, year, title) of the numbered collected editions in ``series`` of the comic's class
-    (``volume_class``; not this comic, not specials, not another language's copy)."""
+    (``volume_class``; not this comic, not specials, not another language's copy; fan-made ones are numbered apart)."""
     fmt = volume_class(comic.format)
     rows = db.scalars(select(Comic).where(
         Comic.series_id == series.id, Comic.format.in_([fmt] if fmt else VOLUME_FORMATS), Comic.id != comic.id,
         Comic.number_value.is_not(None), Comic.year.is_not(None), Comic.special.is_(False)))
-    return [(c.number_value, c.year, c.title) for c in rows if not other_language(c, comic)]
+    return [(c.number_value, c.year, c.title) for c in rows
+            if not other_language(c, comic) and fan_made(c) == fan_made(comic)]
 
 
 def _issue_rows() -> tuple:
@@ -774,12 +776,14 @@ def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series |
                 return [c for c in db.scalars(select(Comic).where(
                     Comic.series_id == s.id, Comic.format == comic.format, Comic.id != comic.id,
                     Comic.number_value.is_(None), Comic.special.is_(False)))
-                    if (c.title or "").strip().casefold() == title and not other_language(c, comic)]
+                    if (c.title or "").strip().casefold() == title and not other_language(c, comic)
+                    and fan_made(c) == fan_made(comic)]
             # 0.45: of this class only (an omnibus "Vol. 1" next to the TPBs' v01 is no repeat)
             return [c for c in db.scalars(select(Comic).where(
                 Comic.series_id == s.id, Comic.format == comic.format, Comic.id != comic.id,
                 Comic.number_value == comic.number_value, Comic.special.is_(False)))
-                if not other_language(c, comic)]  # a special's number is no volume of the run (0.29)
+                # a special's number is no volume of the run (0.29), a fan-made book's none of the published line
+                if not other_language(c, comic) and fan_made(c) == fan_made(comic)]
 
         # the run linked to this ComicVine series wins, unless this volume number is already there from another
         # year (two TPB lines matched to one ComicVine series by mistake: a Vol. 2 of 2007 and one of 2014)
@@ -889,7 +893,7 @@ def _reprinted_run(db: Session, comic, runs: list[Series]) -> Series | None:
         # the list names the run's year: that run or none (another run's equal numbers are no evidence then)
         return min(near, key=lambda pair: (pair[0], pair[1].year, pair[1].id))[1] if near else None
     numbers = {n for r in own for n in _range_numbers(r)}
-    edition_year = getattr(comic, "year", None)
+    edition_year = None if fan_made(comic) else getattr(comic, "year", None)  # when it was printed
     if numbers:
         held = {}
         for s in runs:

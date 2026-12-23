@@ -525,8 +525,8 @@ How a comic gets its run (comic libraries only):
   `services/contents_text.py`): after a change of the reader raise `collected_text.VERSION`, and Admin -> Updates offers
   the job `contents_reread`, which opens a file only when its texts are not kept yet.
 - **Fan-made collections** (`services/fan_made.py`, known by a word in the name, nothing stored) are filed in the run they
-  reprint like a published book, but their year is no printing's (`Rec.year` is empty), their volume number does not
-  clash with a published book's, they are no duplicate or better version of one, no ISBN is read from their pages and
+  reprint like a published book, but their year is no printing's (`Rec.year` is empty), they are numbered apart from the
+  published books of the series, they are no duplicate or better version of one, no ISBN is read from their pages and
   ComicVine is asked only on request.
 - **One title, two spellings.** `series_names.joined_key` drops "and", "&", "+" and "the": a Dump proposal takes the
   spelling of the library's only series of that title (`library_spelling`), and the report offers series that differ only

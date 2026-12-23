@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..models import KIND_COMIC, VOLUME_FORMATS, Comic, Series
 from . import series_rules
+from .fan_made import fan_made
 
 
 def _base_key(key: str) -> str:
@@ -35,7 +36,8 @@ def plan(db: Session, series: Series) -> dict | None:
         return None
     ids = [s.id for s in runs]
     rows = db.execute(select(Comic.id, Comic.series_id, Comic.format, Comic.number_value, Comic.year, Comic.title,
-                             Comic.language, Comic.special).where(
+                             Comic.language, Comic.special, Comic.file_name, Comic.original_name,
+                             Comic.edition_line).where(
         Comic.series_id.in_(ids), Comic.missing.is_(False), Comic.trashed.is_(False),
         Comic.book_id.is_(None))).all()
     from .library import series_with_issues
@@ -45,7 +47,8 @@ def plan(db: Session, series: Series) -> dict | None:
     for r in rows:
         counts[r.series_id] = counts.get(r.series_id, 0) + 1
     editions = [r for r in rows if r.series_id not in with_issues and r.format in VOLUME_FORMATS
-                and r.number_value is not None and r.year and not r.special]
+                and r.number_value is not None and r.year and not r.special
+                and not fan_made(r)]  # numbered and dated by whoever bound it: no evidence
     if series.id in with_issues or not any(r.series_id == series.id for r in editions):
         return None
     from .library import volume_runs

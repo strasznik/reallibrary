@@ -16,7 +16,7 @@ the 0.x versions below are the history before it.
 - The text of the pages searched for collected issues is kept in the database, so a better reader never has to open the files again. Admin → Updates offers "Collected issues: read again" once: it corrects the lists found earlier, mostly without the files, and looks once more at the books without a list.
 - A book named after its story also gets a proposed run when its list names a title your library does not know yet. A damaged title takes the spelling of the book's own name, and issues of other titles in the AI's lists are kept instead of dropped.
 - Books put together from single issues tell what they hold by the names of their pages ("Example Hero 012-003.jpg"). The list is read from those names when no page has a printed one, without opening a page.
-- Fan-made collections are recognised by their name ("Fan-Made", "Unofficial Collection") and get a "Fan-made" badge. They stay in the run they reprint, but they are never offered as a duplicate or a better version of a published book, their year is not taken for a year of print, no ISBN is read from their pages and ComicVine is asked about them only when you ask.
+- Fan-made collections are recognised by their name ("Fan-Made", "Unofficial Collection") and get a "Fan-made" badge. They stay in the run they reprint, but they are never offered as a duplicate or a better version of a published book, their year is not taken for a year of print, their volume number starts no series of its own, no ISBN is read from their pages and ComicVine is asked about them only when you ask.
 
 ## 1.11 (2026-12-23)
 

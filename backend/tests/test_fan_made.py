@@ -4,9 +4,16 @@ Invented names."""
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
-from app.services import collected, contents_text, duplicates, fan_made, isbn, mixed_runs, series_match as M
+from app.db import session_scope
+from app.models import DuplicateGroup, DuplicateMember, OrganizeItem
+from app.services import collected, contents_text, duplicates, fan_made, isbn, library, mixed_runs, organizer, replace, run_split
+from app.services import series_match as M
+from app.services.filename_parser import series_key
+from app.services.library import assign_series
 from app.services.page_contents import from_names
+from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
 
 
 def _pages(*issues: tuple[str, int], ext: str = "jpg") -> list[str]:
@@ -170,3 +177,53 @@ def test_the_update_task_reads_page_names_without_the_file(monkeypatch):
                   collected_source="ocr", collected_raw=OTHER_LIST)
     got = contents_text.read_again(book, None, NAMES, {"ocr_langs": "eng", "ocr_enabled": True})
     assert got.source == "pages" and [r.label() for r in got.reading.ranges] == ["Example Hero #1–6"]
+
+
+def _book(db, path, year):
+    comic = import_file(db, make_cbz(path))
+    comic.format, comic.number, comic.number_value, comic.year, comic.language = "omnibus", "1", 1.0, year, "en"
+    comic.series_id = None
+    assign_series(db, comic, comic.library)
+    db.flush()
+    return comic
+
+
+def test_a_fan_made_volume_1_stays_beside_the_published_one(libs):  # noqa: F811
+    folder = libs / "Comics" / "Fanbound"
+    with session_scope() as db:
+        printed = _book(db, folder / "Fanbound Hero Omnibus v01 (2012).cbz", 2012)
+        fan = _book(db, folder / "Fanbound Hero Omnibus v01 (2018) (Fan-Made).cbz", 2018)
+        assert fan.series_id == printed.series_id  # another year of a published volume 1 would start a run
+        again = _book(db, folder / "Fanbound Hero Omnibus v01 (2020).cbz", 2020)
+        assert again.series_id != printed.series_id
+        printed.cover_hash = fan.cover_hash = "0" * 16
+        assert not run_split.plan(db, printed.series)["mixed"]
+        db.commit()
+        duplicates.detect(db)
+        members = [{m.comic_id for m in g.members} for g in db.scalars(select(DuplicateGroup).join(DuplicateMember)
+                                                                       .where(DuplicateMember.comic_id == fan.id))]
+        assert members == []
+
+
+def test_a_fan_made_dump_file_replaces_no_published_book(libs):  # noqa: F811
+    with session_scope() as db:
+        printed = _book(db, libs / "Comics" / "Fandump" / "Fandump Hero Omnibus v01 (2012).cbz", 2012)
+
+        def dump(name):
+            comic = import_file(db, make_cbz(libs / "Dump" / name))
+            comic.format, comic.number_value, comic.year, comic.language = "omnibus", 1.0, 2012, "en"
+            comic.series_name = printed.series_name
+            db.flush()
+            return comic
+
+        fan, scan = dump("Fandump Hero Omnibus v01 (2012) (Fan-Made).cbz"), dump("Fandump Hero Omnibus v01 (2012) (scan).cbz")
+        assert replace.replacement_check(db, fan) == (None, [])
+        assert replace.replacement_check(db, scan)[0].id == printed.id
+        # two volume 1 of two years: no two runs on the Dump page either
+        fan.year = 2018
+        organizer.propose(db, fan)
+        item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == fan.id))
+        item.format, item.number, item.year = "omnibus", "1", 2018
+        stand_in = organizer._stand_in(db, item, fan)
+        assert fan.id not in organizer._volume_dump_runs(db, [(item, fan, stand_in)])
+        assert library._pick_run(db, stand_in, printed.library, series_key(item.series)).id == printed.series_id

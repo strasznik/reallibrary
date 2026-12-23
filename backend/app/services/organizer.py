@@ -725,7 +725,8 @@ def _stand_in(db: Session, item: OrganizeItem, comic: Comic):
         id=comic.id, format=fmt, number_value=number_value(item.number), cv_volume_id=comic.cv_volume_id,
         series_name=item.series or comic.series_name, library=library, collected_json=comic.collected_json,
         language=comic.language, title=item.title if item.title is not None else comic.title,
-        year=item.year, volume=comic.volume, creators_json=comic.creators_json)
+        year=item.year, volume=comic.volume, creators_json=comic.creators_json,
+        file_name=comic.file_name, original_name=comic.original_name)
 
 
 def _accept_run(db: Session, item: OrganizeItem, comic: Comic, key: str) -> Series | None:
@@ -1533,9 +1534,12 @@ def _volume_dump_runs(db: Session, volumes: list) -> dict[int, str]:
         return {}
     # 0.45: each class of collected editions is numbered apart (``library.volume_class``): TPB v01-v02 and
     # Omnibus v01-v02 are no repeated numbers; same-year labels of two classes still make one frame and series
-    classes: dict[str, list] = {}
+    # (fan-made ones are a class of their own)
+    from .fan_made import fan_made
+
+    classes: dict[tuple[str, bool], list] = {}
     for member in volumes:
-        classes.setdefault(member[2].format, []).append(member)
+        classes.setdefault((member[2].format, fan_made(member[2])), []).append(member)
     out: dict[int, str] = {}
     for members in classes.values():
         out.update(_class_dump_runs(db, members))

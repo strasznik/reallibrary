@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import FMT_ANNUAL, KIND_COMIC, VOLUME_FORMATS, Comic, Series
+from .fan_made import fan_made
 
 PINNED = "This series is pinned (you renamed it or set its start year): it is not split"
 NOTHING = "Nothing to split: the collected editions of this series are one run"
@@ -111,10 +112,11 @@ def plan(db: Session, series: Series, *, targets: bool = False, by_owner: bool =
     # columns only: the series page asks this on every view (no page lists, no OCR text)
     rows = list(db.execute(select(Comic.id, Comic.number, Comic.number_value, Comic.year, Comic.title,
                                   Comic.language, Comic.format, Comic.cv_volume_id, Comic.special,
-                                  Comic.creators_json).where(
+                                  Comic.creators_json, Comic.file_name, Comic.original_name, Comic.edition_line).where(
         Comic.series_id == series.id, Comic.missing.is_(False), Comic.trashed.is_(False),
         Comic.year.is_not(None), Comic.book_id.is_(None))).all())
-    comics = [c for c in rows if c.format in VOLUME_FORMATS and c.number_value is not None and not c.special]
+    comics = [c for c in rows if c.format in VOLUME_FORMATS and c.number_value is not None and not c.special
+              and not fan_made(c)]  # (a fan-made one's number and year say nothing: it stays)
     # 1.7: an annual in a series of issues has a numbering of its own: it moves like a special (with the run whose
     # years it falls in); in a series of annuals ("X Annual") the annuals are its issues
     from .library import is_annual
