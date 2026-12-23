@@ -63,6 +63,17 @@ def unread(db: Session) -> list[int]:
     return list(db.scalars(select(Comic.id).where(*_unread_where()).order_by(Comic.path)))
 
 
+def with_text(db: Session, ids: list[int]) -> set[int]:
+    """Those of ``ids`` with a text to read before their file: kept pages, or the passage of the present list."""
+    out: set[int] = set()
+    for start in range(0, len(ids), 900):
+        part = ids[start: start + 900]
+        out.update(db.scalars(select(Comic.id).outerjoin(ContentsText, ContentsText.comic_id == Comic.id).where(
+            Comic.id.in_(part), or_(ContentsText.data.is_not(None),
+                                    Comic.collected_source.in_(PRINTED) & (func.coalesce(Comic.collected_raw, "") != "")))))
+    return out
+
+
 def best(texts: list[str], own: str) -> Reading:
     return max((collected_text.read(t, own) for t in texts), key=lambda r: r.score, default=Reading())
 
@@ -74,9 +85,11 @@ class Outcome:
         self.reading, self.source, self.texts, self.whole = reading, source, texts, whole
 
 
-def read_again(comic: Comic, row: ContentsText | None, page_names: list[str], settings: dict) -> Outcome:
+def read_again(comic: Comic, row: ContentsText | None, page_names: list[str], settings: dict, *,
+               open_file: bool = True) -> Outcome | None:
     """The list of ``comic`` by this reader. The file is opened only when neither the kept pages nor the passage of its
-    present list give a certain one (kept pages of the whole file are never read from the disk twice)."""
+    present list give a certain one (kept pages of the whole file are never read from the disk twice). ``open_file``
+    False: None then, the caller comes back for it."""
     own = own_name(comic)
     texts = kept(row)
     printed = comic.collected_source if comic.collected_source in PRINTED else "ocr"
@@ -90,6 +103,8 @@ def read_again(comic: Comic, row: ContentsText | None, page_names: list[str], se
         return Outcome(Reading(named, page_contents.sentence(named), CERTAIN), PAGES, texts, whole)
     if known.score >= CERTAIN or whole:
         return Outcome(known, printed, texts or [comic.collected_raw or ""], whole)
+    if not open_file:
+        return None
     seen: list[str] = []
     ranges, sentence, source = find_in_file(Path(comic.path), page_names, comic.page_count, settings["ocr_langs"],
                                             bool(settings["ocr_enabled"]), seen, own=own)

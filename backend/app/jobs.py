@@ -22,6 +22,7 @@ import shutil
 import threading
 import time
 import zipfile
+from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -216,7 +217,10 @@ WAITING_FOR_DUMP = "Waiting for another job working on the Dump to finish"
 # (``enqueue(..., by_owner=True)`` from the API routes) and the watcher's ``scan_paths``; tier 3: background work
 # the scheduler and the follow-ups queue. Kept in ``Job.priority`` so a restart keeps the order. A running tier-3
 # job steps aside between two items when a tier-1 or tier-2 job waits (``JobContext.yield_point``).
-TIER_FILES, TIER_OWNER, TIER_BACKGROUND = 1, 2, 3
+# Tier 4: update tasks that take hours or days (LONG_JOBS). They run when nothing else waits on the lane and step aside
+# for background work too: at tier 3 one of them held the scans and lookups until it was done.
+TIER_FILES, TIER_OWNER, TIER_BACKGROUND, TIER_LONG = 1, 2, 3, 4
+LONG_JOBS = frozenset({"contents_reread"})
 PAUSED = "Paused for a more urgent job"
 PAUSED_BACKGROUND = "Waiting: background work is paused"  # 0.51: stepped aside or held for the user's pause
 # 0.90: a job that ended early because a service it needs cannot be asked now (an AI provider, ComicVine, the
@@ -264,7 +268,7 @@ def tier_for(job_type: str, by_owner: bool = False) -> int:
         return TIER_FILES
     if by_owner or job_type == "scan_paths" or job_type in OWNER_AI_TYPES:
         return TIER_OWNER
-    return TIER_BACKGROUND
+    return TIER_LONG if job_type in LONG_JOBS else TIER_BACKGROUND
 
 
 class PriorityLane:
@@ -491,7 +495,7 @@ class JobContext:
             return _urgent_waiting(_ai_queue)
         if lane == "media":
             return False
-        return lane == "main" and (_queue.waiting_above(TIER_BACKGROUND) or background_paused())
+        return lane == "main" and (_queue.waiting_above(self.tier) or background_paused())
 
     def yield_point(self, rest_ids: list[int], db=None, before=None, done: dict | None = None) -> None:
         """Called between two items (never inside one: a file is read and written whole first): steps aside for a
@@ -513,7 +517,7 @@ class JobContext:
                 before()
             carried = {**self.done_before, **self.tally(**(done or {}))}
             urgent = _media_queue.waiting_other(BACKGROUND_MEDIA_JOBS) if self.job_type in BACKGROUND_MEDIA_JOBS \
-                else _urgent_waiting(_lane_queue(self.job_type or ""))
+                else _urgent_waiting(_lane_queue(self.job_type or ""), self.tier)
             why = PAUSED_STOP if _stop.is_set() else PAUSED if urgent else PAUSED_BACKGROUND
             raise JobYielded({REST_IDS: list(rest_ids), **({DONE_BEFORE: carried} if carried else {})}, why)
 
@@ -550,9 +554,9 @@ def retry_wait(seconds: float) -> bool:
             return False
 
 
-def _urgent_waiting(lane) -> bool:
-    """A job of a more urgent tier than background waits on this lane (a plain queue knows no tiers: never)."""
-    return isinstance(lane, PriorityLane) and lane.waiting_above(TIER_BACKGROUND)
+def _urgent_waiting(lane, tier: int = TIER_BACKGROUND) -> bool:
+    """A job of a more urgent tier than ``tier`` waits on this lane (a plain queue knows no tiers: never)."""
+    return isinstance(lane, PriorityLane) and lane.waiting_above(tier)
 
 
 def live_state(job_id: int) -> dict | None:
@@ -1118,7 +1122,7 @@ def _run_claimed_files(job_id: int, job_type: str, params, tier: int, ctx: "JobC
 
         job_eta.forget(job_id)
         if stepped_aside is not None:
-            # back in the queue, same row and id: the head of tier 3 (it was the oldest one of its tier when it
+            # back in the queue, same row and id: the head of its tier (it was the oldest one of its tier when it
             # started); only over a row still "running" (a restore that ended it meanwhile wins)
             final = {"status": "queued", "params_json": json.dumps(stepped_aside, sort_keys=True),
                      "message": yielded_why, "progress": 0, "total": 0,
@@ -1874,6 +1878,8 @@ def _recover() -> None:
                 tier = job.priority or tier_for(job.type)  # 0.43: the tier it was queued with
                 if job.type in OWNER_AI_TYPES and tier > TIER_OWNER:
                     job.priority = tier = TIER_OWNER  # 0.52: stored at tier 3 by an older version: the user's
+                elif job.type in LONG_JOBS and tier == TIER_BACKGROUND:
+                    job.priority = tier = TIER_LONG  # stored at tier 3 by an older version
                 _put(job.type, job.id, tier)
         follow_up = settings_store.get_setting(db, FOLLOW_UP_PENDING)
     if rewrites:
@@ -3600,7 +3606,8 @@ def _isbn_read(ctx: JobContext, params: dict) -> str:
 def _contents_reread(ctx: JobContext, params: dict) -> str:
     """Update task (Admin -> Updates, "Collected issues: read again"): the collected editions no reader of this version
     has looked at (services/contents_text.py). Texts already kept are enough for most of them; a file is opened only
-    when they give no certain list. Background work (tier 3): it steps aside for everything else and continues."""
+    when they give no certain list. The books with a text go first: their lists are right within minutes, the files take
+    hours. The least urgent work there is (tier 4): it steps aside for everything else and continues."""
     from .services import contents_text
     from .services import isbn as isbn_svc
     from .services.coverage_recalc import owner_list
@@ -3610,10 +3617,14 @@ def _contents_reread(ctx: JobContext, params: dict) -> str:
     with session_scope() as db:
         s = settings_store.all_settings(db)
         ids = rest_only(params, params.get("comic_ids") or contents_text.unread(db))
+        with_text = contents_text.with_text(db, ids)
+        todo = deque(sorted(ids, key=lambda i: i not in with_text))
         ctx.update(total=len(ids))
         counts = {"new": 0, "better": 0, "none": 0}
-        for i, comic_id in enumerate(ids):
-            yield_point(ctx, ids[i:], db, None, {**counts, "items": i})
+        while todo:
+            i = len(ids) - len(todo)
+            yield_point(ctx, list(todo), db, None, {**counts, "items": i})
+            comic_id = todo.popleft()
             comic = db.get(Comic, comic_id)
             if comic is None or comic.missing or comic.trashed or owner_list(comic):
                 continue
@@ -3624,7 +3635,11 @@ def _contents_reread(ctx: JobContext, params: dict) -> str:
             try:
                 names = page_names(comic)
                 db.commit()  # nothing of this session stays open during the OCR
-                found = contents_text.read_again(comic, row, names, s)
+                found = contents_text.read_again(comic, row, names, s, open_file=comic_id not in with_text)
+                if found is None:  # its text is not enough: with the files, at the end
+                    with_text.discard(comic_id)
+                    todo.append(comic_id)
+                    continue
             except Exception as exc:  # noqa: BLE001 - one unreadable file must not stop the task
                 error = exc
                 log.warning("Collected issues: cannot read %s again: %s", comic.path, exc)

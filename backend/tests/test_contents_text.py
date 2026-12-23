@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app import jobs
 from app.api.admin import run_upgrade
 from app.db import session_scope
-from app.models import Comic, ContentsText, Library, Series
+from app.models import Comic, ContentsText, Job, Library, Series
 from app.services import collected_text, contents_text, upgrades
 from app.services.collected_text import read
 
@@ -178,3 +178,48 @@ def test_it_runs_behind_everything_else(shelf, monkeypatch):
     with session_scope() as db:
         assert run_upgrade("contents", db=db, user=None) == {"job_id": 1}
     assert queued == [("contents_reread", {"by_owner": False})]
+
+
+def test_books_with_a_text_go_before_the_files(shelf):
+    """The lists that need no file are right within minutes; a passage that is not enough waits with the files."""
+    shelf["pages"] = {"Example Hero v20.cbz": PRINTED, "Example Hero v21.cbz": PRINTED}
+    order = []
+    ctx = Ctx()
+    ctx.update = lambda message=None, **_kw: order.append(message) if message else None
+    shelf["add"]("Example Hero v20.cbz")
+    unsure = found(shelf, shelf["add"]("Example Hero v21.cbz", **old_list("Written #4")))
+    sure = found(shelf, shelf["add"]("Example Hero v22.cbz", **old_list(PRINTED)))
+    text = jobs.HANDLERS["contents_reread"](ctx, {"comic_ids": waiting()})
+    assert text == "Read 3 collected editions: 1 new lists, 2 corrected, 0 removed"
+    assert order == ["Example Hero v21.cbz", "Example Hero v22.cbz", "Example Hero v20.cbz", "Example Hero v21.cbz"]
+    assert shelf["asked"] == ["Example Hero v20.cbz", "Example Hero v21.cbz"]  # each file once
+    assert comic(unsure) == comic(sure) and waiting() == []
+
+
+def test_it_steps_aside_for_background_work_and_goes_on_after_it(shelf, monkeypatch):
+    lane = jobs.PriorityLane()
+    monkeypatch.setattr(jobs, "_queue", lane)
+    ids = [shelf["add"](f"Example Hero v3{i}.cbz") for i in range(3)]
+    find, scans = contents_text.find_in_file, []
+
+    def busy(*args, **kw):
+        if not scans:  # the nightly scan comes while the first file is read
+            scans.append(jobs.enqueue("scan", {"contents_test": 1}))
+        return find(*args, **kw)
+
+    monkeypatch.setattr(contents_text, "find_in_file", busy)
+    job = jobs.enqueue("contents_reread", {"comic_ids": ids})
+    assert lane.get(timeout=0) == job
+    jobs._run(job)
+    with session_scope() as db:
+        row = db.get(Job, job)
+        left = json.loads(row.params_json)[jobs.REST_IDS]
+        assert (row.status, row.message, row.priority) == ("queued", jobs.PAUSED, jobs.TIER_LONG)
+        assert left == ids[1:]
+    assert lane.get(timeout=0) == scans[0] and lane.get(timeout=0) == job  # the scan first, then the rest
+    jobs._run(job)
+    with session_scope() as db:
+        row = db.get(Job, job)
+        assert row.status == "done" and row.message.startswith("Read 3 collected editions")
+        db.get(Job, scans[0]).status = "done"
+    assert shelf["asked"] == [f"Example Hero v3{i}.cbz" for i in range(3)]

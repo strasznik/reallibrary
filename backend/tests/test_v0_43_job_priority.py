@@ -61,6 +61,27 @@ def test_tiers_of_the_job_types():
         assert jobs.tier_for(job_type, by_owner=True) == jobs.TIER_OWNER
 
 
+def test_a_task_of_days_waits_for_background_work_too(lanes, monkeypatch):
+    for name in ("release_items", "_queue_dump_actions", "queue_dump_analysis"):
+        monkeypatch.setattr(jobs, name, lambda *a, **kw: None)
+    assert jobs.tier_for("contents_reread") == jobs.TIER_LONG
+    assert jobs.tier_for("contents_reread", by_owner=True) == jobs.TIER_OWNER
+    assert jobs.pausable("contents_reread", jobs.TIER_LONG)  # "Pause background work" holds it
+    background = jobs.JobContext(0, "content_hashes", jobs.TIER_BACKGROUND)
+    long = jobs.JobContext(0, "contents_reread", jobs.TIER_LONG)
+    assert not long.should_yield()
+    with session_scope() as db:  # queued at tier 3 by an older version
+        old = Job(type="contents_reread", params_json='{"prio_test": "long"}', status="queued", priority=3)
+        scan = Job(type="scan", params_json='{"prio_test": "long"}', status="queued", priority=3)
+        db.add_all([old, scan])
+        db.flush()
+        made = [old.id, scan.id]
+    jobs._recover()
+    assert long.should_yield() and not background.should_yield()
+    assert [i for i in _drain(lanes) if i in made] == made[::-1]
+    _finish(*made)
+
+
 def test_lane_order_with_mixed_tiers():
     lane = jobs.PriorityLane()
     for job_id, tier in ((10, 3), (11, 2), (12, 1), (13, 3), (14, 1), (15, 2)):
