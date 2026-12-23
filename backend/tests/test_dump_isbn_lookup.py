@@ -40,6 +40,9 @@ def dump_books(libs, net):  # noqa: F811
     with session_scope() as db:
         sidecars = settings_store.get_setting(db, "write_sidecars")
         settings_store.set_setting(db, "write_sidecars", False)
+        # Dump books other test files left behind: their files are gone, but only a background scan says so
+        for left in db.scalars(isbn_lookup.dump_books_query()):
+            left.missing = True
         for name, isbn in (("Zzisbn Fox Book", FOX), ("Zzisbn No Isbn", None), ("Zzisbn Wish Book", WISH)):
             comic, _item = _dump_book(db, libs, name, isbn)
             ids.append(comic.id)
