@@ -150,6 +150,15 @@ order. They have no overlay because the setting itself is each install's own lis
 and books keep their type by name. A change there reaches only installs that never saved their list, so change both
 files together and prefer adding a type to renaming one.
 
+### Magazine titles
+
+`magazine_titles.json` holds the periodicals the Dump knows (`services/magazines.py`). A title there needs an issue
+number or a cover date after it. `"specials": true` goes further: every name that begins with the title is a magazine,
+so set it only for a title that publishes bookazines under its own name and starts no book ("Retro Gamer"). Leave out
+common words ("Edge") and titles that begin books ("... Guide to ..."). `codes` are the short codes some publishers put
+on their files; `publishers` are companies that publish periodicals and almost no books or comics. Add a row to the
+table in `tests/test_magazine_names.py` for what a new title should and should not catch.
+
 ### Publishers
 
 `publisher_aliases.json` is the shared publisher list (`services/publisher_list.py`); `non_publishers.json` the values

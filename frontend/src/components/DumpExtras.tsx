@@ -71,6 +71,10 @@ function sourceLabel(source: string): string {
   if (source === "comicvine") return "ComicVine";
   if (source === "isbn") return t("ISBN");
   if (source === "ai") return t("AI");
+  if (source === "name") return t("Name");
+  if (source === "issn") return "ISSN";
+  if (source === "site") return t("Source");
+  if (source === "publisher") return t("Publisher");
   return t("File");
 }
 
@@ -92,6 +96,10 @@ function voteHint(v: KindVote): string {
   if (v.reason === "isbn_no_subjects") return t("The book catalogue knows the ISBN but files it under no category");
   if (v.source === "isbn") return t("The book catalogue's category of its ISBN (comics carry ISBNs too, so the category decides)");
   if (v.source === "ai") return v.strength === "strong" ? t("The AI's answer, given with high confidence") : t("The AI's answer, not sure enough to decide");
+  if (v.reason === "magazine_title") return t("The name holds the title of a known magazine");
+  if (v.reason === "issn") return t("The file has an ISSN (the number of a periodical) and no ISBN");
+  if (v.reason === "magazine_site") return t("The name holds the tag of a download site that has magazines only");
+  if (v.reason === "magazine_publisher") return t("Its publisher publishes periodicals");
   if (v.reason === "file_text") return t("Its pages hold text, like a book (a scanned comic has none)");
   if (v.reason === "file_scanned") return t("Its pages are pictures only, like a scanned comic");
   return "";
@@ -118,7 +126,7 @@ export function KindEvidenceRow({ item, libraries, onPick, onAskAi }: {
         </span>
       ))}
       {level === "certain" && (
-        <span className="chip chip-small chip-ok" title={t("How many of the three sources (ComicVine, ISBN, AI) agree on what this file is")}>
+        <span className="chip chip-small chip-ok" title={t("How many sources (ComicVine, ISBN, AI, a known magazine title) agree on what this file is; three are certain")}>
           <BadgeCheck size={12} aria-hidden /> {t("certain {n}/{of}", { n: e.decision.certainty, of: e.decision.of })}
         </span>
       )}

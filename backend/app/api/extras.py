@@ -211,7 +211,7 @@ def mark_special(comic_id: PathId, body: SpecialIn, db: Session = Depends(get_db
         raise HTTPException(404, "Comic not found")
     from ..services import magazines
 
-    if magazines.is_magazine(comic):  # a magazine issue: special or regular, no formats (services/magazines.py)
+    if magazines.switchable(db, comic):  # a magazine issue: special or regular, no formats (services/magazines.py)
         if body.format is not None:
             raise HTTPException(400, "A magazine issue takes no format here")
         magazines.set_special(db, comic, body.special)

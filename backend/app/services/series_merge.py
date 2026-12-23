@@ -10,6 +10,7 @@ old id and key with the comics that are still in the target."""
 
 import json
 import logging
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -30,6 +31,7 @@ _SOURCE_FIELDS = ("key", "name", "publisher_id", "year", "cv_volume_id", "cv_iss
                   "name_locked", "releases_json", "universe", "year_locked", "year_locked_by", "name_locked_by")
 FILLED = "_target_filled"  # 0.45: in source_json, the target's fields the merge filled (undo clears them again)
 JOIN = "_join"  # 0.46: in source_json, a "Join runs" merge (it pins like a merge)
+REREAD = "_reread"  # in source_json, what the comics were before a merge that read them anew ({id: values})
 OWN = "_own_place"  # 0.90: in source_json, the source's notes folder that became the target's (``own_files.rehome``)
 
 
@@ -114,9 +116,11 @@ def candidates(db: Session, series: Series, query: str = "", limit: int = 40, *,
             | ({"author": by_author[s.id]} if s.id in by_author else {}) for s in out]
 
 
-def merge(db: Session, source: Series, target: Series, *, by: str | None = None, join: bool = False) -> dict:
-    """Moves everything of ``source`` into ``target`` and deletes ``source``. ValueError with the reason when the
-    two cannot be merged. The caller commits, then writes the sidecars and queues ComicInfo.xml for
+def merge(db: Session, source: Series, target: Series, *, by: str | None = None, join: bool = False,
+          topic: str | None = None) -> dict:
+    """Moves everything of ``source`` into ``target`` and deletes ``source``. ``topic``: the source is a part of the
+    magazine ``target`` filed beside it ("<Title> Extra"): its files become specials or issues of it
+    (``magazines.into_magazine``). ValueError with the reason when the two cannot be merged. The caller commits, then writes the sidecars and queues ComicInfo.xml for
     ``comic_ids``. 0.46 (a merge stays until the user separates it): a
     "Join runs" (``join``, recorded as JOIN for the wording) pins the target exactly like a merge; only the user's
     Undo, "Split by runs" or own edits take it apart."""
@@ -133,6 +137,10 @@ def merge(db: Session, source: Series, target: Series, *, by: str | None = None,
         moved.append([comic.id, comic.series_name])
         comic.series_id = target.id
         comic.series_name = target.name
+    if topic is not None:
+        from .magazines import into_magazine
+
+        snapshot[REREAD] = {str(c.id): into_magazine(c, target.name, topic) for c in comics}
     variants = list(db.scalars(select(VariantCover).where(VariantCover.series_id == source.id)))
     for v in variants:
         v.series_id = target.id  # database only: the files follow on the next tidy-up (variants.follow)
@@ -239,6 +247,23 @@ def merge_many(db: Session, target: Series, source_ids: list[int], *, by: str | 
             "moved": sum(m["moved"] for m in merges), "comic_ids": comic_ids}
 
 
+REREAD_DAYS = 30  # how long the library's page keeps the Undo of a join
+
+
+def reread_merges(db: Session, library_id: int) -> list[dict]:
+    """The joins of magazines (``topic``) of the last ``REREAD_DAYS`` that can still be undone, newest first."""
+    rows = db.scalars(select(SeriesMerge).where(
+        SeriesMerge.library_id == library_id, SeriesMerge.undone_at.is_(None),
+        SeriesMerge.created_at >= utcnow() - timedelta(days=REREAD_DAYS)).order_by(SeriesMerge.id.desc()))
+    out = []
+    for row in rows:
+        source = json.loads(row.source_json)
+        target = db.get(Series, row.target_id)
+        if REREAD in source and target is not None:
+            out.append({"merge_id": row.id, "source": source["name"], "target": target.name})
+    return out
+
+
 def undo(db: Session, merge_id: int, *, by: str | None = None) -> dict:
     """Takes one merge back: the source series comes back (old id when free, old key) with the comics of the merge
     that are still in the target, their old series names and the variant covers. ValueError with the reason."""
@@ -251,6 +276,7 @@ def undo(db: Session, merge_id: int, *, by: str | None = None) -> dict:
     filled = snapshot.pop(FILLED, None) or {}  # merges before 0.45 did not record it
     snapshot.pop(JOIN, None)
     own_path = snapshot.pop(OWN, None)
+    was = snapshot.pop(REREAD, None) or {}
     snapshot = {k: v for k, v in snapshot.items() if k in _SOURCE_FIELDS}
     if db.scalar(select(Series.id).where(Series.library_id == row.library_id, Series.key == snapshot["key"])):
         raise ValueError(KEY_TAKEN)
@@ -267,6 +293,8 @@ def undo(db: Session, merge_id: int, *, by: str | None = None) -> dict:
     for comic in back:
         comic.series_id = source.id
         comic.series_name = names.get(comic.id) or comic.series_name
+        for field, value in (was.get(str(comic.id)) or {}).items():
+            setattr(comic, field, value)
     for vid in json.loads(row.variants_json or "[]"):
         v = db.get(VariantCover, vid)
         if v is not None and v.series_id == row.target_id:

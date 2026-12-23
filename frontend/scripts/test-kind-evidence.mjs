@@ -42,3 +42,12 @@ assert.equal(tentative(vote("isbn", null, "weak", "isbn_no_subjects")), false);
 assert.equal(tentative(vote("file", "book", "weak", "file_text")), false);
 
 console.log("kind evidence: ok");
+{
+  // a known magazine title is shown and explains the proposal; a name like an issue's alone is not worth a chip
+  const vote = (reason, strength = "strong", source = "name") => ({ source, kind: "magazine", strength, reason });
+  const titled = { votes: [vote("magazine_title")], decision: decision({ kind: "magazine", certainty: 1, followed: true }) };
+  assert.equal(showsEvidence(titled), true);
+  assert.equal(certainty(titled.decision), "certain");
+  assert.equal(showsEvidence({ votes: [vote("name_magazine", "weak")], decision: decision() }), false);
+  assert.equal(showsEvidence({ votes: [vote("issn", "weak", "issn")], decision: decision() }), true);
+}

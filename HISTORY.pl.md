@@ -7,7 +7,17 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Features
+- Dump lepiej rozpoznaje czasopisma: wydania krajowe („Tytuł UK 187”), nazwy miesięcy, pory roku, numery edycji i dopiski stron z plikami. Znakiem jest też ISSN, strona z czasopismami albo wydawca prasy.
+- Lista znanych tytułów czasopism rozstrzyga bez AI. Tytuły, które wydają też bookaziny, na przykład Retro Gamer, są zawsze czasopismami, niezależnie od reszty nazwy. Własne tytuły dodasz w Pliki i dyski → Własne słowa do nazw plików i tagów; czasopisma z Twojej biblioteki są znane bez tego.
+- Wydania specjalne i bookaziny mają na stronie czasopisma osobną sekcję, nazwane są tematem, a strona i karta liczą je oddzielnie od zwykłych numerów. Numery pokazują miesiąc okładki słownie, a „01” i „1” to ten sam numer.
+- Karta czasopisma w Dumpie pokazuje „Numer 187 · 2018” albo „Wydanie specjalne” z tematem, a jedno kliknięcie przełącza między nimi.
+- Wydania specjalne i numery zapisane jako osobne czasopisma („Example Weekly The Book of Bikes” obok „Example Weekly”) są wypisane na stronie biblioteki czasopism razem z tym, czym stanie się każdy plik. Dołączasz zaznaczone, każde dołączenie można cofnąć przez 30 dni, a „Zostaw osobno” kończy pytanie.
+
 ### Fixes
+- Czasopisma w Dumpie nie są już sprawdzane jak komiksy: bez szukania zebranych zeszytów, runów i danych z ComicVine. Pliki, na których takie szukanie się nie powiodło, zostaną raz poprawione po aktualizacji.
+- Nazwa strony z plikami nie jest już proponowana jako tytuł ani seria pliku.
+- Dodatek do czegoś innego („dodatek do kursu nr 1”) nie jest już brany za czasopismo.
 - „Serie i ich runy”: run jednego scenarzysty rozłożony na kilka woluminów nie zabiera już książki, której własna lista zebranych zeszytów wskazuje inny run, i nie zostawia tomów z linii tego scenarzysty. Gdy pierwsza seria runu zawiera pliki innego runu, grupa jest oznaczona „najpierw sprawdź”.
 - „Serie i ich runy”: omnibus, który zbiera dwa woluminy tytułu, nigdy nie jest pewną propozycją.
 - Powiadomienie o nowej wersji działa: codzienne sprawdzanie nie dostawało wcześniej odpowiedzi z GitHuba.

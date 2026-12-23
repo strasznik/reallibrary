@@ -84,7 +84,8 @@ def _edited(item) -> set[str]:
     ("Fahrenheit 451", {"generic": True}, None),
     ("Batman 012 (2016)", {"generic": True}, None),
     ("Linux. Biblia. Wydanie X", {"generic": True}, None),
-    ("Retro Gamer 118th Anniversary", {}, None),
+    ("Retro Gamer 118th Anniversary", {}, ("Retro Gamer", None, True)),  # every file of this title is a magazine
+    ("CHIP 118th Anniversary", {}, None),
 ])
 def test_detection(text, kw, expected):
     guess = magazines.parse(text, **kw)
@@ -169,7 +170,8 @@ def test_a_name_hint_in_dump_books_is_proposed_as_a_magazine_and_accepted_withou
         assert magazines.HINT in _edited(item) and magazines.hinted(db, item)
         assert Path(item.dest_path) == Path(mags.path) / "Linux Magazine" / "2024" / "Linux Magazine 137 (2024).epub"
         assert item.message is None  # not "a book in the wrong library"
-        assert _item_dict(item, comic, db)["magazine"] == {"hint": True, "special": False, "month": None}
+        assert _item_dict(item, comic, db)["magazine"] == {"hint": True, "special": False, "month": None,
+                                                             "edition": None}
         assert not comicvine_applies(comic) or comic.library.is_dump  # a Dump e-book: never ComicVine anyway
 
         organizer.apply_item(db, item)
@@ -447,7 +449,7 @@ def test_tidy_up_keeps_the_magazine_layout(libs):
 def test_dump_proposals_are_refreshed_once_more_after_the_magazine_date_fix():
     from app.services import dump_repropose
 
-    assert dump_repropose.PASS_KEY == "dump_repropose_2026_11_19"  # Dump/Magazines proposals made as issue 2025
+    assert dump_repropose.PASS_KEY == "dump_repropose_2026_12_22"  # the titles and specials of magazine_titles.json
 
 
 # --- 0.90 fixes -------------------------------------------------------------------------------------------

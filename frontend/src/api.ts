@@ -602,6 +602,8 @@ export interface SeriesSummary {
   end_year?: number | null;
   ongoing?: boolean;
   count: number;
+  /** specials among them (a magazine's card: "12 issues, 3 specials") */
+  special_count?: number;
   read_count: number;
   in_progress: boolean;
   formats: Format[];
@@ -656,6 +658,25 @@ export interface JoinRuns {
   series: SeriesBrief[];
 }
 
+/** What a file becomes when its series joins the magazine it belongs to. */
+export interface JoinedFile {
+  id: number;
+  file: string;
+  special: boolean;
+  number: string | null;
+  title: string | null;
+  year: number | null;
+  month: number | null;
+}
+
+/** A series of a Magazines library that belongs to another one there (``/libraries/{id}/magazines-to-join``). */
+export interface MagazineToJoin {
+  id: number;
+  name: string;
+  target: { id: number; name: string };
+  items: JoinedFile[];
+}
+
 export interface SeriesDetail {
   /** 0.90: the user's own notes or files exist (admins; database only) */
   has_notes?: boolean;
@@ -667,6 +688,8 @@ export interface SeriesDetail {
   same_label?: boolean;
   library_id: number;
   library_kind: LibraryKind;
+  /** the magazine this one is a part of by its name ("Example Weekly Extra"), offered to the admin */
+  parent_magazine?: { id: number; name: string; topic: string; items: JoinedFile[] } | null;
   /** 0.76: the header cover: the item the user chose as the series cover, else the first one */
   cover_url?: string | null;
   /** 0.76: the item chosen as the series cover (null: automatic, the first in series order) */
@@ -1031,7 +1054,7 @@ export interface DumpItem {
   /** a ZIP/RAR/7Z in Dump/Books that goes with the Dump book of the same name (moved along on its accept) */
   book_attachment?: DumpBookAttachment | null;
   /** a proposal going to Magazines; ``hint``: by its name only (confirmed on accept) */
-  magazine?: { hint: boolean; special: boolean; month: number | null } | null;
+  magazine?: { hint: boolean; special: boolean; month: number | null; edition?: string | null } | null;
   /** 1.4 (was 1.3's book_reason): what each source says the file is, the decision and its certainty, and whether
    * the card offers "Ask the AI" (backend services/kind_evidence.py); null once the user chose library or format */
   kind_evidence?: KindEvidence | null;
@@ -1389,6 +1412,7 @@ export interface Settings {
   extra_book_tags: string[];
   extra_publisher_aliases: string[];
   extra_non_publishers: string[];
+  extra_magazine_titles: string[];
   /** read only: the shipped entries each overlay adds to (by the overlay's key) */
   shipped_lists?: Record<string, string[]>;
   /** read only: the install language ("en" | "pl"): names on disk and the AI's book tags; never changes */

@@ -94,7 +94,7 @@ def get_comic(comic_id: PathId, db: Session = Depends(get_db), user: User = Depe
         "extras": bool(comic.library and not comic.library.is_dump and comic.library.kind in variants.EXTRAS_KINDS
                        and comic.series_id),
         # a magazine issue may be switched between special and regular by hand (services/magazines.py)
-        "special_switch": bool(user.is_admin and comic.library and magazines.is_magazine(comic)),
+        "special_switch": bool(user.is_admin and comic.library and magazines.switchable(db, comic)),
         "reader_stats": _reader_stats(db, comic, user),
         # 0.76: may this item be its series' cover ("Set as series cover"), and is it now (None: not an item of one)
         "series_cover": series_cover.state(series, comic, items=sum(

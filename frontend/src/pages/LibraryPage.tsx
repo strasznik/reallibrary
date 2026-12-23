@@ -20,6 +20,7 @@ import { ArticleLibrary } from "../components/Articles";
 import { WatchLaterLibrary } from "../components/WatchLater";
 import { ComicCard, Empty, Grid, PublisherCard, SeriesCard, TitleCard } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
+import MagazinesToJoin from "../components/MagazinesToJoin";
 import { useShelves } from "../components/Shelves";
 import { useRun, useToast } from "../components/Toast";
 import { SHELF_STATUSES, STATUS_LABELS } from "../reading";
@@ -659,6 +660,7 @@ function ComicLibraryPage() {
           </Grid>
         ))}
 
+      {view === "series" && user.is_admin && library?.kind === "magazine" && <MagazinesToJoin libraryId={library.id} />}
       {view === "series" &&
         (seriesQuery.isLoading ? (
           <div className="page-loading" />

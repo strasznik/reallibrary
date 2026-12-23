@@ -868,7 +868,10 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
         kept = next((lib for lib in libs if lib.id == item.library_id), None)
         if kept is not None and kept.kind != want_kind and decide(db, comic).conflict:
             target = kept
-    own_series = comic.series_name or Path(comic.file_name).stem
+    from .magazines import is_site_tag
+
+    # a download-site tag inside the file ("example-site.net") is neither a series nor a title
+    own_series = (None if is_site_tag(comic.series_name) else comic.series_name) or Path(comic.file_name).stem
     typed = "series_name" in locked_fields(comic)  # the user typed the comic's series name: their spelling
     named = not (target is not None and target.kind not in NAMED_KINDS)
     if not typed and named and bare_line(own_series):
@@ -895,7 +898,7 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
         "number": comic.number or (line_number if line else None) or omnibus_number,
         "year": comic.year,
         "format": comic.format,
-        "title": comic.title or (line_title if line else None),
+        "title": (None if is_site_tag(comic.title) else comic.title) or (line_title if line else None),
     }
     if (omnibus_name or own_format(comic.format, comic.original_name or comic.file_name) == FMT_OMNIBUS) \
             and target is not None and target.kind == KIND_COMIC \
@@ -1125,7 +1128,10 @@ UNPACK_PENDING = "Waiting to be unpacked: this ZIP holds comics or books"
 
 
 def refresh_destination(db: Session, item: OrganizeItem) -> None:
+    from .magazines import settle
+
     fit_library_to_book(db, item)
+    settle(db, item, db.get(Comic, item.comic_id))  # a file going to Magazines is an issue, no collected edition
     fit_format_to_library(db, item)
     comic = db.get(Comic, item.comic_id)
     dest = build_destination(db, item, comic) if comic else None

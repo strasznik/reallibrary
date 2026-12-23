@@ -61,4 +61,20 @@ assert.deepEqual(
   assert.equal(missingInGroup(groups, 5, 0), true); // before every owned issue: the first group
   assert.equal(missingInGroup([[null], ["3"]], 4, 1), true);
 }
+{
+  const { coverMonth, issueFacts, issueNumber } = magazine;
+  // "01" and "1" are one number; a double issue and a dated weekly keep their meaning
+  assert.deepEqual(["01", "1", "187", "007-008", "2024-11-16", "12a", "", null].map(issueNumber), ["1", "1", "187", "7-8", "2024-11-16", "12a", "", ""]);
+  assert.equal(coverMonth({ number: "5", year: 2024, month: 5 }, "en-GB"), "May 2024");
+  assert.equal(coverMonth({ number: "5", year: 2024, month: 5 }, "pl-PL"), "maj 2024");
+  assert.equal(coverMonth({ number: "2024-11-16", year: 2024, month: 11 }, "en-GB"), "16 November 2024");
+  assert.equal(coverMonth({ number: "5", year: 2024, month: null }, "en-GB"), "2024");
+  assert.equal(coverMonth({ number: "5", year: null, month: 5 }, "en-GB"), "");
+  const mark = { hint: true, special: false, month: null };
+  assert.deepEqual(issueFacts({ number: "0187", year: 2018, title: null, magazine: mark }), { special: false, number: "187", date: "2018", topic: "" });
+  assert.deepEqual(issueFacts({ number: null, year: 2023, title: " The Joystick Years ", magazine: { ...mark, special: true, month: 8 } }),
+    { special: true, number: "", date: "08/2023", topic: "The Joystick Years" });
+  assert.equal(issueFacts({ number: "2024-11-16", year: 2024, title: null, magazine: { ...mark, month: 11 } }).date, "");
+  assert.equal(issueFacts({ number: "1", year: 2023, title: null, magazine: null }), null);
+}
 console.log("magazine: ok");

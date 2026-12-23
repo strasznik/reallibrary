@@ -4359,6 +4359,12 @@ tr.clickable {
   align-items: center;
   padding: 0.4rem 0.6rem;
 }
+/* a magazine's special: its topic is a sentence, not a number */
+@media (min-width: 641px) {
+  .dump-member.has-topic {
+    grid-template-columns: auto 36px minmax(0, 1fr) min(18rem, 28vw) auto;
+  }
+}
 .dump-member + .dump-member {
   border-top: 1px solid var(--border);
 }
@@ -4438,6 +4444,9 @@ tr.clickable {
   }
   .dump-member-number {
     max-width: 8rem;
+  }
+  .has-topic > .dump-member-number {
+    max-width: none;
   }
   .dump-split {
     padding-left: 0.45rem;
@@ -4955,6 +4964,35 @@ tr.clickable {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-elev);
+}
+/* a magazine's specials: a block of their own under the numbered issues (series page) */
+.magazine-specials {
+  padding: 1rem 1.1rem 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elev);
+}
+.magazine-specials .group-title {
+  align-items: center;
+  margin-bottom: 0.3rem;
+}
+/* the text takes a line of its own on a phone, the buttons go under it */
+.parent-magazine {
+  margin-bottom: 0.8rem;
+}
+.parent-magazine > .grow {
+  flex: 1 1 16rem;
+}
+.magazines-to-join {
+  margin-bottom: 1.2rem;
+}
+.magazines-to-join-files {
+  margin: 0;
+  padding-left: 1.6rem;
+}
+.magazine-chip {
+  max-width: 100%;
+  white-space: normal;
 }
 /* 0.48: the drop dialog's "Add to the series ... as:" choice and the per-file number and year */
 .drop-as {

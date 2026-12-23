@@ -18,6 +18,10 @@ Strong votes (each one alone is enough):
 * **The AI** (``ai``): one short question about the file (``dump_kind_check``); strong from ``AI_STRONG``
   confidence on.
 
+* **A known magazine title** in the file's name or its embedded title (``name``, ``magazine_votes``), or two hints of a
+  periodical together (an ISSN without an ISBN, a magazine-only download site, a publisher of periodicals, a name
+  like an issue's). It needs no network; ``_weigh`` says who wins when the catalogue or ComicVine disagrees.
+
 Weak votes (shown, never deciding more than the rules before 1.4 did): the file's own evidence (the text layer of a
 sampled PDF, ``text_pdf.reads_as_book``; the file type), the Dump hint folder, artbook words and magazine-like names.
 
@@ -36,7 +40,7 @@ database only; the network sources store their answers first (``isbn_cache``, ``
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -64,6 +68,10 @@ FILE_ARCHIVE = "file_archive"  # a comic archive (CBZ, CBR, CB7, CBT)
 FOLDER = "folder"  # a Dump hint folder
 NAME_ARTBOOK = "name_artbook"
 NAME_MAGAZINE = "name_magazine"
+MAGAZINE_TITLE = "magazine_title"  # the name holds a known magazine title (strong)
+ISSN = "issn"  # an ISSN printed in a file that has no ISBN
+MAGAZINE_SITE = "magazine_site"  # the tag of a download site that has magazines only
+MAGAZINE_PUBLISHER = "magazine_publisher"  # a publisher of periodicals
 
 AMBIGUOUS_EXTS = frozenset({".pdf", ".epub", ".kepub", ".cbz", ".cbr", ".cb7", ".cbt"})
 COMIC_ARCHIVE_EXTS = frozenset({".cbz", ".cbr", ".cb7", ".cbt", ".zip", ".rar", ".7z", ".tar"})
@@ -120,7 +128,9 @@ def combine(votes: list[Vote]) -> Decision:
     fam, group = next(iter(by_family.items()))
     kind = KIND_MANGA if any(v.kind == KIND_MANGA for v in group) else fam
     sources = tuple(dict.fromkeys(v.source for v in group))
-    return Decision(kind=kind, certainty=len(sources), sources=sources)
+    # the name and the hints of a periodical count as one source, whatever how many of them speak
+    asked = sum(1 for s in sources if s in STRONG_SOURCES)
+    return Decision(kind=kind, certainty=min(len(STRONG_SOURCES), asked + (len(sources) > asked)), sources=sources)
 
 
 def weak_disagree(votes: list[Vote]) -> bool:
@@ -263,7 +273,7 @@ def file_votes(comic: Comic, path: Path) -> list[Vote]:
     """What the file itself says (weak): its pages' text layer, its type, its folder, its name."""
     from .books import file_ext
     from .scanner import ARTBOOK_WORDS
-    from .text_pdf import TEXT_PAGE_CHARS, _magazine_name, reads_as_book
+    from .text_pdf import TEXT_PAGE_CHARS, reads_as_book
 
     out: list[Vote] = []
     folder = hint_folder(comic.library, path)
@@ -281,9 +291,54 @@ def file_votes(comic: Comic, path: Path) -> list[Vote]:
         out.append(Vote("file", KIND_BOOK, WEAK, FILE_EBOOK))
     if ARTBOOK_WORDS.search(path.stem):
         out.append(Vote("name", KIND_ARTBOOK, WEAK, NAME_ARTBOOK))
-    elif _magazine_name(path.name):
-        out.append(Vote("name", KIND_MAGAZINE, WEAK, NAME_MAGAZINE))
+    else:
+        out += magazine_votes(comic, path)
     return out
+
+
+def magazine_votes(comic: Comic, path: Path) -> list[Vote]:
+    """What says "a periodical" without asking anyone. A known title in the name is strong (services/magazines.py).
+    The others are hints, one of them never enough: a name like "<something> nr 3", an ISSN in a file without an ISBN
+    (a book of a numbered series has both), the tag of a magazine-only download site, a publisher of periodicals; two
+    different ones together are strong."""
+    from . import magazines
+    from .data_lists import shipped
+    from .filename_parser import series_key
+    from .text_pdf import _magazine_name
+
+    guess = magazines.detect(comic, generic=(comic.file_ext or path.suffix).lower() not in COMIC_ARCHIVE_EXTS)
+    if magazines.by_title(guess) or (guess is not None and guess.always):
+        return [Vote("name", KIND_MAGAZINE, STRONG, MAGAZINE_TITLE)]
+    out = []
+    if guess is not None or _magazine_name(path.name):
+        out.append(Vote("name", KIND_MAGAZINE, WEAK, NAME_MAGAZINE))
+    if (stored(comic).get("issn") or comic.issn) and not comic.isbn:
+        out.append(Vote("issn", KIND_MAGAZINE, WEAK, ISSN))
+    said = "".join(ch for text in (comic.original_name, comic.file_name, comic.title, comic.series_name)
+                   for ch in (text or "").lower() + " " if ch.isalnum() or ch == " ")
+    if any(site in said for site in magazines.MAGAZINE_SITES):
+        out.append(Vote("site", KIND_MAGAZINE, WEAK, MAGAZINE_SITE))
+    if comic.publisher_name and series_key(comic.publisher_name) in {
+            series_key(p) for p in shipped("magazine_titles").publishers}:
+        out.append(Vote("publisher", KIND_MAGAZINE, WEAK, MAGAZINE_PUBLISHER))
+    return [replace(v, strength=STRONG) for v in out] if len(out) > 1 else out
+
+
+def _weigh(comic: Comic, found: list[Vote], own: list[Vote]) -> list[Vote]:
+    """Whose word counts more when a known magazine title and another strong source disagree. A title every file of
+    which is a magazine: the others are only shown (a bookazine may have an ISBN and a book's record). Any other title
+    or hint: the catalogue and ComicVine win, and the title is only shown."""
+    if not any(v.kind == KIND_MAGAZINE and v.strength == STRONG for v in own):
+        return found + own
+    from . import magazines
+
+    others = [v for v in found if v.strength == STRONG and v.kind not in (None, KIND_MAGAZINE)]
+    guess = magazines.detect(comic, generic=(comic.file_ext or "") not in COMIC_ARCHIVE_EXTS) if others else None
+    if guess is not None and guess.always:
+        return [replace(v, strength=WEAK) if v in others else v for v in found] + own
+    if any(v.source in ("isbn", "comicvine") for v in others):
+        own = [replace(v, strength=WEAK) if v.kind == KIND_MAGAZINE else v for v in own]
+    return found + own
 
 
 def votes(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | None = None) -> list[Vote]:
@@ -295,7 +350,7 @@ def votes(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | No
 
     path = path or Path(comic.path)
     found = [comicvine_vote(db, comic), isbn_vote(db, isbn or comic.isbn, file_ext(path.name)), ai_vote(comic)]
-    return [v for v in found if v is not None] + file_votes(comic, path)
+    return _weigh(comic, [v for v in found if v is not None], file_votes(comic, path))
 
 
 def decide(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | None = None) -> Decision:

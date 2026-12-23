@@ -24,9 +24,8 @@ from ..models import Comic, Library, OrganizeItem
 log = logging.getLogger(__name__)
 
 JOB = "dump_repropose"
-# a new key = one more pass after the update (here: magazine names like "Zine Monthly 2025.12" = issue 12 of 2025,
-# not number 2025)
-PASS_KEY = "dump_repropose_2026_11_19"
+# a new key = one more pass after the update (here: the magazine titles and specials of ``magazine_titles.json``)
+PASS_KEY = "dump_repropose_2026_12_22"
 # the user's own choices that keep a proposal out of this pass (the library, the name); ``keep_library`` comes with
 # a user's library pick ("this book belongs in Comics")
 OWNER_FIELDS = frozenset({"library_id", "series", "title", "keep_library"})

@@ -225,6 +225,7 @@ def bootstrap() -> None:
     _omnibus_formats()  # 0.70: before any job runs (a scan reads the sidecars it rewrites)
     _annual_formats()  # 1.7: likewise
     _one_shot_issues_once()  # before the run choices: the matcher reads the formats
+    _magazine_ocr_once()  # before any job runs: no page of a magazine is read for collected issues
     _run_choices_once()  # 1.7: before any job runs (an accept reads the answers)
     # With watching on, one startup pass catches changes made while the app was down.
     jobs.start(initial_scan=bool(watch) and not pending and not scheduled_scan)
@@ -391,6 +392,29 @@ def _one_shot_issues_once() -> None:
                 write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(ids)))))
     except Exception:  # a format fix never stops the app
         log.exception("Cannot fix the one-shot formats")
+
+
+def _magazine_ocr_once() -> None:
+    """Magazines an older version searched for collected issues lose that status (services/magazines.py). Once."""
+    from sqlalchemy import select
+
+    from .models import Comic
+    from .services import magazines
+    from .services.tags import write_sidecars
+
+    key = "magazine_collected_status"
+    try:
+        with session_scope() as db:
+            done = settings_store.get_setting(db, "_startup_passes_done") or []
+            if key in done:
+                return
+            ids = magazines.clear_collected(db)
+            settings_store.set_setting(db, "_startup_passes_done", done + [key])
+        if ids:
+            with session_scope() as db:
+                write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(ids)))))
+    except Exception:  # never stops the app
+        log.exception("Cannot clear the collected-issues status of the magazines")
 
 
 def _run_choices_once() -> None:

@@ -9,7 +9,17 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- The Dump recognises magazines better: country editions ("Title UK 187"), month names, seasons, editions and names left by download sites. An ISSN, a magazine site or a periodical's publisher counts as a sign too.
+- A list of known magazine titles decides without the AI. Titles that also publish bookazines, such as Retro Gamer, are always magazines, whatever the rest of the name says. Add your own titles in Files and disks → Own words for file names and tags; magazines already in your library are known without it.
+- Special issues and bookazines have their own section on a magazine's page, named by topic, and the page and the card count them apart from the numbered issues. Issues show the cover month in words, and "01" and "1" are the same issue.
+- The Dump card of a magazine says "Issue 187 · 2018" or "Special" with its topic, and one click switches between the two.
+- Specials and issues that were filed as magazines of their own ("Example Weekly The Book of Bikes" beside "Example Weekly") are listed on the magazine library's page with what each file becomes. You join the ones you tick, every join can be undone for 30 days, and "Keep separate" stops the question.
+
 ### Fixes
+- Magazines in the Dump are no longer searched for collected issues, runs or ComicVine data like a comic book. Files that failed such a search are corrected once after the update.
+- The name of a download site is no longer proposed as the title or the series of a file.
+- A supplement to something else ("supplement to a course no. 1") is no longer taken for a magazine.
 - "Series and their runs": one writer's run over several volumes no longer takes a book whose own list of collected issues names another run, and no longer leaves volumes of the writer's line behind. When the run's first series holds files of another run, the group is a "check first".
 - "Series and their runs": an omnibus that collects two volumes of a title is never a certain proposal.
 - The notice about a new version works: the daily check found no answer on GitHub before.

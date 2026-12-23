@@ -4,10 +4,45 @@
 // accepts it like any proposal (0.79: no extra confirm) or sends it back to Books. Pure helpers, checked by
 // scripts/test-magazine.mjs.
 
+/** A dated weekly's number is its cover date ("2024-11-16", 0.90): it sorts by date, never as issue 2024. */
+const ISSUE_DAY = /^\d{4}-\d{2}-(\d{2})$/;
+
 export interface MagazineMark {
   hint: boolean;
   special: boolean;
   month: number | null;
+  edition?: string | null;
+}
+
+/** An issue number as people say it: "01" -> "1", "007-008" -> "7-8"; a dated weekly's date ("2024-11-16") stays
+ *  (backend ``magazines.plain_number``). */
+export function issueNumber(number: string | null | undefined): string {
+  const n = (number ?? "").trim();
+  if (ISSUE_DAY.test(n) || !/^\d+(-\d+)?$/.test(n)) return n;
+  return n.split("-").map((p) => String(parseInt(p, 10))).join("-");
+}
+
+/** The cover date in words for the series page: "May 2024", "16 November 2024" for a dated weekly, else the year. */
+export function coverMonth(c: { number?: string | null; year?: number | null; month?: number | null }, locale: string): string {
+  const day = ISSUE_DAY.exec(c.number ?? "")?.[1];
+  if (!c.year) return "";
+  if (!c.month) return String(c.year);
+  const date = new Date(Date.UTC(c.year, c.month - 1, day ? Number(day) : 1));
+  return new Intl.DateTimeFormat(locale, { timeZone: "UTC", month: "long", year: "numeric", ...(day ? { day: "numeric" } : {}) }).format(date);
+}
+
+/** What a Dump card says the file is: a special with its topic, an issue with its number and date, or nothing known. */
+export function issueFacts(item: { number?: string | null; year?: number | null; title?: string | null; magazine?: MagazineMark | null }):
+  { special: boolean; number: string; date: string; topic: string } | null {
+  const m = item.magazine;
+  if (!m) return null;
+  const dated = ISSUE_DAY.test(item.number ?? "");
+  return {
+    special: m.special,
+    number: m.special ? "" : issueNumber(item.number),
+    date: dated ? "" : coverDate(item.year, m.month),
+    topic: item.title?.trim() ?? "",
+  };
 }
 
 /** The Books library a "Not a magazine" click sends the file to: the first one in the libraries' order. */
@@ -20,9 +55,6 @@ export function coverDate(year: number | null | undefined, month: number | null 
   if (!year) return "";
   return month ? `${String(month).padStart(2, "0")}/${year}` : String(year);
 }
-
-/** A dated weekly's number is its cover date ("2024-11-16", 0.90): it sorts by date, never as issue 2024. */
-const ISSUE_DAY = /^\d{4}-\d{2}-(\d{2})$/;
 
 /** The series page: a magazine's issues by number, then by cover date (a dated issue without a number by its date). */
 export function sortIssues<T extends { number?: string | null; year?: number | null; month?: number | null; id: number }>(items: T[]): T[] {
