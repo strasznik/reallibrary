@@ -157,7 +157,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     owner = bool(params.get("owner"))
     providers = providers_for(db)
     if not providers:
-        return "No AI configured or switched on (Admin -> Settings -> AI)"
+        return "No AI configured or switched on (Admin -> Metadata and AI)"
     chain = ProviderChain(providers)
     if owner:
         ids = [int(i) for i in params.get("author_ids") or [] if isinstance(i, int)]

@@ -94,7 +94,7 @@ export function SaveAddress({ fetch, onSaved }: { fetch: boolean; onSaved: (arti
           <BookmarkPlus size={16} /> {t("Save")}
         </button>
       </div>
-      {!fetch && <InactiveReason why={t("Fetching pages is switched off (Admin → Settings → Fetch saved pages and their pictures)")} />}
+      {!fetch && <InactiveReason why={t("Fetching pages is switched off (Admin → Libraries → Articles and YouTube)")} />}
       {duplicate && (
         <div className="alert small row gap-s wrap center-v">
           <span className="grow">{duplicate.message}</span>

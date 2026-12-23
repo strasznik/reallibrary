@@ -1,4 +1,4 @@
-// 0.46: Admin -> Settings, "What these settings do now": a few short lines recomputed from the settings the
+// 0.46: Admin -> Overview, "What works now": a few short lines recomputed from the settings the
 // page already has, and the list of automatic work with what starts each job. Pure functions (no React, no
 // i18n import: `t` is passed in), so scripts/test-settings-summary.mjs runs them under Node.
 import type { AiProviderEntry, Settings } from "./api";
@@ -202,7 +202,7 @@ export function settingsSummary(
   // 3. web search
   if (!f.searching.length && f.awaitingService.length) {
     // not "off": they wait for the service
-    out.push({ text: t("Web search: {names} use the web search service, but it is not set up (Settings → AI → Web search for providers without their own).", { names: f.awaitingService.map((p) => p.label).join(", ") }), warn: true });
+    out.push({ text: t("Web search: {names} use the web search service, but it is not set up (Metadata and AI → Web search for providers without their own).", { names: f.awaitingService.map((p) => p.label).join(", ") }), warn: true });
   } else if (!f.capable.length) {
     out.push({ text: t("Web search: no switched-on AI provider can search the web (a local model only through a web search service: SearXNG or Brave Search).") });
   } else if (!f.searching.length) {
@@ -246,19 +246,15 @@ export function settingsSummary(
     out.push({ text: t("ComicVine requests per 10 minutes ({w}) is above the hourly limit ({h}): the hourly limit applies.", { w: s.comicvine_window_total ?? 25, h: f.hourly }), warn: true });
   if (s.default_language && !s.detect_language_ocr)
     out.push({ text: t("“When OCR is not sure” has no effect while the language detection by OCR is off (except “Detect again” in Diagnostics)."), warn: true });
-  if (s.watch_force_polling && !s.watch_enabled)
-    out.push({ text: t("“Check the folders every so often” has no effect while “Detect new files automatically” is off."), warn: true });
-  if (s.auto_tidy_folders && !s.auto_disk_cleanup)
-    out.push({ text: t("“…and move files into their template folders” has no effect while the daily cleanup is off (Disk and cache)."), warn: true });
   return out;
 }
 
-/** 0.74: one chip of "What works now" (Admin -> Settings, on top): a short state, and where it is set */
+/** 0.74: one chip of "What works now" (Admin -> Overview, on top): a short state, and where it is set */
 export interface StatusChip {
   id: "ai" | "comicvine" | "dump" | "trash" | "backup";
   text: string;
   warn?: boolean;
-  /** the address of its setting (an anchor of Admin -> Settings, or another Admin tab) */
+  /** the address of its setting (an Admin page with its anchor) */
   to: string;
 }
 
@@ -268,44 +264,44 @@ export function statusChips(s: Settings, t: Translate, now: number, time: (epoch
   const f = facts(s);
   const chips: StatusChip[] = [];
   // the AI: the switched-on providers in their order (the first is used, the next ones are the fallback)
-  if (!s.ai_providers.length) chips.push({ id: "ai", text: t("AI: none set up"), to: "#ai" });
-  else if (!f.enabled.length) chips.push({ id: "ai", text: t("AI: every provider switched off"), warn: true, to: "#ai" });
+  if (!s.ai_providers.length) chips.push({ id: "ai", text: t("AI: none set up"), to: "/admin/metadata#ai" });
+  else if (!f.enabled.length) chips.push({ id: "ai", text: t("AI: every provider switched off"), warn: true, to: "/admin/metadata#ai" });
   else {
     const names = f.enabled.map((p) => p.label).join(" → ");
-    chips.push(s.auto_ai_fill ? { id: "ai", text: t("AI: {names}", { names }), to: "#ai" } : { id: "ai", text: t("AI: {names} (does not fill new items)", { names }), to: "#ai" });
+    chips.push(s.auto_ai_fill ? { id: "ai", text: t("AI: {names}", { names }), to: "/admin/metadata#ai" } : { id: "ai", text: t("AI: {names} (does not fill new items)", { names }), to: "/admin/metadata#ai" });
   }
   // ComicVine
   const state = s.comicvine_state;
-  if (!f.hasKey) chips.push({ id: "comicvine", text: t("ComicVine: no key"), to: "#comicvine" });
-  else if (state?.key_rejected) chips.push({ id: "comicvine", text: t("ComicVine: key rejected"), warn: true, to: "#comicvine" });
-  else if (state?.paused_until) chips.push({ id: "comicvine", text: t("ComicVine: paused until {time}", { time: time(state.paused_until) }), warn: true, to: "#comicvine" });
-  else if (s.comicvine_auto) chips.push({ id: "comicvine", text: t("ComicVine: automatically"), to: "#comicvine" });
-  else chips.push({ id: "comicvine", text: t("ComicVine: only by hand"), to: "#comicvine" });
+  if (!f.hasKey) chips.push({ id: "comicvine", text: t("ComicVine: no key"), to: "/admin/metadata#catalogues" });
+  else if (state?.key_rejected) chips.push({ id: "comicvine", text: t("ComicVine: key rejected"), warn: true, to: "/admin/metadata#catalogues" });
+  else if (state?.paused_until) chips.push({ id: "comicvine", text: t("ComicVine: paused until {time}", { time: time(state.paused_until) }), warn: true, to: "/admin/metadata#catalogues" });
+  else if (s.comicvine_auto) chips.push({ id: "comicvine", text: t("ComicVine: automatically"), to: "/admin/metadata#catalogues" });
+  else chips.push({ id: "comicvine", text: t("ComicVine: only by hand"), to: "/admin/metadata#catalogues" });
   // the follow-up of a Dump accept
   if (s.dump_accept_follow_up === false) {
     const held = s.held_follow_up;
     chips.push({
       id: "dump",
       text: held ? t("Dump: follow-up jobs at night ({n} waiting)", { n: held.comics ?? "…" }) : t("Dump: follow-up jobs at night"),
-      to: "#dump",
+      to: "/admin/files#new-files",
     });
-  } else chips.push({ id: "dump", text: t("Dump: follow-up jobs right after an accept"), to: "#dump" });
+  } else chips.push({ id: "dump", text: t("Dump: follow-up jobs right after an accept"), to: "/admin/files#new-files" });
   // the trash
   const keep = s.trash_retention_days;
-  chips.push({ id: "trash", text: keep > 0 ? (keep === 1 ? t("Trash: 1 day") : t("Trash: {n} days", { n: keep })) : t("Trash: emptied only by hand"), to: "#trash" });
+  chips.push({ id: "trash", text: keep > 0 ? (keep === 1 ? t("Trash: 1 day") : t("Trash: {n} days", { n: keep })) : t("Trash: emptied only by hand"), to: "/admin/files#trash" });
   // the last backup
   // the server stores its local time without a zone (backup.py: datetime.now()); read as the browser's local time, the
   // same zone at home
   const last = s.last_backup_at ? Date.parse(s.last_backup_at) / 1000 : NaN;
-  if (s.auto_backup_days <= 0) chips.push({ id: "backup", text: t("Backup: automatic backups off"), warn: true, to: "/admin/backups" });
-  else if (!Number.isFinite(last)) chips.push({ id: "backup", text: t("Backup: none yet"), warn: true, to: "/admin/backups" });
+  if (s.auto_backup_days <= 0) chips.push({ id: "backup", text: t("Backup: automatic backups off"), warn: true, to: "/admin/system#backups" });
+  else if (!Number.isFinite(last)) chips.push({ id: "backup", text: t("Backup: none yet"), warn: true, to: "/admin/system#backups" });
   else {
     const days = Math.max(0, Math.floor((now - last) / 86400));
     chips.push({
       id: "backup",
       text: days === 0 ? t("Backup: today") : days === 1 ? t("Backup: 1 day ago") : t("Backup: {n} days ago", { n: days }),
       warn: days > s.auto_backup_days + 1,
-      to: "/admin/backups",
+      to: "/admin/system#backups",
     });
   }
   return chips;
@@ -319,7 +315,7 @@ export interface AutoJob {
   state: string;
   /** switched on, but it cannot run: why ("" = nothing in the way) */
   blocked?: string;
-  /** the Admin tab where it is set ("" = this page) */
+  /** the Admin page where it is set */
   where?: string;
   whereLabel?: string;
 }
@@ -448,7 +444,7 @@ export function automaticWork(s: Settings, t: Translate): AutoJob[] {
       trigger: t("by the schedule"),
       on: s.auto_backup_days > 0,
       state: s.auto_backup_days > 0 ? t("every {n} days", { n: s.auto_backup_days }) : off,
-      where: "/admin/backups",
+      where: "/admin/system#backups",
       whereLabel: t("Backups"),
     },
     {
@@ -456,24 +452,24 @@ export function automaticWork(s: Settings, t: Translate): AutoJob[] {
       trigger: t("once a day, when there is something to remove"),
       on: !!s.auto_disk_cleanup,
       state: !s.auto_disk_cleanup ? off : s.auto_tidy_folders ? t("on, also moving files") : on,
-      where: "/admin#maintenance",
-      whereLabel: t("Daily maintenance"),
+      where: "/admin/files#disks",
+      whereLabel: t("Files and disks"),
     },
     {
       name: t("Deleting files from the trash"),
       trigger: t("files older than the retention period"),
       on: s.trash_retention_days > 0,
       state: s.trash_retention_days > 0 ? days(s.trash_retention_days) : t("only by hand"),
-      where: "/admin/libraries",
-      whereLabel: t("Libraries"),
+      where: "/admin/files#trash",
+      whereLabel: t("Files and disks"),
     },
     {
       name: t("Forgetting files missing from disk"),
       trigger: t("comics whose files are gone"),
       on: s.forget_missing_after_days > 0,
       state: s.forget_missing_after_days > 0 ? days(s.forget_missing_after_days) : t("only by hand"),
-      where: "/admin#maintenance",
-      whereLabel: t("Daily maintenance"),
+      where: "/admin/technical#set-forget_missing_after_days",
+      whereLabel: t("Technical settings"),
     },
     {
       name: t("Removing unused comics from the reader cache"),

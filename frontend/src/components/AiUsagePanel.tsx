@@ -85,7 +85,7 @@ const num = (n: number) => n.toLocaleString(locale());
 const money = (n: number | null | undefined, currency: string) =>
   n == null ? "—" : currency ? `${n.toLocaleString(locale(), { maximumFractionDigits: n < 1 ? 4 : 2 })} ${currency}` : n === 0 ? t("free") : String(n);
 
-/** Admin → Settings → AI: tokens and cost per provider and model, and the prices behind the cost. */
+/** Admin → Metadata and AI: tokens and cost per provider and model, and the prices behind the cost. */
 export default function AiUsagePanel() {
   const [period, setPeriod] = useState<Period>("30d");
   const { data } = useQuery({ queryKey: ["ai-usage", period], queryFn: () => api.get<UsageReport>(`/admin/ai/usage?period=${period}`) });

@@ -1,12 +1,10 @@
-// Admin -> Search links (moved out of pages/AdminPage.tsx in 0.90, a chunk loaded on first use).
+// Admin -> Look and reading: the search links and the main search engine.
 import { Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { SearchLink } from "../../api";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import { useSettings } from "../../components/SettingControls";
-
-// --- search links ------------------------------------------------------------------------
 
 const LINK_EXAMPLE = `ComicVine | https://comicvine.gamespot.com/search/?q={query} | comic
 # My comics site | https://example.com/?s={query} | comic
@@ -46,35 +44,33 @@ export default function SearchLinksEditor() {
   };
 
   return (
-    <div className="settings">
-      <section className="panel">
-        <div className="panel-title">{t("Search links")}</div>
-        <p className="muted small">
-          {t(
-            "Plain links that open a site's search results in a new tab — on the home page (search box) and in the comic view (search for the next part). One link per line: name | address with {query} | comic, manga or all. Lines starting with # are ignored.",
-          )}
-        </p>
-        <textarea id="set-search_links" rows={8} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} className="mono" aria-label={t("Search links")} />
-        <div className="muted small mt">{t("Example")}:</div>
-        <pre className="example">{LINK_EXAMPLE}</pre>
-        <label className="field mt" id="set-main_search_link">
-          <span>{t("Main search engine")}</span>
-          <select value={names.includes(main) ? main : ""} onChange={(e) => setMain(e.target.value)}>
-            <option value="">{t("The first one that fits (comics / manga)")}</option>
-            {names.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-          <span className="muted small">
-            {t("A click on a missing volume (the grey placeholders on a series page) searches for it here.")}
-          </span>
-        </label>
-        <button className="btn btn-primary mt" onClick={submit}>
-          <Save size={16} /> {t("Save links")}
-        </button>
-      </section>
-    </div>
+    <section className="panel" id="search">
+      <div className="panel-title">{t("Search links")}</div>
+      <p className="muted small">
+        {t(
+          "Plain links that open a site's search results in a new tab — on the home page (search box) and in the comic view (search for the next part). One link per line: name | address with {query} | comic, manga or all. Lines starting with # are ignored.",
+        )}
+      </p>
+      <textarea id="set-search_links" rows={8} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} className="mono" aria-label={t("Search links")} />
+      <div className="muted small mt">{t("Example")}:</div>
+      <pre className="example">{LINK_EXAMPLE}</pre>
+      <label className="field mt" id="set-main_search_link">
+        <span>{t("Main search engine")}</span>
+        <select value={names.includes(main) ? main : ""} onChange={(e) => setMain(e.target.value)}>
+          <option value="">{t("The first one that fits (comics / manga)")}</option>
+          {names.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+        <span className="muted small">
+          {t("A click on a missing volume (the grey placeholders on a series page) searches for it here.")}
+        </span>
+      </label>
+      <button className="btn btn-primary mt" onClick={submit}>
+        <Save size={16} /> {t("Save links")}
+      </button>
+    </section>
   );
 }

@@ -104,7 +104,7 @@ MOVE_ON_DROP_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", "
 
 NOT_FOUND = "Article not found"
 NO_LIBRARY = "There is no Articles library: an administrator adds one in Admin → Libraries"
-FETCH_OFF = "Fetching pages is switched off (Admin → Settings → Fetch saved pages and their pictures)"
+FETCH_OFF = "Fetching pages is switched off (Admin → Libraries → Articles and YouTube)"
 NOT_YOURS = "Only an administrator or the person who saved it can do this"
 GONE = "The article is not on disk now (missing or in the trash)"
 

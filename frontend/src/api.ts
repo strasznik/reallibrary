@@ -138,7 +138,7 @@ async function send<T>(method: Method, path: string, body?: unknown): Promise<T>
   return data as T;
 }
 
-/** Admin -> HTTPS */
+/** Admin -> System -> HTTPS */
 export interface CertificateInfo {
   subject: string;
   issuer: string;
@@ -265,7 +265,7 @@ export interface AiProviderBrief {
   model: string;
 }
 
-/** One provider card in Admin → Settings → AI. The key never comes back: `has_key` / `key_hint` only. */
+/** One provider card in Admin → Metadata and AI. The key never comes back: `has_key` / `key_hint` only. */
 export interface AiProviderEntry extends AiProviderBrief {
   base_url: string;
   has_key: boolean;
@@ -1425,7 +1425,7 @@ export interface Settings {
   /** 0.46, read only: a ComicVine pause (epoch s; reason "blocked" = a ban, "limit" = ComicVine refused,
    *  "" = our own budget) or a rejected key */
   comicvine_state?: { paused_until: number | null; reason: string; key_rejected: boolean };
-  /** 0.74, read only: every setting's default (no secrets), for the "changed: n" badges of the advanced settings */
+  /** 0.74, read only: every setting's default (no secrets), for the "changed: n" marks and counts of the technical settings */
   defaults?: Record<string, unknown>;
   /** 0.53 / 0.56: daily caps set next to their tools (Series descriptions, Authors to merge) */
   series_descriptions_daily?: number;
@@ -1587,7 +1587,7 @@ export interface SearchLink {
   name: string;
   url: string;
   kind: LibraryKind | "all";
-  /** the main engine chosen in Admin -> Search links (sent by GET /search-links) */
+  /** the main engine chosen in Admin -> Look and reading -> Search links (sent by GET /search-links) */
   main?: boolean;
 }
 

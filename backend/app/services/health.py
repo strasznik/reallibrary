@@ -99,7 +99,7 @@ def run_checks(db: Session) -> list[dict]:
     days = int(s.get("auto_backup_days") or 0)
     last = s.get("last_backup_at")
     if not last:
-        checks.append(_check("backup", "warning", "No backup yet", "Admin → Backups → Back up now"))
+        checks.append(_check("backup", "warning", "No backup yet", "Admin → System → Backups → Back up now"))
     else:
         age = datetime.now() - datetime.fromisoformat(last)
         limit = timedelta(days=max(days, 7) * 2)
@@ -125,7 +125,7 @@ def run_checks(db: Session) -> list[dict]:
         until = paused_until()
         if key_rejected(s.get("comicvine_api_key")):  # 0.45: nothing is sent with this key until it is saved again
             checks.append(_check("comicvine_key", "error", "ComicVine rejected the API key",
-                                 "No ComicVine request until the key is changed or saved again in Admin → Settings"))
+                                 "No ComicVine request until the key is changed or saved again in Admin → Metadata and AI"))
         elif until and pause_reason() == "blocked":  # 0.45: a ban (HTTP 403 "API Key Blocked")
             checks.append(_check("comicvine_pause", "error", "ComicVine paused (key blocked by ComicVine for heavy use)",
                                  "Stopped jobs continue by themselves after the pause", at=until))
@@ -134,7 +134,7 @@ def run_checks(db: Session) -> list[dict]:
                                  "Stopped jobs continue by themselves after the pause",
                                  at=until or max(float(i.get("after") or 0) for i in s["_cv_deferred"])))
     else:
-        checks.append(_check("comicvine", "info", "No ComicVine API key", "Admin → Settings"))
+        checks.append(_check("comicvine", "info", "No ComicVine API key", "Admin → Metadata and AI"))
 
     error = s.get("_chatgpt_error")
     chatgpt_on = settings_store.has_chatgpt(db)  # a switched-off ChatGPT provider is not checked
@@ -142,7 +142,7 @@ def run_checks(db: Session) -> list[dict]:
         checks.append(_check("chatgpt", "warning", "The ChatGPT session stopped working", error.get("message") or "",
                              at=error.get("at")))
     elif chatgpt_on and not s.get("_chatgpt_refresh_token"):
-        checks.append(_check("chatgpt", "info", "ChatGPT is not connected", "Admin → Settings → AI"))
+        checks.append(_check("chatgpt", "info", "ChatGPT is not connected", "Admin → Metadata and AI"))
 
     from . import isbn_lookup
 

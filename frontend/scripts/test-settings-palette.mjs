@@ -61,5 +61,4 @@ assert.match(layout, /opensPalette\(e,/);
 assert.match(layout, /lazy\(\(\) => chunk\(import\("\.\/SettingsPalette"\)\)\)/);
 assert.match(src("pages/AdminPage.tsx"), /<div className="admin-head">\s*<h1>\{t\("Admin panel"\)\}<\/h1>\s*<SettingsSearch \/>/);
 assert.match(src("components/SettingsPalette.tsx"), /<SettingsSearch variant="palette" onDone=\{onClose\} \/>/);
-assert.ok(!/function SettingsSearch/.test(src("pages/admin/Settings.tsx")), "Settings keeps a second copy of the search");
 console.log("settings palette: ok");

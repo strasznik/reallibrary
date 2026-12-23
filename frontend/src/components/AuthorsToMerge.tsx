@@ -152,7 +152,7 @@ export default function AuthorsToMerge() {
           )}
         </div>
       )}
-      <label className="field mt" id="set-author_bios_daily-tools">
+      <label className="field mt" id="set-author_bios_daily">
         <span>{t("Author notes by the AI in the background, per day")}</span>
         <input
           inputMode="numeric"

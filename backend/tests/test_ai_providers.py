@@ -1,4 +1,4 @@
-"""Several AI providers (Admin -> Settings -> AI), the descriptions fill (Admin -> Updates) and the proposals
+"""Several AI providers (Admin -> Metadata and AI), the descriptions fill (Admin -> Updates) and the proposals
 those bulk jobs leave for review."""
 
 import json

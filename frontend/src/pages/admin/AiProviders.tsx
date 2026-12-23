@@ -1,5 +1,4 @@
-// Admin -> Settings: the AI provider cards, web search and the ChatGPT sign-in (moved out of pages/AdminPage.tsx in
-// 0.90; part of the Settings chunk, pages/admin/Settings.tsx).
+// Admin -> Metadata and AI: the AI provider cards, web search and the ChatGPT sign-in (used by pages/admin/Metadata.tsx).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, RefreshCw, Save, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -14,7 +13,7 @@ import { t } from "../../i18n";
 import { cx, dateTime } from "../../util";
 import { webSearchWhyNot } from "../../settingsSummary";
 import { isChanged } from "../../settingsRegistry";
-import { InactiveReason, NumberSetting, reg, Toggle, type AiProviderInput, type SaveSettings } from "../../components/SettingControls";
+import { Hint, InactiveReason, NumberSetting, reg, Toggle, type AiProviderInput, type SaveSettings } from "../../components/SettingControls";
 
 // --- AI ------------------------------------------------------------------------------------------
 
@@ -45,7 +44,7 @@ export function WebSearchShares({ s, save }: { s: Settings; save: SaveSettings }
   const rest = 100 - Object.values(shares).reduce((n, v) => n + v, 0);
   const daily = s.web_search_daily ?? 1000;
   const why = webSearchWhyNot(s, t);
-  const e = reg("web_search_job_shares", "ai-details");
+  const e = reg("web_search_job_shares");
   const changed = isChanged("web_search_job_shares", s, s.defaults);
   return (
     <>
@@ -54,7 +53,7 @@ export function WebSearchShares({ s, save }: { s: Settings; save: SaveSettings }
           <div className="strong">
             {e.label}: {changed ? t("changed") : t("default")}
           </div>
-          <div className="muted small">{e.hint}</div>
+          <Hint text={e.hint} />
           <InactiveReason why={why} />
         </div>
         <button className="btn btn-small" aria-expanded={editing} onClick={() => setEditing(!editing)}>
@@ -649,7 +648,7 @@ export function ExternalSearchCard({ s, save }: { s: Settings; save: SaveSetting
   const [kind, setKind] = useState<"off" | "searxng" | "brave">(x.kind);
   const [draft, setDraft] = useState<ExternalDraft>({ kind: x.kind === "brave" ? "brave" : "searxng", url: x.url, api_key: "", max_results: x.max_results });
   const users = s.ai_providers.filter((p) => webSearchMode(p) === "external").map((p) => p.label);
-  const e = reg("web_search_external", "ai");
+  const e = reg("web_search_external");
   // the server stores the address trimmed and without a trailing "/": compared the same way, so Save
   // turns off once saved
   const dirty = kind !== x.kind || (kind !== "off" && (normalUrl(draft.url) !== normalUrl(x.url) || !!draft.api_key || draft.max_results !== x.max_results));
@@ -663,7 +662,7 @@ export function ExternalSearchCard({ s, save }: { s: Settings; save: SaveSetting
     <div className="toggle-row block-row" id={e.id}>
       <div>
         <div className="strong">{e.label}</div>
-        <div className="muted small">{e.hint}</div>
+        <Hint text={e.hint} />
         <div className="muted small">
           {users.length
             ? t("Used by: {names}.", { names: users.join(", ") })

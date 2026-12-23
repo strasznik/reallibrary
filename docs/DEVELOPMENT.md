@@ -139,7 +139,7 @@ sites, scene words, tool markers, genres. To propose an addition:
    JSON, an `_about`, no repeated entries, regular expressions that compile).
 
 What only your own files need (a private tag, a folder marker of your own, a shop nobody else uses) goes into the
-install's overlay in Admin → Settings → Advanced → Name recognition lists instead: it is added to the shipped list on
+install's overlay in Admin → Files and disks → Own words for file names and tags instead: it is added to the shipped list on
 that install only. `source_tags.json` lists edition and content texts ("Deluxe Edition", "Fan Made") under `editions`:
 the data file's rules never drop those from a file name; its `patterns` hold quality and format markers and the naming
 conventions of families of groups ("... Scans", "Name-Empire"), never one group's or one person's handle.
@@ -208,7 +208,7 @@ publishers under "Merges to approve", rule "the shared publisher list", applied 
 comic publishers under "Comic publishers in the shared list", where a click queues the publisher merge, which may move
 files). A fresh install uses the list from the first file, except for the publisher folders it finds (rule 6).
 
-An install adds its own spellings in Admin -> Settings -> Advanced -> Name recognition lists -> "Publisher spellings",
+An install adds its own spellings in Admin -> Files and disks -> Own words for file names and tags -> "Publisher spellings",
 one publisher per line: `Name to use: other spelling, other spelling`. A line wins over the shipped list for the
 spellings it names: with a shipped name it adds spellings, with a new name it is a new publisher (also a way to keep an
 imprint under its parent on that install). "Values that are no publisher" adds to `non_publishers.json`.

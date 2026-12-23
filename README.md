@@ -124,8 +124,7 @@ player and an honest picture of what you own, *without ever taking anything away
 - **Language detection** from metadata, names, publisher and, if needed, OCR of two pages.
 - **Manual matching** with large cover previews next to your own cover, to check the small print.
 - **AI assist** (optional): a local model (Ollama, LM Studio), Anthropic, OpenAI, Azure AI Foundry or OpenRouter
-  suggests missing fields; you confirm each one. Several providers can be set up side by side (Admin → Settings →
-  AI), with your own keys.
+  suggests missing fields; you confirm each one. Several providers can be set up side by side (Admin → Metadata and AI), with your own keys.
 - **ComicInfo.xml writing** into CBZ on request; CBR/CB7 → CBZ conversion only with your consent.
 
 **Read**
@@ -135,7 +134,7 @@ player and an honest picture of what you own, *without ever taking anything away
 - **Reading state per user:** progress in percent, continue reading, start over, next up.
 - **Home shelves:** continue reading, *Finish these* (complete runs, one missing issue, ended series) and
   *Because you read*.
-- **Page previews** (optional, Admin → Settings "Allow spoilers"): three inside pages of each comic and of a
+- **Page previews** (optional, Admin → Look and reading, "Allow spoilers"): three inside pages of each comic and of a
   series as a small gallery, to see the art style; built once and kept with the covers.
 - **Reading lists** from ComicVine story arcs, in cover-date order, with the issues you are missing.
 - **OPDS 1.2** catalog with page streaming for Panels, Chunky, KOReader and others (per-device keys).
@@ -216,7 +215,7 @@ player and an honest picture of what you own, *without ever taking anything away
 - **The bookmarklet** opens a small RealLibrary window and hands it the page your browser shows, so pages behind a
   sign-in work too; nothing is saved until you press *Save* there.
 - **Fetching only when you save:** for the address field the server fetches that one page and its pictures, never
-  the links in it and never again later; *Fetch saved pages and their pictures* in Admin → Settings switches every
+  the links in it and never again later; *Fetch saved pages and their pictures* in Admin → Libraries switches every
   such request off. Only public web addresses are fetched.
 - **Reading:** the list shows the title, the date and the site, newest first; read and unread per user, the place you
   stopped, notes, the original page in a sandboxed tab, *Download EPUB*, *Send to Kindle*, and e-readers through OPDS
@@ -227,7 +226,7 @@ player and an honest picture of what you own, *without ever taking anything away
 - **An optional section for YouTube videos you want to watch later**, with a clear warning: downloading from YouTube
   with a tool like yt-dlp may break YouTube's terms of service and, depending on the video and where you live, the
   law. It is off unless an administrator answers *yes* to the setup wizard's experimental question or adds a *YouTube*
-  library in Admin → Libraries; *Download videos from YouTube* in Admin → Settings switches it off again.
+  library in Admin → Libraries; *Download videos from YouTube* there switches it off again.
 - **One video per address, only when an administrator saves it:** paste a `youtube.com` / `youtu.be` address on the
   YouTube page, or press the **Save to RealLibrary** bookmarklet on a YouTube video (the same button as for
   articles). Playlists, channels, feeds and other sites are refused; nothing is checked or downloaded again later.
@@ -417,7 +416,7 @@ following the terms of each service you switch on. What each feature sends:
 | YouTube section (**experimental**, off by default) | YouTube, through [yt-dlp](https://github.com/yt-dlp/yt-dlp) (its JavaScript runtime, deno, runs YouTube's player code locally) | The video's address; with an uploaded cookies file, that YouTube session | Only when an administrator saves a video (the address field, the bookmarklet's Save) or presses *Retry*. It **downloads the video**: this may be against YouTube's terms and, depending on the video and where you live, the law; check both, you are responsible. Off with *Download videos from YouTube* |
 | Saved articles | The site of the page you save, and the hosts of its pictures (public addresses only) | A plain request for that page and its pictures, without your cookies or sign-in, with a User-Agent naming the app ("RealLibrary article saver"); nothing about you or the install | Only when you save a page (the address field or the bookmarklet's Save); never again later, never its links. Off with *Fetch saved pages and their pictures* (the bookmarklet then keeps only what your browser sent) |
 | AI clients (MCP, **off by default**) | Whatever AI app you connect yourself (Claude Code, Codex CLI, LM Studio ...) and the AI service that app uses | The server sends nothing out: your AI app asks, and gets library data back (titles, series, descriptions, tags, people, file names, reading state, lists); that app passes it on to its AI service. With a key that allows changes the AI can also edit metadata, tags, lists and reading state (every change is logged). Text from your items and articles can contain instructions meant for the AI ([docs/mcp.md](docs/mcp.md)) | Only when an administrator switches on "AI clients (MCP)" (`mcp_enabled`) and a user makes a key in Account; revoke the key or switch it off to stop it |
-| "Search on ..." links | Only the sites you configure (default ComicVine and AniList) | Nothing by the server: they are plain links your browser opens | Edit or remove them in *Admin → Search links* |
+| "Search on ..." links | Only the sites you configure (default ComicVine and AniList) | Nothing by the server: they are plain links your browser opens | Edit or remove them in *Admin → Look and reading → Search links* |
 | API documentation (`/api/docs`, admins only) | `cdn.jsdelivr.net` (Swagger UI) and `fastapi.tiangolo.com` (its icon) | Your **browser** loads the page's scripts and styles | Only when an admin opens that page |
 
 ComicVine, the catalogues and the cover searches get a User-Agent with the app's name and version (the catalogues
@@ -468,7 +467,7 @@ the admin panel (stored in the database).
 
 ## Backups
 
-*Admin → Backups* creates a ZIP with a consistent SQLite snapshot plus `settings.json`. Automatic backups default
+*Admin → System → Backups* creates a ZIP with a consistent SQLite snapshot plus `settings.json`. Automatic backups default
 to every 7 days, keeping the last 10. Restoring first creates a safety backup of the current state. Backups are a
 copy of the database: they contain every API key you entered (ComicVine, Google Books, AI providers, web search, the
 mail server password), password hashes and device key hashes, so store them as privately as the data folder. Comic
@@ -494,7 +493,7 @@ storage, which Chrome usually grants and Safari decides by itself.
 
 ## HTTPS
 
-*Admin → HTTPS*: upload a certificate (PEM with its chain, e.g. `fullchain.pem` + `privkey.pem`) or create a
+*Admin → System → HTTPS*: upload a certificate (PEM with its chain, e.g. `fullchain.pem` + `privkey.pem`) or create a
 self-signed one for the addresses you use, then turn HTTPS on. The app restarts and serves HTTPS on container
 port 8443; port 8080 redirects there. Publish both ports and tell the app the public HTTPS port:
 
@@ -512,7 +511,7 @@ ports with `RC_HTTP_LISTEN_PORT` / `RC_HTTPS_LISTEN_PORT`, and then publish thos
 
 Locked out (wrong certificate, expired one)? `docker exec reallibrary python -m app.manage https off && docker
 restart reallibrary`. Behind a reverse proxy that terminates TLS, leave this off and switch on "behind an HTTPS reverse
-proxy" (Admin → HTTPS, or `RC_COOKIE_SECURE=true`) while you use the app through the proxy's https address: over plain
+proxy" (Admin → System → HTTPS, or `RC_COOKIE_SECURE=true`) while you use the app through the proxy's https address: over plain
 http the browser drops the Secure cookie and nobody can sign in.
 
 ## Forgotten password

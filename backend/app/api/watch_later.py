@@ -416,7 +416,7 @@ def make_summary(watch_id: PathId, body: SummaryIn, db: Session = Depends(get_db
     if not svc.subtitles_of(v):
         raise HTTPException(400, svc.NO_TRANSCRIPT)
     if not settings_store.provider_chain(db, body.provider, "pl" if body.language == "pl" else "en"):
-        raise HTTPException(400, "AI is not configured (Admin → Settings → AI)")
+        raise HTTPException(400, "AI is not configured (Admin → Metadata and AI)")
     if body.save_default:
         settings_store.set_setting(db, "watch_later_prompt", svc.check_setting("watch_later_prompt", body.prompt))
         db.commit()

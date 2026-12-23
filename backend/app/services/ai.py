@@ -1,6 +1,6 @@
 """AI-assisted matching: an LLM suggests missing metadata, the user confirms each field.
 
-Providers (Admin → Settings → AI):
+Providers (Admin → Metadata and AI):
 * ``anthropic`` — Claude via the official SDK and an API key
 * ``openai``    — OpenAI Chat Completions with an API key
 * ``local``     — any OpenAI-compatible server at home (Ollama, LM Studio, llama.cpp):
@@ -61,7 +61,7 @@ def foundry_base_url(settings: dict) -> str:
 
     url = (settings.get("ai_base_url") or "").strip().rstrip("/")
     if not url:
-        raise ProviderUnavailable("Enter the endpoint of the Azure AI Foundry resource (Admin → Settings → AI)")
+        raise ProviderUnavailable("Enter the endpoint of the Azure AI Foundry resource (Admin → Metadata and AI)")
     path = urlsplit(url).path
     if path in ("", "/"):
         return url + "/openai/v1"
@@ -553,7 +553,7 @@ def _openai_compatible(settings: dict, prompt: str, cover: bytes | None, *, loca
         else openai_base_url(settings, local=local)
     model = settings.get("ai_model")
     if not model:
-        raise ProviderUnavailable("Choose a model in Admin → Settings → AI")
+        raise ProviderUnavailable("Choose a model in Admin → Metadata and AI")
     headers = {"Content-Type": "application/json"} | auth_headers(settings)
     user: list[dict] = [{"type": "text", "text": prompt}]
     if cover:
@@ -633,7 +633,7 @@ def _chatgpt(settings: dict, prompt: str, cover: bytes | None, system: str | Non
 
     model = settings.get("ai_model")
     if not model:
-        raise ProviderUnavailable("Choose a model in Admin → Settings → AI")
+        raise ProviderUnavailable("Choose a model in Admin → Metadata and AI")
     instructions = (system or SYSTEM.format(language=settings.get("_language", "English"))) + \
         "\nReturn only a JSON object with these keys:\n" + json.dumps(schema or SCHEMA)
     usage: dict = {}
@@ -727,7 +727,7 @@ def _send(settings: dict, prompt: str, cover: bytes | None, system: str | None =
           schema: dict | None = None) -> dict:
     provider = settings.get("ai_provider") or "off"
     if provider == "off":
-        raise ProviderUnavailable("AI is not configured (Admin → Settings → AI)")
+        raise ProviderUnavailable("AI is not configured (Admin → Metadata and AI)")
     system = with_context(system or SYSTEM.format(language=settings.get("_language", "English")))  # 0.47
     if provider == "anthropic":
         return _anthropic(settings, prompt, cover, system, schema)
@@ -750,7 +750,7 @@ def with_fallback(chain: list[dict], call, *, job: str | None = None, comic_id: 
     from . import ai_usage
 
     if not chain:
-        raise ProviderUnavailable("AI is not configured (Admin → Settings → AI)")
+        raise ProviderUnavailable("AI is not configured (Admin → Metadata and AI)")
     with ai_usage.context(job=job, comic_id=comic_id):
         return _first_answer(chain, call)
 
@@ -1137,7 +1137,7 @@ def list_models(settings: dict) -> list[str]:
             raise AIError(f"{base_url}/models did not return a model list: is this the OpenAI-compatible "
                           "endpoint (usually ending in /v1)?")
         return sorted(m.get("id") for m in data if m.get("id"))
-    raise AIError("AI is not configured (Admin → Settings → AI)")
+    raise AIError("AI is not configured (Admin → Metadata and AI)")
 
 
 _ROLES = ("author", "writer", "penciller", "artist", "inker", "colorist", "letterer", "cover", "editor")

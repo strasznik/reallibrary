@@ -67,7 +67,7 @@ def write_bio(author_id: PathId, db: Session = Depends(get_db), user: User = Dep
 
     author = _author(db, author_id)
     if not providers_for(db):
-        raise HTTPException(409, "No AI configured or switched on (Admin -> Settings -> AI)")
+        raise HTTPException(409, "No AI configured or switched on (Admin -> Metadata and AI)")
     return {"job_id": author_bio.queue(db, [author.id])}
 
 

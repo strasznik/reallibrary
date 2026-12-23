@@ -41,7 +41,7 @@ export default function SeriesDescriptionsPanel() {
     run(async () => {
       await api.put("/admin/settings", { series_descriptions_daily: Number(daily) || 0 });
       qc.invalidateQueries({ queryKey: ["series-descriptions"] });
-      qc.invalidateQueries({ queryKey: ["settings"] }); // 0.74: also shown in Settings -> Advanced -> AI - details
+      qc.invalidateQueries({ queryKey: ["settings"] }); // the panel reads them again
     }, t("Saved"));
   const ai = Object.entries(data?.written ?? {}).filter(([k]) => k.startsWith("ai:")).reduce((n, [, v]) => n + v, 0);
   return (
@@ -72,7 +72,7 @@ export default function SeriesDescriptionsPanel() {
               <Play size={16} /> {t("Start")}
             </button>
           )}
-          <label className="row gap-s center-v small" id="set-series_descriptions_daily-tools">
+          <label className="row gap-s center-v small" id="set-series_descriptions_daily">
             {t("AI descriptions a day")}
             <input inputMode="numeric" style={{ width: "5em" }} value={daily} onChange={(e) => setDaily(e.target.value)} onBlur={saveDaily} />
           </label>

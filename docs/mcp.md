@@ -4,7 +4,7 @@ RealLibrary can be an [MCP](https://modelcontextprotocol.io) server for an AI ap
 Code, Codex CLI or LM Studio. The app then searches your library, sees what you read and, with a key that allows
 changes, edits metadata, tags, lists and reading state for you, in a chat.
 
-It is **off by default**. The app's own AI features (AI providers in Admin → Settings) do not need it and are not
+It is **off by default**. The app's own AI features (AI providers in Admin → Metadata and AI) do not need it and are not
 affected by it.
 
 > **Careful:** an AI connected through MCP can change metadata, tags, lists and reading state (with a key that
@@ -14,7 +14,7 @@ affected by it.
 
 ## Turn it on
 
-1. An administrator switches on **Admin → Settings → AI - details → AI clients (MCP)** (setting `mcp_enabled`).
+1. An administrator switches on **Admin → Metadata and AI → AI clients (MCP)** (setting `mcp_enabled`).
    While it is off, `/mcp` answers 404 and no key works.
 2. Each user makes a key in **Account → AI clients (MCP)**: a name (the app it is for) and, if the AI may edit,
    **Allow changes**. The key is shown once, with the set-up text for Claude Code, Codex CLI and LM Studio on this

@@ -1,4 +1,4 @@
-// 0.74: Admin -> Settings -> Basic, "Automatic filling of new items": ONE choice over the switches
+// 0.74: Admin -> Metadata and AI, "Automatic filling of new items": ONE choice over the switches
 // of "Where the data comes from". The preset is COMPUTED from the stored settings (no new setting): a mix that matches
 // no preset shows as "Custom" and nothing is rewritten. Choosing a preset saves only the switches that differ, in one
 // request. Pure (no React, no i18n import), so scripts/test-settings-presets.mjs runs it under Node.
@@ -73,6 +73,11 @@ export function effective(s: Partial<Settings>, key: PresetKey): boolean | strin
 export function currentPreset(s: Partial<Settings>): PresetId | "custom" {
   const hit = PRESETS.find((p) => Object.entries(p.values).every(([k, v]) => effective(s, k as PresetKey) === v));
   return hit ? hit.id : "custom";
+}
+
+/** The switches the choice made now stands for (none for "custom": a mix of one's own). */
+export function presetKeysInUse(s: Partial<Settings>): PresetKey[] {
+  return currentPreset(s) === "custom" ? [] : PRESET_KEYS;
 }
 
 export interface PresetChange {

@@ -1963,7 +1963,7 @@ def search_links(db: Session = Depends(get_db), user: User = Depends(current_use
     links = [l for l in get_setting(db, "search_links") or []
              if isinstance(l, dict) and l.get("name") and "{query}" in str(l.get("url", ""))]
     main = get_setting(db, "main_search_link") or ""
-    # the main engine (Admin -> Search links): missing volumes on the series page open their search there
+    # the main engine (Admin -> Look and reading -> Search links): missing volumes on the series page open their search there
     return [l | {"main": l["name"] == main} for l in links]
 
 
@@ -2316,7 +2316,7 @@ def classify_books(body: BookClassifyIn, db: Session = Depends(get_db), user: Us
     from ..services.ai_fill import providers_for
 
     if not providers_for(db):
-        raise HTTPException(400, "No AI configured or switched on (Admin → Settings → AI)")
+        raise HTTPException(400, "No AI configured or switched on (Admin → Metadata and AI)")
     return {"job_id": book_classify.queue(db, again=body.again)}
 
 
@@ -2329,7 +2329,7 @@ def classify_dump_books(db: Session = Depends(get_db), user: User = Depends(requ
     from ..services.ai_fill import providers_for
 
     if not providers_for(db):
-        raise HTTPException(400, "No AI configured or switched on (Admin → Settings → AI)")
+        raise HTTPException(400, "No AI configured or switched on (Admin → Metadata and AI)")
     if not book_types.type_list(db):
         raise HTTPException(400, "No book types yet (Admin → Libraries → Book types)")
     return {"job_id": dump_book_types.queue(db)}

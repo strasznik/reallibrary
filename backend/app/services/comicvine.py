@@ -86,7 +86,7 @@ class ComicVineOff(ComicVineError):
         super().__init__(message or AUTO_OFF_MESSAGE)
 
 
-AUTO_OFF_MESSAGE = ("ComicVine is not used automatically (Admin → Settings → Where the data comes from: “Use "
+AUTO_OFF_MESSAGE = ("ComicVine is not used automatically (Admin → Technical settings: “Use "
                     "ComicVine automatically”)")
 AUTO_SETTING = "comicvine_auto"  # 0.46: ONE global switch (0.46: was auto_ai_comicvine, kept for a rollback)
 
@@ -468,7 +468,7 @@ def _reject_key(api_key: str, status: int) -> None:
     _key_rejected = _fingerprint(api_key)
     _save_pause()
     log.warning("ComicVine rejected the API key (HTTP %s): no ComicVine request until the key is changed or saved "
-                "again in Admin -> Settings", status)
+                "again in Admin -> Metadata and AI", status)
 
 
 def _answered() -> None:

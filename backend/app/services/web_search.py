@@ -424,7 +424,7 @@ def _openai(settings: dict, prompt: str, system: str | None, schema: dict | None
 
     model = settings.get("ai_model")
     if not model:
-        raise ProviderUnavailable("Choose a model in Admin → Settings → AI")
+        raise ProviderUnavailable("Choose a model in Admin → Metadata and AI")
     body: dict = {"model": model, "input": prompt, "tools": [RESPONSES_TOOL],
                   "include": ["web_search_call.action.sources"],
                   # 0.45: reasoning counts against it too: a 60-file frame answer was cut off at 4000
@@ -605,7 +605,7 @@ def _openrouter(settings: dict, prompt: str, system: str | None, schema: dict | 
 
     model = settings.get("ai_model")
     if not model:
-        raise ProviderUnavailable("Choose a model in Admin → Settings → AI")
+        raise ProviderUnavailable("Choose a model in Admin → Metadata and AI")
     messages = []
     text_system = _schema_text(system, schema)
     if text_system:

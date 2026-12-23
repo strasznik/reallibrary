@@ -124,7 +124,7 @@ export function UnreadablePanel() {
     if (id == null) return;
     const tooBig = tooBigToUpload(file, auth?.max_upload_gb);
     if (tooBig) {
-      toast(t("Larger than the upload limit ({size}, Admin → Settings)", { size: tooBig }), "error");
+      toast(t("Larger than the upload limit ({size}, Admin → Files and disks)", { size: tooBig }), "error");
       return;
     }
     setUploading({ id, progress: 0 });

@@ -52,7 +52,7 @@ EVERY = 3600
 CV_PER_RUN = 25  # ComicVine searches per run (each one or two requests of the ~200 an hour)
 AI_DAILY = 200  # background AI questions a day (the user's button is not counted)
 WAITING = ("proposed", "error", "new")
-NO_AI = "No AI configured or switched on (Admin -> Settings -> AI)"
+NO_AI = "No AI configured or switched on (Admin -> Metadata and AI)"
 NOT_IN_DUMP = "This file is not waiting in the Dump"
 
 

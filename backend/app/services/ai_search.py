@@ -29,7 +29,7 @@ MAX_QUERY = 200
 BUSY = "The AI is busy with a background job: showing the plain search"
 NO_ANSWER = "The AI did not answer in time or is unavailable: showing the plain search"
 UNREADABLE = "The AI could not read this search: showing the plain search"
-NO_AI = "AI is not configured (Admin → Settings → AI)"
+NO_AI = "AI is not configured (Admin → Metadata and AI)"
 NOTHING = "The AI found no filters in this search: showing the plain search"
 
 

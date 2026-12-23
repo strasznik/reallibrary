@@ -1,4 +1,4 @@
-"""Prices of the AI providers, per 1M tokens (Admin -> Settings -> AI usage), for services/ai_usage.py.
+"""Prices of the AI providers, per 1M tokens (Admin -> Metadata and AI -> AI usage), for services/ai_usage.py.
 
 Stored in the setting ``ai_prices``: ``{provider_id: {currency, input, output, cached_input, per_search, source, ...}}``
 (0.45: ``per_search`` = the price of one web search call, in the same currency).

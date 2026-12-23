@@ -1,7 +1,7 @@
 # Updating a home server
 
 1. Record the current image digest, Compose configuration and mount paths. Save a separate copy of the media.
-   Create a backup in Admin → Backups and check its verification status. Keep a copy off the server.
+   Create a backup in Admin → System → Backups and check its verification status. Keep a copy off the server.
    Allow temporary space for two uncompressed database files during verification.
 2. Test the candidate on disposable volumes. Keep the previous image tagged locally. Use a specific build tag
    and check that the service still has its original user, mounts and environment.

@@ -4,10 +4,13 @@
 // same texts).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Info } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { useLocation } from "react-router";
 import { api, ApiError, type AiKind, type AiProviderEntry, type Settings } from "../api";
 import { t } from "../i18n";
-import { entry } from "../settingsRegistry";
+import { splitHint } from "../hintText";
+import { currentChoice, shownChoices, type ChoiceKey } from "../settingsChoices";
+import { anchorTarget, entry, SETTINGS } from "../settingsRegistry";
 import { cx } from "../util";
 import { useToast } from "./Toast";
 
@@ -41,11 +44,55 @@ export function useSettings() {
   return { settings: query.data, save };
 }
 
-/** 0.74: a control's id ("set-<key>", what the settings search jumps to), label and hint, translated, from the
- *  registry entry of ``key`` in ``section``. */
-export function reg(key: string, section: string): { id: string; label: string; hint?: string } {
-  const e = entry(key, section);
+/** A control's id ("set-<key>", what the settings search jumps to), label and hint, translated, from the registry entry
+ *  of ``key``. */
+export function reg(key: string): { id: string; label: string; hint?: string } {
+  const e = entry(key);
   return { id: e.anchor, label: t(e.label), hint: e.hint ? t(e.hint) : undefined };
+}
+
+/** A setting's hint: its first sentence, the rest after "more" (hintText.ts). Anything but a text is shown as it is. */
+export function Hint({ text }: { text?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  if (!text) return null;
+  if (typeof text !== "string") return <div className="muted small">{text}</div>;
+  const { first, rest } = splitHint(text);
+  return (
+    <div className="muted small setting-hint">
+      {first}
+      {rest && (
+        <>
+          {open && ` ${rest}`}{" "}
+          {/* a button inside the row's label: it opens the text, the label does not switch the setting */}
+          <button type="button" className="hint-more" aria-expanded={open} onClick={(e) => (e.preventDefault(), setOpen(!open))}>
+            {open ? t("less") : t("more")}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A folded part of a settings page: its name and, on the right, a word on its state. The content is built only while
+ *  it is open; an address that points into it (its own id, a setting of the section ``id``, or one of ``holds``) opens
+ *  it. */
+export function Fold({ id, label, note, holds = [], defaultOpen = false, children }: { id: string; label: string; note?: ReactNode; holds?: string[]; defaultOpen?: boolean; children: ReactNode }) {
+  const { hash, state } = useLocation();
+  const [open, setOpen] = useState(defaultOpen);
+  const inside = holds.join(" ");
+  useEffect(() => {
+    const at = anchorTarget(hash)?.id ?? decodeURIComponent(hash.slice(1));
+    if (at && (at === id || inside.split(" ").includes(at) || SETTINGS.some((e) => e.section === id && e.anchor === at))) setOpen(true);
+  }, [hash, state, id, inside]);
+  return (
+    <details id={id} className="panel fold" open={open} onToggle={(e) => e.target === e.currentTarget && setOpen(e.currentTarget.open)}>
+      <summary>
+        <span className="strong">{label}</span>
+        {note && <span className="muted small">{note}</span>}
+      </summary>
+      {open && <div className="fold-body">{children}</div>}
+    </details>
+  );
 }
 
 /** 0.46: a setting that cannot work with the others as they are: greyed, with the reason under it. It stays
@@ -81,11 +128,74 @@ export function Toggle({
     <label id={id} className={cx("toggle-row", inactive && "inactive", className)}>
       <div>
         <div className="strong">{label}</div>
-        {hint && <div className="muted small">{hint}</div>}
+        <Hint text={hint} />
         <InactiveReason why={inactive} />
       </div>
       <input type="checkbox" role="switch" className="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
     </label>
+  );
+}
+
+/** One choice of several, as a list. A stored value outside the list keeps an entry of its own until another is picked. */
+export function SelectSetting({
+  id,
+  label,
+  hint,
+  value,
+  options,
+  onChange,
+  inactive,
+  children,
+}: {
+  id?: string;
+  label: string;
+  hint?: ReactNode;
+  value: string | undefined;
+  options: { id: string; label: string }[];
+  onChange: (v: string) => unknown;
+  inactive?: string;
+  /** more under the hint (a warning, a link) */
+  children?: ReactNode;
+}) {
+  const select = useId();
+  const known = options.some((o) => o.id === value);
+  return (
+    <div id={id} className={cx("toggle-row select-row", inactive && "inactive")}>
+      <div>
+        <label className="strong" htmlFor={select}>
+          {label}
+        </label>
+        <Hint text={hint} />
+        {children}
+        <InactiveReason why={inactive} />
+      </div>
+      <select id={select} value={known ? value : "?"} onChange={(e) => onChange(e.target.value)}>
+        {!known && (
+          <option value="?" disabled>
+            {t("Other")}
+          </option>
+        )}
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/** One choice over two stored settings (settingsChoices.ts). */
+export function ChoiceSetting({ setting, s, save, ...rest }: { setting: ChoiceKey; s: Settings; save: SaveSettings; hint?: ReactNode; inactive?: string; children?: ReactNode }) {
+  const choices = shownChoices(setting, s);
+  return (
+    <SelectSetting
+      {...reg(setting)}
+      {...rest}
+      value={currentChoice(setting, s)?.id}
+      options={choices.map((c) => ({ id: c.id, label: t(c.label) }))}
+      onChange={(id) => save(choices.find((c) => c.id === id)!.values)}
+    />
   );
 }
 
@@ -116,7 +226,7 @@ export function NumberSetting({
     <label id={id} className={cx("toggle-row", inactive && "inactive")}>
       <div>
         <div className="strong">{label}</div>
-        {hint && <div className="muted small">{hint}</div>}
+        <Hint text={hint} />
         <InactiveReason why={inactive} />
       </div>
       <div className="row gap-s center-v">
@@ -161,7 +271,7 @@ export function ListSetting({
   return (
     <div id={id} className="list-setting">
       <div className="strong">{label}</div>
-      {hint && <div className="muted small">{hint}</div>}
+      <Hint text={hint} />
       <textarea
         key={text}
         rows={Math.min(8, Math.max(3, (value?.length ?? 0) + 1))}

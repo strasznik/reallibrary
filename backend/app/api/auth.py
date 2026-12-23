@@ -120,7 +120,7 @@ def auth_status(db: Session = Depends(get_db), user: User | None = Depends(curre
         # switched off to admins while it is not; frontend capabilities.ts). Settings reads only, no request out.
         "features": features(db) if user else {},
         # signed in: the app's plain-http address (e-paper readers refuse a self-signed certificate; the server knows
-        # the public http port, the browser on https does not) - the same as Admin -> HTTPS shows
+        # the public http port, the browser on https does not) - the same as Admin -> System -> HTTPS shows
         "http_url": _http_url(request) if user and request is not None else None,
         # signed in: this user chose the in-app tour in the setup wizard and has not finished or skipped it yet
         "tour_pending": bool(user and get_setting(db, TOUR_PENDING) == user.id),

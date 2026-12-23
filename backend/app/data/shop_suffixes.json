@@ -1,5 +1,5 @@
 {
-  "_about": "Online e-book shops that name their files after the URL of the book's page ('title-words-author-shop'): a file name ending in one of these words is read as such a slug and the shop word is left out of the title (services/books.py read_slug, services/dump_book_frames.py). Lower case, the shop's word as it appears at the end of the file name. To propose an addition, open a pull request that changes only this file and say where the entry is used (see docs/DEVELOPMENT.md, Contributing data). Entries an install needs only for itself go into its overlay setting instead (Admin -> Settings -> Name recognition lists).",
+  "_about": "Online e-book shops that name their files after the URL of the book's page ('title-words-author-shop'): a file name ending in one of these words is read as such a slug and the shop word is left out of the title (services/books.py read_slug, services/dump_book_frames.py). Lower case, the shop's word as it appears at the end of the file name. To propose an addition, open a pull request that changes only this file and say where the entry is used (see docs/DEVELOPMENT.md, Contributing data). Entries an install needs only for itself go into its overlay setting instead (Admin -> Files and disks -> Own words for file names and tags).",
   "items": [
     "ebookpoint",
     "helion",

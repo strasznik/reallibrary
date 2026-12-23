@@ -17,10 +17,10 @@ export interface Availability {
   to: string | null;
 }
 
-/** Where each service is set up (Admin -> Settings / Libraries anchors). */
+/** Where each service is set up (Admin pages with their anchors). */
 export const SETUP_LINK: Record<Capability, string> = {
-  ai: "/admin#ai",
-  comicvine: "/admin#comicvine",
+  ai: "/admin/metadata#ai",
+  comicvine: "/admin/metadata#catalogues",
   subtitles: "/admin/libraries#whisper",
 };
 
@@ -29,8 +29,8 @@ const t = (text: string) => text;
 
 /** The hint of a switched-off action (English: the key of the translation). */
 export const SETUP_HINT: Record<Capability, string> = {
-  ai: t("No AI provider is set up: add one in Admin → Settings → AI providers"),
-  comicvine: t("No ComicVine API key is set up: add it in Admin → Settings → ComicVine"),
+  ai: t("No AI provider is set up: add one in Admin → Metadata and AI"),
+  comicvine: t("No ComicVine API key is set up: add it in Admin → Metadata and AI"),
   subtitles: t("Subtitles need a Whisper server and ffmpeg: set Whisper up in Admin → Libraries → Subtitles (Whisper)"),
 };
 

@@ -3818,7 +3818,7 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
     with session_scope() as db:
         providers = ai_fill.providers_for(db)  # priority order, read at every start: #1 first again
         if not providers:
-            return "No AI configured or switched on (Admin -> Settings -> AI)"
+            return "No AI configured or switched on (Admin -> Metadata and AI)"
         chain = ProviderChain(providers)
         s = settings_store.all_settings(db)
         # 0.46: "ComicVine first" without an AI: the metadata job matches them; else the AI fill takes them

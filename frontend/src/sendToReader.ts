@@ -116,7 +116,7 @@ export function kindleState(info: KindleInfo | undefined, t: T): { enabled: bool
         : t("Sent as {type} by e-mail to your Kindle address", { type }),
     };
   }
-  if (info.setup === "smtp") return { enabled: false, hint: t("E-mail is not set up yet (an administrator does it in Admin → Settings → E-mail)") };
+  if (info.setup === "smtp") return { enabled: false, hint: t("E-mail is not set up yet (an administrator does it in Admin → System → E-mail)") };
   if (info.setup === "address") return { enabled: false, hint: t("Add your Kindle address in My account first") };
   if (info.too_big && info.size != null)
     return {

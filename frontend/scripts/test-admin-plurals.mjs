@@ -27,6 +27,4 @@ assert.equal(tn(22, "1 file in the library", "{n} files in the library"), "22 pl
 assert.equal(tn(1, "Move 1 file", "Move {n} files"), "Przenieś 1 plik");
 assert.equal(tn(3, "Move 1 file", "Move {n} files"), "Przenieś 3 pliki");
 assert.equal(tn(7, "Move 1 file?", "Move {n} files?"), "Przenieść 7 plików?");
-assert.equal(tn(4, "1 setting", "{n} settings"), "4 ustawienia");
-assert.equal(tn(11, "1 setting", "{n} settings"), "11 ustawień");
 console.log("admin plurals: ok");

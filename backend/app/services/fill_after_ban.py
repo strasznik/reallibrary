@@ -54,7 +54,7 @@ NO_WEB = "no_web"
 BUDGET = "budget"
 NOTHING = "nothing"
 REASONS = {
-    NO_WEB: "No switched-on AI provider can search the web (Admin → Settings → AI: Web search, then Test web search)",
+    NO_WEB: "No switched-on AI provider can search the web (Admin → Metadata and AI: Web search, then Test web search)",
     BUDGET: "Today's web searches for this job are used up; it continues after midnight",
     NOTHING: "No comic waits for a web check",
 }

@@ -1,4 +1,4 @@
-// Admin -> Backups (moved out of pages/AdminPage.tsx in 0.90, a chunk loaded on first use).
+// Admin -> System: the backups.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, RotateCcw, Save, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
@@ -8,7 +8,7 @@ import FoldedList from "../../components/FoldedList";
 import { useRun, useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import { bytes, dateTime } from "../../util";
-import { NumberSetting, useSettings } from "../../components/SettingControls";
+import { NumberSetting, reg, useSettings } from "../../components/SettingControls";
 
 export default function Backups() {
   const qc = useQueryClient();
@@ -45,8 +45,8 @@ export default function Backups() {
   };
 
   return (
-    <div className="settings">
-      <section className="panel">
+    <>
+      <section className="panel" id="backups">
         <div className="panel-title">{t("Database and settings backups")}</div>
         <p className="muted small">
           {t(
@@ -64,13 +64,19 @@ export default function Backups() {
           </button>
           <input ref={fileInput} type="file" accept=".zip" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
         </div>
+        {s && (
+          <div className="mt">
+            <NumberSetting {...reg("auto_backup_days")} hint={t("0 = off")} value={s.auto_backup_days} suffix={t("days")} onSave={(v) => save({ auto_backup_days: v })} />
+            <NumberSetting {...reg("backup_keep")} hint={undefined} value={s.backup_keep} suffix={t("latest backups")} onSave={(v) => save({ backup_keep: v })} />
+          </div>
+        )}
         <FoldedList id="backups" count={backups?.length ?? 0}>
           <div className="table-wrap mt">
             <table className="table">
               <thead>
                 <tr>
                   <th>{t("File")}</th>
-                  <th>{t("Size")}</th>
+                  <th className="hide-phone">{t("Size")}</th>
                   <th>{t("Date")}</th>
                   <th />
                 </tr>
@@ -78,12 +84,13 @@ export default function Backups() {
               <tbody>
                 {backups?.map((b) => (
                   <tr key={b.name}>
-                    <td className="break">{b.name}
+                    <td className="col-title">{b.name}
                       <div className="muted small">{b.verified ? t("Backup verified") : t("Verification pending")}</div>
                     </td>
-                    <td className="nowrap">{bytes(b.size)}</td>
-                    <td className="nowrap">{dateTime(b.created_at)}</td>
-                    <td className="row gap-s nowrap">
+                    <td className="nowrap hide-phone">{bytes(b.size)}</td>
+                    <td className="nowrap wrap-phone">{dateTime(b.created_at)}</td>
+                    <td className="nowrap wrap-phone">
+                      <div className="row gap-s wrap">
                       <button className="btn btn-small" onClick={() => run(
                         () => api.post(`/admin/backups/${encodeURIComponent(b.name)}/verify`), t("Verification queued")
                       )}>{t("Verify backup")}</button>
@@ -96,6 +103,7 @@ export default function Backups() {
                       <button className="btn btn-small btn-danger-ghost" title={t("Delete")} onClick={() => setDeleting(b.name)}>
                         <Trash2 size={14} />
                       </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -111,13 +119,6 @@ export default function Backups() {
           </div>
         </FoldedList>
       </section>
-      {s && (
-        <section className="panel">
-          <div className="panel-title">{t("Automatic backups")}</div>
-          <NumberSetting id="set-auto_backup_days" label={t("Back up every")} hint={t("0 = off")} value={s.auto_backup_days} suffix={t("days")} onSave={(v) => save({ auto_backup_days: v })} />
-          <NumberSetting id="set-backup_keep" label={t("Keep")} value={s.backup_keep} suffix={t("latest backups")} onSave={(v) => save({ backup_keep: v })} />
-        </section>
-      )}
       {restoring && (
         <Confirm
           title={t("Restore this backup?")}
@@ -138,6 +139,6 @@ export default function Backups() {
           onClose={() => setDeleting(null)}
         />
       )}
-    </div>
+    </>
   );
 }

@@ -1273,7 +1273,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     params = params or {}
     providers = providers_for(db)
     if not providers:
-        return "No AI configured or switched on (Admin -> Settings -> AI)"
+        return "No AI configured or switched on (Admin -> Metadata and AI)"
     chain = ProviderChain(providers)
     known = known_authors(db)
     ids = jobs.rest_only(params, [int(i) for i in params.get("comic_ids") or []])

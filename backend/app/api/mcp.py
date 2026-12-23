@@ -321,7 +321,7 @@ def list_mcp_keys(db: Session = Depends(get_db), user: User = Depends(current_us
                 ApiKey.user_id == user.id, ApiKey.scope == KEY_SCOPE_MCP).order_by(ApiKey.id))]}
 
 
-MCP_OFF = "The MCP endpoint is switched off (Admin → Settings → AI clients (MCP))"
+MCP_OFF = "The MCP endpoint is switched off (Admin → Metadata and AI → AI clients (MCP))"
 
 
 @keys_router.post("")

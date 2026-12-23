@@ -1,5 +1,5 @@
 // the connection block of the external web search (SearXNG or Brave Search), used by
-// Admin -> Settings -> AI ("Web search for providers without their own") and the setup wizard. One block: the address or
+// Admin -> Metadata and AI ("Web search for providers without their own") and the setup wizard. One block: the address or
 // the key, Test (an unsaved config: POST <testPath>), the result with sample titles, and how to set the service up.
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";

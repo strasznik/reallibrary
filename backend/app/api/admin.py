@@ -108,7 +108,7 @@ def get_settings(db: Session = Depends(get_db), user: User = Depends(require_adm
     out["comicvine_state"] = {"paused_until": until, "reason": comicvine.pause_reason() if until else "",
                               "key_rejected": bool(key) and comicvine.key_rejected(key)}
     out["held_follow_up"] = jobs.held_follow_up_info(db)  # 0.70: accepts whose follow-up waits for the night
-    # 0.74: every setting's default (read only), for the "changed: n" badges of Admin -> Settings -> Advanced
+    # 0.74: every setting's default (read only), for the "changed: n" badges of Admin -> Technical settings
     defaults = settings_store.public_defaults()
     defaults["web_search_job_shares"] = default_share_percents()  # the same form as the value above
     out["defaults"] = defaults
@@ -2209,7 +2209,7 @@ def book_names_ask_ai(db: Session = Depends(get_db), user: User = Depends(requir
     from ..services.ai_fill import providers_for
 
     if not providers_for(db):
-        raise HTTPException(409, "No AI configured or switched on (Admin -> Settings -> AI)")
+        raise HTTPException(409, "No AI configured or switched on (Admin -> Metadata and AI)")
     ids = book_titles.ai_candidates(db)
     return {"job_id": book_titles.queue_ai(ids, by_owner=True), "books": len(ids)}
 

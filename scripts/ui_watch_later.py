@@ -8,7 +8,7 @@ nothing but the browser's own remembered list style).
 * A video's page (the player, the description, the actions) at the same widths.
 * The bookmarklet's window on a YouTube address (opened directly, so only the address arrives): it offers the Watch
   later form (quality, Save) to an administrator; nothing is saved.
-* Admin -> Settings, the YouTube group at 360 px (Polish): the warning, the switches, a made-up cookies file
+* Admin -> Libraries, the YouTube group at 360 px (Polish): the warning, the switches, a made-up cookies file
   uploaded and deleted again (its content never shows).
 * With RC_WIZARD_URL (a fresh instance whose setup is not done): the wizard's "Turn on the YouTube section?" screen at 360 px
   (English)
@@ -60,7 +60,7 @@ def phone(browser, cookies, lang="pl"):
 
 
 def settings_group(browser, cookies) -> list[str]:
-    """Admin -> Settings -> YouTube: the warning, a made-up cookies file uploaded and deleted."""
+    """Admin -> Libraries -> Articles and YouTube: the warning, a made-up cookies file uploaded and deleted."""
     out = []
     ctx, page = phone(browser, cookies)
     page.goto(f"{FRONT}/admin#set-watch_later_download")
@@ -69,7 +69,7 @@ def settings_group(browser, cookies) -> list[str]:
     except Exception:  # noqa: BLE001
         page.screenshot(path=str(OUT / "watch-settings.png"), full_page=True)
         ctx.close()
-        return ["Admin -> Settings did not open the YouTube group"]
+        return ["Admin -> Libraries did not open the YouTube group"]
     page.set_input_files("#watch-later-cookies input[type=file]",
                          files=[{"name": "cookies.txt", "mimeType": "text/plain", "buffer": COOKIES.encode()}])
     page.wait_for_timeout(1200)

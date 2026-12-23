@@ -116,7 +116,7 @@ export default function TagCleanupPanel() {
       </p>
       {aiCap.show && (
         <button className="btn btn-small" onClick={start} disabled={aiCap.disabled}
-                title={aiCap.hint || t("About 250 tags per AI call (Admin → Settings → AI); you review the groups here.")}>
+                title={aiCap.hint || t("About 250 tags per AI call (Admin → Metadata and AI); you review the groups here.")}>
           <Sparkles size={14} /> {t("Find duplicate tags with AI")}
         </button>
       )}

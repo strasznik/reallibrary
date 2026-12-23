@@ -1,5 +1,4 @@
-// Admin -> HTTPS (moved out of pages/AdminPage.tsx in 0.90, a chunk loaded on first use): the certificate, the mode
-// switch and the trusted proxies.
+// Admin -> System -> HTTPS: the certificate, the mode switch and the trusted proxies.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
@@ -8,7 +7,7 @@ import Modal, { Confirm } from "../../components/Modal";
 import { useRun, useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import { cx, dateTime } from "../../util";
-import { reg, Toggle, useSettings } from "../../components/SettingControls";
+import { Hint, reg, Toggle, useSettings } from "../../components/SettingControls";
 
 export default function Https() {
   const qc = useQueryClient();
@@ -61,7 +60,7 @@ export default function Https() {
   const cert = st.certificate;
 
   return (
-    <div className="settings">
+    <>
       <section className="panel" id="https">
         <div className="panel-title">{t("HTTPS")}</div>
         <p className="muted small">
@@ -193,7 +192,7 @@ export default function Https() {
         </Modal>
       )}
       <TrustedProxies />
-    </div>
+    </>
   );
 }
 
@@ -211,12 +210,12 @@ function TrustedProxies() {
       <label className="toggle-row" id="set-trusted_proxies">
         <div>
           <div className="strong">{t("Trusted proxies")}</div>
-          <div className="muted small">{t("IP addresses, separated by commas, of the reverse proxy in front of this app. Without it, a page opened through the proxy's https name gets no Secure cookie and http:// links.")}</div>
+          <Hint text={reg("trusted_proxies").hint} />
         </div>
         <input className="num-input wide" defaultValue={value} onBlur={(e) => e.target.value !== value && save({ trusted_proxies: e.target.value.split(/[\s,]+/).filter(Boolean) })} />
       </label>
       {/* was only RC_COOKIE_SECURE; the variable stays the default until this is saved */}
-      <Toggle {...reg("cookie_secure", "https")} checked={!!s.cookie_secure} onChange={(v) => save({ cookie_secure: v })} />
+      <Toggle {...reg("cookie_secure")} checked={!!s.cookie_secure} onChange={(v) => save({ cookie_secure: v })} />
     </section>
   );
 }

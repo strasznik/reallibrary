@@ -150,7 +150,7 @@ function useUploads() {
     for (const j of jobs) {
       const tooBig = tooBigToUpload(j.file, auth?.max_upload_gb);
       if (tooBig) {
-        set(j.index, { progress: 0, error: t("Larger than the upload limit ({size}, Admin → Settings)", { size: tooBig }) });
+        set(j.index, { progress: 0, error: t("Larger than the upload limit ({size}, Admin → Files and disks)", { size: tooBig }) });
         failed += 1;
         continue;
       }

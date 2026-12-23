@@ -390,7 +390,7 @@ def _reason(exc: Exception) -> str:
 def send_mail(cfg: dict, to: str, subject: str, body: str, attachment: Path | None = None,
               attachment_name: str | None = None, mime: tuple[str, str] = ("application", "octet-stream")) -> None:
     if not configured(cfg):
-        raise SendError("E-mail is not set up: Admin → Settings → E-mail")
+        raise SendError("E-mail is not set up: Admin → System → E-mail")
     msg = EmailMessage()
     msg["From"] = formataddr(("RealLibrary", cfg["from_addr"]))
     msg["To"] = to
@@ -431,7 +431,7 @@ def kindle_check(db: Session, comic: Comic, user: User) -> dict:
     """Why "Send to Kindle" cannot be used now (``reason``), else the file that would go."""
     cfg = smtp_settings(db)
     if not configured(cfg):
-        return {"ok": False, "reason": "E-mail is not set up yet (an administrator does it in Admin → Settings → E-mail)",
+        return {"ok": False, "reason": "E-mail is not set up yet (an administrator does it in Admin → System → E-mail)",
                 "setup": "smtp"}
     if not kindle_address(db, user.id):
         return {"ok": False, "reason": "Add your Kindle address in My account first", "setup": "address"}
@@ -469,7 +469,7 @@ def article_kindle_check(db: Session, article, user: User) -> dict:
     once it has been made)."""
     cfg = smtp_settings(db)
     if not configured(cfg):
-        return {"ok": False, "reason": "E-mail is not set up yet (an administrator does it in Admin → Settings → E-mail)",
+        return {"ok": False, "reason": "E-mail is not set up yet (an administrator does it in Admin → System → E-mail)",
                 "setup": "smtp"}
     if not kindle_address(db, user.id):
         return {"ok": False, "reason": "Add your Kindle address in My account first", "setup": "address"}

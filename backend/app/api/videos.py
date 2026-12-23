@@ -973,7 +973,7 @@ def _queue_ai(db: Session, params: dict) -> dict:
     from ..services.ai_fill import ai_available
 
     if not ai_available(db):
-        raise HTTPException(400, "No AI provider is switched on (Admin -> Settings -> AI)")
+        raise HTTPException(400, "No AI provider is switched on (Admin -> Metadata and AI)")
     return {"ok": True, "job_id": jobs.enqueue(links.JOB, params, by_owner=True)}
 
 
@@ -1084,7 +1084,7 @@ def category_ai_queue(body: CategoryAiQueueIn, db: Session = Depends(get_db), us
     from ..services.ai_fill import providers_for
 
     if not providers_for(db):
-        raise HTTPException(400, "No AI provider is switched on (Admin -> Settings -> AI)")
+        raise HTTPException(400, "No AI provider is switched on (Admin -> Metadata and AI)")
     if not categories.category_list(db):
         raise HTTPException(400, "Add categories to the list first")
     job_id, n = video_category_ai.queue_batch(db, again=body.again)

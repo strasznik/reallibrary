@@ -36,7 +36,7 @@ def _token_hash(token: str) -> str:
 
 
 def cookie_secure(db: Session) -> bool:
-    """The setting "behind an HTTPS reverse proxy" (Admin -> HTTPS, setup wizard); its default is
+    """The setting "behind an HTTPS reverse proxy" (Admin -> System -> HTTPS, setup wizard); its default is
     RC_COOKIE_SECURE, so an install that set the variable keeps it until the setting is saved."""
     from . import settings_store
 

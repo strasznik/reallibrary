@@ -19,10 +19,10 @@ def test_server_texts_have_polish_entries_and_name_the_right_place():
     for text in ("book_source: filename_ai or filename", "send_cover: true or false is required",
                  comicvine.AUTO_OFF_MESSAGE, fill_after_ban.REASONS[fill_after_ban.NO_WEB],
                  *[cv_pending.REASONS[k] for k in (cv_pending.OFF, cv_pending.PAUSED, cv_pending.NO_AI)],
-                 "Admin → Backups → Back up now", "Use “Scan for changes”", "Admin → Settings → AI"):
+                 "Admin → System → Backups → Back up now", "Use “Scan for changes”", "Admin → Metadata and AI"):
         assert f'"{text}":' in PL, text
-    # the global switch sits in Settings -> "Where the data comes from", never in the ComicVine section
-    assert "Where the data comes from" in comicvine.AUTO_OFF_MESSAGE
+    # the global switch is on the Technical settings page
+    assert "Admin → Technical settings" in comicvine.AUTO_OFF_MESSAGE
     assert "->" not in fill_after_ban.REASONS[fill_after_ban.NO_WEB]  # arrows like every other path
     assert '"metadata_source: only the books\' source' not in PL  # a text nothing sends any more
 

@@ -3856,7 +3856,7 @@ tr.clickable {
   margin: 0.3rem 0 0;
 }
 
-/* Admin -> Settings -> AI: one card per provider */
+/* Admin -> Metadata and AI: one card per provider */
 .ai-provider {
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -3897,7 +3897,7 @@ tr.clickable {
   background: var(--border);
   color: inherit;
 }
-/* Admin -> Settings -> AI usage: one price line per provider */
+/* Admin -> Metadata and AI -> AI usage: one price line per provider */
 .ai-price {
   border-top: 1px solid var(--border);
   padding: 0.5rem 0;
@@ -5065,15 +5065,6 @@ tr.clickable {
 }
 .summary-lines li.warn > svg {
   color: var(--warn);
-}
-.settings-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-.settings-nav .chip {
-  color: inherit;
-  text-decoration: none;
 }
 .settings .panel[id],
 .settings div[id] {
@@ -6354,7 +6345,7 @@ select {
     width: 64px;
   }
 }
-/* 0.74: Admin -> Settings as Basic + Advanced, the settings search, the status chips, the presets; Tools */
+/* The settings pages of the Admin panel: the settings search, the status chips, the presets, folded parts; Tools */
 /* "Search in settings": a field in the Admin panel's header (every tab) and the Ctrl+K / Cmd+K / "/" dialog */
 .admin-head {
   display: flex;
@@ -6566,30 +6557,90 @@ select {
 .basic-row > .toggle-row:first-child {
   border-top: 0;
 }
-.basic-row,
-.adv-group {
+.fold,
+.settings > div[id] {
   scroll-margin-top: 1rem;
 }
-.advanced-toggle {
-  margin: 0.2rem 0 1rem;
-}
-.adv-group > summary {
+.fold > summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.6rem;
   cursor: pointer;
 }
-.adv-group[open] > summary {
+.fold > summary::after {
+  content: "";
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: 0 0.3rem 0 auto;
+  border: solid var(--fg-muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.fold[open] > summary::after {
+  transform: rotate(225deg);
+}
+.fold[open] > summary {
   margin-bottom: 0.4rem;
 }
 .changed-badge {
   border-color: var(--accent);
   color: var(--accent);
 }
-/* the panels a group holds (reader cache, thumbnails, AI usage, e-mail) sit inside it without a second frame */
-.adv-body > .panel,
-.adv-body > .settings > .panel {
+/* a row of a technical setting that differs from its default */
+.changed-line {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: -0.3rem 0 0.7rem;
+}
+/* the rest of a long hint */
+.hint-more {
+  border: 0;
+  background: none;
+  padding: 0.15rem 0.1rem;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.toggle-row.select-row > select {
+  flex: none;
+  max-width: 45%;
+}
+.path-input.num-input {
+  width: min(24rem, 50%) !important;
+  text-align: left;
+}
+.settings-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elev, var(--bg));
+  color: inherit;
+  text-decoration: none;
+}
+.settings-card:hover,
+.settings-card:focus-visible {
+  border-color: var(--accent);
+}
+.technical-title {
+  margin: 0.2rem 0;
+  font-size: 1.2rem;
+}
+/* the panels a folded part holds sit inside it without a second frame */
+.fold-body > .panel {
   border: 0;
   background: none;
   padding: 0;
@@ -6628,6 +6679,14 @@ select {
   }
   .preset-list {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .toggle-row.select-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+  .toggle-row.select-row > select {
+    max-width: 100%;
   }
 }
 /* 0.74: the job history: the result takes the remaining width and wraps between words only; on a phone each job
