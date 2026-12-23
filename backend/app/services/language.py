@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import ocr
 from .filename_parser import series_key
 from .images import open_image
 
@@ -167,12 +168,7 @@ def declared_choice(declared: list[str] | None, text_lang: str | None) -> tuple[
 # --- OCR -----------------------------------------------------------------------------------
 
 def _tesseract(image_path: Path, args: list[str], timeout: int = 90) -> str:
-    try:
-        res = subprocess.run(["tesseract", str(image_path), "stdout", *args], capture_output=True, timeout=timeout,
-                             check=False)
-    except (subprocess.TimeoutExpired, OSError):
-        return ""
-    return res.stdout.decode("utf-8", "ignore")
+    return ocr.text(str(image_path), args, timeout)
 
 
 def installed_langs() -> set[str]:

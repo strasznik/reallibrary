@@ -13,14 +13,13 @@ the PDF text layer and finally OCR (tesseract) of the first/last pages.
 import logging
 import re
 import shutil
-import subprocess
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageOps
 
-from . import collected_text, fan_made, page_contents
+from . import collected_text, fan_made, ocr, page_contents
 from .archive import PdfContainer, open_container
 from .collected_text import IssueRange, Reading
 from .images import open_image
@@ -63,18 +62,9 @@ def tesseract_available() -> bool:
 
 def _tesseract(img: Image.Image, langs: str, layout: str) -> str:
     with tempfile.TemporaryDirectory() as tmp:
-        src = Path(tmp) / "page.png"
-        img.save(src)
-        try:
-            res = subprocess.run(
-                ["tesseract", str(src), "stdout", "-l", langs, "--psm", layout],
-                capture_output=True,
-                timeout=120,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            return ""
-    return res.stdout.decode("utf-8", "ignore")
+        src = Path(tmp) / "page.pgm"  # plain grey pixels: packing a large page as PNG took half as long as reading it
+        img.convert("L").save(src)
+        return ocr.text(str(src), ["-l", langs, "--psm", layout], timeout=120)
 
 
 def _ocr_image(data: bytes, langs: str) -> str:
