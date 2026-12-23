@@ -313,6 +313,7 @@ def _defaults() -> dict[str, Any]:
         "extra_book_tags": [],
         "extra_publisher_aliases": [],
         "extra_non_publishers": [],
+        "extra_magazine_titles": [],
         # largest file an upload may have, in GB (Dump upload, replacing a comic's file); 10 GB stay free on the disk
         "max_upload_gb": max(1, round(cfg.max_upload_mb / 1024)),
         # bookkeeping (not shown in the UI)

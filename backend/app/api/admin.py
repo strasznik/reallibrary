@@ -133,6 +133,7 @@ def shipped_lists() -> dict[str, list[str]]:
     out["extra_book_tags"] = list(data_lists.shipped(f"book_tags_{install_language.current()}"))
     out["extra_publisher_aliases"] = [f"{e.name}: {', '.join(e.aliases)}" for e in aliases if e.aliases]
     out["extra_non_publishers"] = list(data_lists.shipped("non_publishers"))
+    out["extra_magazine_titles"] = [title for title, _ in data_lists.shipped("magazine_titles").titles]
     return out
 
 

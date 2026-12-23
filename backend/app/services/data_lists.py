@@ -39,7 +39,8 @@ class Spec:
     overlay: str | None  # the setting with this install's additions
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
-    # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py)
+    # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
+    # (magazine_titles: titles with a flag, codes, publishers)
     shape: str = "words"
 
 
@@ -61,6 +62,8 @@ SPECS: dict[str, Spec] = {
     # the universes tags name (services/universe_tags.py): structured entries, no overlay yet (an install's own tags
     # are its own vocabulary: a tag the user writes is kept and matched like a listed one)
     "universe_tags": Spec("universe_tags.json", None, "keep", "universes"),
+    # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
+    "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
@@ -111,6 +114,8 @@ def _parse(spec: Spec, data) -> object:
         return _strings(spec, data.get("items"), "items")
     if spec.shape == "publishers":
         return _publishers(spec, data.get("publishers"))
+    if spec.shape == "magazines":
+        return _magazines(spec, data)
     if spec.shape == "universes":
         from .universe_tags import ListError, parse
 
@@ -145,6 +150,33 @@ def _parse(spec: Spec, data) -> object:
             raise _problem(spec, f"'patterns' entry {i + 1}: not a valid regular expression ({exc})") from None
     out["patterns"] = tuple(patterns)
     return out
+
+
+@dataclass(frozen=True)
+class MagazineTable:
+    titles: tuple[tuple[str, bool], ...]  # (title, "specials": every name that begins with it is a magazine)
+    codes: dict[str, str]  # a short code in a file name (lower case) -> the title
+    publishers: tuple[str, ...]
+
+
+def _magazines(spec: Spec, data: dict) -> MagazineTable:
+    """The periodicals: titles ({"title", "specials"}), codes that name one of them, publishers."""
+    items = data.get("titles")
+    if not isinstance(items, list) or not items:
+        raise _problem(spec, "'titles' must be a list of titles ({\"title\": ...})")
+    for i, item in enumerate(items):
+        if not isinstance(item, dict) or set(item) - {"title", "specials"} \
+                or not isinstance(item.get("specials", False), bool):
+            raise _problem(spec, f"'titles' entry {i + 1} needs a 'title' and may have 'specials' (true or false)")
+    names = _strings(spec, [item.get("title") for item in items], "titles")
+    codes = data.get("codes")
+    if not isinstance(codes, dict):
+        raise _problem(spec, "'codes' must be an object (code: title)")
+    for code, title in codes.items():
+        if not re.fullmatch(r"[a-z]{2,4}", code) or title not in names:
+            raise _problem(spec, f"code {code!r} must be 2 to 4 lower-case letters and name one of the titles")
+    return MagazineTable(tuple((n, bool(item.get("specials"))) for n, item in zip(names, items)), dict(codes),
+                         _strings(spec, data.get("publishers"), "publishers"))
 
 
 def _unique_keys(spec: Spec, values) -> tuple[str, ...]:
