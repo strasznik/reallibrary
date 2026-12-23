@@ -12,7 +12,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Lista znanych tytułów czasopism rozstrzyga bez AI. Tytuły, które wydają też bookaziny, na przykład Retro Gamer, są zawsze czasopismami, niezależnie od reszty nazwy. Własne tytuły dodasz w Pliki i dyski → Własne słowa do nazw plików i tagów; czasopisma z Twojej biblioteki są znane bez tego.
 - Wydania specjalne i bookaziny mają na stronie czasopisma osobną sekcję, nazwane są tematem, a strona i karta liczą je oddzielnie od zwykłych numerów. Numery pokazują miesiąc okładki słownie, a „01” i „1” to ten sam numer.
 - Karta czasopisma w Dumpie pokazuje „Numer 187 · 2018” albo „Wydanie specjalne” z tematem, a jedno kliknięcie przełącza między nimi.
-- Wydanie specjalne zapisane jako osobne czasopismo („Example Weekly Extra”) można jednym kliknięciem przenieść do wydań specjalnych jego czasopisma. Da się to cofnąć.
+- Wydania specjalne i numery zapisane jako osobne czasopisma („Example Weekly The Book of Bikes” obok „Example Weekly”) są wypisane na stronie biblioteki czasopism razem z tym, czym stanie się każdy plik. Dołączasz zaznaczone, każde dołączenie można cofnąć przez 30 dni, a „Zostaw osobno” kończy pytanie.
 
 ### Fixes
 - Czasopisma w Dumpie nie są już sprawdzane jak komiksy: bez szukania zebranych zeszytów, runów i danych z ComicVine. Pliki, na których takie szukanie się nie powiodło, zostaną raz poprawione po aktualizacji.

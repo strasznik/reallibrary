@@ -342,9 +342,10 @@ Audiobooks, videos, magazines, notes:
   the user's own list, makes every name that begins with it a magazine (`Known.always`): no AI, no ISBN record argues
   with it. Other signs (an ISSN without an ISBN, a magazine site, a periodical's publisher) are votes in
   `kind_evidence.magazine_votes`. A Dump file read as a magazine gets no search for collected issues, no run check and
-  no ComicVine (`settle`; `jobs._kind_known` holds the search back until the kind is known). A special filed as a
-  series of its own is offered to its magazine (`parent_magazine`, `POST /series/{id}/into-specials`, a merge with an
-  undo). `special` follows the current name and place on every scan
+  no ComicVine (`settle`; `jobs._kind_known` holds the search back until the kind is known). A series
+  that is a special or a single year of another magazine in the library is offered to it, on its page and in a list on
+  the library page (`misfiled`, `parent_magazine`; `reread` says what each file becomes). `POST
+  /series/{id}/into-magazine` is a merge with an undo, `/own-magazine` ends the offer (`_magazines_apart`). `special` follows the current name and place on every scan
   and Dump proposal unless the user set it (`magazines.set_special`, the `special` locked field).
 - `services/own_files.py` - the user's own notes and files per course, chapter, lesson, series or item, in an own
   folder inside the collection: one Markdown note + a pictures folder + a files folder. The names follow the install

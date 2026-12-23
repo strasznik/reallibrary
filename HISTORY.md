@@ -14,7 +14,7 @@ the 0.x versions below are the history before it.
 - A list of known magazine titles decides without the AI. Titles that also publish bookazines, such as Retro Gamer, are always magazines, whatever the rest of the name says. Add your own titles in Files and disks → Own words for file names and tags; magazines already in your library are known without it.
 - Special issues and bookazines have their own section on a magazine's page, named by topic, and the page and the card count them apart from the numbered issues. Issues show the cover month in words, and "01" and "1" are the same issue.
 - The Dump card of a magazine says "Issue 187 · 2018" or "Special" with its topic, and one click switches between the two.
-- A special that was filed as a magazine of its own ("Example Weekly Extra") can be moved to the specials of its magazine with one click. It can be taken back.
+- Specials and issues that were filed as magazines of their own ("Example Weekly The Book of Bikes" beside "Example Weekly") are listed on the magazine library's page with what each file becomes. You join the ones you tick, every join can be undone for 30 days, and "Keep separate" stops the question.
 
 ### Fixes
 - Magazines in the Dump are no longer searched for collected issues, runs or ComicVine data like a comic book. Files that failed such a search are corrected once after the update.
