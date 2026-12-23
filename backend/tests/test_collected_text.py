@@ -197,3 +197,7 @@ def test_the_parts_of_a_page_cover_it_and_come_in_two_tones():
     parts = list(collected._tiles(page))
     assert len(parts) == 12 and all(p.mode == "L" for p in parts)
     assert parts[0].width > 200  # a half of the page, enlarged
+    corner = Image.new("RGB", (200, 300), (20, 20, 20))
+    corner.paste((240, 240, 240), (120, 0, 200, 40))  # light print on a dark page
+    light_first = [p.resize((1, 1)).getpixel((0, 0)) for p in collected._tiles(corner)]
+    assert min(light_first[:6]) > max(light_first[6:])  # every part turned to dark on light, then every part as it is

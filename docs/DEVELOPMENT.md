@@ -383,7 +383,8 @@ These are the rules the app is built around. A change that breaks one needs a ve
   Call `iostats.record(kind)` wherever the library disk is touched (never for the SSD cache).
 - **New data needs an update task.** When a version starts using data that items imported earlier do not have, add a
   task to `services/upgrades.py` (why, how many items, the job that fills it, each item tried once) instead of
-  silently re-scanning or re-matching. Admins see it in Admin → Updates; nothing runs until they press "Fill in".
+  silently re-scanning or re-matching. Admins see it in Admin → Updates; nothing runs until they press "Fill in". A
+  task that takes hours goes into `jobs.LONG_JOBS` (tier 4): at tier 3 it would hold the scans and lookups.
 - **Never leave the user guessing:** anything slow runs as a job (jobs dock, progress, ETA) or shows a progress
   indicator. Long work must not block a request without feedback.
 - **Tags are universes.** A tag (`Tag.kind == "tag"`) names the universe, the franchise or the main character an item
@@ -523,7 +524,8 @@ How a comic gets its run (comic libraries only):
   the pages, else a closer look at three pages in enlarged parts). `services/page_contents.py` reads the names of the
   pages: "Example Hero 012-003.jpg" is a page of #12. The page texts are kept (`contents_texts`,
   `services/contents_text.py`): after a change of the reader raise `collected_text.VERSION`, and Admin -> Updates offers
-  the job `contents_reread`, which opens a file only when its texts are not kept yet.
+  the job `contents_reread`, which opens a file only when its texts are not kept yet. OCR takes nearly all of its time:
+  `services/ocr.py` starts tesseract on one thread with a low priority, and an English book is read with English alone.
 - **Fan-made collections** (`services/fan_made.py`, known by a word in the name, nothing stored) are filed in the run they
   reprint like a published book, but their year is no printing's (`Rec.year` is empty), they are numbered apart from the
   published books of the series, they are no duplicate or better version of one, no ISBN is read from their pages and

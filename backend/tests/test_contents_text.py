@@ -35,6 +35,7 @@ def shelf(monkeypatch):
 
     def find(path, names, count, langs, use_ocr, seen=None, own=""):
         state["asked"].append(Path(path).name)
+        state.setdefault("langs", []).append(langs)
         text = state["pages"].get(Path(path).name, "")
         if isinstance(text, Exception):
             raise text
@@ -223,3 +224,14 @@ def test_it_steps_aside_for_background_work_and_goes_on_after_it(shelf, monkeypa
         assert row.status == "done" and row.message.startswith("Read 3 collected editions")
         db.get(Job, scans[0]).status = "done"
     assert shelf["asked"] == [f"Example Hero v3{i}.cbz" for i in range(3)]
+
+
+def test_the_languages_of_the_book_are_used(shelf, monkeypatch):
+    from app import settings_store
+
+    real = settings_store.all_settings
+    monkeypatch.setattr(settings_store, "all_settings", lambda db: {**real(db), "ocr_langs": "eng+pol"})
+    shelf["add"]("Example Hero v40.cbz", language="en")
+    shelf["add"]("Example Hero v41.cbz", language="pl")
+    run()
+    assert shelf["langs"] == ["eng", "eng+pol"]

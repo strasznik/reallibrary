@@ -2673,7 +2673,7 @@ def write_retrying(db, write: Callable[[], None]) -> None:
 def _collected(ctx: JobContext, params: dict) -> str:
     from .services import contents_text
     from .services import isbn as isbn_svc
-    from .services.collected import find_in_file, own_name, ranges_to_json
+    from .services.collected import find_in_file, langs_for, own_name, ranges_to_json
     from .services.library import save_sidecar
     from .services.pages import page_names
 
@@ -2712,8 +2712,8 @@ def _collected(ctx: JobContext, params: dict) -> str:
             seen: list[str] = []  # page texts read on the way: the indicia's ISBN comes from the same pass (0.31)
             try:
                 ranges, sentence, source = find_in_file(
-                    Path(comic.path), page_names(comic), comic.page_count, s["ocr_langs"], bool(s["ocr_enabled"]),
-                    seen, own=own_name(comic),
+                    Path(comic.path), page_names(comic), comic.page_count, langs_for(comic, s["ocr_langs"]),
+                    bool(s["ocr_enabled"]), seen, own=own_name(comic),
                 )
             except Exception as exc:  # noqa: BLE001
                 error, (ranges, sentence, source) = exc, ([], None, None)

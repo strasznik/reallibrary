@@ -55,3 +55,12 @@ def test_a_run_that_fails_reads_nothing(monkeypatch, error):
 
     monkeypatch.setattr(subprocess, "run", run)
     assert ocr.text("page.pgm", [], 1) == ""
+
+
+@pytest.mark.parametrize("language, configured, used", [
+    ("en", "eng+pol", "eng"), ("en", "pol+eng", "eng"), ("en", "eng", "eng"),
+    ("en", "pol", "pol"),  # English was not chosen for this library
+    ("pl", "eng+pol", "eng+pol"), (None, "eng+pol", "eng+pol"), ("ja", "eng+jpn", "eng+jpn"),
+])
+def test_an_english_book_is_read_with_english_alone(language, configured, used):
+    assert collected.langs_for(SimpleNamespace(language=language), configured) == used

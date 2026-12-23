@@ -9,6 +9,10 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Fixes
+- "Collected issues: read again" no longer holds other background work, such as the scan of the library, until it is done. It steps aside after every book, and the lists that need no file are corrected first, within minutes.
+- Text recognition loads the server much less: it uses one processor thread at a low priority instead of four that wait for each other. An English book is read with English alone, which is faster and finds as many lists.
+
 ## 1.12 (2026-12-23)
 
 ### Features

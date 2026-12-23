@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from ..models import COLLECTED_FORMATS, Comic, ContentsText, Library, utcnow
 from . import collected_text, fan_made, page_contents
-from .collected import PAGES, find_in_file, own_name, ranges_to_json
+from .collected import PAGES, find_in_file, langs_for, own_name, ranges_to_json
 from .collected_text import CERTAIN, Reading
 
 log = logging.getLogger(__name__)
@@ -106,8 +106,9 @@ def read_again(comic: Comic, row: ContentsText | None, page_names: list[str], se
     if not open_file:
         return None
     seen: list[str] = []
-    ranges, sentence, source = find_in_file(Path(comic.path), page_names, comic.page_count, settings["ocr_langs"],
-                                            bool(settings["ocr_enabled"]), seen, own=own)
+    ranges, sentence, source = find_in_file(Path(comic.path), page_names, comic.page_count,
+                                            langs_for(comic, settings["ocr_langs"]), bool(settings["ocr_enabled"]), seen,
+                                            own=own)
     fresh = collected_text.read(sentence, own) if ranges else Reading()
     if ranges and (fresh.score >= known.score or not known.ranges):
         return Outcome(Reading(ranges, sentence, fresh.score), source, seen, True)

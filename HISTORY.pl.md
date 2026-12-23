@@ -7,6 +7,10 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Fixes
+- „Zebrane zeszyty: przeczytaj ponownie” nie wstrzymuje już innych prac w tle, na przykład skanu biblioteki, aż do swojego końca. Ustępuje im po każdej książce, a listy, które nie wymagają otwierania pliku, poprawia na początku, w ciągu minut.
+- Rozpoznawanie tekstu dużo mniej obciąża serwer: używa jednego wątku procesora z niskim priorytetem zamiast czterech, które na siebie czekają. Angielska książka jest czytana samym angielskim, co jest szybsze i znajduje tyle samo list.
+
 ## 1.12 (2026-12-23)
 
 ### Features

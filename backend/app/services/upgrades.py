@@ -135,7 +135,7 @@ TASKS = [
         "why": "This version finds the list of collected issues in many more books and reads damaged lists correctly. "
                "The list decides which run a collected edition belongs to. Filling in goes over the lists found earlier "
                "and over the books without one. Most lists are corrected without opening a file; a book without a list "
-               "is read once, about half a minute each, in the background. Lists you typed or corrected stay.",
+               "is read once, about a minute each, when nothing else waits. Lists you typed or corrected stay.",
         "count": contents_unread,
         "job": "contents_reread",
         "needs_comicvine": False,

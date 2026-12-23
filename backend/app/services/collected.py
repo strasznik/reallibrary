@@ -60,6 +60,12 @@ def tesseract_available() -> bool:
     return shutil.which("tesseract") is not None
 
 
+def langs_for(comic, configured: str) -> str:
+    """The languages to read ``comic`` with, of the ``configured`` ones ("eng+pol"): an English book is read with
+    English alone, a quarter faster and no worse. Any other book with all of them (its list may name the originals)."""
+    return "eng" if comic.language == "en" and "eng" in configured.split("+") else configured
+
+
 def _tesseract(img: Image.Image, langs: str, layout: str) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "page.pgm"  # plain grey pixels: packing a large page as PNG took half as long as reading it
@@ -76,22 +82,30 @@ def _ocr_image(data: bytes, langs: str) -> str:
 
 
 def _tiles(img: Image.Image):
-    """The page in six overlapping parts, each enlarged and twice: dark letters on light, light letters on dark. The
-    lightest and the darkest of the three colours keep coloured letters apart from the drawing behind them."""
+    """The page in six overlapping parts, each enlarged and twice: light letters on dark, then dark letters on light.
+    The lightest and the darkest of the three colours keep coloured letters apart from the drawing behind them. All
+    parts come the first way before any comes the second: most lists over a drawing are printed light, and the search
+    ends at a certain one."""
     img = img.convert("RGB")
     columns, rows = (3, 2) if img.width > img.height else (2, 3)
     wide, high = img.width / columns, img.height / rows
     scale = min(2.0, max(1.0, TILED_WIDTH / img.width))
-    for row in range(rows):
-        for column in range(columns):
-            part = img.crop((int(max(0, (column - OVERLAP) * wide)), int(max(0, (row - OVERLAP) * high)),
-                             int(min(img.width, (column + 1 + OVERLAP) * wide)),
-                             int(min(img.height, (row + 1 + OVERLAP) * high))))
-            if scale > 1:
-                part = part.resize((int(part.width * scale), int(part.height * scale)), Image.Resampling.LANCZOS)
-            red, green, blue = part.split()
-            yield ImageOps.autocontrast(ImageChops.lighter(ImageChops.lighter(red, green), blue), cutoff=1)
-            yield ImageOps.invert(ImageOps.autocontrast(ImageChops.darker(ImageChops.darker(red, green), blue), cutoff=1))
+
+    def part(row: int, column: int) -> tuple[Image.Image, ...]:
+        out = img.crop((int(max(0, (column - OVERLAP) * wide)), int(max(0, (row - OVERLAP) * high)),
+                        int(min(img.width, (column + 1 + OVERLAP) * wide)),
+                        int(min(img.height, (row + 1 + OVERLAP) * high))))
+        if scale > 1:
+            out = out.resize((int(out.width * scale), int(out.height * scale)), Image.Resampling.LANCZOS)
+        return out.split()
+
+    places = [(row, column) for row in range(rows) for column in range(columns)]
+    for place in places:
+        red, green, blue = part(*place)
+        yield ImageOps.invert(ImageOps.autocontrast(ImageChops.darker(ImageChops.darker(red, green), blue), cutoff=1))
+    for place in places:
+        red, green, blue = part(*place)
+        yield ImageOps.autocontrast(ImageChops.lighter(ImageChops.lighter(red, green), blue), cutoff=1)
 
 
 def _read_closely(data: bytes, langs: str, own: str, seen: list[str] | None) -> Reading:
