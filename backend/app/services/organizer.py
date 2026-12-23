@@ -32,6 +32,7 @@ from ..models import (
     FMT_BOOK,
     FMT_ANNUAL,
     FMT_ISSUE,
+    FMT_MANGA,
     FMT_ATTACHMENT,
     FMT_STORY_ARC,
     FMT_OMNIBUS,
@@ -48,7 +49,8 @@ from ..models import (
 from . import hashes, images, safe_move
 from .filename_parser import bare_line, number_value, parse_filename, series_key, split_collection_line, split_omnibus
 from .series_names import NAMED_KINDS
-from .formats import evident_class, format_class, is_story_arc_name, manga_format, name_format, own_format
+from .formats import (OMNIBUS_MIN_PAGES, collection_line, evident_class, format_class, is_story_arc_name, manga_format,
+                      name_format, own_format)
 from .library import assign_series, cleanup_empty_series, default_direction, lock, locked_fields, looks_like_manga, note_rename, save_sidecar
 
 log = logging.getLogger(__name__)
@@ -105,9 +107,11 @@ def proposed_kind(db: Session, comic: Comic) -> str:
     kind = content_kind(comic.library, Path(comic.path))
     if kind == KIND_MAGAZINE:  # everything in Dump/Magazines is a magazine
         return KIND_MAGAZINE
-    if kind == "artbook" or comic.format == "artbook":  # an artbook's format is "book" too since 0.28: kind first
-        return "artbook"
     from .text_pdf import verdict
+
+    # an artbook's format is "book" too since 0.28: kind first. A PDF full of text is a book whatever "art of" says
+    if comic.format == "artbook" or (kind == "artbook" and verdict(db, comic)[0] != KIND_BOOK):
+        return "artbook"
 
     # 1.3: a lone Dump PDF: the ISBN's catalogue record, else its text layer (services/text_pdf.py); a book the
     # file's own evidence shows stays one. 1.4: the strong votes of ComicVine, the catalogue and the AI first, for
@@ -567,12 +571,14 @@ def _lead_siblings(db: Session, item: OrganizeItem, comic: Comic) -> list[tuple[
     return list(out.values())
 
 
-def keeps_own_format(comic: Comic, fmt: str | None) -> bool:
+def keeps_own_format(comic: Comic, fmt: str | None, *, chosen: bool = False) -> bool:
     """A format from another volume (a sibling's edit, the library series' most common format) does not turn a
     file that is evidently a single issue into a collected edition, or the other way round: "X 001 (2001)" (22
     pages) next to X's TPBs stays an issue, so it splits into its run on accept instead of being placed like a
     volume. Between formats of one kind (TPB, omnibus, manga
-    volume) the series still decides, and so it does when the file gives no signal of its own."""
+    volume) the series still decides, and so it does when the file gives no signal of its own. Not for "omnibus",
+    unless the user picked it for the title (``chosen``): one thick book made its whole series omnibuses, and then
+    every thin volume added to it."""
     if "format" in locked_fields(comic):
         return True  # the user set this comic's format
     if comic.special:
@@ -588,6 +594,10 @@ def keeps_own_format(comic: Comic, fmt: str | None) -> bool:
             and format_class(fmt) == "collected":
         # 0.70 (an "Omnibus v01" must not be filed as a TPB beside the TPBs): "Omnibus" (or "TPB") in the file
         # name is that file's format; the series' TPBs (or omnibuses) never make it the other one
+        return True
+    if fmt == FMT_OMNIBUS and not chosen and comic.format in (FMT_TPB, FMT_MANGA) \
+            and (0 < (comic.page_count or 0) < OMNIBUS_MIN_PAGES
+                 or collection_line(comic.original_name or comic.file_name)):
         return True
     own = evident_class(comic.format, page_count=comic.page_count or 0, number_kind=comic.number_kind or "none",
                         filename_hint=parse_filename(comic.file_name).format_hint)
@@ -616,6 +626,7 @@ def series_lead(db: Session, item: OrganizeItem, comic: Comic) -> dict | None:
                 if k in own:
                     lead[k] = getattr(it, k)
                     break
+        lead["format_chosen"] = any("format" in own for _, own in edited)
         lead["source"] = "edit" if any("series" in own for _, own in edited) else "sibling"
         return lead
     row = db.execute(
@@ -927,7 +938,7 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     if lead:
         for key in SHARED:
             if key not in edited and lead.get(key) not in (None, ""):
-                if key == "format" and keeps_own_format(comic, lead[key]):
+                if key == "format" and keeps_own_format(comic, lead[key], chosen=bool(lead.get("format_chosen"))):
                     continue
                 setattr(item, key, lead[key])
     if "series" not in edited and not typed and not (lead and lead.get("source") == "edit"):
@@ -1036,7 +1047,7 @@ def comic_format(comic: Comic, library: Library) -> str:
         return FMT_STORY_ARC
     return detect_format(page_count=comic.page_count or 0, filename_hint=parse_filename(comic.file_name).format_hint,
                          comicinfo_format=None, number=comic.number, number_kind=comic.number_kind or "none",
-                         manga=library.kind == KIND_MANGA)
+                         manga=library.kind == KIND_MANGA, line=collection_line(comic.file_name))
 
 
 def format_misfits(fmt: str | None, library: Library | None) -> bool:
@@ -1724,7 +1735,7 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
             last_edit = sibling.updated_at
             touched = False
             for key, value in shared.items():
-                if key == "format" and keeps_own_format(comic, value):
+                if key == "format" and keeps_own_format(comic, value, chosen=True):
                     continue
                 if key not in own and getattr(sibling, key) != value:
                     setattr(sibling, key, value)

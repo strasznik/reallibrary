@@ -150,6 +150,10 @@ order. They have no overlay because the setting itself is each install's own lis
 and books keep their type by name. A change there reaches only installs that never saved their list, so change both
 files together and prefer adding a type to renaming one.
 
+`collection_lines.json` holds the lines of collected editions that are paperbacks however thick they are ("Epic
+Collection"). A line belongs there when its books regularly pass 450 pages and are sold as paperbacks; leave out words
+that ordinary series names use.
+
 ### Magazine titles
 
 `magazine_titles.json` holds the periodicals the Dump knows (`services/magazines.py`). A title there needs an issue
@@ -669,13 +673,18 @@ question, always managed, one per install, no inbox). Podcast is an OPTIONAL kin
 `setup.DEFAULT_LIBRARIES` (the wizard offers it unticked, `setup.OPTIONAL_LIBRARIES`), and its Dump folder
 (`library.OPTIONAL_DUMP_HINTS`: `Dump/Podcasts`) is made only while a podcast library exists or is being created. `scanner.library_exts()` decides which file types a library
 holds (the Dump takes all); `content_kind()` reads the Dump hint folders (Comics/Manga/Artbooks/Books/Magazines/
-Audiobooks/Videos). It reads paths only; a PDF it leaves as "comic" (Dump root or a series folder, not its extras,
-no artbook words) gets `text_pdf.verdict`: first the stored catalogue records of its ISBN (`isbn_cache`, filled only by
+Audiobooks/Videos). It reads paths only; a PDF it leaves as "comic" (Dump root or a series folder, not its extras; an
+artbook name too, but only `TEXT_PAGE_CHARS` or more on its pages make that one a book) gets `text_pdf.verdict`: first the stored catalogue records of its ISBN (`isbn_cache`, filled only by
 the user's ISBN lookup; comic/graphic novel/manga subjects say comic or manga, other subjects say book, an ISBN alone
-says nothing), else its text layer, sampled when the scanner opens it (a few pages spread over the file, median
-characters and image objects in `comics.pdf_page_chars` / `pdf_page_images`: a real text layer without a
-magazine-like layout or an issue name is a book). A book verdict is read as a book and proposed for Books, with the
-reason on the Dump card; scanned PDFs stay comics, library files are never sampled, and the user's library or format
+says nothing), else its pages (`text_pdf.book_sign`), sampled when the scanner opens it (a few pages spread over the
+file, median characters and image objects in `comics.pdf_page_chars` / `pdf_page_images`, how much of the page its
+pictures cover and, without text, how white and how coloured it is under "look" in `comics.kind_votes_json`). A
+magazine issue's name is asked first; then a book is: `TEXT_PAGE_CHARS` characters or more, whatever pictures lie
+between them; `SOME_TEXT` or more when no picture fills the page (a scanned comic with recognised lettering has text
+over a picture of the whole page); (almost) no text but a book shop's or book archive's file name (`store_name`); or
+(almost) no text and white pages without colour (a scanned book; the pages are drawn small from the PDF that is open
+anyway). A file read by an older version has no "look": those rules skip it until it is read again. A book verdict is read as a book and proposed for Books, with the
+reason on the Dump card; other scanned PDFs stay comics, library files are never sampled, and the user's library or format
 choice on the card wins (`text_pdf.follow_format`; a heuristic, so no "confirm the book" question, unlike
 `organizer.evident_book`). The ISBN lookup re-proposes a Dump file whenever it found a record.
 
@@ -685,8 +694,11 @@ other. Strong votes, each enough alone: ComicVine (the file is linked to a Comic
 a book-looking file found a volume of its name that its publisher or an issue of its number and year confirms: a name
 alone is weak, novels and their comic adaptations share titles), the ISBN's catalogue record with a category (a
 "book" is weak for a comic archive: catalogues often file collected comics under their genre only), the AI's answer
-from `AI_STRONG` confidence. Weak votes (chips only, they decide what 1.3 decided): the text layer, the file type,
-the hint folder, artbook and magazine names. `combine`: strong votes that agree decide, the certainty is how many of
+from `AI_STRONG` confidence. Weak votes (chips only, they decide what 1.3 decided): a PDF's pages, the file type,
+the hint folder, artbook and magazine names, and *grey pages* (`FILE_GREY`: an archive named as a volume, 140 to 260
+pages, no colour on three inside pages, read with the cover). Black and white comics look like manga, so grey pages
+alone only put "manga?" and a button on the card; together with a second sign that is weak on its own (the AI unsure,
+a ComicVine series of the name only) they count as a strong vote, unless a strong vote speaks already. `combine`: strong votes that agree decide, the certainty is how many of
 the three strong sources agree (comic and manga agree; manga wins when one says it); strong votes of different kinds
 are a conflict: nothing is decided, the proposal keeps the library it has (`organizer.propose`), an EPUB is then no
 evident book (`organizer.evident_book`), and the card offers the kinds as buttons (an ordinary library edit). Votes
@@ -701,7 +713,14 @@ and then asks the AI by the setting `ai_kind_vote` (always / unsure, the default
 a file whose votes argue, never a plain comic archive / click / off; the setting alone decides, with a provider; a daily
 cap for the background questions and "Pause background work", no file read, no cover). A new vote re-proposes the file. This changes 0.28's "books never use
 ComicVine" for one thing only: a search by name to tell a book-looking Dump file from a comic.
-`models.KIND_FORMATS` lists the formats per kind; `COLLECTED_FORMATS` (tpb, omnibus: issues
+Artbook words ("art of") do not count in a name with an issue number (`scanner.artbook_name`). A `.pdb` in the Dump is
+a file for the app only with a Palm book's header (`books.palm_book`): programs' debug symbols have the same file type.
+
+**Omnibus or TPB.** From `OMNIBUS_MIN_PAGES` pages a file without a format word is an omnibus, except in the lines of
+thick paperbacks (`collection_lines.json`, `formats.collection_line`): a TPB. The library series' most common format
+fills in what a Dump file does not say itself (`organizer.series_lead`, `keeps_own_format`), but never "omnibus" for a
+shorter volume or such a line: one thick book used to make its series omnibuses, and then every volume accepted later.
+A format the user picks for one file of a title still reaches the others. `models.KIND_FORMATS` lists the formats per kind; `COLLECTED_FORMATS` (tpb, omnibus: issues
 inside → OCR, coverage) vs `VOLUME_FORMATS` (+ manga). `NO_COMICVINE_KINDS` = artbook, book, audiobook, video,
 magazine. Libraries can be switched off (`Library.enabled`: hidden everywhere, not scanned, not watched, not a Dump
 target); the Dump cannot. A kind switch to or from `book` forces a rescan.

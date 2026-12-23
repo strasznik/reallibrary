@@ -21,9 +21,9 @@ from tests.test_trash_and_dump import import_file, libs  # noqa: F401 (fixture)
 LINE = "The quiet harbour town woke slowly under a pale and patient sky."  # 64 characters
 
 
-def _pdf(path: Path, pages: list[tuple[int, int]], marker: str = "") -> Path:
+def _pdf(path: Path, pages: list[tuple[int, int]], marker: str = "", full: bool = False) -> Path:
     """A PDF with, per page, (lines of text, image objects drawn): a real text layer (Helvetica) and tiny
-    grey image XObjects."""
+    grey image XObjects; ``full``: under the text lies a picture of the whole page."""
     objs: list[bytes] = [b"<< /Type /Catalog /Pages 2 0 R >>", b""]
     font_id, image_id = 3, 4
     objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
@@ -31,7 +31,7 @@ def _pdf(path: Path, pages: list[tuple[int, int]], marker: str = "") -> Path:
                 b"/BitsPerComponent 8 /Length 1 >>\nstream\n\x80\nendstream")
     kids = []
     for lines, images in pages:
-        ops = []
+        ops = ["q 420 0 0 800 0 0 cm /Im1 Do Q"] if full else []
         if marker and not kids:  # the first page names the file: no two generated files are identical
             safe = marker.replace("\\", "").replace("(", "[").replace(")", "]")
             ops.append(f"BT /F1 9 Tf 20 40 Td ({safe}) Tj ET")
@@ -131,14 +131,15 @@ def test_measure_reads_text_and_pictures(tmp_path):
 @pytest.mark.parametrize("chars, images, name, book", [
     (1500, 0, "Plain Name.pdf", True),
     (1500, 1, "Plain Name.pdf", True),  # a figure here and there
-    (1500, text_pdf.IMAGE_HEAVY_PAGE, "Plain Name.pdf", False),  # pictures on every page: magazine-like
+    (1500, 6, "Plain Name.pdf", True),  # pictures between the text: a textbook, a cookbook
     (0, 1, "Plain Name.pdf", False),  # a scanned comic
     (text_pdf.TEXT_PAGE_CHARS - 1, 0, "Jane Doe - A Quiet Book.pdf", False),  # a name alone tips nothing
     (1500, 0, "Northwind Weekly nr 12 (2023).pdf", False),  # a magazine issue's name
     (None, None, "Plain Name.pdf", False),  # not sampled: as before
 ])
-def test_reads_as_book(chars, images, name, book):
-    assert text_pdf.reads_as_book(chars, images, name) is book
+def test_the_text_layer_makes_a_book(chars, images, name, book):
+    comic = Comic(pdf_page_chars=chars, pdf_page_images=images)
+    assert text_pdf.book_sign(comic, name) == (text_pdf.REASON_TEXT if book else None)
 
 
 @pytest.mark.parametrize("subjects, kind", [
@@ -220,12 +221,12 @@ def test_a_scanned_pdf_stays_a_comic(libs):  # noqa: F811
         assert text_pdf.card(db, item, comic) is None
 
 
-def test_a_text_pdf_with_pictures_on_every_page_is_no_book(libs):  # noqa: F811
-    path = _novel(_dump(libs, "Garden Light Collection.pdf"), images=text_pdf.IMAGE_HEAVY_PAGE + 1)
+def test_a_text_pdf_with_pictures_on_every_page_is_a_book(libs):  # noqa: F811
+    path = _novel(_dump(libs, "Garden Light Handbook.pdf"), images=4)
     with session_scope() as db:
         comic, item = _propose(db, path)
-        assert comic.pdf_page_images >= text_pdf.IMAGE_HEAVY_PAGE
-        assert _kind(db, item) != "book" and comic.format != "book"
+        assert comic.pdf_page_images == 4
+        assert _kind(db, item) == "book" and comic.format == "book"
 
 
 def test_a_magazine_name_still_goes_to_magazines(libs):  # noqa: F811
@@ -241,13 +242,13 @@ def test_a_magazine_name_still_goes_to_magazines(libs):  # noqa: F811
 
 def test_hint_folders_and_artbook_words_come_first(libs):  # noqa: F811
     in_comics = _novel(_dump(libs, "Comics/Lantern Keepers 001 (2020).pdf"))
-    artbook = _novel(_dump(libs, "The Art of Lantern Keepers.pdf"))
+    artbook = _scanned(_dump(libs, "The Art of Lantern Keepers.pdf"))
     with session_scope() as db:
         comic, item = _propose(db, in_comics)
         assert comic.pdf_page_chars is None  # Dump/Comics decided it: not sampled
         assert _kind(db, item) == "comic" and comic.format != "book"
-        comic, _item = _propose(db, artbook)
-        assert comic.pdf_page_chars is None and text_pdf.card(db, _item, comic) is None
+        comic, item = _propose(db, artbook)
+        assert organizer.proposed_kind(db, comic) == "artbook" and text_pdf.card(db, item, comic) is None
 
 
 def test_files_in_libraries_are_never_sampled(libs):  # noqa: F811

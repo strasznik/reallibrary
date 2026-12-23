@@ -1,7 +1,7 @@
 // 1.4: checks src/kindEvidence.ts (what each source says a Dump file is, on the Dump card).
 // Run: node scripts/test-kind-evidence.mjs (Node 24 runs the TypeScript module directly: its types are stripped.)
 import assert from "node:assert/strict";
-import { certainty, conflictTargets, showsEvidence, tentative, visibleVotes } from "../src/kindEvidence.ts";
+import { certainty, conflictTargets, mangaSuggestion, showsEvidence, tentative, visibleVotes } from "../src/kindEvidence.ts";
 
 const vote = (source, kind, strength = "strong", reason = "r") => ({ source, kind, strength, reason });
 const decision = (over = {}) => ({ kind: null, certainty: 0, of: 3, conflict: false, kinds: [], ...over });
@@ -41,7 +41,6 @@ assert.equal(tentative(vote("ai", "book", "strong")), false);
 assert.equal(tentative(vote("isbn", null, "weak", "isbn_no_subjects")), false);
 assert.equal(tentative(vote("file", "book", "weak", "file_text")), false);
 
-console.log("kind evidence: ok");
 {
   // a known magazine title is shown and explains the proposal; a name like an issue's alone is not worth a chip
   const vote = (reason, strength = "strong", source = "name") => ({ source, kind: "magazine", strength, reason });
@@ -51,3 +50,25 @@ console.log("kind evidence: ok");
   assert.equal(showsEvidence({ votes: [vote("name_magazine", "weak")], decision: decision() }), false);
   assert.equal(showsEvidence({ votes: [vote("issn", "weak", "issn")], decision: decision() }), true);
 }
+{
+  // a scan proposed as a book by its name or its white pages says why
+  for (const reason of ["file_store", "file_paper"]) {
+    assert.equal(showsEvidence({ votes: [vote("file", "book", "weak", reason)], decision: decision() }), true);
+  }
+  // grey pages: a question and a button to the first Manga library, never a decision
+  const grey = { votes: [vote("file", "comic", "weak", "file_archive"), vote("file", "manga", "weak", "file_grey")], decision: decision() };
+  const withManga = [...libs, { id: 7, kind: "manga" }, { id: 8, kind: "manga" }];
+  assert.equal(showsEvidence(grey), true);
+  assert.deepEqual(visibleVotes(grey).map((v) => v.reason), ["file_grey"]);
+  assert.equal(tentative(grey.votes[1]), true);
+  assert.equal(certainty(grey.decision), null);
+  assert.equal(mangaSuggestion(grey, withManga, 1), 7);
+  assert.equal(mangaSuggestion(grey, withManga, null), 7);
+  assert.equal(mangaSuggestion(grey, withManga, 8), null); // goes to a Manga library already
+  assert.equal(mangaSuggestion(grey, libs, 1), null); // no Manga library
+  assert.equal(mangaSuggestion({ ...grey, decision: decision({ kind: "comic", certainty: 1 }) }, withManga, 1), null);
+  assert.equal(mangaSuggestion({ ...grey, decision: conflict }, withManga, 1), null); // the conflict has its own buttons
+  assert.equal(mangaSuggestion(fileOnly, withManga, 1), null);
+  assert.equal(mangaSuggestion(null, withManga, 1), null);
+}
+console.log("kind evidence: ok");

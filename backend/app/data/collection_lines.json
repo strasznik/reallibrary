@@ -1,0 +1,10 @@
+{
+  "_about": "Lines of collected editions that are paperbacks however thick they are: a file named after one ('Example Epic Collection v03') with more pages than an omnibus usually starts at is a TPB, not an omnibus (services/formats.py collection_line). Lower case, whole words, as the line stands in file names; a name that says 'Omnibus' is never affected. Leave out words that ordinary series names use ('classic', 'companion'). To propose an addition, open a pull request that changes only this file and say which books show it (see docs/DEVELOPMENT.md, Contributing data).",
+  "items": [
+    "epic collection",
+    "complete collection",
+    "ultimate collection",
+    "complete case files",
+    "dc finest"
+  ]
+}

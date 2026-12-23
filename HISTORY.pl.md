@@ -13,6 +13,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Wydania specjalne i bookaziny mają na stronie czasopisma osobną sekcję, nazwane są tematem, a strona i karta liczą je oddzielnie od zwykłych numerów. Numery pokazują miesiąc okładki słownie, a „01” i „1” to ten sam numer.
 - Karta czasopisma w Dumpie pokazuje „Numer 187 · 2018” albo „Wydanie specjalne” z tematem, a jedno kliknięcie przełącza między nimi.
 - Wydania specjalne i numery zapisane jako osobne czasopisma („Example Weekly The Book of Bikes” obok „Example Weekly”) są wypisane na stronie biblioteki czasopism razem z tym, czym stanie się każdy plik. Dołączasz zaznaczone, każde dołączenie można cofnąć przez 30 dni, a „Zostaw osobno” kończy pytanie.
+- Dump lepiej rozpoznaje książki w PDF: podręczniki i książki kucharskie z obrazkami na każdej stronie, strony z małą ilością tekstu, skany książek z białymi stronami oraz pliki nazwane tak, jak robią to księgarnie i archiwa książek. Skan komiksu z rozpoznanym tekstem w dymkach zostaje komiksem.
+- Tom z szarymi stronami i o długości mangi dostaje na karcie w Dumpie dopisek „szare strony, manga?” i przycisk, który wysyła go do Mangi. To tylko podpowiedź, bo czarno-białe komiksy wyglądają tak samo; przy drugim znaku mangi Dump sam proponuje Mangę.
 
 ### Fixes
 - Czasopisma w Dumpie nie są już sprawdzane jak komiksy: bez szukania zebranych zeszytów, runów i danych z ComicVine. Pliki, na których takie szukanie się nie powiodło, zostaną raz poprawione po aktualizacji.
@@ -21,6 +23,10 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - „Serie i ich runy”: run jednego scenarzysty rozłożony na kilka woluminów nie zabiera już książki, której własna lista zebranych zeszytów wskazuje inny run, i nie zostawia tomów z linii tego scenarzysty. Gdy pierwsza seria runu zawiera pliki innego runu, grupa jest oznaczona „najpierw sprawdź”.
 - „Serie i ich runy”: omnibus, który zbiera dwa woluminy tytułu, nigdy nie jest pewną propozycją.
 - Powiadomienie o nowej wersji działa: codzienne sprawdzanie nie dostawało wcześniej odpowiedzi z GitHuba.
+- Gruby tom z linii takiej jak Epic Collection nie jest już proponowany jako omnibus z powodu liczby stron.
+- Jedna gruba książka w serii nie zmienia już każdego cieńszego tomu dodanego później w omnibus. Format, który wybierzesz dla tytułu, nadal obejmuje jego tomy.
+- „Art of” w tytule komiksu lub książki nie robi już z niej artbooka, gdy nazwa ma numer zeszytu albo PDF jest pełen tekstu.
+- Pliki debugowania programów (.pdb) w Dumpie nie są już brane za e-booki Palm.
 
 ## 1.10 (2026-12-23)
 

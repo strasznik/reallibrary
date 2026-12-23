@@ -85,7 +85,7 @@ The Dump (inbox):
   series), `services/dump_attachments.py` (a ZIP/RAR/7Z next to a Dump book is its attachment; marker words),
   `services/dump_book_frames.py` (every Dump file of ONE book - formats, versions, attachments - is one frame:
   union-find over name and metadata links, with guards for other editions, languages and volume numbers),
-  `services/text_pdf.py` (a lone Dump PDF: book or comic by the strong votes, else by the text on its pages),
+  `services/text_pdf.py` (a lone Dump PDF: book or comic by the strong votes, else by its pages and its name),
   `services/kind_evidence.py` (1.4: the votes of every source on what a Dump file is, `combine`, the card's chips),
   `services/dump_kind_check.py` (1.4: the job `dump_kind_check`: a ComicVine search of book-looking Dump files and the
   AI's kind question, setting `ai_kind_vote`),
@@ -363,7 +363,7 @@ Audiobooks, videos, magazines, notes:
   editable.
 - `services/data_lists.py` + `app/data/*.json` - the shipped name-recognition lists (shop suffixes of book file names,
   tag stop-words, tool markers, scan words, source tags of file names, starter book tags per language, the
-  publisher list and the values that are no publisher; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
+  publisher list and the values that are no publisher, the lines of thick paperbacks; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
   call `merged(name)` / `merged_set(name)` (shipped + overlay); `load_all()` checks every file at start. See
   *Contributing data*.
 

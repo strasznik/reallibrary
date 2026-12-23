@@ -788,9 +788,10 @@ class PdfContainer(ComicContainer):
             finally:
                 page.close()
 
-    def page_layout(self, index: int) -> tuple[int, int] | None:
-        """(characters of the page's text layer, image objects drawn on it) of one page; None when the page cannot
-        be read. Nothing is rendered: only the page's objects are walked (services/text_pdf.py)."""
+    def page_layout(self, index: int) -> tuple[int, int, float] | None:
+        """(characters of the page's text layer, image objects drawn on it, the share of the page they cover, 0..1) of
+        one page; None when the page cannot be read. The share is the sum of the images' areas: a scan cut into strips
+        covers its page too. Nothing is rendered: only the page's objects are walked (services/text_pdf.py)."""
         import pypdfium2.raw as pdfium_c
 
         with PDF_LOCK:
@@ -804,8 +805,29 @@ class PdfContainer(ComicContainer):
                     chars = max(textpage.count_chars(), 0)
                 finally:
                     textpage.close()
-                images = sum(1 for _ in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE], max_depth=2))
-                return chars, images
+                images, covered = 0, 0.0
+                for image in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE], max_depth=2):
+                    images += 1
+                    left, bottom, right, top = image.get_bounds()
+                    covered += abs((right - left) * (top - bottom))
+                return chars, images, min(1.0, covered / ((page.get_width() * page.get_height()) or 1))
+            except Exception:  # noqa: BLE001
+                return None
+            finally:
+                page.close()
+
+    def page_look(self, index: int) -> tuple[float, float] | None:
+        """``images.page_look`` of one page, drawn small (about 240 pixels wide); None when it cannot be drawn."""
+        from .images import page_look
+
+        with PDF_LOCK:
+            try:
+                page = self._pdf[index]
+            except Exception:  # noqa: BLE001 - a broken page is "unknown", never a scan error
+                return None
+            try:
+                width, height = page.get_width() or 1, page.get_height() or 1
+                return page_look(page.render(scale=min(1.0, 240 / width, 1200 / height)).to_pil())
             except Exception:  # noqa: BLE001
                 return None
             finally:

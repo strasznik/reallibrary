@@ -62,6 +62,8 @@ SPECS: dict[str, Spec] = {
     # the universes tags name (services/universe_tags.py): structured entries, no overlay yet (an install's own tags
     # are its own vocabulary: a tag the user writes is kept and matched like a listed one)
     "universe_tags": Spec("universe_tags.json", None, "keep", "universes"),
+    # lines of thick paperbacks (services/formats.py ``collection_line``)
+    "collection_lines": Spec("collection_lines.json", None, "lower"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
 }

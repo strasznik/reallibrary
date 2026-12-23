@@ -2,7 +2,7 @@ import hashlib
 import io
 from pathlib import Path
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
 
 try:  # 0.39: JPEG XL pages (Pillow has no decoder of its own); registers the "JXL" format on import
     import pillow_jxl  # noqa: F401
@@ -84,6 +84,28 @@ def to_browser_format(data: bytes, ext: str) -> tuple[bytes, str]:
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=90)
     return buf.getvalue(), ".jpg"
+
+
+def page_look(image: Image.Image) -> tuple[float, float]:
+    """(share of near-white pixels, share of clearly coloured pixels), 0..1, of one page, from a tiny copy: a printed
+    page of text is mostly white and has no colour, a manga page is grey, a comic page is coloured."""
+    small = image.convert("RGB")
+    small.thumbnail((60, 90))
+    _hue, saturation, value = small.convert("HSV").split()
+    total = small.width * small.height or 1
+    colour = sum(ImageChops.multiply(saturation, value).histogram()[41:])  # strong and not too dark: seen as a colour
+    white = sum(small.convert("L").histogram()[226:])
+    return white / total, colour / total
+
+
+def file_look(data: bytes) -> tuple[float, float] | None:
+    """``page_look`` of a page's image file (a JPEG is decoded small); None when it cannot be read."""
+    try:
+        image = Image.open(io.BytesIO(data))
+        image.draft("RGB", (240, 360))
+        return page_look(image)
+    except Exception:  # noqa: BLE001 - a broken page is "unknown", never a scan error
+        return None
 
 
 def dhash(data: bytes, size: int = 8) -> str | None:

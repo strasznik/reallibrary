@@ -49,6 +49,15 @@ def name_format(file_name: str | None) -> str | None:
     return parse_filename(Path(str(file_name)).name).format_hint
 
 
+def collection_line(file_name: str | None) -> bool:
+    """The name holds a line of thick paperbacks ("Example Epic Collection", ``app/data/collection_lines.json``) and
+    does not say "Omnibus": such a book is a TPB however many pages it has."""
+    from .data_lists import merged
+
+    words = " ".join(re.sub(r"[\W_]+", " ", Path(str(file_name or "")).stem.lower()).split())
+    return "omnibus" not in words and any(f" {line} " in f" {words} " for line in merged("collection_lines"))
+
+
 def own_format(fmt: str | None, file_name: str | None) -> str | None:
     """0.70 ("the omnibus is another format, not a better version of the TPB"): the format a file is compared
     by: ``fmt``, except that a name saying "Omnibus" is an omnibus whatever a page count, a "TPB" in ComicInfo.xml or
@@ -106,10 +115,12 @@ def detect_format(
     cv_volume_issue_count: int | None = None,
     cv_volume_name: str | None = None,
     manga: bool = False,
+    line: bool = False,
 ) -> str:
+    """``line``: the name holds a line of thick paperbacks (``collection_line``)."""
     fmt = _detect(page_count=page_count, filename_hint=filename_hint, comicinfo_format=comicinfo_format,
                   number=number, number_kind=number_kind, cv_volume_issue_count=cv_volume_issue_count,
-                  cv_volume_name=cv_volume_name, manga=manga)
+                  cv_volume_name=cv_volume_name, manga=manga, line=line)
     return manga_format(fmt, manga)
 
 
@@ -119,12 +130,15 @@ def manga_format(fmt: str | None, manga: bool) -> str | None:
 
 
 def _detect(*, page_count: int, filename_hint: str | None, comicinfo_format: str | None, number: str | None,
-            number_kind: str, cv_volume_issue_count: int | None, cv_volume_name: str | None, manga: bool) -> str:
+            number_kind: str, cv_volume_issue_count: int | None, cv_volume_name: str | None, manga: bool,
+            line: bool = False) -> str:
     if fmt := _from_text(comicinfo_format):
         # "Omnibus" in the name refines a generic "Trade Paper Back" from ComicInfo.xml
         if fmt == FMT_TPB and filename_hint == FMT_OMNIBUS:
             return FMT_OMNIBUS
         return fmt
+    if line and filename_hint in (None, FMT_TPB) and page_count >= OMNIBUS_MIN_PAGES:
+        return FMT_TPB
     if filename_hint:
         if filename_hint == "tpb" and page_count >= OMNIBUS_MIN_PAGES * 1.5:
             return FMT_OMNIBUS  # e.g. "Deluxe/Compendium" with 1000+ pages

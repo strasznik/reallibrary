@@ -15,6 +15,8 @@ the 0.x versions below are the history before it.
 - Special issues and bookazines have their own section on a magazine's page, named by topic, and the page and the card count them apart from the numbered issues. Issues show the cover month in words, and "01" and "1" are the same issue.
 - The Dump card of a magazine says "Issue 187 · 2018" or "Special" with its topic, and one click switches between the two.
 - Specials and issues that were filed as magazines of their own ("Example Weekly The Book of Bikes" beside "Example Weekly") are listed on the magazine library's page with what each file becomes. You join the ones you tick, every join can be undone for 30 days, and "Keep separate" stops the question.
+- The Dump recognises books in PDF better: textbooks and cookbooks with pictures on every page, thin text, scanned books with white pages, and files named the way book shops and book archives name them. A scanned comic with recognised lettering stays a comic.
+- A volume with grey pages and the length of a manga gets a "grey pages, manga?" note on its Dump card, with a button that sends it to Manga. It is only a suggestion, because black and white comics look the same; with a second sign of a manga the Dump proposes Manga by itself.
 
 ### Fixes
 - Magazines in the Dump are no longer searched for collected issues, runs or ComicVine data like a comic book. Files that failed such a search are corrected once after the update.
@@ -23,6 +25,10 @@ the 0.x versions below are the history before it.
 - "Series and their runs": one writer's run over several volumes no longer takes a book whose own list of collected issues names another run, and no longer leaves volumes of the writer's line behind. When the run's first series holds files of another run, the group is a "check first".
 - "Series and their runs": an omnibus that collects two volumes of a title is never a certain proposal.
 - The notice about a new version works: the daily check found no answer on GitHub before.
+- A thick paperback of a line such as Epic Collection is no longer proposed as an omnibus because of its page count.
+- One thick book in a series no longer turns every thinner volume added later into an omnibus. A format you pick for a title yourself still applies to its volumes.
+- "Art of" in a comic's or a book's title no longer makes it an artbook when the name has an issue number or the PDF is full of text.
+- Debug files of programs (.pdb) in the Dump are no longer taken for Palm e-books.
 
 ## 1.10 (2026-12-23)
 

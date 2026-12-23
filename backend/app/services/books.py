@@ -24,11 +24,13 @@ import subprocess
 import tempfile
 import zipfile
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .. import iostats
 from .archive import MAX_PAGE_BYTES, ArchiveError, zip_read_capped
 
 BOOK_EXTS = {".epub", ".kepub", ".pdf", ".mobi", ".azw", ".azw3", ".prc", ".pdb", ".fb2", ".fb2.zip", ".djvu", ".djv",
@@ -862,6 +864,30 @@ def shop_suffixes() -> frozenset[str]:
     from .data_lists import merged_set
 
     return merged_set("shop_suffixes")
+
+
+# the type and creator of a Palm database that holds a book: Mobipocket, PalmDOC, eReader, zTXT, iSilo, Plucker, TealDoc,
+# TomeRaider, WordSmith
+_PALM_BOOKS = frozenset({b"BOOKMOBI", b"TEXtREAd", b"PNRdPPrs", b"PNPdPPrs", b"zTXTGPlm", b"ToGoToGo", b"SDocSilX",
+                         b"DataPlkr", b"TEXtTlDc", b"ToRaTRPW", b"BDOCWrdS"})
+
+
+@lru_cache(maxsize=4096)
+def _palm_header(path: str, _size: int, _mtime: int) -> bool:
+    iostats.record("file_read", read=68)
+    with open(path, "rb") as handle:
+        return handle.read(68)[60:68] in _PALM_BOOKS
+
+
+def palm_book(path: Path) -> bool:
+    """A ``.pdb`` file that is a Palm e-book, by the 8 bytes that say so in its header, and not a program's debug symbols
+    (the same file type). Read once per file version while the app runs; True when it cannot be read (unknown is not
+    "no")."""
+    try:
+        st = path.stat()
+        return _palm_header(str(path), st.st_size, st.st_mtime_ns)
+    except OSError:
+        return True
 
 
 _SLUG = re.compile(r"^(?P<body>[a-z0-9]+(?:[-_][a-z0-9]+)+)(?:\s*\((?P<copy>\d{1,3})\))?$")

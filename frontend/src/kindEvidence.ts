@@ -11,8 +11,11 @@ export type KindDecision = {
 export type KindEvidence = { votes: KindVote[]; decision: KindDecision; ask_ai?: boolean };
 
 export const STRONG_SOURCES = ["comicvine", "isbn", "ai"];
-// what the file itself says that the card does not show anyway (its type is in its name): the text layer of a PDF
-const FILE_REASONS = ["file_text", "file_scanned"];
+// what the file itself says that the card does not show anyway (its type is in its name): the text layer of a PDF,
+// a book shop's or archive's name on one without text, white pages (a scanned book), grey ones (perhaps a manga)
+const FILE_REASONS = ["file_text", "file_scanned", "file_store", "file_paper", "file_grey"];
+// of these, the ones worth a line of their own: they explain a proposal, or offer one
+const TELLING_FILE_REASONS = ["file_store", "file_paper", "file_grey"];
 // a periodical seen without asking anyone: its title in the name, an ISSN, a download site or publisher of magazines
 export const MAGAZINE_REASONS = ["magazine_title", "issn", "magazine_site", "magazine_publisher"];
 
@@ -28,7 +31,8 @@ export function visibleVotes(e: KindEvidence | null | undefined): KindVote[] {
 /** The card shows the evidence when a source beyond the file type said something, or it offers "Ask the AI". */
 export function showsEvidence(e: KindEvidence | null | undefined): boolean {
   if (!e) return false;
-  return visibleVotes(e).some((v) => STRONG_SOURCES.includes(v.source) || MAGAZINE_REASONS.includes(v.reason)) || !!e.ask_ai;
+  return visibleVotes(e).some((v) => STRONG_SOURCES.includes(v.source) || MAGAZINE_REASONS.includes(v.reason)
+    || TELLING_FILE_REASONS.includes(v.reason)) || !!e.ask_ai;
 }
 
 /** "conflict", "certain" (strong votes agree) or null (only weak votes: the older rules decided). */
@@ -51,7 +55,19 @@ export function conflictTargets(d: KindDecision | null | undefined, libraries: {
   return out;
 }
 
-/** A weak vote of a strong source (the AI unsure, a ComicVine volume of the name only) reads as a question. */
+/** Grey pages and a manga volume's length say "perhaps a manga", never more (a black and white comic looks the same):
+ * the first Manga library, offered as a button while nothing decided and the file does not go to one already. */
+export function mangaSuggestion(e: KindEvidence | null | undefined, libraries: { id: number; kind: string }[],
+  libraryId: number | null | undefined): number | null {
+  if (!e || e.decision.kind || e.decision.conflict) return null;
+  if (!e.votes.some((v) => v.reason === "file_grey" && v.strength === "weak")) return null;
+  if (libraries.some((l) => l.id === libraryId && l.kind === "manga")) return null;
+  return libraries.find((l) => l.kind === "manga")?.id ?? null;
+}
+
+/** A weak vote of a strong source (the AI unsure, a ComicVine volume of the name only) and grey pages read as a
+ * question. */
 export function tentative(v: KindVote): boolean {
+  if (v.reason === "file_grey") return v.strength === "weak";
   return STRONG_SOURCES.includes(v.source) && v.strength === "weak" && !!v.kind;
 }

@@ -22,8 +22,11 @@ Strong votes (each one alone is enough):
   periodical together (an ISSN without an ISBN, a magazine-only download site, a publisher of periodicals, a name
   like an issue's). It needs no network; ``_weigh`` says who wins when the catalogue or ComicVine disagrees.
 
-Weak votes (shown, never deciding more than the rules before 1.4 did): the file's own evidence (the text layer of a
-sampled PDF, ``text_pdf.reads_as_book``; the file type), the Dump hint folder, artbook words and magazine-like names.
+Weak votes (shown, never deciding more than the rules before 1.4 did): the file's own evidence (the pages of a sampled
+PDF, ``text_pdf.book_sign``; the file type), the Dump hint folder, artbook words and magazine-like names. *Grey pages*
+(``FILE_GREY``: an archive named as a volume, as long as a manga volume, with no colour on three inside pages) say
+"perhaps a manga": black and white comics look the same, so this alone only offers the Manga library on the card. It
+decides together with a second, independent sign of a manga that is weak on its own (``_grey_confirmed``).
 
 ``combine``: strong votes that agree decide, and the certainty is how many strong sources agree (1 to 3 of
 ``STRONG_SOURCES``); comic and manga agree (a catalogue often files a manga under comics: manga wins when a strong
@@ -63,6 +66,9 @@ ISBN_NO_SUBJECTS = "isbn_no_subjects"  # a record without a category (weak, no k
 AI_ANSWER = "ai"
 FILE_TEXT = "file_text"  # text on the pages of a PDF
 FILE_SCANNED = "file_scanned"  # pictures only on the pages of a PDF
+FILE_STORE = "file_store"  # a PDF without text, named like a book shop's or a book archive's file
+FILE_PAPER = "file_paper"  # a PDF without text whose pages are white and have no colour: a scanned book
+FILE_GREY = "file_grey"  # an archive of a volume's length with grey pages inside: perhaps a manga
 FILE_EBOOK = "file_ebook"  # an EPUB (or another e-book type)
 FILE_ARCHIVE = "file_archive"  # a comic archive (CBZ, CBR, CB7, CBT)
 FOLDER = "folder"  # a Dump hint folder
@@ -74,6 +80,8 @@ MAGAZINE_SITE = "magazine_site"  # the tag of a download site that has magazines
 MAGAZINE_PUBLISHER = "magazine_publisher"  # a publisher of periodicals
 
 AMBIGUOUS_EXTS = frozenset({".pdf", ".epub", ".kepub", ".cbz", ".cbr", ".cb7", ".cbt"})
+GREY_PAGES = (140, 260)  # a manga volume's length
+GREY_COLOUR = 2.0  # per cent of coloured pixels up to which a page is grey
 COMIC_ARCHIVE_EXTS = frozenset({".cbz", ".cbr", ".cb7", ".cbt", ".zip", ".rar", ".7z", ".tar"})
 
 
@@ -166,7 +174,7 @@ def applies(comic: Comic, path: Path | None = None) -> bool:
     not an attachment."""
     from .books import file_ext
     from .library import locked_fields
-    from .scanner import ARTBOOK_WORDS, ATTACHMENT_DIRS
+    from .scanner import ATTACHMENT_DIRS, artbook_name
 
     library = comic.library
     path = path or Path(comic.path)
@@ -179,7 +187,7 @@ def applies(comic: Comic, path: Path | None = None) -> bool:
         return False
     if any(part.lower() in ATTACHMENT_DIRS for part in parts[:-1]):
         return False  # a series folder's extra stays with its series (dump_extras.py)
-    if ARTBOOK_WORDS.search(path.stem):
+    if artbook_name(path.stem):
         return False
     return "format" not in locked_fields(comic)
 
@@ -272,8 +280,8 @@ def ai_vote(comic: Comic) -> Vote | None:
 def file_votes(comic: Comic, path: Path) -> list[Vote]:
     """What the file itself says (weak): its pages' text layer, its type, its folder, its name."""
     from .books import file_ext
-    from .scanner import ARTBOOK_WORDS
-    from .text_pdf import TEXT_PAGE_CHARS, reads_as_book
+    from .scanner import artbook_name
+    from .text_pdf import REASON_PAPER, REASON_STORE, TEXT_PAGE_CHARS, book_sign
 
     out: list[Vote] = []
     folder = hint_folder(comic.library, path)
@@ -281,19 +289,68 @@ def file_votes(comic: Comic, path: Path) -> list[Vote]:
         out.append(Vote("folder", folder, WEAK, FOLDER))
     ext = file_ext(path.name)
     if ext == ".pdf" and comic.pdf_page_chars is not None:
-        if reads_as_book(comic.pdf_page_chars, comic.pdf_page_images, path.name):
-            out.append(Vote("file", KIND_BOOK, WEAK, FILE_TEXT))
+        if sign := book_sign(comic, path.name):
+            out.append(Vote("file", KIND_BOOK, WEAK,
+                            {REASON_STORE: FILE_STORE, REASON_PAPER: FILE_PAPER}.get(sign, FILE_TEXT)))
         elif comic.pdf_page_chars < TEXT_PAGE_CHARS:
             out.append(Vote("file", KIND_COMIC, WEAK, FILE_SCANNED))
     elif ext in COMIC_ARCHIVE_EXTS:
         out.append(Vote("file", KIND_COMIC, WEAK, FILE_ARCHIVE))
+        if grey_volume(comic):
+            out.append(Vote("file", KIND_MANGA, WEAK, FILE_GREY))
     elif ext != ".pdf":
         out.append(Vote("file", KIND_BOOK, WEAK, FILE_EBOOK))
-    if ARTBOOK_WORDS.search(path.stem):
+    if artbook_name(path.stem):
         out.append(Vote("name", KIND_ARTBOOK, WEAK, NAME_ARTBOOK))
     else:
         out += magazine_votes(comic, path)
     return out
+
+
+def wants_look(library: Library, path: Path, count: int) -> bool:
+    """The scanner: whether three inside pages of this archive are looked at (``FILE_GREY``): a Dump file outside the
+    hint folders named as a volume ("v03") and as long as a manga volume. Everything else costs no read."""
+    from .books import file_ext
+    from .filename_parser import parse_filename
+    from .scanner import artbook_name
+
+    return (library.is_dump and GREY_PAGES[0] <= count <= GREY_PAGES[1]
+            and file_ext(path.name) in AMBIGUOUS_EXTS & COMIC_ARCHIVE_EXTS and hint_folder(library, path) is None
+            and not artbook_name(path.stem) and parse_filename(path.name).number_kind == "vol")
+
+
+def inside_look(container, names: list[str], fetched: dict[str, bytes]) -> dict | None:
+    """{"colour": per cent of coloured pixels of the most coloured of these pages}; None unless every page was read.
+    ``fetched``: pages read already (a solid archive's come with its cover, in one pass)."""
+    from .archive import ArchiveError
+    from .images import file_look
+
+    most = 0.0
+    for name in names:
+        try:
+            seen = file_look(fetched.get(name) or container.read(name))
+        except (ArchiveError, OSError):  # the page is unknown; the reader reports an unreadable one
+            seen = None
+        if seen is None:
+            return None
+        most = max(most, seen[1])
+    return {"colour": round(100 * most, 1)}
+
+
+def grey_volume(comic: Comic) -> bool:
+    seen = stored(comic).get("look")
+    colour = seen.get("colour") if isinstance(seen, dict) else None
+    return (colour is not None and colour <= GREY_COLOUR and comic.number_kind == "vol"
+            and GREY_PAGES[0] <= (comic.page_count or 0) <= GREY_PAGES[1])
+
+
+def _grey_confirmed(found: list[Vote]) -> list[Vote]:
+    """Grey pages count in full together with another sign of a manga that does not decide alone: the AI unsure, a
+    ComicVine series of the name only. Not where a strong vote speaks already, a comic's included."""
+    if any(v.strength == STRONG and v.kind is not None for v in found) \
+            or not any(v.source in ("ai", "comicvine") and v.kind == KIND_MANGA for v in found):
+        return found
+    return [replace(v, strength=STRONG) if v.reason == FILE_GREY else v for v in found]
 
 
 def magazine_votes(comic: Comic, path: Path) -> list[Vote]:
@@ -350,7 +407,7 @@ def votes(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | No
 
     path = path or Path(comic.path)
     found = [comicvine_vote(db, comic), isbn_vote(db, isbn or comic.isbn, file_ext(path.name)), ai_vote(comic)]
-    return _weigh(comic, [v for v in found if v is not None], file_votes(comic, path))
+    return _grey_confirmed(_weigh(comic, [v for v in found if v is not None], file_votes(comic, path)))
 
 
 def decide(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | None = None) -> Decision:

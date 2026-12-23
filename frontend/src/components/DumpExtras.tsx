@@ -5,7 +5,7 @@ import { BadgeCheck, Images, Paperclip, Sparkles, TriangleAlert } from "lucide-r
 import { Link } from "react-router";
 import type { DumpItem } from "../api";
 import { t, tn } from "../i18n";
-import { certainty, conflictTargets, showsEvidence, tentative, visibleVotes, type KindVote } from "../kindEvidence";
+import { certainty, conflictTargets, mangaSuggestion, showsEvidence, tentative, visibleVotes, type KindVote } from "../kindEvidence";
 import { cx } from "../util";
 
 /** The alternate covers waiting in the folder's "Covers" (the most any member saw: they share the folder). */
@@ -81,6 +81,9 @@ function sourceLabel(source: string): string {
 function verdict(v: KindVote): string {
   if (v.reason === "file_text") return t("text on its pages");
   if (v.reason === "file_scanned") return t("pictures only");
+  if (v.reason === "file_store") return t("named like a book");
+  if (v.reason === "file_paper") return t("white pages, a book");
+  if (v.reason === "file_grey") return tentative(v) ? t("grey pages, manga?") : t("grey pages, manga");
   if (v.reason === "isbn_no_subjects") return t("no category");
   if (v.reason === "cv_none") return t("not found");
   if (!v.kind) return t("cannot tell");
@@ -102,6 +105,9 @@ function voteHint(v: KindVote): string {
   if (v.reason === "magazine_publisher") return t("Its publisher publishes periodicals");
   if (v.reason === "file_text") return t("Its pages hold text, like a book (a scanned comic has none)");
   if (v.reason === "file_scanned") return t("Its pages are pictures only, like a scanned comic");
+  if (v.reason === "file_store") return t("It has no text to read, but its name is written the way book shops and book archives write theirs");
+  if (v.reason === "file_paper") return t("It has no text to read, but its pages are white and without colour, like a scanned book");
+  if (v.reason === "file_grey") return t("Its inside pages have no colour and it is as long as a manga volume. Black and white comics look the same, so this alone decides nothing");
   return "";
 }
 
@@ -109,7 +115,7 @@ function voteHint(v: KindVote): string {
  * of strong sources offers its kinds as buttons (an ordinary library choice), "Ask the AI" a short AI question. Shown
  * only until the user chooses the library or the format. */
 export function KindEvidenceRow({ item, libraries, onPick, onAskAi }: {
-  item: Pick<DumpItem, "kind_evidence">;
+  item: Pick<DumpItem, "kind_evidence" | "library_id">;
   libraries: { id: number; kind: string }[];
   onPick: (libraryId: number) => void;
   onAskAi?: () => void;
@@ -118,6 +124,7 @@ export function KindEvidenceRow({ item, libraries, onPick, onAskAi }: {
   if (!showsEvidence(e) || !e) return null;
   const level = certainty(e.decision);
   const targets = conflictTargets(e.decision, libraries);
+  const manga = mangaSuggestion(e, libraries, item.library_id);
   return (
     <div className="row gap-s center-v wrap small kind-evidence">
       {visibleVotes(e).map((v) => (
@@ -141,6 +148,11 @@ export function KindEvidenceRow({ item, libraries, onPick, onAskAi }: {
             </button>
           ))}
         </>
+      )}
+      {manga != null && (
+        <button type="button" className="btn btn-small" onClick={() => onPick(manga)}>
+          {t("It is a {kind}", { kind: t("manga") })}
+        </button>
       )}
       {e.ask_ai && onAskAi && (
         <button type="button" className="btn btn-small" onClick={onAskAi} title={t("One short question to the AI about what this file is; its answer is one more vote")}>

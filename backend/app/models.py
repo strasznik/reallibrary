@@ -493,7 +493,8 @@ class Comic(Base):
     pdf_page_chars: Mapped[int | None] = mapped_column(Integer)
     pdf_page_images: Mapped[int | None] = mapped_column(Integer)
     # 1.4: what the network sources said about a Dump file's kind (services/kind_evidence.py, dump_kind_check.py):
-    # {"comicvine": {kind, strong, volume}, "ai": {kind, confidence}, "isbn_checked": isbn}; None = nothing yet
+    # {"comicvine": {kind, strong, volume}, "ai": {kind, confidence}, "isbn_checked": isbn}; and what the scanner saw on
+    # its pages: "issn", "look" (per cent: a PDF's {picture, white, colour}, an archive's {colour}). None = nothing yet
     kind_votes_json: Mapped[str | None] = mapped_column(Text)
     # 1.4: the job dump_kind_check has looked at this Dump file with the sources the settings allowed then
     kind_checked: Mapped[bool] = mapped_column(Boolean, default=False)

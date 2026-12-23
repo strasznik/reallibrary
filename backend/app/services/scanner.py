@@ -28,15 +28,15 @@ from . import (audiobooks, book_files, hashes, images, isbn_lookup, magazines, p
                unreadable, videos)
 from . import isbn as isbn_svc
 from . import issn as issn_svc
-from . import text_pdf, unzip
+from . import kind_evidence, text_pdf, unzip
 from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
 from .books import (ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, bracket_year, file_ext, file_stem, is_book_archive_name,
-                    normalize_isbn, parse_book_filename,
+                    normalize_isbn, palm_book, parse_book_filename,
                     placeholder_cover, read_book, strip_isbn)
 from .comicinfo import parse_comicinfo
 from .filename_parser import (bare_line, number_value, parse_filename, real_number, real_volume,
                               series_key, split_collection_line, split_omnibus, strip_omnibus)
-from .formats import detect_format, is_story_arc_name, manga_format
+from .formats import collection_line, detect_format, is_story_arc_name, manga_format
 from .publishers import clean_name
 from .library import (
     assign_series,
@@ -165,6 +165,8 @@ def is_library_file(library: Library, path: Path) -> bool:
         except ValueError:
             return False
         return len(parts) > 1 and DUMP_KIND_FOLDERS.get(parts[0].lower()) == KIND_BOOK
+    if library.is_dump and path.suffix.lower() == ".pdb":
+        return palm_book(path)  # a program's debug symbols have the same file type
     return True
 
 
@@ -229,7 +231,14 @@ DUMP_KIND_FOLDERS = {"manga": "manga", "artbooks": "artbook", "artbook": "artboo
 # what a Magazines library holds (plain documents and loose archives/pictures are no issue)
 MAGAZINE_EXTS = (COMIC_EXTS | BOOK_EXTS) - {".txt", ".rtf", ".docx", ".odt", ".html", ".htm", ".zip", ".rar", ".7z",
                                              ".tar"}
+# an issue number as comics write it ("#1", "001"): "Example's Art of War 001" is an issue, not a book of art
+_ISSUE_MARK = re.compile(r"#\s?\d|(?<!\d)0(?!07)\d\d(?!\d)")
 ARTBOOK_WORDS = re.compile(r"\bart\s*of\b|\bart\s*-?\s*books?\b|\bconcept\s+art\b|\bartworks?\b|\bthe\s+art\b", re.I)
+
+
+def artbook_name(stem: str) -> bool:
+    """Artbook words in a file name without an issue number."""
+    return bool(ARTBOOK_WORDS.search(stem)) and not _ISSUE_MARK.search(stem)
 
 
 def content_kind(library: Library, path: Path) -> str:
@@ -246,7 +255,7 @@ def content_kind(library: Library, path: Path) -> str:
         return DUMP_KIND_FOLDERS[parts[0].lower()]
     if file_ext(path.name) in BOOK_EXTS - {".pdf"}:  # an EPUB/MOBI/FB2 is a book; a PDF is a comic unless Dump/Books says so
         return KIND_BOOK
-    if ARTBOOK_WORDS.search(path.stem):
+    if artbook_name(path.stem):
         return "artbook"
     return "comic"
 
@@ -618,22 +627,30 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
             pdf_text = " ".join(container.page_text(i) for i in range(min(4, count)))
             hashes.clear_content(comic)
             if text_pdf.wants_sample(library, path):  # 1.3: a lone Dump PDF may be a book (services/text_pdf.py)
-                comic.pdf_page_chars, comic.pdf_page_images = text_pdf.measure(container)
+                sample = text_pdf.sample(container)
+                comic.pdf_page_chars, comic.pdf_page_images = sample.chars, sample.images
+                kind_evidence.store(comic, look=text_pdf.look(container, path.name, sample))
         else:
             names = container.page_names()
             count = len(names)
             hashes.set_content(comic, container, names)  # from the directory already read: no extra access
             info_name = container.find_member_ci("ComicInfo.xml")
+            # three inside pages of a volume that may be a manga (services/kind_evidence.py)
+            inside = [names[i] for i in text_pdf.sample_pages(count)] \
+                if kind_evidence.wants_look(library, path, count) else []
             if container.solid and count:
                 # A RAR/7z is decompressed from the start for every read: ComicInfo.xml and the likely cover
                 # come out of one pass. Only a ComicInfo.xml naming another front cover costs a second one.
                 guess = _likely_cover(comic, side, locked, count)
                 # 0.39: page 0 comes along in the same pass (an XML "page" 0 is left out below), and so does
                 # the page after the guess (a stored cover index counts without that XML page)
-                wanted = (info_name, names[0], names[guess], names[min(guess + 1, count - 1)])
+                wanted = (info_name, names[0], names[guess], names[min(guess + 1, count - 1)], *inside)
                 fetched = _read_together(container, list(dict.fromkeys(n for n in wanted if n)))
             raw = (fetched.get(info_name) or container.read(info_name)) if info_name else None
             info = parse_comicinfo(raw) if raw else None
+            if library.is_dump:  # "None" also forgets what an earlier version of the file looked like
+                kind_evidence.store(comic, look=kind_evidence.inside_look(container, inside, fetched)
+                                    if inside and not (info and info.rtl) else None)
         dropped_first = False
         if names and not isinstance(container, PdfContainer):
             # 0.39: an XML/HTML document stored as page 0 is no page. Decided BEFORE any stored cover index
@@ -711,7 +728,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
     if parsed.month:  # "Title_001_195211": the cover month (only a name that says one sets it)
         values["month"] = parsed.month
     kind = content_kind(library, path)
-    if kind == "comic" and text_pdf.scanned_as_book(db, library, path, comic, pdf_text):
+    if kind in ("comic", "artbook") and text_pdf.scanned_as_book(db, library, path, comic, pdf_text):
         kind = KIND_BOOK  # 1.3: a Dump PDF with text on its pages, or a catalogue's book (services/text_pdf.py)
     book_author = None
     if kind == KIND_BOOK:  # 0.51: a book in a comic archive is named like a book (author, title), not like an issue
@@ -810,6 +827,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
             number=comic.number,
             number_kind=comic.number_kind,
             manga=kind == "manga",
+            line=collection_line(path.name),
         )
 
     if info:
