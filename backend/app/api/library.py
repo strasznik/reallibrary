@@ -37,7 +37,7 @@ from ..services.filename_parser import natural_key, normalize_number, number_val
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
 from ..settings_store import get_setting, provider_chain, set_setting
 from ..services import book_pages, browse_sort, run_info, word_forms
-from ..services import series_cover, title_groups, variants
+from ..services import magazines, series_cover, title_groups, variants
 from ..services.missing import missing_numbers
 from .common import (
     MAX_ID, comic_summary, cover_url, DbId, dir_exists, IdList, next_to_read, PathId, progress_map, run_of,
@@ -153,7 +153,7 @@ def _series_comics(db: Session, series_ids: list[int], *extra) -> dict[int, list
 # of ORM objects: the ORM load of every comic of a library was most of the answer in a large library
 CARD_COLS = (Comic.id, Comic.series_id, Comic.library_id, Comic.number_value, Comic.volume, Comic.year, Comic.month,
              Comic.format, Comic.cover_page, Comic.file_mtime, Comic.added_at, Comic.language, Comic.file_name,
-             Comic.creators_json, Comic.cv_volume_id, Comic.cover_source,
+             Comic.creators_json, Comic.cv_volume_id, Comic.cover_source, Comic.special,
              Comic.locked_fields_json)  # a locked volume year is part of an issue's numbering (common.run_of)
 
 
@@ -228,6 +228,8 @@ def _series_payload(db: Session, user: User, series_list: list[Series],
             **series_years.span(s.year, [c.year for c in comics], libs_kind.get(s.library_id)),
             "same_label": s.id in clash,
             "count": len(comics),
+            # specials among them: a magazine's card says "12 issues, 3 specials"
+            "special_count": sum(1 for c in comics if c.special),
             "read_count": read,
             "in_progress": any(progress.get(c.id) and not progress[c.id].completed and progress[c.id].page > 0
                                for c in comics),
@@ -535,6 +537,8 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
         "cv_volume_id": s.cv_volume_id,
         # 0.44: the collected editions mix several runs ("Split by runs" is offered; services/run_split.py)
         "mixed_runs": _mixed_runs(db, s),
+        # a magazine that is a special of another one by its name ("Example Weekly Extra"): offered, never done alone
+        "parent_magazine": magazines.parent_magazine(db, s) if user.is_admin else None,
         # 0.45: the reverse: one run split into several series of this name ("Join runs"; services/run_join.py)
         "join_runs": _join_runs(db, s),
         # 0.45: "Name (start year) · #id · N comics", main authors, marks (from the comics loaded above)
@@ -1287,6 +1291,28 @@ def merge_series(series_id: PathId, body: SeriesMergeIn, db: Session = Depends(g
     out = _series_write(db, lambda session: series_merge.merge(
         session, _series_or_gone(session, series_id), _series_or_gone(session, body.target_id), by=user.username))
     _join_own_notes(db, body.target_id, user)
+    return out
+
+
+@router.post("/series/{series_id}/into-specials")
+def series_into_specials(series_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """A special filed as a magazine of its own ("Example Weekly Extra") goes into its magazine as a special: a merge
+    whose undo (``/series-merges/{id}/undo``) gives the series, the numbers and the titles back. No file moves (Tidy up
+    folders does that)."""
+    from ..services import series_merge
+
+    def work(session: Session) -> dict:
+        source = _series_or_gone(session, series_id)
+        parent = magazines.parent_magazine(session, source)
+        if parent is None:
+            raise ValueError("This series is not a special of another magazine in the library")
+        return series_merge.merge(session, source, _series_or_gone(session, parent["id"]), by=user.username,
+                                  special=parent["topic"])
+
+    if db.get(Series, series_id) is None:
+        raise HTTPException(404, "Series not found")
+    out = _series_write(db, work)
+    _join_own_notes(db, out["target_id"], user)
     return out
 
 

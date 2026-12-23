@@ -30,6 +30,7 @@ _SOURCE_FIELDS = ("key", "name", "publisher_id", "year", "cv_volume_id", "cv_iss
                   "name_locked", "releases_json", "universe", "year_locked", "year_locked_by", "name_locked_by")
 FILLED = "_target_filled"  # 0.45: in source_json, the target's fields the merge filled (undo clears them again)
 JOIN = "_join"  # 0.46: in source_json, a "Join runs" merge (it pins like a merge)
+SPECIALS = "_specials"  # in source_json, what the comics were before "Move it to the specials" ({id: values})
 OWN = "_own_place"  # 0.90: in source_json, the source's notes folder that became the target's (``own_files.rehome``)
 
 
@@ -114,8 +115,10 @@ def candidates(db: Session, series: Series, query: str = "", limit: int = 40, *,
             | ({"author": by_author[s.id]} if s.id in by_author else {}) for s in out]
 
 
-def merge(db: Session, source: Series, target: Series, *, by: str | None = None, join: bool = False) -> dict:
-    """Moves everything of ``source`` into ``target`` and deletes ``source``. ValueError with the reason when the
+def merge(db: Session, source: Series, target: Series, *, by: str | None = None, join: bool = False,
+          special: str | None = None) -> dict:
+    """Moves everything of ``source`` into ``target`` and deletes ``source``. ``special``: the source is a special of
+    the target filed as a magazine of its own ("<Title> Extra"): its files become specials named by this topic. ValueError with the reason when the
     two cannot be merged. The caller commits, then writes the sidecars and queues ComicInfo.xml for
     ``comic_ids``. 0.46 (a merge stays until the user separates it): a
     "Join runs" (``join``, recorded as JOIN for the wording) pins the target exactly like a merge; only the user's
@@ -133,6 +136,10 @@ def merge(db: Session, source: Series, target: Series, *, by: str | None = None,
         moved.append([comic.id, comic.series_name])
         comic.series_id = target.id
         comic.series_name = target.name
+    if special:
+        from .magazines import into_special
+
+        snapshot[SPECIALS] = {str(c.id): into_special(c, special) for c in comics}
     variants = list(db.scalars(select(VariantCover).where(VariantCover.series_id == source.id)))
     for v in variants:
         v.series_id = target.id  # database only: the files follow on the next tidy-up (variants.follow)
@@ -251,6 +258,7 @@ def undo(db: Session, merge_id: int, *, by: str | None = None) -> dict:
     filled = snapshot.pop(FILLED, None) or {}  # merges before 0.45 did not record it
     snapshot.pop(JOIN, None)
     own_path = snapshot.pop(OWN, None)
+    was = snapshot.pop(SPECIALS, None) or {}
     snapshot = {k: v for k, v in snapshot.items() if k in _SOURCE_FIELDS}
     if db.scalar(select(Series.id).where(Series.library_id == row.library_id, Series.key == snapshot["key"])):
         raise ValueError(KEY_TAKEN)
@@ -267,6 +275,8 @@ def undo(db: Session, merge_id: int, *, by: str | None = None) -> dict:
     for comic in back:
         comic.series_id = source.id
         comic.series_name = names.get(comic.id) or comic.series_name
+        for field, value in (was.get(str(comic.id)) or {}).items():
+            setattr(comic, field, value)
     for vid in json.loads(row.variants_json or "[]"):
         v = db.get(VariantCover, vid)
         if v is not None and v.series_id == row.target_id:
