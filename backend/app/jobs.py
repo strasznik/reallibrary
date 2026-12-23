@@ -774,6 +774,25 @@ def collected_query():
         or_(Comic.locked_fields_json.is_(None), Comic.locked_fields_json.not_like('%"collected"%')))
 
 
+def collected_ready(db) -> bool:
+    """Whether the automatic ``collected`` job has something to read now: a Dump file whose kind is still open (no
+    proposal yet, or the AI will be asked) waits, so a magazine or a book is never searched for collected issues."""
+    from .services.dump_kind_check import ai_mode
+
+    mode = ai_mode(db)
+    return any(_kind_known(db, comic, mode) for comic in db.scalars(collected_query()))
+
+
+def _kind_known(db, comic: Comic, mode: str) -> bool:
+    from .services.dump_kind_check import awaiting
+
+    if comic.library is None or not comic.library.is_dump:
+        return True
+    kind = db.scalar(select(Library.kind).join(OrganizeItem, OrganizeItem.library_id == Library.id)
+                     .where(OrganizeItem.comic_id == comic.id))
+    return kind is not None and kind not in ("magazine", "book") and not awaiting(db, comic, mode)
+
+
 def note_unreadable(comic: Comic, error: BaseException, where: str) -> bool:
     """0.39: a job could not read the comic's file: the failure is kept with the file's stamp and the reader
     that failed (services/unreadable.py), so no automatic job reads it again until the file changes or the user
@@ -1946,7 +1965,7 @@ def _follow_up(db, changed: bool = True, accepted: list[int] | None = None,
         # providers_for: [] when no provider is configured or every one is switched off
         if providers_for(db) and db.scalar(candidates_query(auto_cv, ai_first).with_only_columns(Comic.id).limit(1)):
             enqueue("ai_fill")
-    if db.scalar(collected_query().with_only_columns(Comic.id).limit(1)):  # 0.45: what the job would do
+    if collected_ready(db):  # 0.45: what the job would do
         enqueue("collected")
     if s.get("unpack_zips") and db.scalar(select(Comic.id).where(Comic.unpack_status == "pending",
                                                                   Comic.missing.is_(False),
@@ -2500,7 +2519,7 @@ def _metadata(ctx: JobContext, params: dict) -> str:
         ctx.update(progress=len(comics))
         queue_comicinfo(matched_ids())
         if matching and not params.get("comic_ids"):
-            if db.scalar(collected_query().with_only_columns(Comic.id).limit(1)):
+            if collected_ready(db):
                 enqueue("collected")
             enqueue("dump_analyze")
             enqueue("tag_suggestions")
@@ -2639,6 +2658,11 @@ def _collected(ctx: JobContext, params: dict) -> str:
         else:
             q = collected_query()  # 0.45: the same query that queued it
         comics = rest_only(params, list(db.scalars(q)), lambda c: c.id)
+        if not params.get("comic_ids"):
+            from .services.dump_kind_check import ai_mode
+
+            mode = ai_mode(db)
+            comics = [c for c in comics if _kind_known(db, c, mode)]
         ctx.update(total=len(comics))
         found = 0
         explicit = bool(params.get("comic_ids"))  # "Detect TPB contents" button: the user asked for it
@@ -2771,6 +2795,10 @@ def _dump_analyze(ctx: JobContext, params: dict) -> str:
             db.commit()
         queue_dump_publishers(db)
         queue_run_checks(db)
+        ready = collected_ready(db)  # the comics among them: their collected issues are read after the proposals
+        db.commit()
+        if ready:
+            enqueue("collected")
     return f"Proposals: {tally(ctx, items=len(ids))['items']}"
 
 

@@ -235,7 +235,8 @@ SYSTEM = (
     "You sort the files waiting in the inbox of a home library of comics, manga and books. From what is known about "
     "one file, say what it is: 'book' (prose: a novel, non-fiction, a textbook, a guide), 'comic' (a comic book, a "
     "graphic novel, a comic album, a collected edition), 'manga' (Japanese comics, also manhwa and manhua), "
-    "'artbook' (a book of art or concept art) or 'magazine' (an issue of a periodical). The file type says little: "
+    "'artbook' (a book of art or concept art) or 'magazine' (an issue of a periodical, or a special or "
+    "bookazine a magazine publishes under its name). The file type says little: "
     "PDF and EPUB files hold all of them. 'confidence' 0..1 is how sure you are; null and a low confidence when "
     "you cannot tell. Answer with JSON matching the schema."
 )
@@ -278,6 +279,8 @@ def facts(db: Session, comic: Comic, item: OrganizeItem | None) -> dict:
     if comic.pdf_page_chars is not None:
         out["pdf_text_characters_per_page"] = comic.pdf_page_chars
         out["pdf_pictures_per_page"] = comic.pdf_page_images
+    if issn := comic.issn or ke.stored(comic).get("issn"):
+        out["issn"] = issn
     if comic.isbn:
         out["isbn"] = comic.isbn
         from ..models import IsbnCache
@@ -331,6 +334,19 @@ def asks_when_unsure(db: Session, comic: Comic, decision: ke.Decision) -> bool:
     if decision.kind is not None:
         return False
     return file_ext(comic.file_name) in UNSURE_EXTS or ke.weak_disagree(ke.votes(db, comic))
+
+
+def awaiting(db: Session, comic: Comic, mode: str | None = None) -> bool:
+    """A Dump file this job will still ask the AI about: what it is may change, so nothing reads its pages for a comic
+    yet (``jobs.collected_ready``)."""
+    if comic.kind_checked or comic.library is None or not comic.library.is_dump:
+        return False
+    mode = mode or ai_mode(db)
+    if mode not in ("always", "unsure") or not ke.applies(comic):
+        return False
+    if ke.owner_chose(db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))):
+        return False
+    return "ai" not in ke.stored(comic) and (mode == "always" or asks_when_unsure(db, comic, ke.decide(db, comic)))
 
 
 def _book_looking(db: Session, item: OrganizeItem | None, comic: Comic) -> bool:
@@ -490,4 +506,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             continue
         changed += bool(outcome.get("moved"))
     ctx.update(progress=len(ids))
+    db.commit()  # enqueue() writes through its own connection
+    if jobs.collected_ready(db):  # comics that waited for this answer: their collected issues can be read now
+        db.commit()
+        jobs.enqueue("collected")
     return summary()

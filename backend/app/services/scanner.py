@@ -23,7 +23,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import (COLLECTED_FORMATS, FMT_BOOK, FMT_STORY_ARC, FMT_TPB, FMT_UNKNOWN, FORMATS, KIND_AUDIOBOOK,
-                     KIND_ARTICLE, KIND_BOOK, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Comic, Library, utcnow)
+                     KIND_ARTICLE, KIND_BOOK, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Comic, Library, OrganizeItem, utcnow)
 from . import (audiobooks, book_files, hashes, images, isbn_lookup, magazines, pages, podcasts, sidecar, story_arc,
                unreadable, videos)
 from . import isbn as isbn_svc
@@ -853,6 +853,24 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         # none); a comic archive has none (services/issn.py)
         issn_svc.apply(comic, issn_svc.from_pdf_scan(pdf_meta, pdf_text, path) if pdf_meta or pdf_text
                        or path.suffix.lower() == ".pdf" else [])
+    elif library.is_dump:
+        _dump_magazine(db, comic, path, pdf_meta, pdf_text)
+
+
+def _dump_magazine(db: Session, comic: Comic, path: Path, pdf_meta: dict[str, str], pdf_text: str) -> None:
+    """A Dump file outside Dump/Magazines that is a magazine by its name is an issue from the first read (no list of
+    collected issues, no ComicVine: services/magazines.py). An ISSN in the text read above is kept as a hint of the
+    kind (services/kind_evidence.py)."""
+    from .kind_evidence import owner_chose, store
+
+    if pdf_text or pdf_meta:
+        store(comic, issn=next((i for text in [*pdf_meta.values(), pdf_text] for i in issn_svc.find_all(text)), None))
+    if magazines.magazine_library(db) is None:
+        return
+    item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id)) if comic.id is not None else None
+    if not owner_chose(item) and magazines.hint(db, comic) is not None:
+        magazines.read_as_issue(comic)
+        issn_svc.apply(comic, issn_svc.from_pdf_scan(pdf_meta, pdf_text, path) if path.suffix.lower() == ".pdf" else [])
 
 
 def _drop_year_tail(values: dict) -> None:
