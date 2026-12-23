@@ -1751,6 +1751,14 @@ input.wide {
   flex-direction: column;
   gap: 0.5rem;
 }
+/* a long choice (Polish) gives way instead of widening the page on a phone */
+.lib-mode label {
+  max-width: 100%;
+}
+.lib-mode label select {
+  min-width: 0;
+  flex-shrink: 1;
+}
 .lib-mode {
   padding: 2px 0 10px 34px;
 }

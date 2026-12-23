@@ -43,6 +43,7 @@ the 0.x versions below are the history before it.
 - Replacing a comic with a Dump file never runs while another job is moving files or the library is being moved: it asks to try again later.
 - Replacing a comic with a Dump file no longer blocks other changes during a long copy.
 - Writing ComicInfo.xml keeps the file's permissions, group and owner where the disk allows it.
+- On a phone, Admin → Libraries no longer scrolls sideways and the list of backups is readable.
 - Dependency updates (minor and patch versions): FastAPI 0.168.4, Starlette 1.11, anthropic 2.25, pypdfium2 5.16; frontend: TypeScript 7.1, React Query 5.108.9, React Router 8.5.5, Vite 8.4.5, lucide-react 1.95, Tiptap 3.35.3; image: current Debian base images with their security updates, Deno 2.9.10.
 
 ## 1.9 (2026-12-18)
