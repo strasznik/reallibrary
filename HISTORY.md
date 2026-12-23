@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.10 (2026-12-23)
+
 ### Features
 - Comic libraries open with a new Titles layout: one card per character or title, with its runs, collection lines and single books inside. Series and files stay as they are. The Series layout is one click away, and the library remembers the last choice.
 - The series editor can set the character or title a series is shown under.

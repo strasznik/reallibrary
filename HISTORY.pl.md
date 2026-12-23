@@ -7,6 +7,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.10 (2026-12-23)
+
 ### Features
 - Biblioteki komiksów otwierają się w nowym układzie Tytuły: jedna karta na postać lub tytuł, a w środku jej runy, linie wydawnicze i pojedyncze tomy. Serie i pliki zostają bez zmian. Układ Serie jest o jedno kliknięcie dalej, a biblioteka pamięta ostatni wybór.
 - W edytorze serii można ustawić postać lub tytuł, pod którym seria jest pokazywana.

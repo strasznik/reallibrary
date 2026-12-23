@@ -51,7 +51,7 @@ RUN if [ "${WITH_UNRAR}" = "1" ]; then \
 
 # kepubify: EPUB -> KEPUB for "Download for Kobo" (services/send_reader.py). One static Go binary (~3.6 MB) per
 # architecture, pinned and checked against the SHA-256 of the release file (upstream publishes no checksum file;
-# v5.1.0 for both taken 2026-12-23). TARGETARCH is set by BuildKit (amd64 or arm64).
+# v5.1.0 for both taken 2026-12-14). TARGETARCH is set by BuildKit (amd64 or arm64).
 ARG TARGETARCH
 ARG KEPUBIFY_VERSION=v5.1.0
 ARG KEPUBIFY_SHA256_AMD64=d66472624f07902b06cbf5ea6d92f23901171010586574ff11a58ba0436a0337
