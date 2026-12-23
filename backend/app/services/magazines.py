@@ -288,6 +288,8 @@ _DATE_MY = re.compile(r"^(?P<m>0?[1-9]|1[0-2])\s*[/._-]\s*(?P<y>(?:19|20)\d\d)\b
 _DATE_YM = re.compile(r"^(?P<y>(?:19|20)\d\d)\s*[/._-]\s*(?P<m>0?[1-9]|1[0-2])\b(?!\d)")
 _NUMBER = re.compile(r"^(?:#|nr\.?|no\.?|numer|issue|n°)?\s*(?P<n>\d{1,4})(?!\d)", re.I)
 _YEAR = re.compile(r"(?<!\d)((?:19[7-9]|20[0-3])\d)(?!\d)")
+# straight after an issue's number: its year, or its date in brackets ("187 2018", "187 (2018-05)", ".187.2018")
+_ISSUE_YEAR = re.compile(r"^[\s.,_-]*(?:[(\[]\s*(?:19[7-9]|20[0-3])\d(?:-\d{1,2})?\s*[)\]]|(?:19[7-9]|20[0-3])\d\b(?!-\d))")
 _BRACKET_DATE = re.compile(r"[(\[]\s*(?P<y>(?:19|20)\d\d)(?:\s*[-/.]\s*(?P<m>0?[1-9]|1[0-2]))?\b[^)\]]*[)\]]")
 # 0.90: a day after the month ("The Economist 2024.11.16", "16.11.2024"): the date is the issue's identity
 # (number "2024-11-16", never the month: two weeklies of one month are two issues); one separator throughout
@@ -633,6 +635,8 @@ def _parse(text: str | None, *, generic: bool = False, bare: bool = False, known
                 kind, extra = _rest_kind(rest)
                 return Guess(title, _number(date.group("m")), int(date.group("y")), int(date.group("m")),
                              extra if kind == "issue" else None, False, "title", always=k.always)
+            if new_forms:
+                after = re.sub(r"(?i)^(issue|numer|nr|no)\.(?=\d)", r"\1 ", after)  # "Issue.187.2018"
             num = _NUMBER.match(after)
             ordinal = num and re.match(r"^\s*(?:st|nd|rd|th)\b", after[num.end():], re.I)
             if num and new_forms and not ordinal and _YEAR.fullmatch(num.group("n")) \
@@ -647,6 +651,11 @@ def _parse(text: str | None, *, generic: bool = False, bare: bool = False, known
                 rest = after[num.end():]
                 year, month = _date_of(rest)
                 kind, extra = _rest_kind(rest)
+                if kind == "special" and new_forms and (dated := _ISSUE_YEAR.match(rest)) \
+                        and not (_CLEAR_SPECIAL.search(rest) or _EXTRA.search(rest[dated.end():].strip())):
+                    # a number and its year name the issue: words after them are the sharer's, a " - topic" is not
+                    tail = rest[dated.end():]
+                    kind, extra = "issue", _nice(tail.strip(" -–:")) or None if re.match(r"\s+[-–:]\s", tail) else None
                 if kind == "special":
                     if new_forms and num.start("n") > 0:  # "Issue 187 The Pocket Years": the number is said
                         return Guess(title, _number(num.group("n")), year or meta_year, month, _nice(extra), False,
