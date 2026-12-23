@@ -18,6 +18,9 @@ the 0.x versions below are the history before it.
 - Books put together from single issues tell what they hold by the names of their pages ("Example Hero 012-003.jpg"). The list is read from those names when no page has a printed one, without opening a page.
 - Fan-made collections are recognised by their name ("Fan-Made", "Unofficial Collection") and get a "Fan-made" badge. They stay in the run they reprint, but they are never offered as a duplicate or a better version of a published book, their year is not taken for a year of print, their volume number starts no series of its own, no ISBN is read from their pages and ComicVine is asked about them only when you ask.
 
+### Fixes
+- Dependency update: lxml-html-clean 0.4.9, which fixes two security advisories (a way past the HTML cleaning, and very slow cleaning of crafted text).
+
 ## 1.11 (2026-12-23)
 
 ### Features

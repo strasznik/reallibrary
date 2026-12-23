@@ -16,6 +16,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Książki złożone z pojedynczych zeszytów mówią, co zawierają, nazwami swoich stron („Example Hero 012-003.jpg”). Gdy żadna strona nie ma drukowanej listy, powstaje ona z tych nazw, bez otwierania stron.
 - Zbiory fanowskie są rozpoznawane po nazwie („Fan-Made”, „Unofficial Collection”) i dostają oznaczenie „Fanowskie”. Zostają w runie, który przedrukowują, ale nigdy nie są proponowane jako duplikat ani lepsza wersja wydanej książki, ich rok nie jest brany za rok druku, numer tomu nie tworzy osobnej serii, z ich stron nie jest czytany ISBN, a ComicVine dostaje o nie pytanie tylko na Twoje życzenie.
 
+### Fixes
+- Aktualizacja zależności: lxml-html-clean 0.4.9, który usuwa dwie luki bezpieczeństwa (obejście czyszczenia HTML i bardzo wolne czyszczenie spreparowanego tekstu).
+
 ## 1.11 (2026-12-23)
 
 ### Features
