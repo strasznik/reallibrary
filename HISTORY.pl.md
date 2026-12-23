@@ -7,6 +7,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.12 (2026-12-23)
+
 ### Features
 - Pojedynczy zeszyt trafia do serii, w której są jego sąsiednie numery. Gdy w jednej serii są #20 i #22 z tych samych lat, #21 dołącza do niej bez pytania, także gdy kilka serii ma ten sam tytuł.
 - Listy zebranych zeszytów są czytane dużo lepiej: uszkodzone tytuły i numery, listy bez słowa „collecting”, tytuły ze słowem „and” w środku, lata obok tytułów. Brana jest najlepsza lista w książce, a nie pierwsza strona, która ją przypomina.

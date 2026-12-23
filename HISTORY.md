@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.12 (2026-12-23)
+
 ### Features
 - A single issue goes to the series that holds its neighbours. With #20 and #22 of the same years in one series, #21 joins it without a question, also when several series share the title.
 - Lists of collected issues are read much better: damaged titles and numbers, lists without the word "collecting", titles with "and" inside, years beside the titles. The best list in the book is taken, not the first page that looks like one.
