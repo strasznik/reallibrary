@@ -57,7 +57,7 @@ from ..models import (
     TrashItem,
     utcnow,
 )
-from . import audio_names, audiobooks, code_pages, moved_rows, out_of_sight, podcast_names, videos
+from . import audio_names, audiobooks, code_pages, moved_rows, out_of_sight, podcast_names, scan_area, videos
 from .podcast_names import date_in, number_in, order_episodes, title_from_name
 
 log = logging.getLogger(__name__)
@@ -226,8 +226,11 @@ def pair_files(files: list[Stat]) -> list[EpisodeFiles]:
     return out
 
 
-def _walk(folder: Path, depth: int, top: bool, out: list[Unit], unlisted: set[str] | None = None) -> bool:
+def _walk(folder: Path, depth: int, top: bool, out: list[Unit], unlisted: set[str] | None = None,
+          only: set[str] | None = None) -> bool:
     files, images, dirs = _list(folder, unlisted)
+    if only is not None:
+        dirs = [d for d in dirs if d.name in only]
     below = False
     if depth < MAX_DEPTH:
         for d in dirs:
@@ -238,11 +241,12 @@ def _walk(folder: Path, depth: int, top: bool, out: list[Unit], unlisted: set[st
     return below
 
 
-def discover(root: Path, unlisted: set[str] | None = None) -> list[Unit]:
-    """Every podcast under ``root`` (a podcast library, or Dump/Podcasts), path order. ``unlisted``: see ``_list``."""
+def discover(root: Path, unlisted: set[str] | None = None, only: set[str] | None = None) -> list[Unit]:
+    """Every podcast under ``root`` (a podcast library, or Dump/Podcasts), path order. ``unlisted``: see ``_list``;
+    ``only``: the top folders to look at (``scan_area``)."""
     units: list[Unit] = []
     if root.is_dir():
-        _walk(root, 0, True, units, unlisted)
+        _walk(root, 0, True, units, unlisted, only)
     units.sort(key=lambda u: str(u.path))
     return units
 
@@ -612,9 +616,10 @@ def _files_of_rows(db: Session, podcast_ids: Collection[int]) -> dict[int, set[m
 
 
 def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Callable[[str], None] | None = None,
-              force: bool = False) -> dict:
-    """New, changed and gone podcasts under ``roots`` (a podcast library, or every podcast folder of the Dump). One
-    commit per podcast; files still being copied wait for ``scanner.copies_done``."""
+              force: bool = False, only: set[str] | None = None) -> dict:
+    """New, changed and gone podcasts under ``roots`` (a podcast library, or every podcast folder of the Dump;
+    ``only``: just these top folders of a library, ``scan_area``). One commit per podcast; files still being copied wait
+    for ``scanner.copies_done``."""
     from .scanner import note_copying, still_being_written
 
     stats = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
@@ -626,13 +631,16 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
 
     hidden = hidden_paths(db, Podcast, library.id)  # in-place libraries: hidden podcasts stay hidden
     unlisted: set[str] = set()
-    units = sorted((u for r in roots if r.is_dir() for u in discover(r, unlisted) if str(u.path) not in hidden),
-                   key=lambda u: str(u.path))
+    units = sorted((u for r in roots if r.is_dir() for u in discover(r, unlisted, only)
+                    if str(u.path) not in hidden), key=lambda u: str(u.path))
     live = [p for p in known.values() if not p.missing]
     if not units and len(live) > 3:  # an empty mount point must not mark every podcast missing
+        if only is not None:
+            return _scan_root(db, library, roots, progress=progress, force=force)
         log.warning("Podcasts in %s look unmounted (nothing found, %d known): skipped", roots[0], len(live))
         stats["skipped"] = True
         return stats
+    known = scan_area.rows_in(known, roots[0], only, {str(u.path) for u in units})
     unseen = {path for path, p in known.items()
               if out_of_sight.hides(unlisted, path, (f for e in p.episodes for f in (e.audio_rel, e.video_rel) if f))} \
         if unlisted else set()
@@ -706,8 +714,9 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
     return stats
 
 
-def scan_library(db: Session, library: Library, *, progress=None, force: bool = False) -> dict:
-    return scan_root(db, library, [Path(library.path)], progress=progress, force=force)
+def scan_library(db: Session, library: Library, *, progress=None, force: bool = False,
+                 only: set[str] | None = None) -> dict:
+    return scan_root(db, library, [Path(library.path)], progress=progress, force=force, only=only)
 
 
 def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
@@ -721,22 +730,9 @@ def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
 
 
 def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path]) -> dict:
-    """The watcher's paths inside podcast areas: each area touched is scanned once (only changed podcasts read)."""
-    from .scanner import library_for_path
-
-    roots: dict[int, Library] = {}
-    for path in paths:
-        library = library_for_path(libraries, Path(path))
-        if library is None or not in_area(library, Path(path)) or not library.enabled:
-            continue
-        roots[library.id] = library
-    total = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
-    for library in roots.values():
-        stats = scan_dump(db, library) if library.is_dump else scan_library(db, library)
-        for k in total:
-            total[k] += stats.get(k, 0)
-    return total
-
+    """The watcher's paths inside podcast areas."""
+    return scan_area.scan_changed(db, libraries, paths, Podcast, in_area=in_area, scan_dump=scan_dump,
+                                  scan_library=scan_library)
 
 
 def refresh(db: Session, p: Podcast) -> Podcast:

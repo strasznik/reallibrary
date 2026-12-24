@@ -299,8 +299,10 @@ Audiobooks, videos, magazines, notes:
 - Shared by the scans of these kinds: `out_of_sight.py` (what a scan could not look at - no permission, an I/O error -
   is unknown, not gone: a row with a file there stays as it is, nothing new is made beside it) and `moved_rows.py` (a
   course or podcast moved or renamed outside the app keeps its row on the evidence of its files; the Dump takes a row
-  out of a library only when the library is there and the files are gone from it). "Still being copied" is one question
-  for all kinds: `scanner.changed_lately` / `still_being_written`.
+  out of a library only when the library is there and the files are gone from it) and `scan_area.py` (the watcher's
+  changes: only the top folders they lie in are looked at, and only rows there can go missing; the scheduled scan looks
+  at everything). "Still being copied" is one question for all kinds: `scanner.changed_lately` /
+  `still_being_written`.
 - `services/podcasts.py` + `api/podcasts.py` - library kind `podcast` (optional), intake `Dump/Podcasts`, rows
   `Podcast`/`PodcastEpisode`/`PodcastProgress`/`PodcastView`/`PodcastExtract`. ONE FOLDER = ONE PODCAST: the audio
   files (the audiobooks' `AUDIO_EXTS`) and video files (the video courses' `VIDEO_EXTS`) directly in a folder are its

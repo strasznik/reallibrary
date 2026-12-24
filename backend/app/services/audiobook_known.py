@@ -28,6 +28,15 @@ if TYPE_CHECKING:
     from .audiobooks import Unit
 
 
+def rel_of(folder: Path, path: Path) -> str:
+    """``path`` (below ``folder``) from there. Asked several times per track of a whole library at every scan:
+    ``Path.relative_to`` was most of the time of a scan that finds nothing new."""
+    prefix, whole = str(folder).rstrip("/") + "/", str(path)
+    if not whole.startswith(prefix):
+        raise ValueError(f"{whole} is not below {folder}")
+    return whole[len(prefix):]
+
+
 class Known:
     """The audiobooks the app has a row for, by path. ``Known()`` without a database knows none."""
 
@@ -62,7 +71,7 @@ class Known:
             row_id = self._rows[key][0]
             self.hold(folder, self._db.scalars(select(AudioTrack.rel_path).where(AudioTrack.audiobook_id == row_id)))
         tracks, subfolders = self._tracks[key]
-        rel = path.relative_to(folder).as_posix()
+        rel = rel_of(folder, path)
         return rel in tracks or rel in subfolders
 
     def _holds(self, folder: Path, path: Path) -> bool:

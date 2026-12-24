@@ -111,7 +111,7 @@ def shelf(libs, monkeypatch):  # noqa: F811
             with pytest.MonkeyPatch.context() as patch, session_scope() as db:
                 if plain:  # the rules of the version before
                     walk = audiobooks._walk
-                    patch.setattr(audiobooks, "_walk", lambda folder, top, units, known=None, unlisted=None: walk(folder, top, units))
+                    patch.setattr(audiobooks, "_walk", lambda folder, top, units, *_rest: walk(folder, top, units))
                 stats = scanner.scan_library(db, db.get(Library, self.lib))
                 db.commit()
                 return stats

@@ -67,7 +67,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_VIDEO, Library, TrashItem, VideoCourse, VideoLesson, VideoProgress, utcnow, LIBRARY_IN_PLACE
-from . import audiobooks, moved_rows, out_of_sight, video_names, video_sub_files
+from . import audiobooks, moved_rows, out_of_sight, scan_area, video_names, video_sub_files
 from .video_names import clean_name, dump_name_hints  # noqa: F401 - clean_name: the podcasts read their names with it
 
 log = logging.getLogger(__name__)
@@ -217,9 +217,10 @@ class Node:
 
 
 def _node(folder: Path, depth: int = 0, *, attach: bool = False, top: bool = False,
-          unlisted: set[str] | None = None) -> Node:
+          unlisted: set[str] | None = None, only: set[str] | None = None) -> Node:
     """``folder`` and all below it; ``top``: the library's own folder, where "Resources" is no attachments folder.
-    ``unlisted`` gets what could not be looked at (``out_of_sight``)."""
+    ``unlisted`` gets what could not be looked at (``out_of_sight``); ``only``: the subfolders to look at, by name
+    (``scan_area``)."""
     node = Node(folder)
     try:
         with os.scandir(folder) as it:
@@ -235,7 +236,7 @@ def _node(folder: Path, depth: int = 0, *, attach: bool = False, top: bool = Fal
             continue
         try:
             if entry.is_dir(follow_symlinks=False):
-                if depth >= MAX_DEPTH:
+                if depth >= MAX_DEPTH or (only is not None and entry.name not in only):
                     continue
                 extras = attach or (not top and is_extras_dir(entry.name))
                 (node.attach if extras else node.dirs).append(_node(Path(entry.path), depth + 1, attach=extras,
@@ -478,13 +479,14 @@ def _walk(node: Node, depth: int, out: list[Course], known: _Known) -> None:
 
 
 def discover(root: Path, *, dump: bool = False, known: Collection[str] = (),
-             unlisted: set[str] | None = None) -> list[Course]:
+             unlisted: set[str] | None = None, only: set[str] | None = None) -> list[Course]:
     """Every course under ``root`` (a video library or, ``dump``, a Dump/Videos folder: each top-level folder one
     course, its video subfolders its chapters), path order. ``known``: paths that are courses already, each stays
-    exactly one. ``unlisted`` gets what could not be looked at (``out_of_sight``) and a top-level folder that raises."""
+    exactly one. ``unlisted`` gets what could not be looked at (``out_of_sight``) and a top-level folder that raises.
+    ``only``: the top-level folders to look at (``scan_area``)."""
     out: list[Course] = []
     if root.is_dir():
-        node = _node(root, top=True, unlisted=unlisted)
+        node = _node(root, top=True, unlisted=unlisted, only=only)
         anchors = _known_below(node, known)
         out += [_single(v, node.videos, node.files) for v in node.videos]
         for d in node.dirs:
@@ -1163,9 +1165,10 @@ def _files_of_rows(db: Session, course_ids: Collection[int]) -> dict[int, set[mo
 
 
 def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
-              force: bool = False, roots: list[Path] | None = None) -> dict:
+              force: bool = False, roots: list[Path] | None = None, only: set[str] | None = None) -> dict:
     """New, changed and gone courses under ``root`` (a video library, or Dump/Videos; ``roots``: every video folder
-    of the Dump). One commit per course; files still being copied wait for ``scanner.copies_done``."""
+    of the Dump; ``only``: just these top folders of a library, ``scan_area``). One commit per course; files still being
+    copied wait for ``scanner.copies_done``."""
     from .scanner import note_copying, still_being_written
 
     roots = list(roots or [root])
@@ -1181,14 +1184,17 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     known = _rows_of(db, library)
     unlisted: set[str] = set()
     found_courses = sorted((c for r in roots if r.is_dir()
-                            for c in discover(r, dump=library.is_dump, known=anchors, unlisted=unlisted)
+                            for c in discover(r, dump=library.is_dump, known=anchors, unlisted=unlisted, only=only)
                             if str(c.path) not in hidden), key=lambda c: str(c.path))
     root_of = {str(c.path): r for r in roots for c in found_courses if audiobooks._inside(c.path, r) or c.path == r}
     live = [c for c in known.values() if not c.missing]
     if not found_courses and len(live) > 3:  # an empty mount point must not mark every course missing
+        if only is not None:
+            return _scan_root(db, library, root, progress=progress, force=force)
         log.warning("Video courses in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats
+    known = scan_area.rows_in(known, root, only, {str(c.path) for c in found_courses})
     unseen = {path for path, c in known.items()
               if out_of_sight.hides(unlisted, path, (x.rel_path for x in c.lessons))} if unlisted else set()
     if unlisted:
@@ -1282,8 +1288,9 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     return stats
 
 
-def scan_library(db: Session, library: Library, *, progress=None, force: bool = False) -> dict:
-    return scan_root(db, library, Path(library.path), progress=progress, force=force)
+def scan_library(db: Session, library: Library, *, progress=None, force: bool = False,
+                 only: set[str] | None = None) -> dict:
+    return scan_root(db, library, Path(library.path), progress=progress, force=force, only=only)
 
 
 def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
@@ -1297,20 +1304,9 @@ def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
 
 
 def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path]) -> dict:
-    from .scanner import library_for_path
-
-    roots: dict[int, Library] = {}
-    for path in paths:
-        library = library_for_path(libraries, Path(path))
-        if library is None or not in_area(library, Path(path)) or not library.enabled:
-            continue
-        roots[library.id] = library
-    total = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
-    for library in roots.values():
-        stats = scan_dump(db, library) if library.is_dump else scan_library(db, library)
-        for k in total:
-            total[k] += stats.get(k, 0)
-    return total
+    """The watcher's paths inside video areas."""
+    return scan_area.scan_changed(db, libraries, paths, VideoCourse, in_area=in_area, scan_dump=scan_dump,
+                                  scan_library=scan_library)
 
 
 def _root_for(db: Session, c: VideoCourse) -> Path:

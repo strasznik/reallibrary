@@ -55,8 +55,8 @@ from sqlalchemy.orm import Session, object_session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_AUDIOBOOK, Audiobook, AudioTrack, Library, TrashItem, User, utcnow, LIBRARY_IN_PLACE
-from . import audio_names, code_pages, out_of_sight
-from .audiobook_known import Known, moved
+from . import audio_names, code_pages, out_of_sight, scan_area
+from .audiobook_known import Known, moved, rel_of
 
 log = logging.getLogger(__name__)
 
@@ -167,7 +167,7 @@ class Unit:
     cue: tuple[Path, os.stat_result] | None = None  # the cue sheet of a book in one file
 
     def rel(self, track: Path) -> str:
-        return track.name if not self.is_folder else track.relative_to(self.path).as_posix()
+        return track.name if not self.is_folder else rel_of(self.path, track)
 
 
 def _list(folder: Path, marker: list[Path] | None = None, cues: list[tuple[Path, os.stat_result]] | None = None,
@@ -292,7 +292,7 @@ def _left_out(audio: list[tuple[Path, os.stat_result]], played: list[tuple[Path,
 
 
 def _walk(folder: Path, top: bool, units: list[Unit], known: Known | None = None,
-          unlisted: set[str] | None = None) -> bool:
+          unlisted: set[str] | None = None, only: set[str] | None = None) -> bool:
     """Adds the audiobooks in and below ``folder`` to ``units``; True when there is at least one. Every audio file
     ends up in exactly one unit:
 
@@ -309,11 +309,13 @@ def _walk(folder: Path, top: bool, units: list[Unit], known: Known | None = None
     names (``_disc_folders``), M4B files that are the chapters or parts of one book and an author's folder of whole
     books (``_book_each``), one format of tracks kept in two (``_one_format``: the rest are ``Unit.others``). An
     audiobook with a row is never taken apart or joined by those. Without ``known`` only the rules above apply.
-    ``unlisted``: see ``_list``.
+    ``unlisted``: see ``_list``; ``only``: the subfolders of ``folder`` to look at, by name (``scan_area``).
     """
     marker: list[Path] = []
     cues: list[tuple[Path, os.stat_result]] = []
     audio, images, playlists, dirs = _list(folder, marker, cues, unlisted)
+    if only is not None:
+        dirs = [d for d in dirs if d.name in only]
     spec = read_parts(marker[0]) if marker and not top else None
     order = {p["dir"]: i for i, p in enumerate(spec["parts"])} if spec else {}
     part_discs = {p["dir"]: p["discs"] for p in spec["parts"]} if spec else {}
@@ -393,12 +395,13 @@ def _cue_of(track: Path, cues: list[tuple[Path, os.stat_result]]) -> tuple[Path,
     return next((c for c in cues if c[0].stem.casefold() in names), None)
 
 
-def discover(root: Path, known: Known | None = None, unlisted: set[str] | None = None) -> list[Unit]:
+def discover(root: Path, known: Known | None = None, unlisted: set[str] | None = None,
+             only: set[str] | None = None) -> list[Unit]:
     """Every audiobook under ``root``, path order. Loose audio files at the top are one book each. ``unlisted``: see
-    ``_list``."""
+    ``_list``; ``only``: the top folders to look at (``scan_area``)."""
     units: list[Unit] = []
     if root.is_dir():
-        _walk(root, True, units, known, unlisted)
+        _walk(root, True, units, known, unlisted, only)
     units.sort(key=lambda u: str(u.path))
     return units
 
@@ -1247,10 +1250,10 @@ def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
         return _scan_root(db, library, *args, **kwargs)
 
 def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
-              force: bool = False, roots: list[Path] | None = None) -> dict:
+              force: bool = False, roots: list[Path] | None = None, only: set[str] | None = None) -> dict:
     """New, changed and gone audiobooks under ``root`` (an audiobook library, or Dump/Audiobooks; ``roots``: every
-    audiobook folder of the Dump). One commit per audiobook; files still being copied wait for
-    ``scanner.copies_done``."""
+    audiobook folder of the Dump; ``only``: just these top folders of a library, ``scan_area``). One commit per
+    audiobook; files still being copied wait for ``scanner.copies_done``."""
     from .scanner import note_copying
 
     roots = list(roots or [root])
@@ -1267,15 +1270,18 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     unlisted: set[str] = set()  # folders and files that could not be looked at: unknown is not gone
 
     def find_units() -> list[Unit]:
-        return sorted((u for r in roots if r.is_dir() for u in discover(r, rows, unlisted)
+        return sorted((u for r in roots if r.is_dir() for u in discover(r, rows, unlisted, only)
                        if str(u.path) not in hidden), key=lambda u: str(u.path))
 
     units = find_units()
     live = [a for a in known.values() if not a.missing]
     if not units and len(live) > 3:  # an empty mount point must not mark every audiobook missing
+        if only is not None:
+            return _scan_root(db, library, root, progress=progress, force=force)
         log.warning("Audiobooks in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats
+    known = scan_area.rows_in(known, root, only, {str(u.path) for u in units})
     unseen = {path for path, a in known.items()
               if out_of_sight.hides(unlisted, path, (t.rel_path for t in a.tracks))} if unlisted else set()
     if unlisted:
@@ -1385,8 +1391,9 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     return stats
 
 
-def scan_library(db: Session, library: Library, *, progress=None, force: bool = False) -> dict:
-    return scan_root(db, library, Path(library.path), progress=progress, force=force)
+def scan_library(db: Session, library: Library, *, progress=None, force: bool = False,
+                 only: set[str] | None = None) -> dict:
+    return scan_root(db, library, Path(library.path), progress=progress, force=force, only=only)
 
 
 def dump_folders(dump: Library) -> list[Path]:
@@ -1410,22 +1417,9 @@ def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
 
 
 def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path]) -> dict:
-    """The watcher's paths inside audiobook areas: each area touched is scanned once (listings + stat; only the
-    changed audiobooks are read)."""
-    roots: dict[int, Library] = {}
-    from .scanner import library_for_path
-
-    for path in paths:
-        library = library_for_path(libraries, Path(path))
-        if library is None or not in_area(library, Path(path)) or not library.enabled:
-            continue
-        roots[library.id] = library
-    total = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
-    for library in roots.values():
-        stats = scan_dump(db, library) if library.is_dump else scan_library(db, library)
-        for k in total:
-            total[k] += stats.get(k, 0)
-    return total
+    """The watcher's paths inside audiobook areas."""
+    return scan_area.scan_changed(db, libraries, paths, Audiobook, in_area=in_area, scan_dump=scan_dump,
+                                  scan_library=scan_library)
 
 
 # --- moving an audiobook without ever replacing anything ------------------------------------------------------
