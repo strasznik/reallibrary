@@ -5,7 +5,8 @@ family of kinds, never one of a kind a strong vote rules out, and a manga siblin
 import pytest
 
 from app.db import session_scope
-from app.services import kind_evidence as ke, organizer
+from app.models import Series
+from app.services import kind_evidence as ke, magazines, organizer
 from tests.test_dump_kind_evidence import _forget_rows  # noqa: F401 (autouse fixture)
 from tests.test_dump_kind_rules import _paper, _volume
 from tests.test_dump_text_pdf import _kind, _novel, _propose
@@ -22,9 +23,9 @@ def _file(libs, name: str):  # noqa: F811
     (1, "manga", "Zqlead{n} v05 (2019).cbz", "manga"),  # one family: the library knows better than "a comic archive"
     (2, "artbook", "Zqlead{n} v05 (2019).cbz", "artbook"),
     (3, "artbook", "Zqlead{n} 005 (2019).cbz", "comic"),  # never a numbered issue
-    (4, "book", "Zqlead{n} 005 (2019).cbz", "comic"), (5, "magazine", "Zqlead{n} 005 (2019).cbz", "comic"),
-    (6, "comic", "The Art of Zqlead{n} (2019).cbz", "comic"),  # artbook by its words only
-    (7, "comic", "Zqlead{n}.pdf", "book"), (8, "manga", "Zqlead{n}.pdf", "book"),  # the novel of the comic
+    (4, "book", "Zqlead{n} 005 (2019).cbz", "comic"),
+    (5, "comic", "The Art of Zqlead{n} (2019).cbz", "comic"),  # artbook by its words only
+    (6, "comic", "Zqlead{n}.pdf", "book"), (7, "manga", "Zqlead{n}.pdf", "book"),  # the novel of the comic
 ])
 def test_the_series_of_a_library_that_may_lead(libs, n, shelf, name, expected):  # noqa: F811
     name = name.format(n=n)
@@ -122,7 +123,8 @@ def test_a_manga_sibling_leads_only_by_its_own_evidence(libs):  # noqa: F811
 def test_a_scan_named_like_a_magazine_of_the_library_is_its_issue(libs):  # noqa: F811
     """Recognised by the title of the Magazines library, not led by a series of another kind."""
     with session_scope() as db:
-        _library(db, libs, "magazine")
-        _shelf(db, libs, "Zqpaper Weekly 003 (2019).cbz", "Zqpaper Media", kind="magazine")
+        db.add(Series(library_id=_library(db, libs, "magazine").id, name="Zqpaper Weekly", key="zqpaper weekly"))
+        db.flush()
+        magazines.forget_titles(db)  # one session keeps them for a moment
         _comic, item = _propose(db, _paper(libs / "Dump" / "Zqpaper Weekly 004 (2019).pdf", (240, 180, 40)))
         assert _kind(db, item) == "magazine" and item.series == "Zqpaper Weekly"

@@ -1320,8 +1320,9 @@ def hidden_library_ids():
 
 def looks_like_manga(db: Session, comic: Comic, library: Library | None = None) -> bool:
     """Manga signals for a comic in Dump: the Dump/Manga folder, what its ComicInfo.xml says ("Manga: Yes", right-to-left
-    pages), a "manga" tag, a publisher of manga only, a Japanese or Korean name (``kind_evidence.manga_name``). A
-    direction the app itself gave the file (``read_as_manga``) is the result of an earlier proposal, no signal."""
+    pages), a "manga" tag, a publisher of manga only, a name that says it (``kind_evidence.manga_name``: "(Manga)",
+    Japanese, Korean). A direction the app itself gave the file (``read_as_manga``) is the result of an earlier
+    proposal, no signal."""
     from . import kind_evidence
 
     dump = library or comic.library

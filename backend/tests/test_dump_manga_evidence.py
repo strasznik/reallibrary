@@ -70,8 +70,10 @@ def test_the_users_list_of_manga_publishers_decides_for_the_names_it_ships_with(
     ("例.cbz", "none", False), ("例 (2019).cbz", "issue", False),  # Chinese characters alone: any comic of China
     ("れいの まんが 03.pdf", "none", False), ("れいの.epub", "none", False),  # books are written in kana too
     ("Example v05 (2019).cbz", "vol", False), ("Пример v05.cbz", "vol", False),
+    ("Example (Manga) v05.cbz", "vol", True), ("Example v05 [manga].cbr", "vol", True),
+    ("Drawing Manga Heroes (2019).cbz", "issue", False), ("Example (Manga).pdf", "none", False),
 ])
-def test_japanese_and_korean_names(name, kind, manga):
+def test_names_that_say_manga(name, kind, manga):
     comic = Comic(file_name=name, file_ext=Path(name).suffix, number_kind=kind)
     assert ke.manga_name(comic) is manga
 

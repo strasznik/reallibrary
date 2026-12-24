@@ -746,12 +746,12 @@ Artbook words ("art of") do not count in a name with an issue number (`scanner.a
 a file for the app only with a Palm book's header (`books.palm_book`): programs' debug symbols have the same file type.
 
 **What makes a manga (`library.looks_like_manga`).** The folder Dump/Manga, "Manga: Yes" or right-to-left pages in the
-ComicInfo.xml, a "manga" tag, a Japanese or Korean name of a comic archive (`kind_evidence.manga_name`), or a publisher
-of manga only (`kind_evidence.manga_publisher`: the setting `manga_publishers`, or an entry of the shared publisher list
-whose only kind is manga; a house that has comics too says nothing). A publisher found later in the background counts as
-well (`organizer._found_manga_publisher`). The reading direction and the format the app itself gives such a file are a
-result, never evidence: `library.read_as_manga` notes them and `forget_manga` takes them back when the file is proposed
-again and nothing says manga any more; the user's own (locked) direction stays.
+ComicInfo.xml, a "manga" tag, a comic archive's Japanese or Korean name or "(Manga)" in it (`kind_evidence.manga_name`),
+or a publisher of manga only (`kind_evidence.manga_publisher`: the setting `manga_publishers`, or an entry of the shared
+publisher list whose only kind is manga; a house that has comics too says nothing). A publisher found later in the
+background counts as well (`organizer._found_manga_publisher`). The reading direction and the format the app itself gives
+such a file are a result, never evidence: `library.read_as_manga` notes them and `forget_manga` takes them back when the
+file is proposed again and nothing says manga any more; the user's own (locked) direction stays.
 
 **Whose series leads a file (`organizer.series_lead`).** A library series of the same name sets the library of a Dump
 file only within its family of kinds (`_lead_kinds`: comics and manga, books and artbooks, magazines alone; an artbook

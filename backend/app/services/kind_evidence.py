@@ -286,15 +286,18 @@ def manga_publisher(db: Session, name: str | None) -> bool:
 
 _KANA = re.compile("[\u3041-\u3096\u30a1-\u30fa]")
 _EAST_ASIAN = re.compile("[\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3]")  # Chinese characters, Hangul
+_SAYS_MANGA = re.compile(r"[(\[]manga[)\]]", re.I)
 
 
 def manga_name(comic: Comic) -> bool:
-    """A comic archive with a Japanese or Korean name: kana, or Chinese characters or Hangul in a name whose volume or
-    chapter number the file-name parser read ("例 第05巻", ``Comic.number_kind``)."""
+    """A comic archive whose name says manga: "(Manga)" in brackets, or a Japanese or Korean name: kana, or Chinese
+    characters or Hangul in a name whose volume or chapter number the file-name parser read ("例 第05巻",
+    ``Comic.number_kind``)."""
     if (comic.file_ext or "") not in COMIC_ARCHIVE_EXTS:
         return False
     name = comic.original_name or comic.file_name or ""
-    return bool(_KANA.search(name) or (comic.number_kind in ("vol", "chapter") and _EAST_ASIAN.search(name)))
+    return bool(_SAYS_MANGA.search(name) or _KANA.search(name)
+                or (comic.number_kind in ("vol", "chapter") and _EAST_ASIAN.search(name)))
 
 
 def comicvine_vote(db: Session, comic: Comic) -> Vote | None:
