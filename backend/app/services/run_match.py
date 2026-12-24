@@ -131,7 +131,7 @@ def _people(creators_json: str | None) -> frozenset[str]:
         return frozenset()
     if not isinstance(creators, dict):
         return frozenset()
-    return frozenset(M.person_key(w) for w in (creators.get("writer") or []) if isinstance(w, str) and w.strip())
+    return M.person_keys(creators.get("writer"))
 
 
 def _ranges(collected_json: str | None) -> tuple[dict, ...]:

@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from .fan_made import fan_made
-from .filename_parser import series_key
+from .filename_parser import base_letter, series_key
 
 COLLECTED = {"tpb", "omnibus", "story_arc", "manga"}
 EARLY_SLACK = 1  # as library.EARLY_SLACK: a cover date may run a year ahead of the run's start
@@ -119,8 +119,20 @@ _REPRINT = re.compile(r"\b(?:omnibus|complete\s+collection|ultimate\s+collection
                       r"library|classic|masterworks|fan[\s-]?made)\b", re.IGNORECASE)
 
 
-def _ascii(text: str) -> str:
-    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().casefold()
+def _plain(text: str) -> str:
+    """Letters without case and accents, for comparing names: "José Łąka" is "jose laka"; a letter of another script
+    ("Анна", "花子") stays itself, so two such names are never the same nothing. Signs outside ASCII do not count."""
+    if text.isascii():
+        return text.casefold()
+    out = []
+    for ch in unicodedata.normalize("NFKC", text):
+        if ch.isascii():
+            out.append(ch)
+        elif unicodedata.name(ch, "").startswith("LATIN"):
+            out += [base_letter(c) for c in unicodedata.normalize("NFKD", ch) if not unicodedata.combining(c)]
+        elif unicodedata.category(ch)[0] in "LN" or (unicodedata.category(ch)[0] == "M" and out and not out[-1].isascii()):
+            out.append(ch)
+    return "".join(out).casefold()
 
 
 @dataclass(frozen=True)
@@ -141,7 +153,7 @@ def line_of(name: str) -> Line:
     m = _BY.match(cleaned)
     if m and not _LINE_WORDS.search(m.group("who")):
         people = [p for p in _SPLIT_PEOPLE.split(m.group("who")) if p.strip()]
-        surnames = frozenset(_ascii(p.split()[-1]) for p in people)
+        surnames = frozenset(key.split()[-1] for p in people if (key := person_key(p)))
         return Line(series_key(m.group("head")), series_key(cleaned), surnames)
     return Line(series_key(cleaned), series_key(cleaned), frozenset())
 
@@ -239,7 +251,8 @@ class RunInfo:
 
 
 def _publisher_key(name: str | None) -> str:
-    return re.sub(r"\b(comics|publishing|entertainment|inc|studios)\b|[^a-z0-9]", "", _ascii(name or ""))
+    name = re.sub(r"\b(comics|publishing|entertainment|inc|studios)\b", "", _plain(name or ""))
+    return "".join(ch for ch in name if unicodedata.category(ch)[0] in "LNM")
 
 
 def known_runs(head: str, series: list[SeriesView], catalogue: dict[int, dict] | None,
@@ -335,11 +348,22 @@ def _near_runs(runs: list[RunInfo], year: int) -> list[RunInfo]:
     return [r for r in runs if r.start is not None and r.start != year and abs(r.start - year) <= EARLY_SLACK]
 
 
+_NO_INITIALS = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")  # kana, Chinese characters, Hangul
+
+
 def person_key(name: str) -> str:
-    """ "Walter Example", "Walt Example", "W. Example" -> "w example" (creators are spelled many ways)."""
-    words = re.sub(r"[^a-z ]", " ", _ascii(name)).split()
+    """ "Walter Example", "Walt Example", "W. Example" -> "w example" (creators are spelled many ways); a name in a script
+    that has no initials ("山田 花子") is the whole name. Empty when it has no letters: nobody, never the same person."""
+    plain = _plain(name)
+    words = "".join(ch if unicodedata.category(ch)[0] in "LM" else " " for ch in plain).split()
+    if _NO_INITIALS.search(plain):
+        return "".join(words)
     words = [w for w in words if w not in ("jr", "sr", "ii", "iii")]
     return f"{words[0][0]} {words[-1]}" if len(words) > 1 else "".join(words)
+
+
+def person_keys(names) -> frozenset[str]:
+    return frozenset(key for name in names or [] if isinstance(name, str) and (key := person_key(name)))
 
 
 def _writers(members: list[Rec]) -> frozenset[str]:
@@ -438,7 +462,7 @@ def _continues(line_volumes: list[Rec], rec: Rec) -> bool:
         return False
     for m in vols:
         if m.number == rec.number:
-            a, b = _ascii(m.title or "").strip(), _ascii(rec.title or "").strip()
+            a, b = _plain(m.title or "").strip(), _plain(rec.title or "").strip()
             if (a and b and a != b) or abs(m.year - rec.year) > EARLY_SLACK:
                 return False
         elif (m.number < rec.number and m.year > rec.year + 2) or (m.number > rec.number and m.year < rec.year - 2):
@@ -455,7 +479,7 @@ def _other_book(series: list[SeriesView], rec: Rec, line: Line) -> bool:
         if m.collected and m.number == rec.number and _class(m.fmt) == _class(rec.fmt) and m.id != rec.id \
                 and m.fan == rec.fan \
                 and line_of(m.name).key == line.key and not (m.language and rec.language and m.language != rec.language):
-            a, b = _ascii(m.title or "").strip(), _ascii(rec.title or "").strip()
+            a, b = _plain(m.title or "").strip(), _plain(rec.title or "").strip()
             if a and b and a != b:
                 return True
     return False
@@ -783,7 +807,7 @@ def _translation(runs: list[RunInfo], rec: Rec) -> SeriesView | None:
         for m in s.members:
             if m.collected and m.number == rec.number and _class(m.fmt) == _class(rec.fmt) and m.language \
                     and m.language != rec.language and line_of(m.name).key == line_of(rec.name).key:
-                a, b = _ascii(m.title or "").strip(), _ascii(rec.title or "").strip()
+                a, b = _plain(m.title or "").strip(), _plain(rec.title or "").strip()
                 if not (a and b and a != b):
                     hits.append(s)
                     break
@@ -800,8 +824,7 @@ def rec_from_comic(comic, name: str | None = None) -> Rec:
         ranges = [r for r in json.loads(getattr(comic, "collected_json", None) or "[]") if isinstance(r, dict)]
     except ValueError:
         ranges = []
-    writers = frozenset(person_key(w) for w in (creators.get("writer") or []) if isinstance(w, str) and w.strip()) \
-        if isinstance(creators, dict) else frozenset()
+    writers = person_keys(creators.get("writer")) if isinstance(creators, dict) else frozenset()
     volume = getattr(comic, "volume", None)
     fmt = comic.format or "issue"
     fan = fan_made(comic)

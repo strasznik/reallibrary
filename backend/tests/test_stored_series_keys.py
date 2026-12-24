@@ -174,14 +174,18 @@ def test_a_magazine_kept_apart_and_the_answers_about_creative_runs_stay(lib):
         no, yes = {"same": False, "confidence": "high"}, {"same": True, "confidence": "high"}
         settings_store.set_setting(db, creative_runs.SETTING, {
             creative_runs.pair_key(lib, OLD, 2011, 2014, "a writer"): no,
-            creative_runs.pair_key(lib, "plain", 2011, 2014, "a writer"): yes})
+            creative_runs.pair_key(lib, "plain", 2011, 2014, "a writer"): yes,
+            creative_runs.pair_key(lib, "plain", 2014, 2018, "m osiecki"): no})
+        comic = db.scalar(select(Comic).join(Series, Comic.series_id == Series.id).where(Series.key == "plain"))
+        comic.creators_json = json.dumps({"writer": ["Marek Łosiecki", "Ann Writer"]})
         sid = s.id
     _migrate()
     with session_scope() as db:
         assert settings_store.get_setting(db, magazines.APART) == [[lib, NEW], [lib, "plain"], [lib, "gone"]]
         assert magazines.parent_magazine(db, db.get(Series, sid)) is None
         assert creative_runs.answers(db) == {creative_runs.pair_key(lib, NEW, 2011, 2014, "a writer"): no,
-                                             creative_runs.pair_key(lib, "plain", 2011, 2014, "a writer"): yes}
+                                             creative_runs.pair_key(lib, "plain", 2011, 2014, "a writer"): yes,
+                                             creative_runs.pair_key(lib, "plain", 2014, 2018, "m losiecki"): no}
 
 
 def test_a_skipped_group_stays_skipped_when_only_its_key_changed(libs):  # noqa: F811

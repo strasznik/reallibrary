@@ -9,6 +9,8 @@ the one of its name today is left alone."""
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 
 from sqlalchemy import text
 
@@ -215,17 +217,45 @@ def _apart(conn, tables, keys) -> int:
     return _set(conn, APART, out) if out != kept else 0
 
 
+def _older_person_key(name: str) -> str:
+    """``series_match.person_key`` as it was: a letter outside ASCII did not count."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().casefold()
+    words = [w for w in re.sub(r"[^a-z ]", " ", plain).split() if w not in ("jr", "sr", "ii", "iii")]
+    return f"{words[0][0]} {words[-1]}" if len(words) > 1 else "".join(words)
+
+
+def _writer_keys(conn, tables, keys, library_id: int, head: str) -> dict[str, str]:
+    """older key of a writer -> today's one, for the comics of the series of a title."""
+    from .series_match import person_key
+
+    ids = [i for i, (library, key, _name) in keys.of_id.items() if library == library_id and key.split("@")[0] == head]
+    query = text("SELECT DISTINCT creators_json FROM comics WHERE series_id = :id"
+                 f" AND (creators_json {_NOT_ASCII} OR creators_json LIKE '%\\u%')")
+    out = {}
+    for series_id in ids if "comics" in tables else ():
+        for (raw,) in conn.execute(query, {"id": series_id}):
+            creators = _load(raw)
+            for name in (creators.get("writer") or []) if isinstance(creators, dict) else ():
+                if isinstance(name, str) and (old := _older_person_key(name)) != (new := person_key(name)):
+                    out[old] = new
+    return out
+
+
 def _creative(conn, tables, keys) -> int:
     """``creative_runs.SETTING``: the answers are kept per ``pair_key`` (library, title key, two years, writer)."""
-    from .creative_runs import SETTING
+    from .creative_runs import SETTING, pair_key
 
     known = _setting(conn, tables, SETTING)
     if not isinstance(known, dict) or not known:
         return 0
-    out = {}
+    out, writers = {}, {}
     for pair, answer in known.items():
-        library, _, rest = pair.partition("|")
-        head, sep, rest = rest.partition("|")
-        head = keys.heads(int(library)).get(head, head) if library.isdecimal() else head
-        out[f"{library}|{head}{sep}{rest}"] = answer
+        parts = pair.split("|")
+        if len(parts) == 5 and parts[0].isdecimal():
+            library_id, head, first, second, writer = int(parts[0]), *parts[1:]
+            head = keys.heads(library_id).get(head, head)
+            if (library_id, head) not in writers:
+                writers[library_id, head] = _writer_keys(conn, tables, keys, library_id, head)
+            pair = pair_key(library_id, head, first, second, writers[library_id, head].get(writer, writer))
+        out[pair] = answer
     return _set(conn, SETTING, out) if out != known else 0
