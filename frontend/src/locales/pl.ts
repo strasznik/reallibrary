@@ -6278,6 +6278,7 @@ export const pl: Record<string, string> = {
   "My notes and files: this video": "Moje notatki i pliki: ten film",
   "Delete the video": "Usuń film",
   "“{title}” goes to the trash with its subtitles, its summary and its notes.": "„{title}” trafi do kosza razem z napisami, streszczeniem i notatkami.",
+  "“{title}” is no longer on disk: it is removed from the list.": "„{title}”: nie ma tego już na dysku, zniknie z listy.",
   "“{title}” was not downloaded: it is removed from the list.": "„{title}” nie został pobrany: zniknie z listy.",
   "This video has no subtitles to summarise": "Ten film nie ma napisów do streszczenia",
   "Summarising…": "Streszczanie…",

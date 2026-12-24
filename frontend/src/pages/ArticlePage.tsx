@@ -166,13 +166,15 @@ export default function ArticlePage() {
       {deleting && (
         <Confirm
           title={t("Delete the article")}
-          confirmLabel="Move to trash"
+          confirmLabel={a.missing ? "Remove" : "Move to trash"}
           danger
           onClose={() => setDeleting(false)}
-          text={<><p>{t("“{title}” goes to the trash with its pictures, the saved page and its notes.", { title: a.title })}</p><TrashNote /></>}
+          text={a.missing
+            ? <p>{t("“{title}” is no longer on disk: it is removed from the list.", { title: a.title })}</p>
+            : <><p>{t("“{title}” goes to the trash with its pictures, the saved page and its notes.", { title: a.title })}</p><TrashNote /></>}
           onConfirm={async () => {
-            await articleApi.remove(a.id);
-            toast(t("Moved to the trash"), "success");
+            const { trash_id } = await articleApi.remove(a.id);
+            toast(trash_id ? t("Moved to the trash") : t("Removed"), "success");
             void qc.invalidateQueries({ queryKey: ["articles"] });
             void qc.invalidateQueries({ queryKey: ["libraries"] });
             navigate(`/library/${a.library_id}`, { replace: true });

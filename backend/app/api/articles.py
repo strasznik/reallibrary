@@ -81,7 +81,7 @@ def list_articles(q: str = Query("", max_length=300), filter: str = "all", sort:
     them, the ones that resemble it, and the answer says ``"similar": true``."""
     if filter not in FILTERS or sort not in SORTS:
         raise HTTPException(400, "filter: all, unread or read; sort: saved or published")
-    base = _visible(select(Article), user).where(Article.trashed.is_(False))
+    base = _visible(select(Article), user).where(Article.trashed.is_(False), Article.missing.is_(False))
     state = ArticleState
     base = base.outerjoin(state, (state.article_id == Article.id) & (state.user_id == user.id))
     if filter == "unread":
@@ -178,7 +178,8 @@ def edit_article(article_id: PathId, body: EditIn, db: Session = Depends(get_db)
 
 @router.delete("/articles/{article_id}")
 def delete_article(article_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """Into the trash (the folder with its notes; an administrator restores it or deletes it for good)."""
+    """Into the trash (the folder with its notes; an administrator restores it or deletes it for good); one whose folder
+    is gone from the disk is simply removed."""
     from .audiobooks import _locked_files
 
     a = _get(db, article_id, user)
@@ -186,6 +187,9 @@ def delete_article(article_id: PathId, db: Session = Depends(get_db), user: User
         raise HTTPException(403, svc.NOT_YOURS)
     try:
         with audit.actor(user.username):
+            if not Path(a.path).is_dir():
+                svc.forget(db, a)
+                return {"ok": True, "trash_id": None}
             item = _locked_files(lambda: svc.trash(db, a))
     except (DumpBusy, FilesBusy) as exc:
         db.rollback()

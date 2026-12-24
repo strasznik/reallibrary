@@ -364,7 +364,9 @@ Audiobooks, videos, magazines, notes:
   pictures and style sheets from its own parts; or downloaded. The list and the detail read the database only
   (`test_v0_70_browse_no_disk.py`); the text is read when an article is opened. Delete = the trash (the folder moves
   through `audiobooks.move_folder` with the journal kind `article`); only an admin or the person who saved it renames
-  or deletes; notes are the admins' like every own file.
+  or deletes; notes are the admins' like every own file. An article whose folder is gone from the disk leaves the
+  lists at the next scan and comes back with its read states when the folder does; Delete then removes the row
+  (`forget`, only while the library itself is there). Saved videos the same.
 - `services/watch_later.py` + `api/watch_later.py` - EXPERIMENTAL library kind `watch_later` (optional, one per
   install, always managed; the setup wizard asks an experimental yes/no question with a warning, Admin → Libraries can
   add it and that switches `watch_later_download` on), rows `WatchVideo` / `WatchState` (position and watched per

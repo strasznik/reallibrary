@@ -57,6 +57,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_WATCH, LIBRARY_IN_PLACE, Library, TrashItem, User, WatchState, WatchVideo, utcnow
+from . import out_of_sight
 from . import video_youtube as vy
 
 log = logging.getLogger(__name__)
@@ -480,7 +481,8 @@ def set_position(db: Session, user_id: int, v: WatchVideo, position: float, *, c
 # --- saving -----------------------------------------------------------------------------------------------------------
 
 def find_saved(db: Session, video_id: str) -> WatchVideo | None:
-    return db.scalar(select(WatchVideo).where(WatchVideo.video_id == video_id, WatchVideo.trashed.is_(False))
+    return db.scalar(select(WatchVideo).where(WatchVideo.video_id == video_id, WatchVideo.trashed.is_(False),
+                                              WatchVideo.missing.is_(False))
                      .order_by(WatchVideo.id.desc()).limit(1))
 
 
@@ -1044,29 +1046,6 @@ def drop_thumb(v: WatchVideo) -> None:
 
 # --- scans (listings + stat; a folder's record is read only when it changed) ----------------------------------------
 
-def _video_folders(root: Path) -> list[Path]:
-    """``<year>/<video>/`` (and, moved by hand, ``<video>/`` at the top) holding ``watch.json``."""
-    from .scanner import SKIP_DIRS
-
-    out: list[Path] = []
-
-    def listing(folder: Path) -> list[os.DirEntry]:
-        try:
-            return [e for e in os.scandir(folder) if e.is_dir(follow_symlinks=False)
-                    and not e.name.startswith(".") and e.name not in SKIP_DIRS]
-        except OSError:
-            return []
-
-    for top in listing(root):
-        if os.path.isfile(os.path.join(top.path, JSON_NAME)):
-            out.append(Path(top.path))
-            continue
-        for sub in listing(Path(top.path)):
-            if os.path.isfile(os.path.join(sub.path, JSON_NAME)):
-                out.append(Path(sub.path))
-    return sorted(out)
-
-
 def scan_library(db: Session, library: Library, *, progress=None, force: bool = False) -> dict:
     """New, changed and gone video folders. Rows not downloaded (queued, failed) have no folder and are left alone."""
     stats = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
@@ -1077,15 +1056,20 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
     known = {v.path: v for v in db.scalars(select(WatchVideo).where(WatchVideo.library_id == library.id,
                                                                      WatchVideo.trashed.is_(False),
                                                                      WatchVideo.path.is_not(None)))}
-    folders = _video_folders(root)
+    unlisted: set[str] = set()
+    folders = out_of_sight.record_folders(root, JSON_NAME, unlisted)
     live = [v for v in known.values() if not v.missing and v.status == "ready"]
     if not folders and len(live) > 3:  # an empty mount point must not mark every video missing
         log.warning("YouTube videos in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats
+    if unlisted:
+        stats["errors"] += len(unlisted)
+        log.warning("YouTube videos in %s: %d folder(s) could not be read, the videos there stay as they are: %s", root,
+                    len(unlisted), ", ".join(sorted(unlisted)[:5]))
     found = {str(f) for f in folders}
     for path, v in known.items():
-        if path not in found and not v.missing and v.status == "ready":
+        if path not in found and not v.missing and v.status == "ready" and not out_of_sight.hides(unlisted, path, ()):
             v.missing = True
             stats["missing"] += 1
     db.commit()
@@ -1181,9 +1165,11 @@ def _files_of(folder: Path) -> list[str]:
 
 
 def forget(db: Session, v: WatchVideo) -> None:
-    """A row without a folder (never downloaded: queued, failed, stopped) is simply removed. Commits."""
-    if v.path:
-        raise ValueError("The video has a folder: it goes to the trash")
+    """A row without a folder is simply removed: one never downloaded (queued, failed, stopped), or one whose folder is
+    no longer on disk (deleted outside the app). Refused while its library is not there either: then the disk is away,
+    and the video with its states comes back with it. Commits."""
+    if v.path and not out_of_sight.really_gone(Path(v.path), Path(v.library.path)):
+        raise FileNotFoundError(GONE)
     db.delete(v)
     db.commit()
 

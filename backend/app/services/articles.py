@@ -44,6 +44,7 @@ from sqlalchemy.orm import Session
 from .. import audit, iostats, settings_store
 from ..models import KIND_ARTICLE, LIBRARY_IN_PLACE, Article, ArticleState, Library, TrashItem, User, utcnow
 from . import article_html as ah
+from . import out_of_sight
 
 log = logging.getLogger(__name__)
 
@@ -687,32 +688,6 @@ def import_file(db: Session, library: Library, path: Path, *, user_id: int | Non
 
 # --- scans (listings + stat; a folder's files are read only when they changed) --------------------------------------
 
-def _article_folders(root: Path) -> list[Path]:
-    """The article folders of the library: ``<year>/<article>/`` (and, moved by hand, ``<article>/`` at the top)
-    holding ``article.json``."""
-    from .scanner import SKIP_DIRS
-
-    out: list[Path] = []
-
-    def listing(folder: Path) -> list[os.DirEntry]:
-        try:
-            return [e for e in os.scandir(folder) if e.is_dir(follow_symlinks=False)
-                    and not e.name.startswith(".") and e.name not in SKIP_DIRS]
-        except OSError:
-            return []
-
-    for top in listing(root):
-        if top.name.lower() in INBOX_FOLDERS:
-            continue
-        if os.path.isfile(os.path.join(top.path, JSON_NAME)):
-            out.append(Path(top.path))
-            continue
-        for sub in listing(Path(top.path)):
-            if os.path.isfile(os.path.join(sub.path, JSON_NAME)):
-                out.append(Path(sub.path))
-    return sorted(out)
-
-
 # inbox files whose import failed, with what they were then (size, mtime): asked again only once they change (or after
 # a restart), not at every scan
 _FAILED: dict[str, tuple[int, int]] = {}
@@ -751,15 +726,20 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
         return stats
     known = {a.path: a for a in db.scalars(select(Article).where(Article.library_id == library.id,
                                                                   Article.trashed.is_(False)))}
-    folders = _article_folders(root)
+    unlisted: set[str] = set()
+    folders = out_of_sight.record_folders(root, JSON_NAME, unlisted, leave=INBOX_FOLDERS)
     live = [a for a in known.values() if not a.missing]
     if not folders and len(live) > 3:  # an empty mount point must not mark every article missing
         log.warning("Articles in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats
+    if unlisted:
+        stats["errors"] += len(unlisted)
+        log.warning("Articles in %s: %d folder(s) could not be read, the articles there stay as they are: %s", root,
+                    len(unlisted), ", ".join(sorted(unlisted)[:5]))
     found = {str(f) for f in folders}
     for path, a in known.items():
-        if path not in found and not a.missing:
+        if path not in found and not a.missing and not out_of_sight.hides(unlisted, path, ()):
             a.missing = True
             stats["missing"] += 1
     db.commit()
@@ -872,6 +852,17 @@ def _trash_dest(db: Session, library: Library, src: Path) -> Path:
 
 def _files_of(folder: Path) -> list[str]:
     return sorted(Path(d, n).relative_to(folder).as_posix() for d, _ds, ns in os.walk(folder) for n in ns)
+
+
+def forget(db: Session, a: Article) -> None:
+    """An article whose folder is no longer on disk (deleted outside the app) is simply removed. Refused while its
+    library is not there either: then the disk is away, and the article with its read states comes back with it.
+    Commits."""
+    if not out_of_sight.really_gone(Path(a.path), Path(a.library.path)):
+        raise FileNotFoundError(GONE)
+    audit.record("forget", None, a.title, a.path, None, article=a.id)
+    db.delete(a)
+    db.commit()
 
 
 def trash(db: Session, a: Article, reason: str = "manual") -> TrashItem:
