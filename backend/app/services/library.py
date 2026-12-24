@@ -1385,8 +1385,12 @@ def hidden_library_ids():
 
 
 def looks_like_manga(db: Session, comic: Comic, library: Library | None = None) -> bool:
-    """Manga signals for a comic in Dump: the Dump/Manga folder, right-to-left pages (ComicInfo), a "manga"
-    tag or a manga publisher (Admin -> manga publishers)."""
+    """Manga signals for a comic in Dump: the Dump/Manga folder, what its ComicInfo.xml says ("Manga: Yes", right-to-left
+    pages), a "manga" tag, a publisher of manga only, a name that says it (``kind_evidence.manga_name``: "(Manga)",
+    Japanese, Korean). A direction the app itself gave the file (``read_as_manga``) is the result of an earlier
+    proposal, no signal."""
+    from . import kind_evidence
+
     dump = library or comic.library
     try:
         rel = Path(comic.path).relative_to(dump.path).parts
@@ -1394,12 +1398,49 @@ def looks_like_manga(db: Session, comic: Comic, library: Library | None = None) 
             return True
     except ValueError:
         pass
-    if comic.reading_direction == "rtl":
+    known = kind_evidence.stored(comic)
+    if comic.reading_direction == "rtl" and (READ_AS_MANGA not in known or "reading_direction" in locked_fields(comic)):
         return True
-    if any(t.name.lower() == "manga" for t in comic.tags):
+    if known.get(COMICINFO_MANGA) or any(t.name.lower() == "manga" for t in comic.tags):
         return True
-    publishers = {series_key(p) for p in settings_store.get_setting(db, "manga_publishers") or []}
-    return bool(comic.publisher_name and series_key(comic.publisher_name) in publishers)
+    return kind_evidence.manga_name(comic) or kind_evidence.manga_publisher(db, comic.publisher_name)
+
+
+# keys of ``Comic.kind_votes_json``: the format a Dump file had before the app read it as a manga ("": the same one),
+# and "Manga: Yes" in its ComicInfo.xml
+READ_AS_MANGA = "read_as_manga"
+COMICINFO_MANGA = "comicinfo_manga"
+
+
+def read_as_manga(comic: Comic, *, volume: bool = False) -> None:
+    """The app takes the comic for a manga: it reads right to left and (``volume``) a TPB is a tankobon volume. Never
+    over the user's choice. What it was before is kept, so ``forget_manga`` can take it back."""
+    from . import kind_evidence
+
+    locked = locked_fields(comic)
+    if comic.reading_direction == "rtl" or comic.file_direction == "ltr" or "reading_direction" in locked:
+        return
+    comic.reading_direction = "rtl"
+    before = ""
+    if volume and comic.format == FMT_TPB and "format" not in locked:
+        before, comic.format = comic.format, FMT_MANGA
+    if comic.library is not None and comic.library.is_dump:
+        kind_evidence.store(comic, **{READ_AS_MANGA: before})
+
+
+def forget_manga(db: Session, comic: Comic) -> None:
+    """Before a Dump file is proposed again: what ``read_as_manga`` set for an earlier proposal is taken back when
+    nothing about the file says manga any more (the AI's answer, the ComicVine link or the name it followed changed)."""
+    from . import kind_evidence
+
+    before = kind_evidence.stored(comic).get(READ_AS_MANGA)
+    locked = locked_fields(comic)
+    if before is None or "reading_direction" in locked or looks_like_manga(db, comic):
+        return
+    comic.reading_direction = "ltr"
+    if before and comic.format == FMT_MANGA and "format" not in locked:
+        comic.format = before
+    kind_evidence.store(comic, **{READ_AS_MANGA: None})
 
 
 def detect_dump_manga(db: Session, comic: Comic, library: Library) -> bool:
@@ -1411,9 +1452,7 @@ def detect_dump_manga(db: Session, comic: Comic, library: Library) -> bool:
         return False
     if not looks_like_manga(db, comic, library):
         return False
-    comic.reading_direction = "rtl"
-    if comic.format == FMT_TPB and "format" not in locked_fields(comic):
-        comic.format = FMT_MANGA  # a tankobon volume, not a TPB
+    read_as_manga(comic, volume=True)  # a tankobon volume, not a TPB
     return True
 
 

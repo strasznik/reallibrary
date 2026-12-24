@@ -1,9 +1,10 @@
 // a Dump series folder's "Covers" (alternate covers) and "Attachments" (extras) for comics and
 // manga (backend services/dump_extras.py). The covers become the series' variant covers on accept, linked to their
 // volume when the file name says it; an attachment joins the series as a special, outside the numbering.
-import { BadgeCheck, Images, Paperclip, Sparkles, TriangleAlert } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { BadgeCheck, FolderSearch, Images, Paperclip, Sparkles, TriangleAlert } from "lucide-react";
 import { Link } from "react-router";
-import type { DumpItem } from "../api";
+import { api, type DumpItem } from "../api";
 import { t, tn } from "../i18n";
 import { certainty, conflictTargets, mangaSuggestion, showsEvidence, tentative, visibleVotes, type KindVote } from "../kindEvidence";
 import { cx } from "../util";
@@ -75,6 +76,7 @@ function sourceLabel(source: string): string {
   if (source === "issn") return "ISSN";
   if (source === "site") return t("Source");
   if (source === "publisher") return t("Publisher");
+  if (source === "tag") return t("Release tag");
   return t("File");
 }
 
@@ -108,6 +110,7 @@ function voteHint(v: KindVote): string {
   if (v.reason === "file_store") return t("It has no text to read, but its name is written the way book shops and book archives write theirs");
   if (v.reason === "file_paper") return t("It has no text to read, but its pages are white and without colour, like a scanned book");
   if (v.reason === "file_grey") return t("Its inside pages have no colour and it is as long as a manga volume. Black and white comics look the same, so this alone decides nothing");
+  if (v.reason === "release_tag" && v.detail) return t("Your library has {n} files of other series with “{tag}” at the end of their name, and {m} of them are manga", { n: v.detail.files, tag: v.detail.tag, m: v.detail.manga });
   return "";
 }
 
@@ -133,7 +136,7 @@ export function KindEvidenceRow({ item, libraries, onPick, onAskAi }: {
         </span>
       ))}
       {level === "certain" && (
-        <span className="chip chip-small chip-ok" title={t("How many sources (ComicVine, ISBN, AI, a known magazine title) agree on what this file is; three are certain")}>
+        <span className="chip chip-small chip-ok" title={t("How many sources (ComicVine, ISBN, AI, the file's name and pages) agree on what this file is; three are certain")}>
           <BadgeCheck size={12} aria-hidden /> {t("certain {n}/{of}", { n: e.decision.certainty, of: e.decision.of })}
         </span>
       )}
@@ -196,6 +199,31 @@ export function BookAttachmentNote({ item }: { item: Pick<DumpItem, "book_attach
           )}
         </span>
       </div>
+    </div>
+  );
+}
+
+/** One line about audio and video files outside the folders for them (backend services/dump_strays.py): they get no
+ * card there. Counted by the last scan of the Dump; nothing when there are none. */
+export function DumpStrays() {
+  const { data } = useQuery({
+    queryKey: ["dump-strays"],
+    queryFn: () => api.get<{ audio: number; video: number; folders: string[] }>("/dump/strays"),
+  });
+  if (!data || !(data.audio || data.video)) return null;
+  const files = [
+    data.audio > 0 && tn(data.audio, "{n} audio file", "{n} audio files"),
+    data.video > 0 && tn(data.video, "{n} video file", "{n} video files"),
+  ].filter(Boolean).join(", ");
+  return (
+    <div className="alert alert-info notice-bar small" data-testid="dump-strays">
+      <FolderSearch size={16} aria-hidden />
+      <span>
+        {t("Outside their folders at the last scan: {files}.", { files })}{" "}
+        {data.folders.length > 2
+          ? t("Audiobooks belong in Dump/Audiobooks, video courses in Dump/Videos, podcasts in Dump/Podcasts; only there do they get a card. The app moves nothing.")
+          : t("Audiobooks belong in Dump/Audiobooks, video courses in Dump/Videos; only there do they get a card. The app moves nothing.")}
+      </span>
     </div>
   );
 }

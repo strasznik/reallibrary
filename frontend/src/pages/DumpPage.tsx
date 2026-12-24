@@ -19,7 +19,7 @@ import ComboInput, { useSuggestions } from "../components/ComboInput";
 import { Confirm, TrashNote } from "../components/Modal";
 import RunInfoLine from "../components/RunInfo";
 import RunMatchLine, { runGate } from "../components/RunMatch";
-import { AttachmentChip, BookAttachmentChip, BookAttachmentNote, DumpExtrasNote, KindEvidenceRow } from "../components/DumpExtras";
+import { AttachmentChip, BookAttachmentChip, BookAttachmentNote, DumpExtrasNote, DumpStrays, KindEvidenceRow } from "../components/DumpExtras";
 import { MagazineAsk, MagazineChip, MagazineNote, SpecialSwitch } from "../components/DumpMagazine";
 import { firstLibraryId } from "../magazine";
 import { useRun, useToast } from "../components/Toast";
@@ -1757,6 +1757,7 @@ export default function DumpPage() {
       <DumpAudiobooks />
       <DumpVideos />
       <DumpPodcasts />
+      <DumpStrays />
 
       {data?.regrouping && (
         <div className="alert alert-info notice-bar small" role="status">

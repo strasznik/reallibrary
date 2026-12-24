@@ -527,8 +527,8 @@ export const pl: Record<string, string> = {
   "Issue number digits": "Cyfry w numerze zeszytu",
   "Save templates": "Zapisz szablony",
   "Manga publishers": "Wydawcy mangi",
-  "Files from these publishers (and from the Dump/Manga folder) are proposed for the manga library. One publisher per line.":
-    "Pliki od tych wydawców (oraz z folderu Dump/Manga) są proponowane do biblioteki mangi. Jeden wydawca w wierszu.",
+  "Files from these publishers are proposed for the manga library, like the ones from the Dump/Manga folder and from publishers the app knows for manga only. One publisher per line.":
+    "Pliki tych wydawców są proponowane do biblioteki mangi, tak jak pliki z folderu Dump/Manga i od wydawców, o których aplikacja wie, że wydają tylko mangę. Jeden wydawca w wierszu.",
   "Invalid line: {line}": "Nieprawidłowy wiersz: {line}",
   "Plain links that open a site's search results in a new tab — on the home page (search box) and in the comic view (search for the next part). One link per line: name | address with {query} | comic, manga or all. Lines starting with # are ignored.":
     "Zwykłe linki otwierające wyniki wyszukiwania strony w nowej karcie — na stronie głównej (pole wyszukiwania) i w widoku komiksu (szukanie następnej części). Jeden link w wierszu: nazwa | adres z {query} | comic, manga lub all. Wiersze zaczynające się od # są pomijane.",
@@ -4198,7 +4198,7 @@ export const pl: Record<string, string> = {
   "Only on a click": "Tylko na kliknięcie",
   "When should the AI check what a Dump file is (a book, a comic, a manga)?": "Kiedy AI ma sprawdzać, czym jest plik w Dump (książka, komiks, manga)?",
   "Every new Dump file outside the hint folders: one short question each.": "Każdy nowy plik w Dump poza folderami-podpowiedziami: po jednym krótkim pytaniu.",
-  "PDF and EPUB files that ComicVine and the ISBN catalogue leave open, and files whose sources disagree; not plain CBZ comics (recommended).": "Pliki PDF i EPUB, których ComicVine i katalog ISBN nie rozstrzygają, oraz pliki, co do których źródła się nie zgadzają; nie zwykłe komiksy CBZ (zalecane).",
+  "Only files that leave a doubt: PDF and EPUB files of pictures, volumes that may be manga, and files whose sources disagree (recommended).": "Tylko pliki, co do których są wątpliwości: PDF i EPUB z samych obrazów, tomy, które mogą być mangą, oraz pliki, co do których źródła się nie zgadzają (zalecane).",
   "Only when you press “Ask the AI” on a Dump card.": "Tylko gdy naciśniesz „Zapytaj AI” na karcie w Dump.",
   "Never; the other sources and your choice decide.": "Nigdy; decydują inne źródła i Twój wybór.",
   "Asking ComicVine and the AI what Dump files are": "Pytanie ComicVine i AI, czym są pliki w Dump",
@@ -5405,7 +5405,18 @@ export const pl: Record<string, string> = {
   "The file has an ISSN (the number of a periodical) and no ISBN": "Plik ma ISSN (numer czasopisma), a nie ma ISBN",
   "The name holds the tag of a download site that has magazines only": "W nazwie jest znacznik strony, która ma same magazyny",
   "Its publisher publishes periodicals": "Jego wydawca wydaje czasopisma",
-  "How many sources (ComicVine, ISBN, AI, a known magazine title) agree on what this file is; three are certain": "Ile źródeł (ComicVine, ISBN, AI, znany tytuł magazynu) zgadza się, czym jest ten plik; trzy to pewność",
+  "How many sources (ComicVine, ISBN, AI, the file's name and pages) agree on what this file is; three are certain": "Ile źródeł (ComicVine, ISBN, AI, nazwa i strony pliku) zgadza się, czym jest ten plik; trzy oznaczają pewność",
+  "Release tag": "Znacznik wydania",
+  "{n} audio file": "{n} plik audio",
+  "{n} audio files": "{n} plik audio|{n} pliki audio|{n} plików audio",
+  "{n} video file": "{n} plik wideo",
+  "{n} video files": "{n} plik wideo|{n} pliki wideo|{n} plików wideo",
+  "Outside their folders at the last scan: {files}.": "Przy ostatnim skanowaniu leżały poza swoimi folderami: {files}.",
+  "Audiobooks belong in Dump/Audiobooks, video courses in Dump/Videos; only there do they get a card. The app moves nothing.":
+    "Audiobooki trzymaj w Dump/Audiobooks, a kursy wideo w Dump/Videos; tylko tam dostają kartę. Aplikacja niczego nie przenosi.",
+  "Audiobooks belong in Dump/Audiobooks, video courses in Dump/Videos, podcasts in Dump/Podcasts; only there do they get a card. The app moves nothing.":
+    "Audiobooki trzymaj w Dump/Audiobooks, kursy wideo w Dump/Videos, a podcasty w Dump/Podcasts; tylko tam dostają kartę. Aplikacja niczego nie przenosi.",
+  "Your library has {n} files of other series with “{tag}” at the end of their name, and {m} of them are manga": "Pliki innych serii w Twojej bibliotece z „{tag}” na końcu nazwy: {n}, z tego mangi: {m}",
   "Values a publisher field may hold that name no publisher (a placeholder, a self-publishing service, a shop): such an item gets no publisher. One per line, added to the built-in list.":
     "Wartości w polu wydawcy, które nie nazywają wydawcy (zastępnik, usługa self-publishingu, sklep): taka pozycja nie dostaje wydawcy. Jedna w wierszu, dopisana do wbudowanej listy.",
   "extra_non_publishers: an entry has no letter or digit": "Wartości, które nie są wydawcą: wpis nie ma żadnej litery ani cyfry",
@@ -6644,7 +6655,7 @@ export const pl: Record<string, string> = {
   "Backups, HTTPS, e-mail for Kindle, notices of new versions.": "Kopie zapasowe, HTTPS, e-mail do Kindle, informacje o nowych wersjach.",
   "Accounts, new accounts, the administrator's password.": "Konta, nowe konta, hasło administratora.",
   "No ComicVine API key is set up: add it in Admin → Metadata and AI": "Nie ustawiono klucza API ComicVine: dodaj go w Admin → Metadane i AI",
-  "Asks the AI whether a file in the Dump is a book, a comic, a manga, an artbook or a magazine. Its answer is one vote next to ComicVine's and the ISBN catalogue's; when they disagree, you choose. When unsure: only a PDF or an EPUB the catalogues leave open and files whose sources disagree; at most 200 questions a day in the background.": "Pyta AI, czy plik w Dump to książka, komiks, manga, artbook czy czasopismo. Odpowiedź jest jednym głosem obok ComicVine i katalogu ISBN; gdy się różnią, wybierasz Ty. W razie wątpliwości: tylko PDF lub EPUB, którego katalogi nie rozstrzygają, i pliki, których źródła są niezgodne; najwyżej 200 pytań dziennie w tle.",
+  "Asks the AI whether a file in the Dump is a book, a comic, a manga, an artbook or a magazine. Its answer is one vote next to ComicVine's and the ISBN catalogue's; when they disagree, you choose. When unsure: only files that leave a doubt (a PDF or an EPUB of pictures, a volume with a manga's grey pages, sources that disagree), one question per series; at most 200 questions a day in the background.": "Pyta AI, czy plik w Dump to książka, komiks, manga, artbook czy czasopismo. Odpowiedź jest jednym głosem obok ComicVine i katalogu ISBN; gdy się różnią, wybierasz Ty. W razie wątpliwości: tylko pliki, co do których są wątpliwości (PDF lub EPUB z samych obrazów, tom o szarych stronach jak w mandze, niezgodne źródła), jedno pytanie na serię; najwyżej 200 pytań dziennie w tle.",
   "The language the AI writes descriptions in. The publication's own: each comic, manga or book in its language, a series in the language of most of its items. Descriptions already written stay.": "Język, w którym AI pisze opisy. Język publikacji: każdy komiks, manga lub książka w swoim języku, seria w języku większości swoich pozycji. Opisy już napisane zostają.",
   "How the app learns about files copied into the libraries. At once: the system reports them and the disks can sleep. By checking the folders: for libraries on another server, whose changes are not reported.": "Jak aplikacja dowiaduje się o plikach skopiowanych do bibliotek. Od razu: zgłasza je system, a dyski mogą spać. Przez sprawdzanie folderów: dla bibliotek na innym serwerze, którego zmiany nie są zgłaszane.",
   "Puts ComicInfo.xml into the archive after edits, ComicVine matches and Dump approvals, so other readers (Komga, Kavita, Panels…) see it too. The whole file is rewritten, which is heavy on hard drives. A converted CBR or CB7 goes to the trash; RAR and PDF are not changed.": "Wkłada ComicInfo.xml do archiwum po edycji, dopasowaniu z ComicVine i przyjęciu z Dump, żeby widziały go też inne czytniki (Komga, Kavita, Panels…). Przepisywany jest cały plik, co obciąża dyski twarde. Przekonwertowany CBR lub CB7 trafia do kosza; RAR i PDF nie są zmieniane.",

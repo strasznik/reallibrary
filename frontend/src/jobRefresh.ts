@@ -36,7 +36,7 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   dump_unzip: [...DUMP, ...TRASH],
   // "duplicates": a Dump copy accepted as a quality version closes its group
   dump_apply: [...LIBRARY_JOB, ...TRASH, "duplicates"],
-  scan: LIBRARY_JOB,
+  scan: [...LIBRARY_JOB, "dump-strays"],
   scan_paths: LIBRARY_JOB,
   refresh_comic: LIBRARY_JOB,
   read_retry: LIBRARY_JOB,

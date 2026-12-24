@@ -67,6 +67,8 @@ SPECS: dict[str, Spec] = {
     # the universes tags name (services/universe_tags.py): structured entries, no overlay yet (an install's own tags
     # are its own vocabulary: a tag the user writes is kept and matched like a listed one)
     "universe_tags": Spec("universe_tags.json", None, "keep", "universes"),
+    # words of a bracket that say how a file was made, not who made it (services/release_tags.py)
+    "release_markers": Spec("release_markers.json", None, "lower"),
     # lines of thick paperbacks (services/formats.py ``collection_line``)
     "collection_lines": Spec("collection_lines.json", None, "lower"),
     # the English and Polish names of genres (services/genre_names.py)

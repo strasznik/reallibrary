@@ -25,8 +25,8 @@ from sqlalchemy.orm import Session
 from ..models import (COLLECTED_FORMATS, FMT_BOOK, FMT_STORY_ARC, FMT_TPB, FMT_UNKNOWN, FORMATS, KIND_AUDIOBOOK,
                      KIND_ARTICLE, KIND_BOOK, KIND_MANGA, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Comic, Library,
                      OrganizeItem, utcnow)
-from . import (audiobooks, book_files, hashes, images, isbn_lookup, isbn_pages, magazines, pages, podcasts, sidecar,
-               story_arc, unreadable, videos)
+from . import (audiobooks, book_files, dump_strays, hashes, images, isbn_lookup, isbn_pages, magazines, pages, podcasts,
+               sidecar, story_arc, unreadable, videos)
 from . import isbn as isbn_svc
 from . import issn as issn_svc
 from . import kind_evidence, number_range, reading_direction, text_pdf, unzip
@@ -40,6 +40,8 @@ from .filename_parser import (ParsedName, bare_line, number_value, parse_filenam
 from .formats import collection_line, detect_format, is_story_arc_name, manga_format
 from .publishers import clean_name
 from .library import (
+    COMICINFO_MANGA,
+    READ_AS_MANGA,
     assign_series,
     default_direction,
     detect_dump_manga,
@@ -177,18 +179,19 @@ def is_library_file(library: Library, path: Path) -> bool:
     return True
 
 
-def library_files(library: Library, root: Path,
-                  unlisted: set[str] | None = None) -> Iterable[tuple[Path, os.stat_result]]:
+def library_files(library: Library, root: Path, unlisted: set[str] | None = None,
+                  others: Callable[[Path], None] | None = None) -> Iterable[tuple[Path, os.stat_result]]:
     return ((p, st) for p, st in walk_comics(root, library_exts(library), skip=skip_dirs_for(library),
-                                             skip_paths=own_place_dirs(library), unlisted=unlisted)
+                                             skip_paths=own_place_dirs(library), unlisted=unlisted, others=others)
             if is_library_file(library, p))
 
 
 def walk_comics(root: Path, exts: set[str] = COMIC_EXTS, *, skip=None,
                 skip_paths: frozenset[str] = frozenset(),
-                unlisted: set[str] | None = None) -> Iterable[tuple[Path, os.stat_result]]:
+                unlisted: set[str] | None = None,
+                others: Callable[[Path], None] | None = None) -> Iterable[tuple[Path, os.stat_result]]:
     """``unlisted``: gets the folders and files that could not be looked at (no permission, an I/O error): what is there
-    is unknown, not gone (``_shielded``)."""
+    is unknown, not gone (``_shielded``). ``others`` is told the files of other types."""
     skip = SKIP_DIRS if skip is None else skip
     unlisted = set() if unlisted is None else unlisted
     stack = [root]
@@ -203,8 +206,11 @@ def walk_comics(root: Path, exts: set[str] = COMIC_EXTS, *, skip=None,
                         if entry.is_dir(follow_symlinks=False):
                             if entry.path not in skip_paths:
                                 stack.append(Path(entry.path))
-                        elif entry.is_file() and is_comic_file(Path(entry.name), exts):
-                            yield Path(entry.path), entry.stat()
+                        elif entry.is_file():
+                            if is_comic_file(Path(entry.name), exts):
+                                yield Path(entry.path), entry.stat()
+                            elif others is not None:
+                                others(Path(entry.path))
                     except OSError as exc:
                         if exc.errno not in (errno.ENOENT, errno.ELOOP):  # gone since the listing, a link to itself
                             log.debug("Cannot look at %s: %s", entry.path, exc)
@@ -823,6 +829,8 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
     if new_forms and "number" not in locked:  # a rescan keeps the range the file came in with
         comic.number_last = _range_end(comic.number, parsed, side) if kind != KIND_BOOK else None
 
+    if library.is_dump:  # read anew: what an earlier read or proposal said is forgotten
+        kind_evidence.store(comic, **{READ_AS_MANGA: None, COMICINFO_MANGA: True if info and info.manga else None})
     comic.file_direction = reading_direction.of_file(info, file_stem(path.name), parsed.series,
                                                      comic.page_width, comic.page_height)
     if "reading_direction" not in locked:
@@ -1302,7 +1310,9 @@ def _scan_files(db: Session, library: Library, root: Path, stats: dict, *, progr
                 resume_after: str | None, checkpoint) -> dict:
     known = {c.path: c for c in db.scalars(select(Comic).where(Comic.library_id == library.id))}
     unlisted: set[str] = set()
-    found: list[tuple[Path, os.stat_result]] = sorted(library_files(library, root, unlisted), key=lambda f: str(f[0]))
+    strays = dump_strays.Strays(library) if library.is_dump else None
+    found: list[tuple[Path, os.stat_result]] = sorted(
+        library_files(library, root, unlisted, strays.see if strays else None), key=lambda f: str(f[0]))
     # only rows that point at a file now count (trashed and missing ones have none
     # here): trashed Dump rows must not make an emptied Dump look unmounted and skip its scan
     live = sum(1 for c in known.values() if not c.trashed and not c.missing)
@@ -1320,6 +1330,8 @@ def _scan_files(db: Session, library: Library, root: Path, stats: dict, *, progr
         if path_str not in found_paths and not comic.missing and not _shielded(path_str, unlisted):
             comic.missing = True
             stats["missing"] += 1
+    if strays:
+        strays.save(db)
     db.commit()
 
     folders: set[Path] = set()  # Books library: folders whose files are linked once, after the loop

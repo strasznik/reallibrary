@@ -11,10 +11,12 @@ Strong votes (each one alone is enough):
 * **ComicVine** (``comicvine``): the file is linked to a concrete ComicVine issue or volume (``Comic.cv_issue_id``, a
   matched ``cv_volume_id``: the ``metadata`` job, a sidecar, ComicInfo.xml), or the search of a book-looking file
   (``services/dump_kind_check.py``) found a volume of its name that the file's publisher or an issue of its number
-  and year confirms. A comic, or a manga when the volume's publisher is one of the manga publishers (setting
-  ``manga_publishers``). A name alone is only a weak vote: novels and their comic adaptations share titles.
+  and year confirms. A comic, or a manga when the volume's publisher publishes manga only (``manga_publisher``).
+  A name alone is only a weak vote: novels and their comic adaptations share titles.
 * **The ISBN's catalogue record** (``isbn``): comic or manga subjects say comic or manga, other subjects say book
-  (``text_pdf.catalog_kind``, stored answers only). A record without subjects is a weak vote of no kind.
+  (``text_pdf.catalog_kind``, stored answers only). A record without subjects is a weak vote of no kind, and a book's
+  is weak for a comic archive and next to artbook words: catalogues file many comics under their genre only and have no
+  word for an artbook.
 * **The AI** (``ai``): one short question about the file (``dump_kind_check``); strong from ``AI_STRONG``
   confidence on.
 
@@ -26,23 +28,30 @@ Weak votes (shown, never deciding more than the rules before 1.4 did): the file'
 PDF, ``text_pdf.book_sign``; the file type), the Dump hint folder, artbook words and magazine-like names. *Grey pages*
 (``FILE_GREY``: an archive named as a volume, as long as a manga volume, with no colour on three inside pages) say
 "perhaps a manga": black and white comics look the same, so this alone only offers the Manga library on the card. It
-decides together with a second, independent sign of a manga that is weak on its own (``_grey_confirmed``).
+decides together with a second, independent sign of a manga that is weak on its own (``_grey_confirmed``): the release
+tag at the end of the name that the user's own library knows from manga (``release_tag_vote``), the AI unsure, a
+ComicVine series of the name.
 
 ``combine``: strong votes that agree decide, and the certainty is how many strong sources agree (1 to 3 of
 ``STRONG_SOURCES``); comic and manga agree (a catalogue often files a manga under comics: manga wins when a strong
 source says manga). Strong votes of different kinds are a *conflict*: no automatic decision, the proposal keeps the
 library it has (``organizer.propose``) and the Dump card offers the kinds to pick. Only weak votes: the rules of
-1.3 decide, unchanged.
+1.3 decide, unchanged. A single strong source that the file's own pages contradict (``argues``) still decides, but the
+AI is asked for a second opinion (``dump_kind_check.asks_when_unsure``).
+
+A library series of the same name leads a file to its library (``organizer.series_lead``), unless a strong vote that can
+tell the two kinds apart says the file is something else (``denies``).
 
 Where votes may decide (``applies``): a file in the Dump outside the hint folders and a series folder's extras, of
-a type both a comic and a book can have (PDF, EPUB, comic archives), without artbook words, whose format the user
-did not lock. A hint folder, a book-only file type (MOBI, AZW3, FB2, ...) and the user's library or format choice
-on the card keep their priority: the votes are not shown on such a card (``card``). Everything here reads the
-database only; the network sources store their answers first (``isbn_cache``, ``Comic.kind_votes_json``).
+a type both a comic and a book can have (PDF, EPUB, comic archives), whose format the user did not lock. A hint
+folder, a book-only file type (MOBI, AZW3, FB2, ...) and the user's library or format choice on the card keep their
+priority: the votes are not shown on such a card (``card``). Everything here reads the database only; the network
+sources store their answers first (``isbn_cache``, ``Comic.kind_votes_json``).
 """
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -71,6 +80,7 @@ FILE_PAPER = "file_paper"  # a PDF without text whose pages are white and have n
 FILE_GREY = "file_grey"  # an archive of a volume's length with grey pages inside: perhaps a manga
 FILE_EBOOK = "file_ebook"  # an EPUB (or another e-book type)
 FILE_ARCHIVE = "file_archive"  # a comic archive (CBZ, CBR, CB7, CBT)
+RELEASE_TAG = "release_tag"  # the tag at the end of the name stands on manga in the user's own library
 FOLDER = "folder"  # a Dump hint folder
 NAME_ARTBOOK = "name_artbook"
 NAME_MAGAZINE = "name_magazine"
@@ -82,18 +92,21 @@ MAGAZINE_PUBLISHER = "magazine_publisher"  # a publisher of periodicals
 AMBIGUOUS_EXTS = frozenset({".pdf", ".epub", ".kepub", ".cbz", ".cbr", ".cb7", ".cbt"})
 GREY_PAGES = (140, 260)  # a manga volume's length
 GREY_COLOUR = 2.0  # per cent of coloured pixels up to which a page is grey
+EPUB_TEXT = 2000  # characters from which an EPUB is a text; below, its pages are pictures
 COMIC_ARCHIVE_EXTS = frozenset({".cbz", ".cbr", ".cb7", ".cbt", ".zip", ".rar", ".7z", ".tar"})
 
 
 @dataclass(frozen=True)
 class Vote:
-    source: str  # comicvine | isbn | ai | file | folder | name
+    source: str  # comicvine | isbn | ai | file | folder | name | tag | issn | site | publisher
     kind: str | None  # one of KINDS, or None (a source that answered without a kind)
     strength: str  # STRONG | WEAK
     reason: str
+    detail: dict | None = None  # what the card says about it beyond the reason (RELEASE_TAG: the tag and its files)
 
     def as_dict(self) -> dict:
-        return {"source": self.source, "kind": self.kind, "strength": self.strength, "reason": self.reason}
+        out = {"source": self.source, "kind": self.kind, "strength": self.strength, "reason": self.reason}
+        return out | {"detail": self.detail} if self.detail else out
 
 
 @dataclass(frozen=True)
@@ -147,6 +160,45 @@ def weak_disagree(votes: list[Vote]) -> bool:
     return len(kinds) > 1
 
 
+def _pictures(comic: Comic) -> bool | None:
+    """The pages of a PDF or an EPUB are pictures (True), text (False), or nothing sure is known (None: a page of some
+    text, a file whose pages were not read)."""
+    from .text_pdf import SOME_TEXT, TEXT_PAGE_CHARS
+
+    if comic.file_ext in (".epub", ".kepub"):
+        return None if comic.text_chars is None else comic.text_chars < EPUB_TEXT
+    chars = comic.pdf_page_chars
+    if comic.file_ext != ".pdf" or chars is None or SOME_TEXT <= chars < TEXT_PAGE_CHARS:
+        return None
+    return chars < SOME_TEXT
+
+
+def argues(comic: Comic, decision: Decision) -> bool:
+    """One strong source decided, and the pages say something else: a catalogue's comic full of text (a book about
+    comics), its book of nothing but pictures (catalogues file many comics under their genre only), a ComicVine comic
+    with a manga's grey pages from a publisher nobody knows for manga. The source still decides; the AI is asked."""
+    if len(decision.sources) != 1:
+        return False
+    if decision.sources == ("comicvine",):
+        return decision.kind == KIND_COMIC and grey_volume(comic)
+    if decision.sources != ("isbn",):
+        return False
+    if decision.kind == KIND_BOOK:
+        return _pictures(comic) is True and pages_unclear(comic)
+    return _pictures(comic) is False
+
+
+def pages_unclear(comic: Comic) -> bool:
+    """A PDF or an EPUB whose pages do not say what it is: a PDF of pictures, or with little text, that has neither a
+    shop's name nor a scanned book's paper (``text_pdf.book_sign``), an EPUB of pictures, or one whose pages could not
+    be read."""
+    from .text_pdf import REASON_PAPER, REASON_STORE, book_sign
+
+    if comic.file_ext not in (".pdf", ".epub", ".kepub") or _pictures(comic) is False:
+        return False
+    return comic.file_ext != ".pdf" or book_sign(comic, comic.file_name) not in (REASON_STORE, REASON_PAPER)
+
+
 # --- where votes may decide ---------------------------------------------------------------------------------------
 
 def _parts(library: Library, path: Path) -> tuple[str, ...] | None:
@@ -170,11 +222,10 @@ def hint_folder(library: Library | None, path: Path) -> str | None:
 
 def applies(comic: Comic, path: Path | None = None) -> bool:
     """Whether the votes may decide this file's kind (the module text): a Dump file outside the hint folders and a
-    series folder's extras, of a type both comics and books have, no artbook words, no format locked by the user,
-    not an attachment."""
+    series folder's extras, of a type both comics and books have, no format locked by the user, not an attachment."""
     from .books import file_ext
     from .library import locked_fields
-    from .scanner import ATTACHMENT_DIRS, artbook_name
+    from .scanner import ATTACHMENT_DIRS
 
     library = comic.library
     path = path or Path(comic.path)
@@ -187,8 +238,6 @@ def applies(comic: Comic, path: Path | None = None) -> bool:
         return False
     if any(part.lower() in ATTACHMENT_DIRS for part in parts[:-1]):
         return False  # a series folder's extra stays with its series (dump_extras.py)
-    if artbook_name(path.stem):
-        return False
     return "format" not in locked_fields(comic)
 
 
@@ -215,13 +264,40 @@ def store(comic: Comic, **values) -> None:
     comic.kind_votes_json = json.dumps(data, sort_keys=True) if data else None
 
 
-def _manga_publisher(db: Session, name: str | None) -> bool:
-    from ..settings_store import get_setting
+def manga_publisher(db: Session, name: str | None) -> bool:
+    """A publisher of manga only: one of the setting ``manga_publishers``, one the shared publisher list files under
+    manga and nothing else, in any spelling it knows (never a house that has comics too), or one the list does not
+    know whose own name says so ("Example Manga"). A publisher the user took off the setting's built-in list is none."""
+    from ..settings_store import DEFAULT_MANGA_PUBLISHERS, get_setting
     from .filename_parser import series_key
+    from .publisher_list import resolve
 
     if not name:
         return False
-    return series_key(name) in {series_key(p) for p in get_setting(db, "manga_publishers") or []}
+    own = {series_key(p) for p in get_setting(db, "manga_publishers") or []}
+    entry = resolve(name)
+    keys = {series_key(name), series_key(entry.name) if entry is not None else ""} - {""}
+    if keys & own:
+        return True
+    if keys & {series_key(p) for p in DEFAULT_MANGA_PUBLISHERS}:
+        return False
+    return set(entry.kinds) == {KIND_MANGA} if entry is not None else re.search(r"\bmanga\b", name, re.I) is not None
+
+
+_KANA = re.compile("[\u3041-\u3096\u30a1-\u30fa]")
+_EAST_ASIAN = re.compile("[\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3]")  # Chinese characters, Hangul
+_SAYS_MANGA = re.compile(r"[(\[]manga[)\]]", re.I)
+
+
+def manga_name(comic: Comic) -> bool:
+    """A comic archive whose name says manga: "(Manga)" in brackets, or a Japanese or Korean name: kana, or Chinese
+    characters or Hangul in a name whose volume or chapter number the file-name parser read ("例 第05巻",
+    ``Comic.number_kind``)."""
+    if (comic.file_ext or "") not in COMIC_ARCHIVE_EXTS:
+        return False
+    name = comic.original_name or comic.file_name or ""
+    return bool(_SAYS_MANGA.search(name) or _KANA.search(name)
+                or (comic.number_kind in ("vol", "chapter") and _EAST_ASIAN.search(name)))
 
 
 def comicvine_vote(db: Session, comic: Comic) -> Vote | None:
@@ -232,7 +308,7 @@ def comicvine_vote(db: Session, comic: Comic) -> Vote | None:
     if comic.cv_issue_id or (comic.cv_volume_id and comic.meta_status in ("matched", "volume")):
         reason = CV_ISSUE if comic.cv_issue_id else CV_VOLUME
         publisher = cached_volume_publisher(db, comic.cv_volume_id) if comic.cv_volume_id else None
-        kind = KIND_MANGA if _manga_publisher(db, publisher) else KIND_COMIC
+        kind = KIND_MANGA if manga_publisher(db, publisher) else KIND_COMIC
         return Vote("comicvine", kind, STRONG, reason)
     probe = stored(comic).get("comicvine")
     if not isinstance(probe, dict):
@@ -344,11 +420,24 @@ def grey_volume(comic: Comic) -> bool:
             and GREY_PAGES[0] <= (comic.page_count or 0) <= GREY_PAGES[1])
 
 
-def _grey_confirmed(found: list[Vote]) -> list[Vote]:
-    """Grey pages count in full together with another sign of a manga that does not decide alone: the AI unsure, a
-    ComicVine series of the name only. Not where a strong vote speaks already, a comic's included."""
+def release_tag_vote(db: Session, comic: Comic) -> Vote | None:
+    """The tag at the end of the name stands on manga in the user's library (services/release_tags.py). Weak: only
+    asked for, and only counting, next to grey pages."""
+    from .release_tags import manga_share
+
+    share = manga_share(db, comic)
+    return None if share is None else Vote("tag", KIND_MANGA, WEAK, RELEASE_TAG, share._asdict())
+
+
+def _grey_confirmed(db: Session, comic: Comic, found: list[Vote]) -> list[Vote]:
+    """Grey pages count in full together with another sign of a manga that does not decide alone: the release tag, the
+    AI unsure, a ComicVine series of the name only. Not where a strong vote speaks already, a comic's included."""
+    if not any(v.reason == FILE_GREY for v in found):
+        return found
+    if (tag := release_tag_vote(db, comic)) is not None:
+        found = [*found, tag]
     if any(v.strength == STRONG and v.kind is not None for v in found) \
-            or not any(v.source in ("ai", "comicvine") and v.kind == KIND_MANGA for v in found):
+            or not any(v.source in ("ai", "comicvine", "tag") and v.kind == KIND_MANGA for v in found):
         return found
     return [replace(v, strength=STRONG) if v.reason == FILE_GREY else v for v in found]
 
@@ -361,13 +450,14 @@ def magazine_votes(comic: Comic, path: Path) -> list[Vote]:
     from . import magazines
     from .data_lists import shipped
     from .filename_parser import series_key
-    from .text_pdf import _magazine_name
+    from .text_pdf import pictures_only
 
-    guess = magazines.detect(comic, generic=(comic.file_ext or path.suffix).lower() not in COMIC_ARCHIVE_EXTS)
+    pictures = pictures_only(comic)
+    guess = magazines.detect(comic, pictures=pictures)
     if magazines.by_title(guess) or (guess is not None and guess.always):
         return [Vote("name", KIND_MAGAZINE, STRONG, MAGAZINE_TITLE)]
     out = []
-    if guess is not None or _magazine_name(path.name):
+    if guess is not None or magazines.issue_name(path.name, pictures=pictures):
         out.append(Vote("name", KIND_MAGAZINE, WEAK, NAME_MAGAZINE))
     if (stored(comic).get("issn") or comic.issn) and not comic.isbn:
         out.append(Vote("issn", KIND_MAGAZINE, WEAK, ISSN))
@@ -390,7 +480,7 @@ def _weigh(comic: Comic, found: list[Vote], own: list[Vote]) -> list[Vote]:
     from . import magazines
 
     others = [v for v in found if v.strength == STRONG and v.kind not in (None, KIND_MAGAZINE)]
-    guess = magazines.detect(comic, generic=(comic.file_ext or "") not in COMIC_ARCHIVE_EXTS) if others else None
+    guess = magazines.detect(comic) if others else None
     if guess is not None and guess.always:
         return [replace(v, strength=WEAK) if v in others else v for v in found] + own
     if any(v.source in ("isbn", "comicvine") for v in others):
@@ -406,8 +496,12 @@ def votes(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | No
     from .books import file_ext
 
     path = path or Path(comic.path)
-    found = [comicvine_vote(db, comic), isbn_vote(db, isbn or comic.isbn, file_ext(path.name)), ai_vote(comic)]
-    return _grey_confirmed(_weigh(comic, [v for v in found if v is not None], file_votes(comic, path)))
+    own = file_votes(comic, path)
+    record = isbn_vote(db, isbn or comic.isbn, file_ext(path.name))
+    if record is not None and record.kind == KIND_BOOK and any(v.kind == KIND_ARTBOOK for v in own):
+        record = replace(record, strength=WEAK)  # a catalogue has no word for an artbook: a book is what it says of one
+    found = [v for v in (comicvine_vote(db, comic), record, ai_vote(comic)) if v is not None]
+    return _grey_confirmed(db, comic, _weigh(comic, found, own))
 
 
 def decide(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | None = None) -> Decision:
@@ -416,6 +510,27 @@ def decide(db: Session, comic: Comic, path: Path | None = None, *, isbn: str | N
     if not applies(comic, path):
         return Decision()
     return combine(votes(db, comic, path, isbn=isbn))
+
+
+def denies(db: Session, comic: Comic, kinds: tuple[str, ...]) -> set[str]:
+    """The kinds of ``kinds`` a strong vote says the file is not: a library series of the same name there is another
+    work (``organizer.series_lead``). Only a source that can tell the two apart counts. The AI can. A catalogue knows a
+    manga, but files many under "comics", and has no word for an artbook. ComicVine knows a manga by its publisher, and
+    calls the rest comics: grey pages of a manga's length say more. The pages themselves never argue with a series."""
+    if not applies(comic):
+        return set()
+    out: set[str] = set()
+    for vote in votes(db, comic):
+        if vote.strength != STRONG or vote.kind is None:
+            continue
+        others = {k for k in kinds if k != vote.kind}
+        if vote.source == "ai":
+            out |= others
+        elif vote.source in ("comicvine", "isbn") and vote.kind == KIND_MANGA:
+            out |= others & {KIND_COMIC}
+        elif vote.source == "comicvine" and not grey_volume(comic):
+            out |= others & {KIND_MANGA}
+    return out
 
 
 def contested(db: Session, comic: Comic) -> bool:

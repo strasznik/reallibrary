@@ -477,7 +477,7 @@ function Naming() {
       </section>
       <section className="panel" id="set-manga_publishers">
         <div className="panel-title">{t("Manga publishers")}</div>
-        <p className="muted small">{t("Files from these publishers (and from the Dump/Manga folder) are proposed for the manga library. One publisher per line.")}</p>
+        <p className="muted small">{t("Files from these publishers are proposed for the manga library, like the ones from the Dump/Manga folder and from publishers the app knows for manga only. One publisher per line.")}</p>
         <textarea
           rows={8}
           defaultValue={s.manga_publishers.join("\n")}

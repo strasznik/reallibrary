@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 
 from app.db import session_scope
 from app.models import Comic, Library, OrganizeItem, Series
-from app.services import books, kind_evidence as ke, organizer, scanner, text_pdf
+from app.services import books, dump_kind_check, kind_evidence as ke, magazines, organizer, scanner, text_pdf
 from app.services.archive import PdfContainer
 from app.services.formats import collection_line, detect_format
 from tests.test_dump_format_evidence import make_issue
@@ -150,9 +150,87 @@ def test_a_scan_with_coloured_or_grey_pages_stays_a_comic(libs, name, colour):  
         assert _kind(db, item) == "comic" and comic.format != "book"
 
 
+def test_a_scan_with_recognised_text_is_asked_for_its_name_and_its_paper_too(libs):  # noqa: F811
+    """Some text over a picture of the whole page: a scanned book as often as a scanned comic."""
+    shop = _pdf(_dump(libs, "ciche-latarnie-jan-inny-ebookpoint.pdf"), [(6, 0)] * 12, marker="shop", full=True)
+    paper = _pdf(_dump(libs, "Pale Lanterns Once More.pdf"), [(6, 0)] * 12, marker="paper", full=True, shade=0xFF)
+    with session_scope() as db:
+        for path, reason in ((shop, text_pdf.REASON_STORE), (paper, text_pdf.REASON_PAPER)):
+            comic, item = _propose(db, path)
+            assert text_pdf.SOME_TEXT <= comic.pdf_page_chars < text_pdf.TEXT_PAGE_CHARS
+            assert ke.stored(comic)["look"]["picture"] == 100
+            assert _kind(db, item) == "book" and text_pdf.card(db, item, comic) == reason
+
+
 def test_white_pages_of_a_file_named_like_an_issue_of_a_magazine_decide_nothing(tmp_path):
     with PdfContainer(_paper(tmp_path / "a.pdf")) as pdf:
         assert "white" not in text_pdf.look(pdf, "Northwind Weekly nr 12 (2023).pdf", text_pdf.sample(pdf))
+
+
+def test_a_text_pdf_named_like_an_issue_of_an_unknown_title_is_a_book(libs):  # noqa: F811
+    """Not a comic: nothing else claims it, and whether it is a magazine is asked on the card. A scan of that name stays
+    what it was, and a title of the user's Magazines library goes there."""
+    from tests.test_publisher_of_the_run import _library
+
+    text, scan = _novel(_dump(libs, "Zq Southwind nr 12 (2023).pdf")), _paper(_dump(libs, "Zq Southwind nr 13 (2023).pdf"))
+    with session_scope() as db:
+        mags = _library(db, libs, "magazine")
+        comic, _item = _propose(db, text)
+        assert text_pdf.book_sign(comic, comic.file_name) == text_pdf.REASON_TEXT
+        assert organizer.proposed_kind(db, comic) == "book"
+        assert ke.Vote("name", "magazine", ke.WEAK, ke.NAME_MAGAZINE) in ke.votes(db, comic)
+        comic, _item = _propose(db, scan)
+        assert text_pdf.book_sign(comic, comic.file_name) is None and organizer.proposed_kind(db, comic) == "comic"
+
+        db.add(series := Series(library_id=mags.id, name="Zq Southwind", key="zq southwind"))
+        db.flush()
+        magazines.forget_titles(db)
+        comic, item = _propose(db, _novel(_dump(libs, "Zq Southwind nr 14 (2023).pdf")))
+        assert text_pdf.book_sign(comic, comic.file_name) is None
+        assert _kind(db, item) == "magazine" and item.series == "Zq Southwind"
+        db.delete(series)
+
+
+# --- a comic numbered like a magazine's issue ---------------------------------------------------------------------------
+
+def _titled(path: Path, title: str, series: str) -> Path:
+    """A comic archive whose ComicInfo.xml has this title and series."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 48), (200, 40, 40)).save(buf, "JPEG", comment=path.name.encode())
+    with zipfile.ZipFile(path, "w") as zf:
+        for i in range(24):
+            zf.writestr(f"{i:03d}.jpg", buf.getvalue())
+        zf.writestr("ComicInfo.xml", f"<ComicInfo><Title>{title}</Title><Series>{series}</Series></ComicInfo>")
+    return path
+
+
+@pytest.mark.parametrize("name, title", [
+    ("Starfall Rangers 056 (1999).cbz", "Starfall Rangers #56"),
+    ("Starfall Rangers 057 (1999).cbz", "Issue #57"),
+    ("Starfall Rangers 058 (1999).cbz", "Chapter No. 58"),
+    ("Starfall Rangers No.59 (1999).cbz", "Reunion"),
+    ("Starfall Rangers #60 (1999).cbz", ""),
+])
+def test_a_numbered_comic_is_no_magazine_and_costs_no_question(libs, name, title):  # noqa: F811
+    path = _titled(_dump(libs, name), title, "Starfall Rangers")
+    with session_scope() as db:
+        comic, item = _propose(db, path)
+        assert _kind(db, item) == "comic" and item.series == "Starfall Rangers"
+        assert {vote.kind for vote in ke.votes(db, comic)} == {"comic"}
+        assert not dump_kind_check.asks_when_unsure(db, comic, ke.decide(db, comic))
+
+
+def test_a_number_on_pages_of_pictures_is_a_comics(libs):  # noqa: F811
+    scan = _paper(_dump(libs, "Starfall Rangers Weekly #61.pdf"), (240, 180, 40))
+    text = _novel(_dump(libs, "Northwind Weekly #62.pdf"))
+    with session_scope() as db:
+        comic, _item = _propose(db, scan)
+        assert text_pdf.pictures_only(comic) is True
+        assert not any(vote.kind == "magazine" for vote in ke.votes(db, comic))
+        comic, _item = _propose(db, text)
+        assert text_pdf.pictures_only(comic) is False
+        assert ke.Vote("name", "magazine", ke.WEAK, ke.NAME_MAGAZINE) in ke.votes(db, comic)
 
 
 # --- 4. grey pages of a volume: perhaps a manga -----------------------------------------------------------------------

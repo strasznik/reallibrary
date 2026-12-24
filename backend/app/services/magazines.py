@@ -1032,8 +1032,10 @@ def hint(db: Session, comic: Comic) -> Guess | None:
     """A Dump file outside the intake folder that its name or embedded title shows as a magazine (``detect``). A title
     every file of which is a magazine (``Guess.always``) counts in Dump/Comics and the like too, and nothing argues
     with it; any other name gives way to a catalogue record or a ComicVine match that says otherwise (``argued``)."""
+    from .text_pdf import pictures_only
+
     area = _hint_area(comic)
-    guess = detect(comic, generic=area == "book")
+    guess = detect(comic, generic=area == "book", pictures=pictures_only(comic))
     if guess is None or guess.always:
         return guess
     return None if area is None or argued(db, comic, guess) else guess

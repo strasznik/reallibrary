@@ -15,23 +15,25 @@ them apart, strongest first:
    medians on the row (``Comic.pdf_page_chars``, ``Comic.pdf_page_images``, and "look" in ``Comic.kind_votes_json``;
    None = not sampled: not a Dump PDF outside the hint folders, or read by an older version). A book, strongest first:
 
-   * ``TEXT_PAGE_CHARS`` characters a page or more, whatever pictures lie between them (a magazine has them too: its
-     name is asked first);
+   * ``TEXT_PAGE_CHARS`` characters a page or more, whatever pictures lie between them (a magazine has them too: a
+     title of the list or of the user's Magazines library is asked for first, ``_known_issue``. A name that only looks
+     like an issue's, "<some title> nr 12 (2023)", is a book's as well: the card asks);
    * ``SOME_TEXT`` or more, when no picture fills the page: a scanned comic with recognised lettering has text as well,
      but over a picture of the whole page;
-   * (almost) no text, but the file is named the way book shops and book archives name theirs (``store_name``);
-   * (almost) no text, but the pages are mostly white and have no colour (``PAPER_WHITE``, ``PAPER_COLOUR``): a scanned
-     book. A comic page is coloured, a manga page grey.
+   * less, or a picture of the whole page under it (a scan, with or without recognised text): the file is named the way
+     book shops and book archives name theirs (``store_name``);
+   * the same, and the pages are mostly white and have no colour (``PAPER_WHITE``, ``PAPER_COLOUR``): a scanned book.
+     A comic page is coloured, a manga page grey. Neither counts for a scan named like an issue (``_issue_name``).
 
 ``verdict`` combines them. A book verdict makes the scanner read the file as a book (author and title from its name,
 the format "book"; that also queues it for the ISBN lookup of Dump books) and the Dump propose the Books library; a
 comic verdict of the catalogue keeps or sends it to Comics (or Manga). The reason is on the Dump card (``card``). The
-existing rules come first: the hint folders and a series folder's extras, an artbook name (unless the pages are full of
-text: "The Japanese Art of ..." is a book), a magazine name
+existing rules come first: the hint folders and a series folder's extras, a magazine name
 (``magazines.propose`` still sends an issue-like name to Magazines), a book the file's own evidence shows
 (``organizer.evident_book``: the PDF edition of a Dump EPUB), and the user's library or format choice on the card
-always wins (``follow_format``). Files in libraries are never sampled nor reclassified. The objects of a few pages are
-walked; only a PDF without text whose name says nothing has these pages drawn, very small, from the file already open.
+always wins (``follow_format``). An artbook name decides where nothing here does: "The Japanese Art of ..." full of text
+is a book. Files in libraries are never sampled nor reclassified. The objects of a few pages are
+walked; only a scan whose name says nothing has these pages drawn, very small, from the file already open.
 """
 from __future__ import annotations
 
@@ -41,7 +43,7 @@ from pathlib import Path
 from statistics import median
 from typing import NamedTuple
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from ..models import KIND_ARTBOOK, KIND_BOOK, KIND_COMIC, KIND_MANGA, Comic, IsbnCache, Library, OrganizeItem
 
@@ -104,12 +106,12 @@ def measure(container) -> tuple[int | None, int | None]:
 
 
 def look(container, name: str, found: Sample) -> dict | None:
-    """What ``book_sign`` needs beyond the text layer, in per cent: {"picture"} and, only for a PDF (almost) without
-    text whose name says nothing, {"white", "colour"} of its sampled pages, drawn small from the open file."""
+    """What ``book_sign`` needs beyond the text layer, in per cent: {"picture"} and, only for a scan (``_scan``) whose
+    name says nothing, {"white", "colour"} of its sampled pages, drawn small from the open file."""
     if found.chars is None:
         return None
     out = {"picture": found.picture}
-    if found.chars < SOME_TEXT and not store_name(name) and not _magazine_name(name):
+    if _scan(found.chars, found.picture) and not store_name(name) and not _issue_name(name, found.chars):
         drawn = [seen for index in sample_pages(container.page_count())
                  if (seen := container.page_look(index)) is not None]
         if drawn:
@@ -138,11 +140,21 @@ def wants_sample(library: Library | None, path: Path) -> bool:
     return content_kind(library, path) in (KIND_COMIC, KIND_ARTBOOK)
 
 
-def _magazine_name(name: str) -> bool:
-    from .books import file_stem
-    from .magazines import parse
+def _scan(chars: int, picture: int | None) -> bool:
+    """Pages that are pictures: (almost) without text, or with some text over a picture of the whole page."""
+    return chars < SOME_TEXT or (chars < TEXT_PAGE_CHARS and picture is not None and picture >= PICTURE_FILLS)
 
-    return parse(file_stem(name), generic=True) is not None
+
+def pictures_only(comic: Comic) -> bool | None:
+    """A PDF whose sampled pages have (almost) no text; None: not a sampled PDF, not known."""
+    return None if comic.pdf_page_chars is None else comic.pdf_page_chars < SOME_TEXT
+
+
+def _issue_name(name: str, chars: int) -> bool:
+    """A magazine issue's name ("#7" on pages of pictures is a comic's number)."""
+    from .magazines import issue_name
+
+    return issue_name(name, pictures=chars < SOME_TEXT)
 
 
 # a comic says so in its name: an issue or volume number, or the word itself
@@ -162,20 +174,29 @@ def store_name(name: str) -> bool:
     return bool((slug and slug["shop"]) or _BOOK_ARCHIVES.search(stem)) or _annas_archive(stem) is not None
 
 
+def _known_issue(comic: Comic, name: str) -> bool:
+    """An issue or a special of a title of the list or of the user's Magazines library: it goes there."""
+    from . import magazines
+    from .books import file_stem
+
+    return magazines.parse(file_stem(name), own=magazines.library_titles(object_session(comic))) is not None
+
+
 def book_sign(comic: Comic, name: str) -> str | None:
     """What makes a sampled Dump PDF a book (``REASON_TEXT``, ``REASON_STORE``, ``REASON_PAPER``; the module text), None
-    when nothing does or its name looks like a magazine issue's."""
+    when nothing does, for an issue of a known magazine, and for a scan whose name looks like an issue's."""
     from .kind_evidence import stored
 
     chars = comic.pdf_page_chars
-    if chars is None or _magazine_name(name):
+    if chars is None or _known_issue(comic, name):
         return None
-    if chars >= TEXT_PAGE_CHARS:
-        return REASON_TEXT
     seen = stored(comic).get("look")
     seen = seen if isinstance(seen, dict) else {}
-    if chars >= SOME_TEXT:
-        return REASON_TEXT if seen.get("picture") is not None and seen["picture"] < PICTURE_FILLS else None
+    if chars >= TEXT_PAGE_CHARS \
+            or (chars >= SOME_TEXT and seen.get("picture") is not None and seen["picture"] < PICTURE_FILLS):
+        return REASON_TEXT
+    if _issue_name(name, chars):
+        return None
     if store_name(name):
         return REASON_STORE
     if seen.get("white") is not None and seen["white"] >= PAPER_WHITE and seen.get("colour", 100) <= PAPER_COLOUR:
