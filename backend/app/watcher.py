@@ -4,9 +4,15 @@ Uses inotify via ``watchfiles``: the kernel tells us what changed, so idle
 disks are never touched. Changes are batched until the folder has been quiet
 for ``watch_debounce_seconds`` and then processed in one pass. Network shares
 (SMB/NFS) do not deliver inotify events — enable "force polling" there.
+
+A watch holds on to the folder it was made for: a disk mounted later, or connected again, is another
+folder at the same path and says nothing. So the library folders themselves (one ``stat`` each, which
+the kernel answers from memory for a watched or mounted folder) are compared once a minute; when one of
+them is another one, the watch is made anew and that library is scanned.
 """
 
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -134,6 +140,24 @@ def _snapshot(lib: Library) -> SimpleNamespace:
                            mode=lib.mode, in_place=lib.in_place)
 
 
+LOOK_EVERY = 60.0  # seconds between two looks at the library folders
+Place = tuple[int, str]  # (library id, path): another path is another folder, scanned by who changed it
+
+
+def _identity(path: str) -> tuple[int, int] | None:
+    """Which folder is at ``path`` now; None when there is none (or its disk does not answer)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def _changed(places: dict[Place, tuple[int, int] | None]) -> list[Place]:
+    """The libraries whose folder is another one than before: gone, there again, or another disk at its path."""
+    return [place for place, was in places.items() if _identity(place[1]) != was]
+
+
 class _Batcher:
     """Groups changes into one batch per quiet period: a batch is released once no change has
     arrived for ``quiet_s`` seconds (copies finish, many changes become one disk pass).
@@ -192,9 +216,11 @@ def _hand_over(batcher: _Batcher, batch: list[str], now: float, enqueue) -> bool
 def _loop(stop: threading.Event) -> None:
     from watchfiles import watch
 
-    from .jobs import enqueue
+    from .jobs import SCAN_TONIGHT, enqueue
 
     batcher = _Batcher(30)  # outlives restarts, so pending changes are never lost
+    places: dict[Place, tuple[int, int] | None] = {}  # the folders at the last look, also the ones not there
+    back: set[int] = set()  # libraries whose folder is another one since: to be scanned
     while not stop.is_set():
         _restart.clear()
         try:
@@ -210,19 +236,28 @@ def _loop(stop: threading.Event) -> None:
                 # an in-place library only when its changes come as events (services/change_detect.py); the others
                 # are checked on their schedule or by hand
                 events = watched_ids(db, s)
-                watched = [lib for lib in db.scalars(select(Library).where(Library.enabled.is_(True)))
-                           if lib.id not in moving and (not lib.in_place or lib.id in events)
-                           and Path(lib.path).is_dir()]
+                wanted = [lib for lib in db.scalars(select(Library).where(Library.enabled.is_(True)))
+                          if lib.id not in moving and (not lib.in_place or lib.id in events)]
+                before, places = places, {(lib.id, lib.path): _identity(lib.path) for lib in wanted}
+                watched = [lib for lib in wanted if places[lib.id, lib.path] and Path(lib.path).is_dir()]
+                back |= {lib.id for lib in watched
+                         if before.get((lib.id, lib.path), places[lib.id, lib.path]) != places[lib.id, lib.path]}
+                scan_later = bool(settings_store.get_setting(db, SCAN_TONIGHT))
                 roots = [lib.path for lib in watched]
                 _libraries[:] = [_snapshot(lib) for lib in watched]
             if not s["watch_enabled"] or not roots:
                 _status.update(state="disabled" if not s["watch_enabled"] else "no-folders", mode=None, paths=roots)
                 _wait(stop, 15)
                 continue
+            for library_id in sorted(back):  # what is already in it made no event
+                if not scan_later:
+                    log.info("Watcher: the folder of library %d is there again: scanning it", library_id)
+                    enqueue("scan", {"library_id": library_id, "auto": True})
+                back.discard(library_id)
             polling = bool(s["watch_force_polling"])
             batcher.quiet_s = max(2, int(s["watch_debounce_seconds"] or 30))
             _status.update(state="watching", mode="polling" if polling else "events", error=None, paths=roots)
-            combined = _Either(stop, _restart)
+            combined, looked = _Either(stop, _restart), time.monotonic()
             # Changes are handed over quickly (step/debounce) and the empty timeout ticks let the
             # batcher count the quiet period; stop/restart is noticed within a second.
             for changes in watch(
@@ -248,13 +283,15 @@ def _loop(stop: threading.Event) -> None:
                 if batch:
                     log.info("Watcher: %d change(s)", len(batch))
                     _hand_over(batcher, batch, now, enqueue)
+                if now - looked >= LOOK_EVERY:
+                    looked = now
+                    if _changed(places):
+                        break  # the watch is made anew
             if _restart.is_set() and not stop.is_set():
                 # Events that arrived while the watch was being torn down are gone (and the kernel
                 # may still have been delivering them): one stat-only pass catches up. Restarts
                 # happen only on admin actions (settings, libraries), so this stays rare.
                 log.info("Watcher restarted: scanning for changes made meanwhile")
-                from .jobs import SCAN_TONIGHT
-
                 if not settings_store.read(SCAN_TONIGHT):
                     enqueue("scan", {"auto": True})
         except Exception as exc:  # noqa: BLE001 - e.g. inotify watch limit reached

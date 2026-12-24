@@ -47,7 +47,8 @@ Entry and core:
 Files, scanning and caches:
 
 - `services/scanner.py` - scans (`stat` only; contents for new or changed files), `process_file`, sidecars;
-  `watcher.py` inotify / polling watcher (debounced). Scanner write order: the read (sidecar, archive, e-book) runs with
+  `watcher.py` inotify / polling watcher (debounced; compares the library folders themselves once a minute, so a disk
+  mounted later or connected again is watched and its library scanned). Scanner write order: the read (sidecar, archive, e-book) runs with
   autoflush off and no flush before it; `_writing(db)` starts the one short write.
 - `services/archive.py` (CBZ/CBR/CB7/CBT/PDF), `services/pages.py` (page and cover cache, extraction gate),
   `services/images.py` (WebP encoder; registers JPEG XL via `pillow-jxl-plugin`), `services/atomic.py` (every cache,
