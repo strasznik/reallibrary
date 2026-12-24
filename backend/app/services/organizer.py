@@ -932,6 +932,9 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
 
     # a Dump book in a folder of its own: the folder's name as its cycle (none better)
     propose_folder_cycle(db, item, comic, auto, edited)
+    from .known_cycles import propose as propose_known_cycle
+
+    propose_known_cycle(db, item, comic, auto, edited)  # else a cycle of the library that its title or name says
     for key, value in auto.items():
         if key not in edited:
             setattr(item, key, value)
