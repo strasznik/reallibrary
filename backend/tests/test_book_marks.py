@@ -28,6 +28,7 @@ from app.models import (
     Series,
     Shelf,
     ShelfItem,
+    SyncDocument,
     Tag,
     TagSuggestion,
     TrashItem,
@@ -36,7 +37,7 @@ from app.models import (
     VideoLink,
     comic_tags,
 )
-from app.services import book_files, book_marks, bulk_trash, duplicates, highlights, library, scanner, trash
+from app.services import book_files, book_marks, bulk_trash, crosspoint, duplicates, highlights, library, scanner, trash
 from app.services.highlight_parsers import Entry
 from tests.test_file_safety_0_26 import _books_lib
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
@@ -341,6 +342,21 @@ def test_the_further_place_is_the_books(libs):  # noqa: F811
 
 
 # --- linked by hand, and taken apart ----------------------------------------------------------------------------------
+
+def test_a_clipping_of_an_e_reader_is_found_again_by_the_reader(libs):  # noqa: F811
+    with session_scope() as db:
+        user = _user(db)
+        epub, pdf = _book(db, libs, "Zm Clipped")
+        db.add(SyncDocument(user_id=user.id, document="zmclipped", comic_id=epub.id, updated_at=1))
+        clipping = {"items": [{"id": "one", "text": "a clipped sentence"}]}
+        crosspoint.items_put(db, user, "clipping", "zmclipped", clipping)
+        book_files.make_main(db, pdf)
+        export = {"title": pdf.title, "author": "Zm Writer", "entries": [{"text": "a clipped sentence", "chapter": "Two"}]}
+        assert highlights.import_text(db, user.id, "Zm Clipped.json", json.dumps(export)).updated == 1
+        crosspoint.items_put(db, user, "clipping", "zmclipped", clipping)  # the reader names the file it has
+        (note,) = db.scalars(select(Highlight).where(Highlight.user_id == user.id, Highlight.text == "a clipped sentence"))
+        assert note.comic_id == pdf.id
+
 
 def test_unlinking_gives_back_what_the_file_brought(libs):  # noqa: F811
     with session_scope() as db:

@@ -232,8 +232,12 @@ def _move_highlights(db: Session, old_id: int, new_id: int) -> list[int]:
 
 def _renamed(db: Session, note: Highlight, book_id: int) -> bool:
     """The highlight belongs to another row: its fingerprint names it. False: that row had the same one."""
-    from .highlights import fingerprint
+    from .highlights import fingerprint, signed_by_reader
 
+    if signed_by_reader(note):
+        note.comic_id = book_id
+        db.flush()
+        return True
     fp = fingerprint(book_id, note.book_title, note)
     twin = db.scalar(select(Highlight).where(Highlight.user_id == note.user_id, Highlight.fingerprint == fp,
                                              Highlight.id != note.id))

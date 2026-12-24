@@ -1,15 +1,19 @@
 """0.56: highlights and notes per user and book: import (``highlight_parsers``), matching to library books, the list
 on the book page and the account page, search and a Markdown export.
 
-Matching a book of an export to a library book, strongest first: KOReader's document id (the sidecar's
-``partial_md5_checksum``, the id the sync uses: ``kosync.find_comic``), the book's file name on the device (KOReader
-exports name it), then the title and author (case, diacritics and punctuation folded; a subtitle after ":" and a
-trailing "(... Edition)" may be left out; the author by ``authors.author_key`` when two books share a title). A
-highlight of another format of a book goes to the book's own row. Nothing matches (or two books do): the highlights
-are kept without a book, under the title the file gave, and the next import matches them again.
+A file of one book imported on a book's page belongs to that book. Any other book of an export is looked for in the
+library, strongest first: KOReader's document id (the sidecar's ``partial_md5_checksum``, the id the sync uses:
+``kosync.find_comic``), the book's file name on the device (KOReader exports name it), the title (case, diacritics and
+punctuation folded, a trailing "(... Edition)" left out), the title with the subtitle after ":" left out on one side
+("Red Doors: A Novel" is "Red Doors", but not "Red Doors: The Key"). By name and title only a book whose author and
+volume do not contradict: both sides name their people and nobody can be the same person (``book_authors.compat``), or
+the part left out names another volume. A highlight of another format of a book goes to the book's own row. Nothing
+matches (or two books do): the highlights are kept without a book, under the title the file gave, and the next import
+matches them again.
 
-A re-import never doubles: one ``fingerprint`` per user and book (the matched book's id, else the folded title) and
-folded text; a note edited on the device since updates the stored one."""
+A re-import never doubles (``_Kept``): a highlight is its book and its folded text, a short one ("memento mori") its
+place as well; a note edited on the device since updates the stored one. A highlight that has a book stays with it;
+only an import on another book's page moves it."""
 
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from sqlalchemy.orm import Session, load_only
 
 from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Highlight, Library, utcnow
 from . import highlight_parsers as hp
+from . import person_names
 
 MAX_UPLOAD_CHARS = 20_000_000  # an export of a whole Kindle's clippings stays far below
 SOURCES = ("koreader", "kindle")
@@ -38,16 +43,17 @@ def fold(text: str | None) -> str:
 _EDITION = re.compile(r"\s*[(\[][^()\[\]]*(?:edition|wydanie|ausgabe|édition|edición|kindle)[^()\[\]]*[)\]]\s*$", re.I)
 
 
-def title_keys(title: str | None) -> list[str]:
-    """The folded title, without a trailing "(Polish Edition)" and without a subtitle after ":" / " - "."""
+_SUBTITLE = re.compile(r"\s*[:–—]\s+|\s+-\s+")
+
+
+def title_forms(title: str | None) -> tuple[list[str], list[str]]:
+    """The folded title, as written and without a trailing "(Polish Edition)"; the same without a subtitle after ":" or
+    " - " (none: nothing to leave out)."""
     title = (title or "").strip()
-    keys = []
-    for variant in (title, _EDITION.sub("", title)):
-        for cut in (variant, re.split(r"\s*[:–—]\s+|\s+-\s+", variant, maxsplit=1)[0]):
-            key = fold(cut)
-            if key and key not in keys:
-                keys.append(key)
-    return keys
+    variants = (title, _EDITION.sub("", title))
+    whole = [key for key in dict.fromkeys(map(fold, variants)) if key]
+    cut = dict.fromkeys(fold(_SUBTITLE.split(v, maxsplit=1)[0]) for v in variants)
+    return whole, [key for key in cut if key and key not in whole]
 
 
 def _authors_of(comic: Comic) -> list[str]:
@@ -67,27 +73,64 @@ def _book_rows(db: Session):
                    Comic.format != FMT_ATTACHMENT))
 
 
+_PEOPLE = re.compile(r"\s*(?:;|&| and | i )\s*")
+
+
+def _people(names) -> list[str]:
+    return [name for name in names if name.strip() and not person_names.no_person(name)]
+
+
+def _one_author(written: str | None, names: list[str]) -> bool | None:
+    """Does the export's author line name one of a book's authors? None: one side names nobody, or the two are written in
+    two alphabets."""
+    from .authors import author_key
+    from .book_authors import compat
+    from .book_identity import authors_meet
+
+    def latin(name: str) -> bool:
+        return bool(re.search("[a-z]", fold(name)))
+
+    pairs = [(a, b) for a in _people({written or "", *_PEOPLE.split(written or "")}) for b in _people(names)
+             if latin(a) == latin(b)]
+    if not pairs:
+        return None
+    return any(compat(a, b) or authors_meet([author_key(a)], [author_key(b)]) for a, b in pairs)
+
+
+def _volumes(title: str | None) -> set[float]:
+    """The volumes a title names: "Red Doors, vol. 2", "Red Doors: 2"."""
+    from .isbn_pages import volume_numbers
+
+    rest = _SUBTITLE.split(title or "", maxsplit=1)[1:]
+    lone = re.match(r"\s*(\d{1,3})\b", rest[0]) if rest else None
+    return {float(n) for n in volume_numbers(title)} | ({float(lone[1])} if lone else set())
+
+
 @dataclass
 class Matcher:
     """The library's books, read once per import."""
 
     db: Session
     by_title: dict[str, list[Comic]] = field(default_factory=dict)
-    by_file: dict[str, Comic] = field(default_factory=dict)
+    by_cut_title: dict[str, list[Comic]] = field(default_factory=dict)  # without the subtitle
+    by_file: dict[str, list[Comic]] = field(default_factory=dict)
+    by_id: dict[int, Comic] = field(default_factory=dict)
     loaded: bool = False
 
     def load(self):
         if self.loaded:
             return
-        renamed: list[Comic] = []
+        renamed: dict[str, list[Comic]] = {}
         for comic in self.db.scalars(_book_rows(self.db)):
-            self.by_file.setdefault(comic.file_name.casefold(), comic)
+            self.by_id[comic.id] = comic
+            self.by_file.setdefault(comic.file_name.casefold(), []).append(comic)
             if comic.original_name:
-                renamed.append(comic)
-            for key in title_keys(comic.title or comic.series_name):
-                self.by_title.setdefault(key, []).append(comic)
-        for comic in renamed:  # a file the app renamed, by the name a device still has (current names win)
-            self.by_file.setdefault(PurePath(comic.original_name).name.casefold(), comic)
+                renamed.setdefault(PurePath(comic.original_name).name.casefold(), []).append(comic)
+            whole, cut = title_forms(comic.title or comic.series_name)
+            for keys, index in ((whole, self.by_title), (cut, self.by_cut_title)):
+                for key in keys:
+                    index.setdefault(key, []).append(comic)
+        self.by_file = renamed | self.by_file  # a file the app renamed, by the name a device still has (current names win)
         self.loaded = True
 
     def _main(self, comic: Comic | None) -> int | None:
@@ -103,30 +146,105 @@ class Matcher:
             if hit is not None and hit.format != FMT_ATTACHMENT:
                 return self._main(hit)
         self.load()
-        if book.file_name and book.file_name.casefold() in self.by_file:
-            return self._main(self.by_file[book.file_name.casefold()])
-        for key in title_keys(book.title):
-            found = {self._main(c): c for c in self.by_title.get(key, [])}
-            if len(found) == 1:
-                return next(iter(found))
-            if len(found) > 1 and book.author:
-                from .authors import author_key
+        named = self._fitting(book, self.by_file.get((book.file_name or "").casefold(), []))
+        if len(named) == 1:
+            return named[0]
+        whole, cut = title_forms(book.title)
+        same = [c for key in whole for c in self.by_title.get(key, [])]
+        shorter = [c for keys, index in ((whole, self.by_cut_title), (cut, self.by_title)) for key in keys
+                   for c in index.get(key, [])]
+        found = self._fitting(book, same) or self._fitting(book, shorter, volumes=True)
+        return found[0] if len(found) == 1 else None  # two books and nothing to tell them apart: none
 
-                wanted = {author_key(a) for a in re.split(r"\s*(?:;|&| and | i )\s*", book.author) if a.strip()}
-                wanted |= {author_key(book.author)}
-                same = {cid for cid, c in found.items() if wanted & {author_key(a) for a in _authors_of(c)}}
-                if len(same) == 1:
-                    return next(iter(same))
-            if found:
-                return None  # two books of that title and no author to tell them apart
-        return None
+    def _fitting(self, book: hp.Book, files: list[Comic], *, volumes: bool = False) -> list[int]:
+        """The books of these files that can be the export's: those of its author, else those of an unknown one."""
+        from .filename_parser import number_value
+
+        said = _volumes(book.title) if volumes else set()
+        known: list[int] = []
+        unknown: list[int] = []
+        books: dict[int, list[Comic]] = {}
+        for comic in files:
+            books.setdefault(self._main(comic), []).append(comic)
+        for book_id, rows in books.items():
+            rows += [self.by_id[book_id]] if book_id in self.by_id else []
+            agrees = _one_author(book.author, [name for c in rows for name in _authors_of(c)])
+            own = {number_value(c.number) for c in rows} - {None} | {n for c in rows for n in _volumes(c.title)}
+            if agrees is False or said and own and not said & own:
+                continue
+            (known if agrees else unknown).append(book_id)
+        return known or unknown
 
 
-def fingerprint(comic_id: int | None, title: str, entry: hp.Entry) -> str:
-    book = f"c{comic_id}" if comic_id else "t" + fold(_EDITION.sub("", title or ""))
+# --- one highlight ----------------------------------------------------------------------------------------------------
+
+SHORT = 40  # characters of folded text two places of a book may have in common
+
+
+def _title_key(title: str | None) -> str:
+    return fold(_EDITION.sub("", title or ""))
+
+
+def _body(entry) -> str:
     # the text decides; a note without a highlighted text: the note and where it was written
-    body = fold(entry.text) or f"note:{fold(entry.note)}@{entry.location or entry.page or ''}"
+    return fold(entry.text) or f"note:{fold(entry.note)}@{entry.location or entry.page or ''}"
+
+
+def signed_by_reader(row: Highlight) -> bool:
+    """A clipping an e-reader syncs (services/crosspoint.py) is found again by that reader's id of it: its fingerprint
+    never changes."""
+    return row.source == "crosspoint"
+
+
+def fingerprint(comic_id: int | None, title: str, entry) -> str:
+    """``entry``: of an export, or a stored ``Highlight``."""
+    book = f"c{comic_id}" if comic_id else "t" + _title_key(title)
+    body = _body(entry)
+    if entry.text and len(body) < SHORT and (place := entry.location or entry.position):
+        body += f"@{place}"
     return hashlib.sha1(f"{book}\n{body}".encode()).hexdigest()
+
+
+class _Kept:
+    """The highlights a user has, by their text: which of them is this one of an export?"""
+
+    def __init__(self, db: Session, user_id: int) -> None:
+        self.rows: dict[str, list[Highlight]] = {}
+        self.new: list[Highlight] = []
+        for row in db.scalars(select(Highlight).where(Highlight.user_id == user_id).order_by(Highlight.id)):
+            self._put(row)
+
+    def _put(self, row: Highlight) -> None:
+        self.rows.setdefault(_body(row), []).append(row)
+
+    def add(self, row: Highlight) -> None:
+        self._put(row)
+        self.new.append(row)
+
+    def find(self, book: hp.Book, title: str, entry: hp.Entry, target: int | None) -> Highlight | None:
+        """The book's own first, then one without a book under the same title, then one of the same title and author that
+        another book has."""
+        body = _body(entry)
+        short = len(body) < SHORT
+        best = None
+        for row in self.rows.get(body, ()):
+            if row.comic_id is None or row.comic_id != target:
+                if _title_key(row.book_title) != _title_key(title) or row.comic_id and row.book_author != book.author:
+                    continue
+            place = _same_place(row, entry)
+            if place is False and short:
+                continue
+            rank = (row.comic_id == target, row.comic_id is None, bool(place))
+            if best is None or rank > best[0]:
+                best = rank, row
+        return best and best[1]
+
+
+def _same_place(row: Highlight, entry: hp.Entry) -> bool | None:
+    """None: one of the two does not say its place, or they come from two kinds of device."""
+    if row.location and entry.location:
+        return row.location.split("-")[0] == entry.location.split("-")[0]
+    return row.position == entry.position if row.position and entry.position else None
 
 
 @dataclass
@@ -144,45 +262,47 @@ class ImportResult:
 
 
 def import_text(db: Session, user_id: int, file_name: str, text: str, comic_id: int | None = None) -> ImportResult:
-    """Reads an export and stores its highlights for the user. ``comic_id`` (the book page's import): the books of
-    the file that match no other book go to this one when the file holds a single book; a file of several books
-    (My Clippings) keeps its own matching. Raises ``highlight_parsers.ParseError`` for an unknown file."""
+    """Reads an export and stores its highlights for the user. ``comic_id`` (the book page's import): a file of one book
+    is that book's; a file of several books (My Clippings) keeps its own matching. Everything is read and compared
+    first and written at the end, in one short transaction. Raises ``highlight_parsers.ParseError`` for an unknown
+    file."""
     books = hp.parse(file_name, text)
+    here = comic_id if len(books) == 1 else None
     matcher = Matcher(db)
+    targets = [here or matcher.match(book) for book in books]
+    kept = _Kept(db, user_id)
     result = ImportResult(books=len(books))
-    for book in books:
-        target = matcher.match(book)
-        if target is None and comic_id is not None and len(books) == 1:
-            target = comic_id
-        title = book.title or (book.file_name or "")
-        (result.matched_books if target else result.unmatched_books).append(
-            {"title": title, "author": book.author, "comic_id": target, "highlights": len(book.entries)})
+    for book, target in zip(books, targets, strict=True):
+        title = (book.title or book.file_name or "")[:512]
+        homes = set()
         for entry in book.entries:
-            fp = fingerprint(target, title, entry)
-            row = db.scalar(select(Highlight).where(Highlight.user_id == user_id, Highlight.fingerprint == fp))
-            if row is None and target:  # stored before without a book: now it has one
-                loose = fingerprint(None, title, entry)
-                row = db.scalar(select(Highlight).where(Highlight.user_id == user_id, Highlight.fingerprint == loose))
+            row = kept.find(book, title, entry, target)
             if row is None:
-                db.add(Highlight(user_id=user_id, comic_id=target, book_title=title[:512], book_author=book.author,
-                                 text=entry.text, note=entry.note, chapter=entry.chapter, page=entry.page,
-                                 location=entry.location, position=entry.position, created_at=entry.created_at,
-                                 source=book.source, fingerprint=fp))
-                db.flush()
+                kept.add(Highlight(user_id=user_id, comic_id=target, book_title=title, book_author=book.author,
+                                   text=entry.text, note=entry.note, chapter=entry.chapter, page=entry.page,
+                                   location=entry.location, position=entry.position, created_at=entry.created_at,
+                                   source=book.source, fingerprint=fingerprint(target, title, entry)))
                 result.added += 1
                 continue
             changed = False
-            for attr, value in (("comic_id", target), ("fingerprint", fp), ("note", entry.note), ("chapter", entry.chapter),
-                                ("page", entry.page), ("location", entry.location), ("position", entry.position),
-                                ("created_at", entry.created_at)):
+            for attr, value in (("comic_id", here or row.comic_id or target), ("note", entry.note),
+                                ("chapter", entry.chapter), ("page", entry.page), ("location", entry.location),
+                                ("position", entry.position), ("created_at", entry.created_at)):
                 if value is not None and getattr(row, attr) != value:
                     setattr(row, attr, value)
                     changed = True
             if changed:
+                if not signed_by_reader(row):
+                    row.fingerprint = fingerprint(row.comic_id, row.book_title, row)
                 row.imported_at = utcnow()
                 result.updated += 1
             else:
                 result.unchanged += 1
+            homes.add(row.comic_id)
+        home = target or (homes.pop() if len(homes) == 1 else None)
+        (result.matched_books if home else result.unmatched_books).append(
+            {"title": title, "author": book.author, "comic_id": home, "highlights": len(book.entries)})
+    db.add_all(kept.new)
     db.commit()
     return result
 
