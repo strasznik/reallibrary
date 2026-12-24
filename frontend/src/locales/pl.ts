@@ -1974,6 +1974,8 @@ export const pl: Record<string, string> = {
   "Unsupported file type. Allowed:": "Nieobsługiwany typ pliku. Dozwolone:",
   "Unknown kind:": "Nieznany rodzaj:",
   "This library cannot hold this file type": "Ta biblioteka nie przechowuje plików tego typu",
+  "The library this file was to go to is switched off: choose another one, or switch it on (Admin → Libraries)":
+    "Biblioteka, do której miał trafić ten plik, jest wyłączona: wybierz inną albo ją włącz (Admin → Biblioteki)",
   "The file could not be saved in the Dump folder": "Nie udało się zapisać pliku w folderze Dump",
   "Use an ASCII host name or an IP address": "Użyj nazwy hosta zapisanej znakami ASCII albo adresu IP",
   // pages of a comic downloaded to the browser (offline.ts)

@@ -73,6 +73,8 @@ UNKNOWN_PUBLISHER = "Unknown Publisher"
 WRONG_LIBRARY_KIND = "This library cannot hold this file type"
 IN_TRASH = "This file is in the trash; restore it first"
 GONE = "File disappeared from Dump"
+CHOOSE_LIBRARY = "Choose a target library."
+LIBRARY_OFF = "The library this file was to go to is switched off: choose another one, or switch it on (Admin → Libraries)"
 # 0.28: every book lives in the Books library. A book goes elsewhere only when the user confirms it.
 BOOK_NEEDS_CONFIRM = "This file is a book: books go to the Books library. Put it in this library anyway?"
 BOOK_NOT_CONFIRMED = ("This file is a book and was set to go to a library that is not for books: choose the Books "
@@ -98,6 +100,14 @@ def regular_libraries(db: Session) -> list[Library]:
                                                  Library.kind.not_in(("audiobook", "video", "podcast", "article",
                                                                                  "watch_later")))
                            .order_by(Library.sort_order, Library.id)))
+
+
+def dump_files_for(db: Session, library: Library) -> list[int]:
+    """Comic ids of the Dump files proposed for this library (those that wait for their accept job stay as they are)."""
+    return list(db.scalars(select(Comic.id).join(OrganizeItem, OrganizeItem.comic_id == Comic.id)
+                           .join(Library, Library.id == Comic.library_id)
+                           .where(OrganizeItem.library_id == library.id, OrganizeItem.status.in_(("proposed", "error")),
+                                  Library.is_dump.is_(True), Comic.trashed.is_(False)).order_by(Comic.id)))
 
 
 def dump_library(db: Session) -> Library | None:
@@ -1003,6 +1013,11 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     forget_manga(db, comic)  # an earlier proposal's reading direction is no evidence for this one
 
     libs = regular_libraries(db)
+    lib_ids = {lib.id for lib in libs}
+    if "library_id" in edited and item.library_id not in lib_ids:
+        # the library picked on the card was switched off, removed or made in-place since: the pick is no more
+        edited -= {"library_id", KEEP_LIBRARY}
+        item.edited_json = json.dumps(sorted(edited))
     want_kind = proposed_kind(db, comic)
     target = next((lib for lib in libs if lib.kind == want_kind), None) \
         or next((lib for lib in libs if lib.kind == "comic"), libs[0] if libs else None)
@@ -1081,6 +1096,8 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     if lead:
         for key in SHARED:
             if key not in edited and lead.get(key) not in (None, ""):
+                if key == "library_id" and lead[key] not in lib_ids:
+                    continue  # (a sibling not proposed again since its library was switched off)
                 if key == "publisher" and item.publisher and not lead.get("publisher_chosen"):
                     continue  # what the file itself says is never replaced by a sibling's
                 if key == "format" and keeps_own_format(comic, lead[key], chosen=bool(lead.get("format_chosen"))):
@@ -1315,7 +1332,7 @@ def refresh_destination(db: Session, item: OrganizeItem) -> None:
     elif comic and comic.unpack_status == "pending":
         item.message = UNPACK_PENDING
     elif dest is None:
-        item.message = "Choose a target library."
+        item.message = CHOOSE_LIBRARY
     elif comic and book_unconfirmed(db, item, comic):
         item.message = BOOK_NOT_CONFIRMED
     elif comic:
@@ -1331,10 +1348,12 @@ def refresh_destination(db: Session, item: OrganizeItem) -> None:
 def _keep_reason(item: OrganizeItem, reason: str) -> None:
     """The proposal was made again (another file of its series, the daily pass): why the accept failed stays on the
     card. Not a reason that is asked anew every time and no longer holds: the copy in the library is gone, the ZIP is
-    unpacked, the file is back, the book is confirmed, the run is decided. Such a file is an ordinary proposal again."""
+    unpacked, the file is back, the book is confirmed, the run is decided, another library is proposed. Such a file is
+    an ordinary proposal again."""
     from . import run_match
 
-    asked = (*MATCH_HEADS.values(), BOOK_NOT_CONFIRMED, UNPACK_PENDING, IN_TRASH, GONE)
+    asked = (*MATCH_HEADS.values(), BOOK_NOT_CONFIRMED, UNPACK_PENDING, IN_TRASH, GONE, CHOOSE_LIBRARY,
+             LIBRARY_OFF)
     if reason.startswith(asked) or (reason == run_match.CHOOSE and not run_match.uncertain(item)):
         item.status = "proposed"
     else:
@@ -2018,7 +2037,7 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
     comic = db.get(Comic, item.comic_id)
     library = db.get(Library, item.library_id) if item.library_id else None
     if comic is None or library is None or library.is_dump:
-        raise ValueError("Comic or target library missing")
+        raise ValueError(GONE if comic is None else CHOOSE_LIBRARY)
     from .write_guard import NO_ADD, refuse_in_place
 
     refuse_in_place(library, NO_ADD)  # an in-place library is never a Dump target
@@ -2041,6 +2060,8 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
             library = db.get(Library, item.library_id)
             fit_format_to_library(db, item)
             log.info("Accept of %s: a book, filed in %s", comic.file_name, library.name)
+    if not library.enabled:  # switched off since the proposal: the file would be on no list there
+        raise ValueError(LIBRARY_OFF)
     if comic.unpack_status in ("pending", "failed"):  # 0.31: a ZIP of comics or books is unpacked, not filed
         from . import unzip
 

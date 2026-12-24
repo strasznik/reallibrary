@@ -894,7 +894,9 @@ shorter volume or such a line: one thick book used to make its series omnibuses,
 A format the user picks for one file of a title still reaches the others. `models.KIND_FORMATS` lists the formats per kind; `COLLECTED_FORMATS` (tpb, omnibus: issues
 inside → OCR, coverage) vs `VOLUME_FORMATS` (+ manga). `NO_COMICVINE_KINDS` = artbook, book, audiobook, video,
 magazine. Libraries can be switched off (`Library.enabled`: hidden everywhere, not scanned, not watched, not a Dump
-target); the Dump cannot. A kind switch to or from `book` forces a rescan.
+target); the Dump cannot. Dump files proposed for a library that is switched off, made in-place or removed get a new
+proposal (`organizer.dump_files_for`), a library picked on a card by hand included, and an accept that still names one
+that is off is refused (`organizer.LIBRARY_OFF`). A kind switch to or from `book` forces a rescan.
 
 ### Duplicates and the Dump gate
 
