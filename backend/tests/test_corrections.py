@@ -391,6 +391,32 @@ def test_an_id_given_to_another_item_is_not_touched(libs):  # noqa: F811
     assert _undo(done["run_id"])["skipped"][0]["reason"] == corrections.GONE
 
 
+def test_a_book_whose_main_file_is_another_one_since_keeps_its_values(libs):  # noqa: F811
+    from app.services import book_files
+
+    with session_scope() as db:
+        lib = _books_lib(db, libs)
+        a, b = (Comic(path=f"{lib.path}/qzmain.{ext}", library_id=lib.id, file_name=f"qzmain.{ext}", file_ext=f".{ext}",
+                      title="Qzmain", series_name="Qzmain", format="book", tags_defaulted=True, language="de",
+                      language_source="ocr") for ext in ("pdf", "epub"))
+        db.add_all([a, b])
+        db.flush()
+        library.assign_series(db, a, lib)
+        book_files.link(db, b, a, "format", sidecar=False)
+        aid, bid = a.id, b.id
+    _kind([Fix("comic", cid, "Qzmain", {"language": "de"}, {"language": "en"}, "") for cid in (aid, bid)])
+    done = _all_of()
+    assert done["done"] == 2  # the book, and another format of it for itself
+    with session_scope() as db:
+        book_files.make_main(db, db.get(Comic, bid))
+    undone = _undo(done["run_id"])
+    assert undone["done"] == 1 and [s["reason"] for s in undone["skipped"]] == [corrections.NOT_MAIN]
+    with session_scope() as db:  # the format was corrected for itself, and is the book now
+        assert (db.get(Comic, aid).language, db.get(Comic, bid).language) == ("en", "de")
+        book_files.make_main(db, db.get(Comic, aid))
+    assert _undo(done["run_id"])["done"] == 1  # the main file again
+
+
 def test_a_refused_correction_stays_away_until_its_value_differs(libs, client):  # noqa: F811
     with session_scope() as db:
         a, b = _comic(db, "Qzleft a").id, _comic(db, "Qzleft b").id

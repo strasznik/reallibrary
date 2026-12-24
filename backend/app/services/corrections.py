@@ -40,6 +40,7 @@ from ..db import session_scope
 from ..locks import DUMP_BUSY, DUMP_LOCK, DUMP_LOCK_WAIT, DumpBusy, acquire_for_owner
 from ..models import Correction, CorrectionRun, Job, utcnow
 from . import correction_writes as writes
+from .book_marks import FILE_KINDS
 
 log = logging.getLogger(__name__)
 
@@ -133,6 +134,7 @@ ALREADY = "The library has the new value already"
 CHANGED_SINCE = "The value changed since it was corrected"
 LOCKED = "You locked this field since the list was made"
 LOCKED_SINCE = "You locked this field since it was corrected"
+NOT_MAIN = "Another file is the book's main one now"
 GONE = "The item no longer exists"
 DECIDED = "Already decided"
 NO_KIND = "This version does not make this kind of correction any more"
@@ -636,7 +638,7 @@ def _apply_one(db: Session, cid: int, run_id: int) -> tuple | None:
     db.flush()
     if _now(db, kind, item, fix) != row.new_json:
         raise _Skip(NOT_KEPT)
-    row.undo_json = json.dumps({"kept": kept, "own": kind.apply is not None,
+    row.undo_json = json.dumps({"kept": kept, "own": kind.apply is not None, "main": getattr(item, "book_id", 0) is None,
                                 "locked": writes.locked(row.entity, item, fix.new)}, ensure_ascii=False)
     row.status, row.run_id, row.by, row.decided_at = APPLIED, run_id, by, utcnow()
     return row.entity, row.entity_id, list(fix.new), sorted(comics)
@@ -651,6 +653,8 @@ def _undo_one(db: Session, cid: int, run_id: int) -> tuple | None:
     if kind is None and stored.get("own"):
         raise _Skip(NO_KIND)
     item, fix = _item(db, row, row.decided_at), _fix(row, stored.get("kept"))
+    if stored.get("main") and item.book_id is not None and row.kind not in FILE_KINDS:
+        raise _Skip(NOT_MAIN)  # the book's values went to that file (``book_marks.hand_over``): this row says nothing now
     if set(writes.locked(row.entity, item, fix.old)) - set(stored.get("locked") or []):
         raise _Skip(LOCKED_SINCE)
     if _now(db, kind, item, fix) != row.new_json:
