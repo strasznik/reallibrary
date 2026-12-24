@@ -20,7 +20,7 @@ from ..library_access import bind_user
 from ..db import get_db
 from ..models import ApiKey, Comic, KoSyncProgress, ReadProgress, User, utcnow
 from ..security import accounts
-from ..services.kosync import find_comic, usable
+from ..services.kosync import find_comic, queue_if_due
 from .opds import TOO_MANY_WRONG, reading_app_key
 
 log = logging.getLogger(__name__)
@@ -89,6 +89,7 @@ def sync_user(request: Request, db: Session = Depends(get_db)) -> User:
             if row.last_used_at is None or now - row.last_used_at > timedelta(minutes=15):
                 row.last_used_at = now
                 db.commit()
+            queue_if_due(db)
             return bind_user(db, row.user)
     if blocked:
         raise KoError(429, 2001, TOO_MANY_WRONG)
@@ -146,11 +147,18 @@ def _to_reading(db: Session, user: User, comic: Comic, pct: float, now) -> None:
                      at=now)
     p.percentage = pct
     p.location = None  # the browser's position (a CFI) gives way to the percentage
-    if pct >= DONE and not p.completed:
+    newly_done = pct >= DONE and not p.completed
+    if newly_done:
         p.completed, p.completed_at = True, now
     elif pct < DONE:
         p.completed = False
     p.updated_at = now
+    if pct >= DONE:
+        reading_log.finish_book(db, user.id, comic, now)
+    if newly_done:
+        from ..services import queue
+
+        queue.settle(db, user.id)  # a finished item leaves the read-later queue
 
 
 def _epoch(at) -> int:
@@ -165,10 +173,8 @@ def get_progress(document: str, db: Session = Depends(get_db), user: User = Depe
     from ..services import crosspoint
 
     document = check_document(document)
-    rec = db.get(KoSyncProgress, (user.id, document))
     newest = crosspoint.newest_progress(db, user.id, document)
-    # 0.45: a stored book that went to the trash (or is gone) is looked up again
-    comic = (usable(db, rec.comic_id) if rec is not None else None) or find_comic(db, document)
+    comic = find_comic(db, document, user.id)
     browser = db.get(ReadProgress, (user.id, comic.id)) if comic is not None else None
     if comic is None:  # a saved article's EPUB: the app's reader's place, as a percentage
         from ..services import articles

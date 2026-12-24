@@ -146,6 +146,7 @@ JOB_LABELS = {
     "book_quality": "Measuring the quality of book versions",
     "isbn_lookup": "Looking up books by ISBN (Open Library, Google Books, Biblioteka Narodowa)",
     "issn_read": "Reading magazine ISSNs from the files",
+    "reader_ids": "Reading the ids e-readers know the e-books by",
     "video_subtitles": "Making subtitles for video lessons (Whisper)",
     "video_youtube_subs": "Downloading subtitles of video lessons from YouTube",
     "video_thumbs": "Making frame covers and lesson thumbnails of video courses",
@@ -1914,7 +1915,7 @@ AUTO_RESUME = {"scan", "scan_paths", "metadata", "collected", "duplicates", "dum
                "cv_pending_fill", "dump_run_check", "series_run_check", "series_run_check_owner", "plan_tie_ins",
                "book_classify", "series_describe", "pdf_recount", "author_bio",
                # 0.56: not send_to_kindle (a mail is never sent twice unasked)
-               "convert_book", "fulltext_index", "isbn_lookup", "issn_read", "book_quality",
+               "convert_book", "fulltext_index", "isbn_lookup", "issn_read", "book_quality", "reader_ids",
                "audiobook_link_ai", "video_link_ai", "dump_book_types", "book_titles_ai", "book_titles_pass",
                "dump_repropose", "publisher_names_pass", "book_authors_pass", "video_thumbs",
                "video_category_ai",  # proposals only; the "queued" marks say what is left
@@ -4754,6 +4755,15 @@ def _fulltext_index(ctx: JobContext, params: dict) -> str:
     from .services import fulltext
 
     return fulltext.run(ctx, params)
+
+
+@handler("reader_ids")
+def _reader_ids(ctx: JobContext, params: dict) -> str:
+    """The document ids of the e-books an e-reader may sync (services/kosync.py). Reads files, changes none; tier 3 with a
+    yield point per portion."""
+    from .services import kosync
+
+    return kosync.run(ctx, params)
 
 
 @handler("pdf_recount")

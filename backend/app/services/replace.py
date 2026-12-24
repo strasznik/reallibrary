@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from .. import audit, iostats
 from ..locks import DUMP_LOCK
 from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library, OrganizeItem, ReadProgress, Series, TrashItem, utcnow
-from . import fan_made, hashes, images, pages, safe_move, sidecar
+from . import fan_made, hashes, images, kosync, pages, safe_move, sidecar
 from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
 from .audiobooks import Move, recover_moves
 from .books import ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, BookInfo, file_ext, file_stem, placeholder_cover, read_book
@@ -168,7 +168,7 @@ def _refresh_file_layer(comic: Comic, path: Path, kind: str = "comic", info: Boo
     comic.file_mtime = st.st_mtime
     comic.quick_hash = images.quick_hash(path)
     comic.full_hash = None
-    comic.ko_hash = None  # another file: KOReader's id of it is taken when a reader asks
+    comic.ko_hash = kosync.id_for(comic.library, path)  # another file: another id for e-readers
     comic.error = None
     from . import unreadable
 

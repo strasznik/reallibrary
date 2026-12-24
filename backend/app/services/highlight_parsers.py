@@ -613,8 +613,10 @@ def _range(value: str | None) -> tuple[int, int] | None:
     m = _NUMBER.fullmatch(value.strip())
     if not m:
         return None
-    start = int(m.group(1))
-    return start, int(m.group(2) or start)
+    first, last = m.group(1), m.group(2) or m.group(1)
+    if len(last) < len(first):  # "1701-02": older devices write the digits that change
+        last = first[:-len(last)] + last
+    return int(first), max(int(first), int(last))
 
 
 class _Places:

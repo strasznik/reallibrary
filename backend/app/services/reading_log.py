@@ -100,3 +100,17 @@ def note(db: Session, user_id: int, comic: Comic, *, before_page: int | None, be
     row.share = min(1.0, float(row.share or 0.0) + gained)
     row.hours = int(row.hours or 0) | (1 << when.hour)
     return row
+
+
+def finish_book(db: Session, user_id: int, comic: Comic, when: datetime) -> None:
+    """``comic`` was read to its end at ``when``: when it is another format of a book, the book counts as read (in the
+    app and on an e-reader alike)."""
+    if not comic.book_id:
+        return
+    book = db.get(ReadProgress, (user_id, comic.book_id))
+    if book is None:
+        book = ReadProgress(user_id=user_id, comic_id=comic.book_id, page=0)
+        db.add(book)
+    if not book.completed:
+        book.completed, book.completed_at = True, when
+        book.updated_at = max(book.updated_at or when, when)
