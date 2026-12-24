@@ -13,7 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats
@@ -24,6 +24,8 @@ from ..security import current_user
 from ..services import article_html as ah
 from ..services import articles as svc
 from ..services import audiobooks as audio_svc
+from ..services import search_index
+from ..services.item_search import id_in
 from .common import PathId
 
 log = logging.getLogger(__name__)
@@ -71,9 +73,12 @@ def _item(a: Article, st: ArticleState | None) -> dict:
 @router.get("/articles")
 def list_articles(q: str = Query("", max_length=300), filter: str = "all", sort: str = "saved",
                   offset: int = Query(0, ge=0, le=10**7), limit: int = Query(50, ge=1, le=200),
+                  similar: bool = False,
                   db: Session = Depends(get_db),
                   user: User = Depends(current_user)):
-    """The articles, newest first (by the saved date, or the publication date falling back to it); database only."""
+    """The articles, newest first (by the saved date, or the publication date falling back to it); database only.
+    ``q``: words of the title, the author or the site (``services/search_index.py``); ``similar``: when nothing has
+    them, the ones that resemble it, and the answer says ``"similar": true``."""
     if filter not in FILTERS or sort not in SORTS:
         raise HTTPException(400, "filter: all, unread or read; sort: saved or published")
     base = _visible(select(Article), user).where(Article.trashed.is_(False))
@@ -83,17 +88,21 @@ def list_articles(q: str = Query("", max_length=300), filter: str = "all", sort:
         base = base.where(state.read_at.is_(None))
     elif filter == "read":
         base = base.where(state.read_at.is_not(None))
-    words = [w for w in q.split() if w][:8]
-    for w in words:
-        like = f"%{w[:100]}%"
-        base = base.where(or_(Article.title.ilike(like), Article.site.ilike(like), Article.byline.ilike(like)))
+    hits = None
+    if q.strip():
+        rows = db.execute(base.with_only_columns(Article.id, Article.title, Article.byline, Article.site))
+        hits = search_index.among((search_index.Item(id=i, library_id=0, title=title or "", people=(byline or "",),
+                                                     other=(site or "",)) for i, title, byline, site in rows),
+                                  q, similar=similar)
+        base = base.where(id_in(Article.id, hits.items))
     total = db.scalar(select(func.count()).select_from(base.with_only_columns(Article.id).subquery()))
     when = func.coalesce(Article.published_at, Article.saved_at) if sort == "published" else Article.saved_at
     rows = db.execute(base.with_only_columns(Article, state).order_by(when.desc(), Article.id.desc())
                       .offset(offset).limit(limit)).all()
     library = svc.article_library(db)
     return {"items": [_item(a, st) for a, st in rows], "total": total or 0,
-            "library_id": library.id if library is not None else None, "fetch": svc.fetch_allowed(db)}
+            "library_id": library.id if library is not None else None, "fetch": svc.fetch_allowed(db),
+            **({"similar": True} if hits is not None and hits.similar and total else {})}
 
 
 @router.get("/articles/{article_id}")

@@ -21,12 +21,6 @@ def test_word_forms():
     assert m("wyprawy", "wypraw") and not m("wyprawy", "wyspa")  # a short ending; another word
     assert not m("batman", "batmobile") and not m("kot", "koty")  # short words: only the same word
     assert word_forms.fold("Różana Łąka") == "rozana laka"
-    q = word_forms.query_words("Wyprawy różane")
-    assert q == "wyprawy rozane"
-    assert word_forms.matches(q, "Wyprawa Różana") and word_forms.matches(q, "wyprawa różana: tom 1")
-    assert word_forms.matches(q, "Kroniki wypraw różanych")  # "wypraw" and "różanych": other endings of the same words
-    assert not word_forms.matches(q, "Wyspa skarbów")
-    assert word_forms.query_words("a") == "" and not word_forms.matches("", "anything")
 
 
 @pytest.mark.parametrize("a, b, same", [

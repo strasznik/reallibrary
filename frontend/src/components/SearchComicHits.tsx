@@ -23,11 +23,11 @@ import {
   type Layout,
 } from "../libraryViews";
 import { cx } from "../util";
-import { ComicCard, Empty, Grid, SeriesCard } from "./Cards";
+import { ComicCard, Empty, Grid, SeriesCard, SimilarNote } from "./Cards";
 
 const PAGE = 48;
 
-type Counted = { total: number; items: ComicSummary[]; libraries?: { library_id: number; count: number }[] };
+type Counted = { total: number; items: ComicSummary[]; libraries?: { library_id: number; count: number }[]; similar?: boolean };
 
 /** The comic and manga hits of a search (``kinds``: the comic kinds of the user's libraries). */
 export function useComicHits(q: string, sort: string, kinds: readonly string[]) {
@@ -38,7 +38,7 @@ export function useComicHits(q: string, sort: string, kinds: readonly string[]) 
   const format = parseFormats(params.get("format")).join(",");
   const on = !!q && kinds.length > 0;
   const sorts = searchSorts(sort);
-  const base = new URLSearchParams({ q, kind: kinds.join(",") });
+  const base = new URLSearchParams({ q, kind: kinds.join(","), similar: "true" });
   if (format) base.set("format", format);
   const seriesQs = new URLSearchParams(base);
   seriesQs.set("sort", sorts.series);
@@ -148,6 +148,7 @@ export function SearchComicHits({ q, hits, libraries }: { q: string; hits: Comic
           })}
         </div>
       )}
+      <SimilarNote on={counted.data?.similar} />
       {layout === "series" ? (
         seriesList.length ? (
           <Grid>
@@ -157,7 +158,7 @@ export function SearchComicHits({ q, hits, libraries }: { q: string; hits: Comic
           </Grid>
         ) : (
           <Empty>
-            {t("No series name matches.")}{" "}
+            {t("No series match your search.")}{" "}
             {total > 0 && (
               <button type="button" className="btn btn-small" onClick={() => pick("comics")}>
                 {t("Show the volumes ({n})", { n: total })}

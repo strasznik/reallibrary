@@ -153,6 +153,10 @@ files together and prefer adding a type to renaming one.
 `word_endings.json` holds the grammatical endings of three letters by which the search knows two forms of a short word
 (`services/word_forms.py`: "różane" / "różanych").
 
+`number_words.json` holds the words the search box skips in front of a number ("Dune tom 5" asks for the same volume as
+"Dune 5"), `search_skip_words.json` the little words it does not look for ("the", "and"). Leave out words that change
+what is meant ("annual", "omnibus") or that names turn on ("of", "no"); add a row to `tests/test_search_index.py`.
+
 `article_banner_words.json` holds the words in class names and ids of consent banners, `article_extra_words.json` those
 of the boxes a page puts around its text ("related", "newsletter"); saving a page leaves such boxes out. A word belongs
 there only when an article's own text never sits in a box of that name; add a page to `tests/test_article_shape.py`.

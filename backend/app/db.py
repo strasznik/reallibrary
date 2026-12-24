@@ -25,10 +25,10 @@ def _set_sqlite_pragmas(dbapi_conn, _record) -> None:
     cur.execute("PRAGMA foreign_keys=ON")
     cur.execute("PRAGMA busy_timeout=30000")
     cur.close()
-    from .services.word_forms import sql_forms
+    from .services.sort_names import sql_sort_key
 
-    # the search by word forms ("Wyprawy różane" -> "Wyprawa różana"), services/word_forms.py
-    dbapi_conn.create_function("rl_forms", 2, sql_forms, deterministic=True)
+    # names in the reader's alphabet (ORDER BY), services/sort_names.py
+    dbapi_conn.create_function("rl_sort", 2, sql_sort_key, deterministic=True)
 
 
 def _adopt_legacy_db(cfg) -> None:

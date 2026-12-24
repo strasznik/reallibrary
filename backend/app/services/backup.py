@@ -222,10 +222,11 @@ def restore_backup(path: Path) -> None:
         finally:
             src.close()
     create_schema()  # backups from older versions get new tables
-    from . import dump_cache, home_cache
+    from . import dump_cache, home_cache, item_search
 
     dump_cache.invalidate("backup restored")  # the database was replaced under the session events
     home_cache.invalidate("backup restored")
+    item_search.forget()
     from . import write_guard
 
     write_guard.invalidate()  # the restored libraries' modes decide where the app may write

@@ -66,6 +66,9 @@ SPECS: dict[str, Spec] = {
     "collection_lines": Spec("collection_lines.json", None, "lower"),
     # endings that make another form of a short word (services/word_forms.py)
     "word_endings": Spec("word_endings.json", None, "lower"),
+    # the search box: words that only introduce a number, little words not looked for (services/search_index.py)
+    "number_words": Spec("number_words.json", None, "lower"),
+    "search_skip_words": Spec("search_skip_words.json", None, "lower"),
     # blocks of a saved page that are no text: cookie banners, share bars and the like (services/article_shape.py)
     "article_banner_words": Spec("article_banner_words.json", None, "lower"),
     "article_extra_words": Spec("article_extra_words.json", None, "lower"),

@@ -92,8 +92,8 @@ def test_relevance_puts_the_series_of_that_name_first(shelfful):
     rows = _runs(client, _list(client, sort="relevance"))
     names = [r[0] for r in rows]
     assert names[:6] == [NAME] * 6 and rows[0][1] == 1980  # the exact name, oldest run first
-    assert names[6:8] == [f"{NAME}: Ember", f"{NAME} Tales"]  # starts with it
-    assert names[8] == f"The {NAME} Affair"  # only its title starts with it
+    # longer names that begin with it (a leading "The" does not count), the oldest first, no year last
+    assert names[6:] == [f"The {NAME} Affair", f"{NAME}: Ember", f"{NAME} Tales"]
 
 
 def test_paging_over_ties_never_repeats_a_card(shelfful):
@@ -123,9 +123,14 @@ def test_series_results_sort_by_run_start(shelfful):
     assert names("release_desc") == [(NAME, 2011), (f"{NAME}: Ember", 2005), (f"The {NAME} Affair", 1999),
                                      (NAME, 1980), (f"{NAME} Tales", None)]
     assert names("relevance")[:2] == [(NAME, 1980), (NAME, 2011)]
-    assert names("relevance")[-1] == (f"The {NAME} Affair", 1999)
+    assert names("relevance")[2:] == [(f"The {NAME} Affair", 1999), (f"{NAME}: Ember", 2005), (f"{NAME} Tales", None)]
 
 
-def test_relevance_without_a_search_is_the_series_order():
-    assert [str(t) for t in browse_sort.comic_order("relevance", "  ")] == [
-        str(t) for t in browse_sort.comic_order("series")]
+def test_relevance_without_a_search_is_the_series_order(shelfful):
+    from app.main import app
+
+    client = _admin_client(app)
+    assert [str(t) for t in browse_sort.comic_order("relevance")] == [str(t) for t in browse_sort.comic_order("series")]
+    for path in ("/api/comics", "/api/series"):
+        rows = [client.get(path, params={"q": "  ", "sort": sort}, headers=H).json() for sort in ("relevance", "name")]
+        assert rows[0] == rows[1]

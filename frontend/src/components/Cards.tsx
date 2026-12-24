@@ -443,6 +443,11 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
 
+/** Above search results that only resemble what was typed (the answer's ``similar``). */
+export function SimilarNote({ on }: { on: boolean | undefined }) {
+  return on ? <p className="muted" data-testid="similar-note">{t("Nothing matches exactly. Similar items:")}</p> : null;
+}
+
 /** A page whose item could not be loaded (trashed on another device, an old link, the server failing). */
 export function LoadFailed({ error }: { error: unknown }) {
   return (

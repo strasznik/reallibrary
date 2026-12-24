@@ -227,6 +227,7 @@ export const pl: Record<string, string> = {
   Title: "Tytuł",
   "Page count": "Liczba stron",
   "No series match your search.": "Brak serii pasujących do wyszukiwania.",
+  "Nothing matches exactly. Similar items:": "Nic nie pasuje dokładnie. Podobne pozycje:",
   "No series yet.": "Brak serii.",
   "{n} files": "{n} plik|{n} pliki|{n} plików",
 
@@ -1805,6 +1806,11 @@ export const pl: Record<string, string> = {
   Untitled: "Bez tytułu",
   // page previews ("Allow spoilers") and the thumbnails disk
   "Allow spoilers": "Pozwól na spoilery",
+  // Technical settings -> Other: lists by name (services/sort_names.py)
+  "Ignore “The”, “A” and “An” when sorting": "Pomijaj „The”, „A” i „An” przy sortowaniu",
+  "“The Boys” stands under B in lists by name. The names shown do not change.":
+    "„The Boys” stoi pod literą B na listach według nazwy. Wyświetlane nazwy się nie zmieniają.",
+  "sort_ignore_articles: true or false is required": "sort_ignore_articles: wymagane true albo false",
   "Shows three random inside pages of each comic (and of a series) as a small gallery, to see the art style. Previews are built once and kept with the covers.":
     "Pokazuje trzy losowe strony ze środka każdego komiksu (i serii) jako małą galerię, żeby zobaczyć styl rysunku. Podglądy powstają raz i są trzymane razem z okładkami.",
   "Inside pages": "Strony ze środka",
@@ -6102,7 +6108,6 @@ export const pl: Record<string, string> = {
   Layout: "Układ",
   "Open in {name}": "Otwórz w bibliotece {name}",
   "The same search on the library page, where it can be saved as a view": "To samo wyszukiwanie na stronie biblioteki, gdzie można je zapisać jako widok",
-  "No series name matches.": "Żadna nazwa serii nie pasuje.",
   "Show the volumes ({n})": "Pokaż tomy ({n})",
   "No volumes match.": "Żaden tom nie pasuje.",
   // services/saved_views.py

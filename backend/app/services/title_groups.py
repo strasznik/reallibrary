@@ -31,7 +31,9 @@ from sqlalchemy.orm import Session, load_only
 from ..models import Comic, Publisher, Series
 from . import series_match as M
 from . import universe_tags
+from .browse_sort import ignores_articles
 from .filename_parser import series_key
+from .sort_names import sort_key
 
 MOST = 0.6  # the share of a series' collected issues one universe or title needs
 _BRACKETS = re.compile(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}")
@@ -208,9 +210,11 @@ def cards(db: Session, items: list[dict], sort: str = "name") -> list[dict]:
             "cover_url": main["cover_url"],
             # one series: the card opens it at once
             "series_id": mine[0]["id"] if len(mine) == 1 else None,
+            **({"similar": True} if mine[0].get("similar") else {}),  # a search that nothing matches
         })
     if sort == "name":
-        out.sort(key=lambda g: g["name"].casefold())
+        ignore = ignores_articles(db)
+        out.sort(key=lambda g: sort_key(g["name"], ignore))
     return out
 
 

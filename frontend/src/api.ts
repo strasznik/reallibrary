@@ -620,6 +620,8 @@ export interface SeriesSummary {
   title_name?: string;
   /** comics added after the user finished the whole series and not opened since ("NEW" on the card) */
   new_count?: number;
+  /** a search that asked for them (?similar=true): nothing matches, this series resembles the text */
+  similar?: boolean;
 }
 
 /** A character or title above the series (GET /titles, backend services/title_groups.py) */
@@ -635,6 +637,8 @@ export interface TitleSummary {
   cover_url: string;
   /** the only series of the title: the card opens it */
   series_id: number | null;
+  /** nothing matches the search, its series resemble the text */
+  similar?: boolean;
 }
 
 /** 0.45: how a series is named wherever it is picked or merged (services/series_brief.py). */
@@ -1436,6 +1440,8 @@ export interface Settings {
   cache_expire_days: number;
   cover_scale: number;
   allow_spoilers: boolean;
+  /** "The Boys" stands under B in lists by name */
+  sort_ignore_articles: boolean;
   /** 0.56: index the text of EPUB/PDF books for "Search inside books" */
   fulltext_index: boolean;
   /** 0.35: deleting a tag asks first; off (default): it goes at once */
@@ -2587,6 +2593,8 @@ export interface ArticleList {
   library_id: number | null;
   /** the server may fetch pages (setting article_fetch) */
   fetch: boolean;
+  /** nothing matches the search, these resemble the text */
+  similar?: boolean;
 }
 
 export interface ArticleDetail extends ArticleItem {
@@ -2623,9 +2631,11 @@ export interface ArticleKindleCheck {
 }
 
 export const articleApi = {
-  list: (p: { q?: string; filter?: ArticleFilter; sort?: ArticleSort; offset?: number; limit?: number }) => {
+  /** ``similar``: when nothing matches ``q``, the articles that resemble it (flagged in the answer) */
+  list: (p: { q?: string; similar?: boolean; filter?: ArticleFilter; sort?: ArticleSort; offset?: number; limit?: number }) => {
     const qs = new URLSearchParams();
     if (p.q) qs.set("q", p.q);
+    if (p.q && p.similar) qs.set("similar", "true");
     if (p.filter && p.filter !== "all") qs.set("filter", p.filter);
     if (p.sort && p.sort !== "saved") qs.set("sort", p.sort);
     if (p.offset) qs.set("offset", String(p.offset));

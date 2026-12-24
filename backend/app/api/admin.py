@@ -236,7 +236,7 @@ def save_settings(body: dict, db: Session, request: Request | None = None) -> di
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from None
         if key in ("allow_spoilers", "track_new_volumes", "auto_disk_cleanup", "auto_tidy_folders", "unpack_zips",
-                   "confirm_tag_delete", "dump_accept_follow_up", "cookie_secure"):
+                   "confirm_tag_delete", "dump_accept_follow_up", "cookie_secure", "sort_ignore_articles"):
             if not isinstance(value, bool):
                 raise HTTPException(400, f"{key}: true or false is required")
         if key == "trusted_proxies":  # 0.70: addresses, comma or space separated, or a list

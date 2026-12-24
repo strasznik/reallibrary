@@ -93,13 +93,16 @@ def candidates(db: Session, series: Series, query: str = "", limit: int = 40, *,
     q = (query or "").strip()
     by_author: dict[int, str] = {}
     if q:
+        from . import item_search
+
         seen = {s.id for s in out} | {series.id}
         folded = series_key(q)
         rows = list(db.scalars(select(Series).where(
             Series.library_id == series.library_id, Series.id.not_in(seen),
             # 0.46: "%" and "_" typed by the user are plain characters, never LIKE wildcards
             or_(Series.name.icontains(q, autoescape=True),
-                Series.key.contains(folded, autoescape=True) if folded else Series.id < 0))
+                Series.key.contains(folded, autoescape=True) if folded else Series.id < 0,
+                item_search.id_in(Series.id, item_search.find(db, q, {series.library_id}).named)))
             .order_by(Series.name, Series.year).limit(limit)))
         seen |= {s.id for s in rows}
         by_author = _author_hits(db, series, q, seen, limit)

@@ -193,11 +193,20 @@ Books:
   picks only from it), `shelves.py` + `reading_log.py` + `reading_stats.py` (statuses, shelves, reading days, goals),
   `queue.py` (favourites and the read-later queue; the queue IS "Want to read").
 - `services/browse_sort.py` - the orders of `GET /comics` (the Covers layout, Home's search results) and `GET /series`:
-  best match, run start (each run kept together in number order), the item's own release year, added, title; items
-  without a year last, every order ends with the id (stable paging). `services/saved_views.py` + `api/saved_views.py`:
+  best match (the search's own order), run start (each run kept together in number order), the item's own release year,
+  added, title; items without a year last, every order ends with the id (stable paging). `services/saved_views.py` + `api/saved_views.py`:
   saved views of a library page (`saved_views`: user, library, name, position, the page's checked URL parameters):
   a query, not a list of items, so a table of its own and no kind of shelf; per user, only libraries the user may
   open, removed with the library or the user (`ON DELETE CASCADE`).
+- `services/item_search.py` + `services/search_index.py` - the one search behind every search box: `GET /comics`,
+  `/series`, `/titles`, OPDS, MCP and the dialogs that pick an item or a series ask `item_search.find(db, text)`; the
+  article list and any other short list use `search_index.among`. The words of the items (columns only) are kept in
+  memory, follow every commit through session events and are compared with the rows again after five minutes. Every
+  word must match somewhere in the item, in any field and order; `similar=true` on those endpoints also answers, when
+  nothing matches, with items one slip of the keys away, and the answer then says `"similar": true` (the page shows
+  "Nothing matches exactly"). `services/word_forms.py`: other endings of a word; lists of little words and of words
+  that introduce a number in `app/data/`. `services/sort_names.py`: the place of a name in an alphabetical list, also
+  as the SQL function `rl_sort` (`browse_sort.by_name`); use it instead of `lower(name)` for a list a person reads.
 - `services/fulltext.py` - "Search inside books": its own SQLite FTS5 file `<data>/fulltext.db` (a rebuildable cache,
   not in backups), text folded so snippets highlight the original. Never "rebuild" it from its content table. Words a
   PDF breaks at the end of a line are joined; Japanese and Chinese text gets an invisible break around every character.
@@ -371,7 +380,7 @@ Audiobooks, videos, magazines, notes:
   editable.
 - `services/data_lists.py` + `app/data/*.json` - the shipped name-recognition lists (shop suffixes of book file names,
   tag stop-words, tool markers, scan words, source tags of file names, starter book tags per language, the
-  publisher list and the values that are no publisher, the lines of thick paperbacks; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
+  publisher list and the values that are no publisher, the lines of thick paperbacks, the search's little words; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
   call `merged(name)` / `merged_set(name)` (shipped + overlay); `load_all()` checks every file at start. See
   *Contributing data*.
 
