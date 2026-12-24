@@ -23,6 +23,7 @@ the 0.x versions below are the history before it.
 - Saved articles: at most 20 of one user's pages wait to be saved, and none is taken when the data disk has less than 1 GB free. At most 20 of one user's books wait to be sent to a Kindle.
 - KOReader sync: a device that asks about a book your library does not have no longer makes other saving wait.
 - When a file cannot be read, the reader shows the reason without the server's folders. The full message is in the log.
+- A damaged comic no longer keeps the reader at "Preparing for reading" and the server busy with the same file again and again: the reason is shown at once.
 
 ## 1.15 (2026-12-24)
 

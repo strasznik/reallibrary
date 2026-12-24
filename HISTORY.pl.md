@@ -21,6 +21,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Zapisane artykuły: na zapisanie czeka najwyżej 20 stron jednego użytkownika, a gdy na dysku z danymi jest mniej niż 1 GB wolnego miejsca, żadna nowa nie jest przyjmowana. Na wysłanie na Kindle czeka najwyżej 20 książek jednego użytkownika.
 - Synchronizacja z KOReaderem: urządzenie, które pyta o książkę spoza biblioteki, nie wstrzymuje już innych zapisów.
 - Gdy pliku nie da się odczytać, czytnik pokazuje powód bez folderów serwera. Pełny komunikat jest w logu.
+- Uszkodzony komiks nie zatrzymuje już czytnika na „Przygotowuję do czytania” i nie zajmuje serwera w kółko tym samym plikiem: powód widać od razu.
 
 ## 1.15 (2026-12-24)
 
