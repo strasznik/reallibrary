@@ -66,6 +66,10 @@ JOB_LABELS = {
     "dump_actions": "Saving your Dump changes",
     "duplicates": "Detecting duplicates",
     "series_report": "Checking the series against their runs",
+    # services/corrections.py: the review in Admin -> Tools
+    "corrections_scan": "Looking for corrections of stored values",
+    "corrections_apply": "Applying corrections",
+    "corrections_undo": "Undoing corrections",
     "backup": "Backup",
     "verify_backup": "Verify backup",
     "restore": "Restoring a backup",
@@ -1840,7 +1844,9 @@ AUTO_RESUME = {"scan", "scan_paths", "metadata", "collected", "duplicates", "dum
                "dump_repropose", "publisher_names_pass", "book_authors_pass", "video_thumbs",
                "video_category_ai",  # proposals only; the "queued" marks say what is left
                # only creates a picture file that is not there (never moves, deletes or rewrites one)
-               "audiobook_covers"}
+               "audiobook_covers",
+               # the database and the sidecars; a correction already written (or undone) is not touched again
+               "corrections_scan", "corrections_apply", "corrections_undo"}
 FILE_CHANGING = frozenset({"dump_apply", "dump_actions", "restore", "trash_purge", "disk_cleanup", "write_comicinfo",
                            "convert_cbz", "reorganize_folders", "merge_publishers", "trash_duplicates",
                            "move_thumbs", "move_reader_cache", "dump_unzip", "trash_comics",
@@ -3106,6 +3112,39 @@ def _series_report(ctx: JobContext, params: dict) -> str:
         return f"Series report: {len(data['groups'])} groups"
     return (f"Series report: {len(data['groups'])} groups; creative runs asked: {asked['asked']}, confirmed: "
             f"{asked['confirmed']}, left: {asked['left']}" + (f". {asked['stopped']}" if asked["stopped"] else ""))
+
+
+@handler("corrections_scan")
+def _corrections_scan(ctx: JobContext, params: dict) -> str:
+    """The list of the corrections review (services/corrections.py): database only. The user's "Look again", or once
+    after an update (tier 3); steps aside between two kinds."""
+    from .services import corrections
+
+    out = corrections.scan(ctx, params)
+    return f"Corrections to look through: {out['open']}, new: {out['new']}" \
+        + (f"; kinds that failed: {out['failed']}" if out["failed"] else "")
+
+
+@handler("corrections_apply")
+def _corrections_apply(ctx: JobContext, params: dict) -> str:
+    """Writes many corrections of one click (``run_id``, ``ids``); what was left out is kept with the run."""
+    from .services import corrections
+
+    with session_scope() as db:
+        out = corrections.apply(db, int(params["run_id"]), params.get("ids") or [], ctx, params)
+    return "Corrections applied: {done}, left out: {skipped}".format(
+        **tally(ctx, done=out["done"], skipped=len(out["skipped"])))
+
+
+@handler("corrections_undo")
+def _corrections_undo(ctx: JobContext, params: dict) -> str:
+    """Puts the old values of many corrections of one run back."""
+    from .services import corrections
+
+    with session_scope() as db:
+        out = corrections.undo(db, int(params["run_id"]), params.get("ids") or [], ctx, params)
+    return "Corrections undone: {done}, left out: {skipped}".format(
+        **tally(ctx, done=out["done"], skipped=len(out["skipped"])))
 
 
 @handler("duplicates")
