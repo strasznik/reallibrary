@@ -87,6 +87,24 @@ def test_every_built_in_book_universe_is_a_universe_of_the_list(polish):
     ("Warhammer 40,000 3", ["Warhammer 40,000"]),
     ("Invincible Summer", []),
     ("Special Edition 5", []),
+    # spin-offs and events of a universe, characters of another universe's first name
+    ("Spider-Geddon", ["Spider-Man"]),
+    ("Spider-Girl: The Next Generation", ["Spider-Man"]),
+    ("Flash Thompson", ["Spider-Man"]),
+    ("Edge of Venomverse", ["Venom"]),
+    ("PunisherMAX", ["Punisher"]),
+    ("Ghostrider 5", ["Ghost Rider"]),
+    ("The Mask Strikes Back", ["The Mask"]),
+    ("Excalibur Special Edition", ["X-Men"]),
+    ("Sword of Excalibur", []),
+    ("Winter Soldier", ["Captain America"]),
+    ("Winter Soldiers of Qx", []),
+    ("X-Force: Child's Play", ["X-Men"]),
+    ("Child's Play 2", ["Child's Play"]),
+    ("GTO - Great Teacher Onizuka", ["Great Teacher Onizuka"]),
+    ("Nova: Resurrection", ["Nova"]),
+    ("Bossa Nova", []),
+    ("Quantum & Woody", ["Quantum and Woody"]),
 ])
 def test_find(text, tags):
     assert find(text) == tags
