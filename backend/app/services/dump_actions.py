@@ -105,7 +105,8 @@ def overlay(entry: dict, changes: dict | None) -> dict:
     if not changes:
         return entry
     shown = {k: v for k, v in changes.items() if k in EDIT_FIELDS}
-    return entry | shown | {"pending": True, "edited": sorted(set(entry.get("edited") or []) | set(shown))}
+    return entry | shown | {"pending": True, "edited": sorted(set(entry.get("edited") or []) | set(shown)),
+                            "shown": None}  # (the stored proposal says something else until then: not compared)
 
 
 def _check_same_file(action: DumpAction, payload: dict, comic: Comic | None) -> None:

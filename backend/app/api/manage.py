@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, lazyload
 
 from .. import audit, jobs, locks
-from ..config import get_config
+from ..config import APP_VERSION, get_config
 from ..db import get_db
 from ..locks import (BEING_MOVED, DUMP_BUSY, DUMP_LOCK, DUMP_LOCK_WAIT, BeingMoved, DumpBusy, FilesBusy,
                      acquire_for_owner)
@@ -36,6 +36,7 @@ from ..services.organizer import (
     pending_dump_comics,
     propose,
     regular_libraries,
+    shown_stamp,
 )
 from ..services import trash as trash_service
 from ..settings_store import get_setting, trash_dir
@@ -126,6 +127,7 @@ def _item_dict(item: OrganizeItem | None, comic: Comic, db: Session | None = Non
         "format": item.format if item else comic.format,
         "title": item.title if item else comic.title,
         "dest_path": item.dest_path if item else "",
+        "shown": shown_stamp(item) if item else None,  # sent back with the accept (``ApplyIn.shown``)
         "message": item.message if item else None,
         "edited": json.loads(item.edited_json or "[]") if item else [],
         # an extra from the series folder's "Attachments" (a special: outside the numbering), and the
@@ -283,7 +285,7 @@ def _dump_etag(db: Session, snap, stale: bool, user: User, params: tuple) -> str
     # 0.59: a duplicates pass (new or resolved book groups) changes the cards' "Add as another quality version"
     groups = tuple(db.execute(select(func.count(DuplicateGroup.id), func.max(DuplicateGroup.id))
                               .where(DuplicateGroup.status == "pending")).one())
-    raw = repr((dump_cache.state_key(snap), stale, actions, str(newest), params, getattr(user, "id", None),
+    raw = repr((APP_VERSION, dump_cache.state_key(snap), stale, actions, str(newest), params, getattr(user, "id", None),
                 run_check.stamp(db), groups))
     return '"' + hashlib.sha1(raw.encode()).hexdigest() + '"'
 
@@ -1045,12 +1047,16 @@ class ApplyIn(BaseModel):
     unchecked_ok: bool = False
     # 0.59: "item_id:book_id": the file joins that library book as another quality version of its format
     as_versions: Annotated[list[str], Field(max_length=MAX_IDS)] = []
+    # item id -> ``shown`` of its card when the user accepted it (the list's; the page waits some seconds for an undo):
+    # a file whose card says something else now is not filed. An item without one is not compared
+    shown: Annotated[dict[DbId, Annotated[str, Field(max_length=64)]], Field(max_length=MAX_IDS)] = {}
 
 
 @router.post("/dump/apply")
 def apply_items(body: ApplyIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     """Queues the accept on the fast lane (jobs.FAST_LANE). The items leave the Dump list in the same transaction
-    (status "queued"); a failure brings them back as "error" with the reason."""
+    (status "queued"); a failure brings them back as "error" with the reason. ``changed`` in the answer: files left in
+    the Dump because their proposal is not the one the card showed (the user looks at them again)."""
     from ..services import book_versions
 
     items = list(db.scalars(select(OrganizeItem).where(OrganizeItem.id.in_(body.item_ids))))
@@ -1058,6 +1064,9 @@ def apply_items(body: ApplyIn, db: Session = Depends(get_db), user: User = Depen
     # a file in the trash (or gone) is never accepted: that would pull it out of the trash
     items = [i for i in items if i.status not in ("queued", "applied", "trashed") and i.comic_id not in trashing
              and i.comic is not None and not i.comic.trashed and not i.comic.missing]
+    changed = sorted(i.id for i in items if i.id in body.shown and body.shown[i.id] != shown_stamp(i))
+    items = [i for i in items if i.id not in changed]
+    left_out = {"changed": changed} if changed else {}
     bad = [i for i in items if not i.dest_path]
     if bad:
         raise HTTPException(400, "Some items have no target library selected.")
@@ -1065,7 +1074,7 @@ def apply_items(body: ApplyIn, db: Session = Depends(get_db), user: User = Depen
     waiting = [i for i in items if run_match.uncertain(i)]
     items = [i for i in items if i not in waiting]
     if not items:
-        return {"queued": 0, "uncertain": len(waiting)} if waiting else {"queued": 0}
+        return {"queued": 0} | ({"uncertain": len(waiting)} if waiting else {}) | left_out
     ids = {i.id for i in items}
     if not body.unchecked_ok:
         from ..services import run_check
@@ -1080,7 +1089,7 @@ def apply_items(body: ApplyIn, db: Session = Depends(get_db), user: User = Depen
         "allow_duplicates": sorted(set(body.allow_duplicates) & ids),
         "allow_runs": sorted(set(body.allow_runs) & ids),
         "as_versions": sorted(f"{i}:{b}" for i, b in book_versions.parse_pairs(body.as_versions).items() if i in ids),
-    }, dedupe=False, by_owner=True)}
+    }, dedupe=False, by_owner=True)} | left_out
 
 
 @router.post("/dump/analyze")

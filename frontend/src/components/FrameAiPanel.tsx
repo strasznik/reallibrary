@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, Pencil, Sparkles, TriangleAlert, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError, serverText, type DumpItem, type Format, type SeriesBrief, type WebSourcesInfo } from "../api";
+import { dumpEdited } from "../dumpShown";
 import { t } from "../i18n";
 import { formatLabel, formatsFor } from "../util";
 import { SeriesMeta } from "./SeriesRef";
@@ -172,7 +173,7 @@ export default function FrameAiPanel({ suggestion: s, members, kind }: { suggest
   });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["dump-ai-frames"] });
-    qc.invalidateQueries({ queryKey: ["dump"] });
+    dumpEdited(qc);
   };
 
   const reject = async () => {

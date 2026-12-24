@@ -8,6 +8,7 @@
 """
 
 import contextvars
+import hashlib
 import json
 import logging
 import re
@@ -1878,6 +1879,18 @@ def accept_target(db: Session, item: OrganizeItem, comic: Comic) -> tuple[str, i
     if not key:
         return None
     return label_target(run_label(_accept_group(db, item, comic, key)))
+
+
+# what a card says the accept will file: not the notes, nor how the run was found (the folder says which one it is)
+FILED = ("library_id", "publisher", "series", "number", "year", "format", "title", "author", "run_year", "book_type",
+         "universe", "dest_path")
+
+
+def shown_stamp(item: OrganizeItem) -> str:
+    """The proposal as a card shows it, in short. The page sends it back with the accept, which leaves out a file whose
+    proposal is another one now (a background job made it again after the page read the list)."""
+    values = json.dumps([getattr(item, name) or None for name in FILED], ensure_ascii=False)
+    return hashlib.blake2b(values.encode(), digest_size=8).hexdigest()
 
 
 def typed_fields(item: OrganizeItem) -> set[str]:

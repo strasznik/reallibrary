@@ -2587,6 +2587,10 @@ export const pl: Record<string, string> = {
   "{n} file(s) not trashed: {reason}": "Nie przeniesiono do kosza plików: {n}. Powód: {reason}",
   "This frame changed since the page showed it: look at it again before trashing it":
     "Ta ramka zmieniła się od chwili wyświetlenia strony: obejrzyj ją jeszcze raz, zanim wyrzucisz pliki do kosza",
+  "{n} file(s) changed before they were moved and stay in the Dump: look at their cards, then accept them again":
+    "Pliki, które zmieniły się przed przeniesieniem i zostają w Dumpie: {n}. Obejrzyj ich karty i zaakceptuj je ponownie",
+  "This card changed after you accepted the file: look at it, then accept it again":
+    "Ta karta zmieniła się po zaakceptowaniu pliku: obejrzyj ją i zaakceptuj plik ponownie",
   "Already on its way to the trash": "Już trafia do kosza",
   "Nothing to trash": "Nie ma nic do przeniesienia do kosza",
   "Move the ticked files of this frame to the trash": "Przenieś do kosza zaznaczone pliki tej ramki",
