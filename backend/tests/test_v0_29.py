@@ -397,7 +397,7 @@ def test_no_book_file_waits_for_comicvine(libs):  # noqa: F811
     ("Bernacki Andrzej - Drewniany most", "Andrzej Bernacki", "Drewniany most"),  # surname first: given name first
     ("Andrzej Bernacki - Drewniany most", "Andrzej Bernacki", "Drewniany most"),
     ("Thomas James - Some Title", "Thomas James", "Some Title"),  # both could be given names: as written
-    ("Kowalczyk Zenobiusz - Some Title", "Kowalczyk Zenobiusz", "Some Title"),  # unknown: as written
+    ("Kowalczyk Zqbor - Some Title", "Kowalczyk Zqbor", "Some Title"),  # unknown: as written
     ("Ogrodnik 3.0, czyli sieć n - Andrzej Bernacki", "Andrzej Bernacki", "Ogrodnik 3.0, czyli sieć n"),
     ("Ćwiklewski Adam - Mglista przystań 02 - Taki chłód cichy", "Adam Ćwiklewski", "Taki chłód cichy"),
     ("Terry Pratchett - Mort (1987)", "Terry Pratchett", "Mort"),
@@ -476,9 +476,9 @@ def test_books_get_the_name_then_the_ai_shared_by_their_formats(libs, monkeypatc
         assert json.loads(b.creators_json) == {"author": ["Andrzej Bernacki"]}  # the name's author is kept
         assert (b.year, b.publisher_name, b.language, b.meta_status) == (2019, "Ztest Wydawnictwo", "pl", "ai")
         assert "Botany" in [t.name for t in b.tags]  # 0.53: an AI tag starts with a capital letter
-        # the PDF shares the result where it had nothing (0.46: its own title, from its file name, stays)
+        # the PDF shares the result where it had nothing; its title, cut by the same file name, is completed too
         assert (p.year, p.publisher_name, p.meta_status) == (2019, "Ztest Wydawnictwo", "ai")
-        assert p.title == "Ogrodnik 3.0, czyli sieć n - Andrzej Bernacki"
+        assert p.title == "Ogrodnik 3.0, czyli sieć nad doliną"
 
 
 def test_book_without_an_ai_keeps_the_name_and_is_asked_again(libs, monkeypatch):  # noqa: F811
@@ -719,17 +719,17 @@ def test_the_ai_may_put_the_given_name_first_unless_the_user_locked_the_author(l
     folder = libs / "Books" / "Ztest Order"
     with session_scope() as db:
         _books_lib(db, libs)
-        a = import_file(db, _plain_epub(folder / "Kowalczyk Zenobiusz - Ztest Order One.epub"))
-        b = import_file(db, _plain_epub(folder / "Kowalczyk Zenobiusz - Ztest Order Two.epub"))
-        assert json.loads(a.creators_json) == {"author": ["Kowalczyk Zenobiusz"]}  # unsure: as written
+        a = import_file(db, _plain_epub(folder / "Kowalczyk Zqbor - Ztest Order One.epub"))
+        b = import_file(db, _plain_epub(folder / "Kowalczyk Zqbor - Ztest Order Two.epub"))
+        assert json.loads(a.creators_json) == {"author": ["Kowalczyk Zqbor"]}  # unsure: as written
         lock(b, "creators")  # the user's own author
         db.commit()
         a_id, b_id = a.id, b.id
-    _ai(monkeypatch, {"writer": ["Zenobiusz Kowalczyk"], "confidence": 0.9})
+    _ai(monkeypatch, {"writer": ["Zqbor Kowalczyk"], "confidence": 0.9})
     jobs.HANDLERS["ai_fill"](Ctx(), {})
     with session_scope() as db:
-        assert json.loads(db.get(Comic, a_id).creators_json) == {"author": ["Zenobiusz Kowalczyk"]}
-        assert json.loads(db.get(Comic, b_id).creators_json) == {"author": ["Kowalczyk Zenobiusz"]}
+        assert json.loads(db.get(Comic, a_id).creators_json) == {"author": ["Zqbor Kowalczyk"]}
+        assert json.loads(db.get(Comic, b_id).creators_json) == {"author": ["Kowalczyk Zqbor"]}
         assert db.get(Comic, b_id).meta_status == "ai"
 
 

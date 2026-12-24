@@ -28,7 +28,8 @@ def test_cut_name_without_tag_and_with_a_short_md5():
     got = p(f"The Art of Zzyx Adventures -- Anna Kowal; Peter Zorn; Lena Brink; Mike -- Third Edition, None -- "
             f"Zzyx Books -- isbn13 {I1} -- {MD5[:30]}")
     assert got == {"title": "The Art of Zzyx Adventures", "author": "Anna Kowal",
-                   "authors": ["Anna Kowal", "Peter Zorn", "Lena Brink"], "publisher": "Zzyx Books", "isbn": I1}
+                   "authors": ["Anna Kowal", "Peter Zorn", "Lena Brink"], "publisher": "Zzyx Books", "isbn": I1,
+                   "edition": "3rd Edition"}
 
 
 def test_year_from_the_place_part_and_the_publisher():

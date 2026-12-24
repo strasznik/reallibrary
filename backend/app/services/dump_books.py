@@ -565,7 +565,7 @@ def name_lead(comic: Comic, item: OrganizeItem | None,
         when = getattr(it, "updated_at", None)  # a stand-in proposal (organizer._as_library) has none
         stamp = when.timestamp() if when else 0.0
         return (not _owner_named(c, it), -stamp if _owner_named(c, it) else 0.0,
-                not (c.file_ext in _EPUB and c.meta_source == "epub" and bool(c.title)), _casing_off(c.title),
+                not (c.file_ext in _EPUB and c.meta_source in ("epub", "opf") and bool(c.title)), _casing_off(c.title),
                 c.file_ext in _PDF, _rank(c), c.id or 0)
 
     return min([(comic, item), *siblings], key=key)

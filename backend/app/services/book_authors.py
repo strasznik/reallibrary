@@ -29,7 +29,7 @@ import logging
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -43,6 +43,7 @@ from ..models import (
     Library,
     Publisher,
 )
+from . import person_names
 from .authors import author_key, name_words
 
 log = logging.getLogger(__name__)
@@ -83,9 +84,32 @@ def _publisher_keys(db: Session) -> set[str]:
     return {k for k in (author_key(n) for n in db.scalars(select(Publisher.name))) if k}
 
 
+class KnownPeople:
+    """The people the library knows as authors, as a container of ``authors.author_key``: an author of a book other than
+    ``but`` (a book is no evidence for its own reading) whose authors are no guess, or one the user decided about. Asked
+    key by key and remembered, so a scan of one file does not load every author."""
+
+    def __init__(self, db: Session, but: int | None = None):
+        self._db, self._but, self._found = db, but, {}
+
+    def __contains__(self, key: str) -> bool:
+        if not key:
+            return False
+        if key not in self._found:
+            books = select(BookAuthor.author_id).join(Comic, Comic.id == BookAuthor.comic_id).where(
+                BookAuthor.author_id == Author.id, BookAuthor.comic_id != (self._but or 0),
+                func.coalesce(Comic.unsure_fields_json, "").not_like('%"creators"%'))
+            self._found[key] = self._db.scalar(
+                select(AuthorAlias.id).join(Author, Author.id == AuthorAlias.author_id)
+                .where(AuthorAlias.key == key, or_(AuthorAlias.source != AUTO, Author.name_locked.is_(True),
+                                                   books.exists()))) is not None
+        return self._found[key]
+
+
 def entity_spelling(db: Session, name: str, catalogue: bool = False) -> str:
     """A name as the library writes the person, when only the word order differs: the author entity's name ("Nowak
-    Jan" of a file name -> "Jan Nowak"); ``catalogue`` (it came in a catalogue's capitals, "NOWAK
+    Jan" of a file name -> "Jan Nowak"), itself given name first where the words say so (``person_names``: the first
+    spelling seen does not decide for every later book); ``catalogue`` (it came in a catalogue's capitals, "NOWAK
     JAN", family name first by custom): else the order other books store (a person only the Dump has). A name
     nobody writes otherwise is never turned round blindly."""
     if len(name.split()) < 2:
@@ -94,9 +118,12 @@ def entity_spelling(db: Session, name: str, catalogue: bool = False) -> str:
     alias = db.scalar(select(AuthorAlias).where(AuthorAlias.key == key)) if key else None
     author = db.get(Author, alias.author_id) if alias is not None else None
     if author is not None:
-        if author.name == name or author_key(author.name) != key or name_words(author.name) == name_words(name):
+        known = author.name if author.name_locked else person_names.given_first(author.name)
+        if known == name or author_key(known) != key or name_words(known) == name_words(name):
             return name
-        return author.name
+        if not author.name_locked and person_names.is_initial(known.split()[0]) and person_names.is_given(name.split()[0]):
+            return name  # "Adam Z.": the given name is written out, no reason for "Z. Adam"
+        return known
     return (_stored_order(db, name, key) if catalogue else None) or name
 
 
@@ -142,7 +169,8 @@ def clean_names(db: Session, names: list[str] | None, *, publisher: str | None =
     caps = {author_key(n) for n in raw if not _proper_case(n)}
     caps |= {author_key(w) for w in _caps_runs(hint)}
     return [entity_spelling(db, n, catalogue=author_key(n) in caps)
-            for n in people(raw, publisher=publisher, hint=hint, publishers=publishers, typed=typed)]
+            for n in people(raw, publisher=publisher, hint=hint, publishers=publishers, typed=typed,
+                            known=KnownPeople(db))]
 
 
 def _caps_runs(text: str | None) -> list[str]:
@@ -192,20 +220,14 @@ def compat(a: str, b: str) -> str | None:
 
 def display_form(spelling: str) -> str:
     """How a spelling reads as a display name: "Sapkowski, Andrzej" -> "Andrzej Sapkowski", "Sapkowski A." -> "A.
-    Sapkowski". Words without a comma are never turned round (browser tests "Piers Anthony" filed under
-    "Anthony Piers"; "Sample Author" made "Author Sample" because another author is "Doc Sample"; a new "Thomas
-    Harris" would become "Harris Thomas" next to "Dylan Thomas"). A family-first source (a
-    catalogue's "NOWAK JAN") is put in the library's order by the alias match (``entity_spelling``), not here."""
+    Sapkowski", "Sapkowski Andrzej J." -> "Andrzej J. Sapkowski" ("Adam Z." stays). Other words without a comma are not
+    turned round here: which of two words is the given name is read by ``books.people``."""
     name = " ".join((spelling or "").split())
     if name.count(",") == 1:
         last, first = (p.strip() for p in name.split(","))
         if last and first:
             return f"{first} {last}"
-    words = name.split()
-    if len(words) >= 2 and all(len(w.strip(".")) == 1 for w in words[1:]) and len(words[0].strip(".")) > 1:
-        tail = " ".join(w if w.endswith(".") else w + "." for w in words[1:])
-        return f"{tail} {words[0]}"
-    return name
+    return person_names.initials_first(name)
 
 
 def _rule_form(spelling: str) -> str:
@@ -295,8 +317,6 @@ def candidates(db: Session, spelling: str) -> list[tuple[Author, str]]:
 
 def _aliases_with_words(db: Session, words: set[str]) -> list[AuthorAlias]:
     """Aliases whose key holds one of these words (keys are space-separated folded words)."""
-    from sqlalchemy import or_
-
     conds = []
     for w in words:
         conds += [AuthorAlias.key == w, AuthorAlias.key.like(f"{w} %"), AuthorAlias.key.like(f"% {w}"),
@@ -394,7 +414,8 @@ def prune(db: Session) -> int:
 
 def refresh_names(db: Session, author_ids) -> None:
     """The display name of authors the user did not name: the fullest spelling ("Andrzej Sapkowski" over "A.
-    Sapkowski"), then the one most books use, read given name first."""
+    Sapkowski"), then the one most books use, read given name first; a spelling the user typed in a book keeps its
+    word order."""
     for author_id in author_ids:
         author = db.get(Author, author_id)
         if author is None or author.name_locked:
@@ -405,9 +426,11 @@ def refresh_names(db: Session, author_ids) -> None:
             counts.setdefault(spelling, 0)
         if not counts:
             continue
+        typed = set(db.scalars(select(BookAuthor.spelling).join(Comic, Comic.id == BookAuthor.comic_id).where(
+            BookAuthor.author_id == author_id, Comic.locked_fields_json.like('%"creators"%'))))
         forms: Counter = Counter()  # "Sapkowski, Andrzej" and "Andrzej Sapkowski" count as one display form
         for spelling, n in counts.items():
-            forms[display_form(_rule_form(spelling))] += n
+            forms[display_form(spelling if spelling in typed else _rule_form(spelling))] += n
         # a tie keeps the current name (never "Harris Thomas" over "Thomas Harris" by the alphabet)
         name = max(forms, key=lambda s: (*_rank(s, forms[s])[:-1], s == author.name, s))[:255]
         if author.name != name:
@@ -426,8 +449,6 @@ def relink_spellings(db: Session, keys: set[str]) -> None:
     if not keys:
         return
     words = {w for k in keys for w in k.split() if len(w) >= 3} or {w for k in keys for w in k.split()}
-    from sqlalchemy import or_
-
     conds = [Comic.creators_json.like(f"%{w}%") for w in words]
     for comic in db.scalars(select(Comic).where(Comic.format == "book", or_(*conds))):
         if any(author_key(n) in keys for n in book_names(comic)):
@@ -654,12 +675,14 @@ def authors_of_books(db: Session, ids: list[int]) -> dict[int, list[dict]]:
 # --- for other parts (0.56 ISBN metadata) ---------------------------------------------------------------------------
 
 def set_book_authors(db: Session, book: Comic, names: list[str], source: str) -> bool:
-    """An outside source's authors for a book (``source`` e.g. "isbn"): written only when the book names nobody and
-    the user did not lock its creators; never the user's. Links them at once. Returns whether it wrote."""
-    from .library import locked_fields
+    """An outside source's authors for a book (``source`` e.g. "isbn"): written only when the book names nobody, or only a
+    guess of the file name (``library.unsure_fields``), and the user did not lock its creators; never the user's. Links
+    them at once. Returns whether it wrote."""
+    from .library import locked_fields, settle, unsure_fields
 
     names = clean_names(db, names, publisher=book.publisher_name)[:4]  # the one rule
-    if not names or "creators" in locked_fields(book) or book_names(book):
+    guess = "creators" in unsure_fields(book) and source != "filename"
+    if not names or "creators" in locked_fields(book) or (book_names(book) and not guess):
         return False
     try:
         creators = json.loads(book.creators_json or "{}")
@@ -668,6 +691,7 @@ def set_book_authors(db: Session, book: Comic, names: list[str], source: str) ->
     creators = creators if isinstance(creators, dict) else {}
     creators["author"] = names
     book.creators_json = json.dumps(creators, ensure_ascii=False)
+    settle(book, "creators")
     log.info("Book %s: authors from %s", book.id, source)
     link(db, book)
     return True

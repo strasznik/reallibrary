@@ -1,0 +1,9 @@
+{
+  "_about": "Titles that programs write into a file's metadata and that name no book ('Untitled', 'Full page photo' of a print to PDF, the label of an empty template): a book whose metadata title is one of them takes its title from its file name instead (services/person_names.py and services/book_readings.py). Compared as a whole, without case; a number after the text ('Document1') does not count. Paths, web addresses and names of working files ('Chapter 1.indd') are recognised by their shape and need no entry. Lower case. To propose an addition, open a pull request that changes only this file and say which program writes the text (see docs/DEVELOPMENT.md, Contributing data). There is no overlay setting: a wrong title can be corrected in the book's editor.",
+  "items": [
+    "untitled", "title", "book title", "document", "print", "scan", "scanned document", "powerpoint presentation",
+    "microsoft word", "microsoft powerpoint", "full page photo", "full page fax print", "acdsee pdf image", "qprint", "layout",
+    "slide", "bez nazwy", "bez tytułu", "tytuł", "dokument", "slajd", "fotografia na całej stronie",
+    "unbenannt", "ohne titel", "sans titre", "sin título", "senza titolo", "sem título", "bez názvu", "без названия"
+  ]
+}

@@ -30,8 +30,8 @@ from . import isbn as isbn_svc
 from . import issn as issn_svc
 from . import kind_evidence, text_pdf, unzip
 from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
-from .books import (ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, bracket_year, file_ext, file_stem, is_book_archive_name,
-                    normalize_isbn, palm_book, parse_book_filename,
+from .books import (ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, BookInfo, bracket_year, file_ext, file_stem,
+                    is_book_archive_name, normalize_isbn, palm_book,
                     placeholder_cover, read_book, strip_isbn)
 from .comicinfo import parse_comicinfo
 from .filename_parser import (bare_line, number_value, parse_filename, real_number, real_volume,
@@ -43,12 +43,17 @@ from .library import (
     default_direction,
     detect_dump_manga,
     locked_fields,
+    mark_unsure,
     save_sidecar,
     set_if_unlocked,
     set_tags,
+    unsure_fields,
 )
 
+from .book_opf import with_record
+from .book_readings import read_book_names
 from .own_files import OWN_DIRS
+from .person_names import no_person
 
 log = logging.getLogger(__name__)
 
@@ -732,12 +737,14 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         kind = KIND_BOOK  # 1.3: a Dump PDF with text on its pages, or a catalogue's book (services/text_pdf.py)
     book_author = None
     if kind == KIND_BOOK:  # 0.51: a book in a comic archive is named like a book (author, title), not like an issue
-        named = parse_book_filename(file_stem(path.name))
-        d_author, d_series = _book_folder_hints(library, path)
-        values = {"series_name": named["series"] or d_series or named["title"] or path.stem,
-                  "number": named["number"] if named["series"] else None, "volume": None, "year": named["year"],
-                  "title": named["title"], "publisher_name": named["publisher"]}
-        book_author = named["authors"] or ([d_author] if d_author else None)
+        from .book_authors import KnownPeople
+
+        reading = read_book_names(with_record(BookInfo(source="filename"), path), file_stem(path.name),
+                                  folders=_book_folder_hints(library, path), known=KnownPeople(db, but=comic.id))
+        named = reading.named
+        values = {"series_name": reading.series or reading.title or path.stem, "number": reading.number, "volume": None,
+                  "year": named["year"], "title": reading.title, "publisher_name": named["publisher"]}
+        book_author = reading.authors or None
     if info:
         values.update({k: v for k, v in {
             "series_name": info.series, "number": info.number, "volume": info.volume,
@@ -942,7 +949,7 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
     (a PDF's creation date, an EPUB's edition date), and an EPUB's original-publication date over its edition
     date; a file already in a library keeps the order it was read with."""
     locked = locked_fields(comic)
-    info = read_book(path)
+    info = with_record(read_book(path), path)
     comic.pages_json = json.dumps(info.spine)
     comic.page_count = max(info.page_count, 1)
     comic.text_chars = info.text_chars  # an e-book's estimated pages (services/book_pages.py)
@@ -952,33 +959,32 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
         info.cover = book_cover_images.file_cover(comic, info.cover)
     else:
         comic.cover_page = 0
-    named = parse_book_filename(file_stem(path.name))  # 0.29: author, title, series, number, year from the name
-    if named.get("slug"):  # a shop slug's trailing authors are cut where the library or the file knows them
-        from .book_titles import known_authors
-
-        from .authors import author_key
-
-        named = parse_book_filename(file_stem(path.name), known_authors(db) | {author_key(a) for a in info.authors})
-    n_title, n_year = named["title"], named["year"]
     magazine = magazines.applies(library, path)
+    if magazines.is_site_tag(info.title):
+        info.title = None  # "downmagaz.net" is no title
     # a magazine's folder is its title, no author or cycle ("Magazines/Linux Magazine/2024")
-    d_author, d_series = _book_folder_hints(library, path) if not magazine else (None, None)
-    authors = info.authors or named["authors"] or ([d_author] if d_author else [])  # every author named
-    title = (None if magazines.is_site_tag(info.title) else info.title) or n_title  # "downmagaz.net" is no title
-    from .book_authors import clean_names
+    folders = _book_folder_hints(library, path) if not magazine else (None, None)
+    from .book_authors import KnownPeople, book_names, clean_names
 
+    # the names of the metadata, the file name and the folders, read together (services/book_readings.py)
+    reading = read_book_names(info, file_stem(path.name), folders=folders, known=KnownPeople(db, but=comic.id))
+    named, title, guesses = reading.named, reading.title, reading.unsure - locked
     # 0.79: never one entry holding several people; the one rule for every source of authors
-    authors = clean_names(db, authors, publisher=info.publisher or named["publisher"],
+    authors = clean_names(db, reading.authors, publisher=info.publisher or named["publisher"],
                           hint=" ".join(x for x in (path.name, title) if x))
+    if "creators" in guesses - unsure_fields(comic) and not all(map(no_person, book_names(comic))):
+        authors = book_names(comic)  # a row read before knows its authors (the AI, a catalogue): no guess replaces them
+        title = comic.title if "title" in guesses - unsure_fields(comic) and comic.title else title
+        guesses = set()
     cover = info.cover or placeholder_cover(title, ", ".join(authors) or None)
 
-    # Priority (lowest -> highest): folders, file name, the book's own metadata, sidecar.
+    # Priority (lowest -> highest): folders, file name, the book's own metadata, metadata.opf beside it, sidecar.
     values: dict = {
-        "series_name": info.series or named["series"] or d_series or title,
-        "number": info.series_index if info.series else (named["number"] if named["series"] else None),
+        "series_name": reading.series or title,
+        "number": reading.number,
         "volume": None,
-        "year": (bracket_year(file_stem(path.name)) or info.original_year or info.year or n_year)
-        if new_forms else (info.year or n_year),
+        "year": (bracket_year(file_stem(path.name)) or info.original_year or info.year or named["year"])
+        if new_forms else (info.year or named["year"]),
         "title": title,
         # Anna's Archive names carry it; no quotes, contact data or legal form
         "publisher_name": clean_name(info.publisher or named["publisher"]) or None,
@@ -998,7 +1004,7 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
 
     side_locked = set(locked) | set((side or {}).get("locked_fields") or [])
     # a magazine issue is named by magazines.apply_scan, never as a book
-    edition = scan_fix(db, comic, path.name, values, authors, side_locked) if not magazine else None
+    edition = scan_fix(db, comic, path.name, values, authors, side_locked) or named.get("edition") if not magazine else None
     if edition and not comic.edition and "edition" not in side_locked:  # 0.77: the user's edit (also "none") stays
         comic.edition = edition
     # 0.30: an ISBN in a name ("Title (9780000000019)") is the book's ISBN, not part of its title or series
@@ -1053,6 +1059,13 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
         comic.format = FMT_BOOK
     if authors and "creators" not in locked:
         comic.creators_json = json.dumps({"author": authors}, ensure_ascii=False)
+    elif "creators" not in locked and all(map(no_person, book_names(comic))):
+        comic.creators_json = "{}"  # "Unknown author" of an older reading
+    else:
+        guesses |= unsure_fields(comic) & {"creators"}
+    if values["title"] != title:
+        guesses.discard("title")  # a better name than the guess (``scan_fix``, the sidecar)
+    mark_unsure(comic, guesses)
     if side:
         _apply_sidecar(db, comic, side)
     else:
@@ -1155,6 +1168,9 @@ def _apply_sidecar(db: Session, comic: Comic, side: dict) -> None:
         comic.collected_raw = col.get("text")
         if isinstance(col.get("sources"), list) and col["sources"]:  # 0.46: an AI web search's pages
             comic.collected_sources_json = json.dumps(col["sources"], ensure_ascii=False)
+    given = {field for field in ("title", "creators") if side.get(field)}
+    marked = side.get("unsure_fields") if isinstance(side.get("unsure_fields"), list) else []
+    mark_unsure(comic, (unsure_fields(comic) - given) | (given & set(marked)))  # a guess stays one, its own values do not
     if side.get("locked_fields"):
         comic.locked_fields_json = json.dumps(sorted(set(side["locked_fields"])))
     if isinstance(side.get("original_mtime"), (int, float)) and side["original_mtime"] > 0:

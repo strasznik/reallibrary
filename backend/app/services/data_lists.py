@@ -40,8 +40,9 @@ class Spec:
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
     # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
-    # (magazine_titles: titles with a flag, codes, publishers)
+    # (magazine_titles: titles with a flag, codes, publishers), "lists" (the named lists of strings in ``lists``)
     shape: str = "words"
+    lists: tuple[str, ...] = ()
 
 
 SPECS: dict[str, Spec] = {
@@ -66,6 +67,11 @@ SPECS: dict[str, Spec] = {
     "collection_lines": Spec("collection_lines.json", None, "lower"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
+    # names of people and what programs write in their place (services/person_names.py)
+    "given_names": Spec("given_names.json", None, "lower", "lists", ("names", "surnames", "words")),
+    "author_words": Spec("author_words.json", None, "lower", "lists",
+                         ("placeholders", "logins", "collectives", "degrees", "honorifics", "articles", "function_words")),
+    "junk_titles": Spec("junk_titles.json", None, "lower"),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
@@ -114,6 +120,8 @@ def _parse(spec: Spec, data) -> object:
         raise _problem(spec, "'_about' (what the list is for and how to contribute) is missing")
     if spec.shape == "words":
         return _strings(spec, data.get("items"), "items")
+    if spec.shape == "lists":
+        return {key: _strings(spec, data.get(key), key) for key in spec.lists}
     if spec.shape == "publishers":
         return _publishers(spec, data.get("publishers"))
     if spec.shape == "magazines":
