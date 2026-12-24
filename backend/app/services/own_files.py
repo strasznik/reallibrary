@@ -23,7 +23,9 @@ linked from it by relative paths: ``![](Images/<name>.png)``) and ``Files/`` (th
   files, below the library folder, with no file of another series in it); else (a folder shared by several series,
   loose files in the library folder) ``<folder of most of its files>/My notes/Series - <series name>/``.
 * item: ``<folder of its file>/My notes/<file stem>/`` (a book's formats and attachments share the book's stem: one
-  item). A stem that is one of the level names gets a leading "_".
+  item). A stem that is one of the level names gets a leading "_". Two items of one stem ("Hero 001.cbz" and
+  "Hero 001.zip") have a folder each: the first one, or the one whose notes are there already, keeps the stem, the other
+  gets the whole file name.
 
 Where the files of an entity are is remembered in ``own_places`` (kind, id, path) when something is written: reads use
 that folder while it exists (else the computed one), writes first move what is there to the computed place
@@ -50,7 +52,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats
-from ..models import Comic, OwnPlace, Series, TrashItem, VideoCourse, utcnow
+from ..models import ROLE_ATTACHMENT, Comic, OwnPlace, Series, TrashItem, VideoCourse, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -217,11 +219,31 @@ def series_root(db: Session, series: Series) -> tuple[Path | None, bool]:
     return folder / own_names().own / (own_names().shared_prefix + _component(series.name)), False
 
 
-def item_root(comic: Comic) -> Path:
+def _file_stem(path: Path, ext: str | None) -> str:
+    return path.name[: -len(ext)] if ext and path.name.lower().endswith(ext.lower()) else path.stem
+
+
+def _of_another(db: Session, comic: Comic, root: Path) -> bool:
+    """Whether the folder ``item_root`` names is another item's (database only): its notes are there (not those of a
+    file that is gone: they are this file's again when it comes back), or it came first."""
     path = Path(comic.path)
-    stem = path.name[: -len(comic.file_ext)] if comic.file_ext and path.name.lower().endswith(comic.file_ext.lower()) \
-        else path.stem
-    stem = stem.strip() or "_"
+    if db.scalar(select(OwnPlace.id).join(Comic, Comic.id == OwnPlace.entity_id).where(
+            OwnPlace.kind == KIND_ITEM, OwnPlace.path == str(root), OwnPlace.entity_id != comic.id,
+            Comic.book_id.is_(None)).limit(1)) is not None:
+        return True
+    stem = _file_stem(path, comic.file_ext)
+    prefix = f"{path.parent}/{stem}."
+    before = db.execute(select(Comic.path, Comic.file_ext).where(
+        Comic.path > prefix, Comic.path < prefix + "\U0010ffff", Comic.id < comic.id, Comic.book_id.is_(None),
+        Comic.file_role != ROLE_ATTACHMENT, Comic.missing.is_(False), Comic.trashed.is_(False)))
+    return any(_file_stem(Path(p), ext) == stem and Path(p).parent == path.parent for p, ext in before)
+
+
+def item_root(comic: Comic, *, whole: bool = False) -> Path:
+    """``whole``: the folder is named after the whole file name (``_of_another``)."""
+    path = Path(comic.path)
+    stem = _file_stem(path, comic.file_ext)
+    stem = (path.name if whole else stem).strip() or "_"
     if stem.lower() in own_names().level_names or stem.startswith((".", own_names().shared_prefix)):
         stem = "_" + stem
     return path.parent / own_names().own / stem
@@ -261,7 +283,13 @@ def computed_root(db: Session, kind: str, obj) -> Path | None:
         if not obj.path:
             return None
         return Path(obj.path) / own_names().own
-    return item_root(obj)
+    root = item_root(obj)
+    if obj.book_id is not None or obj.file_role == ROLE_ATTACHMENT:
+        return root
+    whole = item_root(obj, whole=True)
+    if (own := _place(db, KIND_ITEM, obj.id)) is not None and own.path in (str(root), str(whole)):
+        return Path(own.path)  # its notes stay where they are, whichever file came or went since
+    return whole if _of_another(db, obj, root) else root
 
 
 def _place(db: Session, kind: str, entity_id: int) -> OwnPlace | None:
