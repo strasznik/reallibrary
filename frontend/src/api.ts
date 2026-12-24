@@ -233,6 +233,8 @@ export interface AuthStatus {
   confirm_tag_delete?: boolean;
   /** admins: values found by bulk jobs (writers, descriptions) waiting for review in Admin -> Updates */
   proposals_pending: number;
+  /** admins: corrections of stored values to look through (Admin -> Tools -> Corrections) */
+  corrections_pending: number;
   /** admins: the notices above every page this account hid, while they say nothing new (notices.ts) */
   notices_hidden?: string[];
   /** 1.3: admins: a newer release of the app (the daily check, setting update_check) */

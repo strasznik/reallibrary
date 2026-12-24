@@ -13,4 +13,6 @@ export interface UpdateTask {
   blocked: string | null;
   /** comics the AI could fill (also those ComicVine did not help with); only for tasks that offer the AI */
   ai_count?: number;
+  /** nothing to fill in: its list waits on this page */
+  review?: string | null;
 }

@@ -213,6 +213,10 @@ export const JOB_MESSAGE_PATTERNS = [
   "Series report: {a} groups; creative runs asked: {b}, confirmed: {c}, left: {d}. {reason}", // series_report
   "Series report: {a} groups; creative runs asked: {b}, confirmed: {c}, left: {d}",
   "Series report: {a} groups", // series_report
+  "Corrections to look through: {a}, new: {b}", // corrections_scan
+  "kinds that failed: {a}",
+  "Corrections applied: {a}, left out: {b}", // corrections_apply
+  "Corrections undone: {a}, left out: {b}", // corrections_undo
   "New tag suggestions: {a}", // tag_suggestions
   "Detected {a} of {b}", // collected, detect_language
   "assumed the default language for {a}", // detect_language

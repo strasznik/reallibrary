@@ -3,6 +3,7 @@
 Each task says why the data is missing, counts the comics concerned and names the job that fills them in. The
 admin panel lists them and admins get a notice; nothing runs until an admin presses "Fill in". A comic that
 was tried once is not counted again (ComicVine may simply not know), so the notice does not come back forever.
+A task with ``review`` has nothing to fill in: its list waits on that page of the admin panel.
 """
 
 import json
@@ -95,6 +96,13 @@ def contents_unread(db: Session) -> list[int]:
     return contents_text.unread(db)
 
 
+def corrections_waiting(db: Session) -> list[int]:
+    """Corrections of stored values nobody decided yet (services/corrections.py): their ids, not comic ids."""
+    from . import corrections
+
+    return corrections.open_ids(db)
+
+
 TASKS = [
     {
         "key": "creators",
@@ -142,6 +150,16 @@ TASKS = [
         "needs_comicvine": False,
         "background": True,  # hours in a large library: everything else goes first
     },
+    {
+        "key": "corrections",
+        "title": "Corrections of stored values",
+        "why": "This version reads some values better than the one that stored them. The list shows each old and new "
+               "value; nothing changes until you apply it, and every correction can be undone.",
+        "count": corrections_waiting,
+        "job": "corrections_scan",
+        "needs_comicvine": False,
+        "review": "/admin/tools#corrections",  # nothing to fill in: the list is on another page
+    },
 ]
 
 
@@ -163,7 +181,7 @@ def report(db: Session, counts: dict[str, int] | None = None, *, with_ai: bool =
             "newest": max(ids, default=0),  # the highest comic id: tells new work from the same work (notices.py)
             # values the job found, waiting for review (services/proposals.py)
             "proposals": waiting.get(task["key"], 0),
-            "job": task["job"], "dismissed": task["key"] in dismissed,
+            "job": task["job"], "dismissed": task["key"] in dismissed, "review": task.get("review"),
             "blocked": ("Add a ComicVine API key first" if not has_cv else None if cv_auto else AUTO_OFF_MESSAGE)
             if task["needs_comicvine"] else None,
         })
@@ -186,3 +204,8 @@ def pending(db: Session, counts: dict[str, int] | None = None, tasks: list[dict]
 
 def dismiss(db: Session, key: str) -> None:
     settings_store.set_setting(db, DISMISSED, sorted(set(settings_store.get_setting(db, DISMISSED) or []) | {key}))
+
+
+def announce_again(db: Session, key: str) -> None:
+    """A task hidden before has something new."""
+    settings_store.set_setting(db, DISMISSED, sorted(set(settings_store.get_setting(db, DISMISSED) or []) - {key}))

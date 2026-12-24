@@ -8,6 +8,7 @@ import { NavLink } from "react-router";
 import { api, serverText, type BooksOutside, type DetectedLanguages, type Library } from "../../api";
 import type { UpdateTask } from "./shared";
 import SeriesFixes from "../../components/SeriesFixes";
+import Corrections from "../../components/Corrections";
 import SeriesRuns from "../../components/SeriesRuns";
 import TagCleanupPanel from "../../components/TagCleanupPanel";
 import TidySeriesNames from "../../components/TidySeriesNames";
@@ -264,6 +265,7 @@ export default function Tools() {
         <ConvertCbr />
       </div>
     ),
+    corrections: <Corrections />,
     "tag-cleanup": (
       <div id="tag-cleanup" className="admin-section">
         <TagCleanupPanel />

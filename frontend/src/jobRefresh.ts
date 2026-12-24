@@ -26,6 +26,10 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   dump_run_check: [...DUMP, "dump-ai-frames", "ai-usage"],
   series_run_check: ["series-detail", "ai-usage"],
   series_report: ["series-report"],
+  // the corrections review: its list; what a correction writes may show anywhere in the library
+  corrections_scan: ["corrections", "upgrades"],
+  corrections_apply: [...LIBRARY_JOB, "corrections", "audiobooks", "audiobook", "videos", "video"],
+  corrections_undo: [...LIBRARY_JOB, "corrections", "audiobooks", "audiobook", "videos", "video"],
   series_run_check_owner: ["series-detail", "series", "ai-usage"],
   plan_tie_ins: ["plan-tie-ins", "ai-usage"],
   dump_actions: [...DUMP, ...TRASH, "comic"],

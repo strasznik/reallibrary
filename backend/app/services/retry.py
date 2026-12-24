@@ -175,6 +175,9 @@ def preflight(db: Session, job: Job, only_failed: bool = False) -> dict:
                     out["skipped"].append({"id": pid, "reason": comic_skipped[0]["reason"]})
         out["params"]["ids"] = ok
         out["items"] = len(ok)
+    elif job.type in ("corrections_apply", "corrections_undo") and use_failed:
+        out["params"]["ids"] = failed  # each is checked again when it is written (services/corrections.py)
+        out["items"] = len(failed)
     elif job.type == "trash_duplicates":
         groups, n = [], 0
         for g in params.get("groups") or []:

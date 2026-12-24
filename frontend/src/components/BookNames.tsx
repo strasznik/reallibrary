@@ -19,6 +19,7 @@ const SOURCES: Record<string, string> = {
   filename: "file name",
   clean: "title cleanup",
   cycle: "cycle in the titles",
+  correction: "the corrections review",
 };
 
 function sourceLabel(source: string | null): string {

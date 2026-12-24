@@ -11,9 +11,9 @@ from sqlalchemy import select
 from . import maintenance_mode, install_language, iostats, jobs, settings_store, setup_state
 from .compression import ImmutableAssets, TextGZip
 from .http_guards import BodyLimit, SecurityHeaders
-from .api import (admin, articles, audiobooks, auth, books, comics, crosspoint, extras, kosync, library, library_moves,
-                  lists, manage, mcp, now_reading, opds, own_files, plans, podcasts, reader, reading, saved_views,
-                  setup, video_subtitles, video_youtube, videos, watch_later)
+from .api import (admin, articles, audiobooks, auth, books, comics, corrections, crosspoint, extras, kosync, library,
+                  library_moves, lists, manage, mcp, now_reading, opds, own_files, plans, podcasts, reader, reading,
+                  saved_views, setup, video_subtitles, video_youtube, videos, watch_later)
 from .config import APP_NAME, APP_VERSION, get_config
 from .db import create_schema, init_engine, session_scope
 from .models import KIND_ARTBOOK, KIND_COMIC, Library, User
@@ -247,6 +247,18 @@ def bootstrap() -> None:
     _dump_attachments()
     _dump_book_attachments()
     _issn_read()
+    _corrections_after_update()
+
+
+def _corrections_after_update() -> None:
+    """The corrections review (services/corrections.py) looks at the stored values once with the rules of a new
+    version: background work, database only. One setting read on every other start."""
+    from .services import corrections
+
+    try:
+        corrections.queue_if_new()
+    except Exception:  # noqa: BLE001 - a proposal list must never stop the start
+        log.exception("Looking for corrections after an update failed")
 
 
 def _issn_read() -> None:
@@ -753,7 +765,7 @@ for router in (auth.router, library.router, comics.router, manage.router, admin.
                plans.router, kosync.router, crosspoint.router, books.router, reader.router, reading.router,
                audiobooks.router, videos.router, video_subtitles.router, video_youtube.router, own_files.router,
                lists.router, setup.router, library_moves.router, podcasts.router, articles.router,
-               saved_views.router, watch_later.router, mcp.router, mcp.keys_router):  # setup (the first-run wizard)  # audiobooks  # 0.56: books.router (authors, cycles)  # lists
+               saved_views.router, corrections.router, watch_later.router, mcp.router, mcp.keys_router):  # setup (the first-run wizard)  # audiobooks  # 0.56: books.router (authors, cycles)  # lists
     app.include_router(router)
 opds.mount(app)
 

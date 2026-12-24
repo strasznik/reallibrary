@@ -384,6 +384,13 @@ function UpdatesNotice() {
         <NavLink to="/admin/updates">{t("Review")}</NavLink>
       </NoticeBar>
     );
+  if (data.corrections_pending && data.upgrades_pending === 1)
+    return (
+      <NoticeBar id="updates" kind="info">
+        {t("This version reads some stored values better ({n}). Nothing changes until you apply the corrections.", { n: data.corrections_pending })}{" "}
+        <NavLink to={{ pathname: "/admin/tools", hash: "#corrections" }}>{t("Review")}</NavLink>
+      </NoticeBar>
+    );
   return (
     <NoticeBar id="updates" kind="info">
       {t("After the update some comics are missing data the app can fill in.")} <NavLink to="/admin/updates">{t("Fill it in")}</NavLink>

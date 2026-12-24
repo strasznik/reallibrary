@@ -7,6 +7,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     String,
@@ -1452,6 +1453,49 @@ class PublisherFix(Base):
     changes_json: Mapped[str] = mapped_column(Text, default="{}")
     by: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class CorrectionRun(Base):
+    """One "Apply" of the corrections review (services/corrections.py): the applied rows are its ``Correction``s, so the
+    whole run can be undone. ``notes_json``: what was not written or not put back, and why ([{"label", "reason",
+    "undo"}])."""
+
+    __tablename__ = "correction_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(64))
+    by: Mapped[str | None] = mapped_column(String(64))
+    notes_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Correction(Base):
+    """One proposed, refused or applied correction of stored values (services/corrections.py). ``old_json`` /
+    ``new_json``: the fields with their values, keys sorted (compared as text). No foreign key to the corrected row: a
+    row deleted since is left out. Ids are never reused (a page applies "every ticked one up to this id")."""
+
+    __tablename__ = "corrections"
+    __table_args__ = (Index("ix_corrections_status_kind", "status", "kind"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(64))
+    entity: Mapped[str] = mapped_column(String(16))  # comic | series | audiobook | course
+    entity_id: Mapped[int] = mapped_column(Integer)
+    label: Mapped[str] = mapped_column(String(512), default="")
+    old_json: Mapped[str] = mapped_column(Text)
+    new_json: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    sure: Mapped[bool] = mapped_column(Boolean, default=True)  # ticked when the list opens
+    locked_json: Mapped[str] = mapped_column(Text, default="[]")  # its fields the user had locked when it was listed
+    status: Mapped[str] = mapped_column(String(8), default="open")  # open | left | applied | undone
+    # "Leave it", or undone: the same new value is not offered again until the user asks for it
+    refused: Mapped[bool] = mapped_column(Boolean, default=False)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("correction_runs.id", ondelete="CASCADE"), index=True)
+    undo_json: Mapped[str | None] = mapped_column(Text)  # what the undo needs besides the old values
+    by: Mapped[str | None] = mapped_column(String(64))  # who applied or refused it
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
     undone_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 

@@ -101,6 +101,8 @@ def auth_status(db: Session = Depends(get_db), user: User | None = Depends(curre
         "upgrades_pending": upgrades_pending,
         # admins: values found by bulk jobs waiting for review (Admin -> Updates)
         "proposals_pending": proposals_pending,
+        # admins: corrections of stored values to look through (Admin -> Tools; 0 once the task is hidden)
+        "corrections_pending": next((t["count"] for t in tasks if t["key"] == "corrections" and not t["dismissed"]), 0),
         # admins: the AI provider cannot work (expired / revoked ChatGPT sign-in); settings reads only
         "ai_problem": _ai_problem(db) if user and user.is_admin else None,
         # 1.3: admins: a newer release of the app ({"version", "url"}; services/update_check.py, the stored answer)
