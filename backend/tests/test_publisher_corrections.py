@@ -76,7 +76,7 @@ def test_what_contradicts_a_comics_publisher(filed):
     run = [filed(f"Zqwind {i:03d} (2019).cbz", "IDW", series_name="Zqwind") for i in range(1, 12)]
     odd = filed("Zqwind 012 (2019).cbz", "Marvel", series_name="Zqwind")
     guessed = filed("Zqsnow 001 (2019).cbz", "Egmont Polska", series_name="Zqsnow", language_source="default")
-    volumes = {online: (990001, "Dynamite Entertainment"), imprint: (990002, "DC Comics")}
+    volumes = {online: (9700411, "Dynamite Entertainment"), imprint: (9700412, "DC Comics")}
     with session_scope() as db:
         for cid, (volume, name) in volumes.items():
             db.get(Comic, cid).series.cv_volume_id = volume
