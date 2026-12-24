@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, lazyload
 
 from .. import audit, jobs, locks
@@ -1842,9 +1843,44 @@ def list_jobs(limit: Annotated[int, Query(ge=1, le=500)] = 40, db: Session = Dep
 
 
 @router.get("/jobs/active")
-def active_jobs(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    rows = list(db.scalars(select(Job).where(Job.status.in_(["queued", "running"])).order_by(Job.id)))
-    return [_for(user, j) for j in _with_timing(rows, db)]
+def active_jobs(type: Annotated[list[str] | None, Query(max_length=20)] = None, db: Session = Depends(get_db),
+                user: User = Depends(current_user)):
+    """Every running and waiting job, or (without estimates) those of these types."""
+    query = select(Job).where(Job.status.in_(["queued", "running"])).order_by(Job.id)
+    if type:
+        return [_for(user, _job_dict(j)) for j in db.scalars(query.where(Job.type.in_(type)))]
+    return [_for(user, j) for j in _with_timing(list(db.scalars(query)), db)]
+
+
+DOCK_WAITING = 5  # the next waiting jobs the dock names; the others are a number
+DOCK_FINISHED = 4  # the newest ended jobs, with what they said
+DOCK_ENDED = 500
+# a job's end is written a moment after its time: an answer also names those that ended this long before the last one
+DOCK_OVERLAP_S = 30
+
+
+@router.get("/jobs/dock")
+def dock_jobs(since: Annotated[int, Query(ge=0, le=4_102_444_800_000)] = 0, db: Session = Depends(get_db),
+              user: User = Depends(current_user)):
+    """What the jobs dock asks every 2 s on every open page while something runs, the same small answer however long the
+    queue is: the running jobs, the next waiting ones and how many wait, and what ended ``since`` (``now`` of the answer
+    before, milliseconds): [id, type] of each, for the pages to refresh, and the newest of them to show."""
+    now = utcnow()
+    active = select(Job).order_by(Job.id)
+    running = list(db.scalars(active.where(Job.status == "running")))
+    waiting = list(db.scalars(active.where(Job.status == "queued").limit(DOCK_WAITING)))
+    timed = _with_timing(running + waiting, db)
+    ended, finished = [], []
+    if since:
+        cut = datetime.fromtimestamp(since / 1000, timezone.utc).replace(tzinfo=None) - timedelta(seconds=DOCK_OVERLAP_S)
+        newest = select(Job).where(Job.finished_at >= cut).order_by(Job.finished_at.desc(), Job.id.desc())
+        ended = [[i, t] for i, t in db.execute(newest.with_only_columns(Job.id, Job.type).limit(DOCK_ENDED))]
+        finished = [_for(user, _job_dict(j)) for j in db.scalars(newest.limit(DOCK_FINISHED))]
+    return {"now": int(now.replace(tzinfo=timezone.utc).timestamp() * 1000),
+            "running": [_for(user, j) for j in timed[:len(running)]],
+            "waiting": [_for(user, j) for j in timed[len(running):]],
+            "waiting_count": db.scalar(select(func.count(Job.id)).where(Job.status == "queued")) or 0,
+            "ended": ended, "finished": finished}
 
 
 # --- 0.51: "Pause background work" (services/background_pause.py; declared before /jobs/{job_id}) -------------

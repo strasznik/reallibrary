@@ -6960,4 +6960,6 @@ export const pl: Record<string, string> = {
   // following a restore (components/RestoreNotice.tsx)
   "The backup is restored.": "Kopia zapasowa została odtworzona.",
   "The backup was not restored.": "Kopia zapasowa nie została odtworzona.",
+  // the jobs dock (components/JobsDock.tsx)
+  "and {n} more waiting": "i {n} więcej w kolejce",
 };
