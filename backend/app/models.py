@@ -1587,7 +1587,8 @@ class AuthorMerge(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     target_id: Mapped[int] = mapped_column(Integer, index=True)
     source_id: Mapped[int] = mapped_column(Integer)
-    # the source as it was: {name, name_locked, bio, bio_source, aliases: [{key, spelling, source}]}
+    # the source as it was: {name, name_locked, bio, bio_source, aliases: [{key, spelling, source}]}; "bio_given": the
+    # target had no biography and got this one, "target_bio_source": what it had instead
     source_json: Mapped[str] = mapped_column(Text)
     by: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
