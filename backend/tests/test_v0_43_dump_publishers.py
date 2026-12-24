@@ -99,7 +99,7 @@ def test_free_sources_win_over_the_ai(libs, mock_ai):  # noqa: F811
         db.add(pub)
         db.flush()
         db.add(Series(library_id=comics_lib.id, key=series_key("Pubfree Saga"), name="Pubfree Saga",
-                      publisher_id=pub.id))
+                      year=2020, publisher_id=pub.id))  # the run the files are of
         for i in cv_frame:
             db.get(OrganizeItem, i).comic.cv_volume_id = 987654
         db.add(CvCache(key=volume_cache_key(987654), payload=json.dumps({"id": 987654, "name": "Pubcv Saga",

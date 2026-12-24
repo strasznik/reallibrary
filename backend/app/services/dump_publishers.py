@@ -4,8 +4,8 @@ goes to "Unknown Publisher/<series>" on accept (often most Dump comics have none
 After ``dump_analyze`` has made its proposals, the job ``dump_publishers`` (AI lane) takes the frames whose
 proposals still have no publisher, per target library, series key and language (``fingerprint``):
 
-1. the free sources once more: a library series of the same key that has a publisher, the publisher of the
-   ComicVine volume the files are linked to (from the ComicVine cache only, never an API call);
+1. the free sources once more: the publisher of the library series the files join (``organizer.run_publisher``), the
+   publisher of the ComicVine volume the files are linked to (from the ComicVine cache only, never an API call);
 2. then the AI, ``BATCH`` frames per call: series, year, format, language and a few file names; the answer is a
    publisher or null per frame ("null when unsure").
 
@@ -37,8 +37,6 @@ from ..models import (
     Job,
     Library,
     OrganizeItem,
-    Publisher,
-    Series,
 )
 from .publisher_list import is_non_publisher
 
@@ -205,23 +203,11 @@ def _why_no_web(settings: dict) -> str | None:
 # --- the free sources -----------------------------------------------------------------------------------
 
 def library_publisher(db: Session, members: list[tuple[OrganizeItem, Comic]]) -> str | None:
-    """The publisher of a library series of the frame's key (its runs included), the target library first, then
-    the one with the most comics."""
-    from .organizer import _key_of
+    """The publisher of the library series the frame's files join (``organizer.run_publisher``)."""
+    from .organizer import run_publisher
 
     item, comic = members[0]
-    key = _key_of(item, comic)
-    rows = db.execute(
-        select(Series.library_id, Publisher.name, Series.id).join(Publisher, Publisher.id == Series.publisher_id)
-        .join(Library, Library.id == Series.library_id)
-        .where((Series.key == key) | Series.key.like(key + "@%"),
-               Library.is_dump.is_(False), Library.enabled.is_(True))).all()
-    rows = [r for r in rows if r[1] and r[1].strip()]
-    if not rows:
-        return None
-    own = [r for r in rows if r[0] == item.library_id]
-    counts = Counter(r[1] for r in (own or rows))
-    return counts.most_common(1)[0][0]
+    return run_publisher(db, item, comic)
 
 
 def comicvine_publisher(db: Session, members: list[tuple[OrganizeItem, Comic]]) -> str | None:
