@@ -111,13 +111,8 @@ export default function App() {
   // reading progress (and audiobook positions) saved while offline go to the server as soon as it is
   // reachable: when the browser comes back online, and whenever the status call succeeds for a signed-in user
   // (the start, "Try again" after the server was gone - the browser never went offline then -, a refetch on focus).
-  // Audiobook positions are per user: the queue of the signed-in user is the one that is sent,
-  // so the user is set before any flush
-  const userId = status?.user?.id ?? null;
-  const known = !!status;
-  useEffect(() => {
-    if (known) audioOffline.setPositionsUser(userId);
-  }, [known, userId]);
+  // Audiobook positions are per user: the queue of the signed-in user is the one that is sent (sessionUser.ts names
+  // the user before any flush)
   useEffect(() => {
     window.addEventListener("online", flushOfflineQueues);
     return () => window.removeEventListener("online", flushOfflineQueues);
@@ -207,7 +202,8 @@ export default function App() {
     </main>
   );
   return (
-    <UserContext.Provider value={user}>
+    // the key: another account signed in in this tab gets pages of its own, none keeps what the last one had open
+    <UserContext.Provider key={user.id} value={user}>
       <AiProviderChooser>
         <Routes key={lang}>
           <Route path="/login" element={<Navigate to="/" replace />} />

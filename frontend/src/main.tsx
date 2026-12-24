@@ -4,8 +4,10 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { ApiError } from "./api";
 import App from "./App";
+import { setPositionsUser } from "./audioOffline";
 import { listenForPreloadErrors } from "./chunkReload";
 import { ToastProvider } from "./components/Toast";
+import { browserTabs, watchUser } from "./sessionUser";
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -16,6 +18,9 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// another account in this tab starts with an empty cache, and with its own places (audiobooks, offline reading)
+watchUser(queryClient, setPositionsUser, browserTabs());
 
 listenForPreloadErrors(); // 0.45: a chunk gone after a deploy reloads the tab once (chunkReload.ts)
 
