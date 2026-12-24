@@ -6949,4 +6949,5 @@ export const pl: Record<string, string> = {
   "The links were changed in another window while you were writing. Copy what you need from your text, then show the current links.": "Linki zmieniono w innym oknie, gdy trwało pisanie. Skopiuj potrzebny tekst, a potem pokaż aktualne linki.",
   "Show the current links": "Pokaż aktualne linki",
   "Save first: the test uses the saved settings.": "Najpierw zapisz: test używa zapisanych ustawień.",
+  "A price is a number, for example 2.50.": "Cena to liczba, na przykład 2,50.",
 };

@@ -261,7 +261,7 @@ function ComicVineRow({ s, save }: { s: Settings; save: SaveSettings }) {
   const [key, setKey] = useState("");
   const st = s.comicvine_state;
   const until = st?.paused_until ? new Date(st.paused_until * 1000).toLocaleString(locale()) : "";
-  const testKey = () => run(() => api.post("/admin/comicvine/test", { api_key: key || null }), t("The ComicVine key works"));
+  const testKey = () => run(() => api.post("/admin/comicvine/test", { api_key: key.trim() || null }), t("The ComicVine key works"));
   const e = entry("comicvine_api_key");
   return (
     <div className="basic-row">
@@ -287,7 +287,7 @@ function ComicVineRow({ s, save }: { s: Settings; save: SaveSettings }) {
               {s.comicvine_api_key_set ? t("Change key") : t("Add key")}
             </button>
           )}
-          <button className="btn btn-small" onClick={testKey} disabled={!s.comicvine_api_key_set && !key}>
+          <button className="btn btn-small" onClick={testKey} disabled={!s.comicvine_api_key_set && !key.trim()}>
             {t("Test")}
           </button>
         </div>
@@ -297,9 +297,9 @@ function ComicVineRow({ s, save }: { s: Settings; save: SaveSettings }) {
           <input className="grow" type="password" placeholder={t("Paste a new API key")} value={key} onChange={(ev) => setKey(ev.target.value)} autoComplete="off" aria-label={t("ComicVine API key")} />
           <button
             className="btn btn-primary btn-small"
-            disabled={!key}
+            disabled={!key.trim()}
             onClick={async () => {
-              if (!(await save({ comicvine_api_key: key }))) return; // a refused key stays in the field
+              if (!(await save({ comicvine_api_key: key.trim() }))) return; // a refused key stays in the field
               setKey("");
               setChanging(false);
             }}
