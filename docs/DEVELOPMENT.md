@@ -789,6 +789,10 @@ Series keys never change by themselves. When the rule of `series_key` changes, a
 the rows an undo makes a series from, the renames, the magazines kept apart, the answers about creative runs
 (`services/stored_keys.py`). A new place that stores a series key belongs there.
 
+A series id is never given twice (`services/series_ids.py`, a `before_insert` hook): run checks, merges, report groups,
+renames and variant covers keep ids without a foreign key, and SQLite would give the id of a removed newest series to
+the next one. An undo brings a series back under its own id.
+
 ### Library kinds
 
 comic, manga (right to left; collected books are the `manga` format), artbook (no ComicVine, no collected-issue OCR,

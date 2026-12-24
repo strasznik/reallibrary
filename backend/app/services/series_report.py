@@ -160,10 +160,8 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
         edited[cid] = _json_set(text)
         if match and '"choice"' in match:
             picked.add(cid)
-    merged: set[int] = set()
-    for source_id, target_id in db.execute(select(SeriesMerge.source_id, SeriesMerge.target_id).where(
-            SeriesMerge.library_id == library.id, SeriesMerge.undone_at.is_(None))):
-        merged |= {source_id, target_id}
+    merged = set(db.scalars(select(SeriesMerge.target_id).where(SeriesMerge.library_id == library.id,
+                                                                SeriesMerge.undone_at.is_(None))))
     checked = set(db.scalars(select(RunCheck.series_id).where(RunCheck.decided.is_not(None),
                                                               RunCheck.series_id.is_not(None))))
     recs = {r.id: run_match._row_rec(r) for r in rows}

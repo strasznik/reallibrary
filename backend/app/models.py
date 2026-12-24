@@ -762,6 +762,17 @@ def _keep_series_keys(session, _context, _instances) -> None:
 event.listen(Session, "before_flush", _keep_series_keys)
 
 
+def _series_own_id(_mapper, connection, series) -> None:
+    """A new series never gets the id of one that is gone (``services/series_ids.py``)."""
+    if series.id is None:
+        from .services.series_ids import next_id
+
+        series.id = next_id(connection)
+
+
+event.listen(Series, "before_insert", _series_own_id)
+
+
 def _own_places_orphan(session, _context, _instances) -> None:
     """0.90: a comic / series / video course / article / Watch later row deleted orphans its own-notes place (services/own_files.py): ids
     come back, a new row must not find the old notes."""
