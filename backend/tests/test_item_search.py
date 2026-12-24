@@ -142,7 +142,7 @@ def test_an_item_in_the_trash_and_a_deleted_one_are_not_found(shelf, libs):  # n
 
 
 def test_a_write_past_the_session_events_is_seen(shelf):
-    """New and removed rows show in the count; another edit shows once the index is older than its time limit."""
+    """What another program writes shows once the index is older than its time limit."""
     from app.db import get_engine
 
     _items("zzhollow")

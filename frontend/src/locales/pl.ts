@@ -4761,6 +4761,7 @@ export const pl: Record<string, string> = {
   "YouTube is limiting requests (rate limited): try again later": "YouTube ogranicza zapytania (limit): spróbuj później",
   "YouTube is not reachable (network error)": "YouTube jest nieosiągalny (błąd sieci)",
   "Another YouTube request is running: try again in a moment": "Trwa inne zapytanie do YouTube: spróbuj za chwilę",
+  "The library is being read for the search. Try again in a moment.": "Biblioteka jest właśnie wczytywana do wyszukiwarki. Spróbuj ponownie za chwilę.",
   "YouTube did not answer in time": "YouTube nie odpowiedział na czas",
   "yt-dlp gave an answer the app cannot read": "yt-dlp zwrócił odpowiedź, której aplikacja nie umie odczytać",
   "A YouTube link or an 11-character video id": "Link do YouTube albo 11-znakowy identyfikator filmu",
