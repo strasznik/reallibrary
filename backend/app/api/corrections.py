@@ -17,7 +17,7 @@ from ..locks import DumpBusy
 from ..models import Correction, CorrectionRun, User
 from ..security import require_admin
 from ..services import corrections as svc
-from .common import MAX_ID, DbId, IdList, PathId
+from .common import MAX_ID, IdList, PathId
 
 router = APIRouter(prefix="/api/admin/corrections", tags=["corrections"])
 
