@@ -1169,7 +1169,7 @@ def store_pictures(db: Session, a: Article, *, fetcher=None) -> tuple[int, int]:
         fetcher = net_fetch.Fetcher(deadline=time.monotonic() + SAVE_SECONDS)
     try:
         _expect(folder / IMAGES, folder / MD_NAME, folder / JSON_NAME)
-        html, remote = ah.localize(ah.markdown_html(body), pictures, _web_resolver(fetcher, {}, a.url))
+        html, remote = ah.localize(ah.markdown_html(body), pictures, _web_resolver(fetcher, {}, a.url), stored=True)
     finally:
         if own:
             fetcher.close()
