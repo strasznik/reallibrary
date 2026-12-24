@@ -12,7 +12,7 @@ import {
 } from "../corrections";
 import { t } from "../i18n";
 import { refreshLikeJob } from "../jobRefresh";
-import { CREATOR_LABELS, cx, formatLabel, languageLabel } from "../util";
+import { CREATOR_LABELS, cx, dateTime, formatLabel, languageLabel } from "../util";
 import FoldedList from "./FoldedList";
 import { useRun, useToast } from "./Toast";
 
@@ -29,7 +29,7 @@ const WORDS: Words = {
 interface Page { total: number; items: CorrectionRow[] }
 type Result = { run_id: number; done: number; skipped: { label: string; reason: string }[] } | { job_id: number; queued: number };
 
-const when = (at: string) => new Date(at.endsWith("Z") ? at : `${at}Z`).toLocaleString();
+const when = (at: string) => dateTime(at.endsWith("Z") ? at : `${at}Z`);
 
 /** What was changed besides this panel, and what the toast says about it. */
 function useAfter() {

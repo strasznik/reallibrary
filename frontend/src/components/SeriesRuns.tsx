@@ -8,7 +8,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
 import { t } from "../i18n";
-import { cx } from "../util";
+import { cx, dateTime } from "../util";
 import { useRun, useToast } from "./Toast";
 import { ApiError, serverText } from "../api";
 import FoldedList from "./FoldedList";
@@ -197,7 +197,7 @@ export default function SeriesRuns() {
           </button>
         )}
         {data?.running && <span className="muted small">{t("Working…")}</span>}
-        {data?.generated_at && <span className="muted small">{t("Made: {when}", { when: new Date(data.generated_at + (data.generated_at.endsWith("Z") ? "" : "Z")).toLocaleString() })}</span>}
+        {data?.generated_at && <span className="muted small">{t("Made: {when}", { when: dateTime(data.generated_at + (data.generated_at.endsWith("Z") ? "" : "Z")) })}</span>}
       </div>
       {data?.generated_at && (
         <>
