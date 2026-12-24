@@ -208,6 +208,12 @@ def pending(db: Session, ids: list[int] | None = None) -> list[Comic]:
     return list(db.scalars(q.order_by(Comic.path)))
 
 
+def waiting(db: Session) -> bool:
+    """Whether the unzip job has something to do: a ZIP that is gone (deleted outside the app while nothing watches the
+    Dump, or its disk is not there) waits for its file; the job would find nothing, once a minute."""
+    return enabled(db) and any(os.path.exists(comic.path) for comic in pending(db))
+
+
 # --- unpacking ---------------------------------------------------------------------------------------------------
 
 def _plan(zf: zipfile.ZipFile, folder: Path) -> tuple[list[tuple[zipfile.ZipInfo, list[str]]], int]:

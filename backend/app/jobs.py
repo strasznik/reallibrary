@@ -2046,6 +2046,7 @@ def _follow_up(db, changed: bool = True, accepted: list[int] | None = None,
     and the changed Dump files themselves (every batch queued a full pass before: dozens a day in a large library)."""
     db.commit()  # enqueue() uses its own connection; an open write transaction here would lock it out
     s = settings_store.all_settings(db)
+    from .services import unzip
     from .services.ai_fill import ai_first_formats, backing_off, candidates_query, providers_for
 
     from .services.comicvine import cv_match_on, series_descriptions_on
@@ -2067,9 +2068,7 @@ def _follow_up(db, changed: bool = True, accepted: list[int] | None = None,
             enqueue("ai_fill")
     if collected_ready(db):  # 0.45: what the job would do
         enqueue("collected")
-    if s.get("unpack_zips") and db.scalar(select(Comic.id).where(Comic.unpack_status == "pending",
-                                                                  Comic.missing.is_(False),
-                                                                  Comic.trashed.is_(False)).limit(1)):
+    if unzip.waiting(db):
         enqueue("dump_unzip")  # 0.31: Dump ZIPs holding comics or books
     if changed:
         if db.scalar(content_hashes_query().limit(1)):  # e.g. a library switched back on: its comics get theirs
@@ -3657,7 +3656,8 @@ def _dump_unzip(ctx: JobContext, params: dict) -> str:
                 path = Path(comic.path)
                 try:
                     st = os.stat(path)
-                except OSError:
+                except OSError as exc:
+                    file_there(ctx, db, comic, exc)  # the job's result says why it was left
                     continue
                 if still_being_written(st):  # copied over again meanwhile: the scanner reads it once it is quiet
                     note_copying(path, st)
@@ -3748,7 +3748,7 @@ def _queue_unzip() -> None:
     from .services import unzip
 
     with session_scope() as db:
-        due = unzip.enabled(db) and bool(unzip.pending(db))
+        due = unzip.waiting(db)
     if due:
         enqueue("dump_unzip")
 
