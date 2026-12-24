@@ -31,6 +31,8 @@ def _own_kinds(monkeypatch):
     _empty()
     yield
     _empty()
+    with session_scope() as db:  # a video library that is not on disk would take the next file's Dump courses
+        db.execute(delete(Library).where(Library.path.like("/nowhere/%")))
 
 
 def _no_archive(*_a, **_kw):
@@ -213,7 +215,8 @@ def test_a_book_goes_through_the_book_names_tool(libs):  # noqa: F811
         db.add(pdf)
         db.flush()
         bid, pid, sid = book.id, pdf.id, book.series_id
-    _kind([Fix("comic", bid, "qzbook", {"title": "qzbook", "year": 1999}, {"title": "A proper title", "year": 2001}, ""),
+    _kind([Fix("comic", bid, "qzbook", {"title": "qzbook", "year": 1999},
+               {"title": "A proper title", "year": 2001}, ""),
            _title_fix(pid, "qzbook", "A proper title")])
     done = _all_of()
     assert [s["reason"] for s in done["skipped"]] == [corrections.ALREADY]  # its other format had followed
@@ -222,11 +225,16 @@ def test_a_book_goes_through_the_book_names_tool(libs):  # noqa: F811
         assert (book.title, book.year, book.series_name) == ("A proper title", 2001, "A proper title")
         assert (book.series_id, book.series.name) == (sid, "A proper title")  # its series is renamed with it
         assert db.get(Comic, pid).title == "A proper title"  # so is its other format
+    with session_scope() as db:
+        library.lock(db.get(Comic, bid), "edition")
     assert _undo(done["run_id"])["done"] == 1
     with session_scope() as db:
         book = db.get(Comic, bid)
         assert (book.title, book.year, book.series_name, book.series.name) == ("qzbook", 1999, "qzbook", "qzbook")
         assert db.get(Comic, pid).title == "qzbook"
+        assert library.locked_fields(book) == {"edition"}  # the user's own lock; the undo leaves none
+        assert corrections.offer_again(db, [db.scalar(select(Correction.id).where(Correction.entity_id == bid))]) == 1
+    assert _apply([r["id"] for r in _open()])["done"] == 1  # so it can be applied again
 
 
 def test_a_series_name_takes_its_key_and_its_comics_along(libs):  # noqa: F811

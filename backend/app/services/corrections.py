@@ -601,11 +601,13 @@ def _undo_one(db: Session, cid: int, run_id: int) -> tuple | None:
         raise _Skip(LOCKED_SINCE)
     if _now(db, kind, item, fix) != row.new_json:
         raise _Skip(CHANGED_SINCE)
+    held = writes.locks(item)
     if kind is not None and kind.undo is not None and stored.get("own"):
         kind.undo(db, fix)
         comics = _named_comics(row, stored.get("kept"))
     else:
         comics = writes.undo(db, row.entity, item, fix.old, fix.kept or {}, by=row.by)
+    writes.keep_only(item, held)
     db.flush()
     if _now(db, kind, item, fix) != row.old_json:
         raise _Skip(NOT_KEPT)
