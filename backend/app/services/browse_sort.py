@@ -78,8 +78,11 @@ def comic_order(sort: str, ignore_articles: bool = False) -> list:
         return [Comic.added_at.asc(), Comic.id]
     if sort == "title":
         return [by_name(func.coalesce(Comic.title, Comic.series_name), ignore_articles), Comic.number_value, Comic.id]
-    # "series" and anything unknown: series name, number, year
-    return [by_name(Comic.series_name, ignore_articles), Comic.number_value, Comic.year, Comic.id]
+    # "series" and anything unknown: series name, then run by run in the order they began (two runs of one name are never
+    # mixed: #1 of 2010, #1 of 2019, #2 of 2010), then number and year; comics of no series (the Dump) by number
+    began = select(Series.year).where(Series.id == Comic.series_id).scalar_subquery()
+    return [by_name(Comic.series_name, ignore_articles), began.asc().nulls_last(), Comic.series_id,
+            Comic.number_value, Comic.year, Comic.id]
 
 
 def sort_series(items: list[dict], sort: str, found: Sequence[int] | None = None,
