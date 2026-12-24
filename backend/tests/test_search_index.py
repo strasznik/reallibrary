@@ -10,7 +10,7 @@ COMICS, BOOKS, MANGA = 1, 2, 3
 
 def _run(first_id, series_id, name, start, numbers, library=COMICS, **more):
     return [Item(id=first_id + i, library_id=library, series_id=series_id, series=(name,), numbers=(float(n),),
-                 year=start + i, start=start, order=(name.casefold(), series_id, n), **more)
+                 year=start + i, start=start, number=float(n), **more)
             for i, n in enumerate(numbers)]
 
 

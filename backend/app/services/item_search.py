@@ -8,7 +8,10 @@ The index is made of database columns only (no file is read) at the first search
 notes which rows a commit changed (``_after_flush``: an item or its series, only when a searched column changed) and
 the next search reads just those again; a bulk or text statement on the two tables makes it compare every row. The
 safety net for a write no event sees: the number and the newest id of the items and series on every search, and a
-comparison of every row once the index is older than ``TTL`` seconds. Single process, as ``home_cache``."""
+comparison of every row once the index is older than ``TTL`` seconds. Single process, as ``home_cache``.
+
+One request at a time reads the database into the index. The others go on searching what is there meanwhile; they wait
+only for rows that are known to have changed, and for the first index of all."""
 
 from __future__ import annotations
 
@@ -28,9 +31,9 @@ from sqlalchemy.sql.elements import TextClause
 from ..models import Comic, Library, Series
 from . import isbn, number_range
 from .search_index import Item, WordIndex
-from .sort_names import sort_key
 
 TTL = 300.0
+CHUNK = 250  # rows read at a time
 FLAG = "item_search_changed"  # Session.info: the rows this session changed, not committed yet
 _TABLES = {"comics", "series", "libraries"}
 _TEXT_WRITE = re.compile(r"\b(insert|update|delete|replace)\b[^;]*\b(" + "|".join(sorted(_TABLES)) + r")\b", re.IGNORECASE)
@@ -52,6 +55,9 @@ class _Changes:
     series: set[int] = field(default_factory=set)
     everything: bool = False
 
+    def __bool__(self) -> bool:
+        return self.everything or bool(self.items or self.series)
+
     def add(self, other: _Changes) -> None:
         self.items |= other.items
         self.series |= other.series
@@ -70,28 +76,49 @@ class _Kept:
     """The one index of this process."""
 
     def __init__(self) -> None:
-        self.lock = threading.RLock()
+        self.reading = threading.Lock()  # held by the one request that reads the database into the index
+        self.lock = threading.RLock()  # held for a moment: to search the index, to change some items of it
         self.index = WordIndex()
-        self.rows: dict[int, int] = {}  # comic id -> hash of the row its words come from
-        self.changes = _Changes(everything=True)
+        self.changes = _Changes(everything=True)  # still to be read
+        self.owed = _Changes()  # being read now
         self.bind = None  # the database it was read from
         self.counted: tuple = ()
         self.read_at = 0.0
 
     def forget(self) -> None:
-        with self.lock:
-            self.changes.everything = True
+        self.note(_Changes(everything=True))
 
     def note(self, changes: _Changes) -> None:
         with self.lock:
             self.changes.add(changes)
 
+    def _settled(self, bind) -> bool:
+        """Everything known to have changed is in the index."""
+        with self.lock:
+            return self.bind is bind and not self.changes and not self.owed
+
     def fresh(self, db: Session) -> WordIndex:
-        """The index as the database is now (called under the lock)."""
+        """The index as the database is now. Whoever had to wait for another request takes what that one has read: a
+        connection of its own for each of them would use up the pool."""
         bind = db.get_bind()
-        todo, self.changes = self.changes, _Changes()
-        if self.bind is not bind:
-            self.index, self.rows, self.bind, todo.everything = WordIndex(), {}, bind, True
+        first = self.reading.acquire(blocking=False)
+        if not first:
+            if self._settled(bind):
+                return self.index
+            self.reading.acquire()
+        try:
+            if first or not self._settled(bind):
+                self._refresh(bind)
+            return self.index
+        finally:
+            self.reading.release()
+
+    def _refresh(self, bind) -> None:
+        with self.lock:
+            if self.bind is not bind:
+                self.index, self.bind, self.changes = WordIndex(), bind, _Changes(everything=True)
+            todo, self.changes = self.changes, _Changes()
+            self.owed = todo
         try:
             with Session(bind=bind) as own:  # the request's session may hold an older snapshot of the database
                 counted = (*own.execute(select(func.count(Comic.id), func.max(Comic.id))).one(),
@@ -109,24 +136,28 @@ class _Kept:
                         self._read(own, None)
                 self.counted = counted
         except BaseException:
-            self.changes.add(todo)
+            self.note(todo)
             raise
-        return self.index
+        finally:
+            self.owed = _Changes()
 
     def _read(self, db: Session, ids: set[int] | None) -> None:
+        index = self.index
         q = select(*_COLUMNS).outerjoin(Series, Series.id == Comic.series_id).where(
-            Comic.missing.is_(False), Comic.book_id.is_(None))
-        wanted = self.rows.keys() if ids is None else ids
-        gone = set(wanted)
-        for row in db.execute(q if ids is None else q.where(id_in(Comic.id, ids))):
-            gone.discard(row.id)
-            stamp = hash(tuple(row))
-            if self.rows.get(row.id) != stamp:
-                self.index.put(_item(*row))
-                self.rows[row.id] = stamp
-        for item_id in gone:
-            self.index.drop(item_id)
-            self.rows.pop(item_id, None)
+            Comic.missing.is_(False), Comic.book_id.is_(None)).execution_options(yield_per=CHUNK)
+        gone = set(index if ids is None else ids)
+        for rows in db.execute(q if ids is None else q.where(id_in(Comic.id, ids))).partitions():
+            gone.difference_update(row.id for row in rows)
+            stamps = ((row, hash(tuple(row))) for row in rows)
+            changed = [_item(*row, stamp) for row, stamp in stamps if index.stamp(row.id) != stamp]
+            with self.lock:
+                for item in changed:
+                    index.put(item)
+        with self.lock:
+            for item_id in gone:
+                index.drop(item_id)
+        if index.worn:
+            self.index = index.tidied()
 
 
 _kept = _Kept()
@@ -142,7 +173,7 @@ def _people(creators_json: str | None) -> tuple[str, ...]:
 
 
 def _item(item_id, library_id, series_id, series_name, own_name, start, title, number, value, last, year, fmt,
-          publisher, creators_json, file_name) -> Item:
+          publisher, creators_json, file_name, stamp) -> Item:
     words, place = _FORMATS.get(fmt, ("", 0))
     leading = _LEADING_NUMBER.search(number or "")
     numbers = {abs(value)} if value is not None else set()
@@ -150,13 +181,11 @@ def _item(item_id, library_id, series_id, series_name, own_name, start, title, n
         numbers.add(float(leading.group()))
     if last:  # chapters 1 to 10 in one file: each of them finds it
         numbers.update(map(float, number_range.whole_numbers(SimpleNamespace(number_value=value, number_last=last))))
-    name = own_name or series_name or ""
     return Item(
         id=item_id, library_id=library_id, series_id=series_id,
         series=tuple(dict.fromkeys(n for n in (own_name, series_name) if n)), title=title or "",
         people=_people(creators_json), other=tuple(t for t in (publisher, file_name, words) if t),
-        numbers=tuple(numbers), year=year, start=start,
-        order=(sort_key(name), series_id or 0, value is None, value or 0, place, year or 9999))
+        numbers=tuple(numbers), year=year, start=start, number=value, place=place, stamp=stamp)
 
 
 def id_in(column, ids: Iterable[int]) -> ColumnElement[bool]:
@@ -189,8 +218,9 @@ def find(db: Session, text: str | None, libraries: Collection[int] | None = None
     first = [] if exact is None else db.execute(
         select(Comic.id, Comic.series_id).where(and_(exact, Comic.missing.is_(False), Comic.book_id.is_(None),
                                                      Comic.library_id.in_(libraries))).order_by(Comic.id)).all()
+    index = _kept.fresh(db)
     with _kept.lock:
-        hits = _kept.fresh(db).search(text, libraries, similar=similar and not first)
+        hits = index.search(text, libraries, similar=similar and not first)
     if not first:
         return Found(hits.items, hits.series, hits.named, hits.similar)
     return Found(tuple(dict.fromkeys([*(r.id for r in first), *hits.items])),

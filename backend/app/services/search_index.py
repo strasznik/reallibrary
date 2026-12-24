@@ -20,25 +20,33 @@ file name, a whole word before a part of one. Then the oldest run, its items by 
 
 **Similar items.** Only when nothing matches at all: names with one slip of the keys (two in a word of nine letters or
 more), then the same without the words too short to hold a slip ("civil var ii" next to two longer words), then without
-the numbers. ``Hits.similar`` says so, and whoever shows them says it to the user."""
+the numbers. ``Hits.similar`` says so, and whoever shows them says it to the user.
+
+**Memory.** A big library has a hundred thousand items and stands on a small machine, so the index keeps the words, not
+the texts: every word once with the slots of its items (a plain number when one item has it), and of an item only what
+the order of the answer needs, in columns. An item that changes gets a new slot; its old one is dead and the words of
+it stay behind until ``tidied`` makes a copy without them."""
 
 from __future__ import annotations
 
+import math
 import re
 from array import array
 from bisect import bisect_left
 from collections import OrderedDict, defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import NamedTuple
 
+from .sort_names import sort_key
 from .word_forms import MIN_STEM, fold, word_match
 
 MAX_QUERY = 200  # characters of the search text that count
 MAX_WORDS = 12  # words of it
 MIN_PART = 3  # letters of a word that is looked for inside other words
 MIN_SLIP, TWO_SLIPS = 4, 9  # letters of a word that may hold one slip, two slips
-KEPT = 32  # answers kept until the index changes
+KEPT, KEPT_IDS = 32, 100_000  # answers kept until the index changes, and the ids in them
 
 # where a word stands: added to the cost of the match
 SERIES, TITLE, PERSON, OTHER = 0, 1, 2, 7
@@ -46,11 +54,13 @@ SERIES, TITLE, PERSON, OTHER = 0, 1, 2, 7
 SAME, BEGINS, FORM, PART, SLIP = 0, 1, 2, 3, 4
 IN_NAME = 2  # a number in the name (the item's own number costs 0, its year 1, the year of its series 2)
 
+DEAD = -1  # the library of a slot whose item was changed or dropped
+
 _POSSESSIVE = re.compile(r"(?<=\w)['’`´]s\b", re.IGNORECASE)
-_APOSTROPHE = re.compile(r"['’`´]")  # "O'Hara" is one word
+_NO_APOSTROPHES = str.maketrans("", "", "'’`´")  # "O'Hara" is one word
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _TOKEN = re.compile(r"\d+(?:[.,]\d+)?|[^\W\d_]+")
-_GROUPED = re.compile(r"\d+(?:[.,]\d+)+")
+_GROUPED, _GROUP = re.compile(r"\d+(?:[.,]\d+)+"), re.compile(r"[.,]\d")
 _UNSPACED = re.compile("[฀-໿぀-ヿ㐀-䶿一-鿿豈-﫿]")  # Thai, Lao, Japanese, Chinese
 
 
@@ -61,11 +71,21 @@ def _numeral(token: str) -> str:
     return (whole.lstrip("0") or "0") + (f".{rest}" if rest else "")
 
 
-@lru_cache(maxsize=8192)  # series, people and publishers repeat from item to item
 def tokens(text: str) -> tuple[str, ...]:
     """The words and numbers of a text, folded: "Ender's Game, vol. 02" -> ("ender", "game", "vol", "2")."""
-    text = _APOSTROPHE.sub("", _THOUSANDS.sub("", _POSSESSIVE.sub("", fold(text))))
-    return tuple(_numeral(t) if t[0].isdigit() else t for t in _TOKEN.findall(text))
+    text = fold(text)
+    marked = _has_apostrophe(text)  # every pattern costs time, and an index reads a hundred thousand file names
+    if marked:
+        text = _POSSESSIVE.sub("", text)
+    if "," in text:
+        text = _THOUSANDS.sub("", text)
+    if marked:
+        text = text.translate(_NO_APOSTROPHES)
+    return tuple([_numeral(t) if t[0].isdigit() else t for t in _TOKEN.findall(text)])
+
+
+def _has_apostrophe(text: str) -> bool:
+    return "'" in text or "’" in text or "`" in text or "´" in text
 
 
 @lru_cache(maxsize=2)
@@ -96,19 +116,19 @@ class Query:
 
 
 class Name:
-    """A series name or a title: its words, and the forms whole names are compared in."""
+    """A series name: its words without the little ones (with a space between them), the forms whole names are
+    compared in and its place in an alphabetical list. One for all the items of the series."""
 
-    __slots__ = ("words", "whole", "bare")
+    __slots__ = ("words", "whole", "bare", "sort")
 
-    def __init__(self, words: tuple[str, ...]):
-        skip = _word_list("search_skip_words")
-        self.words = tuple(w for w in words if w not in skip) or words
-        self.whole = "".join(words)
-        self.bare = "".join(self.words)  # without the little words
+    def __init__(self, text: str):
+        found, _, joined = _known(text, SERIES)
+        self.words = " ".join(_telling(found))
+        self.whole, self.bare = _forms(found, joined)
+        self.sort = sort_key.__wrapped__(text)  # past its cache: this is the one place that keeps it
 
 
-@dataclass(frozen=True)
-class Item:
+class Item(NamedTuple):
     """One item as the index takes it."""
 
     id: int
@@ -118,17 +138,32 @@ class Item:
     title: str = ""
     people: tuple[str, ...] = ()
     other: tuple[str, ...] = ()  # publisher, file name, kind of volume
-    numbers: tuple[float, ...] = ()
+    numbers: tuple[float, ...] = ()  # every number that asks for it
     year: int | None = None
     start: int | None = None  # the year its series began
-    order: tuple = ()  # its place among items that match equally well (inside one run)
+    number: float | None = None  # its place in its run
+    place: int = 0  # its place among the items of that number
+    stamp: int = 0  # by what the caller knows that the item changed (``WordIndex.stamp``)
 
 
-class _Entry:
-    __slots__ = ("item", "series", "title")
+class _Columns:
+    """What an answer needs of the items, one column for each thing, a slot in each for every item."""
 
-    def __init__(self, item: Item, series: Name, title: Name):
-        self.item, self.series, self.title = item, series, title
+    __slots__ = ("id", "library", "series", "start", "number", "place", "year", "stamp", "name", "whole", "bare", "all")
+
+    def __init__(self) -> None:
+        self.id, self.library, self.series = array("q"), array("q"), array("q")
+        self.start, self.number, self.place, self.year = array("q"), array("d"), array("q"), array("q")
+        self.stamp = array("q")
+        self.name: list[Name] = []
+        self.whole: list[str] = []  # the title written together, and without the little words
+        self.bare: list[str] = []
+        self.all = (self.id, self.library, self.series, self.start, self.number, self.place, self.year, self.stamp,
+                    self.name, self.whole, self.bare)
+
+    def add(self, values: Iterable) -> None:
+        for column, value in zip(self.all, values):
+            column.append(value)
 
 
 @dataclass(frozen=True)
@@ -137,6 +172,19 @@ class Hits:
     series: tuple[int, ...] = ()  # series ids, the best match first
     named: frozenset[int] = frozenset()  # of these, the ones whose own name has every word
     similar: bool = False  # nothing is spelled as typed: these resemble it
+
+
+def _telling(words: tuple[str, ...]) -> tuple[str, ...]:
+    """The words without the little ones (all of them when there are no others)."""
+    skip = _word_list("search_skip_words")
+    return tuple(w for w in words if w not in skip) or words
+
+
+def _forms(words: tuple[str, ...], joined: tuple[str, ...]) -> tuple[str, str]:
+    """The words written together, and without the little ones; the same text object where the index has it already."""
+    whole, bare = "".join(words), "".join(_telling(words))
+    whole = next((w for w in joined if w == whole), whole)
+    return whole, whole if bare == whole else bare
 
 
 def _together(words: tuple[str, ...]) -> Iterable[str]:
@@ -178,97 +226,148 @@ def slips(a: str, b: str, most: int) -> bool:
     return row[-1] <= most
 
 
+def _read(text: str, place: int) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """The words of a text that stands in this place, the parts of its numbers, and what is written together."""
+    words = tokens(text)
+    if place == PERSON:
+        joined = _initials(words)
+    elif place < PERSON:
+        joined = [*_together(words), *(w + "s" for w in _owners(text))]
+    else:
+        joined = ()
+    return words, tuple(_digit_groups(text)), tuple(joined)
+
+
+_known = lru_cache(maxsize=2048)(_read)  # for what repeats from item to item: series, people, publishers
+
+
+def _postings(table: dict, key: str | float) -> Collection[int]:
+    have = table.get(key, ())
+    return (have,) if type(have) is int else have
+
+
 class WordIndex:
     """The items' words. ``put`` and ``drop`` change single items; ``search`` answers. Not thread-safe by itself."""
 
     def __init__(self) -> None:
-        self._entries: dict[int, _Entry] = {}
-        # word -> the items that hold it, as item id * 8 + where (SERIES ... OTHER)
-        self._words: defaultdict[str, array] = defaultdict(lambda: array("q"))
-        self._together: defaultdict[str, array] = defaultdict(lambda: array("q"))  # neighbouring words as one
-        self._numbers: defaultdict[float, array] = defaultdict(lambda: array("q"))  # own number, year, start: 0, 1, 2
+        self._slots: dict[int, int] = {}  # item id -> its slot in the columns
+        self._rows = _Columns()
         self._names: dict[str, Name] = {}
-        self._sorted: dict[str, list[str]] | None = None  # the words in order, made when a search needs them
-        self._blob = ""
-        self._by_length: dict[int, list[str]] = {}
+        # word -> where it stands, as slot * 8 + place (SERIES ... OTHER): one number, or an array of them
+        self._words: dict[str, int | array] = {}
+        self._together: dict[str, int | array] = {}  # neighbouring words as one
+        self._numbers: dict[float, int | array] = {}  # own number, year, start: 0, 1, 2
+        # what a search looks through: the words in order, all of them in one text, by their length
+        self._new: dict[str, list[str]] = {"words": [], "together": []}  # not in there yet
+        self._sorted: dict[str, list[str]] = {"words": [], "together": []}
+        self._blob = "\n"
+        self._by_length: dict[int, list[str]] | None = None
         self._answers: OrderedDict[tuple, Hits] = OrderedDict()
 
     def __len__(self) -> int:
-        return len(self._entries)
+        return len(self._slots)
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self._slots)
+
+    def stamp(self, item_id: int) -> int | None:
+        """The stamp the item was put with, None when it is not here."""
+        slot = self._slots.get(item_id)
+        return None if slot is None else self._rows.stamp[slot]
 
     def of_series(self, series_ids: Collection[int]) -> list[int]:
-        return [i for i, e in self._entries.items() if e.item.series_id in series_ids]
+        series = self._rows.series
+        return [i for i, slot in self._slots.items() if series[slot] in series_ids]
 
     # --- filling ---------------------------------------------------------------------------------------------------
 
-    def _name(self, text: str) -> Name:
-        name = self._names.get(text)
-        if name is None:
-            name = self._names[text] = Name(tokens(text))
-        return name
-
     @staticmethod
-    def _places(item: Item) -> tuple[dict[str, int], dict[str, int], dict[float, int]]:
+    def _places(item: Item, title: tuple[tuple[str, ...], ...]) -> tuple[dict[str, int], dict[str, int], dict[float, int]]:
         """Every word of the item with the best place it stands in; the same for words written together, numbers."""
+        texts = [(OTHER, _read(text, OTHER)) for text in item.other]
+        texts += [(PERSON, _known(text, PERSON)) for text in item.people]
+        texts.append((TITLE, title))
+        texts += [(SERIES, _known(text, SERIES)) for text in item.series]
         words: dict[str, int] = {}
         together: dict[str, int] = {}
-        for place, texts in ((SERIES, item.series), (TITLE, (item.title,)), (PERSON, item.people), (OTHER, item.other)):
-            for text in texts:
-                found = tokens(text)
-                for w in (*found, *_digit_groups(text)):
-                    words.setdefault(w, place)
-                if place == PERSON:
-                    joined = _initials(found)
-                elif place < PERSON:
-                    joined = [*_together(found), *(w + "s" for w in _owners(text))]
-                else:
-                    joined = ()
-                for w in joined:
-                    together.setdefault(w, place)
-        numbers: dict[float, int] = {}
-        for value in item.numbers:
-            numbers.setdefault(float(value), 0)
-        if item.year:
-            numbers.setdefault(float(item.year), 1)
-        if item.start:
-            numbers.setdefault(float(item.start), 2)
+        for place, (found, parts, joined) in texts:  # the best place comes last and stays
+            words.update(dict.fromkeys(found, place))
+            words.update(dict.fromkeys(parts, place))
+            together.update(dict.fromkeys(joined, place))
+        numbers = {float(value): 2 for value in (item.start,) if value}
+        numbers.update({float(value): 1 for value in (item.year,) if value})
+        numbers.update({float(value): 0 for value in item.numbers})
         return words, together, numbers
 
     def put(self, item: Item) -> None:
         self.drop(item.id)
-        series = self._name(item.series[0] if item.series else "")
-        self._entries[item.id] = _Entry(item, series, self._name(item.title))
-        for table, places in zip((self._words, self._together, self._numbers), self._places(item)):
+        slot = self._slots[item.id] = len(self._rows.id)
+        text = item.series[0] if item.series else ""
+        name = self._names.get(text)
+        if name is None:
+            name = self._names[text] = Name(text)
+        title = _read(item.title, TITLE)
+        self._rows.add((item.id, item.library_id, item.series_id or 0, item.start or item.year or 9999,
+                        math.inf if item.number is None else item.number, item.place, item.year or 9999, item.stamp,
+                        name, *_forms(title[0], title[2])))
+        tables = zip((self._words, self._together, self._numbers), (*self._new.values(), []), self._places(item, title))
+        for table, new, places in tables:
             for key, place in places.items():
-                table[key].append(item.id * 8 + place)
-        self._changed()
-
-    def drop(self, item_id: int) -> None:
-        entry = self._entries.pop(item_id, None)
-        if entry is None:
-            return
-        for table, places in zip((self._words, self._together, self._numbers), self._places(entry.item)):
-            for key, place in places.items():
-                table[key].remove(item_id * 8 + place)
-                if not table[key]:
-                    del table[key]
-        self._changed()
-
-    def _changed(self) -> None:
-        self._sorted = None
+                have = table.get(key)
+                if have is None:
+                    table[key] = slot * 8 + place
+                    new.append(key)
+                elif type(have) is int:
+                    table[key] = array("I", (have, slot * 8 + place))
+                else:
+                    have.append(slot * 8 + place)
         self._answers.clear()
 
-    def _prepare(self) -> None:
-        if self._sorted is not None:
+    def drop(self, item_id: int) -> None:
+        slot = self._slots.pop(item_id, None)
+        if slot is None:
             return
-        words = sorted(w for w in self._words if w[0].isalpha())
-        self._sorted = {"words": words, "together": sorted(self._together)}
-        self._blob = "\n" + "\n".join(words) + "\n"
-        self._by_length = defaultdict(list)
-        for table in (self._words, self._together):
-            for w, places in table.items():
-                if len(w) >= MIN_SLIP and w[0].isalpha() and any(p & 7 <= PERSON for p in places):
-                    self._by_length[len(w)].append(w)
+        self._rows.library[slot] = DEAD
+        self._answers.clear()
+        if not self._slots:
+            self.__init__()
+
+    @property
+    def worn(self) -> bool:
+        """So many items were changed or dropped that a ``tidied`` copy is worth its time."""
+        return len(self._rows.id) > 1000 + len(self._slots) * 5 // 4
+
+    def tidied(self) -> WordIndex:
+        """A copy without what the changed and dropped items left behind. This one can answer meanwhile."""
+        new = WordIndex()
+        moved: list[int | None] = [None] * len(self._rows.id)
+        for slot in sorted(self._slots.values()):
+            moved[slot] = new._slots[self._rows.id[slot]] = len(new._slots)
+            new._rows.add(column[slot] for column in self._rows.all)
+        used = set(map(id, new._rows.name))
+        new._names = {text: name for text, name in self._names.items() if id(name) in used}
+        for which in ("_words", "_together", "_numbers"):
+            table = getattr(new, which)
+            for key in getattr(self, which):
+                kept = [moved[p >> 3] * 8 + (p & 7) for p in _postings(getattr(self, which), key)
+                        if moved[p >> 3] is not None]
+                if kept:
+                    table[key] = kept[0] if len(kept) == 1 else array("I", kept)
+        new._new = {"words": list(new._words), "together": list(new._together)}
+        return new
+
+    def _prepare(self) -> None:
+        """Takes the words that came since the last search into what a search looks through."""
+        for which, new in self._new.items():
+            if not new:
+                continue
+            words = [w for w in new if which == "together" or w[0].isalpha()]
+            new.clear()
+            self._sorted[which] += words
+            self._sorted[which].sort()
+            if which == "words":
+                self._blob += "\n".join([*words, ""])
+            self._by_length = None
 
     # --- searching -------------------------------------------------------------------------------------------------
 
@@ -298,29 +397,31 @@ class WordIndex:
                 break
             done.add((words, slip))
         self._answers[key] = hits
-        while len(self._answers) > KEPT:
+        while len(self._answers) > KEPT or (len(self._answers) > 1
+                                            and sum(len(h.items) for h in self._answers.values()) > KEPT_IDS):
             self._answers.popitem(last=False)
         return hits
 
     def _match(self, words: tuple[str, ...], libraries: frozenset[int] | None, slip: bool) -> dict[int, tuple[int, bool]]:
-        """item id -> (cost, whether a word stands in its name, title or people) of the items that have every word."""
+        """slot -> (cost, whether a word stands in the name, title or people) of the items that have every word."""
         found: dict[int, tuple[int, bool]] = {}
+        library = self._rows.library
         for reading in self._readings(words):
             parts = sorted(((w[0].isdigit(), self._places_of(w, w == reading[-1], slip)) for w in reading),
                            key=lambda part: len(part[1]))
-            for item_id, first in parts[0][1].items():
-                if libraries is not None and self._entries[item_id].item.library_id not in libraries:
+            for slot, first in parts[0][1].items():
+                if library[slot] == DEAD or (libraries is not None and library[slot] not in libraries):
                     continue
                 cost, named = first, first < OTHER and not parts[0][0]
                 for number, places in parts[1:]:
-                    more = places.get(item_id)
+                    more = places.get(slot)
                     if more is None:
                         break
                     cost += more
                     named = named or (more < OTHER and not number)
                 else:
-                    if item_id not in found or (cost, not named) < (found[item_id][0], not found[item_id][1]):
-                        found[item_id] = (cost, named)
+                    if slot not in found or (cost, not named) < (found[slot][0], not found[slot][1]):
+                        found[slot] = (cost, named)
         return found
 
     def _readings(self, words: tuple[str, ...]) -> Iterable[tuple[str, ...]]:
@@ -331,39 +432,46 @@ class WordIndex:
                 yield (*words[:i], a + b, *words[i + 2:])
 
     def _places_of(self, word: str, last: bool, slip: bool) -> dict[int, int]:
-        """item id -> the cost of the best match of one word (``last``: the one the user may still be typing)."""
+        """slot -> the cost of the best match of one word (``last``: the one the user may still be typing)."""
         out: dict[int, int] = {}
+        done: set[str] = set()  # the cheapest match is looked for first: what it found is not read again
 
-        def add(places: array | None, cost: int) -> None:
-            for p in places or ():
-                item_id, total = p >> 3, (p & 7) + cost
-                if total < out.get(item_id, 99):
-                    out[item_id] = total
+        def add(which: str, w: str, cost: int, within: int = OTHER) -> None:
+            if which + w in done:
+                return
+            done.add(which + w)
+            places = _postings(self._words if which == "words" else self._together, w)
+            if not out and within == OTHER:
+                out.update({p >> 3: (p & 7) + cost for p in places})
+                return
+            for p in places:
+                slot, place = p >> 3, p & 7
+                if place <= within and place + cost < out.get(slot, 99):
+                    out[slot] = place + cost
 
         if word[0].isdigit():
-            add(self._numbers.get(float(word)), 0)
-            for p in self._words.get(word, ()):  # in a file name only a long number says something
-                if p & 7 < OTHER or len(word) >= 4:
-                    add(array("q", (p,)), IN_NAME)
+            out.update({p >> 3: p & 7 for p in _postings(self._numbers, float(word))})
+            for p in _postings(self._words, word):  # in a file name only a long number says something
+                if (p & 7 < OTHER or len(word) >= 4) and (p & 7) + IN_NAME < out.get(p >> 3, 99):
+                    out[p >> 3] = (p & 7) + IN_NAME
             return out
-        add(self._words.get(word), SAME)
-        add(self._together.get(word), SAME)
+        add("words", word, SAME)
+        add("together", word, SAME)
         if len(word) > 1 or last:
-            for w in self._beginning("words", word):
-                add(self._words[w], BEGINS)
-            for w in self._beginning("together", word):
-                add(self._together[w], BEGINS)
+            for which in ("words", "together"):
+                for w in self._beginning(which, word):
+                    add(which, w, BEGINS)
         if len(word) >= MIN_STEM:
             for w in self._beginning("words", word[:MIN_STEM]):
                 if word_match(word, w):
-                    add(self._words[w], FORM)
+                    add("words", w, FORM)
         if len(word) >= MIN_PART or _UNSPACED.search(word):
             for w in self._holding(word):
-                add(self._words[w], PART)
+                add("words", w, PART)
         if slip and len(word) >= MIN_SLIP:
             for w in self._near(word):
-                for table in (self._words, self._together):
-                    add(array("q", (p for p in table.get(w, ()) if p & 7 <= PERSON)), SLIP)
+                add("words", w, SLIP, PERSON)
+                add("together", w, SLIP, PERSON)
         return out
 
     def _beginning(self, which: str, start: str) -> Iterable[str]:
@@ -389,6 +497,12 @@ class WordIndex:
         cuts = [len(word) * i // count for i in range(count + 1)]
         pieces = [(word[a:b], a) for a, b in zip(cuts, cuts[1:]) if a < b]
         letters = set(word)
+        if self._by_length is None:
+            self._by_length = defaultdict(list)
+            for words in self._sorted.values():
+                for w in words:
+                    if len(w) >= MIN_SLIP and w[0].isalpha():
+                        self._by_length[len(w)].append(w)
         for length in range(len(word) - most, len(word) + most + 1):
             for w in self._by_length.get(length, ()):
                 if len(letters.difference(w)) <= most \
@@ -400,61 +514,64 @@ class WordIndex:
 
     def _order(self, q: Query, found: dict[int, tuple[int, bool]], similar: bool) -> Hits:
         letters = [w for w in q.words if not w[0].isdigit()] or list(q.words)
-        numbers = {float(w) for w in q.words if w[0].isdigit()}
         full, name_only = "".join(q.words), "".join(letters)
-        steps: dict[int, int] = {}
-        missing: dict[int, tuple[int, int]] = {}
+        # the items whose own number was typed
+        own = {p >> 3 for w in q.words if w[0].isdigit() for p in _postings(self._numbers, float(w)) if not p & 7}
 
-        def step(name: Name) -> int:
+        def step(whole: str, bare: str) -> int:
             """0: the name is what was typed; 1: without the numbers; 2: it begins with it; 3: neither."""
-            got = steps.get(id(name))
-            if got is None:
-                got = steps[id(name)] = (0 if name.whole and (name.whole == q.typed or name.bare == full)
-                                         else 1 if name.bare == name_only
-                                         else 2 if name.bare.startswith(name_only) or name.whole.startswith(q.typed)
-                                         else 3)
-            return got
+            if not whole:
+                return 3
+            if whole == q.typed or bare == full:
+                return 0
+            return 1 if bare == name_only else 2 if bare.startswith(name_only) or whole.startswith(q.typed) else 3
 
         def words_left(name: Name) -> tuple[int, int]:
             """(typed words the name does not have, words of the name that were not typed)."""
-            got = missing.get(id(name))
-            if got is None:
-                hit = [[w for w in name.words if w.startswith(x) or word_match(x, w)] for x in letters]
-                got = missing[id(name)] = (sum(1 for h in hit if not h),
-                                           len(name.words) - len({w for h in hit for w in h}))
-            return got
+            words = name.words.split()
+            hit = [[w for w in words if w.startswith(x) or word_match(x, w)] for x in letters]
+            return sum(1 for h in hit if not h), len(words) - len({w for h in hit for w in h})
 
-        rows, series = [], {}
-        for item_id, (cost, named) in found.items():
-            e = self._entries[item_id]
-            of_series, of_title = step(e.series), step(e.title)
-            if 0 in (of_series, of_title):
+        of_names: dict[Name, tuple[int, int, int]] = {}
+        items, series = [], {}
+        id_, _, series_, start, number, place, year, _, name, whole, bare = self._rows.all
+        for slot, (cost, named) in found.items():
+            its_name = name[slot]
+            of_name = of_names.get(its_name)
+            if of_name is None:
+                of_name = of_names[its_name] = (step(its_name.whole, its_name.bare), *words_left(its_name))
+            of_series, missing, more = of_name
+            of_title = step(whole[slot], bare[slot])
+            if of_series == 0 or of_title == 0:
                 rank = 0
             elif of_series == 1:
-                rank = 0 if numbers & set(e.item.numbers) else 1
+                rank = 0 if slot in own else 1
             else:
-                rank = 2 if of_series == 2 or of_title in (1, 2) else 3
-            start = e.item.start or e.item.year or 9999
-            rows.append(((rank, cost, words_left(e.series)[1], start, e.item.order, item_id), item_id))
-            sid = e.item.series_id
-            if sid is None or not (named or of_series == 0 or of_title == 0):
+                rank = 2 if of_series == 2 or of_title < 3 else 3
+            sid = series_[slot]
+            order = (start[slot], its_name.sort, sid, number[slot], place[slot], year[slot])
+            items.append((rank, cost, more, order, id_[slot]))
+            if not sid or not (named or of_series == 0 or of_title == 0):
                 continue  # a series is no answer because its publisher or a file name has the word
-            left = words_left(e.series)
-            place = (of_series, left[0], cost, left[1], start, e.item.order, sid)
-            if sid not in series or place < series[sid]:
-                series[sid] = place
-        rows.sort()
-        return Hits(tuple(i for _, i in rows), tuple(sorted(series, key=series.get)),
-                    frozenset(sid for sid, place in series.items() if place[0] == 0 or not place[1]), similar)
+            best = (of_series, missing, cost, more, order, sid)
+            if sid not in series or best < series[sid]:
+                series[sid] = best
+        items.sort()
+        return Hits(tuple([row[-1] for row in items]), tuple(sorted(series, key=series.get)),
+                    frozenset(sid for sid, best in series.items() if best[0] == 0 or not best[1]), similar)
 
 
 def _digit_groups(text: str) -> list[str]:
     """The parts of the numbers written with a comma or a point: "2.0" is also typed "2 0", "1,000" as "1 000"."""
+    if not _GROUP.search(text):
+        return []
     return [_numeral(part) for m in _GROUPED.finditer(text) for part in re.split("[.,]", m.group())]
 
 
 def _owners(text: str) -> list[str]:
     """The words of a text that carry a possessive "'s": "Joe's Pizza" is also typed "joes pizza"."""
+    if not _has_apostrophe(text):
+        return []
     return [w[-1] for m in _POSSESSIVE.finditer(text) if (w := tokens(text[:m.start()]))]
 
 
