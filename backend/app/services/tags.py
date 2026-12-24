@@ -235,7 +235,7 @@ def add_to(db: Session, name: str, comic_ids, *, applied: list | None = None) ->
     shown = max(tags, key=lambda t: sum(ch.isupper() for ch in t.name)).name if tags else clean
     # a story arc stays a story arc (its page lists the arc's issues by its ComicVine id)
     kind = ARC_KIND if tags and all(t.kind == ARC_KIND for t in tags) else "tag"
-    table = aliases(db)
+    table = aliases(db, kind)
     changed: list[Comic] = []
     for comic in _picked(db, comic_ids):
         if add_tag(db, comic, kind, shown, table=table, applied=applied, same_kind=kind == "tag") is not None:

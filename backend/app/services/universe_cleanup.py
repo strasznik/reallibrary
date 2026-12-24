@@ -18,6 +18,8 @@ made before that rule carries many other user tags (kind "tag"): slugs of every 
   library, e.g. "Fantasy" from the book AI; moved to the genres with ``books_to_genre``, on by default, a change of
   kind, nothing lost); a name the rules would remove but the user decided to keep on every comic it is on ("user",
   below);
+* names merged before (the alias list): with ``owner_too`` a kept tag that spells a universe is read as that universe
+  too, so a default tag of a merged name is the tag the same run makes and a second run finds nothing left to do;
 * rename: a name to remove the user ticked to keep as a tag (``Options.keep``: a universe the shared list does not
   know): it becomes the library's spelling of the series of that name, or the slug in title case ("night-courier" ->
   "Night Courier"), a logged merge like the others, and from then on it is the library's own tag.
@@ -71,6 +73,7 @@ APP_MERGES = "RealLibrary"  # TagMerge.by of the app's own merges ("RealLibrary:
 CHUNK = 500  # changes per commit (and per hold of the Dump lock)
 LOCKS = ("tags", "default_tags")  # the user edited this comic's tags
 TOP = 30  # rows of each list in the preview
+ALIASES = "_aliases"  # key of a run's summary: the merged names it pointed at a universe (``tag_merge.move_aliases``)
 
 
 MAX_KEEP = 5000
@@ -118,6 +121,7 @@ class Plan:
     after_names: dict[int, set[str]] = field(default_factory=dict)  # ... after the plan
     trims: list[tuple[int, str]] = field(default_factory=list)  # (comic id, tag name) over the limit, removed
     over_limit: dict = field(default_factory=dict)  # comics with more automatic tags than the limit, before / after
+    aliases: dict[str, str] = field(default_factory=dict)  # merged names whose kept tag becomes a universe of the list
 
 
 def _locked(raw: str | None) -> bool:
@@ -144,6 +148,20 @@ def proper_name(name: str, series_names: dict[str, str]) -> str:
     return series_names.get(fold(name)) or title_case(name)
 
 
+def _universe_aliases(table: dict[str, str], ignored: set[str]) -> dict[str, str]:
+    """The entries of the alias list whose kept tag spells a universe of the shared list in another way ("the flash" ->
+    "Flash"), with the universe: what the plan makes of that tag itself."""
+    from .tags import is_ignored
+    from .universe_tags import find
+
+    out = {}
+    for name, target in table.items():
+        universes = [u for u in find(target) if not is_ignored(u, ignored)]
+        if universes and target not in universes:
+            out[name] = universes[0]
+    return out
+
+
 def make_plan(db: Session, options: Options | None = None) -> Plan:
     """What the cleanup would do now (see the module text). Reads only."""
     from .autotag import vocabulary
@@ -158,6 +176,8 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     options = options or Options()
     ignored = ignored_keys(db)
     table = aliases(db)
+    moved = _universe_aliases(table, ignored) if options.owner_too else {}
+    table |= moved
     libraries = {lib.id: lib for lib in db.scalars(select(Library))}
     books = {i for i, lib in libraries.items() if lib.kind == KIND_BOOK}
     comics = {r.id: r for r in db.execute(
@@ -315,7 +335,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     before_names = shown({i: {tags[t].name for t in ids} for i, ids in per_comic.items()})
     after_names = shown(after)
     return Plan(options, decisions, adds, suggestions, counts(before_names), counts(after_names), before_names,
-                after_names, trims, over)
+                after_names, trims, over, moved)
 
 
 def preview(db: Session, options: Options | None = None, top: int = TOP) -> dict:
@@ -438,7 +458,9 @@ def run(db: Session, ctx, params: dict) -> str:
 
     options = Options.from_raw(params)
     plan = make_plan(db, options)
-    run_row = TagCleanupRun(by=params.get("by"), options_json=json.dumps(asdict(options)))
+    moved = tag_merge.move_aliases(db, "tag", plan.aliases)
+    run_row = TagCleanupRun(by=params.get("by"), options_json=json.dumps(asdict(options)),
+                            summary_json=json.dumps({ALIASES: moved}))
     db.add(run_row)
     db.commit()
     changed: set[int] = set()
@@ -538,7 +560,7 @@ def run(db: Session, ctx, params: dict) -> str:
             db.commit()
 
     summary = dict(counts, comics=len(changed))
-    run_row.summary_json = json.dumps(summary)
+    run_row.summary_json = json.dumps(summary | {ALIASES: moved})
     run_row.merge_ids_json = json.dumps(merge_ids)
     db.commit()
     db.expire_all()
@@ -598,6 +620,7 @@ def undo(db: Session, ctx, params: dict) -> str:
                 continue
             touched.update(out["comic_ids"])
             db.commit()
+    tag_merge.put_aliases_back(db, json.loads(row.summary_json or "{}").get(ALIASES) or {})
     row.undone_at = utcnow()
     db.commit()
     db.expire_all()
@@ -607,7 +630,7 @@ def undo(db: Session, ctx, params: dict) -> str:
 
 def runs(db: Session, limit: int = 10) -> list[dict]:
     return [{"id": r.id, "by": r.by, "options": json.loads(r.options_json or "{}"),
-             "summary": json.loads(r.summary_json or "{}"),
+             "summary": {k: v for k, v in json.loads(r.summary_json or "{}").items() if k != ALIASES},
              "created_at": r.created_at.isoformat() if r.created_at else None,
              "undone_at": r.undone_at.isoformat() if r.undone_at else None}
             for r in db.scalars(select(TagCleanupRun).order_by(TagCleanupRun.id.desc()).limit(limit))]

@@ -74,6 +74,28 @@ def test_the_kind_a_merge_is_about(libs, monkeypatch):  # noqa: F811
         assert _snapshot(ids) == before
 
 
+def test_merged_names_belong_to_one_kind(libs):  # noqa: F811
+    """The list of merged names: per kind; an entry of an older version (no kind) counts for every kind until a merge
+    of the kind says otherwise; a merge the other way round ends the first one's entry."""
+    ids, _ = _setup(libs, "Kin")
+    with session_scope() as db:
+        settings_store.set_setting(db, tag_merge.ALIASES, {"kin old": "Kinslinger"})
+        assert tag_merge.aliases(db) == tag_merge.aliases(db, "character") == {"kin old": "Kinslinger"}
+        first = tag_merge.merge(db, "Kinslinger", ["Kin-Slinger"], sidecars_now=False)
+        assert tag_merge.aliases(db, "character") == {"kin old": "Kinslinger", "kin-slinger": "Kinslinger"}
+        assert tag_merge.aliases(db) == {"kin old": "Kinslinger"}
+        second = tag_merge.merge(db, "Kin-Slinger", ["Kinslinger"], sidecars_now=False)
+        assert tag_merge.aliases(db, "character") == {"kin old": "Kin-Slinger", "kinslinger": "Kin-Slinger"}
+        assert tag_merge.aliases(db) == {"kin old": "Kinslinger"}  # a universe of that name was not merged
+        c = db.get(Comic, ids[3])
+        set_tags(db, c, {"character": ["Kin-Slinger"], "team": ["Kin Old"]})
+        assert {(t.kind, t.name) for t in c.tags} >= {("character", "Kin-Slinger"), ("team", "Kinslinger")}
+        for merge in (second, first):
+            tag_merge.undo(db, merge["merge_id"], sidecars_now=False)
+        assert tag_merge.aliases(db, "character") == {"kin old": "Kinslinger"}
+        db.rollback()
+
+
 def _snapshot(ids):
     with session_scope() as db:
         return {cid: sorted((t.kind, t.name, t.cv_id) for t in db.get(Comic, cid).tags) for cid in ids}
@@ -119,11 +141,11 @@ def test_merge_then_undo_restores_exactly(libs, monkeypatch):  # noqa: F811
             assert "Web-Slinger" not in _names(c) and "Someone New" in _names(c)
             assert [t.kind for t in c.tags if t.name == "Webslinger"] == ["character"]
             applied = []
-            set_tags(db, c, {"tag": ["Web-Slinger"]}, manual=True, applied=applied)  # 0.38: by hand too
+            set_tags(db, c, {"character": ["Web-Slinger"]}, manual=True, applied=applied)  # 0.38: by hand too
             assert "Web-Slinger" not in _names(c)
             assert applied == [{"from": "Web-Slinger", "to": "Webslinger"}]  # the UI says so
-            # the character of that name does not take the place of the universe tag
-            assert sorted(t.kind for t in c.tags if t.name == "Webslinger") == ["character", "tag"]
+            set_tags(db, c, {"tag": ["Web-Slinger"]}, manual=True)  # the merge was about characters
+            assert [t.kind for t in c.tags if t.name == "Web-Slinger"] == ["tag"]
             db.rollback()
         log = admin.get("/api/tags/merges").json()
         assert log[0]["id"] == out["merge_id"] and log[0]["undone_at"] is None
@@ -138,7 +160,7 @@ def test_merge_then_undo_restores_exactly(libs, monkeypatch):  # noqa: F811
     side = json.loads(sidecar.sidecar_path(paths[3]).read_text())["tags"]
     assert "Peter Plank (Webslinger)" in side["character"] and "Webslinger" not in side["character"]
     with session_scope() as db:
-        assert "web-slinger" not in tag_merge.aliases(db)  # the alias went with the undo
+        assert "web-slinger" not in tag_merge.aliases(db, "character")  # the alias went with the undo
 
 
 def test_new_target_and_undo_removes_it(libs, monkeypatch):  # noqa: F811
@@ -288,10 +310,14 @@ def test_proposals_of_older_versions_get_their_kind(tmp_path):
         db.commit()
     with engine.begin() as conn:  # the schema of the older version
         conn.execute(text("ALTER TABLE tag_merge_proposals DROP COLUMN kind"))
+        conn.execute(text("DROP INDEX ix_comic_tags_tag_id"))
     for _ in range(2):  # a later start changes nothing
         migrations.run(engine)
         with Session(engine) as db:
             assert {p.notes: (p.status, p.kind) for p in db.scalars(select(TagMergeProposal))} == {
                 "one": ("pending", "character"), "new name": ("pending", "character"), "mixed": ("withdrawn", "tag"),
                 "other kind": ("withdrawn", "tag"), "gone": ("withdrawn", "tag"), "decided": ("applied", "tag")}
+        with engine.begin() as conn:  # the items of a tag: found by an index
+            plan = conn.execute(text("EXPLAIN QUERY PLAN SELECT comic_id FROM comic_tags WHERE tag_id = 1")).all()
+            assert "ix_comic_tags_tag_id" in str(plan)
     engine.dispose()

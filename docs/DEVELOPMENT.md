@@ -274,7 +274,8 @@ sidecar's tags it does not list as automatic. Automatic: `apply_default_tags`, t
 inserts links without the column, so a path that knows the source stamps it after a flush (`tag_links.mark`); a manual
 path upgrades an automatic link it touches, an automatic path never downgrades a manual one. A merge stays inside one
 kind: a universe tag never becomes a character or a genre of the name (`tag_merge.MIXED`), and the AI looks for
-duplicates in one kind at a time. A merge (`tag_merge.merge`) gives the kept tag `manual` when any merged tag link was
+duplicates in one kind at a time. A merged name counts for its kind only (`tag_merge.aliases(db, kind)`; an entry of an
+older version, stored without a kind, for every kind). A merge (`tag_merge.merge`) gives the kept tag `manual` when any merged tag link was
 manual, else `auto`; `TagMergeEntry.source` and `TagCleanupChange.source` keep each removed link's source so the undos put it back as it was. The sidecar lists the
 item's automatic tags in `auto_tags` (written whenever the item has tags, also empty; `tags` keeps its old shape for
 older versions; ComicInfo.xml is read first, so a tag the record calls the user's is upgraded to `manual` even when

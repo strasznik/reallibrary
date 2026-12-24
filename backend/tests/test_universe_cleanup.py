@@ -168,7 +168,7 @@ def test_run_and_undo(db, library):
     assert pending == {"Venom"}
     from app.services.tag_merge import aliases
 
-    assert "amazing-spider-man" not in aliases(db)  # the shared list maps it: no alias for every kind
+    assert "amazing-spider-man" not in aliases(db)  # the shared list maps it
     run_row = db.scalar(select(TagCleanupRun))
     assert run_row.summary_json and json.loads(run_row.merge_ids_json)
 
@@ -185,6 +185,45 @@ def test_run_and_undo(db, library):
     assert pending == {"Venom", "Qx Villain"}
     with pytest.raises(ValueError, match="undone already"):
         universe_cleanup.undo(db, Ctx(), {"run_id": run_row.id})
+
+
+def test_a_second_run_has_nothing_left_after_the_users_merges(db):
+    """Names the user merged earlier into another spelling of a universe ("The Flash" for the list's "Flash"): the run
+    reads the kept tag as the universe, so what it adds is not merged by the next run; the undo gives the list of
+    merged names back."""
+    from app.services import tag_merge
+
+    lib = Library(name="Comics", path="/nowhere/Comics", kind="comic")
+    db.add(lib)
+    db.flush()
+    flash = _comic(db, lib, "Flash", [("tag", "flash")])
+    mine = _comic(db, lib, "Qx Runner", [("tag", "qx-runner")])
+    tag_merge.merge(db, "The Flash", ["flash"], of_kind="tag")
+    tag_merge.merge(db, "Qx Swift", ["qx-runner"], of_kind="tag")
+    later = [_comic(db, lib, name) for name in ("Flash", "Qx Runner")]
+    db.commit()
+    before, names = _state(db), dict(tag_merge.aliases(db))
+    assert names == {"flash": "The Flash", "qx-runner": "Qx Swift"}
+
+    old = universe_cleanup.make_plan(db, OLD)  # the user's spelling stays when the option is off
+    assert (later[0].id, "The Flash") in old.adds and not old.aliases
+    plan = universe_cleanup.make_plan(db)
+    assert set(plan.adds) == {(later[0].id, "Flash"), (later[1].id, "Qx Swift")}
+    ctx = Ctx()
+    universe_cleanup.run(db, ctx, {"by": "admin"})
+    assert not ctx.failed, ctx.failed
+    after = _state(db)
+    assert after[flash.id] == after[later[0].id] == {("tag", "Flash")}
+    assert after[mine.id] == after[later[1].id] == {("tag", "Qx Swift")}
+    assert tag_merge.aliases(db) == {"qx-runner": "Qx Swift"}
+    again = universe_cleanup.preview(db)
+    assert again["merge"]["tags"] == again["remove"]["tags"] == again["add"]["links"] == 0
+    [run_row] = universe_cleanup.runs(db)
+    assert set(run_row["summary"]) == {"merged", "added", "comics"}
+
+    universe_cleanup.undo(db, ctx, {"run_id": run_row["id"]})
+    assert not ctx.failed, ctx.failed
+    assert _state(db) == before and tag_merge.aliases(db) == names
 
 
 def test_an_ignored_universe_is_neither_a_target_nor_added(db, library):

@@ -140,18 +140,18 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
     (e.g. from ComicInfo.xml, read first) becomes the user's when the record says so. A tag the item carries already
     otherwise keeps its source on the automatic and curated paths."""
     from . import tag_links
-    from .tag_merge import aliases as tag_aliases
+    from .tag_merge import aliases_by_kind
     from .tags import clean_tag_name, ignored_keys, is_ignored, tag_key
 
     if "tags" in locked_fields(comic):
         return
     ignored = set() if manual or not any(tags.values()) else ignored_keys(db)
     # 0.37: names merged into another tag (services/tag_merge.py) come in as that tag; 0.38: also by hand
-    merged = tag_aliases(db) if any(tags.values()) else {}
+    tables = aliases_by_kind(db, [kind for kind, names in tags.items() if names]) if any(tags.values()) else {}
     existing = {} if replace else {(t.kind, t.name): t for t in comic.tags}
     before = set(existing)
     listed: list[Tag] = []  # the tags (kind "tag") the list names, also ones the item carries already
-    have = {(t.kind, tag_key(t.name)) for t in existing.values()} if merged else set()
+    have = {(t.kind, tag_key(t.name)) for t in existing.values()}
     from .tag_filter import junk_reason
     from .universe_tags import find as universe_find
 
@@ -160,6 +160,7 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
     for kind, names in tags.items():
         if kind == "genre" and genres_mine:
             continue
+        merged = tables.get(kind) or {}
         for name in names:
             if kind == "tag" and is_ignored(name, ignored):
                 continue  # 1.3: the ignored list (a tag deleted on the Tags page) is about tags, never details
@@ -194,14 +195,13 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
             if name and name.strip() and (kind, split_cv_id(name)[0]) not in existing:
                 tag = get_or_create_tag(db, kind, name, cv_id)
                 existing[(kind, tag.name)] = tag
-                if merged:
-                    have.add((kind, tag_key(tag.name)))
+                have.add((kind, tag_key(tag.name)))
                 if kind == "tag":
                     listed.append(tag)
             elif name and name.strip() and kind == "tag":
                 listed.append(existing[(kind, split_cv_id(name)[0])])
     if auto:
-        _add_universes(db, comic, auto, existing, merged, before=before)
+        _add_universes(db, comic, auto, existing, tables["tag"], before=before)
     comic.tags = list(existing.values())
     new = [t for k, t in existing.items() if k not in before and t.kind == "tag"]
     if manual:

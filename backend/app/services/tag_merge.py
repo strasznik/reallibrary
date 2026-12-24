@@ -10,7 +10,7 @@
 * ``merge``: the admin's "Merge" (with the target name they may have edited): every comic carrying a member tag
   gets the target instead, the member tags go, sidecars are rewritten after the commit and the comics queued for
   ComicInfo.xml (``jobs.queue_comicinfo``, which writes only when an admin switched it on), exactly like a tag
-  delete (services/tags.py). The member names go to the alias list (setting ``_tag_aliases``): automatic
+  delete (services/tags.py). The member names go to the alias list of the kind (setting ``_tag_aliases``): automatic
   sources (ComicInfo.xml, sidecars, ComicVine through ``library.set_tags``) add the target instead of bringing a
   member back. Every merge leaves a log (``TagMerge`` + ``TagMergeEntry``: which comic had which member tag and
   whether it had the target already).
@@ -31,7 +31,7 @@ from .tags import clean_tag_name, ignored_keys, tag_key, tags_named
 
 log = logging.getLogger(__name__)
 
-ALIASES = "_tag_aliases"  # {member tag_key: target name}
+ALIASES = "_tag_aliases"  # {merged name (``_alias_key``): target name}
 BATCH = 250  # default tag names per AI call (0.38; setting tag_cleanup_batch, 50-1000)
 # the kinds the AI looks through, each on its own; story arcs are left out: they carry a ComicVine id the arc pages
 # list by
@@ -41,16 +41,66 @@ NOTHING = "Nothing to merge: none of these tags is on a comic"
 MIXED = "These names are tags of different kinds (a universe, a character, a genre): merge one kind at a time"
 
 
-def aliases(db: Session) -> dict[str, str]:
+def _table(db: Session) -> dict[str, str]:
     from ..settings_store import get_setting
 
     value = get_setting(db, ALIASES)
     return value if isinstance(value, dict) else {}
 
 
+def _alias_key(kind: str, key: str) -> str:
+    """The alias list's key of a merge inside one kind (a ``tag_key`` holds no tab). Keys without a kind are merges of
+    older versions: they count for every kind, the kind's own entry first."""
+    return f"{kind}\t{key}"
+
+
+def aliases_by_kind(db: Session, kinds) -> dict[str, dict[str, str]]:
+    """``aliases`` of several kinds, the setting read once."""
+    table = _table(db)
+    shared = {k: v for k, v in table.items() if "\t" not in k}
+    out = {}
+    for kind in kinds:
+        prefix = _alias_key(kind, "")
+        own = shared | {k.removeprefix(prefix): v for k, v in table.items() if k.startswith(prefix)}
+        out[kind] = {k: v for k, v in own.items() if tag_key(v) != k}
+    return out
+
+
+def aliases(db: Session, kind: str = "tag") -> dict[str, str]:
+    """{``tag_key`` of a merged name: the kept tag} for tags of one kind."""
+    return aliases_by_kind(db, (kind,))[kind]
+
+
+def move_aliases(db: Session, kind: str, moves: dict[str, str]) -> dict[str, list]:
+    """Points merged names at another kept tag: ``moves``: {``tag_key`` of the name: the new target}. Returns what
+    ``put_aliases_back`` needs."""
+    table = _table(db)
+    done = {}
+    for key, target in moves.items():
+        own = _alias_key(kind, key)
+        if table.get(own) != target:
+            done[own] = [target, table.get(own)]
+            table[own] = target
+    if done:
+        _save_aliases(db, table)
+    return done
+
+
+def put_aliases_back(db: Session, done: dict[str, list]) -> None:
+    """Undoes ``move_aliases``; a name another merge moved since is left alone."""
+    table = _table(db)
+    for key, (target, previous) in done.items():
+        if table.get(key) != target:
+            continue
+        if previous is None:
+            del table[key]
+        else:
+            table[key] = previous
+    _save_aliases(db, table)
+
 
 def alias_of(table: dict[str, str], name: str) -> str | None:
-    """The kept tag a merged name stands for (None: not merged). ``table``: ``aliases(db)``."""
+    """The kept tag a merged name stands for (None: not merged). ``table``: ``aliases(db, kind)``."""
     if not table or not name:
         return None
     target = table.get(tag_key(name))
@@ -67,7 +117,7 @@ def add_tag(db: Session, comic: Comic, kind: str, name: str, *, table: dict[str,
     from . import tag_links
     from .library import get_or_create_tag
 
-    table = aliases(db) if table is None else table
+    table = aliases(db, kind) if table is None else table
     target = alias_of(table, name)
     if target:
         if applied is not None and not any(a["from"] == name for a in applied):
@@ -87,6 +137,7 @@ def add_tag(db: Session, comic: Comic, kind: str, name: str, *, table: dict[str,
     if kind == "tag":
         tag_links.mark(db, comic, [tag], source)
     return tag
+
 
 def _save_aliases(db: Session, value: dict[str, str]) -> None:
     from ..settings_store import set_setting
@@ -111,8 +162,7 @@ def merge(db: Session, target: str, members: list[str], *, by: str | None = None
     have. ``kind`` (0.69, the story arc names at start; "Tidy tags"): only the tags of that kind with exactly these
     names (target and members), other spellings of the names stay as they are; the kept tag gets the members'
     ComicVine id when it has none. ``new_aliases=False`` (1.3, the universe cleanup): the members' names are not put on
-    the alias list (the shared universe list maps them already, and an alias applies to every kind), older aliases of a
-    member still follow the target."""
+    the alias list (the shared universe list maps them already), older aliases of a member still follow the target."""
     from .library import split_cv_id
 
     target = " ".join(split_cv_id(target or "")[0].split())[:255]
@@ -187,20 +237,12 @@ def merge(db: Session, target: str, members: list[str], *, by: str | None = None
     for t in sources.values():
         db.delete(t)
     # automatic sources bring the target from now on, not a member (and older aliases follow the target)
-    table = aliases(db)
-    added: dict[str, str | None] = {}
-    for t in sources.values():
-        key = tag_key(t.name)
-        if new_aliases and key != tkey and table.get(key) != keep.name:
-            added.setdefault(key, table.get(key))
-            table[key] = keep.name
     member_keys = {tag_key(t.name) for t in sources.values()}
-    for key, value in list(table.items()):
-        if key not in added and tag_key(value) in member_keys and key != tkey:
-            added[key] = value
-            table[key] = keep.name
-    _save_aliases(db, table)
-    log_row.aliases_json = json.dumps(added, ensure_ascii=False)
+    moved = {key: keep.name for key, value in aliases(db, merged_kind).items() if tag_key(value) in member_keys}
+    if new_aliases:
+        moved |= dict.fromkeys(sorted(member_keys - {tkey}), keep.name)
+    log_row.aliases_json = json.dumps({key: previous for key, (_, previous)
+                                       in move_aliases(db, merged_kind, moved).items()}, ensure_ascii=False)
     db.flush()
     if sidecars_now:
         write_sidecars(db, comics)
@@ -245,15 +287,8 @@ def undo(db: Session, merge_id: int, *, sidecars_now: bool = True) -> dict:
     for comic, back in restored:  # each member link with the source it had (the user's when not recorded)
         for source in tag_links.SOURCES:
             tag_links.mark(db, comic, [t for t, s in back if (s or tag_links.MANUAL) == source], source)
-    table = aliases(db)
-    for key, previous in json.loads(row.aliases_json or "{}").items():
-        if table.get(key) != row.target:
-            continue  # changed by a later merge: that one decides
-        if previous is None:
-            table.pop(key, None)
-        else:
-            table[key] = previous
-    _save_aliases(db, table)
+    put_aliases_back(db, {key: [row.target, previous]
+                          for key, previous in json.loads(row.aliases_json or "{}").items()})
     if row.target_created and target is not None:
         used = db.scalar(select(func.count()).select_from(comic_tags).where(comic_tags.c.tag_id == target.id))
         if not used:

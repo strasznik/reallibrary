@@ -298,7 +298,7 @@ def add_ai_tags(db: Session, comic: Comic, names, *, vocab: dict[str, str] | Non
     if ignored is None:
         ignored = ignored_keys(db)
     ignored_folds = {fold(k) for k in ignored}
-    table = aliases(db) if table is None else table
+    table = aliases(db, GENRE) if table is None else table
     have = {fold(t.name) for t in comic.tags}
     added: list[str] = []
     for raw in names:

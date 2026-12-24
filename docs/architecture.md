@@ -127,7 +127,7 @@ Series, names and tags:
   `collected_json`, a `SUMMARY_COLS` column).
 - `services/tags.py` (delete with the ignored list, the tag page's add / remove, the bulk delete job
   `tag_cleanup_apply`; kind "tag" only since 1.3), `tag_merge.py` (AI duplicate-tag proposals, merges with undo,
-  always inside one kind of tags; aliases every tag path maps), `tag_corrections.py` (kinds of the corrections review:
+  always inside one kind of tags; the merged names per kind every tag path maps), `tag_corrections.py` (kinds of the corrections review:
   universe tags older merges turned into characters), `tag_filter.py` (junk tags skipped, the plain
   words of `tag_stop_words.json`, `title_case`), default tags from the series name (`library.default_names`: the
   universes it names; `apply_default_tags` only for a new item, `tag_series_universe` for a book series given a
