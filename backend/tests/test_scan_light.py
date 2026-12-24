@@ -5,11 +5,11 @@ import shutil
 from contextlib import contextmanager
 
 import pytest
-from sqlalchemy import event, func, select
+from sqlalchemy import delete, event, func, select
 
-from app.db import session_scope
-from app.models import ROLE_FORMAT, Comic, Library
-from app.services import book_files, scanner
+from app.db import get_engine, session_scope
+from app.models import ROLE_FORMAT, Comic, Library, Tag, TagSuggestion
+from app.services import autotag, book_files, duplicates, scanner
 from tests.test_library_disk import shelf  # noqa: F401 (fixture)
 from tests.test_trash_and_dump import libs, make_cbz  # noqa: F401 (fixture)
 
@@ -76,3 +76,29 @@ def test_the_other_format_takes_the_place_of_a_book_that_is_gone(shelf, by_name)
     with session_scope() as db:
         assert db.get(Comic, other_id).book_id is None
         assert db.scalar(select(func.count(Comic.id)).where(Comic.library_id == s.id, Comic.missing)) == 1
+
+
+@pytest.mark.parametrize("whole_library_pass", [duplicates.detect, autotag.suggest])
+def test_a_pass_over_the_whole_library_leaves_the_long_texts(shelf, whole_library_pass):  # noqa: F811
+    """The page lists are most of a row: every item's at once took gigabytes in a large library."""
+    s = shelf("Light passes", files=4)
+    with session_scope() as db:
+        db.add(Tag(kind="tag", name="Lamplight"))
+        comic = db.scalar(select(Comic).where(Comic.library_id == s.id))
+        comic.title, comic.series_name = "Lamplight at sea", "Harbour"
+    asked = []
+
+    def on_execute(_conn, _cursor, statement, *_a):
+        asked.append(statement)
+
+    engine = get_engine()
+    event.listen(engine, "before_cursor_execute", on_execute)
+    try:
+        with session_scope() as db:
+            whole_library_pass(db)
+    finally:
+        event.remove(engine, "before_cursor_execute", on_execute)
+        with session_scope() as db:
+            db.execute(delete(TagSuggestion).where(TagSuggestion.tag_name == "Lamplight"))
+            db.execute(delete(Tag).where(Tag.name == "Lamplight"))
+    assert any("comics.series_id" in q for q in asked) and not [q for q in asked if "pages_json" in q]

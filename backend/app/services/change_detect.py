@@ -123,11 +123,12 @@ def queue_due(db: Session) -> list[int]:
     """The scheduler's tick: a stat-only scan for every switched-on in-place library whose method is the scheduled
     check and which is due. Marks them checked (so a restart does not check again at once). Returns the ids."""
     from .. import jobs
+    from . import scan_place
 
     s = settings_store.all_settings(db)
     out = []
     for lib in db.scalars(select(Library).where(Library.mode == "in_place", Library.enabled.is_(True))):
-        if effective(lib, s)[0] != SCHEDULED or not due(lib, s):
+        if effective(lib, s)[0] != SCHEDULED or not due(lib, s) or scan_place.left_out(db, lib.id):
             continue
         if not Path(lib.path).is_dir():
             continue  # an unmounted share: nothing to check (the scan's own guard would skip it too)

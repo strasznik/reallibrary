@@ -1256,6 +1256,14 @@ def scan_library(db: Session, library: Library, *, progress: Callable[[str], Non
     return stats
 
 
+def _let_through(exc: Exception) -> None:
+    """The scan job stepping aside (the app stops) is no failure of what it was reading."""
+    from ..jobs import JobStopped, JobYielded
+
+    if isinstance(exc, (JobYielded, JobStopped)):
+        raise exc
+
+
 def _scan_kind(db: Session, library: Library, root: Path, stats: dict, *, progress, force: bool,
                resume_after: str | None, checkpoint) -> dict:
     """``scan_library`` by the library's kind: files, or whole folders (audiobooks, courses, podcasts, ...)."""
@@ -1287,6 +1295,7 @@ def _scan_kind(db: Session, library: Library, root: Path, stats: dict, *, progre
             stats["audiobooks"] = got.get("new_or_changed", 0)
             stats["copying_audiobooks"] = got.get("copying_units", 0)
         except Exception as exc:  # noqa: BLE001 - the comic part of the Dump scan is done; log and go on
+            _let_through(exc)
             db.rollback()
             log.warning("Dump audiobooks not scanned: %s", exc)
     if library.is_dump and (not stats.get("skipped") or videos.dump_folder(library) is not None):
@@ -1295,6 +1304,7 @@ def _scan_kind(db: Session, library: Library, root: Path, stats: dict, *, progre
             stats["videos"] = got.get("new_or_changed", 0)
             stats["copying_videos"] = got.get("copying_units", 0)
         except Exception as exc:  # noqa: BLE001
+            _let_through(exc)
             db.rollback()
             log.warning("Dump video courses not scanned: %s", exc)
     if library.is_dump and (not stats.get("skipped") or podcasts.dump_folder(library) is not None):
@@ -1303,6 +1313,7 @@ def _scan_kind(db: Session, library: Library, root: Path, stats: dict, *, progre
             stats["podcasts"] = got.get("new_or_changed", 0)
             stats["copying_podcasts"] = got.get("copying_units", 0)
         except Exception as exc:  # noqa: BLE001
+            _let_through(exc)
             db.rollback()
             log.warning("Dump podcasts not scanned: %s", exc)
     return stats
@@ -1519,13 +1530,15 @@ def _mark_gone(db: Session, library: Library, paths: list[Path], stats: dict) ->
 
 def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
                progress: Callable[[int, int, str], None] | None = None,
-               hold: Callable[[], AbstractContextManager] = nullcontext) -> dict:
+               hold: Callable[[], AbstractContextManager] = nullcontext,
+               reading: Callable[[Library, Path], None] | None = None) -> dict:
     """Incremental scan of paths reported by the filesystem watcher (files, folders, gone paths).
     0.32: one commit per file (a folder of hundreds of files held the write lock for minutes: an unpacked ZIP, a
     folder copied over SMB), each file under ``hold()`` (the job passes ``locks.background_hold``: DUMP_LOCK per
     file, not for the whole batch), ``progress(done, total, name)`` per file. A locked database stops the batch:
     ``stats["busy"]`` lists the paths not done (the job queues them again). ``stats["ids"]``: the
-    comics read or marked gone, so the follow-up proposes again only the Dump files they may change."""
+    comics read or marked gone, so the follow-up proposes again only the Dump files they may change. ``reading`` is
+    told every file before it is read."""
     stats: dict = {"processed": 0, "missing": 0, "busy": [], "ids": []}
     folders: dict[int, tuple[Library, set[Path]]] = {}
     paths = list(paths)
@@ -1662,6 +1675,8 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
                 except FileNotFoundError:
                     _mark_gone(db, library, [path], stats)
                 else:
+                    if reading is not None:
+                        reading(library, path)
                     if _process_quietly(db, library, path, st, folders, stats["ids"]):
                         stats["processed"] += 1
                 db.commit()

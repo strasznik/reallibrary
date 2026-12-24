@@ -34,6 +34,10 @@ while the handler's session holds a write transaction.
   load only the items they change. What a watcher batch found gone is marked in one pass per library. A library whose
   disk is not there is left alone, asked before the walk and again before anything is marked missing
   ([data safety](data-safety.md)).
+  The scan steps aside between libraries, and between files only at shutdown. One library that fails does not stop the
+  others. A scan that ended the whole process (`services/scan_place.py`: its place is kept in a small file) starts
+  again once; ended twice at one place, it is failed, Diagnostics names the place and automatic scans leave that
+  library out until somebody's scan gets through it.
 - **The user's Dump edits and trash** (`services/dump_actions.py`) are stored and applied in order: at once when the
   lock comes quickly, else by the `dump_actions` job (202, shown as pending); 409 only for a real conflict.
 - **Item states.** proposed → queued (accepted, `dump_apply` lists it) → applied, or error (back in the list with the

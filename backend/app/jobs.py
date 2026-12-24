@@ -1864,18 +1864,30 @@ FILE_CHANGING = frozenset({"dump_apply", "dump_actions", "restore", "trash_purge
 FILES_EXCLUSIVE = (FILE_CHANGING - FAST_LANE) | FAST_FILE_JOBS
 
 
+SCAN_KILLS = ("The server ended twice while this scan was at the same place, so it is not started again by itself. "
+              "Library: {library}. Place: {at}")
+
+
 def _recover() -> None:
     """Startup: jobs that were running are interrupted (side-effect-free ones start again), queued ones go back
     on their lane. Dump items accepted in a job that was interrupted come back to the Dump list with a note, like
     every file-changing job waits for a manual, checked retry (the item may have moved already: the retry and
     apply_item see that); items whose job had not started yet stay hidden, their job runs as queued. A burst of
     accepts whose follow-up was still waiting for its quiet period gets it now."""
+    from .services import scan_place
+
     resume: list[tuple[str, dict, int, int, bool]] = []
     rewrites: list[list[int] | None] = []  # interrupted archive rewrites: their working files are cleaned up
     with session_scope() as db:
         for job in db.scalars(select(Job).where(Job.status.in_(["running", "queued"])).order_by(Job.id)):
             if job.status == "running" and job.message == STOP_REQUESTED:  # 0.90: the user's "Stop": never resumed
                 job.status, job.message, job.finished_at = STOPPED, STOPPED_BY_OWNER, utcnow()
+                continue
+            if job.status == "running" and job.type in ("scan", "scan_paths") and (place := scan_place.killed(db)) is not None:
+                # a scan that ends the server at the same place again and again: not started a third time by itself
+                job.status, job.finished_at = "failed", utcnow()
+                job.message = SCAN_KILLS.format(library=place["library"], at=place["at"] or place["library"])
+                log.error("%s", job.message)
                 continue
             if job.status == "running":
                 if job.type in ("write_comicinfo", "convert_cbz"):
@@ -1887,6 +1899,10 @@ def _recover() -> None:
                     resume.append((job.type, json.loads(job.params_json or "{}"), job.id, (job.attempt or 1) + 1,
                                    job.priority == TIER_OWNER))
             else:
+                params = json.loads(job.params_json or "{}")
+                if job.type == "scan" and params.get("auto") and params.get(REST_IDS) is not None:
+                    # an automatic scan the stop cut short: the one every start asks for covers what it had left
+                    job.params_json = json.dumps({"auto": True}, sort_keys=True)
                 tier = job.priority or tier_for(job.type)  # 0.43: the tier it was queued with
                 if job.type in OWNER_AI_TYPES and tier > TIER_OWNER:
                     job.priority = tier = TIER_OWNER  # 0.52: stored at tier 3 by an older version: the user's
@@ -1947,7 +1963,10 @@ def stop() -> None:
 def _stop_lanes(timeout: float) -> list[str]:
     """Sets the stop event and joins the job threads for at most ``timeout`` seconds in all. Returns the names of
     the threads still running then (daemon threads: they end with the process)."""
+    from .services import scan_place
+
     _stop.set()
+    scan_place.clear()  # an orderly stop: whatever the scan was reading did not end the server
     running = {lane: job_id for lane, job_id in _running.items()}
     if running:
         log.info("Stopping: waiting up to %.0f s for running job(s) to step aside: %s", timeout,
@@ -2130,16 +2149,22 @@ def _previews_query():
 UNIT_KINDS = ("audiobooks", "videos", "podcasts")  # the scan's per-kind keys (services/scanner.py ``_units``)
 
 
+NOT_SCANNED = "Not scanned because of an error (see the log)"
+LEFT_OUT = "Left out, because scanning it ended the server twice (see Diagnostics)"
+
+
 @handler("scan")
 def _scan(ctx: JobContext, params: dict) -> str:
-    from .services import library_disk
+    """Steps aside between two libraries like every background job, and between two files only while the app stops (a
+    library is walked again when its scan goes on: unchanged files are only listed)."""
+    from .services import library_disk, scan_place
     from .services.library import cleanup_empty_series
     from .services.scanner import scan_library
 
     totals = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0, "copying": 0,
               # audiobooks, courses and podcasts are whole folders: added ones and ones still being copied, per kind
               **{k: 0 for kind in UNIT_KINDS for k in (kind, "copying_" + kind)}}
-    skipped = []
+    skipped, left_out, broken = [], [], []
     force = bool(params.get("force"))
     # a forced scan cut short by a restart: libraries finished and the last file done in the current one
     forced_done = set(params.get("forced_done") or [])
@@ -2152,18 +2177,19 @@ def _scan(ctx: JobContext, params: dict) -> str:
             forced_after.pop(str(lib_id), None)
         elif path:
             forced_after[str(lib_id)] = path
+        params.update(forced_done=sorted(forced_done), forced_after=dict(forced_after))  # also when it steps aside
         with session_scope() as jdb:
             job = jdb.get(Job, ctx.job_id)
             if job is not None:
                 saved = json.loads(job.params_json or "{}")
-                saved.update(forced_done=sorted(forced_done), forced_after=dict(forced_after))
+                saved.update(forced_done=params["forced_done"], forced_after=params["forced_after"])
                 job.params_json = json.dumps(saved)
 
-    with session_scope() as db:
+    with session_scope() as db, scan_place.kept():
         q = select(Library).order_by(Library.is_dump, Library.sort_order)
         if params.get("library_id"):
             q = q.where(Library.id == params["library_id"])
-        libraries = list(db.scalars(q))
+        libraries = rest_only(params, list(db.scalars(q)), key=lambda lib: lib.id)
         ctx.update(total=len(libraries))
         auto = bool(params.get("auto"))
         if auto:
@@ -2171,6 +2197,11 @@ def _scan(ctx: JobContext, params: dict) -> str:
 
             current = settings_store.all_settings(db)
         for i, lib in enumerate(libraries):
+            rest = [x.id for x in libraries[i:]]
+            yield_point(ctx, rest, db, done=totals)
+            if (auto or params.get("scheduled")) and scan_place.left_out(db, lib.id):
+                left_out.append(lib.name)
+                continue
             if not lib.enabled:  # switched off in the admin panel: its disk is left alone
                 skipped.append(lib.name)
                 continue
@@ -2179,20 +2210,43 @@ def _scan(ctx: JobContext, params: dict) -> str:
             if lib.in_place:  # any scan of it counts as its scheduled check (services/change_detect.py)
                 lib.checked_at = utcnow()
             ctx.update(progress=i, message=f"Scanning: {lib.name}")
-            if params.get("accept_folder"):  # the admin confirmed that the folder is right without its old files
-                totals["missing"] += library_disk.accept_folder(db, lib)
-            lib_force = force and lib.id not in forced_done
-            stats = scan_library(
-                db, lib, progress=lambda m: ctx.update(message=m), force=lib_force,
-                resume_after=forced_after.get(str(lib.id)) if lib_force else None,
-                checkpoint=(lambda path, lib_id=lib.id: save_progress(lib_id, path, False)) if lib_force else None,
-            )
-            if lib_force and not stats.get("skipped"):
-                save_progress(lib.id, None, True)
-            if stats.get("skipped"):
-                skipped.append(lib.name)
+            name = lib.name
+            scan_place.at(lib)
+
+            def reading(what: str, lib=lib, rest=rest) -> None:
+                if _stop.is_set():
+                    yield_point(ctx, rest, db, done=totals)
+                scan_place.at(lib, what)
+                ctx.update(message=what)
+
+            try:
+                if params.get("accept_folder"):  # the admin confirmed that the folder is right without its old files
+                    totals["missing"] += library_disk.accept_folder(db, lib)
+                lib_force = force and lib.id not in forced_done
+                stats = scan_library(
+                    db, lib, progress=reading, force=lib_force,
+                    resume_after=forced_after.get(str(lib.id)) if lib_force else None,
+                    checkpoint=(lambda path, lib_id=lib.id: save_progress(lib_id, path, False)) if lib_force else None,
+                )
+                if lib_force and not stats.get("skipped"):
+                    save_progress(lib.id, None, True)
+                if stats.get("skipped"):
+                    skipped.append(lib.name)
+                else:
+                    scan_place.passed(db, lib.id)
+                    db.commit()
+            except (JobYielded, JobStopped):
+                raise
+            except Exception as exc:  # noqa: BLE001 - one library that cannot be scanned never stops the others
+                db.rollback()
+                log.exception("Library %s could not be scanned", name)
+                broken.append(f"{name} ({str(exc)[:200]})")
+                continue
             for k in totals:
                 totals[k] += stats.get(k, 0)
+        scan_place.clear()  # what follows reads no file
+        if broken and len(broken) == len(libraries):
+            raise RuntimeError(f"{NOT_SCANNED}: {', '.join(broken)}")
         _backfill_default_tags(db)
         # 0.46: no automatic run split after a scan (``_split_runs`` is gone): a comic of another ComicVine volume
         # than its series' is shown by "Split by runs" (hint ``mixed_runs``) and moved by the user
@@ -2201,6 +2255,7 @@ def _scan(ctx: JobContext, params: dict) -> str:
         settings_store.set_setting(db, "last_scan_at", utcnow().isoformat())
         db.commit()
         ctx.update(progress=len(libraries))
+        totals = tally(ctx, **totals)  # with the libraries scanned before it stepped aside
         _follow_up(db, changed=bool(totals["new_or_changed"] or totals["missing"] or params.get("force")))
     msg = (f"Files: {totals['seen']}, new/changed: {totals['new_or_changed']}, "
            f"missing: {totals['missing']}, errors: {totals['errors']}")
@@ -2221,6 +2276,10 @@ def _scan(ctx: JobContext, params: dict) -> str:
         msg += f". {totals['copying_podcasts']} podcast(s) still being copied"
     if skipped:
         msg += f". Skipped (the disk is not there or the folder is empty): {', '.join(skipped)}"
+    if left_out:
+        msg += f". {LEFT_OUT}: {', '.join(left_out)}"
+    if broken:
+        msg += f". {NOT_SCANNED}: {', '.join(broken)}"
     return msg
 
 
@@ -2229,6 +2288,7 @@ def _scan_paths(ctx: JobContext, params: dict) -> str:
     """Files, folders and gone paths from the watcher, the unzip job and copies that finished. 0.32: one commit
     and DUMP_LOCK per file (``scanner.scan_paths``), progress per file; a locked database stops the batch and the
     paths not done are queued again (they were dropped one per 30 s timeout before)."""
+    from .services import scan_place
     from .services.library import cleanup_empty_series
     from .services.scanner import is_locked_error, scan_paths
 
@@ -2236,8 +2296,10 @@ def _scan_paths(ctx: JobContext, params: dict) -> str:
     ctx.update(total=len(paths))
     with session_scope() as db:
         libraries = list(db.scalars(select(Library)))
-        stats = scan_paths(db, libraries, paths, hold=locks.background_hold,
-                           progress=lambda i, n, name: ctx.update(progress=i, total=n, message=name or None))
+        with scan_place.kept():
+            stats = scan_paths(db, libraries, paths, hold=locks.background_hold,
+                               reading=lambda lib, path: scan_place.at(lib, f"{lib.name}: {path.name}"),
+                               progress=lambda i, n, name: ctx.update(progress=i, total=n, message=name or None))
         try:
             with locks.background_hold():
                 cleanup_empty_series(db)

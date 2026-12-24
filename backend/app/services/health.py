@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .. import settings_store, watcher
 from ..config import get_config
 from ..models import Comic, Job, Library, TrashItem, utcnow
-from . import library_disk
+from . import library_disk, scan_place
 from .collected import tesseract_available
 from .comicvine import budget_counts, hourly_total, key_rejected, pause_reason, paused_until, window_total
 
@@ -106,6 +106,12 @@ def run_checks(db: Session) -> list[dict]:
         limit = timedelta(days=max(days, 7) * 2)
         checks.append(_check("backup", "warning" if age > limit else "ok", "Last backup",
                              f"{age.days} d ago", age_days=age.days))
+
+    if place := scan_place.stuck(db):
+        checks.append(_check("scan_stuck", "error", "A scan ended the server twice at the same place",
+                             place["at"] or place["library"], library_id=place["library_id"],
+                             note="Automatic scans leave this library out. Move the file out of the library or give "
+                                  "the server more memory, then use “Scan for changes”."))
 
     w = watcher.status()
     if w["state"] == "error":

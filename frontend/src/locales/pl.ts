@@ -801,6 +801,9 @@ export const pl: Record<string, string> = {
   "Library folder is missing": "Brak folderu biblioteki",
   "Library folder looks unmounted": "Folder biblioteki wygląda na odmontowany",
   "Library disk is not there": "Brak dysku biblioteki",
+  "A scan ended the server twice at the same place": "Skanowanie dwa razy zatrzymało serwer w tym samym miejscu",
+  "Automatic scans leave this library out. Move the file out of the library or give the server more memory, then use “Scan for changes”.":
+    "Automatyczne skanowanie pomija tę bibliotekę. Przenieś ten plik poza bibliotekę albo daj serwerowi więcej pamięci, a potem użyj „Szukaj zmian”.",
   "The folder is missing, or it is another one without any of the library's files. Nothing is written to it and no file is taken for missing until the disk is back. If you emptied or replaced the folder yourself, confirm it in Admin → Libraries.":
     "Folderu nie ma albo jest to inny folder, bez żadnego pliku tej biblioteki. Dopóki dysk nie wróci, nic nie zostanie tam zapisane i żaden plik nie zostanie uznany za brakujący. Jeśli folder został celowo opróżniony lub zastąpiony, potwierdź to w Admin → Biblioteki.",
   "None of the files known in this library is in its folder, so scans leave it alone. If you emptied the folder yourself, confirm it in Admin → Libraries.":
@@ -4358,6 +4361,10 @@ export const pl: Record<string, string> = {
   "failed {a}": "nieudane: {a}",
   "skipped {a}": "pominięte: {a}",
   "(of {a})": "(z {a})",
+  "The server ended twice while this scan was at the same place, so it is not started again by itself. Library: {library}. Place: {place}":
+    "Serwer dwa razy przestał działać, gdy to skanowanie było w tym samym miejscu, więc nie zacznie się ponownie samo. Biblioteka: {library}. Miejsce: {place}",
+  "Not scanned because of an error (see the log): {list}": "Nieprzeskanowane z powodu błędu (zobacz log): {list}",
+  "Left out, because scanning it ended the server twice (see Diagnostics): {list}": "Pominięte, bo ich skanowanie dwa razy zatrzymało serwer (zobacz Diagnostykę): {list}",
   "Skipped (the disk is not there or the folder is empty): {list}": "Pominięte (brak dysku albo pusty folder): {list}",
   "Stopped after {a} AI errors in a row: {reason}": "Zatrzymano po {a} błędach AI z rzędu: {reason}",
   "switched AI: {list}": "zmiana AI: {list}",
