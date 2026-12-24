@@ -67,6 +67,21 @@ def test_offline_is_quiet_and_tried_again_tomorrow(fresh, caplog):
         assert "github" not in str(settings_store.get_setting(db, "_service_alerts") or {})
 
 
+def test_after_a_used_up_limit_the_next_try_is_at_another_hour(fresh, caplog):
+    import httpx
+
+    def limited(url):
+        httpx.Response(403, request=httpx.Request("GET", url)).raise_for_status()
+
+    now = datetime.now(UTC)
+    with session_scope() as db, caplog.at_level(logging.INFO, logger=update_check.log.name):
+        update_check.check(db, limited, now=now)
+        assert "HTTP 403" in caplog.text
+        assert not update_check.due(db, now=now + timedelta(hours=25)) and update_check.due(db, now=now + timedelta(hours=30))
+        update_check.check(db, lambda url: [{"name": "v1.10"}], now=now)
+        assert update_check.due(db, now=now + timedelta(hours=25))  # an answer: a day later, as always
+
+
 def test_an_odd_answer_or_a_prerelease_is_ignored(fresh):
     with session_scope() as db:
         for answer in ([], [{"name": "nightly"}, {"name": "v1.11-beta"}], {"message": "Not Found"}, [None, {"name": 7}]):

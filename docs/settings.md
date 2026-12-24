@@ -186,7 +186,7 @@ Not settings for users; listed so the table is complete. `_`-prefixed keys are n
 | `last_scan_at`, `last_backup_at` | scan, backup; shown in the panel | Times |
 | `_ai_providers_migrated`, `_ai_priority_migrated` | `settings_store` migrations | Done markers |
 | `_chatgpt_host_id`, `_chatgpt_client_id`, `_chatgpt_access_token`, `_chatgpt_refresh_token`, `_chatgpt_expires_at`, `_chatgpt_email`, `_chatgpt_pending`, `_chatgpt_error` | `services/chatgpt.py`, `health`, `auth` | The EXPERIMENTAL ChatGPT sign-in |
-| `_reader_cache_marked`, `_thumbs_marked`, `_thumbs_left_in` | `reader_cache.py`, move jobs | Disk markers |
+| `_reader_cache_marked`, `_reader_cache_left`, `_thumbs_marked`, `_thumbs_left_in` | `reader_cache.py`, move jobs | Disk markers |
 | `_cv_deferred` | `jobs.defer_for_comicvine` / `resume_deferred`, `health` | Jobs stopped by a ComicVine pause |
 | `_cv_pause`, `_cv_requests` | `services/comicvine.py` | Pause/ban/rejected key; request times of the last hour (budgets survive a restart) |
 | `_service_alerts` | `services/service_alerts.py`, `GET /api/admin/service-alerts`, `health` | Problems of the external services for the admins' banner: `{service id: {label, kind, kinds, count, message, first_at, last_at, recovered_at, acked_at, fallback}}` (epoch seconds, UTC; message sanitized) |
