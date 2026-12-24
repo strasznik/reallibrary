@@ -22,7 +22,9 @@ while the handler's session holds a write transaction.
   user's requests (`enqueue(..., by_owner=True)`) and `scan_paths`, 3 = everything the scheduler and follow-ups queue.
   Tier-3 handlers with an item loop call `ctx.yield_point(rest, db, before)` per item: with a more urgent job waiting
   they commit, record what is done and raise `JobYielded`; the same row goes back to "queued" with the items left
-  (`REST_IDS`) and its counts so far (`DONE_BEFORE`). A new long item loop gets a yield point.
+  (`REST_IDS`) and its counts so far (`DONE_BEFORE`). A new long item loop gets a yield point, also in a job that
+  changes files (only a stop or maintenance reaches it there: the rest is done after the restart), and goes over ids:
+  the whole rows of all items take about 20 KB each.
 - **Locks.** `locks.DUMP_LOCK` keeps the fast lane and the main lane apart on the Dump: held for the whole job by
   `DUMP_EXCLUSIVE` jobs, per item only for the short write elsewhere (the slow part runs without it after
   `jobs.file_stamp`; `jobs.dump_write` writes only when the item is still the same file at the same place). Never

@@ -2872,20 +2872,22 @@ def _collected(ctx: JobContext, params: dict) -> str:
                                     Comic.id.in_(params["comic_ids"]))
         else:
             q = collected_query()  # 0.45: the same query that queued it
-        comics = rest_only(params, list(db.scalars(q)), lambda c: c.id)
+        # ids first and one comic at a time: a large library has thousands waiting after its first scan
+        ids = rest_only(params, list(db.scalars(q.with_only_columns(Comic.id))))
         if not params.get("comic_ids"):
             from .services.dump_kind_check import ai_mode
 
             mode = ai_mode(db)
-            comics = [c for c in comics if _kind_known(db, c, mode)]
-        ctx.update(total=len(comics))
+            ids = [i for i in ids if (comic := db.get(Comic, i)) is not None and _kind_known(db, comic, mode)]
+        ctx.update(total=len(ids))
         found = 0
         explicit = bool(params.get("comic_ids"))  # "Detect TPB contents" button: the user asked for it
         changed: list[int] = []
-        for i, comic in enumerate(comics):
-            yield_point(ctx, [c.id for c in comics[i:]], db, lambda: _requeue_changed("collected", params, changed),
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, lambda: _requeue_changed("collected", params, changed),
                         {"found": found, "items": i})
-            if not _fresh(db, comic):
+            comic = db.get(Comic, comic_id)
+            if comic is None or not _fresh(db, comic):
                 continue
             if not explicit and "collected" in json.loads(comic.locked_fields_json or "[]"):
                 continue  # a hand-entered list is never overwritten by the automatic pass
@@ -2941,9 +2943,9 @@ def _collected(ctx: JobContext, params: dict) -> str:
                     ctx.fail_item(comic.id, str(exc))
                     continue
             found += bool(ranges)
-        ctx.update(progress=len(comics))
+        ctx.update(progress=len(ids))
     _requeue_changed("collected", params, changed)
-    n = tally(ctx, found=found, items=len(comics))
+    n = tally(ctx, found=found, items=len(ids))
     return f"Detected {n['found']} of {n['items']}"
 
 
@@ -3558,21 +3560,24 @@ def _with_retry(action, path: Path, ctx: JobContext | None = None):
 
 @handler("write_comicinfo")
 def _write_comicinfo(ctx: JobContext, params: dict) -> str:
-    from .services.comicinfo_writer import (CONVERTIBLE, WRITABLE, WriteError, comic_archive_clause, convert_to_cbz,
+    from .services.comicinfo_writer import (CONVERTIBLE, WRITABLE, comic_archive_clause, convert_to_cbz,
                                             write_into_cbz)
 
     counts = {"written": 0, "unchanged": 0, "unsupported": 0, "converted": 0, "failed": 0}
     with session_scope() as db:
         convert = params.get("convert", settings_store.get_setting(db, "comicinfo_convert"))
         # e-books and the files that go with them (an extras ZIP) are never rewritten
-        q = select(Comic).where(Comic.missing.is_(False), Comic.error.is_(None), Comic.file_ext.in_(WRITABLE),
-                                comic_archive_clause())
+        q = select(Comic.id).where(Comic.missing.is_(False), Comic.error.is_(None), Comic.file_ext.in_(WRITABLE),
+                                   comic_archive_clause(),
+                                   Comic.library_id.not_in(select(Library.id).where(Library.is_dump.is_(True))))
         if params.get("comic_ids"):
             q = q.where(Comic.id.in_(params["comic_ids"]))
-        comics = [c for c in db.scalars(q) if not c.library.is_dump]
-        ctx.update(total=len(comics))
-        for i, comic in enumerate(comics):
-            if not _fresh(db, comic):
+        ids = rest_only(params, list(db.scalars(q)))
+        ctx.update(total=len(ids))
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, done=counts)
+            comic = db.get(Comic, comic_id)
+            if comic is None or not _fresh(db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             try:
@@ -3592,7 +3597,8 @@ def _write_comicinfo(ctx: JobContext, params: dict) -> str:
                 ctx.fail_item(comic.id, str(exc))
                 counts["failed"] += 1
             db.commit()
-        ctx.update(progress=len(comics))
+        ctx.update(progress=len(ids))
+    counts = tally(ctx, **counts)
     return (f"Written {counts['written']} (converted to CBZ: {counts['converted']}), unchanged {counts['unchanged']}, "
             f"skipped {counts['unsupported']}, failed {counts['failed']}")
 
@@ -3616,10 +3622,12 @@ def _convert_cbz(ctx: JobContext, params: dict) -> str:
 
     done = failed = 0
     with session_scope() as db:
-        comics = list(db.scalars(select(Comic).where(Comic.id.in_(params.get("comic_ids", [])))))
-        ctx.update(total=len(comics))
-        for i, comic in enumerate(comics):
-            if not _fresh(db, comic) or comic.missing or comic.file_ext not in CONVERTIBLE:
+        ids = rest_only(params, list(db.scalars(select(Comic.id).where(Comic.id.in_(params.get("comic_ids", []))))))
+        ctx.update(total=len(ids))
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, done={"done": done, "failed": failed})
+            comic = db.get(Comic, comic_id)
+            if comic is None or not _fresh(db, comic) or comic.missing or comic.file_ext not in CONVERTIBLE:
                 continue  # already converted (a retry or a second click), or gone
             if comic.library.is_dump or not is_comic_archive(comic):
                 continue  # Dump files convert only with the Dump's own checkbox; e-books and attachments never
@@ -3633,8 +3641,9 @@ def _convert_cbz(ctx: JobContext, params: dict) -> str:
                 log.warning("CBZ conversion failed for %s: %s", comic.path, exc)
                 ctx.fail_item(comic.id, str(exc))
                 failed += 1
-        ctx.update(progress=len(comics))
-    return f"Converted {done}" + (f", failed {failed}" if failed else "")
+        ctx.update(progress=len(ids))
+    n = tally(ctx, done=done, failed=failed)
+    return f"Converted {n['done']}" + (f", failed {n['failed']}" if n["failed"] else "")
 
 
 @handler("books_ai")
@@ -3674,12 +3683,19 @@ def _dump_unzip(ctx: JobContext, params: dict) -> str:
             return "Unpacking ZIP files is switched off"
         if params.get("again"):  # "retry failed items"
             unzip.ask_again(db, params.get("comic_ids") or [])
-        comics = unzip.pending(db, params.get("comic_ids"))
+        comics = rest_only(params, unzip.pending(db, params.get("comic_ids")), lambda c: c.id)
         ctx.update(total=len(comics))
         db.commit()
         # 0.32: hidden folders an interrupted run left (only this job writes them, and nothing of it runs now)
         unzip.remove_leftover_temps([Path(c.path).parent for c in comics])
+        rest = [c.id for c in comics]
+
+        def scan_new() -> None:
+            if new_files:
+                enqueue("scan_paths", {"paths": new_files})
+
         for i, comic in enumerate(comics):
+            yield_point(ctx, rest[i:], db, scan_new, {"unpacked": unpacked, "failed": failed})
             temp = None
             comic_id, where = comic.id, comic.path
             try:
@@ -3749,9 +3765,9 @@ def _dump_unzip(ctx: JobContext, params: dict) -> str:
                     ctx.fail_item(comic_id, str(exc))
                     failed += 1
         ctx.update(progress=len(comics))
-    if new_files:
-        enqueue("scan_paths", {"paths": new_files})
-    return f"Unpacked: {unpacked}" + (f", not unpacked: {failed}" if failed else "")
+    scan_new()
+    n = tally(ctx, unpacked=unpacked, failed=failed)
+    return f"Unpacked: {n['unpacked']}" + (f", not unpacked: {n['failed']}" if n["failed"] else "")
 
 
 def _unzip_failed(db, comic_id: int, reason: str) -> bool:
@@ -5412,14 +5428,16 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
             q = q.where(Comic.id.in_(params["comic_ids"]))
         elif not redo:
             q = q.where(Comic.language.is_(None))
-        comics = rest_only(params, [c for c in db.scalars(q) if "language" not in locked_fields(c)], lambda c: c.id)
-        ctx.update(total=len(comics))
+        q = q.where(or_(Comic.locked_fields_json.is_(None), Comic.locked_fields_json.not_like('%"language"%')))
+        ids = rest_only(params, list(db.scalars(q.with_only_columns(Comic.id))))
+        ctx.update(total=len(ids))
         changed: list[int] = []
-        for i, comic in enumerate(comics):
-            yield_point(ctx, [c.id for c in comics[i:]], db,
-                            lambda: _requeue_changed("detect_language", params, changed),
-                            {"found": found, "assumed": assumed, "items": i})
-            if not _fresh(db, comic) or "language" in locked_fields(comic) or not file_there(ctx, db, comic):
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, lambda: _requeue_changed("detect_language", params, changed),
+                        {"found": found, "assumed": assumed, "items": i})
+            comic = db.get(Comic, comic_id)
+            if comic is None or not _fresh(db, comic) or "language" in locked_fields(comic) \
+                    or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             picks = sorted({min(2, comic.page_count - 1), comic.page_count // 2})
@@ -5480,9 +5498,9 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
                     found += error is None
                 elif fallback:
                     assumed += 1
-        ctx.update(progress=len(comics))
+        ctx.update(progress=len(ids))
     _requeue_changed("detect_language", params, changed)
-    n = tally(ctx, found=found, assumed=assumed, items=len(comics))
+    n = tally(ctx, found=found, assumed=assumed, items=len(ids))
     return f"Detected {n['found']} of {n['items']}" + (
         f", assumed the default language for {n['assumed']}" if n["assumed"] else "")
 
@@ -5500,11 +5518,12 @@ def _page_previews(ctx: JobContext, params: dict) -> str:
         q = _previews_query()
         if params.get("comic_ids"):  # a retry or an explicit request: also comics tried before
             q = select(Comic).where(Comic.id.in_(params["comic_ids"]), Comic.missing.is_(False))
-        comics = rest_only(params, list(db.scalars(q.order_by(Comic.id))), lambda c: c.id)
-        ctx.update(total=len(comics))
-        for i, comic in enumerate(comics):
-            yield_point(ctx, [c.id for c in comics[i:]], db, done={"built": built})
-            if not _fresh(db, comic) or comic.missing or comic.trashed:
+        ids = rest_only(params, list(db.scalars(q.with_only_columns(Comic.id).order_by(Comic.id))))
+        ctx.update(total=len(ids))
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, done={"built": built})
+            comic = db.get(Comic, comic_id)
+            if comic is None or not _fresh(db, comic) or comic.missing or comic.trashed:
                 continue
             if previews.is_done(comic) and (previews.stored(comic) or not params.get("comic_ids")):
                 continue
@@ -5538,7 +5557,7 @@ def _page_previews(ctx: JobContext, params: dict) -> str:
                     ctx.fail_item(comic.id, str(exc))
                 continue
             built += bool(picks) and failure is None
-        ctx.update(progress=len(comics))
+        ctx.update(progress=len(ids))
     return f"Built previews for {tally(ctx, built=built)['built']} comics"
 
 

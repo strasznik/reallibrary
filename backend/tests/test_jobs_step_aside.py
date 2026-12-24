@@ -97,6 +97,63 @@ def test_the_comicvine_match_holds_one_comic_at_a_time(lane, monkeypatch):
     assert held == [1, 1, 1]
 
 
+def _file_jobs(lane, monkeypatch, seen) -> None:  # noqa: ANN001
+    """The jobs that read or rewrite the comic files themselves: ``seen(comic id)`` instead of the slow work."""
+    from app.services import collected, comicinfo_writer, pages, previews
+
+    def by_name(path) -> int:  # noqa: ANN001
+        with session_scope() as db:
+            return db.scalar(select(Comic.id).where(Comic.path == str(path)))
+
+    def convert(_db, comic):
+        seen(comic.id)
+        comic.file_ext = ".cbz"
+
+    monkeypatch.setattr(collected, "find_in_file", lambda path, *_a, **_kw: seen(by_name(path)) or ([], None, None))
+    monkeypatch.setattr(previews, "build", lambda comic: seen(comic.id) or [])
+    monkeypatch.setattr(pages, "read_pages_direct", lambda comic, *_a: seen(comic.id) or [])
+    monkeypatch.setattr(comicinfo_writer, "convert_to_cbz", convert)
+    monkeypatch.setattr(comicinfo_writer, "write_into_cbz", lambda comic: seen(comic.id) or "written")
+
+
+@pytest.fixture
+def files(lane):
+    """The lane's comics as each job of the files takes them."""
+    def prepare(kind: str) -> dict:
+        with session_scope() as db:
+            for comic in db.scalars(select(Comic).where(Comic.id.in_(lane.ids))):
+                comic.page_count, comic.language, comic.preview_json = 24, None, None
+                comic.format = "tpb" if kind == "collected" else "issue"
+                comic.file_ext = ".cbr" if kind == "convert_cbz" else ".cbz"
+        return {"comic_ids": lane.ids}
+
+    return prepare
+
+
+FILE_JOBS = {"collected": "Detected 0 of 3", "page_previews": "Built previews for 0 comics",
+             "detect_language": "Detected 0 of 3", "convert_cbz": "Converted 3",
+             "write_comicinfo": "Written 3 (converted to CBZ: 0), unchanged 0, skipped 0, failed 0"}
+
+
+@pytest.mark.parametrize("kind", FILE_JOBS)
+def test_a_job_of_the_files_never_holds_them_all(lane, files, monkeypatch, kind):
+    held = []
+    _file_jobs(lane, monkeypatch, lambda _id: held.append(
+        sum(isinstance(o, Comic) and object_session(o) is not None for o in gc.get_objects())))
+    params = files(kind)
+    gc.collect()
+    jobs._run(jobs.enqueue(kind, params, dedupe=False, by_owner=True))
+    assert len(held) == 3 and max(held) <= 2, held  # the one in work, at most with the one just written
+
+
+@pytest.mark.parametrize("kind", FILE_JOBS)
+def test_a_job_of_the_files_goes_on_where_it_was(lane, files, monkeypatch, kind):
+    """A stop of the app in the middle of a long conversion ended it as "interrupted": the rest waited for a retry."""
+    _file_jobs(lane, monkeypatch, lambda comic_id: lane.note(comic_id))
+    assert lane.run(kind, files(kind)).startswith(FILE_JOBS[kind])
+    assert sorted(lane.asked) == sorted(lane.ids)
+
+
 def _creators(lane, **more) -> dict:  # noqa: ANN001
     return {"comic_ids": lane.ids, **more}
 
