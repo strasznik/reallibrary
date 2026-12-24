@@ -694,6 +694,17 @@ select {
   font-size: 1.4rem;
   color: var(--fg-muted);
 }
+.splash:has(.splash-note) {
+  align-content: center;
+  gap: 1rem;
+  padding: 1rem;
+}
+.splash-note {
+  max-width: 28rem;
+  text-align: center;
+  font-weight: 400;
+  font-size: 1rem;
+}
 .crumbs {
   font-size: 0.85rem;
   color: var(--fg-muted);

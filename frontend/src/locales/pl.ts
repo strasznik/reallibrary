@@ -6950,4 +6950,5 @@ export const pl: Record<string, string> = {
   "Show the current links": "Pokaż aktualne linki",
   "Save first: the test uses the saved settings.": "Najpierw zapisz: test używa zapisanych ustawień.",
   "A price is a number, for example 2.50.": "Cena to liczba, na przykład 2,50.",
+  "The server answered with an error. The app asks again every few seconds; the server's log says what is wrong.": "Serwer odpowiedział błędem. Aplikacja pyta ponownie co kilka sekund; przyczyna jest w logu serwera.",
 };

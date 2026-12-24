@@ -8,6 +8,7 @@ import { AiProviderChooser } from "./components/AiProviderChooser";
 import { chunk } from "./chunkReload";
 import ChunkErrorBoundary from "./components/ChunkErrorBoundary";
 import Layout from "./components/Layout";
+import Splash, { askAgain } from "./components/Splash";
 import AccountPage from "./pages/AccountPage";
 import ComicPage from "./pages/ComicPage";
 import HomePage from "./pages/HomePage";
@@ -90,11 +91,11 @@ export default function App() {
   const qc = useQueryClient();
   const location = useLocation();
   const [lang] = useLang(); // re-render everything when the language changes
-  const { data: status, isLoading, error, dataUpdatedAt: statusAt } = useQuery({
+  const { data: status, isLoading, error, errorUpdateCount, dataUpdatedAt: statusAt } = useQuery({
     queryKey: ["auth"],
     queryFn: () => api.get<AuthStatus>("/auth/status"),
     staleTime: 60_000,
-    refetchInterval: (q) => q.state.data?.maintenance ? 5000 : false,
+    refetchInterval: (q) => (q.state.data?.maintenance ? 5000 : askAgain(q)),
     networkMode: "always",
     retry: (count, err) => !(err instanceof TypeError) && count < 2, // no server: go offline at once
   });
@@ -161,7 +162,7 @@ export default function App() {
       </Routes>
     );
   }
-  if (isLoading || !status) return <div className="splash">RealLibrary</div>;
+  if (isLoading || !status) return <Splash failing={errorUpdateCount > 0} again={() => qc.invalidateQueries({ queryKey: ["auth"] })} />;
 
   if (status.setup_pending) {
     // a fresh install: the setup wizard instead of the sign-in page and the app, on every address

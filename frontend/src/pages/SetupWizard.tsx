@@ -9,6 +9,7 @@ import { api, ApiError, serverText, UNAUTHORIZED_EVENT, type OpenRouterModel } f
 import OpenRouterModels from "../components/OpenRouterModels";
 import { PaletteTiles, ThemeSwitch } from "../components/PalettePicker";
 import { Snippet } from "../components/Snippet";
+import Splash, { askAgain } from "../components/Splash";
 import { useRun } from "../components/Toast";
 import { LANGS, setLang, t, tn, useLang } from "../i18n";
 import { ChatGPTConnect, useChatGPTCallbackLink } from "./admin/AiProviders";
@@ -307,7 +308,7 @@ export default function SetupWizard() {
   const navigate = useNavigate();
   const [lang] = useLang();
   useChatGPTCallbackLink(); // the ChatGPT sign-in helper sends the browser back to /admin?chatgpt_callback=…
-  const { data: status, refetch: refetchStatus } = useQuery({ queryKey: ["setup-status"], queryFn: () => api.get<SetupStatus>("/setup/status") });
+  const { data: status, errorUpdateCount, refetch: refetchStatus } = useQuery({ queryKey: ["setup-status"], queryFn: () => api.get<SetupStatus>("/setup/status"), refetchInterval: askAgain });
   const [draft, setDraft] = useState<Draft | null>(null);
   // "Change" on the summary: which answer, and the screens there were (Next walks what it adds)
   const [busy, setBusy] = useState(false);
@@ -379,7 +380,7 @@ export default function SetupWizard() {
   const folder = folderOf(draft);
   const check = usePathCheck(folder.path, folder.root, admin && folder.screen, folder.mode);
 
-  if (!status || !draft) return <div className="splash">RealLibrary</div>;
+  if (!status || !draft) return <Splash failing={!status && errorUpdateCount > 0} again={refetchStatus} />;
   const set = (patch: Partial<Draft>) => setDraft((d) => (d ? withAnswer(d, patch) : d));
   // "Change" on the summary: which answer, and the screens there were (Next walks what it adds); kept in the draft
   const change = draft.change;
