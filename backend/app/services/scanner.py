@@ -629,7 +629,6 @@ def _read_contents(db: Session, library: Library, comic: Comic, path: Path) -> N
     """0.40: reads the file BEFORE anything is written. The session does not flush while the sidecar, the archive
     (page list, ComicInfo.xml, the cover) or the e-book is read; ``_writing`` ends that, right after the slow part,
     and the rest (cover file, metadata, tags, series) is one short write the caller commits."""
-    pages_before = comic.page_count or 0
     own = _AUTOFLUSH not in db.info  # process_file turned it off already
     if own:
         db.info[_AUTOFLUSH] = db.autoflush
@@ -639,7 +638,6 @@ def _read_contents(db: Session, library: Library, comic: Comic, path: Path) -> N
     finally:
         if own and _AUTOFLUSH in db.info:
             db.autoflush = db.info.pop(_AUTOFLUSH)
-    reading_places.fit_pages(db, comic, pages_before)  # changed on disk to a file with fewer pages
 
 
 def _writing(db: Session) -> None:
@@ -651,6 +649,7 @@ def _writing(db: Session) -> None:
 
 def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) -> None:
     locked = locked_fields(comic)
+    pages_before = comic.page_count or 0
     # a file already in a library (a row before this read) keeps the name forms it came in with: newer file-name
     # forms apply to new files and to the Dump only (filename_parser ``new_forms``, magazines ``stored_reading``)
     new_forms = library.is_dump or comic.id is None
@@ -751,6 +750,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
                         # user's cover, the sidecar's and the reading progress count it too. Moved once to the
                         # new numbering (the same images); the sidecar is rewritten below with the new index.
                         _renumber_without_first(db, comic, side, locked)
+                        pages_before -= 1
                     names = names[1:]
                     count = len(names)
                     dropped_first = True
@@ -780,6 +780,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
             count = len(names)
             hashes.set_content(comic, container, names)
     _writing(db)  # the archive is closed: the short write starts here
+    reading_places.fit_pages(db, comic, pages_before)  # another file on disk, with fewer pages
     cover_data = _store_cover(comic, path, names, fetched, shown, cover_data)
     comic.cover_hash = images.dhash(cover_data)
     try:
@@ -1051,6 +1052,7 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
     (a PDF's creation date, an EPUB's edition date), and an EPUB's original-publication date over its edition
     date; a file already in a library keeps the order it was read with."""
     locked = locked_fields(comic)
+    pages_before = comic.page_count or 0
     info = with_record(read_book(path), path)
     comic.pages_json = json.dumps(info.spine)
     comic.page_count = max(info.page_count, 1)
@@ -1118,6 +1120,7 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
     # 0.31: the book's metadata first, then its name, then its copyright pages (services/isbn.py)
     candidates = isbn_svc.book_candidates(file_ext(path.name), info, name_isbn)
     _writing(db)  # 0.40: the book is read (metadata, cover, copyright pages): the short write starts here
+    reading_places.fit_pages(db, comic, pages_before)
     online, comic.cover_source = isbn_lookup.cover_for_scan(comic, info.cover)  # 0.56
     if online is not None:
         pages.store_cover(comic, online)  # the file's cover stays the file's (width/height/hash below)
