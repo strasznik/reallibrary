@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -15,13 +15,17 @@ import {
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { api, ApiError, serverText, type ComicDetail, type ComicSummary } from "../api";
+import { api, ApiError, serverText, type ComicSummary } from "../api";
+import { knownPlace, useComicPlace, useMoved, useReaderDetail } from "../comicPlace";
 import { hideBrokenImage } from "../components/Cards";
+import ElsewhereNote from "../components/ElsewhereNote";
 import { ProgressBar } from "../components/Progress";
 import { useToast } from "../components/Toast";
 import { comicTitle, cx } from "../util";
 import { t } from "../i18n";
 import * as offline from "../offline";
+import { resumes } from "../placeKeeper";
+import { UserScroll, watchUserScroll } from "../userScroll";
 
 type Mode = "single" | "double" | "vertical";
 type Fit = "screen" | "width" | "original";
@@ -72,7 +76,6 @@ export default function Reader() {
   const { id } = useParams();
   const comicId = Number(id);
   const navigate = useNavigate();
-  const qc = useQueryClient();
   const [searchParams] = useSearchParams();
   // a comic downloaded to this browser is read from there (no server preparation, works offline)
   const [localRec, setLocalRec] = useState<offline.OfflineComic | null | undefined>(undefined);
@@ -88,20 +91,9 @@ export default function Reader() {
     };
   }, [comicId]);
   const local = !!localRec;
-  const { data: comic, error: comicError } = useQuery({
-    queryKey: ["comic", String(comicId)],
-    queryFn: async () => {
-      try {
-        return await api.get<ComicDetail>(`/comics/${comicId}`);
-      } catch (err) {
-        const rec = await offline.get(comicId).catch(() => undefined);
-        if (rec) return offline.withQueuedProgress(rec.detail); // offline: the details stored with the download
-        throw err;
-      }
-    },
-    networkMode: "always",
-    retry: (count, err) => !(err instanceof TypeError) && count < 2,
-  });
+  const { data: comic, error: comicError } = useReaderDetail(comicId);
+  // where the reader is: what is saved and when, and the question when another device read on (placeKeeper.ts)
+  const { keeper, elsewhere } = useComicPlace(comicId, comic);
   // the file on the server was replaced after the download (other page count): the stored copy is read, say so
   // (offline the details are the stored ones, so this only shows while the server answers)
   const toast = useToast();
@@ -112,7 +104,7 @@ export default function Reader() {
     if (localRec.detail.page_count !== serverPages)
       toast(t("The copy in this browser differs from the file on the server — download it again to read the current version."));
   }, [localRec, serverPages, comicId, toast]);
-  const { data: nextComic, refetch: refetchNext } = useQuery({
+  const { data: nextComic } = useQuery({
     queryKey: ["next", comicId],
     queryFn: () => api.get<ComicSummary | null>(`/comics/${comicId}/next`).catch(() => null),
     enabled: !!comic,
@@ -187,7 +179,11 @@ export default function Reader() {
   const [isFs, setIsFs] = useState(false);
   const [help, setHelp] = useState(false);
   const vScrolled = useRef(false);
-  const vEndSaved = useRef(false); // vertical mode: "finished" progress posted once per comic
+  /** vertical mode: the page to hold on the screen while the pictures above it arrive, until the user scrolls */
+  const vHold = useRef<number | null>(null);
+  /** vertical mode: the user scrolled since the last page counted as read (userScroll.ts) */
+  const vByUser = useRef(false);
+  const vScroll = useRef(new UserScroll());
   const [vWidth, setVWidth] = useState(() => Number(pref("rc-reader-vwidth", "100")) || 100);
   const resetZoom = useCallback(() => setZoom({ scale: 1, x: 0, y: 0 }), []);
 
@@ -211,7 +207,8 @@ export default function Reader() {
     setRetryNonce({});
     resetZoom();
     vScrolled.current = false;
-    vEndSaved.current = false;
+    vHold.current = null;
+    vByUser.current = false;
   }, [comicId, resetZoom]);
 
   useEffect(() => {
@@ -219,12 +216,19 @@ export default function Reader() {
     if (!comic || page !== null || localRec === undefined) return;
     setDir(comic.reading_direction);
     const fromUrl = searchParams.get("page");
-    // progress made offline and not sent yet counts too (the cached details may predate it)
-    const progress = offline.withQueuedProgress(comic).progress;
-    const start = fromUrl !== null ? Number(fromUrl) - 1 : progress && !progress.completed ? progress.page : 0;
+    const progress = comic.progress; // the newest place known (offline.ts)
     const total = localRec ? localRec.pages.length : comic.page_count;
+    const start = fromUrl !== null ? Number(fromUrl) - 1 : progress && resumes(progress, (progress.page + 1) / total) ? progress.page : 0;
+    keeper.open(knownPlace(progress));
     setPage(Math.max(0, Math.min(total - 1, start || 0)));
-  }, [comic, page, searchParams, localRec]);
+  }, [comic, page, searchParams, localRec, keeper]);
+  // from here on moving counts as reading
+  const shownAll = !!comic && page !== null && ready;
+  useEffect(() => {
+    if (shownAll) keeper.reached();
+  }, [shownAll, keeper]);
+
+  const moved = useMoved(keeper, "page", "from");
 
   // show the toolbars briefly when a comic opens, then get out of the way
   useEffect(() => {
@@ -277,59 +281,42 @@ export default function Reader() {
   const lastVisible = current.length ? Math.max(...current) : 0;
 
   // --- progress ----------------------------------------------------------------------
-  const pendingSave = useRef<number | null>(null);
-  // 0.56: opened at a hit of "Search inside books" (?page=N&from=search): a look, not reading; nothing is saved
-  // while the reader stays on that page
-  const peekPage = useRef<number | null>(
-    searchParams.get("from") === "search" && searchParams.get("page") ? Number(searchParams.get("page")) - 1 : null,
-  );
-  const saveProgress = useCallback(
-    (p: number) => {
-      offline.saveProgress(comicId, p).catch(() => {}); // offline: queued and sent later
-    },
-    [comicId],
-  );
+  // (the vertical mode notes its pages where it scrolls, below)
   useEffect(() => {
-    if (page === null) return;
-    const p = mode === "vertical" ? page : lastVisible;
-    if (peekPage.current !== null) {
-      if (page === peekPage.current) return;
-      peekPage.current = null;
-    }
-    pendingSave.current = p;
-    const t = setTimeout(() => {
-      saveProgress(p);
-      pendingSave.current = null;
-    }, 700);
-    return () => clearTimeout(t);
-  }, [page, lastVisible, mode, saveProgress]);
-  useEffect(
-    () => () => {
-      if (pendingSave.current !== null) saveProgress(pendingSave.current);
-      qc.invalidateQueries({ predicate: (q) => ["home", "comic", "series-detail", "series", "comics"].includes(String(q.queryKey[0])) });
-    },
-    [saveProgress, qc],
-  );
+    if (page !== null && mode !== "vertical") keeper.at({ page: lastVisible });
+  }, [page, lastVisible, mode, keeper]);
 
   // --- navigation --------------------------------------------------------------------
   const topAlign = useRef(true);
+  /** shows a page: the user's turn, or the place read on another device */
+  const showPage = useCallback(
+    (n: number) => {
+      setPage(n);
+      topAlign.current = true;
+      resetZoom();
+    },
+    [resetZoom],
+  );
+  const turnTo = useCallback(
+    (n: number) => {
+      moved();
+      showPage(n);
+    },
+    [moved, showPage],
+  );
   const go = useCallback(
     (delta: 1 | -1) => {
       if (page === null) return;
       if (delta > 0 && spreadIndex >= spreads.length - 1) {
-        offline
-          .saveProgress(comicId, count - 1)
-          .catch(() => {})
-          .finally(() => refetchNext());
+        moved();
+        keeper.at({ page: count - 1, completed: true }, "now");
         setEnded(true);
         return;
       }
       if (delta < 0 && spreadIndex <= 0) return;
-      setPage(spreads[spreadIndex + delta][0]);
-      topAlign.current = true;
-      resetZoom();
+      turnTo(spreads[spreadIndex + delta][0]);
     },
-    [page, spreadIndex, spreads, count, resetZoom, comicId, refetchNext],
+    [page, spreadIndex, spreads, count, moved, keeper, turnTo],
   );
   const next = useCallback(() => go(1), [go]);
   const prev = useCallback(() => go(-1), [go]);
@@ -656,10 +643,10 @@ export default function Reader() {
           prev();
           break;
         case "Home":
-          setPage(0);
+          turnTo(0);
           break;
         case "End":
-          setPage(count - 1);
+          turnTo(count - 1);
           break;
         case "f":
           toggleFullscreen();
@@ -724,12 +711,23 @@ export default function Reader() {
 
   // --- vertical (continuous) mode ------------------------------------------------------
   const vRef = useRef<HTMLDivElement>(null);
+  const vScrollTo = (n: number) => {
+    vHold.current = n;
+    vRef.current?.querySelector<HTMLElement>(`[data-page="${n}"]`)?.scrollIntoView();
+  };
+  /** the place in vertical mode: the page in the middle, or the end once it was reached */
+  const vPlace = (n: number) => {
+    const root = vRef.current;
+    const atEnd = !!root && root.scrollTop + root.clientHeight >= root.scrollHeight - 4;
+    return atEnd ? { page: count - 1, completed: true } : { page: n };
+  };
   useEffect(() => {
-    if (mode !== "vertical" || !vRef.current || page === null) return;
+    // (not before `ready`: the "Preparing" card stands where the pages will be)
+    if (mode !== "vertical" || !ready || !vRef.current || page === null) return;
     const root = vRef.current;
     if (!vScrolled.current) {
       vScrolled.current = true;
-      root.querySelector<HTMLElement>(`[data-page="${page}"]`)?.scrollIntoView();
+      vScrollTo(page);
     }
     const io = new IntersectionObserver(
       (entries) => {
@@ -740,20 +738,47 @@ export default function Reader() {
       { root, rootMargin: "-50% 0px -50% 0px" },
     );
     root.querySelectorAll("[data-page]").forEach((el) => io.observe(el));
-    const onScroll = () => {
-      if (vEndSaved.current || root.scrollTop + root.clientHeight < root.scrollHeight - 4) return;
-      vEndSaved.current = true;
-      saveProgress(count - 1);
-    };
-    root.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      io.disconnect();
-      root.removeEventListener("scroll", onScroll);
-    };
-  }, [mode, count, page === null, saveProgress]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => io.disconnect();
+  }, [mode, count, page === null, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (mode !== "vertical") vScrolled.current = false;
+    if (mode !== "vertical") {
+      vScrolled.current = false;
+      vHold.current = null;
+    }
   }, [mode]);
+  // the pictures above the start page arrive with other heights than their boxes had
+  useEffect(() => {
+    if (mode === "vertical" && vHold.current !== null) vScrollTo(vHold.current);
+  }, [aspects, mode]);
+  // only what the user scrolled to counts as read (userScroll.ts)
+  useEffect(() => {
+    const root = vRef.current;
+    if (mode !== "vertical" || !ready || !root) return;
+    const onScroll = () => {
+      vHold.current = null;
+      vByUser.current = true;
+      moved();
+      const at = vPlace(0);
+      if (at.completed) keeper.at(at, "now");
+    };
+    // everything fits on the screen: there is nothing to scroll, trying to is the end
+    const onTry = () => {
+      if (root.scrollHeight <= root.clientHeight + 4) onScroll();
+    };
+    return watchUserScroll(root, vScroll.current, onScroll, onTry);
+  }, [mode, count, page === null, ready, moved, keeper]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (mode !== "vertical" || page === null || !vByUser.current) return;
+    vByUser.current = false;
+    keeper.at(vPlace(page));
+  }, [page, mode, keeper]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const goElsewhere = () => {
+    const there = keeper.goThere();
+    if (!there) return;
+    showPage(Math.min(there.page, count - 1));
+    if (mode === "vertical") vScrollTo(Math.min(there.page, count - 1));
+  };
 
   // --- render --------------------------------------------------------------------------
   if (!comic || page === null || !ready) {
@@ -927,6 +952,11 @@ export default function Reader() {
 
       {help && <ShortcutsOverlay onClose={() => setHelp(false)} />}
 
+      {elsewhere && (
+        <ElsewhereNote text={t("You read on to page {n} on another device", { n: elsewhere.page + 1 })}
+                       onGo={goElsewhere} onStay={() => keeper.stay()} />
+      )}
+
       {mode !== "vertical" && (
         <div className="reader-bottom">
           <span className="small mono">{pageLabel}</span>
@@ -936,11 +966,7 @@ export default function Reader() {
             max={count - 1}
             value={page}
             dir={dir}
-            onChange={(e) => {
-              topAlign.current = true;
-              resetZoom();
-              setPage(Number(e.target.value));
-            }}
+            onChange={(e) => turnTo(Number(e.target.value))}
             aria-label={t("Page")}
           />
           <span className="small mono">{count}</span>

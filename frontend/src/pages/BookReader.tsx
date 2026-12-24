@@ -1,4 +1,3 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ePub, { type Book, type Contents, type Location, type NavItem, type Rendition } from "epubjs";
 import {
   AArrowDown,
@@ -15,13 +14,17 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { api, ApiError, type ComicDetail } from "../api";
+import { ApiError } from "../api";
+import { knownPlace, useComicPlace, useMoved, useReaderDetail } from "../comicPlace";
+import ElsewhereNote from "../components/ElsewhereNote";
 import { ProgressBar } from "../components/Progress";
 import { useToast } from "../components/Toast";
 import { t } from "../i18n";
 import { useTheme } from "../theme";
 import { bookTitle, comicTitle, cx } from "../util";
 import * as offline from "../offline";
+import { resumes } from "../placeKeeper";
+import type { SavedProgress } from "../progressQueue";
 import { backPath } from "../readerChoice";
 import { KEPT_HIDDEN, offPageBoxes, type LayoutBox } from "../bookLayout";
 
@@ -166,31 +169,19 @@ export default function BookReader() {
   const { id } = useParams();
   const comicId = Number(id);
   // 0.56: a hit of "Search inside books": the chapter (spine index) and the word to find there. Opening a hit is a
-  // look, not reading: the position is saved only once the reader moves away from the hit's page.
+  // look, not reading: the position is saved only once the reader moves away from the hit's page (placeKeeper.ts).
   const [searchParams] = useSearchParams();
   const sectionParam = searchParams.get("section");
   const jump = useRef<{ section: number; find: string | null } | null>(
     sectionParam !== null && /^\d+$/.test(sectionParam) ? { section: Number(sectionParam), find: searchParams.get("find") } : null,
   );
-  const peek = useRef<{ start: string | null } | null>(jump.current ? { start: null } : null);
   const navigate = useNavigate();
-  const qc = useQueryClient();
   const [appTheme] = useTheme();
 
-  const { data: comic, error: comicError } = useQuery({
-    queryKey: ["comic", String(comicId)],
-    queryFn: async () => {
-      try {
-        return await api.get<ComicDetail>(`/comics/${comicId}`);
-      } catch (err) {
-        const rec = await offline.get(comicId).catch(() => undefined);
-        if (rec) return offline.withQueuedProgress(rec.detail); // offline: the details stored with the download
-        throw err;
-      }
-    },
-    networkMode: "always",
-    retry: (count, err) => !(err instanceof TypeError) && count < 2,
-  });
+  const { data: comic, error: comicError } = useReaderDetail(comicId);
+  // where the reader is: what is saved and when, and the question when another device read on (placeKeeper.ts)
+  const { keeper, elsewhere } = useComicPlace(comicId, comic, SAVE_DELAY);
+  const moved = useMoved(keeper, "section", "find", "from");
   const location = useLocation();
   /** Back: an e-book waiting in the Dump returns where it was opened (the Dump keeps its filters in the
    *  address), or to the Dump; a library book to its page */
@@ -203,7 +194,7 @@ export default function BookReader() {
   const bookRef = useRef<Book | null>(null);
   const renditionRef = useRef<Rendition | null>(null);
   const [download, setDownload] = useState<number | null>(null); // fraction of the file received
-  const [stage, setStage] = useState<"loading" | "opening" | "ready" | "error">("loading");
+  const [stage, setStage] = useState<"loading" | "opening" | "placing" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toc, setToc] = useState<NavItem[]>([]);
   const [tocOpen, setTocOpen] = useState(false);
@@ -231,43 +222,17 @@ export default function BookReader() {
     return () => clearTimeout(timer);
   }, [comicId]);
 
-  // --- progress ----------------------------------------------------------------------
-  const saveTimer = useRef<number | null>(null);
-  /** the position waiting for the debounce: sent at once when the reader closes */
-  const pendingSave = useRef<{ comicId: number; send: () => void } | null>(null);
-  const warned = useRef(false);
-  const saveProgress = useCallback(
-    (p: Pos) => {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-      // the next book opened in this reader: the last position in the previous one is still sent
-      if (pendingSave.current && pendingSave.current.comicId !== comicId) pendingSave.current.send();
-      const send = () => {
-        saveTimer.current = null;
-        pendingSave.current = null;
-        offline
-          // `completed` only at the end; otherwise left out, so opening a finished book keeps it finished
-          .saveProgress(comicId, p.index, p.atEnd ? true : undefined, p.cfi, p.percentage) // offline: queued and sent later
-          .then(() => {
-            qc.invalidateQueries({ predicate: (q) => ["home", "comic", "series-detail", "series", "comics"].includes(String(q.queryKey[0])) });
-          })
-          .catch((err) => {
-            if (!warned.current) console.warn("Could not save the reading position", err);
-            warned.current = true;
-          });
-      };
-      pendingSave.current = { comicId, send };
-      saveTimer.current = window.setTimeout(send, SAVE_DELAY);
-    },
-    [comicId, qc],
-  );
-  useEffect(
-    () => () => {
-      // leaving right after turning a page: save that page now instead of dropping it with the timer
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-      pendingSave.current?.send();
-    },
-    [],
-  );
+  /** the place on the screen, as it is saved */
+  const here = useRef<SavedProgress | null>(null);
+  const next = useCallback(() => {
+    moved();
+    if (here.current?.completed) keeper.at(here.current); // on from the last page: there is no other, this is its end
+    void renditionRef.current?.next();
+  }, [moved, keeper]);
+  const prev = useCallback(() => {
+    moved();
+    void renditionRef.current?.prev();
+  }, [moved]);
 
   // --- open the book -----------------------------------------------------------------
   const toast = useToast();
@@ -281,6 +246,7 @@ export default function BookReader() {
     setLoadError(null);
     setDownload(null);
     setPos(null);
+    here.current = null;
     setToc([]);
     setLocationsReady(false);
     setEnded(false);
@@ -342,13 +308,14 @@ export default function BookReader() {
             percentage: has ? book.locations.percentageFromCfi(loc.start.cfi) : null,
           };
           setPos(p);
-          if (peek.current) {
-            // opened at a search hit: not saved while the reader stays on the hit's page
-            if (peek.current.start === null) peek.current.start = p.cfi;
-            if (peek.current.start === p.cfi) return;
-            peek.current = null;
-          }
-          saveProgress(p);
+          here.current = {
+            page: p.index,
+            location: p.cfi,
+            ...(p.percentage != null ? { percentage: p.percentage } : {}),
+            // only at the end; otherwise left out, so reading in a finished book keeps it finished
+            ...(p.atEnd ? { completed: true } : {}),
+          };
+          keeper.at(here.current);
           if (loc.atEnd && !endShown.current) {
             endShown.current = true;
             setEnded(true);
@@ -370,34 +337,38 @@ export default function BookReader() {
           const dy = tch.clientY - touch.y;
           touch = null;
           if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-            if (dx < 0) rendition.next();
-            else rendition.prev();
+            if (dx < 0) next();
+            else prev();
           }
         });
         rendition.on("click", (e: MouseEvent) => {
           if (!rendition) return;
           const target = e.target as Element | null;
-          if (target?.closest?.("a")) return; // links inside the book are followed, never turn the page
+          if (target?.closest?.("a")) {
+            moved();
+            return; // links inside the book are followed, never turn the page
+          }
           // the chapter's iframe is as wide as all its columns (its innerWidth is not the screen) and
           // moves left page by page: where the tap is on the visible page comes from the iframe's place on screen
           const frame = (e.view as Window | null)?.frameElement;
           const box = el.getBoundingClientRect();
           const left = frame ? frame.getBoundingClientRect().left + e.clientX : e.clientX;
           const x = (left - box.left) / (box.width || 1);
-          if (x < 0.25) rendition.prev();
-          else if (x > 0.75) rendition.next();
+          if (x < 0.25) prev();
+          else if (x > 0.75) next();
           else setUi((v) => !v);
         });
         rendition.on("keydown", (e: KeyboardEvent) => onKey(e));
 
         book.loaded.navigation.then((nav) => alive && setToc(nav.toc || [])).catch(() => {});
 
-        // progress made offline and not sent yet counts too (the cached details may predate it)
-        const progress = offline.withQueuedProgress(comic).progress;
-        const start = progress && !progress.completed && progress.location ? progress.location : undefined;
+        const progress = comic.progress; // the newest place known (offline.ts)
+        const at = resumes(progress, progress?.percentage ?? 0) ? progress : null;
+        keeper.open(knownPlace(progress));
+        const start = at?.location || undefined;
         // read on an e-paper reader (KOSync): only a percentage, no position here; it is applied once the
         // locations are known (below)
-        const fromDevice = progress && !progress.completed && !progress.location && progress.percentage ? progress.percentage : null;
+        const fromDevice = !jump.current && at && !start && at.percentage ? at.percentage : null;
         let jumped = false;
         if (jump.current) {
           // 0.56: the search hit's chapter, and in it the first place holding the matched word (highlighted)
@@ -422,7 +393,6 @@ export default function BookReader() {
           if (!alive) return;
         }
         if (!jumped) {
-          peek.current = null;
           try {
             await rendition.display(start);
           } catch {
@@ -430,7 +400,13 @@ export default function BookReader() {
           }
         }
         if (!alive) return;
-        setStage("ready");
+        // from here on moving counts as reading
+        const ready = () => {
+          setStage("ready");
+          keeper.reached();
+        };
+        if (fromDevice === null) ready();
+        else setStage("placing");
 
         // locations give a percentage and the slider; generated once per file, in the background
         const cacheKey = `rc-book-locs-${comic.id}-${comic.file_size}`;
@@ -455,13 +431,14 @@ export default function BookReader() {
         }
         if (!alive) return;
         setLocationsReady(true);
-        if (fromDevice && !jumped) {
+        if (fromDevice !== null) {
           try {
             await rendition.display(book.locations.cfiFromPercentage(Math.max(0, Math.min(1, fromDevice))));
           } catch {
             /* the start of the book stays */
           }
           if (!alive) return;
+          ready();
         }
         const loc = rendition.currentLocation() as unknown as Location | undefined;
         if (loc?.start) setPos((p) => (p ? { ...p, percentage: book!.locations.percentageFromCfi(p.cfi) } : p));
@@ -510,8 +487,6 @@ export default function BookReader() {
     savePref("rc-book-font", String(next));
   };
 
-  const next = useCallback(() => renditionRef.current?.next(), []);
-  const prev = useCallback(() => renditionRef.current?.prev(), []);
 
   const toggleFullscreen = useCallback(async () => {
     const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
@@ -592,13 +567,25 @@ export default function BookReader() {
 
   const goTo = (target: string) => {
     setTocOpen(false);
+    moved();
     renditionRef.current?.display(target).catch(() => {});
   };
   const jumpTo = (percent: number) => {
     const book = bookRef.current;
     if (!book || !locationsReady) return;
     const cfi = book.locations.cfiFromPercentage(Math.max(0, Math.min(1, percent / 100)));
-    if (cfi) renditionRef.current?.display(cfi).catch(() => {});
+    if (!cfi) return;
+    moved();
+    renditionRef.current?.display(cfi).catch(() => {});
+  };
+  /** the place read on another device: its position, else its percentage (an e-reader's), else its chapter */
+  const goElsewhere = () => {
+    const there = keeper.goThere();
+    const book = bookRef.current;
+    if (!there || !book) return;
+    const target = there.location
+      ?? (there.percentage != null && locationsReady ? book.locations.cfiFromPercentage(there.percentage) : book.spine.get(there.page)?.href);
+    if (target) renditionRef.current?.display(target).catch(() => {});
   };
 
   // --- render --------------------------------------------------------------------------
@@ -624,7 +611,9 @@ export default function BookReader() {
             ) : (
               <>
                 <div className="small muted">
-                  {stage === "opening"
+                  {stage === "placing"
+                    ? t("Finding the place where you stopped…")
+                    : stage === "opening"
                     ? t("Opening the book…")
                     : download != null
                       ? t("Downloading the book… {p}%", { p: Math.round(download * 100) })
@@ -709,6 +698,8 @@ export default function BookReader() {
             </>
           )}
 
+          {elsewhere && <ElsewhereNote text={elsewhereText(elsewhere)} onGo={goElsewhere} onStay={() => keeper.stay()} />}
+
           {ended && (
             <div className="reader-end" onClick={() => setEnded(false)}>
               <div className="reader-end-card" onClick={(e) => e.stopPropagation()}>
@@ -742,6 +733,12 @@ export default function BookReader() {
       )}
     </div>
   );
+}
+
+function elsewhereText(p: SavedProgress): string {
+  return p.percentage != null
+    ? t("You read on to {p}% on another device", { p: Math.round(p.percentage * 100) })
+    : t("You read on to chapter {n} on another device", { n: p.page + 1 });
 }
 
 function TocList({ items, current, onPick, depth = 0 }: { items: NavItem[]; current: NavItem | null; onPick: (href: string) => void; depth?: number }) {
