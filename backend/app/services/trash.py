@@ -588,9 +588,10 @@ def _delete_item(db: Session, item: TrashItem, action: str) -> int:
 
         forget(db, item)
     if comic is not None and comic.trashed:
-        from . import book_files
+        from . import book_files, reading_stats
 
         book_files.before_purge(db, comic)
+        reading_stats.keep(db, [comic.id])
         db.delete(comic)  # now the comic is really gone (progress goes with it)
     hand_over_series_row(db, item)  # 0.46: another comic of the emptied series still in the trash keeps it
     db.delete(item)

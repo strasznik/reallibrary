@@ -1173,6 +1173,22 @@ class ReadingDay(Base):
     hours: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class ReadingPast(Base):
+    """What is left of the reading of comics and books whose rows are gone for good (services/reading_stats.keep): the sums
+    of a user's (local) day per kind of library, so the year's goal and numbers stay. Never what was read."""
+
+    __tablename__ = "reading_past"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # as in ReadingDay
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # Library.kind
+    finished: Mapped[int] = mapped_column(Integer, default=0)
+    pages: Mapped[int] = mapped_column(Integer, default=0)
+    estimated: Mapped[float] = mapped_column(Float, default=0)  # standard pages of e-books whose length was known
+    share: Mapped[float] = mapped_column(Float, default=0)  # of e-books of unknown length
+    hours: Mapped[int] = mapped_column(Integer, default=0)  # as in ReadingDay
+
+
 class AiUsage(Base):
     """One AI call (services/ai_usage.py): who answered, the tokens the provider reported and what it cost at
     the price known then. Tokens are null when the response carried no usage (never estimated); the price

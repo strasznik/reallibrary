@@ -344,7 +344,7 @@ export default function ReadingPage() {
             <SavedViewsList />
             <p className="muted small">{t("A saved view keeps a library page's layout and filters, e.g. one series in TPBs only. Save one with “Save this view” on a library page.")}</p>
           </section>
-          {stats.finished_books.length > 0 && (
+          {stats.finished > 0 && (
             <section className="panel reading-finished">
               <h2 className="panel-h">{t("Finished in {year}", { year: stats.year })}</h2>
               <div className="finished-covers">
@@ -354,6 +354,9 @@ export default function ReadingPage() {
                   </Link>
                 ))}
               </div>
+              {stats.finished > stats.finished_books.length && (
+                <p className="muted small">{t("No longer in the library: {n}", { n: stats.finished - stats.finished_books.length })}</p>
+              )}
             </section>
           )}
         </div>

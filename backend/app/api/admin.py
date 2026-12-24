@@ -1332,6 +1332,9 @@ def delete_library(library_id: PathId, db: Session = Depends(get_db), user: User
 
     if library_move.open_move(db, lib.id) is not None or library_move.library_busy(lib.id):
         raise HTTPException(409, "This library is being moved: finish or cancel the move first")
+    from ..services.reading_stats import keep_library
+
+    keep_library(db, lib.id)
     db.delete(lib)
     db.flush()
     cleanup_empty_series(db)

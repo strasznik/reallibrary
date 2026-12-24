@@ -3410,6 +3410,7 @@ export const pl: Record<string, string> = {
   "{n} days": "dni: {n}",
   "Days on which reading progress was saved in that hour.": "Dni, w których postęp czytania zapisał się w tej godzinie.",
   "Finished in {year}": "Przeczytane w {year}",
+  "No longer in the library: {n}": "Nie ma już w bibliotece: {n}",
   "Text of books for searching inside them": "Tekst książek do wyszukiwania w treści",
   "after new or replaced EPUB/PDF books in the Books libraries": "po nowych lub podmienionych książkach EPUB/PDF w bibliotekach książek",
   "Text of books for search": "Tekst książek do wyszukiwania",

@@ -47,6 +47,7 @@ export interface ReadingStats {
   kind: string;
   goal: number | null;
   finished: number;
+  /** those that are in the library; ``finished`` counts the deleted ones too */
   finished_books: (ComicSummary & { finished_on: string })[];
   per_month: number[];
   pages: number;
