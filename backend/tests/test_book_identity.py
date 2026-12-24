@@ -7,9 +7,10 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.models import Base, Comic, Library, OrganizeItem
-from app.services import book_duplicates, book_identity, book_versions, dump_book_frames, dump_books
+from app.models import Base, Comic, Library, OrganizeItem, Series
+from app.services import book_duplicates, book_identity, book_versions, dump_book_frames, dump_books, library
 from app.services.books import file_ext
+from app.services.filename_parser import series_key
 
 ADAM, EWA = "Adam Zorvo", "Ewa Zorn"
 # ISBN-13 with valid check digits: two neighbours, one far away
@@ -240,3 +241,50 @@ def test_two_books_by_one_author_named_title_and_author(shelf):
     put, match = shelf
     put("Winter Gardens - Ewa Zorn.mobi", "Winter Gardens", EWA)
     assert match("Night Lamps - Ewa Zorn.mobi", "Night Lamps", EWA) is None
+
+
+# --- two cycles of one name -------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("cycle, held, new, joins", [
+    # two books of one title by two people
+    ("Sahara", [("Sahara.epub", "Sahara", ADAM, {})], ("Sahara (2).pdf", "Sahara", EWA, {}), False),
+    ("Sahara", [("Sahara.epub", "Sahara", ADAM, {})], ("Sahara.pdf", "Sahara", "A. Zorvo", {}), True),
+    ("Sahara", [("Sahara.epub", "Sahara", ADAM, {})], ("Sahara - Adam Zorvo.pdf", "Sahara", "admin", {}), True),
+    ("Sahara", [("Sahara.epub", "Sahara", ADAM, {})], ("Sahara.pdf", "Sahara", None, {}), True),
+    # a title so long is one book whatever its files say about the author
+    ("A Garden Guide to Night Lamps", [("x.epub", "A Garden Guide to Night Lamps", ADAM, {})],
+     ("y.pdf", "A Garden Guide to Night Lamps", EWA, {}), True),
+    # a cycle: another author goes on with it, or both have a volume 1
+    ("Lampy", [("a.epub", "Most", ADAM, {"number": "1"}), ("b.epub", "Dom", ADAM, {"number": "2"})],
+     ("c.epub", "Las", EWA, {"number": "3"}), True),
+    ("Lampy", [("a.epub", "Most", ADAM, {"number": "1"}), ("b.epub", "Dom", ADAM, {"number": "2"})],
+     ("c.epub", "Las", EWA, {"number": "1"}), False),
+    # many people write it
+    ("Lampy", [("a.epub", "Most", ADAM, {"number": "1"}), ("b.epub", "Dom", "Jan Kowal", {"number": "2"})],
+     ("c.epub", "Las", EWA, {"number": "1"}), True),
+])
+def test_two_cycles_of_one_name(cycle, held, new, joins):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        books = Library(name="Books", path="/b", kind="book")
+        db.add(books)
+        db.flush()
+        run = Series(library_id=books.id, key=series_key(cycle), name=cycle)
+        db.add(run)
+        db.flush()
+
+        def put(name, title, author, cols, **more):
+            number = cols.get("number")
+            comic = book(name, title, author, **({"series_name": cycle, "library_id": books.id, "library": books,
+                                                  "number_value": float(number) if number else None} | cols | more))
+            db.add(comic)
+            db.flush()
+            return comic
+
+        for n, row in enumerate(held):
+            put(*row, series_id=run.id, path=f"/b/{n}")
+        comic = put(*new)
+        assert (library._pick_run(db, comic, books, run.key) is run) is joins
+        library.lock(comic, "series_name")  # the user typed the name of the series
+        assert library._pick_run(db, comic, books, run.key) is run

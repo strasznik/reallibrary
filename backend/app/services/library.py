@@ -730,6 +730,14 @@ def _collected_of_run(db: Session, series: Series, start: int | None, comic) -> 
     return start <= series.year <= comic.year + EARLY_SLACK and _collected_only(db, series)
 
 
+def _another_cycle(db: Session, series: Series, comic) -> bool:
+    from .book_identity import another_cycle
+
+    books = db.scalars(select(Comic).where(Comic.series_id == series.id, Comic.id != comic.id, Comic.trashed.is_(False),
+                                           Comic.book_id.is_(None), Comic.format == FMT_BOOK))
+    return another_cycle(comic, list(books))
+
+
 def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series | None:
     """Series with one name can be different runs: "Deadpool" (1997) and "Deadpool" (2026).
     Their keys are "deadpool" and "deadpool@2026". Pick the run this comic belongs to, or None (new run)."""
@@ -748,6 +756,8 @@ def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series |
     if library.kind == KIND_BOOK and comic.format == FMT_BOOK:
         # the volumes of one book cycle are one series whatever their years: an e-book's year is often its
         # edition's, and the volumes of a cycle came out years apart anyway; the series starts with the earliest
+        if "series_name" not in locked_fields(comic):  # a name the user typed is the series they mean
+            runs = [s for s in runs if not _another_cycle(db, s, comic)]
         return min(runs, key=lambda s: (s.year or 9999, s.id)) if runs else None
     # 0.44: a known start year is a boundary for every format: never a run that started more than
     # EARLY_SLACK years after this file (the user's start year, a ComicVine-linked run); the comic's own

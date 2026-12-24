@@ -11,6 +11,7 @@
   every volume), title or author. The stored numbers may be a cycle's order in one place and "part 1" in the other, so
   the numbers in the files' names are asked first, then the title: the title of a book in a cycle names one book.
   Two names equal but for their numbers ("Example Band 1" / "Example Band 2") are two books.
+* **Another cycle of the same name** (``another_cycle``): two authors' books of one title, or two volumes 1.
 * **An ISBN in common** (``meets_by_isbn``): the files' own numbers; a number only the copyright page of one lists
   (``Comic.isbn_alternates``: another edition, a set, other books) needs the title or the author to agree.
 
@@ -27,6 +28,7 @@ from ..models import Comic, OrganizeItem
 from .book_duplicates import YEARS_APART, family
 
 NEIGHBOURS = 20  # a publisher numbers the formats of one release in one go: their ISBNs lie next to each other
+LONG_TITLE = 4  # words two books never have in common as their whole title
 SAME_NAME_WORDS = 3  # an equal file name of this many words ("Title - Author") is one release whatever the years
 
 
@@ -61,7 +63,7 @@ def _one_file_name(a: Comic, b: Comic) -> bool:
     return len(name.words) >= SAME_NAME_WORDS and name.norm == arrived_as(b).norm
 
 
-def arrived_as(comic: Comic):
+def arrived_as(comic):
     """``dump_book_frames.name_info`` of the name the file came with (the app may have renamed it since)."""
     from .dump_book_frames import name_info
 
@@ -107,7 +109,7 @@ def meets_by_isbn(a: Comic, b: Comic) -> bool:
                 and authors_meet(_author_keys(a), _author_keys(b)))
 
 
-def _title_words(comic: Comic) -> set[str]:
+def _title_words(comic) -> set[str]:
     from .isbn_lookup import fold_title
 
     return set(fold_title(comic.title).split())
@@ -189,3 +191,24 @@ def _numbers_agree(a: Place, b: Place) -> bool | None:
 def volumes_differ(a: Comic, b: Comic) -> bool:
     """``other_volume`` of two files as they are stored."""
     return other_volume(place_of(a), place_of(b))
+
+
+# --- the cycle ------------------------------------------------------------------------------------------------------
+
+def another_cycle(comic, books: list[Comic]) -> bool:
+    """``books`` are a series with the name of ``comic``'s, but another one: they all are by one author, a stranger to
+    the comic's, and either side is one book of that very title ("Sahara" by two people), or both have the volume
+    ``comic`` has. A cycle that several people write, or that another author goes on with, stays one, and so does a
+    title of ``LONG_TITLE`` words: no two books have it, the author of one of them is read wrong."""
+    from .book_cycles import stand_in
+    from .dump_books import _author_keys
+
+    mine, theirs = _author_keys(comic), [keys for b in books if (keys := _author_keys(b))]
+    if not mine or not theirs or not set(theirs[0]).intersection(*theirs[1:]):
+        return False
+    named = {*arrived_as(comic).words, *_title_words(comic)}  # the comic's name may tell their author
+    if any(not strangers(mine, keys) or named & {w for key in keys for w in _name_words(key)} for keys in theirs):
+        return False
+    if stand_in(comic.series_name, comic.title) or all(stand_in(b.series_name, b.title) for b in books):
+        return len(_title_words(comic)) < LONG_TITLE
+    return comic.number_value is not None and any(b.number_value == comic.number_value for b in books)

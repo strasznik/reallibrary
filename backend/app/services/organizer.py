@@ -726,7 +726,10 @@ def _stand_in(db: Session, item: OrganizeItem, comic: Comic):
         series_name=item.series or comic.series_name, library=library, collected_json=comic.collected_json,
         language=comic.language, title=item.title if item.title is not None else comic.title,
         year=item.year, volume=comic.volume, creators_json=comic.creators_json,
-        file_name=comic.file_name, original_name=comic.original_name)
+        file_name=comic.file_name, original_name=comic.original_name,
+        # the accept locks what the user typed (``_finish_applied``); the name of a book's series decides
+        locked_fields_json=json.dumps(["series_name"]) if "series" in (item.edited_json or "")
+        else comic.locked_fields_json)
 
 
 def _accept_run(db: Session, item: OrganizeItem, comic: Comic, key: str) -> Series | None:
