@@ -36,8 +36,8 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
    Book types) and the default OCR languages. More: that the app
    organises and plays the user's own files and downloads no library content unless the experimental YouTube
    section is turned on further on (optional lookups fetch only metadata, covers and, on request, subtitles of video
-   lessons); what the app does; that it never edits, renames in place,
-   converts or overwrites a file (it moves and catalogues); what the Dump is; that removing means the trash; and how to
+   lessons); what the app does; that by itself it never edits, renames in
+   place, converts or overwrites a file (it moves and catalogues; anything more only when the user asks); what the Dump is; that removing means the trash; and how to
    move from another RealLibrary (finish the setup, then Admin → System → Backups → upload the backup and restore it: it
    replaces the settings and libraries made here).
 2. **Choose colours you like**: four palettes (Paper, Graphite, Sage, Dusk), each shown light | dark, applied to the
@@ -124,6 +124,9 @@ Branches: a screen is shown only when an earlier answer needs it (marked "only i
     ("Off" or "ISBN lookup only"); after adding a provider later, pick "AI only" or "AI + ComicVine" there.
     1.4: with an AI, the same screen asks when the AI checks what a Dump file is (`ai_kind_vote`: always, only for files
     that leave a doubt (default), only on a click, never); "No AI for now" stores "never".
+    And, with an AI, the tick **Fill in what is missing in new items by itself** (ticked) → `auto_ai_fill`: the AI writes
+    into the empty fields of new comics, manga and books without asking, one or more requests per new file. Unticked,
+    the Dump publishers and the run check (proposals) stay on; Admin → Metadata and AI then shows "Custom".
 15. **Which service?** (only if online) OpenAI, Anthropic (Claude), OpenRouter, Azure AI Foundry, ChatGPT subscription
     (experimental).
 16. **Do you already have a local AI?** (only if at home) "I already have one" or "Create one for me".
@@ -185,7 +188,8 @@ The provider is saved by Finish → `ai_providers` (one entry; native web search
 28. **How do you open the app?** Plain http at home / the app's own certificate (HTTPS) / behind my reverse proxy.
     The own certificate: Finish makes a self-signed certificate for the address the wizard was opened with and
     `localhost` (`tls.self_signed`), switches HTTPS on and, under `python -m app.serve` (the image), restarts the app on
-    the HTTPS port (8443); the wizard then sends the browser to the https address. Reverse proxy → `cookie_secure`
+    the HTTPS port (8443); the wizard then sends the browser to the https address. The container must publish that port:
+    choosing it shows the line for `docker-compose.yml` (the app cannot tell from the inside whether it is published). Reverse proxy → `cookie_secure`
     (the Secure cookie; its default is `RC_COOKIE_SECURE`). Plain http → `cookie_secure` off. Later: Admin → System → HTTPS.
     "Behind my reverse proxy" is accepted only when the wizard itself is open through the proxy's https address (the
     request is https, or carries `X-Forwarded-Proto: https` / `Forwarded: proto=https`): switched on over plain http,

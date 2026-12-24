@@ -57,6 +57,10 @@ assert.equal(body.sources.google_books_key, ""); // "no" sends no key
 assert.equal(finishBody({ ...d, aiType: "none" }).sources.ai_kind_vote, undefined);
 assert.equal(finishBody({ ...d, aiType: "api" }).sources.ai_kind_vote, "unsure");
 assert.equal(finishBody({ ...d, aiType: "local", aiKindVote: "click" }).sources.ai_kind_vote, "click");
+// "Fill in what is missing in new items by itself": on unless unticked, and not a question without an AI
+assert.equal(finishBody({ ...d, aiType: "none", aiFill: false }).sources.auto_ai_fill, undefined);
+assert.equal(finishBody({ ...d, aiType: "api" }).sources.auto_ai_fill, true);
+assert.equal(finishBody({ ...d, aiType: "local", aiFill: false }).sources.auto_ai_fill, false);
 assert.equal(body.scan_now, false);
 assert.equal(body.palette, "sage");
 assert.deepEqual(body.ai_providers, [{ kind: "openai", label: "OpenAI", model: "m", enabled: true, api_key: "sk-secret" }]);
