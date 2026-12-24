@@ -526,7 +526,9 @@ Reading and devices:
   a 409), `savedText.ts` (a field nobody typed in saves nothing), `formDraft.ts` (a form sends only its changed fields).
 - Shared components: `Modal` (+ async `Confirm`), `Toast` (`useRun()` wraps API calls and shows errors), `Cards`,
   `BulkSelect` + `BulkEditDialog`, `ComicDialogs`, `CoverZoom`, `JobsDock`, `JobTiming`, `DescriptionPanel`,
-  `TagGroups`, `OfflineButton`, `ComboInput`, `AuthorLinks`, `SeriesRef`, `ServiceAlerts`, `WebSources`, `FoldedList`.
+  `TagGroups`, `OfflineButton`, `ComboInput`, `AuthorLinks`, `SeriesRef`, `ServiceAlerts`, `WebSources`, `FoldedList`,
+  `RestoreNotice` (follows a restore the tab started, `restoreWatch.ts`: why it failed stays until it is closed, the page
+  is loaded anew only after a success).
 - `Corrections` (the review of stored values on the Tools page) with its logic in `corrections.ts`
   (`scripts/test-corrections.mjs`): how a value is written (creators, lists, formats), which rows are ticked.
 - Actions that need an optional service (an AI provider, a ComicVine key, Whisper for subtitles) use
