@@ -12,7 +12,7 @@ interface Portion<T> {
   items: T[];
 }
 
-export function useLog<T extends { id: number }>(queryKey: QueryKey, url: string, enabled = true) {
+export function useLog<T extends { id: number }>({ queryKey, url, enabled = true }: { queryKey: QueryKey; url: string; enabled?: boolean }) {
   const query = useInfiniteQuery({
     queryKey,
     queryFn: ({ pageParam }) => api.get<Portion<T>>(`${url}?before=${pageParam}`),

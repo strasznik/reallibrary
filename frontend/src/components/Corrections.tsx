@@ -266,7 +266,7 @@ export default function Corrections() {
   useEffect(() => {
     if (hash === "#corrections") setOpen(true); // the notice after an update and the settings search lead here
   }, [hash]);
-  const runs = useLog<CorrectionRun>(["corrections", "runs"], `${URL}/runs`);
+  const runs = useLog<CorrectionRun>({ queryKey: ["corrections", "runs"], url: `${URL}/runs` });
   const total = data?.kinds.reduce((sum, k) => sum + k.count, 0) ?? 0;
   const shown = data?.kinds.filter((k) => k.count || k.left || k.error) ?? [];
   return (

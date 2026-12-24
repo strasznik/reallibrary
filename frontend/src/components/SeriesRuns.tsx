@@ -147,7 +147,7 @@ export default function SeriesRuns() {
     enabled: open,
     refetchInterval: (q) => (q.state.data?.running ? 2000 : false),
   });
-  const log = useLog<LogEntry>(["series-report", "log"], "/admin/series-report/log", open);
+  const log = useLog<LogEntry>({ queryKey: ["series-report", "log"], url: "/admin/series-report/log", enabled: open });
   const refresh = () => {
     for (const k of ["series-report", "series", "series-detail", "comics", "home", "suggest"]) qc.invalidateQueries({ queryKey: [k] });
   };

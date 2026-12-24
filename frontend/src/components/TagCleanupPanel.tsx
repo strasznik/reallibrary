@@ -43,7 +43,7 @@ export default function TagCleanupPanel() {
   const pickAi = useAiProvider();
   const aiCap = useCapability("ai");
   const { data: proposals } = useQuery({ queryKey: ["tag-merge-proposals"], queryFn: () => api.get<MergeProposal[]>("/tags/merge-proposals") });
-  const merges = useLog<MergeLog>(["tag-merges"], "/tags/merges");
+  const merges = useLog<MergeLog>({ queryKey: ["tag-merges"], url: "/tags/merges" });
   const [targets, setTargets] = useState<Record<number, string>>({});
   const [dropped, setDropped] = useState<Record<number, Set<string>>>({});
   const [busy, setBusy] = useState<number | null>(null);
