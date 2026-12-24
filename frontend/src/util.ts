@@ -230,9 +230,15 @@ export const MORE_LANGUAGE_NAMES: [string, string][] = [
   ["pt", "Portuguese"],
 ];
 
+/** languages only a file's name or script tells (backend data/languages.json): shown, never offered. */
+const TOLD_LANGUAGE_NAMES: [string, string][] = [
+  ["zh", "Chinese"],
+  ["ko", "Korean"],
+];
+
 export function languageLabel(code: string | null | undefined): string {
   if (!code) return t("Unknown");
-  const hit = LANGUAGES.find(([c]) => c === code) ?? MORE_LANGUAGE_NAMES.find(([c]) => c === code);
+  const hit = [...LANGUAGES, ...MORE_LANGUAGE_NAMES, ...TOLD_LANGUAGE_NAMES].find(([c]) => c === code);
   return hit ? t(hit[1]) : code.toUpperCase();
 }
 
@@ -247,6 +253,12 @@ export const LANGUAGE_SOURCES: Record<string, string> = {
   mobi: "from the book's metadata",
   fb2: "from the book's metadata",
   epub_text: "detected from the book's text",
+  mobi_text: "detected from the book's text",
+  fb2_text: "detected from the book's text",
+  title: "detected from the title",
+  format: "from another format of the book",
+  isbn: "from the book catalogues",
+  isbn_group: "guessed from the ISBN",
   publisher: "guessed from the publisher",
   ocr: "detected by OCR",
   default: "assumed (OCR was not sure)",
