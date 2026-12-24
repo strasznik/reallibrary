@@ -134,10 +134,11 @@ Series, names and tags:
   dropped onto a series: specials, variant covers in `<series folder>/Variant covers/`), `services/story_arc.py`
   (story-arc files with a `.txt` issue list), `services/coverage.py` + `coverage_recalc.py` (issues vs TPB/omnibus
   map from indicia OCR, ComicVine and AI), `services/collected.py` (indicia parsing + OCR), `services/missing.py`
-  (missing volumes as grey placeholders; 1.3: issues an owned collected edition reprints are a placeholder of source
-  "collected", not missing), `coverage.reprints` (a collected edition's "#7–12" on its card, from
-  `collected_json`, a `SUMMARY_COLS` column), `services/number_range.py` (one file with a range of numbers),
-  `services/reading_direction.py` (what a file says about the way its pages turn).
+  (missing volumes as grey placeholders; issues next to volumes are counted from the end of what the volumes collect;
+  1.3: issues an owned collected edition reprints are a placeholder of source "collected", not missing),
+  `coverage.reprints` (a collected edition's "#7–12" on its card, from `collected_json`, a `SUMMARY_COLS` column),
+  `services/number_range.py` (one file with a range of numbers), `services/reading_direction.py` (what a file says
+  about the way its pages turn).
 - `services/volume_words.py` (volume and chapter numbers as other languages, scripts and habits write them),
   `services/name_corrections.py` (what these rules would read differently in items filed before, for the corrections
   review).
@@ -228,7 +229,8 @@ Books:
   `queue.py` (favourites and the read-later queue; the queue IS "Want to read").
 - `services/browse_sort.py` - the orders of `GET /comics` (the Covers layout, Home's search results) and `GET /series`:
   best match (the search's own order), run start (each run kept together in number order), the item's own release year,
-  added, title; items without a year last, every order ends with the id (stable paging). `services/saved_views.py` + `api/saved_views.py`:
+  added, title; items without a year last, two runs of one name never mixed in the series order, every order ends with
+  the id (stable paging). `services/saved_views.py` + `api/saved_views.py`:
   saved views of a library page (`saved_views`: user, library, name, position, the page's checked URL parameters):
   a query, not a list of items, so a table of its own and no kind of shelf; per user, only libraries the user may
   open, removed with the library or the user (`ON DELETE CASCADE`).
