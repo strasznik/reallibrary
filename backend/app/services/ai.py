@@ -279,6 +279,7 @@ CONTENT_FILTER_TEXT = "content management policy"
 
 
 DECLINED_MESSAGE = "The model declined this request"
+UNEXPECTED = "Unexpected response from the AI server"
 
 
 class Refused(AIError):
@@ -443,17 +444,28 @@ def _cover_jpeg(comic: Comic) -> bytes | None:
 
 
 def _parse_json(text: str) -> dict:
-    text = text.strip()
+    """The answer's JSON object. What a reasoning model thinks aloud before it (``<think>...</think>``, some servers cut
+    the opening tag) is not part of the answer. ``_web`` is the app's own mark for what a web search returned
+    (web_search.second_step), never the model's word."""
+    text = text.rpartition("</think>")[2].strip()
     fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.S)
     if fence:
         text = fence.group(1)
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < start:
+    start = text.find("{")
+    if start < 0:
         raise AIError("The model did not return JSON")
     try:
-        return json.loads(text[start:end + 1])
-    except ValueError as exc:
+        answer, _end = json.JSONDecoder().raw_decode(text, start)
+    except (ValueError, RecursionError) as exc:
         raise AIError("The model returned invalid JSON") from exc
+    answer.pop("_web", None)
+    return answer
+
+
+def _names(value) -> list[str]:
+    """A list field: only the plain Chat Completions with a schema force the type, so one name may come as text."""
+    value = [value] if isinstance(value, str) else value
+    return [v.strip() for v in value if isinstance(v, str) and v.strip()][:30] if isinstance(value, list) else []
 
 
 def _clean(data: dict) -> dict:
@@ -461,7 +473,7 @@ def _clean(data: dict) -> dict:
     for key in FIELDS:
         value = data.get(key)
         if key in LIST_FIELDS:
-            out[key] = [str(v).strip() for v in (value or []) if str(v).strip()][:30]
+            out[key] = _names(value)
         elif key in ("volume", "year", "month"):
             try:
                 out[key] = int(value) if value not in (None, "") else None
@@ -502,8 +514,10 @@ def _anthropic(settings: dict, prompt: str, cover: bytes | None, system: str | N
     model = settings.get("ai_model") or DEFAULT_MODELS["anthropic"]
     # ``_timeout`` (0.37): a call on the request path (search) waits seconds, not minutes, and is not retried
     quick = settings.get("_timeout")
-    client = anthropic.Anthropic(api_key=settings.get("ai_api_key") or None, timeout=float(quick or 180),
-                                 max_retries=0 if quick else 2)
+    if not settings.get("ai_api_key"):
+        raise ProviderUnavailable(NO_KEY)
+    # max_retries=0: ``_ask`` asks again itself (TRANSIENT_DELAYS); both together sent one question nine times
+    client = anthropic.Anthropic(api_key=settings["ai_api_key"], timeout=float(quick or 180), max_retries=0)
     content: list[dict] = []
     if cover:
         content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
@@ -549,10 +563,21 @@ def _anthropic(settings: dict, prompt: str, cover: bytes | None, system: str | N
 
 def _error_text(resp: httpx.Response) -> str:
     try:
-        err = resp.json().get("error")
+        body = resp.json()
     except ValueError:
+        body = None
+    if not isinstance(body, dict):
         return resp.text.lower()
+    err = body.get("error")
     return str(err.get("message") if isinstance(err, dict) else err).lower()
+
+
+def _content(message: dict) -> str:
+    """The text of a Chat Completions message: a string, or (some servers) a list of parts."""
+    content = message.get("content")
+    if isinstance(content, list):
+        content = "".join(p["text"] for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
+    return content if isinstance(content, str) else ""
 
 
 def _rejects_images(resp: httpx.Response) -> bool:
@@ -628,19 +653,19 @@ def _openai_compatible(settings: dict, prompt: str, cover: bytes | None, *, loca
         choice = answer["choices"][0]
         message = choice["message"]
     except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise AIError("Unexpected response from the AI server") from exc
+        raise AIError(UNEXPECTED) from exc
     if message.get("refusal"):
         raise Declined()
     if choice.get("finish_reason") == "content_filter":
         # 0.47: the answer was filtered (Azure: no content; rarely a cut-off part, which cannot be read either)
         why = "finish_reason content_filter" + (", cover sent" if cover else "")
-        if not (message.get("content") or "").strip():
+        if not _content(message).strip():
             raise ContentFiltered(why)
         try:
-            return _parse_json(message["content"])
+            return _parse_json(_content(message))
         except AIError as exc:
             raise ContentFiltered(why) from exc
-    return _parse_json(message.get("content") or "")
+    return _parse_json(_content(message))
 
 
 def _chatgpt(settings: dict, prompt: str, cover: bytes | None, system: str | None = None,
@@ -720,7 +745,14 @@ def _ask(settings: dict, prompt: str, cover: bytes | None, system: str | None = 
     def once(cover):
         _last.usage = None
         try:
-            result = _send(settings, prompt, cover, system, schema)
+            try:
+                result = _send(settings, prompt, cover, system, schema)
+            except AIError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - an answer nobody thought of costs this question, not the job
+                log.exception("AI provider %s: an answer the app cannot read",
+                              settings.get("_provider_label") or settings.get("ai_provider"))
+                raise AIError(UNEXPECTED) from exc
         except AIError as exc:
             shape, raw = _last.usage or ("", None)
             ai_usage.record(settings, shape, raw, ok=False, error=error_text(exc))

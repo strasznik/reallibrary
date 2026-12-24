@@ -959,6 +959,8 @@ export const pl: Record<string, string> = {
   "Rate limit or quota reached — try again later": "Osiągnięto limit lub wyczerpano środki — spróbuj później",
   "Choose a model in Admin → Metadata and AI": "Wybierz model w Admin → Metadane i AI",
   "The model did not return JSON": "Model nie zwrócił danych JSON",
+  "The model returned invalid JSON": "Model zwrócił niepoprawne dane JSON",
+  "Unexpected response from the AI server": "Nieoczekiwana odpowiedź serwera AI",
   "Unknown AI provider": "Nieznany dostawca AI",
   // several AI providers
   "Which AI should do this?": "Które AI ma to zrobić?",

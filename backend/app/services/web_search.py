@@ -658,7 +658,7 @@ def call(settings: dict, prompt: str, system: str | None, schema: dict | None,
     read as JSON): an answer it cannot read is recorded as failed (ok=0) with its usage, then raised; on success
     the parsed answer is returned in place of the text."""
     from . import ai_usage, service_alerts
-    from .ai import AIError, ProviderUnavailable, error_text, with_context
+    from .ai import UNEXPECTED, AIError, ProviderUnavailable, error_text, with_context
 
     kind = settings.get("ai_provider")
     if kind not in CALLS:
@@ -667,7 +667,13 @@ def call(settings: dict, prompt: str, system: str | None, schema: dict | None,
         system = with_context(system)  # 0.47: the same context sentence as step 1
     _partial.usage = None
     try:
-        text, sources, searches, usage = CALLS[kind](settings, prompt, system, schema, max_calls)
+        try:
+            text, sources, searches, usage = CALLS[kind](settings, prompt, system, schema, max_calls)
+        except AIError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - as in ai._ask: this search, not the job
+            log.exception("Web search with %s: an answer the app cannot read", settings.get("_provider_label") or kind)
+            raise AIError(UNEXPECTED) from exc
     except AIError as exc:
         ai_usage.record(settings, SHAPES[kind], getattr(_partial, "usage", None), ok=False,
                         error=f"web search: {error_text(exc)}")
@@ -687,12 +693,13 @@ def call(settings: dict, prompt: str, system: str | None, schema: dict | None,
 
 
 def ask(settings: dict, prompt: str, system: str | None, schema: dict | None,
-        max_calls: int = PER_CALL) -> tuple[dict, list[dict]]:
-    """Step 2: the same question with the web search; (JSON answer, sources)."""
+        max_calls: int = PER_CALL) -> tuple[dict, list[dict] | None]:
+    """Step 2: the same question with the web search; (JSON answer, sources; None: the model answered without
+    searching)."""
     from .ai import _parse_json
 
-    answer, sources, _ = call(settings, prompt, system, schema, parse=_parse_json, max_calls=max_calls)
-    return answer, sources
+    answer, sources, searches = call(settings, prompt, system, schema, parse=_parse_json, max_calls=max_calls)
+    return answer, sources if searches else None
 
 
 def second_step(settings: dict, prompt: str, system: str | None, schema: dict | None, answer: dict, plan) -> dict:
@@ -723,7 +730,7 @@ def second_step(settings: dict, prompt: str, system: str | None, schema: dict | 
     finally:
         release(job, got)  # the usage row (with what really ran) is written by now
     merged, filled = plan.merge(answer, second)
-    if filled:
+    if filled and sources is not None:  # "found with a web search" only when one ran
         merged["_web"] = {"fields": filled, "sources": sources}
     return merged
 
