@@ -5164,11 +5164,12 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
 @handler("apply_proposals")
 def _apply_proposals(ctx: JobContext, params: dict) -> str:
     """Writes many reviewed proposals (Admin -> Updates -> Apply): comic value + sidecar per comic. Only
-    pending rows are touched, so a retry skips what was applied or rejected meanwhile."""
+    pending rows are touched, so a retry skips what was applied or rejected meanwhile. A stop of the app puts it back
+    into the queue with the rest."""
     from .services import proposals
 
     with session_scope() as db:
-        out = proposals.apply(db, [int(i) for i in params.get("ids") or []], ctx)
+        out = proposals.apply(db, rest_only(params, [int(i) for i in params.get("ids") or []]), ctx)
     msg = f"Applied {out['applied']}, skipped {out['skipped']} (written by hand meanwhile)"
     return msg + (f", {out['failed']} failed" if out.get("failed") else "")
 

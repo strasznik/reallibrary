@@ -10,7 +10,7 @@ from sqlalchemy import delete, select
 from app import jobs, settings_store
 from app.db import session_scope
 from app.models import Comic, Job, Proposal, Series
-from app.services import ai, comicvine, proposals, releases
+from app.services import ai, comicvine, library, proposals, releases
 from tests.test_library_disk import shelf  # noqa: F401 (fixture)
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 
@@ -158,3 +158,44 @@ def test_the_series_texts_wait_for_the_next_run(lane, monkeypatch):
     with session_scope() as db:
         jobs._fill_series_descriptions(db, Cv())
     assert lane.asked == [81]
+
+
+def _proposed(lane, texts: dict[int, str]) -> list[int]:
+    with session_scope() as db:
+        for comic_id, text in texts.items():
+            proposals.add(db, "description", comic_id, {"text": text}, "comicvine")
+        db.commit()
+        return list(db.scalars(select(Proposal.id).where(Proposal.comic_id.in_(lane.ids)).order_by(Proposal.id)))
+
+
+def test_reviewed_proposals(lane, monkeypatch):
+    """A stop of the app cut the job off for good: the rest waited until somebody pressed Retry."""
+    save = proposals.save_sidecar
+    monkeypatch.setattr(proposals, "save_sidecar", lambda db, comic: lane.note(comic.id) or save(db, comic))
+    ids = _proposed(lane, {i: f"The night at the pier, part {i}." for i in lane.ids})
+    assert lane.run("apply_proposals", {"ids": ids}) == "Applied 3, skipped 0 (written by hand meanwhile)"
+    assert lane.asked == lane.ids
+
+
+def test_a_proposal_decided_while_the_job_runs_is_not_applied(lane, monkeypatch):
+    """The admin rejects one of the waiting proposals and writes another comic's description by hand."""
+    ids = _proposed(lane, {i: f"The night at the pier, part {i}." for i in lane.ids})
+    rejected, by_hand = lane.ids[1:]
+    update = jobs.JobContext.update
+
+    def meanwhile(ctx, progress=None, total=None, message=None):
+        update(ctx, progress, total, message)
+        if progress == 0 and message:  # the first one is being written
+            with session_scope() as db:
+                proposals.reject(db, [ids[1]])
+                comic = db.get(Comic, by_hand)
+                comic.summary = "My own words."
+                library.lock(comic, "summary")
+
+    monkeypatch.setattr(jobs.JobContext, "update", meanwhile)
+    job_id = jobs.enqueue("apply_proposals", {"ids": ids}, dedupe=False)
+    jobs._run(job_id)
+    with session_scope() as db:
+        assert db.get(Job, job_id).message == "Applied 1, skipped 1 (written by hand meanwhile)"
+        assert db.get(Comic, rejected).summary is None and db.get(Comic, by_hand).summary == "My own words."
+        assert [db.get(Proposal, i).status for i in ids] == ["applied", "rejected", "rejected"]
