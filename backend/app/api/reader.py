@@ -151,13 +151,17 @@ def converted_kobo(comic_id: PathId, db: Session = Depends(get_db), user: User =
 
 @router.get("/reader/jobs/{job_id}")
 def reader_job(job_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """The user's own send/convert job, message included (it names only their book)."""
+    """The user's own send/convert job, message included (it names only their book; no folder of the server)."""
+    from ..services import own_jobs
+
     job = db.get(Job, job_id)
     params = json.loads(job.params_json or "{}") if job else {}
     if job is None or job.type not in READER_JOBS or (params.get("user_id") != user.id and not user.is_admin):
         raise HTTPException(404, "Job not found")
     live = jobs._live.get(job.id, {}) if job.status == "running" else {}
-    return {"id": job.id, "type": job.type, "status": job.status, "message": job.message or live.get("message"),
+    message = job.message or live.get("message")
+    return {"id": job.id, "type": job.type, "status": job.status,
+            "message": message if user.is_admin else own_jobs.shown_message(job.status, message),
             "progress": live.get("progress"), "total": live.get("total")}
 
 

@@ -920,6 +920,8 @@ export interface Job {
   progress: number;
   total: number;
   message: string | null;
+  /** ``article_fetch``: the article it saved (``GET /jobs/{id}``) */
+  article_id?: number | null;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;

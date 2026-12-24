@@ -1824,13 +1824,18 @@ def _with_timing(rows: list[Job], db: Session) -> list[dict]:
     return out
 
 
-def _for(user: User, job: dict) -> dict:
+def _for(user: User, job: dict, row: Job | None = None) -> dict:
     """0.46: what another user sees of a job (the jobs dock on every page, the plans page): type, label,
     status, progress and timing. Messages and failed items name the user's files and folders: admins only; so is
-    a retry (``retryable`` false)."""
+    a retry (``retryable`` false). A job the user started for themselves (``row``) keeps its message, without the
+    folders of the server (services/own_jobs.py)."""
+    from ..services import own_jobs
+
     if user is None or user.is_admin:  # None: called from the app itself
         return job
-    return job | {"message": None, "failed_examples": [], "failed_items": 0, "retryable": False}
+    own = row is not None and own_jobs.is_own(row, user)
+    message = own_jobs.shown_message(row.status, job["message"]) if own else None
+    return job | {"message": message, "failed_examples": [], "failed_items": 0, "retryable": False}
 
 
 @router.get("/jobs")
@@ -1844,7 +1849,7 @@ def list_jobs(limit: Annotated[int, Query(ge=1, le=500)] = 40, db: Session = Dep
 @router.get("/jobs/active")
 def active_jobs(db: Session = Depends(get_db), user: User = Depends(current_user)):
     rows = list(db.scalars(select(Job).where(Job.status.in_(["queued", "running"])).order_by(Job.id)))
-    return [_for(user, j) for j in _with_timing(rows, db)]
+    return [_for(user, j, row) for j, row in zip(_with_timing(rows, db), rows)]
 
 
 # --- 0.51: "Pause background work" (services/background_pause.py; declared before /jobs/{job_id}) -------------
@@ -1891,7 +1896,10 @@ def get_job(job_id: PathId, db: Session = Depends(get_db), user: User = Depends(
     job = db.get(Job, job_id)
     if job is None:
         raise HTTPException(404, "Job not found")
-    return _for(user, _job_dict(job))
+    out = _for(user, _job_dict(job), job)
+    if job.type == "article_fetch" and out["message"]:  # the article it saved, for whoever may read what it did
+        out["article_id"] = json.loads(job.result_json or "{}").get("article_id")
+    return out
 
 
 @router.get("/jobs/{job_id}/retry-check")

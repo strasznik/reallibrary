@@ -338,8 +338,10 @@ def test_endpoints_queue_the_job_check_duplicates_and_the_switch(lib, monkeypatc
         # the job saves the page the browser sent (pictures through the fake web)
         site = Site(PAGE_PAGES)
         monkeypatch.setattr(net_fetch, "Fetcher", lambda **kw: site.fetcher(**kw))
-        out = articles.run_fetch(db, Ctx(), params)
+        ctx = Ctx()
+        out = articles.run_fetch(db, ctx, params)
         assert out.startswith("Saved: ")
+        assert db.get(Article, ctx.result_extra["article_id"]).title in out  # what "Open it" opens
         assert not (articles.incoming_dir() / params["incoming"]).exists()  # the kept page goes after the save
     r = client.post("/api/articles/capture", json={"url": "https://www.example.com/other/?utm_source=feed",
                                                    "html": PAGE}, headers=H)

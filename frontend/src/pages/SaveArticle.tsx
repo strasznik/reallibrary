@@ -6,13 +6,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookmarkPlus, Check, Clapperboard, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, articleApi, serverText, watchApi, type AuthStatus, type Library } from "../api";
-import { acceptMessage, isWebAddress, READY, siteOf, WAIT_MS, type ReceivedPage } from "../articleBookmarklet";
+import { api, ApiError, articleApi, serverText, watchApi, type AuthStatus, type Job, type Library } from "../api";
+import { acceptMessage, CLOSE_AFTER_MS, isWebAddress, LONG_SAVE_MS, READY, saveOutcome, siteOf, WAIT_MS, type ReceivedPage } from "../articleBookmarklet";
 import { t } from "../i18n";
+import { jobMessage } from "../jobMessages";
 import { fileDate } from "../util";
 import { offersWatchLater, pageTitle, qualityLabel } from "../watchLater";
 
-type Step = "waiting" | "ready" | "saving" | "saved" | "duplicate";
+type Step = "waiting" | "ready" | "saving" | "queued" | "duplicate";
 
 export default function SaveArticle({ signedIn }: { signedIn: boolean }) {
   const params = new URLSearchParams(window.location.search);
@@ -22,7 +23,7 @@ export default function SaveArticle({ signedIn }: { signedIn: boolean }) {
   const [step, setStep] = useState<Step>("waiting");
   const [error, setError] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState<{ id: number | null; savedAt: string | null } | null>(null);
-  const [savedId, setSavedId] = useState<number | null>(null);
+  const [jobId, setJobId] = useState<number | null>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
 
   // the page from the bookmarklet: only from the window that opened this one
@@ -82,9 +83,8 @@ export default function SaveArticle({ signedIn }: { signedIn: boolean }) {
     setError(null);
     try {
       const res = await articleApi.capture({ url, title: title || undefined, html: page?.html || undefined, again });
-      setSavedId(res.article_id ?? null);
-      setStep("saved");
-      window.setTimeout(() => window.close(), 1500);
+      setJobId(res.job_id ?? null);
+      setStep("queued");
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         const existing = err.data?.existing;
@@ -134,13 +134,8 @@ export default function SaveArticle({ signedIn }: { signedIn: boolean }) {
         ) : watching ? (
           <WatchSave url={url} title={pageTitle(title)} waiting={false} canArticle={hasArticles}
                      onArticle={() => setAsArticle(true)} />
-        ) : step === "saved" ? (
-          <div className="alert alert-info row gap-s center-v" data-testid="save-article-done">
-            <Check size={16} /> <span className="grow">{t("Saved")}</span>
-            {savedId && (
-              <button type="button" className="btn btn-small" onClick={() => openArticle(savedId)}>{t("Open it")}</button>
-            )}
-          </div>
+        ) : step === "queued" ? (
+          <SaveProgress key={jobId} jobId={jobId} onOpen={openArticle} onAgain={() => void save(false)} />
         ) : step === "duplicate" ? (
           <div className="alert row gap-s wrap center-v">
             <span className="grow">
@@ -169,6 +164,62 @@ export default function SaveArticle({ signedIn }: { signedIn: boolean }) {
         )}
         {error && <div className="alert alert-error small">{error}</div>}
       </div>
+    </div>
+  );
+}
+
+/** The page is on its way: the job that saves it, followed until it ends. The window closes by itself only once the page
+ *  is saved; why it was not stays here, with another try (the page is still in this window's memory). */
+function SaveProgress({ jobId, onOpen, onAgain }: { jobId: number | null; onOpen: (id: number) => void; onAgain: () => void }) {
+  const { data: job } = useQuery({
+    queryKey: ["job", jobId],
+    queryFn: () => api.get<Job>(`/jobs/${jobId}`),
+    enabled: jobId !== null,
+    refetchInterval: (q) => (saveOutcome(q.state.data?.status) === "saving" ? 1000 : false),
+  });
+  const outcome = saveOutcome(job?.status);
+  const [long, setLong] = useState(jobId === null); // no job to follow: nothing more to wait for here
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLong(true), LONG_SAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (outcome !== "saved") return;
+    const timer = window.setTimeout(() => window.close(), CLOSE_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [outcome]);
+  if (outcome === "failed") {
+    return (
+      <>
+        <div className="alert alert-error small" role="alert" data-testid="save-article-failed">
+          <b>{t("The page was not saved")}</b>
+          {job?.message && <div className="break">{jobMessage(job.message, t, serverText)}</div>}
+        </div>
+        <div className="row gap-s wrap save-article-buttons">
+          <button type="button" className="btn" onClick={() => window.close()}>{t("Close")}</button>
+          <button type="button" className="btn btn-primary grow" onClick={onAgain}><BookmarkPlus size={16} /> {t("Try again")}</button>
+        </div>
+      </>
+    );
+  }
+  if (outcome === "saved") {
+    return (
+      <div className="alert alert-info row gap-s center-v" role="status" data-testid="save-article-done">
+        <Check size={16} /> <span className="grow">{t("Saved")}</span>
+        {!!job?.article_id && (
+          <button type="button" className="btn btn-small" onClick={() => onOpen(job.article_id!)}>{t("Open it")}</button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="alert alert-info row gap-s center-v" role="status" data-testid="save-article-saving">
+      <Loader2 size={16} className="spin" />
+      <span className="grow">
+        {long
+          ? t("Still saving. You can close this window: the server goes on, and the article shows up in the library.")
+          : t("Saving the page…")}
+      </span>
     </div>
   );
 }
