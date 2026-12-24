@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .. import install_language, settings_store
 from ..config import get_config
+from ..env_values import listen_ports, public_ports
 from ..models import (KIND_WATCH, KIND_ARTBOOK, KIND_ARTICLE, KIND_AUDIOBOOK, KIND_BOOK, KIND_COMIC, KIND_MAGAZINE, KIND_MANGA, KIND_PODCAST,
                       KIND_VIDEO, LIBRARY_IN_PLACE, LIBRARY_KINDS, LIBRARY_MANAGED, LIBRARY_MODES)
 
@@ -298,7 +299,8 @@ def prefills() -> dict:
         "ocr_available": ocr_languages(),
         "cookie_secure": cfg.cookie_secure,
         "https_supervised": os.environ.get("RC_SUPERVISED") == "1",
-        "https_port": int(os.environ.get("RC_PUBLIC_HTTPS_PORT", os.environ.get("RC_HTTPS_PORT", "8443"))),
+        "https_port": public_ports()[1],
+        "https_listen_port": listen_ports()[1],  # inside the container: the wizard shows the line that publishes it
         "auto_backup_days": _setting_default("auto_backup_days"),
         "backup_keep": _setting_default("backup_keep"),
     }

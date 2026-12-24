@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import select
 
-from . import maintenance_mode, install_language, iostats, jobs, settings_store, setup_state
+from . import env_values, maintenance_mode, install_language, iostats, jobs, settings_store, setup_state
 from .compression import ImmutableAssets, TextGZip
 from .http_guards import BodyLimit, SecurityHeaders
 from .api import (admin, articles, audiobooks, auth, books, comics, corrections, crosspoint, extras, kosync, library,
@@ -692,6 +692,8 @@ async def lifespan(_app: FastAPI):
     from .logs import install
 
     install(get_config().log_level)
+    for problem in env_values.problems():
+        log.warning("%s", problem)
     from . import single_instance
 
     try:

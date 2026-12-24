@@ -190,7 +190,7 @@ Not settings for users; listed so the table is complete. `_`-prefixed keys are n
 | `_cv_deferred` | `jobs.defer_for_comicvine` / `resume_deferred`, `health` | Jobs stopped by a ComicVine pause |
 | `_cv_pause`, `_cv_requests` | `services/comicvine.py` | Pause/ban/rejected key; request times of the last hour (budgets survive a restart) |
 | `_service_alerts` | `services/service_alerts.py`, `GET /api/admin/service-alerts`, `health` | Problems of the external services for the admins' banner: `{service id: {label, kind, kinds, count, message, first_at, last_at, recovered_at, acked_at, fallback}}` (epoch seconds, UTC; message sanitized) |
-| `_upgrades_dismissed`, `_upgrade_checked_creators`, `_upgrade_checked_creators_ai` (and other `_upgrade_checked_<task>`) | `services/upgrades.py` | Admin → Updates state |
+| `_upgrades_dismissed`, `_upgrade_checked_creators`, `_upgrade_checked_creators_ai` (and other `_upgrade_checked_<task>`) | `services/upgrades.py` | Admin → Gaps after updates state |
 | `_update_available` | `services/update_check.py` | the last answer of the daily new-version check: `{"version", "url", "checked_at"}` |
 | `_watch_later_cookies` | `services/watch_later.py` (`save_cookies`, `cookies_status`) | The uploaded YouTube cookies file of the YouTube section: `{"uploaded_at", "lines"}` only (the file itself is `<data>/watch_later/cookies.txt`, mode 0600, never in a backup, never returned) |
 | `_series_fix_splits` | `api/library.py` (`/series-fixes`), `services/series_fixes.py` | the last annual splits applied from "Series to put right": `[{"id", "series_id", "name", "log"}]` (the log `run_split.undo_groups` takes back) |
@@ -222,6 +222,9 @@ Not settings for users; listed so the table is complete. `_`-prefixed keys are n
 
 ## Environment (`RC_*`)
 
+An empty value (`RC_X=` in a `.env`) counts as not set. A value that cannot be used (a word for a port, a number or a
+switch, an unknown log level) never stops the start: it is ignored and the log names the variable (`app/env_values.py`).
+
 | Variable | Default | Read by | What it changes | Notes |
 |---|---|---|---|---|
 | `RC_DATA_DIR` | `/data` | `config` | Database, backups, logs, default cache | — |
@@ -240,7 +243,7 @@ Not settings for users; listed so the table is complete. `_`-prefixed keys are n
 | `RC_LOG_LEVEL` | `info` | `main` (`logs.install`) | Log level | — |
 | `RC_COOKIE_SECURE` | `false` | default of `cookie_secure` | Secure cookie behind an HTTPS proxy | Until saved; the app's own HTTPS sets it anyway |
 | `RC_SESSION_DAYS` | `30` | `security.py` | Sign-in lifetime | — |
-| `RC_HTTP_LISTEN_PORT`, `RC_HTTPS_LISTEN_PORT` | `8080`, `8443` | `serve.py`, `healthcheck.py` | Ports inside the container | Not `RC_HTTP_PORT`/`RC_HTTPS_PORT` (those are host ports in deployments) |
-| `RC_PUBLIC_HTTP_PORT`, `RC_PUBLIC_HTTPS_PORT` (fallback `RC_HTTP_PORT`, `RC_HTTPS_PORT`; for HTTP then `RC_PORT`) | `8080`, `8443` | `serve.py`, `api/admin.py` (HTTPS tab, the wizard's https address) | Ports browsers reach (redirects, links); an empty value counts as not set | — |
+| `RC_HTTP_LISTEN_PORT`, `RC_HTTPS_LISTEN_PORT` | `8080`, `8443` | `env_values.listen_ports` (`serve.py`, `healthcheck.py`) | Ports inside the container | Not `RC_HTTP_PORT`/`RC_HTTPS_PORT` (those are host ports in deployments) |
+| `RC_PUBLIC_HTTP_PORT`, `RC_PUBLIC_HTTPS_PORT` (fallback `RC_HTTP_PORT`, `RC_HTTPS_PORT`; for HTTP then `RC_PORT`) | the ports the app listens on (`8080`, `8443`) | `env_values.public_ports` (`serve.py`, `api/admin.py` for the HTTPS tab, the wizard's https address) | Ports browsers reach (redirects, links) | — |
 | `RC_SUPERVISED` | unset | `tls.py` (set by `serve.py`) | Internal: the app runs under the HTTP/HTTPS supervisor | Not for users |
-| `RC_PORT` | `8080` | `docker-compose.yml` (host port mapping); `api/admin._public_ports` | Host port of HTTP; the container gets it through `env_file: .env`, so the app's own http address follows it when `RC_PUBLIC_HTTP_PORT` / `RC_HTTP_PORT` are not set | Never changes the port the app listens on |
+| `RC_PORT` | `8080` | `docker-compose.yml` (host port mapping); `env_values.public_ports` | Host port of HTTP; the container gets it through `env_file: .env`, so the app's own http address follows it when `RC_PUBLIC_HTTP_PORT` / `RC_HTTP_PORT` are not set | Never changes the port the app listens on |

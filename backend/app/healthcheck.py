@@ -1,13 +1,12 @@
 """Container health check: the app answers over HTTP, or over HTTPS when that is on."""
 
-import os
 import ssl
 import sys
 import urllib.request
 
-# the in-container ports, as in serve.listen_ports (RC_HTTP_PORT / RC_HTTPS_PORT name host ports in deployments)
-HTTP_PORT = os.environ.get("RC_HTTP_LISTEN_PORT", "8080")
-HTTPS_PORT = os.environ.get("RC_HTTPS_LISTEN_PORT", "8443")
+from .env_values import listen_ports
+
+HTTP_PORT, HTTPS_PORT = listen_ports()  # inside the container, as serve.py listens
 
 
 def ok(url: str, context: ssl.SSLContext | None = None) -> bool:
