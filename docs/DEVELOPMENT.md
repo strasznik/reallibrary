@@ -687,7 +687,7 @@ A series can be in several groups. The user's choice (`Series.title_group`, the 
   "check first" (`LINE_SPLIT`).
 - **Inside a creative series** the volume's start year is the issue's own `Comic.volume`, locked against scans
   when the group is accepted or the Dump files an issue there (`run_match.after_accept`). A locked volume year is
-  the issue's numbering (`api.common.run_of`): the reading order, "next", the missing-number lists
+  the issue's numbering (`api.common.numbering`, which other issues may join): the reading order, "next", the missing-number lists
   (`services/missing.py`), quality versions (`quality.version_key`) and duplicates keep "2011 #1" and "2014 #1"
   apart; the coverage is made per volume (`coverage.creative_coverage`, numbers "2011 #1"); cards show the
   volume year with the number (`run_volume` in the comic summary). The matcher sees a creative series as one view

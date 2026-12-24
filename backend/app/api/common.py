@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import KIND_MAGAZINE, KIND_MANGA, VOLUME_FORMATS, Comic, ReadProgress
-from ..services import book_pages, magazine_order, previews
+from ..services import book_pages, magazine_order, previews, run_numbering
 from ..services.fan_made import fan_made
 from ..services.filename_parser import natural_key
 from ..services.library import unsure_fields
@@ -282,11 +282,14 @@ def run_of(c: Comic):
     (TPB, omnibus, manga volume) and everything in a manga library: one numbering (None)."""
     if _is_manga(c) or c.format in VOLUME_FORMATS:
         return None  # one numbering, whatever ComicVine volume each file was matched to
-    if c.volume and 1930 <= c.volume <= 2100 and '"volume"' in (getattr(c, "locked_fields_json", None) or ""):
-        # a volume's start year set for a creative run (services/creative_runs.py) or by the user: "2011 #1" and
-        # "2014 #1" of one series are two numberings whatever ComicVine volume each file was matched to
-        return ("v", c.volume)
-    return c.cv_volume_id or ("v", c.volume)
+    return ("v", c.volume) if _fixed_volume(c) else c.cv_volume_id or ("v", c.volume)
+
+
+def _fixed_volume(c: Comic) -> bool:
+    """A volume's start year set for a creative run (services/creative_runs.py) or by the user: "2011 #1" and "2014 #1"
+    of one series are two numberings whatever ComicVine volume each file was matched to."""
+    return bool(c.volume and 1930 <= c.volume <= 2100
+                and '"volume"' in (getattr(c, "locked_fields_json", None) or ""))
 
 
 def _is_magazine(comics: list[Comic]) -> bool:
@@ -294,18 +297,24 @@ def _is_magazine(comics: list[Comic]) -> bool:
 
 
 def numbering(comics: list[Comic]) -> Callable[[Comic], object]:
-    """``run_of`` for the comics of one series; a magazine's numbers may start again every year, which only its issues
-    together tell (services/magazine_order.py)."""
-    if not _is_magazine(comics):
-        return run_of
-    by = magazine_order.numbering(comics)
-    return lambda c: magazine_order.run_of(c, by)
+    """``run_of`` for the comics of one series, told by all of them together: a magazine's numbers may start again every
+    year (services/magazine_order.py), and a run of which ComicVine matched only a part is still one numbering
+    (services/run_numbering.py)."""
+    if _is_magazine(comics):
+        by = magazine_order.numbering(comics)
+        return lambda c: magazine_order.run_of(c, by)
+    places: dict[float, list[Comic]] = defaultdict(list)  # issues and annuals count apart
+    for c in comics:
+        if run_of(c) is not None:
+            places[FORMAT_ORDER.get(c.format, 0)].append(c)
+    runs = {k: v for issues in places.values() for k, v in run_numbering.numbering(issues, run_of, _fixed_volume).items()}
+    return lambda c: runs[id(c)] if id(c) in runs else run_of(c)
 
 
 def series_order(comics: list[Comic]) -> list[Comic]:
     """Reading order inside a series (a magazine's: ``magazine_order.order``).
 
-    Single issues of a comic: runs (ComicVine volume or ComicInfo volume) are ordered by their first year,
+    Single issues of a comic: runs (``numbering``) are ordered by their first year,
     so "Amazing Spider-Man (1963)" comes before "(2018)"; inside a run by number. Issues come before TPBs,
     TPBs before omnibuses.
     Numbered volumes (TPB, omnibus, manga volume) and everything in a manga library have one numbering: they
@@ -316,14 +325,15 @@ def series_order(comics: list[Comic]) -> list[Comic]:
         return magazine_order.order(comics)
     manga = _is_manga
 
+    runs = numbering(comics)
     run_year: dict[object, int] = {}
     for c in comics:
-        run = run_of(c)
+        run = runs(c)
         if c.year and run is not None:
             run_year[run] = min(run_year.get(run, 9999), c.year)
 
     def key(c: Comic):
-        run = run_of(c)
+        run = runs(c)
         num = c.number_value if c.number_value is not None else math.inf
         return (
             (MANGA_FORMAT_ORDER if manga(c) else FORMAT_ORDER).get(c.format, 0),
@@ -343,11 +353,12 @@ def next_to_read(ordered: list[Comic], progress: dict[int, ReadProgress]) -> Com
     # and "#5" of the 2018 run are different books, whatever their languages.
     magazine = _is_magazine(ordered)
     by = magazine_order.numbering(ordered) if magazine else None
+    runs = None if magazine else numbering(ordered)
 
     def book(c: Comic) -> tuple | None:  # None: no number, no other file is the same book
         if magazine:
             return magazine_order.book_of(c, by)
-        return None if c.number_value is None else (c.format, str(run_of(c)), c.number_value, last_value(c))
+        return None if c.number_value is None else (c.format, str(runs(c)), c.number_value, last_value(c))
 
     read_in: dict[tuple, set[str]] = {}
     for c in ordered:

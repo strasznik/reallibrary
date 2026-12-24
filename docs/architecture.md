@@ -418,6 +418,9 @@ Audiobooks, videos, magazines, notes:
   the library page (`misfiled`, `parent_magazine`; `reread` says what each file becomes). `POST
   /series/{id}/into-magazine` is a merge with an undo, `/own-magazine` ends the offer (`_magazines_apart`). `special` follows the current name and place on every scan
   and Dump proposal unless the user set it (`magazines.set_special`, the `special` locked field).
+- `services/run_numbering.py` - which numbering each single issue of a comic series belongs to, told by all of them (a run
+  ComicVine matched only in part is one numbering, two runs of one name are two); used through `api.common.numbering` by
+  the reading order, "next" and the missing numbers.
 - `services/magazine_order.py` - a magazine's numbering: one that goes on for ever, or one that starts again every year or
   volume (`numbering`, told by the issues themselves); from it the reading order, the next issue, the missing numbers
   (only between two owned issues, never across years), the issue map and which files are versions of one issue.

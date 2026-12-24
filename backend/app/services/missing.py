@@ -2,7 +2,8 @@
 
 No ComicVine needed: the gaps come from the numbers the series already has. Volume 1 and volume 7 in the library
 mean volumes 2-6 are missing. Each numbering is checked on its own: every format (TPB, omnibus, manga volume,
-single issues), and single issues per run ("#3" of the 1963 run and "#3" of the 2018 run are different books).
+single issues), and single issues per run ("#3" of the 1963 run and "#3" of the 2018 run are different books;
+``api.common.numbering``).
 Only whole numbers from 1 (single issues next to collected volumes: from the first issue owned) up to the highest one owned count (".1" specials, "0" and annuals are no gaps). When the
 series is linked to a ComicVine volume, its issue count can add the volumes after the last one owned. A gap that
 is too long for single placeholders (a 700-issue run with ten issues owned) becomes one placeholder with the range.
@@ -36,7 +37,7 @@ def _query(series: Series, fmt: str, number: int) -> str:
 def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
     """Placeholders: {format, run, number, label, query, source} for one missing book, or {format, run, first, last,
     count, label, query, source: "range"} for a long gap. ``run`` matches the run key the series page gets per comic."""
-    from ..api.common import run_of  # api.common imports services: import here
+    from ..api.common import numbering  # api.common imports services: import here
 
     if series.library is not None and series.library.kind == "magazine":
         from .magazine_order import missing
@@ -53,6 +54,7 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
     # 1.7: annuals have a numbering of their own, counted only in a series of annuals ("X Annual"), never one
     # numbered by its years ("Annual 1995" misses no "Annual 1994")
     annuals = is_annual(series.name)
+    run_of = numbering(comics)
     for c in comics:
         fmt = "issue" if c.format == "unknown" else c.format
         if fmt == FMT_ANNUAL and annuals and c.number_value is not None and c.number_value < 1000:
