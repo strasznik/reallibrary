@@ -6,7 +6,7 @@
                    services/hashes.py: one copy got a ComicInfo.xml written into it,
                    was converted to CBZ, or was retagged by another tool); database only
 * same_issue     — same series + format + number (+ ComicVine issue / year), one file type (an EPUB and a MOBI of one
-                   title are two formats of a book, ``copies``)
+                   title are two formats of a book; a file of covers is no copy of the issue: ``copies``)
 * similar_cover  — near-identical cover (dHash) and page count in one series
 * book_isbn / book_title / book_edition — 0.56: books (services/book_duplicates.py): the same ISBN, the same title
                    and author, or other editions of one title (shown, never ticked)
@@ -194,7 +194,13 @@ def _one_book(db: Session, comics: list[Comic]):
 def _still_copies(reason: str, comics: list[Comic]) -> bool:
     """Whether the rule that made a pending group still joins all its files. When it joins only some of them, this
     detection has made the smaller group already."""
-    return reason != "same_issue" or len(same_book_sets(comics)) == 1
+    if reason == "same_issue":
+        return len(same_book_sets(comics)) == 1
+    if reason == "book_isbn":
+        from .book_duplicates import joined_by_isbn
+
+        return joined_by_isbn(comics)
+    return True
 
 
 def _auto_close(db: Session) -> None:
@@ -215,6 +221,8 @@ _TITLE_NUMBER = re.compile(r"^\s*(?:(?:v|vol|volume|tpb|book|#)\.?\s*)?\d+(?:\.\
 EST_PAGES_CLOSE = 0.05  # two e-books are about as long: estimated pages within 5% (``_pages_alike``)
 PAGES_FAR = 0.2  # a collected edition with a fifth more (or fewer) pages ...
 PAGES_FAR_MIN = 16  # ... and at least this many: another book, when its cover is another artwork too
+FEW_PAGES = 8  # a file of so few pages next to an issue at least FEW_PAGES_FACTOR times as long is no copy of it
+FEW_PAGES_FACTOR = 3
 
 
 def book_title(comic: Comic) -> str:
@@ -266,9 +274,26 @@ def _other_format(a: Comic, b: Comic) -> bool:
     return (book_pages.is_reflowable(a) or book_pages.is_reflowable(b)) and family(a) != family(b)
 
 
+def _covers_only(a: Comic, b: Comic) -> bool:
+    """A file of a few pages (variant covers, a preview: up to ``FEW_PAGES``) that cannot stand for the other one:
+    the other is at least ``FEW_PAGES_FACTOR`` times as long, or is as small and shows another cover."""
+    from . import book_pages
+    from .replace import COVER_SIMILAR
+
+    ka, kb = book_pages.comparable_pages(a), book_pages.comparable_pages(b)
+    if not ka or not kb or ka[0] != book_pages.PAGES or kb[0] != book_pages.PAGES:
+        return False
+    fewer, more = sorted((ka[1], kb[1]))
+    if fewer > FEW_PAGES:
+        return False
+    ca, cb = getattr(a, "cover_hash", None), getattr(b, "cover_hash", None)
+    return more >= FEW_PAGES_FACTOR * fewer or bool(
+        more <= FEW_PAGES and ca and cb and hamming(ca, cb) > COVER_SIMILAR)
+
+
 def copies(a: Comic, b: Comic) -> bool:
-    """One file of the two is enough: the same book (``same_book``) in the same format."""
-    return not _other_format(a, b) and same_book(a, b)
+    """One file of the two is enough: the same book (``same_book``) in the same format, both of them whole."""
+    return not _other_format(a, b) and not _covers_only(a, b) and same_book(a, b)
 
 
 def same_book_sets(members: list[Comic]) -> list[list[Comic]]:

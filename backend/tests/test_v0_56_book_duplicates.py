@@ -72,6 +72,23 @@ def test_same_isbn_primary_or_alternate_but_never_two_alternates(shelf):
         assert _groups(db, [a.id, b.id, c.id, d.id]) == {"book_isbn": [sorted([a.id, b.id])]}
 
 
+def test_a_new_edition_that_names_the_old_one_is_no_copy(shelf):
+    """The copyright page of the second edition lists the ISBN of the first: two books, whatever joined them before.
+    Two files of the second edition (print and e-book ISBN, one year apart) are copies."""
+    with session_scope() as db:
+        first = shelf(db, "Zz Ropes 1", title="Zz Ropes", isbn="9780000000019", year=2018)
+        second = shelf(db, "Zz Ropes 2", title="Zz Ropes, Second Edition", isbn="9780000000026", year=2021,
+                       isbn_alternates=json.dumps(["9780000000019", "9780000000033"]))
+        twin = shelf(db, "Zz Ropes 2 b", title="Zz Ropes Second Edition", isbn="9780000000033", year=2020)
+        groups = _groups(db, [first.id, second.id, twin.id])
+        assert groups["book_isbn"] == [sorted([second.id, twin.id])]
+        assert not book_duplicates.joined_by_isbn([first, second, twin])  # a group an older rule made closes
+        assert book_duplicates.joined_by_isbn([second, twin])
+        undated = shelf(db, "Zz Ropes 3", title="Zz Ropes", isbn="9780000000019")
+        assert book_duplicates.isbn_copies(second, undated)  # no year: nothing says they are two editions
+        assert book_duplicates.same_isbn(first, second)  # (the Dump still knows them as one book by ISBN)
+
+
 def test_title_and_author_duplicate_editions_and_formats(shelf):
     with session_scope() as db:
         one = shelf(db, "Zz Harbour 1", title="Zz Glass Harbour: Tides", author="Zzyx Zorn", year=2010, file_size=1000)

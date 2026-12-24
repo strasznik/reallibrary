@@ -128,6 +128,32 @@ def test_real_copies_stay_duplicates(libs):  # noqa: F811
         assert ("same_issue", set(tpbs)) in groups
 
 
+def test_a_file_of_covers_is_no_copy_of_the_issue(libs):  # noqa: F811
+    with session_scope() as db:
+        # the issue twice, three of its variant covers as files of one page, a preview; a cut-off file stays a copy
+        _s1, ids = _series(db, libs, "Lanternz", 2015, [
+            ("Lanternz 001 (2015) (scan a)", "issue", "1", 2015, None, 23, COVER_A),
+            ("Lanternz 001 (2015) (scan b)", "issue", "1", 2015, None, 24, COVER_A2),
+            ("Lanternz 001 (2015) (variant cover 1)", "issue", "1", 2015, None, 1, COVER_A),
+            ("Lanternz 001 (2015) (variant cover 2)", "issue", "1", 2015, None, 1, COVER_B),
+            ("Lanternz 001 (2015) (variant cover 3)", "issue", "1", 2015, None, 2, "ffffffffffffffff"),
+            ("Lanternz 001 (2015) (preview)", "issue", "1", 2015, None, 7, "00000000ffffffff"),
+            ("Lanternz 001 (2015) (torn)", "issue", "1", 2015, None, 12, COVER_A2)])
+        old = DuplicateGroup(reason="same_issue", signature="same_issue:" + ",".join(map(str, ids)))
+        old.members = [DuplicateMember(comic_id=i) for i in ids]
+        db.add(old)
+        db.flush()
+        groups = _groups(db, ids)
+        assert ("same_issue", {ids[0], ids[1], ids[6]}) in groups
+        assert all(not {ids[3], ids[4], ids[5]} & members for _reason, members in groups)
+        assert old.status == "resolved"  # what an older rule made gives way
+        # short strips are whole issues: two scans of one of them stay copies
+        _s2, strips = _series(db, libs, "Stripz", 2016, [
+            ("Stripz 001 (2016)", "issue", "1", 2016, None, 8, COVER_A),
+            ("Stripz 001 (2016) (2)", "issue", "1", 2016, None, 6, COVER_A2)])
+        assert ("same_issue", set(strips)) in _groups(db, strips)
+
+
 def test_other_books_by_cover_and_pages_or_title(libs):  # noqa: F811
     with session_scope() as db:
         # no titles: other artwork AND far other page counts = two TPBs that share a number
