@@ -96,7 +96,8 @@ The Dump (inbox):
   (formats of one book share a name; a Dump book that IS a library book joins it), `services/dump_publishers.py` (AI
   publisher lookup for frames without one).
 - `services/ai_frames.py` - "AI Assist" for a whole Dump frame (one call per frame, larger frames in batches); the
-  user's click applies the answer and keeps an Undo; run proposals never become series names.
+  user's click applies the answer and keeps an Undo (typed values stay, `keep_typed`; the values the AI gave carry the mark
+  `organizer.AI_VALUE`); run proposals never become series names.
 - `services/run_check.py` - the AI run check: frames or library series whose collected editions may be several runs
   (volume order, year spread, unnumbered books, other titles, no writer in common) are asked to an AI with web search;
   "several" becomes a split proposal; the accept asks for an unchecked frame. `services/mixed_runs.py` gives

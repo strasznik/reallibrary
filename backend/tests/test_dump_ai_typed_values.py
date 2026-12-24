@@ -1,12 +1,13 @@
-"""The Dump's AI and what the user typed: "Undo" of an answer or of a split puts back what the AI wrote and nothing
-else, so a value typed after it stays, with its mark. The AI is mocked, made-up names only."""
+"""The Dump's AI and what the user typed. The AI button leaves values typed before it alone and lists them; "Undo" of
+an answer or of a split puts back what the AI wrote and nothing else, so a value typed after it stays, with its mark.
+The AI is mocked, made-up names only."""
 
 import json
 
 from app.api import manage
 from app.db import session_scope
 from app.models import AiFrameSuggestion, OrganizeItem
-from app.services import organizer
+from app.services import ai_frames, organizer
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 from tests.test_v0_37_ai_frames import OWNER, _run_job, _setup, mock_ai  # noqa: F401 (fixtures)
 from tests.test_v0_44_ai_runs import _ask, _runs, answer  # noqa: F401 (fixture)
@@ -81,3 +82,54 @@ def test_undo_of_a_split_keeps_what_was_typed_after_it(libs, answer):  # noqa: F
             assert second.run_year == 1975 and _marks(second) == {"run_year"}
             assert third.run_year == before[ids[2]] and not _marks(third)
         _again(ids)
+
+
+def test_the_ai_button_leaves_typed_values_and_says_so(libs, mock_ai):  # noqa: F811
+    en, _pl = _setup(libs, "Keeptyped Saga")
+    _type(en[0], number="5", year=2010)
+    _type(en[2], publisher="House Of Mine")
+    rid = _click(en)
+    with session_scope() as db:
+        first, second, third = (db.get(OrganizeItem, i) for i in en)
+        assert (first.number, first.year) == ("5", 2010)
+        assert (third.publisher, third.number, third.year) == ("House Of Mine", "3", 2003)
+        assert first.series == second.series == third.series == "Frameai Chronicles"  # nobody typed the series
+        assert first.publisher == second.publisher == "Mock Press"
+        auto = json.loads(db.get(AiFrameSuggestion, rid).payload_json)["_auto"]
+        assert auto["skipped"] == [] and auto["kept"] == [
+            {"item_id": None, "file": None, "fields": ["publisher"]},
+            {"item_id": en[0], "file": first.comic.file_name, "fields": ["number", "year"]}]
+        # the panel's own "Apply" is the user's word: it takes the AI's values too
+        assert [s["id"] for s in ai_frames.listing(db) if s["id"] == rid] == [rid]
+        out = manage.frame_ai_apply(rid, manage.FrameAiApply(frame=True, item_ids=en), db=db, user=OWNER)
+        assert out["applied"]
+    with session_scope() as db:
+        first, third = db.get(OrganizeItem, en[0]), db.get(OrganizeItem, en[2])
+        assert (first.number, first.year) == ("1", 2001) and third.publisher == "Mock Press"
+
+
+def test_a_name_typed_on_one_file_holds_for_the_files_that_followed(libs, mock_ai):  # noqa: F811
+    en, _pl = _setup(libs, "Followed Saga")
+    with session_scope() as db:
+        organizer.update_item(db, db.get(OrganizeItem, en[1]), {"series": "The Followed Saga"})
+    rid = _click(en)
+    with session_scope() as db:
+        assert {db.get(OrganizeItem, i).series for i in en} == {"The Followed Saga"}  # one frame still
+        auto = json.loads(db.get(AiFrameSuggestion, rid).payload_json)["_auto"]
+        assert auto["kept"] == [{"item_id": None, "file": None, "fields": ["series"]}]
+
+
+def test_a_newer_answer_may_replace_what_the_ai_gave_before(libs, mock_ai):  # noqa: F811
+    en, _pl = _setup(libs, "Askedtwice Saga")
+    _click(en)
+    _type(en[0], number="9")  # the user's word on one field of one file; the frame changed: a new question
+    with session_scope() as db:
+        assert organizer.typed_fields(db.get(OrganizeItem, en[0])) == {"number"}
+        assert organizer.typed_fields(db.get(OrganizeItem, en[2])) == set()
+        organizer.update_item(db, db.get(OrganizeItem, en[2]), {"number": "33"}, propagate=False,
+                              ai=frozenset({"number"}))  # an older answer of the AI
+    rid = _click(en)
+    with session_scope() as db:
+        assert db.get(OrganizeItem, en[0]).number == "9" and db.get(OrganizeItem, en[2]).number == "3"
+        kept = json.loads(db.get(AiFrameSuggestion, rid).payload_json)["_auto"]["kept"]
+        assert [(k["item_id"], k["fields"]) for k in kept] == [(en[0], ["number"])]

@@ -832,7 +832,7 @@ def frame_ai_split(suggestion_id: PathId, db: Session = Depends(get_db), user: U
             continue
         wrote[item_id] = change
         actions.append(dump_actions.record(db, dump_actions.EDIT, item.comic_id, item.id,
-                                           {"changes": change, "alone": True}))
+                                           {"changes": change, "alone": True, "ai": ["series"]}))
     before = ai_frames.before_split(members, wrote)
     row = db.get(AiFrameSuggestion, suggestion_id)
     row.status, row.decided_at = "split", utcnow()
@@ -924,7 +924,8 @@ def apply_frame_answer(db: Session, row, *, frame: bool, item_ids: list[int], ed
     the book confirmation); a file refused is skipped with the reason, the rest applied. Only Dump proposals change,
     nothing is accepted into a library. ``auto``: the answer stays "ready" with ``_auto`` (what changed, what was
     skipped and why, the values before for "Undo"), and is stamped to the frame as it is after the edits
-    (``ai_frames.settle_auto``) so the panel keeps showing it. FrameApplyError: not ready (404), frame changed (409),
+    (``ai_frames.settle_auto``) so the panel keeps showing it; what the user typed before the click stays and is
+    listed (``ai_frames.keep_typed``; their own "Apply" takes the AI's value). FrameApplyError: not ready (404), frame changed (409),
     a user value unusable (400)."""
     from ..models import AiFrameSuggestion
     from ..services import ai_frames
@@ -944,6 +945,7 @@ def apply_frame_answer(db: Session, row, *, frame: bool, item_ids: list[int], ed
         item_ids = [it.id for it, _ in members]
     planned = ai_frames.changes_for(row, members, frame=frame, file_ids=set(item_ids), overrides=overrides,
                                     named=ai_frames.named_library(library))
+    kept = ai_frames.keep_typed(planned, members) if auto else []
     by_id = {it.id: it for it, _ in members}
     errors: list[str] = []
     skipped: list[dict] = []
@@ -958,14 +960,14 @@ def apply_frame_answer(db: Session, row, *, frame: bool, item_ids: list[int], ed
             skipped.append({"item_id": item_id, "file": item.comic.file_name, "reason": str(exc.detail)})
             continue
         planned[item_id] = change
-        # 0.64: a year the AI gave (not one the user typed over it) is marked as the AI's (organizer.YEAR_AI)
-        ai = ["year"] if "year" in change and "year" not in overrides["files"].get(str(item_id), {}) else []
+        # what the AI gave (not what the user typed over it) is marked as the AI's (organizer.AI_VALUE, YEAR_AI)
+        ai = sorted(k for k in change if k not in overrides["files"].get(str(item_id), {}) and not overrides.get(k))
         actions[item_id] = dump_actions.record(db, dump_actions.EDIT, item.comic_id, item.id,
-                                               {"changes": change, "alone": True} | ({"ai": ai} if ai else {}))
+                                               {"changes": change, "alone": True, "ai": ai})
     row = db.get(AiFrameSuggestion, suggestion_id)
     payload = json.loads(row.payload_json or "{}")
     if auto:
-        payload["_auto"] = ai_frames.auto_record(members, {i: planned[i] for i in actions}, skipped, by)
+        payload["_auto"] = ai_frames.auto_record(members, {i: planned[i] for i in actions}, skipped, by, kept)
     else:
         row.status, row.decided_at = "accepted", utcnow()
         # what the user typed over the AI's answer stays with the decision (AI answer vs user edit)

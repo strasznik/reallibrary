@@ -501,7 +501,8 @@ These are the rules the app is built around. A change that breaks one needs a ve
   quality versions per format (`services/book_versions.py`). Duplicate detection must never trash an alternate format,
   a version or an attachment.
 - **AI never applies anything by itself** (except where the user's own click asks for it, such as "AI Assist" on a
-  Dump frame, which then shows an Undo). Keys never leave the server (`has_key`/`key_hint`). One deliberate exception,
+  Dump frame, which then shows an Undo; a value the user typed there before the click stays and is listed,
+  `ai_frames.keep_typed`). Keys never leave the server (`has_key`/`key_hint`). One deliberate exception,
   the maintainer's decision of 1.7, taken knowingly (an AI can be wrong, and text in the library's items and articles
   can carry instructions meant for it): **AI clients through MCP** (`api/mcp.py`, [mcp.md](mcp.md)). An AI app the
   user runs and talks to (Claude Code, Codex CLI, LM Studio) may change the library directly with a key the user made

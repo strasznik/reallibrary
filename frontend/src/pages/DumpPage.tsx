@@ -1656,7 +1656,7 @@ export default function DumpPage() {
               <button
                 className="btn btn-small"
                 disabled={aiCap.disabled || frameAiFor(key)?.status === "pending"}
-                title={aiCap.hint || t("One AI call for all files of this frame: series, publisher, numbers, years and formats. You accept or reject the proposal.")}
+                title={aiCap.hint || t("One AI call for all files of this frame: series, publisher, numbers, years and formats. The answer is put into the proposals at once, with an Undo; what you typed yourself stays. No file moves until you accept it.")}
                 onClick={() => askFrameAi(members)}
               >
                 <Sparkles size={14} /> {t("AI for the whole frame")}

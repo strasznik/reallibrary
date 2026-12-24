@@ -81,6 +81,8 @@ AI_PUBLISHER = "publisher_ai"  # 0.43: marker in OrganizeItem.edited_json (servi
 # 0.55: marker in ``edited_json``: the book type was proposed by the frame AI (``ai_frames``), not picked by the
 # user; the key of such a change is BOOK_TYPE_AI (never over the user's pick, "book_type" in ``edited_json``)
 BOOK_TYPE_AI = "book_type_ai"
+# marker "ai:<field>" in ``edited_json``: the edited value is the AI's (an applied frame answer or split), nobody typed it
+AI_VALUE = "ai:"
 KEEP_LIBRARY = "keep_library"  # marker in OrganizeItem.edited_json: the user confirmed a book's non-book library
 # 0.64 (two different runs of one name): marker in ``edited_json``: the proposal's year is the frame AI's
 # (an applied AI answer), not the user's nor the file's. The user's own year edit removes it (``update_item``).
@@ -1812,6 +1814,13 @@ def accept_target(db: Session, item: OrganizeItem, comic: Comic) -> tuple[str, i
     return label_target(run_label(groups.get(comic.id)))
 
 
+def typed_fields(item: OrganizeItem) -> set[str]:
+    """The fields of the proposal that hold what the user typed, not a value the AI gave (``AI_VALUE``)."""
+    marks = edited_now(item)
+    given = {m.removeprefix(AI_VALUE) for m in marks if m.startswith(AI_VALUE)} | ({"year"} if YEAR_AI in marks else set())
+    return {k for k in EDITABLE if k in marks} - given
+
+
 def _title_of(item: OrganizeItem) -> tuple[int | None, str]:
     """What the runs of a proposal are the runs of: its library and its series, whatever the spelling."""
     return item.library_id, series_key(item.series or "") or ""
@@ -1822,8 +1831,9 @@ def restore_marks(item: OrganizeItem, changes: dict, before: list[str]) -> None:
     ``before``; the marks of everything else, what the user typed since included, stay."""
     own = set()
     for key in changes:
-        own |= {"publisher": {"publisher", AI_PUBLISHER, "publisher_web"}, "year": {"year", YEAR_AI},
-                "run_year": {"run_year", RUN_OWN}, BOOK_TYPE_AI: {"book_type", BOOK_TYPE_AI}}.get(key, {key})
+        own |= {key, AI_VALUE + key} | {
+            "publisher": {AI_PUBLISHER, "publisher_web"}, "year": {YEAR_AI}, "run_year": {RUN_OWN},
+            BOOK_TYPE_AI: {"book_type"}}.get(key, set())
     item.edited_json = json.dumps(sorted((edited_now(item) - own) | (set(before) & own)))
 
 
@@ -1847,6 +1857,7 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
         if key in changes:
             setattr(item, key, changes[key])
             edited.add(key)
+            (edited.add if key in ai else edited.discard)(AI_VALUE + key)
     if "run_year" in changes and changes["run_year"] is None:
         edited.discard("run_year")  # emptied: automatic again
         item.run_info_json = None  # 0.66: no run any more, nothing to tell about it

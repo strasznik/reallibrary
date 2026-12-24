@@ -2373,8 +2373,8 @@ export const pl: Record<string, string> = {
   "Tag “{tag}” deleted": "Usunięto tag „{tag}”",
   // 0.37: AI for a whole Dump frame, AI search, duplicate tags
   "AI for the whole frame": "AI dla całej ramki",
-  "One AI call for all files of this frame: series, publisher, numbers, years and formats. You accept or reject the proposal.":
-    "Jedno zapytanie do AI o wszystkie pliki tej ramki: seria, wydawca, numery, lata i formaty. Propozycję przyjmujesz albo odrzucasz.",
+  "One AI call for all files of this frame: series, publisher, numbers, years and formats. The answer is put into the proposals at once, with an Undo; what you typed yourself stays. No file moves until you accept it.":
+    "Jedno zapytanie do AI o wszystkie pliki tej ramki: seria, wydawca, numery, lata i formaty. Odpowiedź trafia od razu do propozycji i można ją cofnąć; to, co wpisano ręcznie, zostaje. Żaden plik nie zostanie przeniesiony, dopóki go nie zaakceptujesz.",
   "The AI is looking at this frame — progress in the jobs panel": "AI analizuje tę ramkę — postęp w panelu zadań",
   "The AI could not answer for this frame": "AI nie odpowiedziało dla tej ramki",
   "AI proposal for the whole frame": "Propozycja AI dla całej ramki",
@@ -3024,6 +3024,7 @@ export const pl: Record<string, string> = {
   // 0.51: the user's "AI" click on a Dump frame applies the answer by itself
   "Applied to the proposals after your click: {n} file(s)": "Zastosowano w propozycjach po Twoim kliknięciu, plików: {n}",
   "Put back the values from before the AI's answer": "Przywróć wartości sprzed odpowiedzi AI",
+  "Kept, you typed this": "Zostawiono, wpisano ręcznie",
   Skipped: "Pominięto",
   "Undone for {n} files": "Cofnięto dla plików: {n}",
   "AI proposal applied to the frame": "Propozycję AI zastosowano w ramce",
