@@ -756,7 +756,10 @@ export default function SeriesPage() {
 }
 
 /** Rename a series and set its publisher for every comic in it. */
-function EditSeriesDialog({ series: s, onClose }: { series: SeriesDetail; onClose: () => void }) {
+function EditSeriesDialog({ series, onClose }: { series: SeriesDetail; onClose: () => void }) {
+  // the series as it was when the dialog opened: the page behind reads it again now and then, and what somebody else
+  // changed meanwhile must not look like a change made here (it would be written back)
+  const [s] = useState(series);
   const qc = useQueryClient();
   const run = useRun();
   const [name, setName] = useState(s.name);
