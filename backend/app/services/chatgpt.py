@@ -19,6 +19,7 @@ reference, models and inference pages, Oct 2026):
   failure is kept in "_chatgpt_error" (admins see a notice bar and a Diagnostics
   warning) and keep_alive() refreshes every few hours from the scheduler, so the
   30-day window stays open and a revoked session is noticed within hours.
+  A refresh token works once: one refresh at a time (``_tokens``), and whoever waited for it takes its token.
 
 Tokens are stored in the settings table (keys starting with "_", never returned
 by the settings API) and are part of database backups.
@@ -28,14 +29,17 @@ import base64
 import hashlib
 import json
 import secrets
+import threading
 import time
 import uuid
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import settings_store
+from ..models import Setting
 
 AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize"
 TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token"
@@ -51,6 +55,8 @@ SIGN_IN_AGAIN = {"invalid_grant", "invalid_refresh_token", "token_expired", "ref
                  "refresh_token_invalidated", "refresh_token_reused"}
 # keep_alive refreshes when the access token has less than this left (the scheduler calls it every 6 hours)
 KEEP_ALIVE_MARGIN = 10 * 60
+# held while the stored tokens are refreshed or replaced
+_tokens = threading.Lock()
 
 
 class ChatGPTError(Exception):
@@ -59,6 +65,12 @@ class ChatGPTError(Exception):
 
 def _get(db: Session, key: str):
     return settings_store.get_setting(db, key)
+
+
+def _get_now(db: Session, key: str):
+    """As stored at this moment: another session may have written it since ``db`` read it."""
+    value = db.scalar(select(Setting.value).where(Setting.key == key))
+    return json.loads(value) if value is not None else None
 
 
 def _set(db: Session, key: str, value) -> None:
@@ -184,28 +196,42 @@ def finish_login(db: Session, callback_url: str) -> dict:
         raise ChatGPTError(f"Cannot reach auth.openai.com: {exc}") from exc
     if resp.status_code != 200:
         raise ChatGPTError(f"Token exchange failed ({resp.status_code}): {resp.text[:200]}")
-    _set(db, "_chatgpt_client_id", client_id)
-    _store_tokens(db, resp.json())
-    _set(db, "_chatgpt_pending", None)
-    _set(db, "_chatgpt_error", None)
-    db.commit()
+    with _tokens:
+        _set(db, "_chatgpt_client_id", client_id)
+        _store_tokens(db, resp.json())
+        _set(db, "_chatgpt_pending", None)
+        _set(db, "_chatgpt_error", None)
+        db.commit()
     _session_ok()
     return status(db)
 
 
 def disconnect(db: Session) -> None:
-    for key in ("_chatgpt_access_token", "_chatgpt_refresh_token", "_chatgpt_expires_at", "_chatgpt_email",
-                "_chatgpt_pending", "_chatgpt_error"):
-        _set(db, key, None)
-    db.commit()  # the issued client_id and host id stay, as the docs ask for re-authorization
+    with _tokens:
+        for key in ("_chatgpt_access_token", "_chatgpt_refresh_token", "_chatgpt_expires_at", "_chatgpt_email",
+                    "_chatgpt_pending", "_chatgpt_error"):
+            _set(db, key, None)
+        db.commit()  # the issued client_id and host id stay, as the docs ask for re-authorization
 
 
 def access_token(db: Session, min_valid: int = 60) -> str:
     """The access token, refreshed first when it has less than `min_valid` seconds left."""
-    token, expires = _get(db, "_chatgpt_access_token"), _get(db, "_chatgpt_expires_at") or 0
-    if token and expires - min_valid > time.time():
+    if token := _valid_token(db, min_valid):
         return token
-    refresh, client_id = _get(db, "_chatgpt_refresh_token"), _get(db, "_chatgpt_client_id")
+    with _tokens:  # another question may have refreshed it meanwhile
+        return _valid_token(db, min_valid) or _refresh(db)
+
+
+def _valid_token(db: Session, min_valid: int) -> str | None:
+    token, expires = _get_now(db, "_chatgpt_access_token"), _get_now(db, "_chatgpt_expires_at") or 0
+    return token if token and expires - min_valid > time.time() else None
+
+
+def _refresh(db: Session) -> str:
+    """Gets a new access token with the stored refresh token (``_tokens`` is held)."""
+    from ..jobs import write_retrying
+
+    refresh, client_id = _get_now(db, "_chatgpt_refresh_token"), _get_now(db, "_chatgpt_client_id")
     if not refresh or not client_id:
         raise ChatGPTError("Not connected to ChatGPT (Admin → Metadata and AI)")
     body = {"grant_type": "refresh_token", "client_id": client_id, "refresh_token": refresh, "resource": RESOURCE}
@@ -227,9 +253,13 @@ def access_token(db: Session, min_valid: int = 60) -> str:
             message = f"Refreshing the ChatGPT session failed ({resp.status_code}" + (f": {code})" if code else ")")
         _record_error(db, message, code, clear_tokens=sign_in_again)
         raise ChatGPTError(message)
-    _store_tokens(db, resp.json())
-    _set(db, "_chatgpt_error", None)
-    db.commit()
+    data = resp.json()
+
+    def write() -> None:
+        _store_tokens(db, data)
+        _set(db, "_chatgpt_error", None)
+
+    write_retrying(db, write)  # the old refresh token is used up: the new one must not get lost
     _session_ok()
     return _get(db, "_chatgpt_access_token")
 
