@@ -263,7 +263,7 @@ class Series(Base):
     # comic clears it (SET NULL; ids come back, so the reference must not outlive its comic). ``use_alter``: series
     # and comics point at each other
     cover_comic_id: Mapped[int | None] = mapped_column(
-        ForeignKey("comics.id", ondelete="SET NULL", use_alter=True, name="fk_series_cover_comic"))
+        ForeignKey("comics.id", ondelete="SET NULL", use_alter=True, name="fk_series_cover_comic"), index=True)
 
     library: Mapped[Library] = relationship()
     publisher: Mapped[Publisher | None] = relationship()
@@ -633,7 +633,7 @@ class ReadProgress(Base):
     __tablename__ = "read_progress"
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True)
+    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True, index=True)
     page: Mapped[int] = mapped_column(Integer, default=0)
     completed: Mapped[bool] = mapped_column(Boolean, default=False)
     # e-books: where inside the chapter (`page` = spine index) the reader was — an EPUB CFI
@@ -1104,7 +1104,7 @@ class ReadingStatus(Base):
     __tablename__ = "reading_statuses"
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True)
+    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True, index=True)
     status: Mapped[str] = mapped_column(String(16))  # want | reading | dropped
     set_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -1165,7 +1165,7 @@ class ReadingDay(Base):
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD in the server's local time (TZ)
-    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True)
+    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True, index=True)
     pages: Mapped[int] = mapped_column(Integer, default=0)
     share: Mapped[float] = mapped_column(Float, default=0)
     hours: Mapped[int] = mapped_column(Integer, default=0)
