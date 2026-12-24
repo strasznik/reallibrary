@@ -284,7 +284,7 @@ Audiobooks, videos, magazines, notes:
   lesson; "watched" only on the user's answer; signed URLs for players and the attachment folder (HTML/SVG
   attachments served sandboxed). `video_names.py` (chapters, lesson titles, their order, author and title of a Dump
   course, all from names; words in `app/data/video_words.json`), `video_sub_files.py` (which subtitle file belongs to
-  which lesson), `video_anchors.py` (a course the user accepted, edited, watched or listed is one course at every scan;
+  which lesson), `video_anchors.py` (a course with anything of a user's on it is one course at every scan;
   one an older version took apart is put together again only on exact evidence). A change of these rules raises
   `videos.READ_RULES`: the next scan reads every course once more; stored titles and authors stay and are proposed in
   the corrections review (`video_corrections.py`). A lesson's own title (`lesson_titles_json`, lock `lesson_titles`)

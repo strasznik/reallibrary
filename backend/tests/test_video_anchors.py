@@ -11,8 +11,8 @@ import pytest
 from sqlalchemy import select
 
 from app.db import session_scope
-from app.models import (LIBRARY_IN_PLACE, Favorite, Library, QueueItem, User, VideoCourse, VideoProgress, VideoSubtitleFile,
-                        VideoYoutubeMatch, utcnow)
+from app.models import (KIND_BOOK, LIBRARY_IN_PLACE, Comic, Correction, Favorite, Job, Library, OwnPlace, QueueItem, Series,
+                        TrashItem, User, VideoCourse, VideoLink, VideoProgress, VideoSubtitleFile, VideoYoutubeMatch, utcnow)
 from app.services import video_anchors, videos
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 
@@ -162,6 +162,121 @@ def test_a_course_swallowed_by_its_authors_folder_lives_again(lib):
         assert _live(db, lib) == {"Mira Zorn/10 Things to Know": cid}
 
 
+def _book_link(status: str):
+    def put(db, c):
+        lib = Library(name="Anchor books", path=f"{c.path}-books", kind=KIND_BOOK, sort_order=61)
+        db.add(lib)
+        db.flush()
+        series = Series(library_id=lib.id, name="Zed", key="zed")
+        db.add(series)
+        db.flush()
+        book = Comic(library_id=lib.id, series_id=series.id, path=f"{c.path}-books/zed.epub", file_name="zed.epub", file_ext=".epub",
+                     title="Zed")
+        db.add(book)
+        db.flush()
+        db.add(VideoLink(book_id=book.id, course_id=c.id, status=status))
+    return put
+
+
+def _job(status: str):
+    return lambda db, c: db.add(Job(type="video_subtitles", status=status, params_json=json.dumps({"course_id": c.id})))
+
+
+def _correction(status: str):
+    return lambda db, c: db.add(Correction(kind="course title", entity="course", entity_id=c.id, status=status,
+                                           old_json='{"title": "a"}', new_json='{"title": "b"}'))
+
+
+USERS_OWN = {
+    "a typed title": lambda db, c: videos.lock(c, ["title"]),
+    "a lesson's title": lambda db, c: videos.rename_lesson(c, FILES[0], "Opening"),
+    "a chosen cover": lambda db, c: (setattr(c, "cover_mode", "frame"), videos.lock(c, ["cover_mode"])),
+    "a category without a lock": lambda db, c: setattr(c, "category", "Talks"),
+    "a description without a lock": lambda db, c: setattr(c, "description", "Two days of talks"),
+    "progress": lambda db, c: _progress(db, c, FILES[0], 5),
+    "queue": lambda db, c: db.add(QueueItem(user_id=_user(db).id, kind="video", course_id=c.id, position=1)),
+    "favourite": lambda db, c: db.add(Favorite(user_id=_user(db).id, kind="video", course_id=c.id)),
+    "a confirmed book": _book_link("confirmed"),
+    "a refused book": _book_link("rejected"),
+    "notes": lambda db, c: db.add(OwnPlace(kind="video", entity_id=c.id, path=f"{c.path}/My notes")),
+    "a YouTube video": lambda db, c: db.add(VideoYoutubeMatch(course_id=c.id, rel_path=FILES[0], video_id="a1B2c3D4e5F")),
+    "subtitles": lambda db, c: db.add(VideoSubtitleFile(course_id=c.id, rel_path="Main Stage/alpha.pl.srt", sha1="0" * 40)),
+    "subtitles being made": _job("running"),
+    "a lesson in the trash": lambda db, c: db.add(TrashItem(video_id=c.id, original_path="/x", trash_path="/y", file_name="x")),
+    "an applied correction": _correction("applied"),
+}
+NOBODYS = {
+    "nothing": lambda db, c: None,
+    "a suggested book": _book_link("suggested"),
+    "a finished job": _job("done"),
+    "a correction left alone": _correction("left"),
+    "a proposed category": lambda db, c: setattr(c, "category_ai_json", '{"state": "open", "category": "Talks"}'),
+}
+
+
+def _plain(db, lib_id: int, rel: str) -> VideoCourse:
+    """The course at ``rel`` as a scan of an older version filed it: one row, nothing of a user's on it."""
+    c = _accepted(db, lib_id, rel)
+    c.locked_fields_json, c.category = "[]", None
+    db.commit()
+    return c
+
+
+def _clean(db, cid: int) -> None:
+    for row in (*db.scalars(select(Job).where(Job.type == "video_subtitles")),
+                *db.scalars(select(Correction).where(Correction.entity == "course", Correction.entity_id == cid)),
+                *db.scalars(select(TrashItem).where(TrashItem.video_id == cid)),
+                *db.scalars(select(OwnPlace).where(OwnPlace.kind == "video")),
+                *db.scalars(select(Library).where(Library.name == "Anchor books"))):
+        db.delete(row)
+    db.commit()
+
+
+@pytest.mark.parametrize("name", USERS_OWN)
+def test_everything_a_user_can_put_on_a_course_keeps_it_one(lib, name):
+    """The folders alone would make two courses of it (``test_without_a_user_the_folders_decide``)."""
+    with session_scope() as db:
+        _put(Path(db.get(Library, lib).path) / CONF, *FILES)
+        cid = _plain(db, lib, CONF).id
+        try:
+            USERS_OWN[name](db, db.get(VideoCourse, cid))
+            db.commit()
+            _scan(db, lib, force=True)
+            assert _live(db, lib) == {CONF: cid}
+        finally:
+            _clean(db, cid)
+
+
+@pytest.mark.parametrize("name", NOBODYS)
+def test_what_nobody_decided_leaves_it_to_the_folders(lib, name):
+    with session_scope() as db:
+        _put(Path(db.get(Library, lib).path) / CONF, *FILES)
+        cid = _plain(db, lib, CONF).id
+        try:
+            NOBODYS[name](db, db.get(VideoCourse, cid))
+            db.commit()
+            _scan(db, lib, force=True)
+            assert set(_live(db, lib)) == {f"{CONF}/Main Stage", f"{CONF}/VOD"}
+        finally:
+            _clean(db, cid)
+
+
+def test_a_course_with_notes_is_not_swallowed_by_its_authors_folder(lib):
+    """The other way round: a scan would make one course of the folder around two of them."""
+    with session_scope() as db:
+        root = Path(db.get(Library, lib).path)
+        _put(root / "Zed Academy", "01 - Rust/1.mp4", "02 - Go/1.mp4")
+        ids = {rel: _plain(db, lib, rel).id for rel in ("Zed Academy/01 - Rust", "Zed Academy/02 - Go")}
+        noted = ids["Zed Academy/01 - Rust"]
+        db.add(OwnPlace(kind="video", entity_id=noted, path=str(root / "Zed Academy/01 - Rust/My notes")))
+        db.commit()
+        try:
+            _scan(db, lib, force=True)
+            assert _live(db, lib) == ids
+        finally:
+            _clean(db, noted)
+
+
 # --- putting a course together again ----------------------------------------------------------------------------------
 
 def test_a_course_taken_apart_is_put_together_with_what_its_parts_got(lib):
@@ -244,7 +359,12 @@ def _matched(db, whole, part):
     db.add(VideoYoutubeMatch(course_id=part.id, rel_path="alpha.mp4", video_id="a1B2c3D4e5F"))
 
 
+def _noted(db, whole, part):
+    db.add(OwnPlace(kind="video", entity_id=part.id, path=f"{part.path}/My notes"))
+
+
 @pytest.mark.parametrize("change, why", [
+    (_noted, "has notes"),
     (_edit, "edited"), (_newer, "newer watching progress"), (_new_file, "files are not the same"),
     (_changed_file, "changed on disk"), (_queued, "queued"), (_favourite, "queued"), (_matched, "matched")])
 def test_anything_of_a_users_on_a_part_leaves_all_as_it_is(lib, caplog, monkeypatch, change, why):
@@ -262,6 +382,7 @@ def test_anything_of_a_users_on_a_part_leaves_all_as_it_is(lib, caplog, monkeypa
             _scan(db, lib)
         assert _live(db, lib) == before and db.get(VideoCourse, whole.id).missing
         told = [r.getMessage() for r in caplog.records if "stay as they are" in r.getMessage()]
+        _clean(db, whole.id)
         assert why in told[0] and len(told) == len(set(told)) <= 2  # each reason once, not at every scan
 
 

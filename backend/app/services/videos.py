@@ -13,7 +13,7 @@ A COURSE is one row of ``video_courses`` (never ``comics``):
   picture called cover/poster/folder in the course folder is its cover;
 * ONE loose video at the top of the library or of Dump/Videos (or next to course folders): a one-lesson course.
 
-Which folder is the course (``_walk``): the folder of a course the user accepted, edited, watched or listed is always
+Which folder is the course (``_walk``): the folder of a course with anything of a user's on it is always
 exactly that one course, and a folder around it never is one (``video_anchors``); else a folder with videos of its own
 is a course, its video subfolders its chapters; a folder whose video subfolders all hold videos directly (no deeper
 course structure), or are named like chapters ("01 - ...", "Section 2", "Moduł 3": ``video_names.are_chapters``), is a
