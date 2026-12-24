@@ -24,16 +24,16 @@ router = APIRouter(prefix="/api", tags=["reading"])
 
 def _visible_ids(db: Session, kind: str | None = KIND_BOOK):
     """``ids`` -> the ones every list shows (not missing or trashed, not the Dump, a switched-on library; a book's own
-    row), of libraries of ``kind`` (None: any)."""
-    def visible(ids: list[int]) -> set[int]:
-        out: set[int] = set()
+    row), of libraries of ``kind`` (None: any), each with its library."""
+    def visible(ids: list[int]) -> dict[int, int]:
+        out: dict[int, int] = {}
         for i in range(0, len(ids), 500):
-            q = (select(Comic.id).join(Library, Library.id == Comic.library_id)
+            q = (select(Comic.id, Comic.library_id).join(Library, Library.id == Comic.library_id)
                  .where(Comic.id.in_(ids[i:i + 500]), Comic.missing.is_(False), Comic.trashed.is_(False),
                         Comic.book_id.is_(None), Comic.library_id.not_in(hidden_library_ids())))
             if kind:
                 q = q.where(Library.kind == kind)
-            out.update(db.scalars(q))
+            out.update(dict(db.execute(q).all()))
         return out
     return visible
 

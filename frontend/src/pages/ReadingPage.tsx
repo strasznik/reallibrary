@@ -10,7 +10,7 @@ import { SavedViewsList } from "../components/SavedViews";
 import { useShelfRefresh, useShelves } from "../components/Shelves";
 import { useRun } from "../components/Toast";
 import { getLang, t } from "../i18n";
-import { barHeights, goalProgress, SHELF_STATUSES, STATUS_LABELS, type OwnShelf, type ReadingStats } from "../reading";
+import { barHeights, goalProgress, SHELF_STATUSES, STATUS_LABELS, shelfPlaces, type OwnShelf, type ReadingStats } from "../reading";
 import { comicTitle, cx } from "../util";
 
 const KINDS: [string, string][] = [
@@ -154,24 +154,47 @@ function GoalCard({ stats }: { stats: ReadingStats }) {
   );
 }
 
-function ShelvesCard({ bookLibrary }: { bookLibrary?: Library }) {
+/** A shelf's name leads to its books; books of several libraries are lists of their own. */
+function ShelfName({ shelf, name, inLibraries, libraries }: { shelf: string; name: string; inLibraries?: Record<string, number>; libraries: Library[] }) {
+  const places = shelfPlaces(inLibraries, libraries);
+  const home = places[0] ?? libraries[0];
+  const link = (id: number) => `/library/${id}?view=comics&shelf=${shelf}`;
+  return (
+    <span className="grow">
+      <Link to={home ? link(home.id) : "#"}>{name}</Link>
+      {places.length > 1 && (
+        <span className="small shelf-places">
+          {places.map((p) => (
+            <Link key={p.id} to={link(p.id)}>
+              {p.name} ({p.count})
+            </Link>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function ShelvesCard({ libraries }: { libraries: Library[] }) {
   const run = useRun();
   const refresh = useShelfRefresh();
   const { data } = useShelves();
   const [renaming, setRenaming] = useState<OwnShelf | null>(null);
   const [name, setName] = useState("");
   const [deleting, setDeleting] = useState<OwnShelf | null>(null);
-  const link = (shelf: string) => (bookLibrary ? `/library/${bookLibrary.id}?view=comics&shelf=${shelf}` : "#");
   return (
     <section className="panel">
       <h2 className="panel-h">{t("Shelves")}</h2>
       <ul className="shelf-list">
-        {SHELF_STATUSES.map((s) => (
-          <li key={s}>
-            <Link to={link(s)}>{t(STATUS_LABELS[s])}</Link>
-            <span className="muted small">{data?.statuses.find((x) => x.key === s)?.count ?? 0}</span>
-          </li>
-        ))}
+        {SHELF_STATUSES.map((s) => {
+          const books = data?.statuses.find((x) => x.key === s);
+          return (
+            <li key={s}>
+              <ShelfName shelf={s} name={t(STATUS_LABELS[s])} inLibraries={books?.libraries} libraries={libraries} />
+              <span className="muted small">{books?.count ?? 0}</span>
+            </li>
+          );
+        })}
         {(data?.shelves ?? []).map((sh) => (
           <li key={sh.id}>
             {renaming?.id === sh.id ? (
@@ -195,9 +218,7 @@ function ShelvesCard({ bookLibrary }: { bookLibrary?: Library }) {
               </form>
             ) : (
               <>
-                <Link to={link(String(sh.id))} className="grow">
-                  {sh.name}
-                </Link>
+                <ShelfName shelf={String(sh.id)} name={sh.name} inLibraries={sh.libraries} libraries={libraries} />
                 <span className="muted small">{sh.count}</span>
                 <button className="icon-btn small" aria-label={t("Rename")} title={t("Rename")} onClick={() => { setRenaming(sh); setName(sh.name); }}>
                   <Pencil size={14} />
@@ -238,7 +259,7 @@ export default function ReadingPage() {
     queryFn: () => api.get<ReadingStats>(`/reading/stats?year=${year}&kind=${kind}`),
   });
   const { data: libraries } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
-  const bookLibrary = libraries?.find((l) => l.kind === "book");
+  const bookLibraries = libraries?.filter((l) => l.kind === "book" && !l.is_dump) ?? [];
   const set = (k: string, v: string) => {
     const next = new URLSearchParams(params);
     next.set(k, v);
@@ -317,7 +338,7 @@ export default function ReadingPage() {
               <p className="muted small">{t("Days on which reading progress was saved in that hour.")}</p>
             </section>
           )}
-          <ShelvesCard bookLibrary={bookLibrary} />
+          <ShelvesCard libraries={bookLibraries} />
           <section className="panel" data-testid="saved-views-panel">
             <h2 className="panel-h">{t("Saved views")}</h2>
             <SavedViewsList />

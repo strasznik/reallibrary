@@ -114,6 +114,7 @@ def test_statuses_shelves_and_filters_per_user(libs):  # noqa: F811
         counts = client.get("/api/shelves").json()
         assert {s["key"]: s["count"] for s in counts["statuses"]}["dropped"] >= 2
         assert [s for s in counts["shelves"] if s["id"] == sid][0]["count"] == 2
+        assert [s for s in counts["shelves"] if s["id"] == sid][0]["libraries"] == {str(lib_id): 2}
         assert client.patch(f"/api/shelves/{sid}", json={"name": "Lato"}, headers=H).json()["name"] == "Lato"
         r = client.put(f"/api/comics/{a_id}/shelves", json={"remove": [sid], "status": ""}, headers=H).json()
         assert r["shelf_ids"] == [] and r["status"] is None  # "" takes the picked status away
@@ -288,3 +289,26 @@ def test_unread_takes_back_the_reading_of_every_file(libs):  # noqa: F811
             assert status() is None and rows() == (set() if "comic_ids" in body else {alone_id})
     with session_scope() as db:  # nobody else's
         assert len(db.scalars(select(ReadProgress).where(ReadProgress.user_id == other)).all()) == 3
+
+
+def test_the_counts_say_in_which_library_the_books_are(libs):  # noqa: F811
+    from app.api.reading import _visible_ids
+
+    uid = _user("shelf-two-libraries", "shelf-pass-3")
+    with session_scope() as db:
+        near, far, also = (_epub(db, libs, f"Shelf Of Two {n}") for n in ("One", "Two", "Three"))
+        other = Library(name="Shelf Children", path=str(libs / "Shelf Children"), kind="book")
+        db.add(other)
+        db.flush()
+        far.library_id = also.library_id = other.id
+        shelf = shelves.create(db, uid, "Of two libraries")
+        shelves.put_on(db, uid, [near, far, also], [shelf.id], [])
+        shelves.set_status(db, uid, [far], "want")
+        also.trashed = True
+        db.flush()
+        counts = shelves.counts(db, uid, _visible_ids(db))
+        assert counts["shelves"] == [{"id": shelf.id, "name": "Of two libraries", "count": 2,
+                                      "libraries": {str(near.library_id): 1, str(other.id): 1}}]
+        assert {s["key"]: s["libraries"] for s in counts["statuses"]} == {
+            "want": {str(other.id): 1}, "reading": {}, "read": {}, "dropped": {}}
+        db.rollback()
