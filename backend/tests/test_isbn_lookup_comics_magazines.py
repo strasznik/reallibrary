@@ -256,7 +256,7 @@ def comics(libs, tmp_path):  # noqa: F811
     ids = []
     with session_scope() as db:
         lib = db.scalar(select(Library).where(Library.kind == "comic", Library.is_dump.is_(False)))
-        for name, status in (("Zz Fox TPB", "matched"), ("Zz Fox Waiting", "pending")):
+        for name, status in (("Zz Fantastic Fox TPB", "matched"), ("Zz Fantastic Fox Waiting", "pending")):
             path = tmp_path / f"{name}.cbz"
             path.write_bytes(b"x")
             c = Comic(path=str(path), library_id=lib.id, file_name=path.name, file_ext=".cbz", format="tpb",

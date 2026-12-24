@@ -1,7 +1,7 @@
 // 0.56: checks src/isbnLookup.ts (the book page's "From ISBN" row).
 // Run: node scripts/test-isbn-lookup.mjs (Node 24 runs the TypeScript module directly: its types are stripped.)
 import assert from "node:assert/strict";
-import { filledBySource, ISBN_CATALOGUES, lookupStatus, onlineCover, showsLookup, sourceLine } from "../src/isbnLookup.ts";
+import { filledBySource, ISBN_CATALOGUES, lookupStatus, onlineCover, otherBooks, showsLookup, sourceLine } from "../src/isbnLookup.ts";
 
 // grouped per catalogue in the backend's order, fields in a fixed order, unknown names dropped
 assert.deepEqual(
@@ -20,8 +20,15 @@ assert.equal(lookupStatus(null, "found", 3), "Add the ISBN (Edit) to look the bo
 assert.equal(lookupStatus("9780000000019", "found", 2), null);
 assert.equal(lookupStatus("9780000000019", "found", 0), "Found, nothing was missing");
 assert.equal(lookupStatus("9780000000019", "none", 0), "No catalogue knows this ISBN");
+assert.equal(lookupStatus("9780000000019", "none", 0, true), "The catalogue has another book under this ISBN");
+assert.equal(lookupStatus("9780000000019", "found", 0, true), "Found, nothing was missing"); // another catalogue has the right book
 assert.equal(lookupStatus("9780000000019", "skipped", 0), "Nothing was missing");
 assert.equal(lookupStatus("9780000000019", null, 0), "Not looked up yet");
+
+// records of another book, in the catalogues' order
+assert.equal(otherBooks({ google: "Night Tide", openlibrary: "Harbor Tales", weird: "No" }), "Harbor Tales (Open Library), Night Tide (Google Books)");
+assert.equal(otherBooks({}), "");
+assert.equal(otherBooks(null), "");
 
 // only a catalogue's cover offers "Use the file's cover"
 assert.equal(onlineCover("openlibrary"), true);

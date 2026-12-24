@@ -63,13 +63,23 @@ export function showsLookup(kind: string | undefined, isbn: string | null | unde
   return false;
 }
 
-/** The English status line (null: the per-catalogue list says it all). */
-export function lookupStatus(isbn: string | null | undefined, status: string | null | undefined, filled: number): string | null {
+/** The English status line (null: the per-catalogue list says it all). ``other``: a catalogue's record was left out,
+ *  because it is another book's. */
+export function lookupStatus(isbn: string | null | undefined, status: string | null | undefined, filled: number, other = false): string | null {
   if (!isbn) return "Add the ISBN (Edit) to look the book up online";
   if (status === "found") return filled ? null : "Found, nothing was missing";
+  if (status === "none" && other) return "The catalogue has another book under this ISBN";
   if (status === "none") return "No catalogue knows this ISBN";
   if (status === "skipped") return "Nothing was missing";
   return "Not looked up yet";
+}
+
+/** "Harbor Tales (Open Library), Night Tide (Google Books)": the books whose records were left out. */
+export function otherBooks(other: Record<string, string> | null | undefined): string {
+  return Object.keys(ISBN_CATALOGUES)
+    .filter((source) => other?.[source])
+    .map((source) => `${other![source]} (${ISBN_CATALOGUES[source]})`)
+    .join(", ");
 }
 
 /** The shown cover comes from a catalogue (the "Use the file's cover" button). */

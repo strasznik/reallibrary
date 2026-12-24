@@ -14,7 +14,8 @@ order a book's own identifier is preferred:
 The first ISBN found is the primary one (``Comic.isbn``), the others are kept as alternates (``isbn_alternates``,
 a print and an e-book ISBN of the same book, the print ones first). ``Comic.isbn_source`` says where the primary one came
 from: filename | epub | pdf | mobi | fb2 | comicinfo | indicia | ai | manual. A user's edit locks the field ("isbn").
-The AI never brings an ISBN of its own: ``accept_ai`` takes only one the app found in the file.
+The AI never brings an ISBN of its own: ``accept_ai`` takes only one the app found in the file. A new primary ISBN is
+looked up again, and what the old one's catalogue record filled goes (``isbn_lookup.isbn_changed``).
 """
 
 import json
@@ -143,13 +144,31 @@ def evidence(comic: Comic) -> list[str]:
             if i and (i == comic.isbn or i not in printed.others)]
 
 
-def _set(comic: Comic, primary: str | None, source: str | None, others: list[str]) -> bool:
+def own_alternates(comic: Comic) -> list[str]:
+    """The item's other ISBNs a catalogue may know better than its primary one (``isbn_lookup.ask``), best first: those of
+    its imprint page in the stored page texts (print editions first), then the alternates (``book_candidates`` puts the
+    print ones first too). Not the numbers of other books, nor those of another country (a translation's original)."""
+    from .isbn_pages import own
+
+    def country(isbn: str) -> str:
+        return "en" if (group := area(isbn)) == "9784" else group  # Japanese publishers print English books
+
+    printed = own(page_texts(comic), comic.number_value)
+    return [i for i in dict.fromkeys([*printed.ranked(), *alternates(comic)])
+            if i != comic.isbn and i not in printed.others and country(i) == country(comic.isbn or i)]
+
+
+def _set(comic: Comic, primary: str | None, source: str | None, others: list[str], *, by_owner: bool = False) -> bool:
+    from .isbn_lookup import isbn_changed
+
     others = [o for o in dict.fromkeys(others) if o and o != primary][:MAX_ALTERNATES]
     encoded = json.dumps(others) if others else None
     changed = (comic.isbn, comic.isbn_source, comic.isbn_alternates) != (primary, source, encoded)
-    more = primary == comic.isbn and set(others) - set(alternates(comic))
+    moved, more = primary != comic.isbn, set(others) - set(alternates(comic))
     comic.isbn, comic.isbn_source, comic.isbn_alternates = primary, source, encoded
-    if more and comic.isbn_lookup == "none":
+    if moved:
+        isbn_changed(comic, by_owner=by_owner)
+    elif more and comic.isbn_lookup == "none":
         comic.isbn_lookup = None  # no catalogue knew the primary one: the new ones are asked as well
     return changed
 
@@ -193,7 +212,8 @@ def apply_indicia(comic: Comic, texts: list[str]) -> bool:
 def set_by_owner(comic: Comic, value: str | None, source: str = "manual") -> None:
     """The user's edit (validated by the caller): the old primary ISBN stays among the alternates."""
     old = comic.isbn
-    _set(comic, value, source if value else None, ([old] if old and old != value else []) + alternates(comic))
+    _set(comic, value, source if value else None, ([old] if old and old != value else []) + alternates(comic),
+         by_owner=True)
 
 
 def accept_ai(comic: Comic, value) -> str | None:

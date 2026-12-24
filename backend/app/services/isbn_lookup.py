@@ -33,13 +33,19 @@ cached in ``isbn_cache`` (``HIT_TTL`` / ``MISS_TTL``; errors are not cached), a 
 no connection) pauses for ``PAUSE_ERROR`` / ``PAUSE_LIMITED`` (setting ``_isbn_pause``, survives a restart) and is
 not asked meanwhile. A source is asked only when the book has a field left to fill (``wanted``).
 
+Whose record: one that speaks of another book fills nothing (``isbn_match.against``; the note keeps its title, ``other``), an
+ISBN the user typed is not doubted. When every source answered and none knows the item's ISBN, up to ``MAX_ALTERNATES`` of
+its other ISBNs are asked, the print edition's first, each once ever; ``record_isbn`` in the note is the one the records are
+of. When the item gets another ISBN, what the old one's records filled is emptied (``isbn_changed``, ``filled_by_record``).
+
 What is filled (``apply``; never a field the user edited, never over a value that is there): description, year,
 publisher, language, subjects as tags (``subject_tags``: only names of existing tags or of ``subjects_table``, through
 ``book_types.add_ai_tags``: never an ignored tag, at most 5, none after the user's tag edit), authors and the cycle
-with its volume (0.56 part 1's ``book_authors.set_book_authors`` and ``book_cycles.set_from_source``), the printed page count (``print_pages``; the
-file's own ``page_count`` is what the reader uses and stays) and the cover (``cover_wanted``/``cover_better``: only
-over a placeholder or a clearly worse file cover, never over a cover the user chose; the file's own cover stays
-in the file, "Use the file's cover" brings it back). Every filled field records its source in ``isbn_meta_json``.
+with its volume (0.56 part 1's ``book_authors.set_book_authors`` and ``book_cycles.set_from_source``; a series named without a
+volume is mostly a publisher's line: ``cycle_of``), the printed page count (``print_pages``, one that can be the item's:
+``page_count``; the file's own ``page_count`` is what the reader uses and stays) and the cover
+(``cover_wanted``/``cover_better``: only over a placeholder or a clearly worse file cover, never over a cover the user chose;
+the file's own cover stays in the file, "Use the file's cover" brings it back). Every filled field records its source in ``isbn_meta_json``.
 """
 
 import io
@@ -50,6 +56,7 @@ import threading
 import time
 import unicodedata
 from datetime import timedelta
+from functools import lru_cache
 from pathlib import Path
 
 import httpx
@@ -57,7 +64,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import APP_NAME, APP_VERSION, REPO_URL, get_config
-from ..models import Comic, IsbnCache, Library, utcnow
+from ..models import Comic, IsbnCache, Library, Series, utcnow
 from . import service_alerts
 
 log = logging.getLogger(__name__)
@@ -77,6 +84,7 @@ TIMEOUT = 15.0
 MIN_INTERVAL = {"openlibrary": 1.2, "google": 2.0, "bn": 1.2}
 HIT_TTL = timedelta(days=30)
 MISS_TTL = timedelta(days=7)
+MAX_ALTERNATES = 2  # other ISBNs of an item asked when no source knows its own
 PAUSE_ERROR = 3600  # a source that did not answer (connection, 5xx): an hour
 PAUSE_LIMITED = 86400  # a source that refused (429, 403): a day
 # 0.90: one blip of Open Library (no answer, 5xx) paused it for an hour and showed the admins' banner: it is
@@ -359,10 +367,7 @@ def record(db: Session, source: str, isbn: str, *, fresh: bool = False) -> dict 
 
 _YEAR = re.compile(r"(1[5-9]\d\d|20\d\d)")
 _TAGS = re.compile(r"<[^>]+>")
-# "Wiedźmin ; 1", "Foundation, #2", "Saga (t. 3)", "Seria X ; t. 2", "Discworld - Book 4"
-_MARK = r"(?:t\.|tom|vol\.?|volume|book|nr\.?|cz\.|część)"
-_SERIES_NO = re.compile(r"^(.*?)\s*(?:[;,#(]\s*(?:" + _MARK + r")?|\b" + _MARK + r")\s*#?\s*(\d{1,3}(?:\.\d)?)\s*\)?\s*$",
-                        re.IGNORECASE)
+MAX_SERIES = 300  # characters of a series statement that are read
 
 
 def _clean(text) -> str:
@@ -377,15 +382,40 @@ def _year(text) -> int | None:
     return int(m.group(1)) if m else None
 
 
+@lru_cache(maxsize=1)
+def _series_no() -> re.Pattern:
+    from .isbn_pages import volume_marks
+
+    return re.compile(rf"(?P<name>.+?)(?:\s?(?P<sep>[;,#(\[])\s?|\s)(?:(?P<mark>{volume_marks()})\b\.?\s?)?#?\s?"
+                      rf"(?P<number>[0-9]{{1,3}}(?:\.[0-9])?|[ivxl]{{1,6}})\s?[)\]]?", re.IGNORECASE)
+
+
 def split_series(text: str | None) -> tuple[str | None, str | None]:
-    """("Wiedźmin ; 1") -> ("Wiedźmin", "1"); a name without a number -> (name, None)."""
+    """A series statement of a catalogue as (name, volume): "Wiedźmin ; 1", "Foundation, #2", "Saga (t. 3)", "Discworld -
+    Book 4", "Berlin Library, Bd. 12", "Harbor Tales, Part VIII". A number counts after a separator or a volume's word
+    (``app/data/isbn_words.json`` ``volume_marks``), a Roman one only after the word. Otherwise (name, None)."""
+    from .books import roman_or_int
+
     text = _clean(text)
     if not text:
         return None, None
-    m = _SERIES_NO.match(text)
-    if m and m.group(1).strip(" ,;:(-–"):
-        return m.group(1).strip(" ,;:(-–"), m.group(2)
-    return text, None
+    m = _series_no().fullmatch(text) if len(text) <= MAX_SERIES else None
+    name = m["name"].strip(" ,;:(-–") if m else ""
+    if not name or not (m["sep"] or m["mark"]):
+        return text, None
+    if not m["number"][0].isdigit():
+        volume = roman_or_int(m["number"]) if m["mark"] else None
+        return (name, str(volume)) if volume else (text, None)
+    return name, m["number"]
+
+
+def _volume(text: str) -> str | None:
+    """The number in a record's own field for it: "3", "t. 3", "Bd. XII"."""
+    from .isbn_pages import volume_numbers
+
+    if m := re.search(r"(?<![0-9])[0-9]{1,3}(?![0-9])", text):
+        return m.group(0)
+    return next((str(n) for n in sorted(volume_numbers(text))), None)
 
 
 def _lang(code) -> str | None:
@@ -535,27 +565,25 @@ def _bn_fetch(isbn: str) -> dict | None:
             continue  # the ISBN only as a cancelled one or a set's ($z): another book
         f245 = next(iter(marc.get("245", [])), None)
         title = " ".join(_clean(x) for x in _sub(f245, "a") + _sub(f245, "b"))
-        authors = [_inverted(a) for f in marc.get("100", []) for a in _sub(f, "a")]
+        part = " ".join(_clean(x) for x in _sub(f245, "n") + _sub(f245, "p")) or None  # "T. 2" "The Tide"
+        # 100: the first author; 700: co-authors, but translators, illustrators and the authors of contained works ($t) too
+        coauthors = [f for f in marc.get("700", []) if not _sub(f, "t") and (
+            "aut" in _sub(f, "4") or any(e.strip(" .,").casefold() in ("autor", "author") for e in _sub(f, "e")))]
+        authors = list(dict.fromkeys(_inverted(a) for f in marc.get("100", []) + coauthors for a in _sub(f, "a")))
         publisher = next((_clean(b) for f in marc.get("264", []) + marc.get("260", []) for b in _sub(f, "b")), None)
         pages = next((int(m.group(1)) for f in marc.get("300", []) for a in _sub(f, "a")
                       if (m := re.search(r"(\d+)\s*(?:,\s*\[\d+\]\s*)?(?:s\.|stron|str\.|p\.|pages)", a))), None)
         f008 = next(iter(marc.get("008", [])), "")
         language = _lang(f008[35:38]) if isinstance(f008, str) and len(f008) >= 38 else None
-        series = volume = None
-        for tag in ("830", "800", "490"):
-            for f in marc.get(tag, []):
-                name = (_sub(f, "t") or _sub(f, "a"))[:1] if tag == "800" else _sub(f, "a")[:1]
-                if name:
-                    series = _clean(re.sub(r"\s*/.*$", "", name[0]))
-                    volume = next((m.group(0) for v in _sub(f, "v") if (m := re.search(r"\d{1,3}", v))), None)
-                    break
-            if series:
-                break
+        named = [(_clean(re.sub(r"\s*/.*$", "", name[0])), next((n for v in _sub(f, "v") if (n := _volume(v))), None))
+                 for tag in ("830", "800", "490") for f in marc.get(tag, [])
+                 if (name := (_sub(f, "t") if tag == "800" else []) or _sub(f, "a"))]
+        series, volume = next((n for n in named if n[1]), named[0] if named else (None, None))
         if series and not volume:
             series, volume = split_series(series)
         subjects = [_clean(a) for tag in ("655", "650") for f in marc.get(tag, []) for a in _sub(f, "a")]
         summary = next((_description(a) for f in marc.get("520", []) for a in _sub(f, "a")), None)
-        return {"source": "bn", "title": title or None, "authors": [a for a in authors if a],
+        return {"source": "bn", "title": title or None, "part": part, "authors": [a for a in authors if a],
                 "publisher": publisher, "year": _year(bib.get("publicationYear")) or _year(f008[7:11] if f008 else ""),
                 "pages": pages, "subjects": [s for s in dict.fromkeys(subjects) if s][:30], "language": language,
                 "description": summary, "series": series, "volume": volume, "cover_url": None,
@@ -748,10 +776,47 @@ def merged(comic: Comic, records: dict[str, dict]) -> dict[str, tuple[object, st
             value = rec.get(RECORD_KEY[field]) if rec else None
             if field == "series" and value:
                 value = (value, rec.get("volume"))
+                if field in out and not value[1]:
+                    continue
             if value not in (None, "", [], 0):
                 out[field] = (value, source)
-                break
+                if field != "series" or value[1]:  # a series without a volume: another catalogue may know it
+                    break
     return out
+
+
+def cycle_of(db: Session, name: str | None, volume: str | None, comic_id: int | None = None) -> str | None:
+    """The cycle a catalogue's series names, or None for a publisher's line ("Modern Classics", "Harbor Library"): those are
+    given without a volume. Such a name counts only when a series of that name has numbered books (others than ``comic_id``)."""
+    from .book_cycles import volumes_of
+    from .books import strip_isbn
+    from .filename_parser import series_key
+
+    cycle = strip_isbn(" ".join((name or "").split()))[0]
+    if not cycle or volume:
+        return cycle or None
+    numbers = db.scalars(select(Comic.number).join(Series, Series.id == Comic.series_id)
+                         .join(Library, Library.id == Series.library_id)
+                         .where(Series.key == series_key(cycle), Library.kind == "book", Comic.number.is_not(None),
+                                Comic.id != comic_id, Comic.missing.is_(False), Comic.trashed.is_(False)))
+    return cycle if any(volumes_of(n) for n in numbers) else None
+
+
+MIN_PAGES = 10  # a smaller count is a catalogue's blank or a single issue's
+
+
+def page_count(comic: Comic, value) -> int | None:
+    """The printed page count a record gives, or None when it cannot be this item's: under ``MIN_PAGES``, and for a comic or
+    manga, whose file holds the printed pages, less than half or more than twice the file's. (A book's file may be set in
+    another size: its count is not compared.)"""
+    try:
+        pages = int(value)
+    except (TypeError, ValueError):
+        return None
+    if not MIN_PAGES <= pages < 20000:
+        return None
+    own = (comic.page_count or 0) if item_kind(comic) == "comic" else 0
+    return None if own >= MIN_PAGES and not own <= pages * 2 <= own * 4 else pages
 
 
 # --- subjects -> tags -------------------------------------------------------------------------------------------
@@ -1089,52 +1154,91 @@ def waits_for_pause(isbn: str | None, meta_json: str | None, *, key: str = "isbn
     return bool(missing) and all(s in SOURCES and paused_until(s) for s in missing)
 
 
-def ask(db: Session, comic: Comic, *, fresh: bool = False) -> dict:
-    """Asks the sources for ``comic``'s ISBN (no write to the comic; the cache rows are written in their own
-    session). Returns {"records": {source: record}, "outcomes": {source: found|none|unavailable|skipped},
-    "wanted": [...], "cover": (bytes, size, source) | None, "paused": [sources not asked: paused]}. Commit before
-    calling it: it holds no write. 1.4: a Dump file is asked also with nothing left to fill (its records are the
-    kind vote, services/kind_evidence.py); a ``kind_only`` file wants nothing (no cover either)."""
-    isbn = lookup_id(comic)
-    in_dump = comic.library is not None and comic.library.is_dump
-    want = [] if kind_only(comic) else wanted(db, comic)
-    out = {"records": {}, "outcomes": {}, "wanted": want, "cover": None, "paused": []}
-    if not isbn or (not want and not in_dump):
-        return out
-    sources = sources_for(comic)
-    keyless = "google" in sources and not _google_key()
-    for source in sources:
-        if source == "google" and keyless:
-            # 0.90: keyless Google answers 429 to everyone (shared quota 0): not asked at all ("skipped",
-            # an earlier answer in the cache still counts), so the item settles as found/none instead of waiting
-            # forever (otherwise items are re-asked of Open Library / BN every run); ``key_saved`` asks
-            # them again
-            hit = None if fresh else _cached(db, f"google:{isbn}")
-            if hit is None:
-                out["outcomes"][source] = SKIPPED
-                continue
-            rec = None if hit.get("none") else hit
-            out["outcomes"][source] = FOUND if rec else NONE
-            if rec:
-                out["records"][source] = rec
-            continue
+def _cached_ever(db: Session, source: str, isbn: str) -> dict | None:
+    """What ``source`` answered about ``isbn``, however long ago: its record, {"none": True}, or None when it was never asked."""
+    row = db.get(IsbnCache, f"{source}:{isbn}")
+    try:
+        payload = json.loads(row.payload) if row is not None else None
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _answer(db: Session, source: str, isbn: str, out: dict, *, fresh: bool = False, once: bool = False) -> dict | None:
+    """The record of one source for one ISBN, its outcome and a pause noted in ``out``. ``once``: an ISBN this source was asked
+    for before is not asked again, however old the answer is."""
+    hit = _cached_ever(db, source, isbn) if once else None
+    if hit is None and source == "google" and not _google_key():
+        # 0.90: keyless Google answers 429 to everyone (shared quota 0): not asked at all ("skipped", an earlier answer in
+        # the cache still counts), so the item settles as found/none instead of waiting forever (otherwise items are
+        # re-asked of Open Library / BN every run); ``key_saved`` asks them again
+        hit = None if fresh else _cached(db, f"google:{isbn}")
+        if hit is None:
+            out["outcomes"].setdefault(source, SKIPPED)
+            return None
+    if hit is not None:
+        found = None if hit.get("none") else hit
+    else:
         try:
-            rec = record(db, source, isbn, fresh=fresh)
+            found = record(db, source, isbn, fresh=fresh)
         except Paused:  # the run logs the pause once (``paused`` here), not one line per book
             out["outcomes"][source] = "unavailable"
             out["paused"].append(source)
-            continue
+            return None
         except Unavailable as exc:
             out["outcomes"][source] = "unavailable"
             log.info("ISBN lookup %s: %s", isbn, exc)
-            continue
+            return None
         except Exception:  # noqa: BLE001 - a parsing surprise in one source never stops the others
             log.exception("ISBN lookup %s: %s failed", isbn, source)
             out["outcomes"][source] = "unavailable"
-            continue
-        out["outcomes"][source] = FOUND if rec else NONE
-        if rec:
-            out["records"][source] = rec
+            return None
+    out["outcomes"][source] = FOUND if found else NONE
+    return found or None
+
+
+def ask(db: Session, comic: Comic, *, fresh: bool = False) -> dict:
+    """Asks the sources for ``comic``'s ISBN (no write to the comic; the cache rows are written in their own
+    session). Returns {"isbn": the number the records are of, "records": {source: record}, "outcomes": {source:
+    found|none|unavailable|skipped}, "other": {source: title} (records of another book, left out), "wanted": [...], "cover":
+    (bytes, size, source) | None, "paused": [sources not asked: paused]}. Commit before calling it: it holds no write.
+
+    A record that speaks of another book is refused (``isbn_match``), unless the user typed the ISBN. When every source
+    answered and none has a record, up to ``MAX_ALTERNATES`` other ISBNs of the item are asked (the print edition's: the
+    catalogues know few e-book ISBNs), each at most once ever; the item's own ISBN stays the primary one.
+
+    1.4: a Dump file is asked also with nothing left to fill (its records are the kind vote, services/kind_evidence.py);
+    a ``kind_only`` file wants nothing (no cover either)."""
+    from .isbn import own_alternates
+    from .isbn_match import against
+
+    isbn = lookup_id(comic)
+    in_dump = comic.library is not None and comic.library.is_dump
+    want = [] if kind_only(comic) else wanted(db, comic)
+    out = {"isbn": isbn, "records": {}, "outcomes": {}, "other": {}, "wanted": want, "cover": None, "paused": []}
+    if not isbn or (not want and not in_dump):
+        return out
+    judged = bool(want) and not is_issn(isbn) and comic.isbn_source != "manual"
+    sources = sources_for(comic)
+    asked = [isbn]
+    while True:
+        number = asked[-1]
+        for source in sources:
+            found = _answer(db, source, number, out, fresh=fresh and number == isbn, once=number != isbn)
+            if found and judged and (why := against(comic, found)):
+                log.info("ISBN lookup %s: %s has another book under it (%s)", number, LABELS[source], why)
+                out["other"].setdefault(source, str(found.get("title") or ""))
+                out["outcomes"][source] = NONE
+            elif found:
+                out["records"][source] = found
+        if out["records"] or not judged or "unavailable" in out["outcomes"].values() or len(asked) > MAX_ALTERNATES:
+            break
+        more = next((i for i in own_alternates(comic) if i not in asked), None)
+        if more is None:
+            break
+        asked.append(more)
+    if out["records"]:
+        out["isbn"] = asked[-1]
     if "cover" in want:
         for source in order(comic, "cover"):
             url = (out["records"].get(source) or {}).get("cover_url")
@@ -1172,7 +1276,6 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
     from .book_authors import set_book_authors
     from .book_cycles import set_from_source
     from .book_types import add_ai_tags
-    from .books import strip_isbn
     from .language import normalize
     from .library import locked_fields
     from .publishers import canonical
@@ -1197,13 +1300,8 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
         filled["publisher_name"] = values["publisher_name"][1]
     if "language" in want and "language" in values and (lang := normalize(str(values["language"][0]))):
         comic.language, comic.language_source, filled["language"] = lang, "isbn", values["language"][1]
-    if "print_pages" in want and "print_pages" in values:
-        try:
-            pages = int(values["print_pages"][0])
-        except (TypeError, ValueError):
-            pages = 0
-        if 0 < pages < 20000:
-            comic.print_pages, filled["print_pages"] = pages, values["print_pages"][1]
+    if "print_pages" in want and "print_pages" in values and (pages := page_count(comic, values["print_pages"][0])):
+        comic.print_pages, filled["print_pages"] = pages, values["print_pages"][1]
     # 0.56 part 1's helpers: automatic values, never over the user's locks; the authors are linked and the book
     # moved into its cycle's series at once
     if "authors" in want and "authors" in values and \
@@ -1211,8 +1309,8 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
         filled["authors"] = values["authors"][1]
     if "series" in want and "series" in values:
         name, volume = values["series"][0]
-        cycle = strip_isbn(" ".join((name or "").split()))[0]
-        if "cycle" in set_from_source(db, comic, cycle=cycle, volume=volume, source=values["series"][1]):
+        if (cycle := cycle_of(db, name, volume, comic.id)) and \
+                "cycle" in set_from_source(db, comic, cycle=cycle, volume=volume, source=values["series"][1]):
             filled["series"] = values["series"][1]
     if "tags" in want and "tags" in values and "genres" not in locked:
         names = subject_tags(db, list(values["tags"][0]))
@@ -1295,13 +1393,8 @@ def _apply_comic(db: Session, comic: Comic, answer: dict) -> list[str]:
         name = canonical(db, str(values["publisher_name"][0])[:255], book=True)
         if name:
             comic.publisher_name, filled["publisher_name"] = name, values["publisher_name"][1]
-    if "print_pages" in want and "print_pages" in values:
-        try:
-            pages = int(values["print_pages"][0])
-        except (TypeError, ValueError):
-            pages = 0
-        if 0 < pages < 20000:
-            comic.print_pages, filled["print_pages"] = pages, values["print_pages"][1]
+    if "print_pages" in want and "print_pages" in values and (pages := page_count(comic, values["print_pages"][0])):
+        comic.print_pages, filled["print_pages"] = pages, values["print_pages"][1]
     if "summary" in want and "summary" in values and not _proposed_before(db, comic.id, str(values["summary"][0])):
         source = values["summary"][1]
         proposals.add(db, "description", comic.id, {"text": str(values["summary"][0])}, f"isbn:{source}")
@@ -1370,13 +1463,19 @@ def speaks_for_series(db: Session, comic: Comic, record: dict | None) -> bool:
     return total > 0 and rows.get(comic.issn, 0) * 2 > total
 
 
-def _note(comic: Comic, answer: dict, filled: dict[str, str], proposed: dict[str, str] | None = None) -> None:
-    key, ident = _meta_key(comic), lookup_id(comic)
+def meta_of(comic: Comic) -> dict:
+    """``Comic.isbn_meta_json``: what the last lookup was told and what it filled."""
     try:
         meta = json.loads(comic.isbn_meta_json or "{}")
     except ValueError:
-        meta = {}
-    if not isinstance(meta, dict) or meta.get(key) != ident:
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _note(comic: Comic, answer: dict, filled: dict[str, str], proposed: dict[str, str] | None = None) -> None:
+    key, ident = _meta_key(comic), lookup_id(comic)
+    meta = meta_of(comic)
+    if meta.get(key) != ident:
         meta = {}
     fields = {**(meta.get("fields") or {}), **filled}
     links = {s: _no_key(r.get("url")) for s, r in answer["records"].items() if r.get("url")}
@@ -1384,6 +1483,10 @@ def _note(comic: Comic, answer: dict, filled: dict[str, str], proposed: dict[str
             "links": {**(meta.get("links") or {}), **links}}
     if proposed or meta.get("proposed"):
         note["proposed"] = {**(meta.get("proposed") or {}), **(proposed or {})}
+    if (other := answer["isbn"] if answer["records"] and answer["isbn"] != ident else meta.get("record_isbn")):
+        note["record_isbn"] = other  # the alternate the records are of
+    if answer.get("other"):
+        note["other"] = answer["other"]
     comic.isbn_meta_json = json.dumps(note, ensure_ascii=False)
     outcomes = answer["outcomes"].values()
     if answer["records"]:
@@ -1399,21 +1502,95 @@ def _note(comic: Comic, answer: dict, filled: dict[str, str], proposed: dict[str
 def detail(comic: Comic) -> dict:
     """For the book page: status, who filled what, the catalogues' pages, the printed page count, the cover's source."""
     key = _meta_key(comic)
-    try:
-        meta = json.loads(comic.isbn_meta_json or "{}")
-    except ValueError:
-        meta = {}
-    if not isinstance(meta, dict) or meta.get(key) != lookup_id(comic):
+    meta = meta_of(comic)
+    if meta.get(key) != lookup_id(comic):
         meta = {}
     return {"status": comic.isbn_lookup, "at": meta.get("at"), "sources": meta.get("sources") or {},
             "fields": meta.get("fields") or {}, "links": meta.get("links") or {}, "print_pages": comic.print_pages,
             "cover_source": comic.cover_source, "proposed": meta.get("proposed") or {},
+            "other": meta.get("other") or {}, "record_isbn": meta.get("record_isbn"),
             "kind": item_kind(comic), "by": key}
 
 
-def isbn_changed(comic: Comic) -> None:
-    """The user typed another ISBN: the book is looked up again (what other ISBNs filled stays, it is the book's)."""
+CLEARED = ("summary", "year", "publisher_name", "language", "print_pages")
+
+
+def filled_by_record(db: Session, comic: Comic) -> dict[str, object]:
+    """What the last lookup's records filled in ``comic`` and nobody has changed or locked since: field -> its value
+    (``genres``: the names). Only fields that can simply be emptied: the authors, the series, the title and the cover hang
+    together with other things and stay."""
+    from .book_types import GENRE, GENRE_LOCK, fold
+    from .language import normalize
+    from .library import locked_fields
+    from .publishers import canonical
+
+    meta = meta_of(comic)
+    fields = meta.get("fields")
+    if not isinstance(fields, dict) or meta.get("issn"):
+        return {}
+    locked = locked_fields(comic)
+    out: dict[str, object] = {}
+    for field, source in fields.items():
+        given = [value for isbn in (meta.get("record_isbn"), meta.get("isbn")) if isbn and source in SOURCES
+                 and (value := (_cached_ever(db, source, isbn) or {}).get(RECORD_KEY.get(field, "")))]
+        if field == "tags":
+            own = sorted(t.name for t in comic.tags if t.kind == GENRE)
+            if own and GENRE_LOCK not in locked and any(
+                    {fold(n) for n in own} <= {fold(n) for n in subject_tags(db, list(subjects))} for subjects in given):
+                out["genres"] = own
+            continue
+        value = getattr(comic, field) if field in CLEARED else None
+        if value in (None, "") or field in locked:
+            continue
+        if field == "publisher_name":
+            given += [canonical(db, str(name)[:255], book=True) for name in given]
+        elif field == "language":
+            given = [normalize(str(code)) for code in given] if comic.language_source == "isbn" else []
+        if value in given or field == "print_pages":  # nothing else writes the printed pages
+            out[field] = value
+    return out
+
+
+def clear_filled(db: Session, comic: Comic, filled: dict[str, object]) -> dict[int, list[str]]:
+    """Empties the fields of ``filled`` (``filled_by_record``) in ``comic``, and in its other formats where they hold the
+    same value unlocked (``ai_fill.share_with_formats`` had put it there): returned as {id: fields}."""
+    from .book_types import GENRE
+    from .library import locked_fields
+
+    formats = db.scalars(select(Comic).where(Comic.book_id == comic.id, Comic.trashed.is_(False))) if comic.id else ()
+    shared: dict[int, list[str]] = {}
+    for item in (comic, *formats):
+        for field, value in filled.items():
+            if field == "genres":
+                if item is comic:
+                    item.tags = [t for t in item.tags if t.kind != GENRE]
+            elif getattr(item, field) == value and (item is comic or field not in locked_fields(item)):
+                setattr(item, field, None)
+                if field == "language":
+                    item.language_source = None
+                if item is not comic:
+                    shared.setdefault(item.id, []).append(field)
+    return shared
+
+
+def isbn_changed(comic: Comic, *, by_owner: bool = False) -> None:
+    """``comic`` has got another ISBN: it is looked up again, and what the old one's record filled is emptied for it
+    (``filled_by_record``), with the description proposals of the old one. When a reading or the AI changed the ISBN, only
+    while the automatic lookup is on: nothing would fill the fields again otherwise."""
+    from sqlalchemy.orm import object_session
+
+    from . import proposals
+
     comic.isbn_lookup = None
+    meta = meta_of(comic)
+    if not meta.get("isbn") or comic.isbn == (meta.get("record_isbn") or meta["isbn"]):
+        return
+    db = object_session(comic)
+    if db is None or not (by_owner or enabled(db)):
+        return
+    clear_filled(db, comic, filled_by_record(db, comic))
+    proposals.withdraw(db, "description", comic.id, "isbn:")
+    comic.isbn_meta_json = None
 
 
 def enabled(db: Session) -> bool:
