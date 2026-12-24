@@ -6,7 +6,7 @@ Pure functions over texts and listings: no database, no file read. The words of 
 * folders: ``disc_number`` ("CD1", "Disc 2 of 3", "cz. II", "Winter Ferry - CD1" inside "Winter Ferry");
 * files: ``pieces_of_one`` ("X - Part 1", "X (2 of 3)", "01 - Chapter 1": one book cut into M4B files), ``one_format``
   (the same track as MP3 and OGG), ``whole_books`` (an author's folder of books, one file each), ``numbered``,
-  ``place`` (prologue first, credits last, "IX" as a number);
+  ``place`` (prologue first, credits last, "IX" as a number), ``missing_numbers`` (what a run of tracks leaves out);
 * names: ``narrator`` (the reader and the name without the note), ``clean`` (a name as a title), ``narrator_in_comment``;
 * tag values: ``is_title`` and ``is_person`` (not "Unknown Artist", "Track 1", a web address, a speech synthesiser);
 * pictures: ``cover_rank`` (which picture of a folder is the front cover).
@@ -208,6 +208,39 @@ def roman_numbers(stems: Sequence[str]) -> list[int] | None:
     """The numbers of names that all begin with a roman one ("IX - The Harbour"); None when one does not."""
     found = [ROMAN.get(m[1].lower()) if (m := _LEAD_ROMAN.match(s)) else None for s in stems]
     return found if len(found) > 1 and all(found) else None
+
+
+_LEFT_OUT_OF = 5  # one number of five may be gone, else the names count something else
+
+
+def missing_numbers(paths: Iterable[str]) -> dict[str, list[int]]:
+    """The numbers the track files of each folder leave out: {"CD1": [7]} for 01 ... 06, 08 ... 12. Only when the names
+    count: every file of the folder has a number of its own in the same place and few of the run are gone. A file of
+    several numbers ("Chapter 12-13") counts as all of them."""
+    folders: dict[str, list[str]] = {}
+    for path in paths:
+        folder, _, name = path.rpartition("/")
+        folders.setdefault(folder, []).append(text_of(Path(name).stem))
+    out: dict[str, list[int]] = {}
+    for folder, stems in folders.items():
+        found = [list(re.finditer(r"[0-9]+", s)) for s in stems]
+        if len(stems) < _LEFT_OUT_OF:
+            continue
+        for place in range(min(map(len, found))):
+            first = [int(m[place][0]) for m in found]
+            if len(set(first)) < len(first):
+                continue
+            here = set(first)
+            for name, m in zip(stems, found):
+                if len(m) > place + 1 and re.fullmatch(r"\s*[-–+&]\s*", name[m[place].end():m[place + 1].start()]):
+                    start, end = int(m[place][0]), int(m[place + 1][0])
+                    here |= set(range(start, end + 1)) if end - start <= 10 else set()
+            if max(first) - min(first) < len(first) * (1 + 1 / _LEFT_OUT_OF):
+                gone = sorted(set(range(min(first), max(first))) - here)
+                if gone:
+                    out[folder] = gone
+            break
+    return out
 
 
 # --- readers and notes in a name ----------------------------------------------------------------------------------

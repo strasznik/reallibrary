@@ -105,6 +105,23 @@ def test_places_of_tracks_without_numbers():
     assert names.numbered(["01", "02", "03", "04", "Epilogue"]) and not names.numbered(["01", "Prologue", "Epilogue"])
 
 
+@pytest.mark.parametrize("paths, gone", [
+    ([f"{i:03d} - Winter Ferry.mp3" for i in range(1, 31) if i not in (7, 8)], {"": [7, 8]}),
+    ([f"CD1/{i:02d}.mp3" for i in range(1, 13) if i != 7] + [f"CD2/{i:02d}.mp3" for i in range(1, 7)], {"CD1": [7]}),
+    ([f"Ferry 2 - Chapter {i}.mp3" for i in range(3, 12) if i != 5], {"": [5]}),
+    # nothing is missing, or the numbers count something else
+    ([f"{i:02d}.mp3" for i in range(1, 9)], {}),
+    ([f"{i:02d}.mp3" for i in range(12, 20)], {}),  # the second disc goes on counting
+    (["Chapter 1-2.mp3", "Chapter 3.mp3", "Chapter 4-5.mp3", "Chapter 6.mp3", "Chapter 7.mp3"], {}),
+    ([f"1-{i:02d}.mp3" for i in (1, 2, 4)] + [f"2-{i:02d}.mp3" for i in (1, 2, 3)], {}),
+    (["3 Things.mp3", "7 Habits.mp3", "10 Tips.mp3", "50 Ways.mp3", "99 Problems.mp3"], {}),
+    (["01.mp3", "03.mp3"], {}),
+    (["Prologue.mp3", *(f"{i:02d}.mp3" for i in (1, 2, 4, 5, 6))], {}),
+])
+def test_the_numbers_a_run_of_tracks_leaves_out(paths, gone):
+    assert names.missing_numbers(paths) == gone
+
+
 # --- readers and titles -----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name, reader, title", [

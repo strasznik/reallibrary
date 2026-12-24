@@ -2041,6 +2041,8 @@ export interface AudiobookDetail extends AudiobookSummary {
   path: string | null;
   /** empty track files left out of the audiobook; absent in a copy stored by 0.73 */
   skipped_tracks?: string[];
+  /** numbers the names of the tracks leave out, per folder ("" = the audiobook's own) */
+  missing_numbers?: { folder: string; numbers: number[] }[];
   books?: LinkedBook[];
   book_suggestions?: BookSuggestion[];
   /** Dump only: where "Accept" puts it */

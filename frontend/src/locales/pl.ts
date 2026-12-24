@@ -3779,6 +3779,7 @@ export const pl: Record<string, string> = {
   "{n} book may have its audiobook here": "{n} książka może mieć tu swój audiobook",
   // audiobooks
   "Empty files were left out (a copy that never finished?): {names}": "Pominięto puste pliki (niedokończone kopiowanie?): {names}",
+  "Track numbers with no file (a copy that lost some?): {numbers}": "Numery ścieżek bez pliku (coś zginęło przy kopiowaniu?): {numbers}",
   "Update the copy on this device": "Zaktualizuj kopię na urządzeniu",
   "The copy on this device is outdated: the audiobook changed on the server. It plays from the server until you update the copy.":
     "Kopia na tym urządzeniu jest nieaktualna: audiobook zmienił się na serwerze. Do czasu aktualizacji kopii odtwarzanie idzie z serwera.",
