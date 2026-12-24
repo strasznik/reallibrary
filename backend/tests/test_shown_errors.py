@@ -2,6 +2,7 @@
 in the item's details and in the log)."""
 
 import logging
+import threading
 import time
 from types import SimpleNamespace
 
@@ -51,3 +52,42 @@ def test_a_page_of_a_file_that_is_gone(libs):  # noqa: F811
         assert answers[-1].json()["error"] == "No such file or directory"
     for answer in answers:
         assert str(libs) not in answer.text and "Lanterns" not in answer.text, answer.text
+
+
+def test_a_failed_preparation_is_told_before_it_starts_again(libs, monkeypatch):  # noqa: F811
+    """The reader asks every 400 ms how far it is: it never started the same failing extraction again and again."""
+    with session_scope() as db:
+        comic = import_file(db, make_cbz(libs / "Comics" / "Damaged" / "Lanterns Damaged 01.cbz"))
+        comic = SimpleNamespace(id=comic.id, path=comic.path, file_ext=comic.file_ext, file_mtime=comic.file_mtime,
+                                pages_json=comic.pages_json, page_count=comic.page_count)
+    started, go_on = [], threading.Event()
+
+    def fails(*_a, **_kw):
+        started.append(1)
+        go_on.wait(10)
+        raise ArchiveError("Cannot open RAR: damaged")
+
+    monkeypatch.setattr(pages, "_ensure_local", fails)
+
+    def ended():
+        for _ in range(500):
+            if pages._PREPARE[comic.id]["state"] == "error":
+                return
+            time.sleep(0.01)
+        raise AssertionError("still running")
+
+    assert [pages.prepare(comic)["state"] for _ in range(3)] == ["extracting"] * 3
+    go_on.set()
+    ended()
+    answer = pages.prepare(comic)
+    assert answer["state"] == "error" and answer["error"] == "Cannot open RAR: damaged"
+    assert not {"told", "failed_at"} & set(answer) and len(started) == 1
+    go_on.clear()
+    assert pages.prepare(comic)["state"] == "extracting"  # tried again by the user
+    go_on.set()
+    ended()
+    monkeypatch.setattr(pages, "ERROR_KEPT", -1)  # nobody asked for long: a reader that opens it now starts anew
+    go_on.clear()
+    assert pages.prepare(comic)["state"] == "extracting" and len(started) == 3
+    go_on.set()
+    ended()

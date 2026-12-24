@@ -238,6 +238,7 @@ def _extract(comic: Comic, names: list[str], progress: dict | None, dest: Path, 
 
 _PREPARE: dict[int, dict] = {}
 _PREPARE_GUARD = threading.Lock()
+ERROR_KEPT = 30  # seconds a failed preparation waits for the reader that asks how it goes
 
 
 def _count_files(folder: str | None) -> int:
@@ -254,13 +255,17 @@ def prepare(comic: Comic, preload: bool = False) -> dict:
 
     ``preload`` (0.36): the reader asks for the next comic ahead. At most one such extraction at a time, only when
     no other one runs, and it gives way to any other (``_ensure_local(background=...)``): then it is dropped and
-    reported "skipped". A reader that opens the comic meanwhile takes it over (it no longer gives way)."""
+    reported "skipped". A reader that opens the comic meanwhile takes it over (it no longer gives way).
+
+    An extraction that failed is reported once; the next call after that (the user tries again) starts a new one."""
     names = page_names(comic)
     if is_cached(comic):
         return {"state": "ready", "done": comic.page_count, "total": comic.page_count, "unit": "pages"}
     with _PREPARE_GUARD:
         status = _PREPARE.get(comic.id)
-        if status is None or status["state"] == "error" or status.get("tag") != _comic_tag(comic):
+        failed = status is not None and status["state"] == "error" and (
+            status.get("told") or time.monotonic() - status["failed_at"] > ERROR_KEPT)
+        if status is None or failed or status.get("tag") != _comic_tag(comic):
             if preload and not _preloading.acquire(blocking=False):
                 return {"state": "skipped", "done": 0, "total": comic.page_count, "unit": "pages"}
             status = {"state": "extracting", "done": 0, "total": comic.page_count, "unit": "pages",
@@ -288,7 +293,7 @@ def prepare(comic: Comic, preload: bool = False) -> dict:
                     this["state"] = "ready"
                     this["done"] = this.get("total", 0)
                 except Exception as exc:  # noqa: BLE001 - reported to the reader
-                    this.update(state="error", error=shown_error(snapshot, exc))
+                    this.update(state="error", error=shown_error(snapshot, exc), failed_at=time.monotonic())
                 finally:
                     if preload:
                         _preloading.release()
@@ -298,7 +303,10 @@ def prepare(comic: Comic, preload: bool = False) -> dict:
             status["preload"] = False  # the reader opened the comic being preloaded: it is theirs now
     if status["state"] == "extracting" and status.get("unit") == "pages":
         status["done"] = max(status["done"], _count_files(status.get("dir")))  # RAR/7z extract in one call
-    return {k: v for k, v in status.items() if k not in ("dir", "tag", "preload")}
+    answer = {k: v for k, v in dict(status).items() if k not in ("dir", "tag", "preload", "failed_at", "told")}
+    if answer["state"] == "error":
+        status["told"] = True
+    return answer
 
 
 def _dir_size(path: Path) -> int:
