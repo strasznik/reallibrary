@@ -98,7 +98,7 @@ from ..config import get_config
 from ..models import (Audiobook, AudioTrack, Comic, Job, Library, LibraryMove, LibraryMoveFile, Podcast,
                       PodcastEpisode, PodcastExtract, VariantCover, VideoCourse, VideoLesson, utcnow)
 from .atomic import fsync_dir
-from .safe_move import rename_noreplace
+from .safe_move import rename_noreplace, unchanged
 
 log = logging.getLogger(__name__)
 
@@ -1230,9 +1230,7 @@ def copy_file(src: Path, temp: Path, progress=None) -> tuple[str, os.stat_result
                 os.fsync(fd_out)
             finally:
                 os.close(fd_out)
-            after = os.fstat(fd_in)
-            if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != \
-                    (before.st_size, before.st_mtime_ns, before.st_ctime_ns):
+            if not unchanged(before, os.fstat(fd_in)):
                 raise _Changed()
             os.utime(temp, ns=(before.st_atime_ns, before.st_mtime_ns))
             try:

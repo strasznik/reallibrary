@@ -11,7 +11,8 @@ the move itself:
   exists); where neither works, the name is reserved with ``O_EXCL`` and the file renamed over its own empty
   placeholder;
 * another file system: a copy into a hidden temp file in the target folder, flushed to disk, then put at the
-  final name the same way; the source goes only once the copy is in place.
+  final name the same way; the source goes only once the copy is in place and only while it is still the file that
+  was copied (``unchanged``, also asked by a library move): a file somebody wrote to meanwhile stays, its copy goes.
 
 A taken name moves on to "<stem> (n)<ext>" (``unique=True``) or raises FileExistsError (``unique=False``).
 ``move_back`` undoes a move only when the file at the new place is still the one that was moved (``Stamp``),
@@ -143,6 +144,24 @@ def same_file(path: str | Path, before: Stamp | None) -> bool:
     return now.size == before.size and abs(now.mtime_ns - before.mtime_ns) < 2_000_000_000
 
 
+CHANGED = "The file changed while it was being moved, try again"
+
+
+class SourceChanged(OSError):
+    """The file was written to, or another one took its place, while it was copied to another disk: it stays where it
+    is with what it holds now, the copy is gone."""
+
+    def __init__(self) -> None:
+        super().__init__(CHANGED)
+
+
+def unchanged(before: os.stat_result, now: os.stat_result) -> bool:
+    """What is there now holds the bytes read under ``before``: size, date and status change time are what they were.
+    The last one gives away a program that sets the date back after writing and a file that took the name (the inode
+    number would not do: some network file systems hand out a new one at every look)."""
+    return (now.st_size, now.st_mtime_ns, now.st_ctime_ns) == (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+
+
 NAME_MAX_BYTES = 255  # file-name limit of the usual filesystems (ext4, btrfs), in bytes, not characters
 SIDECAR_ROOM = len(".comicvine.json")  # a comic's sidecar is its name plus this: it must fit too
 SUFFIX_ROOM = len(" (999)")  # the longest " (n)" a taken name gets
@@ -202,24 +221,43 @@ def _fsync_dir(folder: Path) -> None:
         os.close(fd)
 
 
-def _copy_to_temp(src: Path, folder: Path) -> Path:
+def _copy_to_temp(src: Path, folder: Path) -> tuple[Path, os.stat_result]:
+    """A complete copy of ``src`` under a hidden name in ``folder``, and what ``src`` was when it was read."""
     temp = folder / f".rc-move-{uuid.uuid4().hex[:12]}{''.join(src.suffixes[-1:])}"
     try:
         with open(src, "rb") as fin, open(temp, "xb") as fout:
+            before = os.fstat(fin.fileno())
             shutil.copyfileobj(fin, fout, 1024 * 1024)
             fout.flush()
             os.fsync(fout.fileno())
+            if fout.tell() != before.st_size or not unchanged(before, os.fstat(fin.fileno())):
+                raise SourceChanged()
         shutil.copystat(src, temp)
     except BaseException:
         temp.unlink(missing_ok=True)
         raise
-    return temp
+    return temp, before
+
+
+def _drop_source(src: Path, before: os.stat_result, copy: Path) -> None:
+    """The copy is in place: the source goes, when it is still what was copied. Otherwise it stays and our own copy
+    goes. A source that vanished meanwhile leaves the copy: it is the only one now."""
+    try:
+        if not unchanged(before, os.stat(src)):
+            raise SourceChanged()
+        os.unlink(src)
+    except FileNotFoundError:
+        log.warning("%s was gone before its copy could replace it; the copy stays: %s", src, copy)
+    except OSError:
+        os.unlink(copy)
+        raise
 
 
 def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True) -> Path:
     """Moves src to dest (creating its folder) without replacing any file; returns where the file went.
     unique: a taken name moves on to "<stem> (n)<ext>"; else FileExistsError. db: names the database gives
-    another comic or trash item count as taken too."""
+    another comic or trash item count as taken too. SourceChanged when the file was written to while it was copied to
+    another disk."""
     from .write_guard import guard_write
 
     src, dest = Path(src), Path(dest)
@@ -227,6 +265,7 @@ def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True
     guard_write(dest, "move a file")
     dest.parent.mkdir(parents=True, exist_ok=True)
     temp: Path | None = None
+    before: os.stat_result | None = None  # what the source was when it was copied
     source = src
     try:
         for candidate in candidates(dest, db, unique=unique):
@@ -239,7 +278,8 @@ def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True
             except OSError as exc:
                 if exc.errno != errno.EXDEV or temp is not None:
                     raise
-                temp = source = _copy_to_temp(src, candidate.parent)  # another disk: copy next to the target first
+                temp, before = _copy_to_temp(src, candidate.parent)  # another disk: copy next to the target first
+                source = temp
                 try:
                     rename_noreplace(source, candidate)
                 except FileExistsError:
@@ -249,11 +289,7 @@ def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True
             if temp is not None:
                 temp = None  # the copy is the file at candidate now
                 _fsync_dir(candidate.parent)
-                try:
-                    os.unlink(src)
-                except OSError:
-                    os.unlink(candidate)  # our own copy: the original stays where it was
-                    raise
+                _drop_source(src, before, candidate)
             return candidate
         raise OSError(f"Cannot find a free file name for {dest}")
     finally:

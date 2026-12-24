@@ -1529,6 +1529,7 @@ export const pl: Record<string, string> = {
   "The file still has the name it arrived with": "Plik ma nadal nazwę, z jaką trafił do biblioteki",
   "A different file already uses the original name": "Inny plik używa już oryginalnej nazwy",
   "The file is missing from disk": "Pliku nie ma na dysku",
+  "The file changed while it was being moved, try again": "Plik zmienił się w trakcie przenoszenia, spróbuj ponownie",
   "Removed files go here first and stay until you delete them or empty the trash. An optional retention period deletes them on its own.":
     "Usunięte pliki trafiają najpierw tutaj i zostają, dopóki ich nie skasujesz albo nie opróżnisz kosza. Opcjonalny okres przechowywania kasuje je samoczynnie.",
   "0 = never on its own (only “Delete now” or “Empty trash”)": "0 = nigdy samoczynnie (tylko „Usuń teraz” lub „Opróżnij kosz”)",
