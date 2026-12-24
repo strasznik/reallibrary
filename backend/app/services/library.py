@@ -291,11 +291,11 @@ def own_tags_query():
 
 
 def own_tag_name(name: str | None) -> bool:
-    """A name as the user writes tags: not a slug, not all lower case."""
+    """A name as the user writes tags: not a slug, not all lower case (a script without capitals counts)."""
     from .tag_filter import is_slug
 
     name = (name or "").strip()
-    return bool(name) and not is_slug(name) and name != name.lower()
+    return any(map(str.isalpha, name)) and not is_slug(name) and not name.islower()
 
 
 def own_tag(db: Session, name: str) -> bool:

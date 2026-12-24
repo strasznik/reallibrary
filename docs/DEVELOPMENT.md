@@ -154,6 +154,10 @@ files together and prefer adding a type to renaming one.
 Collection"). A line belongs there when its books regularly pass 450 pages and are sold as paperbacks; leave out words
 that ordinary series names use.
 
+`edition_words.json` holds the words that say which edition of a work a name is: `collection` ("Omnibus") marks a tag as
+an edition, `behind` ("Classic", "Master") says so only after a name. A plain-word universe is read in front of both
+("Invincible Compendium"). Leave out words that also belong to names.
+
 ### Magazine titles
 
 `magazine_titles.json` holds the periodicals the Dump knows (`services/magazines.py`). A title there needs an issue

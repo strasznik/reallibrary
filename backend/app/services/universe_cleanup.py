@@ -141,9 +141,10 @@ def proper_name(name: str, series_names: dict[str, str]) -> str:
     """The name a tag the user keeps gets: the library's series of that name ("night-courier" -> the series' own
     spelling), else the slug in title case ("night-courier" -> "Night Courier"); a name written with capitals as it
     is."""
-    from .tag_filter import fold, is_slug, title_case
+    from .library import own_tag_name
+    from .tag_filter import fold, title_case
 
-    if not is_slug(name) and name != name.lower():
+    if own_tag_name(name):
         return name
     return series_names.get(fold(name)) or title_case(name)
 
@@ -166,8 +167,8 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     """What the cleanup would do now (see the module text). Reads only."""
     from .autotag import vocabulary
     from .filename_parser import series_key
-    from .library import default_names
-    from .tag_filter import fold, is_slug, junk_reason
+    from .library import default_names, own_tag_name
+    from .tag_filter import fold, junk_reason
     from .tag_merge import alias_of, aliases
     from .tags import ignored_keys, tag_key
     from .tag_links import AUTO
@@ -217,7 +218,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
             continue
         shown = present(ids)
         books_only = bool(shown) and all(comics[i].library_id in books for i in shown)
-        proper = not is_slug(tag.name) and tag.name != tag.name.lower()
+        proper = own_tag_name(tag.name)
         owner = tag_key(tag.name) in owner_targets or (proper and not books_only)
         targets = [n for n in find(tag.name) if tag_key(n) not in ignored]
         d = Decision(tag_id, tag.name, "keep", "ok", targets, len(shown), ids, own=owner)

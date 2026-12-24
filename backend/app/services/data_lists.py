@@ -40,7 +40,7 @@ class Spec:
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
     # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
-    # (magazine_titles: titles with a flag, codes, publishers)
+    # (magazine_titles: titles with a flag, codes, publishers), "editions" (edition_words: two sets of words)
     shape: str = "words"
 
 
@@ -64,11 +64,14 @@ SPECS: dict[str, Spec] = {
     "universe_tags": Spec("universe_tags.json", None, "keep", "universes"),
     # lines of thick paperbacks (services/formats.py ``collection_line``)
     "collection_lines": Spec("collection_lines.json", None, "lower"),
+    # words of an edition (services/tag_filter.py, services/universe_tags.py)
+    "edition_words": Spec("edition_words.json", None, "lower", "editions"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
+EDITION_KEYS = ("collection", "behind")
 NON_PUBLISHER_KEYS = ("placeholders", "self_publishing", "shops")
 PUBLISHER_FIELDS = {"name", "aliases", "parent", "country", "kinds", "adult", "source"}
 
@@ -116,6 +119,8 @@ def _parse(spec: Spec, data) -> object:
         return _strings(spec, data.get("items"), "items")
     if spec.shape == "publishers":
         return _publishers(spec, data.get("publishers"))
+    if spec.shape == "editions":
+        return {key: frozenset(_strings(spec, data.get(key), key)) for key in EDITION_KEYS}
     if spec.shape == "magazines":
         return _magazines(spec, data)
     if spec.shape == "universes":
