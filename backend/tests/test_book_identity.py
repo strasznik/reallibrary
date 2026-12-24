@@ -237,6 +237,15 @@ def test_authors_written_as_one_name(shelf):
     assert match("x1.pdf", "Lampa", "Ewa Most") is None
 
 
+@pytest.mark.parametrize("a, b", [("Lamps in C", "Lamps in C++"), ("Lamps in C", "Lamps in C#"),
+                                  ("Lamps in C++", "Lamps in C#")])
+def test_the_signs_of_a_name_make_another_book(shelf, a, b):
+    put, match = shelf
+    one = put(f"{a}.epub", a, year=2014)
+    assert match(f"{b}.pdf", b, year=2014) is None
+    assert match(f"{a}.pdf", a, year=2014) == (one.id, "title", "format")
+
+
 def test_two_books_by_one_author_named_title_and_author(shelf):
     put, match = shelf
     put("Winter Gardens - Ewa Zorn.mobi", "Winter Gardens", EWA)

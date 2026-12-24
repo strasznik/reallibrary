@@ -159,6 +159,7 @@ def name_info(file_name: str) -> NameInfo:
 def _name_info(file_name: str, shops: frozenset[str]) -> NameInfo:
     global _TAGS
     from .books import _annas_archive, file_stem
+    from .filename_parser import letter_signs
 
     if _TAGS is None or _TAGS[0] != shops:
         _TAGS = (shops, _tags_pattern(shops))
@@ -167,7 +168,7 @@ def _name_info(file_name: str, shops: frozenset[str]) -> NameInfo:
     annas = _annas_archive(stem)
     if annas is not None and annas.get("title"):
         stem = annas["title"]
-    text = _fold(stem).strip()
+    text = _fold(letter_signs(stem)).strip()
     while True:
         cut = tags.sub("", text).strip()
         if cut == text or not _WORDS.sub("", cut):

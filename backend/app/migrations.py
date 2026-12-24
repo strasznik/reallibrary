@@ -728,11 +728,15 @@ def _masterworks_keys(conn) -> None:
         log.info("Migration: %d series keys of Masterworks names", moved)
 
 
-_NOT_ASCII = "GLOB '*[^ -~]*'"  # SQL: the text holds a character outside printable ASCII
+def _keyed_anew(name: str) -> str:
+    """SQL: the name (a column) may have another ``series_key`` now: it holds a character outside printable ASCII, or
+    the signs of "C++" and "C#"."""
+    return f"({name} GLOB '*[^ -~]*' OR {name} LIKE '%++%' OR {name} LIKE '%#%')"
 
 
 def _letter_keys(conn) -> None:
-    """``series_key`` keeps every letter: "Słowa" is "slowa" (was "sowa"), "21世紀の少年" is its own letters (was "21").
+    """``series_key`` keeps every letter: "Słowa" is "slowa" (was "sowa"), "21世紀の少年" is its own letters (was "21");
+    "C++" and "C#" are no longer "c".
     Stored keys made before are brought over; a no-op once done. Nothing is merged and no name changes.
 
     * ``series.key`` where it is still the old key of the series' own name, or of the one name all its comics carry
@@ -752,13 +756,13 @@ def _letter_keys(conn) -> None:
         named = "COALESCE(NULLIF(i.series, ''), c.series_name)"
         for item_id, name, key in conn.execute(text(
                 f"SELECT i.id, {named}, i.series_key FROM organize_items i JOIN comics c ON c.id = i.comic_id"
-                f" WHERE {named} {_NOT_ASCII}")).all():
+                f" WHERE {_keyed_anew(named)}")).all():
             if key == ascii_key(name) and key != (new := series_key(name)):
                 conn.execute(text("UPDATE organize_items SET series_key = :k WHERE id = :id"), {"k": new, "id": item_id})
                 moved += 1
     if "tag_suggestions" in tables:
         for row_id, name, key in conn.execute(text(
-                f"SELECT id, tag_name, tag_key FROM tag_suggestions WHERE tag_name {_NOT_ASCII}")).all():
+                f"SELECT id, tag_name, tag_key FROM tag_suggestions WHERE {_keyed_anew('tag_name')}")).all():
             if key == ascii_key(name) and key != (new := series_key(name)):
                 moved += conn.execute(text(  # one suggestion of a tag per comic: a second one keeps its key
                     "UPDATE OR IGNORE tag_suggestions SET tag_key = :k WHERE id = :id"), {"k": new, "id": row_id}).rowcount
@@ -767,7 +771,7 @@ def _letter_keys(conn) -> None:
 
         for row_id, library_id, name, key, language in conn.execute(text(
                 "SELECT id, library_id, series, series_key, language FROM dump_publisher_answers"
-                f" WHERE series {_NOT_ASCII}")).all():
+                f" WHERE {_keyed_anew('series')}")).all():
             if key == ascii_key(name) and key != (new := series_key(name)):
                 moved += conn.execute(text(
                     "UPDATE OR IGNORE dump_publisher_answers SET series_key = :k, fingerprint = :f WHERE id = :id"),
@@ -775,7 +779,7 @@ def _letter_keys(conn) -> None:
     if {"settings", "publishers"} <= tables:
         moved += _publisher_letter_keys(conn, tables)
     if moved:
-        log.info("Migration: %d stored keys of names with letters outside ASCII", moved)
+        log.info("Migration: %d stored keys of names with letters outside ASCII, C++ or C#", moved)
 
 
 def _series_letter_keys(conn, tables: set[str]) -> int:
