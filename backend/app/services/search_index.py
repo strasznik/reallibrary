@@ -9,8 +9,8 @@ A word matches, best first: the same word; the beginning of a word, or of neighb
 ("spiderman" finds "Spider-Man", and "spider man" finds "Spiderman"); another form of it (``word_forms.word_match``:
 "wyprawy" finds "Wyprawa"); a part of a word (three letters or more; one is enough in scripts without spaces). A
 number is the item's number, its year, the year its series began, or a number in its name. A word that only
-introduces a number ("tom 5", "vol. 5", "#5"; ``app/data/number_words.json``) and little words ("the", "and", "by";
-``app/data/search_skip_words.json``) are not looked for, except at the end, where the name goes on after them
+introduces a number ("tom 5", "vol. 5", "#5"; ``app/data/search_number_words.json``) and little words ("the", "and",
+"by"; ``app/data/search_skip_words.json``) are not looked for, except at the end, where the name goes on after them
 ("Carnage by"); there one letter is enough for the beginning of a word. A single letter, or a last "by" or "vol.", that
 keeps everything else out is let go.
 
@@ -84,14 +84,14 @@ class Query:
     def of(cls, text: str | None) -> Query:
         every = tokens((text or "")[:MAX_QUERY])
         words = [t for i, t in enumerate(every)
-                 if not (t in _word_list("number_words") and i + 1 < len(every) and every[i + 1][0].isdigit())]
+                 if not (t in _word_list("search_number_words") and i + 1 < len(every) and every[i + 1][0].isdigit())]
         kept = [t for t in words[:-1] if t not in _word_list("search_skip_words")] + words[-1:]
         return cls(tuple(dict.fromkeys(kept))[:MAX_WORDS], "".join(every))
 
     def loose(self) -> tuple[str, ...]:
         """The words that must be there even when nothing has all of them: no single letters, no little word and no
         "vol." at the end."""
-        spare = _word_list("search_skip_words") | (_word_list("number_words") & {self.words[-1]})
+        spare = _word_list("search_skip_words") | (_word_list("search_number_words") & {self.words[-1]})
         return tuple(w for w in self.words if w not in spare and (len(w) > 1 or w.isdigit() or _UNSPACED.match(w)))
 
 
