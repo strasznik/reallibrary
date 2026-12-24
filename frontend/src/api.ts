@@ -346,6 +346,8 @@ export interface ComicSummary {
   month?: number | null;
   number: string | null;
   number_kind: string;
+  /** the last number of a file that holds a range: "Ch. 1–10" is number 1, number_last 10 */
+  number_last?: string | null;
   volume: number | null;
   year: number | null;
   format: Format;
@@ -983,6 +985,8 @@ export interface DumpItem {
   publisher: string | null;
   series: string | null;
   number: string | null;
+  /** the file holds a range of chapters or volumes: its last number */
+  number_last?: string | null;
   year: number | null;
   format: Format;
   title: string | null;

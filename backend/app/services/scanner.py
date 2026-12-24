@@ -28,13 +28,13 @@ from . import (audiobooks, book_files, hashes, images, isbn_lookup, magazines, p
                unreadable, videos)
 from . import isbn as isbn_svc
 from . import issn as issn_svc
-from . import kind_evidence, text_pdf, unzip
+from . import kind_evidence, number_range, text_pdf, unzip
 from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
 from .books import (ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, bracket_year, file_ext, file_stem, is_book_archive_name,
                     normalize_isbn, palm_book, parse_book_filename,
                     placeholder_cover, read_book, strip_isbn)
 from .comicinfo import parse_comicinfo
-from .filename_parser import (bare_line, number_value, parse_filename, real_number, real_volume,
+from .filename_parser import (ParsedName, bare_line, number_value, parse_filename, real_number, real_volume,
                               series_key, split_collection_line, split_omnibus, strip_omnibus)
 from .formats import collection_line, detect_format, is_story_arc_name, manga_format
 from .publishers import clean_name
@@ -786,6 +786,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         values["series_name"] = comic.series_name
     if library.is_dump or not comic.series_id:  # a library comic's series stays as it is filed (no move on a rescan)
         _drop_year_tail(values)
+    filed = (comic.number, comic.number_kind) if not new_forms else (None, None)
     for field, value in values.items():
         if field not in locked:
             setattr(comic, field, value)
@@ -793,8 +794,12 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         comic.number_value = number_value(comic.number)
     if kind == KIND_BOOK:
         comic.number_kind = "issue" if comic.number else "none"
+    elif comic.number and comic.number == filed[0] and filed[1] in ("vol", "chapter"):
+        comic.number_kind = filed[1]  # the older name forms may not know the word that said so ("Tome 05")
     else:
         comic.number_kind = parsed.number_kind if parsed.number else ("issue" if comic.number else "none")
+    if new_forms and "number" not in locked:  # a rescan keeps the range the file came in with
+        comic.number_last = _range_end(comic.number, parsed, side) if kind != KIND_BOOK else None
 
     if "language" not in locked:
         _detect_language(comic, library, path, side, info, pdf_text)
@@ -828,6 +833,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
             number_kind=comic.number_kind,
             manga=kind == "manga",
             line=collection_line(path.name),
+            pack=bool(comic.number_last),
         )
 
     if info:
@@ -873,6 +879,16 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
                        or path.suffix.lower() == ".pdf" else [])
     elif library.is_dump:
         _dump_magazine(db, comic, path, pdf_meta, pdf_text)
+
+
+def _range_end(number: str | None, parsed: ParsedName, side: dict | None) -> str | None:
+    """The last number of a file that holds a range ("c001-010") and whose first one is ``number``: the sidecar's,
+    else the file name's. A number the user typed says it all: the name adds no range to it."""
+    if side and number and real_number(side.get("number")) == number:
+        kept = number_range.parse(f"{number}-{side.get('number_last')}")
+        if kept or "number" in (side.get("locked_fields") or []):
+            return kept[1] if kept else None
+    return parsed.last if parsed.number == number else None
 
 
 def _dump_magazine(db: Session, comic: Comic, path: Path, pdf_meta: dict[str, str], pdf_text: str) -> None:

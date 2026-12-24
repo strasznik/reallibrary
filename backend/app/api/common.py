@@ -16,6 +16,7 @@ from ..models import KIND_MANGA, VOLUME_FORMATS, Comic, ReadProgress
 from ..services import book_pages, previews
 from ..services.fan_made import fan_made
 from ..services.filename_parser import natural_key
+from ..services.number_range import last_value
 
 # 0.46: what a request may name. A database id is 1..2**62 (SQLite holds 63 bits; a bigger number answered
 # 500 from the driver), a list of ids at most MAX_IDS long (300 000 ids answered 500 "too many SQL variables"; a
@@ -102,6 +103,7 @@ def comic_summary(c: Comic, progress: ReadProgress | None = None) -> dict:
         "title": c.title,
         "number": c.number,
         "number_kind": c.number_kind,
+        "number_last": c.number_last,  # a file with a range: "Ch. 1-10" (services/number_range.py)
         "volume": c.volume,
         "year": c.year,
         "month": c.month,  # 0.77: a magazine tile's cover date ("05/2024")
@@ -322,7 +324,7 @@ def next_to_read(ordered: list[Comic], progress: dict[int, ReadProgress]) -> Com
     # the same book in every language the user has). Any number, but only within one run: "#5" of the 1963 run
     # and "#5" of the 2018 run are different books, whatever their languages.
     def book(c: Comic) -> tuple:
-        return (c.format, str(run_of(c)), c.number_value)
+        return (c.format, str(run_of(c)), c.number_value, last_value(c))
 
     read_in: dict[tuple, set[str]] = {}
     for c in ordered:

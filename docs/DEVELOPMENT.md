@@ -738,6 +738,15 @@ ComicVine" for one thing only: a search by name to tell a book-looking Dump file
 Artbook words ("art of") do not count in a name with an issue number (`scanner.artbook_name`). A `.pdb` in the Dump is
 a file for the app only with a Palm book's header (`books.palm_book`): programs' debug symbols have the same file type.
 
+**Chapters, volumes and files of several.** A name that says "chapter" (`ParsedName.number_kind`) is a single issue
+however long it is: a webtoon's chapter has more than a hundred image slices. A file that holds a range ("c001-010",
+"v01-03") keeps both ends: `Comic.number` is the first, `Comic.number_last` the last (`services/number_range.py`; shown
+as "1–10", also typed that way). Rules that ask which numbers the collection has read the whole range (missing numbers,
+coverage, new volumes), rules that ask whether two files are one book compare both ends (versions, duplicates,
+replacing). "v01-03" of a manga is still the format `manga`; an edition that binds several volumes ("3-in-1", a "Deluxe"
+as thick as an omnibus) is `omnibus`. A series with numbered volumes and chapters misses no chapter before the first one
+owned (the volumes hold them), and ComicVine's list of volumes is compared with the volumes only.
+
 **Omnibus or TPB.** From `OMNIBUS_MIN_PAGES` pages a file without a format word is an omnibus, except in the lines of
 thick paperbacks (`collection_lines.json`, `formats.collection_line`): a TPB. The library series' most common format
 fills in what a Dump file does not say itself (`organizer.series_lead`, `keeps_own_format`), but never "omnibus" for a

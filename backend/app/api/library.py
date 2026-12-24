@@ -867,7 +867,8 @@ def finish_shelf(db: Session, user: User, limit: int = 20) -> list[dict]:
             first, last = int(float(numbers[0]["n"])), int(float(numbers[-1]["n"]))
         except ValueError:
             continue
-        total = s.cv_issue_count
+        # ComicVine counts the volumes of a manga, this map its chapters: nothing to compare
+        total = s.cv_issue_count if s.library is None or s.library.kind != KIND_MANGA else None
         if not missing:
             if total and first == 1 and last >= total:
                 status = "complete"

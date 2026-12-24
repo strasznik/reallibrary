@@ -97,7 +97,8 @@ const BOOK_TYPES = ".epub,.kepub,.pdf,.mobi,.azw,.azw3,.prc,.pdb,.fb2,.zip,.djvu
 
 /** Search phrase for the next part: "Saga Vol. 2" / "Batman #13". */
 function nextQuery(c: ComicDetail, override: string | null): string {
-  const n = override ?? (c.number && /^\d+$/.test(c.number) ? String(Number(c.number) + 1) : null);
+  const newest = c.number_last ?? c.number;
+  const n = override ?? (newest && /^\d+$/.test(newest) ? String(Number(newest) + 1) : null);
   if (!n) return c.series_name;
   const collected = VOLUME_FORMATS.includes(c.format) || c.number_kind === "vol";
   return `${c.series_name} ${collected ? `Vol. ${n}` : `#${n}`}`;

@@ -54,6 +54,8 @@ def build(comic: Comic, library_kind: str) -> dict:
         # they were)
         **({"edition_line": comic.edition_line} if comic.edition_line else {}),
         "number": comic.number,
+        # a file with a range of numbers (only then: other sidecars stay as they were)
+        **({"number_last": comic.number_last} if comic.number_last else {}),
         "volume": comic.volume,
         "title": comic.title,
         "year": comic.year,

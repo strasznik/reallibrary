@@ -120,6 +120,8 @@ def _item_dict(item: OrganizeItem | None, comic: Comic, db: Session | None = Non
         "publisher": item.publisher if item else comic.publisher_name,
         "series": item.series if item else comic.series_name,
         "number": item.number if item else comic.number,
+        # the file holds a range ("c001-010"), while the card has the file's own number (services/number_range.py)
+        "number_last": comic.number_last if item is None or item.number == comic.number else None,
         "year": item.year if item else comic.year,
         "format": item.format if item else comic.format,
         "title": item.title if item else comic.title,

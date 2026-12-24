@@ -77,13 +77,22 @@ export function formatLabel(format: Format, kind?: string | null): string {
   return t((kind === "manga" ? MANGA_FORMAT_LABELS : FORMAT_LABELS)[format] ?? format);
 }
 
-export function numberLabel(c: Pick<ComicSummary, "number" | "number_kind" | "format"> & { run_volume?: number | null }): string {
+/** "7", or "1–10" for a file that holds a range of chapters or volumes. */
+export function numberText(c: { number: string | null; number_last?: string | null }): string {
   if (!c.number) return "";
-  if (c.number_kind === "vol" || VOLUME_FORMATS.includes(c.format)) return t("Vol. {n}", { n: c.number });
-  if (c.number_kind === "chapter") return t("Ch. {n}", { n: c.number });
+  return c.number_last ? `${c.number}–${c.number_last}` : c.number;
+}
+
+export function numberLabel(
+  c: Pick<ComicSummary, "number" | "number_kind" | "number_last" | "format"> & { run_volume?: number | null },
+): string {
+  const n = numberText(c);
+  if (!n) return "";
+  if (c.number_kind === "vol" || VOLUME_FORMATS.includes(c.format)) return t("Vol. {n}", { n });
+  if (c.number_kind === "chapter") return t("Ch. {n}", { n });
   // a creative run of several volumes: the issue's volume year is part of its number ("2011 #1")
-  if (c.run_volume) return `${c.run_volume} ${t("#{n}", { n: c.number })}`;
-  return t("#{n}", { n: c.number });
+  if (c.run_volume) return `${c.run_volume} ${t("#{n}", { n })}`;
+  return t("#{n}", { n });
 }
 
 /** "Deadpool (1997)": a series name always comes with its start year (two runs can share a name). */

@@ -23,6 +23,7 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("series", "creative_json", "TEXT"),  # a creative run of several volumes (services/creative_runs.py)
     ("series", "title_group", "VARCHAR(255)"),  # the group chosen for the Titles view (services/title_groups.py)
     ("comics", "edition_line", "VARCHAR(512)"),
+    ("comics", "number_last", "VARCHAR(32)"),  # a file holding a range of numbers (services/number_range.py)
     ("organize_items", "match_json", "TEXT"),
     # in-place libraries (services/write_guard.py): every library of an older install stays managed
     ("libraries", "mode", "VARCHAR(16) NOT NULL DEFAULT 'managed'"),

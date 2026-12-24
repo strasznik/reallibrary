@@ -120,9 +120,9 @@ class Brackets:
 
 
 def read_brackets(text: str, out: "ParsedName") -> tuple[str, Brackets]:
-    """The name before its brackets are dropped, with letters in one piece (macOS writes "が" as two): "[2004]" and "[2002-03]" are its date, "(Vol. 04)" and "[Vol. 04]" its
-    volume when nothing else in the name says a number, "(3-in-1 Edition)" an omnibus, "[Oneshot]" a one-shot,
-    "全12巻" how many volumes there are."""
+    """The name before its brackets are dropped, with letters in one piece (macOS writes "が" as two): "[2004]" and
+    "[2002-03]" are its date, "(Vol. 04)" and "[Vol. 04]" its volume when nothing else in the name says a number,
+    "(3-in-1 Edition)" an omnibus, "[Oneshot]" a one-shot, "全12巻" how many volumes there are."""
     text, found = unicodedata.normalize("NFC", text), Brackets()
     if _ADDRESS.fullmatch(text):
         text = text.replace("-", " ")

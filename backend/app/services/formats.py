@@ -1,7 +1,8 @@
 """Decides whether a file is a single issue, one-shot, annual, TPB, omnibus or manga volume.
 
 Signals, strongest first: ComicInfo <Format>, explicit words in the file name
-(omnibus/TPB/HC/one-shot), ComicVine (one-issue volumes), then page count.
+(omnibus/TPB/HC/one-shot), a name that says "chapter" (a single issue whatever its length), ComicVine (one-issue
+volumes), then page count.
 In a manga library a collected book is a tankobon volume ("manga"), not a TPB.
 """
 
@@ -70,15 +71,15 @@ def own_format(fmt: str | None, file_name: str | None) -> str | None:
 def evident_class(fmt: str | None, *, page_count: int, number_kind: str, filename_hint: str | None) -> str | None:
     """Whether the file's own evidence already says single issue or collected edition, as detect_format read
     it: a format word in the name, a collected format (detect_format never falls back to one: ComicInfo, the
-    name, ComicVine or the page count said so), or an issue-numbered file too short to collect anything
-    ("X 001 (2001)", 22 pages). None: only the fallback decided (a 70-page "X 003", a "v02" of a few
+    name, ComicVine or the page count said so), a file named as a chapter, or an issue-numbered file too short to
+    collect anything ("X 001 (2001)", 22 pages). None: only the fallback decided (a 70-page "X 003", a "v02" of a few
     pages, an unread file), so a series' other volumes may decide."""
     if filename_hint:
         return format_class(filename_hint)
     cls = format_class(fmt)
     if cls == COLLECTED:
         return cls
-    if cls == SINGLE and number_kind != "vol" and 0 < page_count < VOLUME_MIN_PAGES:
+    if cls == SINGLE and (number_kind == "chapter" or number_kind != "vol" and 0 < page_count < VOLUME_MIN_PAGES):
         return cls
     return None
 
@@ -116,11 +117,13 @@ def detect_format(
     cv_volume_name: str | None = None,
     manga: bool = False,
     line: bool = False,
+    pack: bool = False,
 ) -> str:
-    """``line``: the name holds a line of thick paperbacks (``collection_line``)."""
+    """``line``: the name holds a line of thick paperbacks (``collection_line``). ``pack``: the file holds a range of
+    numbers ("v01-03", ``Comic.number_last``)."""
     fmt = _detect(page_count=page_count, filename_hint=filename_hint, comicinfo_format=comicinfo_format,
                   number=number, number_kind=number_kind, cv_volume_issue_count=cv_volume_issue_count,
-                  cv_volume_name=cv_volume_name, manga=manga, line=line)
+                  cv_volume_name=cv_volume_name, manga=manga, line=line, pack=pack)
     return manga_format(fmt, manga)
 
 
@@ -131,7 +134,7 @@ def manga_format(fmt: str | None, manga: bool) -> str | None:
 
 def _detect(*, page_count: int, filename_hint: str | None, comicinfo_format: str | None, number: str | None,
             number_kind: str, cv_volume_issue_count: int | None, cv_volume_name: str | None, manga: bool,
-            line: bool = False) -> str:
+            line: bool = False, pack: bool = False) -> str:
     if fmt := _from_text(comicinfo_format):
         # "Omnibus" in the name refines a generic "Trade Paper Back" from ComicInfo.xml
         if fmt == FMT_TPB and filename_hint == FMT_OMNIBUS:
@@ -140,12 +143,17 @@ def _detect(*, page_count: int, filename_hint: str | None, comicinfo_format: str
     if line and filename_hint in (None, FMT_TPB) and page_count >= OMNIBUS_MIN_PAGES:
         return FMT_TPB
     if filename_hint:
-        if filename_hint == "tpb" and page_count >= OMNIBUS_MIN_PAGES * 1.5:
-            return FMT_OMNIBUS  # e.g. "Deluxe/Compendium" with 1000+ pages
+        if filename_hint == "tpb" and page_count >= OMNIBUS_MIN_PAGES * (1 if manga else 1.5):
+            # e.g. "Deluxe/Compendium" with 1000+ pages; a "Deluxe" manga this thick binds several of the volumes
+            return FMT_OMNIBUS
         return filename_hint
     if fmt := _from_text(cv_volume_name):
         if fmt != FMT_ISSUE:
             return fmt
+    if number_kind == "chapter":
+        return FMT_ISSUE  # a chapter is one however long: a webtoon's has more than a hundred image slices
+    if manga and pack and number_kind == "vol":
+        return FMT_TPB  # "v01-03": the volumes 1 to 3 in one file, not an edition that binds them
     if page_count >= OMNIBUS_MIN_PAGES:
         return FMT_OMNIBUS
     if page_count >= COLLECTED_MIN_PAGES:

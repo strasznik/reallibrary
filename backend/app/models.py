@@ -363,6 +363,8 @@ class Comic(Base):
     number_value: Mapped[float | None] = mapped_column(Float)
     # issue | vol | chapter | none — how the number was written in the source
     number_kind: Mapped[str] = mapped_column(String(16), default="none")
+    # the last number of a file that holds a range ("c001-010": number 1, number_last 10; services/number_range.py)
+    number_last: Mapped[str | None] = mapped_column(String(32))
     volume: Mapped[int | None] = mapped_column(Integer)
     year: Mapped[int | None] = mapped_column(Integer, index=True)
     month: Mapped[int | None] = mapped_column(Integer)
@@ -512,7 +514,8 @@ class Comic(Base):
 # each). tests/test_v0_36_speed.py fails when a list endpoint reads a column left out here.
 SUMMARY_COLS = (
     Comic.id, Comic.library_id, Comic.series_id, Comic.series_name, Comic.title, Comic.number, Comic.number_kind,
-    Comic.number_value, Comic.volume, Comic.year, Comic.month, Comic.format, Comic.page_count, Comic.publisher_name,
+    Comic.number_value, Comic.number_last, Comic.volume, Comic.year, Comic.month, Comic.format, Comic.page_count,
+    Comic.publisher_name,
     Comic.cover_page, Comic.file_mtime, Comic.added_at, Comic.meta_status, Comic.collected_status,
     Comic.reading_direction, Comic.language, Comic.file_name, Comic.file_ext, Comic.file_size, Comic.error,
     Comic.special, Comic.creators_json, Comic.cv_volume_id, Comic.missing, Comic.trashed, Comic.book_id,
@@ -1554,6 +1557,15 @@ def _authors_dirty(target, value, old, _initiator):
 for _attr in (Comic.creators_json, Comic.library_id, Comic.book_id, Comic.file_role, Comic.missing, Comic.trashed,
               Comic.format):
     event.listen(_attr, "set", _authors_dirty)
+
+
+def _new_number(target, value, _old, _initiator):
+    """Another number (typed, matched, filled) takes the file's range away: "Ch. 1-10" set to 5 is chapter 5."""
+    if target.number_last is not None and target.number not in (None, value):
+        target.number_last = None
+
+
+event.listen(Comic.number, "set", _new_number)
 
 
 class ReaderPrefs(Base):
