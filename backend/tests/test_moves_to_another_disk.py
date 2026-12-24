@@ -80,7 +80,7 @@ def test_a_source_deleted_meanwhile_leaves_the_only_copy(tmp_path, monkeypatch):
 
 def test_an_accept_of_a_file_still_written_to_leaves_it_in_the_dump(libs, monkeypatch):  # noqa: F811
     with session_scope() as db:
-        comic = import_file(db, make_cbz(libs / "Dump" / "Halfway House 001.cbz"))
+        comic = import_file(db, make_cbz(libs / "Dump" / "Lantern Quay 001.cbz"))
         item = organizer.propose(db, comic)
         item.publisher = "Tideprint"
         organizer.refresh_destination(db, item)
@@ -92,7 +92,7 @@ def test_an_accept_of_a_file_still_written_to_leaves_it_in_the_dump(libs, monkey
             organizer.apply_item(db, item)
         db.rollback()
         assert src.read_bytes().endswith(b" and the rest")
-        assert not list((libs / "Comics").rglob("*Halfway*.cbz")) and not list((libs / "Comics").rglob(".rc-move-*"))
+        assert not list((libs / "Comics").rglob("*Lantern Quay*.cbz")) and not list((libs / "Comics").rglob(".rc-move-*"))
         assert db.get(Comic, comic.id).library.is_dump and db.get(OrganizeItem, item.id).status != "applied"
 
 

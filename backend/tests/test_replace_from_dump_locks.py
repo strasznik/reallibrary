@@ -11,7 +11,7 @@ from app import locks, settings_store
 from app.config import get_config
 from app.db import session_scope
 from app.models import Comic, OrganizeItem
-from app.services import library_move, replace, safe_move
+from app.services import audiobooks, library_move, replace, safe_move
 from tests.test_file_safety_0_26 import H, _admin, _dump_item
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
 
@@ -129,4 +129,7 @@ def test_a_new_file_that_cannot_go_back_is_recorded_at_once(libs, monkeypatch): 
     with session_scope() as db:
         assert str(staged) in settings_store.get_setting(db, replace.LEFTOVERS)
         settings_store.set_setting(db, replace.LEFTOVERS, [])
-    staged.unlink()
+    assert len(audiobooks.pending_moves(replace.JOURNAL)) == 1
+    with session_scope() as db:
+        audiobooks.retry_moves(db)  # the next scan: it can go back now
+    assert _path(dumped).is_file() and not staged.exists() and not audiobooks.pending_moves(replace.JOURNAL)
