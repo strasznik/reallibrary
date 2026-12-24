@@ -38,6 +38,7 @@ def _tpb(libs: Path, name: str) -> tuple[int, int, Path]:  # noqa: F811
     with session_scope() as db:
         comic = db.get(Comic, comic_id)
         comic.format, comic.collected_status = "tpb", "pending"
+        db.get(OrganizeItem, item_id).format = "tpb"  # the card says the same, so the accepted file is one too
     return item_id, comic_id, path
 
 

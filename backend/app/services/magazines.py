@@ -1123,12 +1123,12 @@ def read_as_issue(comic: Comic) -> None:
 
 def _unsettle(comic: Comic, library: Library | None) -> None:
     """``read_as_issue`` taken back: the file goes to another library after all."""
-    from .organizer import COLLECTED_FORMATS, comic_format
+    from .library import settle_collected
+    from .organizer import comic_format
 
     if library is not None and "format" not in _locked(comic):
         comic.format = comic_format(comic, library)
-        if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
-            comic.collected_status = "pending"
+        settle_collected(comic, library)
     if comic.meta_status == "skipped":
         comic.meta_status = "pending"
 
