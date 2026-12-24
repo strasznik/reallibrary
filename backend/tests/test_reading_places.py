@@ -2,18 +2,26 @@
 started from is not taken over a newer place of another device, for every kind of item; without that field (older
 clients, e-readers, the offline queue) a live save wins as before."""
 
+import os
+import sys
+import time
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
 from app.db import session_scope
-from app.models import KIND_WATCH, Library, WatchVideo
+from app.models import KIND_WATCH, Comic, Library, ReadProgress, User, WatchVideo
+from app.services import replace
 from app.services.reading_places import moved_elsewhere, read_again, stamp
 from tests.test_articles import _one_article, article_library
 from tests.test_file_safety_0_26 import H
 from tests.test_progress_sync import reader  # noqa: F401 (fixture)
-from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
+from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import bookfiles  # noqa: E402
 
 NOON = datetime(2030, 5, 1, 12, 0, 0, 250_000)
 
@@ -203,3 +211,78 @@ def test_every_player_keeps_a_newer_place_of_another_device(libs, item):  # noqa
         assert "elsewhere" not in save(301, based_on=newest) and stored()[0] == pytest.approx(301)
         save(20)                                        # a client that says nothing
         assert stored()[0] == pytest.approx(20)
+
+
+# --- another file with fewer pages -------------------------------------------------------------------------------
+
+PLACES = [  # page (from 0) of 30, finished -> page of 24
+    (3, False, 3), (22, False, 22),  # inside the new file: stays
+    (23, False, 18),                 # would be its last page, which counts as read
+    (24, False, 19), (29, False, 22),  # past its end: the same share of it, never the last page
+    (29, True, 23), (12, True, 12),  # finished stays finished
+]
+
+
+def _places(comic_id, places):
+    """A reader per place."""
+    with session_scope() as db:
+        for n, (page, completed, _after) in enumerate(places):
+            user = User(username=f"places-{comic_id}-{n}", password_hash="x")
+            db.add(user)
+            db.flush()
+            db.add(ReadProgress(user_id=user.id, comic_id=comic_id, page=page, completed=completed, updated_at=NOON))
+
+
+def _stored(comic_id):
+    with session_scope() as db:
+        rows = db.query(ReadProgress).filter_by(comic_id=comic_id).order_by(ReadProgress.user_id).all()
+        assert all(p.updated_at == NOON for p in rows)  # nobody read on
+        return [(p.page, p.completed) for p in rows]
+
+
+@pytest.mark.parametrize("how", ["replaced in the app", "changed on disk"])
+def test_a_file_with_fewer_pages_never_finishes_an_unfinished_comic(libs, how):  # noqa: F811
+    name = "Shorter " + how.split()[0]
+    path = make_cbz(libs / "Comics" / name / f"{name} 001.cbz", pages=30)
+    with session_scope() as db:
+        comic_id = import_file(db, path).id
+    _places(comic_id, PLACES)
+    with session_scope() as db:
+        comic = db.get(Comic, comic_id)
+        if how == "changed on disk":
+            make_cbz(path, pages=24)
+            os.utime(path, (time.time() + 5, time.time() + 5))
+            assert import_file(db, path).id == comic_id
+        else:
+            replace.replace_file(db, comic, make_cbz(libs / "upload" / f"{name}.cbz", pages=24))
+        assert comic.page_count == 24
+    assert _stored(comic_id) == [(after, completed) for _page, completed, after in PLACES]
+
+
+def test_an_e_book_with_fewer_chapters_opens_at_the_same_share(libs):  # noqa: F811
+    path = libs / "Books" / "Fewer Chapters" / "Fewer Chapters.epub"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    bookfiles.make_epub(path, "Fewer Chapters", ["Ann Author"], chapters=10)
+    with session_scope() as db:
+        if not db.query(Library).filter_by(kind="book").count():
+            db.add(Library(name="Books", path=str(libs / "Books"), kind="book", sort_order=3))
+            db.flush()
+        comic = import_file(db, path)
+        comic_id, before = comic.id, comic.page_count
+    _places(comic_id, [(before - 1, False, 0), (3, False, 0)])
+    with session_scope() as db:
+        for p in db.query(ReadProgress).filter_by(comic_id=comic_id):
+            p.location, p.percentage = "epubcfi(/6/8!/4/2)", 0.5
+    with session_scope() as db:
+        new = libs / "upload" / "Fewer Chapters.epub"
+        new.parent.mkdir(parents=True, exist_ok=True)
+        bookfiles.make_epub(new, "Fewer Chapters", ["Ann Author"], chapters=5)
+        comic = db.get(Comic, comic_id)
+        replace.replace_file(db, comic, new)
+        now = comic.page_count
+        assert 3 < now < before
+    last, inside = _stored(comic_id)
+    assert last == (round((before - 1) * now / before), False) and inside == (3, False)
+    with session_scope() as db:
+        rows = db.query(ReadProgress).filter_by(comic_id=comic_id).order_by(ReadProgress.user_id).all()
+        assert [(p.location, p.percentage) for p in rows] == [(None, 0.5), ("epubcfi(/6/8!/4/2)", 0.5)]

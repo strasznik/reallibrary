@@ -14,12 +14,22 @@ anything newer.
 
 A finished item opens at its beginning. Read on again, it stays finished and opens where that reading stopped
 (``read_again``, sent as ``again`` with the place).
+
+A file replaced by one with fewer pages takes the places beyond its end along (``fit_pages``): an unfinished item
+never becomes a finished one that way.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+from sqlalchemy import select
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from ..models import Comic
 
 # what a save says about the place it started from; None: nothing (the field was left out)
 StartedFrom = datetime | Literal[""] | None
@@ -47,3 +57,24 @@ def moved_elsewhere(stored_at: datetime | None, based_on: StartedFrom) -> bool:
     if based_on.tzinfo is not None:
         based_on = based_on.astimezone(UTC).replace(tzinfo=None)
     return stored_at > based_on
+
+
+def fit_pages(db: Session, comic: Comic, before: int) -> None:
+    """The item's file has another number of pages now (``before``: how many it had). A place that would be its last page
+    or past it moves to the same share of the new file, still before the last page; one inside the new file stays, and
+    so does the time it was saved: nobody read on. An e-book's chapters have no such last page: only a chapter past
+    the end moves, without the position inside it."""
+    from ..models import ReadProgress
+    from .reading_log import page_based
+
+    now, pages = comic.page_count, page_based(comic)
+    if not 0 < now < before:
+        return
+    first = now - 1 if pages else now
+    for p in db.scalars(select(ReadProgress).where(ReadProgress.comic_id == comic.id, ReadProgress.page >= first)):
+        if p.completed:
+            p.page = now - 1
+            continue
+        p.page = max(0, min(round(p.page * now / before), now - 2 if pages else now - 1))
+        if not pages:
+            p.location = None  # the reader opens at the share of the book, else at the chapter

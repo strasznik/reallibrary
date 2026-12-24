@@ -27,7 +27,7 @@ from ..models import (COLLECTED_FORMATS, FMT_BOOK, FMT_STORY_ARC, FMT_TPB, FMT_U
                      KIND_ARTICLE, KIND_BOOK, KIND_MANGA, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Comic, Library,
                      OrganizeItem, utcnow)
 from . import (audiobooks, book_files, dump_strays, hashes, images, isbn_lookup, isbn_pages, magazines, pages, podcasts,
-               sidecar, story_arc, unreadable, videos)
+               reading_places, sidecar, story_arc, unreadable, videos)
 from . import isbn as isbn_svc
 from . import issn as issn_svc
 from . import kind_evidence, number_range, reading_direction, text_pdf, unzip
@@ -629,6 +629,7 @@ def _read_contents(db: Session, library: Library, comic: Comic, path: Path) -> N
     """0.40: reads the file BEFORE anything is written. The session does not flush while the sidecar, the archive
     (page list, ComicInfo.xml, the cover) or the e-book is read; ``_writing`` ends that, right after the slow part,
     and the rest (cover file, metadata, tags, series) is one short write the caller commits."""
+    pages_before = comic.page_count or 0
     own = _AUTOFLUSH not in db.info  # process_file turned it off already
     if own:
         db.info[_AUTOFLUSH] = db.autoflush
@@ -638,6 +639,7 @@ def _read_contents(db: Session, library: Library, comic: Comic, path: Path) -> N
     finally:
         if own and _AUTOFLUSH in db.info:
             db.autoflush = db.info.pop(_AUTOFLUSH)
+    reading_places.fit_pages(db, comic, pages_before)  # changed on disk to a file with fewer pages
 
 
 def _writing(db: Session) -> None:
