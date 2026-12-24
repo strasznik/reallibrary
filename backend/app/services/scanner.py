@@ -304,10 +304,23 @@ _copying: dict[str, tuple[float, tuple[int, float]]] = {}  # path -> (first seen
 _copying_lock = threading.Lock()
 
 
-def still_being_written(st: os.stat_result, now: float | None = None) -> bool:
-    """An empty file (created, its bytes not written yet) or one changed within the quiet period."""
+def changed_lately(st: os.stat_result, now: float | None = None, *, touched: bool = False,
+                   within: float | None = None) -> bool:
+    """The file was changed within the quiet period (``within`` seconds), by its date. A date in the future (a device
+    with a wrong clock or time zone) says nothing about now: then the change time decides, which the file system sets
+    itself at every write. ``touched``: the change time counts for every file (before a move: a copy tool may have set
+    the source's old date already)."""
     now = time.time() if now is None else now
-    return st.st_size == 0 or now - st.st_mtime < COPY_QUIET_SECONDS
+    within = COPY_QUIET_SECONDS if within is None else within
+    # a little ahead of now is a write too: the clock of a network share is never exactly this machine's
+    return abs(now - st.st_mtime) < within or ((touched or st.st_mtime > now) and abs(now - st.st_ctime) < within)
+
+
+def still_being_written(st: os.stat_result, now: float | None = None, *, empty: bool = True) -> bool:
+    """A file changed within the quiet period, or an empty one (created, its bytes not written yet). ``empty`` False:
+    an empty file counts only while it is new, for the kinds of many files: a track whose copy never came is left out
+    and never hides its audiobook, course or podcast."""
+    return changed_lately(st, now) or (st.st_size == 0 and (empty or changed_lately(st, now, touched=True)))
 
 
 def note_copying(path: Path, st: os.stat_result) -> None:
@@ -461,7 +474,7 @@ def _process_file(db: Session, library: Library, path: Path, st: os.stat_result,
         log.exception("Unexpected error reading %s", path)
         unreadable.drop_stale(comic)
         comic.error = f"{type(exc).__name__}: {exc}"[:500]
-        if unreadable.is_read_error(exc) and time.time() - st.st_mtime >= 120:
+        if unreadable.is_read_error(exc) and not changed_lately(st, within=120):
             # 0.39: a decoder's own error (Deflate64, LZMA, a short 7z, a CRC) is a read failure too
             unreadable.record(comic, comic.error, where=unreadable.SCAN, set_error=True)
     _writing(db)  # after a read that failed before _writing: the row (and a new one's id) is written now
@@ -508,7 +521,7 @@ def _read_failed(comic: Comic, path: Path, st: os.stat_result, exc: BaseExceptio
     """The file itself could not be read (or is still being copied): ``error`` set, as before 0.39 (the comic
     is not offered until the file reads); a read error of a file at rest is listed with its stamp."""
     comic.error = str(exc)[:500]
-    if time.time() - st.st_mtime < 120:  # most likely still being copied: its last write brings it back here
+    if changed_lately(st, within=120):  # most likely still being copied: its last write brings it back here
         log.info("Cannot read %s yet (changed moments ago, probably still being copied): %s", path, exc)
     else:
         log.warning("Cannot read %s: %s", path, exc)

@@ -1102,13 +1102,6 @@ def _rows_of(db: Session, library: Library) -> dict[str, VideoCourse]:
     return {c.path: c for c in rows}
 
 
-def _busy(st: os.stat_result, now: float) -> bool:
-    from . import scanner
-
-    quiet = scanner.COPY_QUIET_SECONDS
-    return now - st.st_mtime < quiet or (st.st_size == 0 and now - max(st.st_mtime, st.st_ctime) < quiet)
-
-
 def read_into(db: Session, row: VideoCourse, course: Course, root: Path, *, dump: bool = False,
               known: video_names.Known = video_names.NOBODY) -> bool:
     """Reads ``course`` into ``row`` (lengths of new or changed lessons only) and stores its cover. No commit.
@@ -1154,7 +1147,7 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
               force: bool = False, roots: list[Path] | None = None) -> dict:
     """New, changed and gone courses under ``root`` (a video library, or Dump/Videos; ``roots``: every video folder
     of the Dump). One commit per course; files still being copied wait for ``scanner.copies_done``."""
-    from .scanner import note_copying
+    from .scanner import note_copying, still_being_written
 
     roots = list(roots or [root])
     stats = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
@@ -1193,7 +1186,7 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     for i, course in enumerate(found_courses, 1):
         stats["seen"] += 1
         try:
-            busy = [(x.path, x.stat) for x in course.lessons if _busy(x.stat, now)]
+            busy = [(x.path, x.stat) for x in course.lessons if still_being_written(x.stat, now, empty=False)]
             if busy:
                 for p, st in busy:
                     note_copying(p, st)
@@ -1352,16 +1345,15 @@ def _busy_why(c: VideoCourse, copying: str = "Files of this course are still bei
 def check_ready(c: VideoCourse, course: Course, *, stamp: bool) -> None:
     """Before a move: nothing of the course changed within the copy quiet period (mtime and ctime; an upload's hidden
     part file counts), and (``stamp``) the files are what the last scan read."""
-    from . import scanner
+    from .scanner import changed_lately
 
-    quiet = scanner.COPY_QUIET_SECONDS
     now = time.time()
     for f in own_files(course):
         try:
             st = f.stat()
         except OSError:
             continue
-        if now - max(st.st_mtime, st.st_ctime) < quiet:
+        if changed_lately(st, now, touched=True):
             raise Busy(_busy_why(c))
     if stamp and course_stamp(course) != c.stamp:
         raise Busy("The files of this course changed since the last scan: wait for the scan and try again")
@@ -1828,14 +1820,14 @@ def trash_lesson(db: Session, c: VideoCourse, lesson: VideoLesson) -> TrashItem:
     video = files[0]
     folder = video.parent
     now = time.time()
-    from . import scanner
+    from .scanner import changed_lately
 
     for f in files:
         try:
             st = f.stat()
         except OSError:
             continue
-        if now - max(st.st_mtime, st.st_ctime) < scanner.COPY_QUIET_SECONDS:
+        if changed_lately(st, now, touched=True):
             raise Busy(_busy_why(c, "This lesson's file is still being copied: try again in a minute"))
     library = c.library
     move = audiobooks.move_folder(folder, _trash_dest(db, library, folder / video.stem), files=files,

@@ -3324,12 +3324,14 @@ def _settled(path: Path, ctx: JobContext | None = None) -> None:
     """Waits (stat only, no reads) until a file stops changing: same size and modification time over
     SETTLE_SECONDS and no change in the last SETTLE_SECONDS. Jobs that rewrite archives call it first, so a
     file that is still being copied into place (an upload, a Dump import, a sync) is never read half-written."""
+    from .services.scanner import changed_lately
+
     deadline = time.time() + SETTLE_LIMIT
     last = None
     while True:
         st = path.stat()
         now = (st.st_size, st.st_mtime)
-        quiet = time.time() - st.st_mtime >= SETTLE_SECONDS
+        quiet = not changed_lately(st, within=SETTLE_SECONDS)
         if quiet and (last is None or now == last):
             return  # the usual case: nothing wrote to it lately, no waiting at all
         if time.time() > deadline or _stop.is_set():

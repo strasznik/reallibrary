@@ -525,15 +525,6 @@ def _rows_of(db: Session, library: Library) -> dict[str, Podcast]:
     return {p.path: p for p in rows}
 
 
-def _busy(st: os.stat_result, now: float) -> bool:
-    from . import scanner
-
-    quiet = scanner.COPY_QUIET_SECONDS
-    if now - st.st_mtime < quiet:
-        return True
-    return st.st_size == 0 and now - max(st.st_mtime, st.st_ctime) < quiet
-
-
 def extras_dir(p: Podcast, reading: bool = False) -> Path | None:
     """Where the audio the app extracts from an in-place podcast's videos is kept (the data folder); None for a
     managed library (the audio is written next to its video). ``reading``: also that folder of a library switched
@@ -604,7 +595,7 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
               force: bool = False) -> dict:
     """New, changed and gone podcasts under ``roots`` (a podcast library, or every podcast folder of the Dump). One
     commit per podcast; files still being copied wait for ``scanner.copies_done``."""
-    from .scanner import note_copying
+    from .scanner import note_copying, still_being_written
 
     stats = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
     if not any(r.is_dir() for r in roots):
@@ -631,7 +622,7 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
     now = time.time()
     for i, unit in enumerate(units, 1):
         stats["seen"] += 1
-        busy = [f for e in unit.episodes for f in e.files if _busy(f[1], now)]
+        busy = [f for e in unit.episodes for f in e.files if still_being_written(f[1], now, empty=False)]
         if busy:
             for path, st in busy:
                 note_copying(path, st)
@@ -755,18 +746,17 @@ def check_ready(db: Session, p: Podcast, unit: Unit, *, stamp: bool) -> None:
     """Before a move: no extract job of the podcast waits or runs, nothing of it changed within the copy quiet
     period (mtime and ctime: an upload's or an extract's hidden file counts), and (``stamp``) the files are what the
     last scan read."""
-    from . import scanner
+    from .scanner import changed_lately
 
     if active_extract(db, p.id) is not None:
         raise Busy(BUSY_EXTRACTING)
-    quiet = scanner.COPY_QUIET_SECONDS
     now = time.time()
     for f in own_files(unit):
         try:
             st = f.stat()
         except OSError:
             continue
-        if now - max(st.st_mtime, st.st_ctime) < quiet:
+        if changed_lately(st, now, touched=True):
             raise Busy("Files of this podcast are still being copied: try again in a minute")
     if stamp and unit_stamp(unit) != p.stamp:
         raise Busy("The files of this podcast changed since the last scan: wait for the scan and try again")
@@ -1083,9 +1073,9 @@ def trash_video(db: Session, p: Podcast, e: PodcastEpisode) -> TrashItem:
         st = video.stat()
     except OSError:
         raise FileNotFoundError("The video file is missing from disk (reload the page)") from None
-    from . import scanner
+    from .scanner import changed_lately
 
-    if time.time() - max(st.st_mtime, st.st_ctime) < scanner.COPY_QUIET_SECONDS:
+    if changed_lately(st, touched=True):
         raise Busy("This video is still being copied: try again in a minute")
     library = p.library
     move = audiobooks.move_folder(folder, _trash_dest(db, library, folder / video.stem), files=[video],

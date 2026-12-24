@@ -1202,15 +1202,11 @@ def _rows_of(db: Session, library: Library) -> dict[str, Audiobook]:
     return {a.path: a for a in rows}
 
 
-def _busy(st: os.stat_result, now: float) -> bool:
-    """Still being copied: changed within the quiet period; an EMPTY file only while it is new (a copy that just
-    began). An empty file older than that is a copy that never came: skipped, never hiding the book."""
-    from . import scanner
+def _copying(unit: Unit, now: float) -> list[tuple[Path, os.stat_result]]:
+    """The files of an audiobook that are still being copied."""
+    from .scanner import still_being_written
 
-    quiet = scanner.COPY_QUIET_SECONDS
-    if now - st.st_mtime < quiet:
-        return True
-    return st.st_size == 0 and now - max(st.st_mtime, st.st_ctime) < quiet
+    return [(p, st) for p, st in unit.tracks + unit.others if still_being_written(st, now, empty=False)]
 
 
 def _remap_progress(db: Session, a: Audiobook, old_order: list[str]) -> None:
@@ -1280,7 +1276,7 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     db.commit()
     changed: list[int] = []
     now = time.time()
-    ready = [u for u in units if not any(_busy(st, now) for _p, st in u.tracks + u.others)]
+    ready = [u for u in units if not _copying(u, now)]
     moves = moved(db, ready, rows, roots, {a.id for a in gone})
     if moves:
         at = {str(u.path): u for u in units}
@@ -1301,7 +1297,7 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     people: Collection[str] | None = None  # the authors the library knows, read once when something is new
     for i, unit in enumerate(units, 1):
         stats["seen"] += 1
-        busy = [(p, st) for p, st in unit.tracks + unit.others if _busy(st, now)]
+        busy = _copying(unit, now)
         if busy:
             for p, st in busy:
                 note_copying(p, st)
@@ -1821,9 +1817,8 @@ def split_empty(unit: Unit) -> list[str]:
 def check_ready(a: Audiobook, unit: Unit, *, stamp: bool) -> None:
     """Before a move: no file of the audiobook changed within the copy quiet period (mtime AND ctime: copy tools keep
     the source's mtime), and (``stamp``) the files are what the last scan read. Raises ``Busy``."""
-    from . import scanner
+    from .scanner import changed_lately
 
-    quiet = scanner.COPY_QUIET_SECONDS
     now = time.time()
     if unit.is_folder and unit.exclusive:
         files = [Path(d, n) for d, _dirs, names in os.walk(unit.path) for n in names]
@@ -1836,7 +1831,7 @@ def check_ready(a: Audiobook, unit: Unit, *, stamp: bool) -> None:
             st = f.stat()
         except OSError:
             continue
-        if now - max(st.st_mtime, st.st_ctime) < quiet:
+        if changed_lately(st, now, touched=True):
             raise Busy("Files of this audiobook are still being copied: try again in a minute")
     if stamp:
         if unit_stamp(unit) != a.stamp:  # the stamp counts empty tracks too (scan_root takes it before skipping them)
