@@ -10,8 +10,9 @@ Markdown to the HTML the reader and the EPUB show.
   MHTML, a file next to a dropped Markdown file) or, only when the caller passes a fetcher, from the web. A picture
   that cannot be stored keeps its remote address: the reader shows it as a link, never loads it;
 * ``sanitize`` - an allow-list (nh3): no scripts, styles, event attributes, forms, frames or ``javascript:`` links;
-* ``to_markdown`` / ``render`` - Markdown out (markdownify) and back to HTML (markdown-it, then sanitized again), with
-  local pictures pointing at the app and remote ones turned into links.
+* ``to_markdown`` / ``render`` - Markdown out (markdownify; the page's text stays text: a "<script>" written about is
+  escaped) and back to HTML (markdown-it, then sanitized again), with local pictures pointing at the app and remote
+  ones turned into links.
 
 Nothing here reads the network: fetching is the caller's (services/net_fetch.py) and only when the user saved a page.
 """
@@ -35,6 +36,7 @@ from typing import Callable
 import nh3
 from lxml import etree
 from lxml import html as lhtml
+from markdownify import MarkdownConverter
 
 log = logging.getLogger(__name__)
 
@@ -649,11 +651,45 @@ def sanitize(fragment: str) -> str:
                      attribute_filter=_keep_attr)
 
 
-def to_markdown(fragment: str) -> str:
-    from markdownify import markdownify
+# "<" that Markdown would read as a tag and "&" that it would read as an entity (with the backslashes before them)
+_TAG_START = re.compile(r"(\\*)<(?=[A-Za-z/!?])")
+_ENTITY_START = re.compile(r"(\\*)&(?=#?\w+;)")
 
-    md = markdownify(fragment, heading_style="ATX", bullets="-", strip=["span", "div", "section", "article", "aside"],
-                     escape_misc=False, sup_symbol="<sup>", sub_symbol="<sub>")
+
+class _Converter(MarkdownConverter):
+    """markdownify, with the text of the page kept text: a "<script>" or "Vec<T>" somebody writes about is no tag when
+    the Markdown is read again (``sanitize`` would drop it, a script with everything after it), a fence is longer than
+    any inside the code, a "|" in a table cell starts no new cell."""
+
+    def escape(self, text, parent_tags):
+        text = super().escape(text, parent_tags)
+        text = _TAG_START.sub(r"\1\1\\<", text)
+        return _ENTITY_START.sub(r"\1\1\\&", text)
+
+    def convert_img(self, el, text, parent_tags):
+        for name in ("alt", "title"):
+            if el.get(name):
+                el[name] = self.escape(" ".join(el[name].split()), parent_tags)
+        return super().convert_img(el, text, parent_tags)
+
+    def convert_pre(self, el, text, parent_tags):
+        block = super().convert_pre(el, text, parent_tags)
+        if "```" not in (text or ""):
+            return block
+        fence = "`" * (max(len(run) for run in re.findall(r"`{3,}", text)) + 1)
+        before, _, rest = block.partition("```")
+        code, _, after = rest.rpartition("```")
+        return before + fence + code + fence + after
+
+    def convert_td(self, el, text, parent_tags):
+        return super().convert_td(el, re.sub(r"(?<!\\)\|", r"\\|", text), parent_tags)
+
+    convert_th = convert_td
+
+
+def to_markdown(fragment: str) -> str:
+    md = _Converter(heading_style="ATX", bullets="-", strip=["span", "div", "section", "article", "aside"],
+                    escape_misc=False, sup_symbol="<sup>", sub_symbol="<sub>").convert(fragment)
     md = re.sub(r"\n{3,}", "\n\n", md).strip()
     return md + "\n" if md else ""
 
