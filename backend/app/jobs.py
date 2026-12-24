@@ -2868,7 +2868,7 @@ def _dump_apply(ctx: JobContext, params: dict) -> str:
     after a burst of accepts (request_follow_up); ComicInfo.xml writes go to the main worker, after the move."""
     from .services.organizer import apply_item
 
-    from .services import book_versions, dump_actions, dump_extras
+    from .services import book_versions, dump_actions, dump_extras, run_match
 
     ok, failed = 0, 0
     applied: list[tuple[int, int]] = []
@@ -2881,12 +2881,13 @@ def _dump_apply(ctx: JobContext, params: dict) -> str:
             dump_actions.apply_pending(db)
             follow_up = follow_up_on(db)  # 0.70: off = the accept only files the comic
             items = list(db.scalars(select(OrganizeItem).where(OrganizeItem.id.in_(item_ids))))
-            # specials (a folder's extras) after the other files: the volumes start the series
-            items.sort(key=lambda it: bool(it.comic is not None and it.comic.special))
+            # specials (a folder's extras) after the other files: the volumes start the series, the earliest first
+            items.sort(key=lambda it: (bool(it.comic is not None and it.comic.special), *run_match.filing_order(it)))
             # the files of one Dump book: its lead first, the others join it, attachments last
             from .services.dump_book_frames import accept_order
 
             items, leads = accept_order(db, items)
+            filed: set[int] = set()  # the series this accept filed files into
             ctx.update(total=len(items))
             for i, item in enumerate(items):
                 if not _fresh(db, item):
@@ -2898,7 +2899,7 @@ def _dump_apply(ctx: JobContext, params: dict) -> str:
                 try:
                     apply_item(db, item, allow_duplicate=item.id in set(params.get("allow_duplicates", [])),
                                with_book=leads.get(item.id),
-                               allow_mismatch=item.id in set(params.get("allow_runs", [])))
+                               allow_mismatch=item.id in set(params.get("allow_runs", [])), filed=filed)
                     db.commit()
                     # the alternate covers of its Dump series folder ("Covers") join its series
                     dump_extras.after_accept(db, item.comic_id, source)
@@ -2925,10 +2926,11 @@ def _dump_apply(ctx: JobContext, params: dict) -> str:
                         db.commit()
                     ctx.fail_item(item_id, str(exc))
                     failed += 1
+                if item is not None and item.status == "applied" \
+                        and (moved := db.get(Comic, item.comic_id)) is not None and moved.series_id:
+                    filed.add(moved.series_id)
             ctx.update(progress=len(items))
             if applied:  # the proposals still in the Dump for the same titles are asked again: the library changed
-                from .services import run_match
-
                 titles = {(c.library_id, run_match.M.line_of(c.series_name or "").head): c.series_name
                           for c in (db.get(Comic, comic_id) for _, comic_id in applied) if c is not None}
                 for (library_id, _), name in titles.items():

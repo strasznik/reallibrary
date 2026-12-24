@@ -72,6 +72,7 @@ FORMAT_LABEL = {"tpb": "TPB", "omnibus": "Omnibus", "story_arc": "Story Arc", "o
 UNKNOWN_PUBLISHER = "Unknown Publisher"
 WRONG_LIBRARY_KIND = "This library cannot hold this file type"
 IN_TRASH = "This file is in the trash; restore it first"
+GONE = "File disappeared from Dump"
 # 0.28: every book lives in the Books library. A book goes elsewhere only when the user confirms it.
 BOOK_NEEDS_CONFIRM = "This file is a book: books go to the Books library. Put it in this library anyway?"
 BOOK_NOT_CONFIRMED = ("This file is a book and was set to go to a library that is not for books: choose the Books "
@@ -1283,11 +1284,21 @@ def fit_library_to_book(db: Session, item: OrganizeItem) -> None:
 
 
 UNPACK_PENDING = "Waiting to be unpacked: this ZIP holds comics or books"
+SUFFIX_NOTE = "A file with this name already exists - a suffix will be added."
+MATCH_HEADS = {  # ``LibraryMatch.message``
+    "identical": "An identical file (SHA-256) is already in the library",
+    # "file", not "comic": books and magazines get the message too
+    "original": "This file is already in the library (same original file)",
+    "pages": "This file is already in the library (same pages, metadata differs)",
+}
 
 
 def refresh_destination(db: Session, item: OrganizeItem) -> None:
+    """Where the file goes as the proposal is now, and the card's note. A failed accept ("error") keeps its reason
+    until the user changes the proposal or accepts again (``_keep_reason``)."""
     from .magazines import settle
 
+    reason = item.message if item.status == "error" else None
     fit_library_to_book(db, item)
     settle(db, item, db.get(Comic, item.comic_id))  # a file going to Magazines is an issue, no collected edition
     fit_format_to_library(db, item)
@@ -1310,7 +1321,22 @@ def refresh_destination(db: Session, item: OrganizeItem) -> None:
         if match is not None:
             item.message = match.message
         elif dest.exists() and not _joins_library_book(db, item, comic):
-            item.message = "A file with this name already exists - a suffix will be added."
+            item.message = SUFFIX_NOTE
+    if reason and item.message in (None, SUFFIX_NOTE):
+        _keep_reason(item, reason)
+
+
+def _keep_reason(item: OrganizeItem, reason: str) -> None:
+    """The proposal was made again (another file of its series, the daily pass): why the accept failed stays on the
+    card. Not a reason that is asked anew every time and no longer holds: the copy in the library is gone, the ZIP is
+    unpacked, the file is back, the book is confirmed, the run is decided. Such a file is an ordinary proposal again."""
+    from . import run_match
+
+    asked = (*MATCH_HEADS.values(), BOOK_NOT_CONFIRMED, UNPACK_PENDING, IN_TRASH, GONE)
+    if reason.startswith(asked) or (reason == run_match.CHOOSE and not run_match.uncertain(item)):
+        item.status = "proposed"
+    else:
+        item.message = reason
 
 
 def _joins_library_book(db: Session, item: OrganizeItem, comic: Comic) -> bool:
@@ -1337,13 +1363,7 @@ class LibraryMatch:
 
     @property
     def message(self) -> str:
-        head = {
-            "identical": "An identical file (SHA-256) is already in the library",
-            # "file", not "comic": books and magazines get the message too
-            "original": "This file is already in the library (same original file)",
-            "pages": "This file is already in the library (same pages, metadata differs)",
-        }[self.kind]
-        return f"{head}: {self.comic.path}"
+        return f"{MATCH_HEADS[self.kind]}: {self.comic.path}"
 
 
 def ensure_full_hash(comic: Comic) -> str | None:
@@ -1792,6 +1812,12 @@ def accept_target(db: Session, item: OrganizeItem, comic: Comic) -> tuple[str, i
     return label_target(run_label(groups.get(comic.id)))
 
 
+def _forget_reason(item: OrganizeItem) -> None:
+    """The user changed the proposal: why its accept failed before is history."""
+    if item.status == "error":
+        item.status = "proposed"
+
+
 def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bool = True,
                 ai: frozenset | set = frozenset()) -> None:
     """The user's change; library, format, publisher and series carry over to the other files of the frame this
@@ -1860,6 +1886,7 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
         from . import run_match
 
         run_match.refresh(db, item, item.comic)  # the proposal changed: the matcher is asked again
+    _forget_reason(item)
     refresh_destination(db, item)
     if was_book and not _joins_library_book(db, item, item.comic):
         propose(db, item.comic)  # 0.64: a title or author typed apart from the library book: a book of its own
@@ -1895,6 +1922,7 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
                         _mark_ai_publisher(sibling, False)  # the user's publisher followed: no AI hint
             if touched:
                 _follow_manga(db, sibling, comic, own)
+                _forget_reason(sibling)
                 refresh_destination(db, sibling)
                 # following is not an edit: the time of the sibling's own last edit stays (series_lead orders
                 # by it); the column is written explicitly so the onupdate default does not fire
@@ -1942,10 +1970,12 @@ def _move_back(src: Path, dest: Path, before: "safe_move.Stamp | None") -> bool:
 
 
 def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False,
-               with_book: int | None = None, allow_mismatch: bool = False) -> None:
+               with_book: int | None = None, allow_mismatch: bool = False,
+               filed: set[int] | frozenset[int] = frozenset()) -> None:
     """Moves an accepted Dump file into its library. ``with_book``: the comic id of its book's lead,
     accepted just before in the same job (``dump_book_frames.accept_order``): a file of that book that is not a
-    library book's other format by ISBN or title and author joins it (``dump_books.planned_join``)."""
+    library book's other format by ISBN or title and author joins it (``dump_books.planned_join``). ``filed``:
+    the series the same accept already filed files into (``run_match.before_accept``)."""
     if item.status == "applied":
         return  # a second click or a retry of an already finished item: nothing to do
     comic = db.get(Comic, item.comic_id)
@@ -1962,7 +1992,7 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
     if comic.trashed:  # trashed while it waited (the trash keeps it restorable): never pulled out of the trash
         raise ValueError(IN_TRASH)
     if comic.missing:
-        raise FileNotFoundError(f"File disappeared from Dump: {comic.path}")
+        raise FileNotFoundError(f"{GONE}: {comic.path}")
     if not comic.library.is_dump:
         item.status = "applied"  # the file already left the Dump (an earlier attempt got that far)
         return
@@ -1989,7 +2019,7 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
 
     # the run matcher is asked again against the library as it is now: an uncertain answer waits for the user's
     # pick, a run the file cannot belong to for "accept anyway" (``allow_mismatch``)
-    run_match.before_accept(db, item, comic, allow_mismatch=allow_mismatch)
+    run_match.before_accept(db, item, comic, allow_mismatch=allow_mismatch, filed=filed)
     target = accept_target(db, item, comic)  # 0.44: the run its Dump frame shows (read while still in the Dump)
     joins = attach_to = planned = None
     carried: list[int] = []
@@ -2023,7 +2053,7 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
         raise ValueError(WRONG_LIBRARY_KIND)
     src = Path(comic.path)
     if not src.exists():
-        raise FileNotFoundError(f"File disappeared from Dump: {src}")
+        raise FileNotFoundError(f"{GONE}: {src}")
     before = safe_move.stamp(src)
     # the name is claimed by the move itself (never over a file that took it meanwhile, e.g. a trash restore);
     # a path a missing or trashed row still holds is skipped too

@@ -143,8 +143,6 @@ def _apply(db: Session, action: DumpAction):
                     ai=frozenset(payload.get("ai") or ()))  # 0.64: values the AI gave (``organizer.YEAR_AI``)
         if isinstance(payload.get("edited"), list):  # 0.45: an undo puts the user's edit marks back as they were
             item.edited_json = json.dumps(sorted(payload["edited"]))
-        if item.status == "error":
-            item.status = "proposed"
         db.flush()
         return item.id
     if action.kind == TRASH:

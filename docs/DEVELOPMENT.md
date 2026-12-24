@@ -592,7 +592,13 @@ How a comic gets its run (comic libraries only):
   - *The accept check* (`series_match.check`, `run_match.before_accept`): the answer is asked again against the
     library as it is now; a run the file cannot belong to raises `RunMismatch` unless the user confirmed "accept
     anyway" (`allow_runs`); what merely speaks against the run is a warning on the card. A decided run that changed
-    since the proposal is refused once (`run_match.CHANGED`).
+    since the proposal is refused once (`run_match.CHANGED`). What the same accept made itself is no such change:
+    the files of a new monthly dated next year follow its #1 into the series that accept started
+    (`before_accept(filed=...)`), and the earliest file of an accept is filed first (`run_match.filing_order`), so a new
+    series gets its first issue's year whatever order the list had.
+  - *A failed accept* (`OrganizeItem.status == "error"`) keeps its reason on the card through every re-proposal
+    (`organizer._keep_reason`) until the user changes the proposal or accepts again. Reasons that are asked anew each
+    time (a copy in the library, an unconfirmed book, a ZIP not unpacked) go as soon as they no longer hold.
 - **Membership is durable.** An edition filed into a run whose name is not its own takes the run's name as
   `Comic.series_name` and keeps its own as `Comic.edition_line` (shown on its card and page). A later scan, match
   or sidecar that reads the line name again does not take it out: `library._assign_series` keeps a comic with an
