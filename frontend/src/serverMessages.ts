@@ -9,6 +9,8 @@ export type Translate = (text: string, params?: Record<string, string | number |
 
 /** more specific first where two patterns can match one message */
 export const SERVER_MESSAGE_PATTERNS = [
+  // Admin -> Tools -> Files missing from disk (backend api/admin.py)
+  "More files are missing by now: {n}. Nothing was removed; look at the list again.",
   // the cover of an EPUB, chosen from its pictures (backend api/comics.py)
   "Cannot use this picture: {reason}",
   "Cannot read the picture: {reason}",

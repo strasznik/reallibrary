@@ -3,7 +3,7 @@
 import { createBatcher, queuedText } from "../../queuedToasts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { NavLink } from "react-router";
 import { api, serverText, type BooksOutside, type DetectedLanguages, type Library } from "../../api";
 import type { UpdateTask } from "./shared";
@@ -20,8 +20,10 @@ import BookAuthorNames from "../../components/BookAuthorNames";
 import BookFileRenames from "../../components/BookFileRenames";
 import SeriesDescriptionsPanel from "../../components/SeriesDescriptionsPanel";
 import FoldedList from "../../components/FoldedList";
+import { LoadError } from "../../components/LoadError";
 import { Confirm } from "../../components/Modal";
 import { useRun, useToast } from "../../components/Toast";
+import { chosen, EVERYTHING, isPicked, known, NOTHING, request, toggle, type Convertible, type Picked } from "../../convertPick";
 import { t, tn } from "../../i18n";
 import { createLatest } from "../../latest";
 import { bytes, dateTime, languageLabel } from "../../util";
@@ -155,36 +157,70 @@ function TidyFolders() {
 interface ConvertibleComic {
   id: number;
   file_name: string;
-  ext: string;
   size: number;
-  path: string;
   library: string;
-  series_name: string;
-  number: string | null;
-  cover_url: string;
   error: string | null;
+}
+
+/** The files themselves, loaded when the fold is opened. */
+function ConvertList({ picked, onPick }: { picked: Picked; onPick: (change: (p: Picked) => Picked) => void }) {
+  const { data: files, error, refetch, isFetching } = useQuery({
+    queryKey: ["convertible", "files"],
+    queryFn: () => api.get<ConvertibleComic[]>("/admin/convertible"),
+  });
+  useEffect(() => {
+    if (files) onPick((p) => known(p, files));
+  }, [files, onPick]);
+  if (!files) return error ? <LoadError error={error} onRetry={refetch} busy={isFetching} /> : <div className="page-loading" />;
+  const click = (f: ConvertibleComic) => onPick((p) => toggle(p, f));
+  return (
+    <div className="table-wrap">
+      <table className="table">
+        <thead>
+          <tr>
+            <th />
+            <th>{t("File")}</th>
+            <th>{t("Library")}</th>
+            <th>{t("Size")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {files.map((f) => (
+            <tr key={f.id} onClick={() => click(f)} className="clickable">
+              <td>
+                <input type="checkbox" checked={isPicked(picked, f.id)} onChange={() => click(f)} onClick={(e) => e.stopPropagation()} />
+              </td>
+              <td className="break col-title">
+                <a href={`/comic/${f.id}`} onClick={(e) => e.stopPropagation()}>
+                  {f.file_name}
+                </a>
+                {f.error && <div className="warn-text small">{f.error}</div>}
+              </td>
+              <td className="nowrap">{f.library}</td>
+              <td className="nowrap">{bytes(f.size)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function ConvertCbr() {
   const qc = useQueryClient();
   const toast = useToast();
-  const { data: files, isLoading } = useQuery({ queryKey: ["convertible"], queryFn: () => api.get<ConvertibleComic[]>("/admin/convertible") });
-  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const { data: all, error, refetch, isFetching } = useQuery({
+    queryKey: ["convertible", "count"],
+    queryFn: () => api.get<Convertible>("/admin/convertible/count"),
+  });
+  const [picked, setPicked] = useState(NOTHING);
   const [confirming, setConfirming] = useState(false);
-  const list = files ?? [];
-  const chosen = list.filter((f) => picked.has(f.id));
-  const total = chosen.reduce((n, f) => n + f.size, 0);
-  const toggle = (id: number) => {
-    const s = new Set(picked);
-    if (s.has(id)) s.delete(id);
-    else s.add(id);
-    setPicked(s);
-  };
+  const { count, size } = all ? chosen(picked, all) : { count: 0, size: 0 };
   // called from Confirm, which reports a failure and keeps the dialog open
   const convert = async () => {
-    await api.post("/admin/convert-cbz", { comic_ids: chosen.map((f) => f.id) });
-    toast(t("Converting {n} file(s) — progress in the jobs panel", { n: chosen.length }), "success");
-    setPicked(new Set());
+    await api.post("/admin/convert-cbz", request(picked, all!));
+    toast(t("Converting {n} file(s) — progress in the jobs panel", { n: count }), "success");
+    setPicked(NOTHING);
     setTimeout(() => qc.invalidateQueries({ queryKey: ["convertible"] }), 3000);
   };
 
@@ -198,63 +234,35 @@ function ConvertCbr() {
         <p className="muted small">
           {t("The images are copied 1:1 (no quality loss). The original goes to the trash, where it stays until you delete it; the comic keeps its reading progress and metadata. Nothing is converted until you choose files and confirm.")}
         </p>
-        {isLoading ? (
-          <div className="page-loading" />
-        ) : !list.length ? (
+        {!all ? (
+          error ? <LoadError error={error} onRetry={refetch} busy={isFetching} /> : <div className="page-loading" />
+        ) : !all.count ? (
           <p className="strong">{t("No CBR, CB7 or CBT files in the libraries.")}</p>
         ) : (
           <>
             <div className="row gap-s wrap mb">
-              <button className="btn btn-small" onClick={() => setPicked(new Set(list.map((f) => f.id)))}>
-                {t("Select all ({n})", { n: list.length })}
+              <button className="btn btn-small" onClick={() => setPicked(EVERYTHING)}>
+                {t("Select all ({n})", { n: all.count })}
               </button>
-              <button className="btn btn-small" disabled={!picked.size} onClick={() => setPicked(new Set())}>
+              <button className="btn btn-small" disabled={!count} onClick={() => setPicked(NOTHING)}>
                 {t("Clear selection")}
               </button>
               <span className="grow" />
-              <button className="btn btn-primary" disabled={!chosen.length} onClick={() => setConfirming(true)}>
-                {t("Convert {n} to CBZ", { n: chosen.length })} {chosen.length > 0 && <span className="muted">· {bytes(total)}</span>}
+              <button className="btn btn-primary" disabled={!count} onClick={() => setConfirming(true)}>
+                {t("Convert {n} to CBZ", { n: count })} {count > 0 && <span className="muted">· {bytes(size)}</span>}
               </button>
             </div>
             {/* folded: a library can have thousands of these, the buttons above work without the list */}
-            <FoldedList id="convert" count={list.length} summary={t("Show the files ({n} · {size})", { n: list.length, size: bytes(list.reduce((n, f) => n + f.size, 0)) })}>
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th />
-                      <th>{t("File")}</th>
-                      <th>{t("Library")}</th>
-                      <th>{t("Size")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.map((f) => (
-                      <tr key={f.id} onClick={() => toggle(f.id)} className="clickable">
-                        <td>
-                          <input type="checkbox" checked={picked.has(f.id)} onChange={() => toggle(f.id)} onClick={(e) => e.stopPropagation()} />
-                        </td>
-                        <td className="break col-title">
-                          <a href={`/comic/${f.id}`} onClick={(e) => e.stopPropagation()}>
-                            {f.file_name}
-                          </a>
-                          {f.error && <div className="warn-text small">{f.error}</div>}
-                        </td>
-                        <td className="nowrap">{f.library}</td>
-                        <td className="nowrap">{bytes(f.size)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+            <FoldedList id="convert" count={all.count} summary={t("Show the files ({n} · {size})", { n: all.count, size: bytes(all.size) })}>
+              <ConvertList picked={picked} onPick={setPicked} />
             </FoldedList>
           </>
         )}
       </section>
       {confirming && (
         <Confirm
-          title={t("Convert {n} file(s) to CBZ?", { n: chosen.length })}
-          text={t("A CBZ copy of each file is made next to it ({size} in total, so that much free space is needed), then the original moves to the trash. Runs in the background.", { size: bytes(total) })}
+          title={t("Convert {n} file(s) to CBZ?", { n: count })}
+          text={t("A CBZ copy of each file is made next to it ({size} in total, so that much free space is needed), then the original moves to the trash. Runs in the background.", { size: bytes(size) })}
           confirmLabel="Convert"
           onConfirm={convert}
           onClose={() => setConfirming(false)}
@@ -480,13 +488,22 @@ function DiskCleanup() {
 function MissingFilesPanel() {
   const toast = useToast();
   const qc = useQueryClient();
-  const { data: missing } = useQuery({ queryKey: ["missing"], queryFn: () => api.get<MissingComic[]>("/admin/missing") });
-  // "all" = every missing file, otherwise one row
-  const [forgetting, setForgetting] = useState<"all" | MissingComic | null>(null);
-  const count = missing?.length ?? 0;
+  const { data, error, refetch, isFetching } = useQuery({
+    queryKey: ["missing"],
+    queryFn: () => api.get<{ total: number; items: MissingComic[] }>("/admin/missing"),
+  });
+  // a number = every missing file, as many as the question names; otherwise one row
+  const [forgetting, setForgetting] = useState<number | MissingComic | null>(null);
+  const missing = data?.items ?? [];
+  const count = data?.total ?? 0;
   // called from Confirm, which reports a failure and keeps the dialog open
-  const forget = async (ids?: number[]) => {
-    const r = await api.post<{ removed: number }>("/admin/libraries/purge-missing", ids ? { comic_ids: ids } : {});
+  const forget = async (what: number | MissingComic) => {
+    const r = await api
+      .post<{ removed: number }>("/admin/libraries/purge-missing", typeof what === "number" ? { expected: what } : { comic_ids: [what.id] })
+      .catch((e) => {
+        qc.invalidateQueries({ queryKey: ["missing"] }); // refused because more are missing: the list shows them
+        throw e;
+      });
     toast(t("Removed {n} entries", { n: r.removed }), "success");
     qc.invalidateQueries();
   };
@@ -498,8 +515,10 @@ function MissingFilesPanel() {
           "Comics whose files disappeared stay in the database (hidden), so an unmounted disk does not wipe reading progress. A file that comes back — even moved or renamed — is re-attached automatically.",
         )}
       </p>
-      {missing && missing.length > 0 ? (
-        <FoldedList id="missing" count={missing.length}>
+      {!data ? (
+        error ? <LoadError error={error} onRetry={refetch} busy={isFetching} /> : <div className="page-loading" />
+      ) : count > 0 ? (
+        <FoldedList id="missing" count={count}>
           <div className="table-wrap">
             <table className="table">
               <thead>
@@ -511,7 +530,7 @@ function MissingFilesPanel() {
                 </tr>
               </thead>
               <tbody>
-                {missing.slice(0, 100).map((m) => (
+                {missing.map((m) => (
                   <tr key={m.id}>
                     <td className="small break col-title">{m.path}</td>
                     {/* on a phone the path (it names the library) gets the width */}
@@ -527,14 +546,14 @@ function MissingFilesPanel() {
               </tbody>
             </table>
           </div>
-          {missing.length > 100 && <div className="muted small">{t("Showing 100 of {n}.", { n: missing.length })}</div>}
+          {count > missing.length && <div className="muted small">{t("…and {n} more", { n: count - missing.length })}</div>}
         </FoldedList>
       ) : (
         <div className="ok-text small">{t("No missing files.")}</div>
       )}
       <div className="row gap-s wrap mt">
-        <button className="btn btn-danger-ghost" disabled={!count} onClick={() => setForgetting("all")}>
-          {t("Forget missing files ({n})", { n: count })}
+        <button className="btn btn-danger-ghost" disabled={!count} onClick={() => setForgetting(count)}>
+          {t("Forget missing files ({n})", { n: data ? count : "…" })}
         </button>
       </div>
       <p className="muted small">
@@ -542,23 +561,21 @@ function MissingFilesPanel() {
       </p>
       {forgetting && (
         <Confirm
-          title={forgetting === "all" ? t("Forget missing files?") : t("Forget this file?")}
+          title={typeof forgetting === "number" ? tn(forgetting, "Forget 1 missing file?", "Forget {n} missing files?") : t("Forget this file?")}
           text={
-            forgetting === "all" ? (
-              t(
-                "Entries of files that are no longer on disk are removed together with their reading progress. If a disk is only disconnected, reconnect it and run a scan instead.",
-              )
-            ) : (
-              <>
-                <code className="break">{forgetting.path}</code>
-                <br />
-                {t("The entry is removed together with its reading progress. If the disk is only disconnected, reconnect it and run a scan instead.")}
-              </>
-            )
+            <>
+              {typeof forgetting !== "number" && (
+                <>
+                  <code className="break">{forgetting.path}</code>
+                  <br />
+                </>
+              )}
+              {t("With an entry go, for every user, its reading progress and status and its places in lists, the queue and the favourites. Highlights stay. A file that comes back later is a new item; in an in-place library its tags and corrections are gone too. If a disk is only disconnected, reconnect it and run a scan instead.")}
+            </>
           }
-          confirmLabel={forgetting === "all" ? "Forget entries" : "Forget"}
+          confirmLabel={typeof forgetting === "number" ? "Forget entries" : "Forget"}
           danger
-          onConfirm={() => forget(forgetting === "all" ? undefined : [forgetting.id])}
+          onConfirm={() => forget(forgetting)}
           onClose={() => setForgetting(null)}
         />
       )}

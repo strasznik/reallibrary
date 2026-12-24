@@ -12,10 +12,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, load_only
+from sqlalchemy.orm import Session, load_only, selectinload
 
 from .. import jobs, maintenance_mode, settings_store, tls, watcher
-from .common import DbId, IdList, PathId, cover_url, forget_dirs
+from .common import MAX_ID, DbId, IdList, PathId, cover_url, forget_dirs
 from ..config import APP_VERSION, get_config
 from ..db import get_db
 from ..env_values import public_ports
@@ -875,37 +875,61 @@ def move_thumbs(body: ReaderCacheIn, db: Session = Depends(get_db), user: User =
 
 # --- CBR/CB7 -> CBZ ------------------------------------------------------------------------
 
-@router.get("/convertible")
-def convertible(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """Library comics in RAR/7z/tar archives, which can be converted to CBZ on request."""
+def _convertible(*columns):
+    """Library comics in RAR/7z/tar archives. Dump files have their own consent checkbox; e-books and their attachments
+    (an extras RAR in a Books library) are never converted."""
     from ..services.comicinfo_writer import CONVERTIBLE, comic_archive_clause
 
-    # e-books and their attachments (an extras RAR in a Books library) are never converted
-    comics = db.scalars(select(Comic).where(Comic.file_ext.in_(CONVERTIBLE), Comic.missing.is_(False),
-                                            Comic.trashed.is_(False), comic_archive_clause())
-                        .order_by(Comic.series_name, Comic.number_value))
+    return select(*columns).join(Library, Library.id == Comic.library_id).where(
+        Comic.file_ext.in_(CONVERTIBLE), Comic.missing.is_(False), Comic.trashed.is_(False),
+        Library.is_dump.is_(False), comic_archive_clause())
+
+
+@router.get("/convertible")
+def convertible(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """The files that can be converted to CBZ on request. Thousands of rows in a large library: the page asks
+    ``/convertible/count`` first, and for the list when it is opened."""
+    comics = db.scalars(_convertible(Comic).order_by(Comic.series_name, Comic.number_value)
+                        .options(selectinload(Comic.series).load_only(Series.name)))
     return [
         {"id": c.id, "file_name": c.file_name, "ext": c.file_ext, "size": c.file_size, "path": c.path,
          "library": c.library.name, "series_name": c.series.name if c.series else c.series_name, "number": c.number,
          "cover_url": cover_url(c), "error": c.error}  # 0.49: versioned like every comic cover (an id comes back)
-        for c in comics if not c.library.is_dump
+        for c in comics
     ]
 
 
+@router.get("/convertible/count")
+def convertible_count(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """How many there are, their size, and the highest id: "all of them" means up to that one."""
+    count, size, newest = db.execute(_convertible(func.count(Comic.id), func.sum(Comic.file_size),
+                                                  func.max(Comic.id))).one()
+    return {"count": count, "size": size or 0, "newest": newest or 0}
+
+
 class ConvertIn(BaseModel):
-    comic_ids: IdList
+    """The files to convert: ``comic_ids``, or with ``every`` all of the list up to the id ``up_to`` (``newest`` of the
+    count the page showed) without those in ``without``."""
+
+    comic_ids: IdList = []
+    every: bool = False
+    without: IdList = []
+    up_to: int = Field(default=0, ge=0, le=MAX_ID)
 
 
 @router.post("/convert-cbz")
 def start_conversion(body: ConvertIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     from ..services.comicinfo_writer import CONVERTIBLE, is_comic_archive
 
-    if not body.comic_ids:
+    if not body.comic_ids and not body.every:
         raise HTTPException(400, "Choose at least one file")
-    # the same comics the "convertible" list offers: Dump files have their own consent checkbox
-    comics = [c for c in db.scalars(select(Comic).where(Comic.id.in_(body.comic_ids)))
-              if c.file_ext in CONVERTIBLE and not c.missing and not c.trashed and not c.library.is_dump
-              and is_comic_archive(c)]
+    if body.every:
+        without = set(body.without)
+        comics = [c for c in db.scalars(_convertible(Comic).where(Comic.id <= body.up_to)) if c.id not in without]
+    else:  # the same comics the "convertible" list offers
+        comics = [c for c in db.scalars(select(Comic).where(Comic.id.in_(body.comic_ids)))
+                  if c.file_ext in CONVERTIBLE and not c.missing and not c.trashed and not c.library.is_dump
+                  and is_comic_archive(c)]
     if not comics:
         raise HTTPException(400, "None of the chosen files can be converted")
     # the copy is written next to the original: check every disk the files live on (libraries can be mounts)
@@ -1367,28 +1391,42 @@ def delete_library(library_id: PathId, db: Session = Depends(get_db), user: User
     return {"ok": True}
 
 
+MISSING_SHOWN = 100  # the newest missing files the panel lists; its total counts every one
+MORE_MISSING = "More files are missing by now: {n}. Nothing was removed; look at the list again."
+
+
+def _missing_total(db: Session) -> int:
+    return db.scalar(select(func.count(Comic.id)).where(Comic.missing.is_(True), Comic.trashed.is_(False))) or 0
+
+
 @router.get("/missing")
 def list_missing(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """Comics whose files are gone from disk (kept until forgotten — the disk may just be unmounted)."""
+    """Comics whose files are gone from disk (kept until forgotten — the disk may just be unmounted): how many there
+    are, and the newest ``MISSING_SHOWN`` of them."""
     comics = db.scalars(select(Comic).where(Comic.missing.is_(True), Comic.trashed.is_(False))
-                        .order_by(Comic.updated_at.desc()).limit(500))
-    return [
+                        .order_by(Comic.updated_at.desc()).limit(MISSING_SHOWN))
+    return {"total": _missing_total(db), "items": [
         {"id": c.id, "path": c.path, "library": c.library.name, "series": c.series_name,
          "missing_since": c.updated_at.isoformat() + "Z"}
         for c in comics
-    ]
+    ]}
 
 
 class ForgetIn(BaseModel):
-    comic_ids: IdList | None = None
+    comic_ids: IdList | None = None  # omitted: every missing file
+    expected: int | None = Field(default=None, ge=0, le=MAX_ID)  # how many "every" was when it was confirmed
 
 
 @router.post("/libraries/purge-missing")
 def purge_missing(body: ForgetIn | None = None, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """Forget comics whose files disappeared (their reading progress is lost)."""
+    """Forget comics whose files disappeared, with what the users read and listed of them. "Every one" is the number the
+    administrator saw: 409 when more are missing by now (another disk went away since)."""
     from ..services.maintenance import forget_missing
 
-    return {"removed": forget_missing(db, comic_ids=body.comic_ids if body else None)}
+    body = body or ForgetIn()
+    if body.comic_ids is None and body.expected is not None and (now := _missing_total(db)) > body.expected:
+        raise HTTPException(409, MORE_MISSING.format(n=now))
+    return {"removed": forget_missing(db, comic_ids=body.comic_ids)}
 
 
 # --- users -----------------------------------------------------------------------------------

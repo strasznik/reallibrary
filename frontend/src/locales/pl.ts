@@ -636,9 +636,6 @@ export const pl: Record<string, string> = {
   "Reader cache cleared": "Wyczyszczono pamięć podręczną czytnika",
   "Clear reader cache": "Wyczyść pamięć podręczną czytnika",
   "Forget missing files ({n})": "Usuń z bazy brakujące pliki ({n})",
-  "Forget missing files?": "Usunąć brakujące pliki z bazy?",
-  "Entries of files that are no longer on disk are removed together with their reading progress. If a disk is only disconnected, reconnect it and run a scan instead.":
-    "Wpisy plików, których nie ma już na dysku, zostaną usunięte razem z postępem czytania. Jeśli dysk jest tylko odłączony — podłącz go i uruchom skanowanie.",
   "Forget entries": "Usuń wpisy",
   "Removed {n} entries": "Usunięto wpisów: {n}",
 
@@ -699,7 +696,6 @@ export const pl: Record<string, string> = {
   "Missing since": "Brak od",
   Forget: "Usuń z bazy",
   "No missing files.": "Brak brakujących plików.",
-  "Showing 100 of {n}.": "Pokazano 100 z {n}.",
   "Forget missing files automatically after": "Automatycznie usuwaj z bazy brakujące pliki po",
   "0 = only by hand (recommended when libraries live on disks that can be unmounted)":
     "0 = tylko ręcznie (zalecane, gdy biblioteki są na dyskach, które mogą zostać odmontowane)",
@@ -1408,8 +1404,6 @@ export const pl: Record<string, string> = {
   "Delete this backup?": "Usunąć tę kopię zapasową?",
   "{name} is deleted permanently. This cannot be undone.": "{name} zostanie usunięty bezpowrotnie. Tej operacji nie można cofnąć.",
   "Forget this file?": "Usunąć ten wpis z bazy?",
-  "The entry is removed together with its reading progress. If the disk is only disconnected, reconnect it and run a scan instead.":
-    "Wpis zostanie usunięty razem z postępem czytania. Jeśli dysk jest tylko odłączony, podłącz go z powrotem i uruchom skanowanie.",
 
   // bulk edit
   Select: "Zaznacz",
@@ -6956,4 +6950,9 @@ export const pl: Record<string, string> = {
   "Save first: the test uses the saved settings.": "Najpierw zapisz: test używa zapisanych ustawień.",
   "A price is a number, for example 2.50.": "Cena to liczba, na przykład 2,50.",
   "The server answered with an error. The app asks again every few seconds; the server's log says what is wrong.": "Serwer odpowiedział błędem. Aplikacja pyta ponownie co kilka sekund; przyczyna jest w logu serwera.",
+  // forgetting missing files (pages/admin/Tools.tsx, api/admin.py)
+  "Forget 1 missing file?": "Usunąć z bazy 1 brakujący plik?",
+  "Forget {n} missing files?": "Usunąć z bazy brakujące pliki: {n}?",
+  "With an entry go, for every user, its reading progress and status and its places in lists, the queue and the favourites. Highlights stay. A file that comes back later is a new item; in an in-place library its tags and corrections are gone too. If a disk is only disconnected, reconnect it and run a scan instead.": "Z wpisem znikną, u każdego użytkownika, jego postęp i status czytania oraz miejsca na listach, w kolejce i w ulubionych. Zakreślenia zostają. Plik, który wróci później, będzie nową pozycją; w bibliotece na miejscu znikną też jego tagi i poprawki. Jeśli dysk jest tylko odłączony, podłącz go i uruchom skanowanie.",
+  "More files are missing by now: {n}. Nothing was removed; look at the list again.": "Brakuje już większej liczby plików: {n}. Niczego nie usunięto; sprawdź listę jeszcze raz.",
 };
