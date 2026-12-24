@@ -4,7 +4,7 @@ series editor and the book names tool do it.
 
 * a comic: the number's value and kind, the collected-issues state of a format, the online lookup of an ISBN; another
   series name files it in the series of that name (``library.assign_series``), and the undo puts it back into the very
-  series it left, made again when the move emptied it;
+  series it left, made again when the move emptied it (``series_row.whole``);
 * a library book: title and series through ``book_titles.rename`` / ``undo`` (its series renamed with it, its other
   formats following);
 * a series: a new name gets its key and goes to its comics, unless the user pinned the name;
@@ -24,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import FMT_BOOK, KIND_BOOK, Audiobook, Comic, Series, VideoCourse, utcnow
+from . import series_row
 
 log = logging.getLogger(__name__)
 
@@ -169,8 +170,9 @@ def _apply_comic(db: Session, comic: Comic, new: dict, by: str | None) -> tuple[
         kept["rename"] = renamed.id
         touched.update(cid for cid, *_ in json.loads(renamed.others_json or "[]"))
     before = {name: getattr(comic, name) for name in FOLLOWING}
-    left = _series_of(db, comic)
     moves = "series_name" in new and comic.series_name != new["series_name"]
+    series = db.get(Series, comic.series_id) if moves and comic.series_id else None
+    left = series_row.whole(db, series) if series is not None else None
     _set(comic, new)
     _derive(comic, new)
     if moves:
@@ -240,12 +242,6 @@ def _rename_book(db: Session, comic: Comic, new: dict, by: str | None):
                                           "edition": new.get("edition"), "source": "correction"}, by=by, sidecar=False)
 
 
-def _series_of(db: Session, comic: Comic) -> dict | None:
-    """The comic's series, every column of it: the undo makes it again when the move emptied it."""
-    series = db.get(Series, comic.series_id) if comic.series_id else None
-    return {c.key: getattr(series, c.key) for c in Series.__mapper__.column_attrs} if series is not None else None
-
-
 def _file(db: Session, comic: Comic) -> None:
     from .library import assign_series, cleanup_empty_series
 
@@ -264,14 +260,7 @@ def _back(db: Session, comic: Comic, kept: dict) -> None:
             or left["library_id"] != comic.library_id:
         _file(db, comic)
         return
-    series = db.scalar(select(Series).where(Series.library_id == left["library_id"], Series.key == left["key"]))
-    if series is None:
-        series = Series(**left)
-        if db.get(Series, left["id"]) is not None:  # the freed id went to another series
-            series.id = None
-        db.add(series)
-        db.flush()
-    comic.series_id = series.id
+    comic.series_id = series_row.bring_back(db, left, comic.series_id).id
     db.flush()
     cleanup_empty_series(db)
 

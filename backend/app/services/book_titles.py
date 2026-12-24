@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 from .. import settings_store
 from ..models import (FMT_BOOK, KIND_BOOK, AuthorAlias, BookRename, Comic, IsbnCache, Library, OrganizeItem, Series,
                       utcnow)
+from . import series_row
 from .books import (_annas_archive, clean_book_title, cycle_pattern, file_stem, fix_mojibake, fold_chars, fold_words,
                     junk_meta_title, parse_book_filename, read_slug, slug_cycle, slug_like, spelled_like)
 
@@ -730,11 +731,6 @@ def blocked(comic: Comic, new: dict) -> list[str]:
     return out
 
 
-# what a series the renamed book leaves alone (it is deleted) keeps for the undo
-SERIES_KEPT = ("description", "description_source", "book_total", "book_total_source", "universe", "cover_comic_id",
-               "name_locked", "name_locked_by")
-
-
 def _live_others(db: Session, series_id: int | None, comic_id: int) -> bool:
     """Another book's own row (not a format, not trashed) is in the series."""
     if series_id is None:
@@ -789,8 +785,7 @@ def rename(db: Session, comic: Comic, new: dict, *, by: str | None, owner: bool 
             row.new_series_key = key
         else:
             if series is not None and not own:  # the series is left empty and goes: what it held, for the undo
-                row.old_series_json = json.dumps({f: getattr(series, f) for f in SERIES_KEPT
-                                                  if getattr(series, f) not in (None, False)})
+                row.old_series_json = json.dumps(series_row.whole(db, series), ensure_ascii=False)
             assign_series(db, comic, comic.library)
             db.flush()
             cleanup_empty_series(db)
@@ -810,8 +805,8 @@ def rename(db: Session, comic: Comic, new: dict, *, by: str | None, owner: bool 
 def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
     """Takes one rename back while the book still has the name it gave: old title, series name, number and edition.
     The series row gets its old name and key back when it was renamed in place, the key is free and no other book
-    joined it since (else the book goes back to the series of its old name, which gets back what the series it left
-    held when that one was deleted). Locks the user set since stay; the old title and series name are locked (the
+    joined it since (else the book goes back to the series of its old name, the very one it left when that one was
+    deleted: ``series_row.whole``). Locks the user set since stay; the old title and series name are locked (the
     user chose them: no scan, pass or AI renames the book again). Other formats' old titles and editions come back."""
     from .library import assign_series, cleanup_empty_series, lock, locked_fields, save_sidecar
 
@@ -838,11 +833,15 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
         if series is not None and row.new_series_key and series.key == row.new_series_key and free \
                 and not _live_others(db, series.id, comic.id):
             series.name, series.key = row.old_series_row_name, row.old_series_key
+        elif (left := json.loads(row.old_series_json or "{}")).get("library_id") == comic.library_id:
+            comic.series_id = series_row.bring_back(db, left, comic.series_id).id
+            db.flush()
+            cleanup_empty_series(db)
         else:
             assign_series(db, comic, comic.library)
             db.flush()
             cleanup_empty_series(db)
-            _give_back(db, comic, row)
+            _give_back(db, comic, left)
     lock(comic, "title", "series_name")  # the user's choice now (after the move); every other lock stays
     for cid, old, *edition in json.loads(row.others_json or "[]"):  # (older rows do not say the edition)
         other = db.get(Comic, cid)
@@ -858,18 +857,14 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
             "comic_ids": [comic.id] + [other[0] for other in json.loads(row.others_json or "[]")]}
 
 
-def _give_back(db: Session, comic: Comic, row: BookRename) -> None:
-    """The series the undo put the book in gets what the series it left (deleted then) held, where it holds nothing of
-    its own (a new row, or one somebody filled since keeps its values)."""
-    try:
-        kept = json.loads(row.old_series_json or "{}")
-    except ValueError:
-        return
+def _give_back(db: Session, comic: Comic, left: dict) -> None:
+    """A rename of an older version kept only some fields of the series the book left (``left``): the series the undo
+    put the book in gets them, where it holds nothing of its own (one somebody filled since keeps its values)."""
     series = db.get(Series, comic.series_id) if comic.series_id else None
-    if series is None or not isinstance(kept, dict) or _live_others(db, series.id, comic.id):
+    if series is None or "id" in left or _live_others(db, series.id, comic.id):
         return
-    for field, value in kept.items():
-        if field in SERIES_KEPT and getattr(series, field) in (None, False):
+    for field, value in left.items():
+        if getattr(series, field, "") in (None, False):
             setattr(series, field, value)
 
 

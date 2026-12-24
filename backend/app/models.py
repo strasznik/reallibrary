@@ -1498,7 +1498,7 @@ class BookRename(Base):
     new_series_key: Mapped[str | None] = mapped_column(String(255))
     old_locks_json: Mapped[str | None] = mapped_column(Text)
     # the number the rename replaced (a cycle's volume number), and what the series the book left
-    # alone held (description, cycle total, ...: ``book_titles.SERIES_KEPT``), so an undo gives them back
+    # alone was (``series_row.whole``; older versions: some of its fields), so an undo gives them back
     old_number: Mapped[str | None] = mapped_column(String(32))
     old_number_value: Mapped[float | None] = mapped_column(Float)
     old_number_kind: Mapped[str | None] = mapped_column(String(16))

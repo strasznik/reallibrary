@@ -1,15 +1,19 @@
 """An undo brings a series back as it was (services/series_row.py): every column of its row, and its places in the
-users' favourites and read-later queues; for a merge, an accepted group of the series report and the trash."""
+users' favourites and read-later queues; for a merge, an accepted group of the series report, a correction and the
+trash."""
 
 import json
 from datetime import timedelta
 
+import pytest
 from sqlalchemy import Boolean, Float, Integer, delete, select
 
 from app.db import session_scope
-from app.models import (LIST_SERIES, Comic, Favorite, Library, Publisher, QueueItem, Series, SeriesFix, TrashItem, User,
-                        VariantCover, utcnow)
-from app.services import queue, series_merge, series_report, series_row, trash
+from app.models import (LIST_SERIES, Comic, Favorite, Library, OwnPlace, Publisher, QueueItem, Series, SeriesFix,
+                        TrashItem, User, VariantCover, utcnow)
+from app.services import book_titles, correction_writes, queue, series_merge, series_report, series_row, trash
+from app.services.library import assign_series
+from tests.test_file_safety_0_26 import _books_lib
 from tests.test_one_run_one_series import _groups, _pieces
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
 from tests.test_user_series_kept import _series
@@ -62,6 +66,55 @@ def test_the_undo_of_a_merge_brings_back_every_column(libs):  # noqa: F811
         assert db.get(Series, sid) is None
         series_merge.undo(db, done["merge_id"])
         assert _row(db, sid) == before
+        db.rollback()
+
+
+def _filed(db, library, title, line):
+    comic = Comic(path=f"{library.path}/{title}.epub", library_id=library.id, library=library, file_name=f"{title}.epub",
+                  file_ext=".epub", title=title, series_name=line, number="1", number_value=1.0, tags_defaulted=True,
+                  format="book" if library.kind == "book" else "tpb")
+    db.add(comic)
+    db.flush()
+    assign_series(db, comic, library)
+    db.flush()
+    return comic
+
+
+@pytest.mark.parametrize("kind", ["comic", "book"])
+def test_the_undo_of_a_correction_brings_back_the_series_it_emptied(libs, kind):  # noqa: F811
+    with session_scope() as db:
+        library = _books_lib(db, libs) if kind == "book" else db.scalar(select(Library).where(
+            Library.kind == "comic", Library.is_dump.is_(False)))
+        comic, other = _filed(db, library, "Whole harbour", "Whole old line"), _filed(db, library, "Whole b", "Whole new line")
+        before, sid = _fill(db, comic.series, comic), comic.series_id
+        if kind == "book":  # a series the user named or dated keeps its books against a new book name
+            for name in ("name_locked", "name_locked_by", "year_locked", "year_locked_by"):
+                before[name] = None if name.endswith("by") else False
+                setattr(comic.series, name, before[name])
+        user, = _users(db, "wholereader")
+        for model in (Favorite, QueueItem):
+            db.add(queue._new(model, user, LIST_SERIES, sid))
+        notes = OwnPlace(kind="series", entity_id=sid, path=f"{library.path}/Whole old line/My notes")
+        db.add(notes)
+        db.flush()
+        old, new = {"series_name": "Whole old line"}, {"series_name": "Whole new line"}
+        kept, _ = correction_writes.apply(db, "comic", comic, new, by=None)
+        assert db.get(Series, sid) is None and comic.series_id == other.series_id == notes.entity_id
+        correction_writes.undo(db, "comic", comic, old, json.loads(json.dumps(kept)), by=None)
+        db.expire_all()
+        assert (comic.series_id, comic.series_name) == (sid, "Whole old line") and _row(db, sid) == before
+        assert _lists(db, Favorite, user) == _lists(db, QueueItem, user) == [sid] and notes.entity_id == sid
+        db.rollback()
+
+
+def test_a_book_renamed_by_an_older_version_gets_what_that_one_kept(libs):  # noqa: F811
+    with session_scope() as db:
+        library = _books_lib(db, libs)
+        book, _other = _filed(db, library, "Whole harbour", "Whole old line"), _filed(db, library, "Whole b", "Whole new line")
+        row = book_titles.rename(db, book, {"title": book.title, "series": "Whole new line"}, by=None, sidecar=False)
+        row.old_series_json = '{"description": "Mine.", "book_total": 7}'
+        book_titles.undo(db, row.id)
+        assert (book.series.name, book.series.description, book.series.book_total) == ("Whole old line", "Mine.", 7)
         db.rollback()
 
 

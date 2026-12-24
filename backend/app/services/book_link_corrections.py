@@ -43,7 +43,7 @@ from ..models import (
     Series,
     SeriesMerge,
 )
-from . import book_files, corrections, dump_books, series_rules
+from . import book_files, corrections, dump_books, series_row, series_rules
 from .book_identity import (
     arrived_as,
     authors_meet,
@@ -329,7 +329,7 @@ def _relink(db: Session, fix: corrections.Fix) -> dict:
     comic = db.get(Comic, fix.entity_id)
     series = db.get(Series, comic.series_id) if comic.series_id else None
     kept = {"file": _values(comic, _LINK),
-            "series": _values(series, [c.key for c in Series.__mapper__.column_attrs]) if series is not None else None,
+            "series": series_row.whole(db, series) if series is not None else None,
             "children": list(db.scalars(select(Comic.id).where(Comic.book_id == comic.id))), "comic_ids": [comic.id]}
     if fix.new["part_of"] is None:
         book_files.unlink(db, comic, sidecar=False)
@@ -357,25 +357,12 @@ def _relink_back(db: Session, fix: corrections.Fix) -> None:
             _takes(db, kept["file"]["book_id"], [comic])
     for child in db.scalars(since):
         child.book_id = home
-    _write(comic, kept["file"] | {"series_id": _series_back(db, kept["series"])})
+    left = series_row.bring_back(db, kept["series"], comic.series_id).id if kept["series"] else None
+    _write(comic, kept["file"] | {"series_id": left})
     if comic.book_id is not None and comic.file_role == ROLE_FORMAT:
         book_files.bring(db, comic, db.get(Comic, comic.book_id))
     db.flush()
     cleanup_empty_series(db)
-
-
-def _series_back(db: Session, kept: dict | None) -> int | None:
-    """The series the file left: the one of its key, or made again when the link emptied it."""
-    if kept is None:
-        return None
-    row = db.scalar(select(Series).where(Series.library_id == kept["library_id"], Series.key == kept["key"]))
-    if row is None:
-        row = Series(**kept)
-        if db.get(Series, kept["id"]) is not None:  # the freed id went to another series
-            row.id = None
-        db.add(row)
-        db.flush()
-    return row.id
 
 
 # --- one cycle in two series ------------------------------------------------------------------------------------------

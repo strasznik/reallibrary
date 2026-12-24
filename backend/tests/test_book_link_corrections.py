@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app import install_language
-from app.models import Base, Comic, Library, Series, SeriesMerge, Tag, utcnow
+from app.models import Base, Comic, Favorite, Library, Series, SeriesMerge, Tag, User, utcnow
 from app.services import book_link_corrections as links
 from app.services import book_versions, corrections, dump_books, series_merge
 from app.services.book_universes import namer
@@ -250,7 +250,11 @@ def test_two_books_become_one_and_two_again(shelf):
     other = shelf.put("Night Lamp.pdf", "Night Lamp", cycle="Night Lamp", key="nightlamp@2015", book_type="Novel",
                       locked_fields_json='["book_type"]')
     own = shelf.put("Night Lamp.djvu", "Night Lamp", of=other)
-    other.series.book_total = 3
+    other.series.book_total, other.series.year, left = 3, 2015, other.series_id
+    user = User(username="reader", password_hash="x")
+    shelf.db.add(user)
+    shelf.db.flush()
+    shelf.db.add(Favorite(user_id=user.id, kind="series", series_id=left))
     shelf.put("Winter Gardens.pdf", "Winter Gardens")
     before = shelf.rows()
     (fix,) = shelf.found("book_together")
@@ -266,6 +270,8 @@ def test_two_books_become_one_and_two_again(shelf):
     assert late.book_id == main.id
     shelf.db.delete(late)
     assert shelf.rows() == before
+    assert (other.series_id, other.series.year) == (left, 2015)  # with its place among the favourites
+    assert shelf.db.scalars(select(Favorite.series_id)).all() == [left]
 
 
 def _mark(shelf, *books) -> None:

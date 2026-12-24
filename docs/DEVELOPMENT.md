@@ -783,7 +783,8 @@ year shown is the run's first volume / ComicVine start year.
   (`library._stays`); only its ComicVine volume moves it. "Split by runs" shows and moves the rest on the user's yes.
 - A trash restore puts the comic back into the series it left (`TrashItem.snapshot_json["series_id"]`), reviving a
   series the trash emptied with its old id when free (`trash.revive_series`).
-- A series that goes and may come back (a merge, an accepted group of the series report, the trash) is stored whole
+- A series that goes and may come back (a merge, an accepted group of the series report, the trash, a correction or a
+  book's new name that empties it: `series_row.whole`, `series_row.bring_back`) is stored whole
   (`services/series_row.py`: every column, read from the table) with its places in the users' favourites and read-later
   queues (`queue.series_places`, `queue.give_places`). Never list its columns by hand.
 - The Dump "Start year" (`OrganizeItem.run_year`) is the frame's run label and the accept target: that run, else a new
