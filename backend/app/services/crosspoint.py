@@ -31,6 +31,7 @@ PAGE_DEFAULT, PAGE_MAX = 50, 100
 PROGRESS_BYTES = 4096
 META_CHARS = 512
 YEAR_2000 = 946684800
+LAST_SECOND = 253402300799  # of the year 9999: a later one is no date
 ITEM_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 HEX32 = re.compile(r"^[0-9a-fA-F]{32}$")
@@ -420,7 +421,7 @@ def _clean_clipping(it: dict) -> dict:
                 raise Invalid(f"{key}: at most {limit} {unit}")
             out[key] = v
     if it.get("created_at") is not None:
-        if _int(it["created_at"], 0, 2**40) is None:
+        if _int(it["created_at"], 0, LAST_SECOND) is None:
             raise Invalid("created_at must be unix seconds")
         out["created_at"] = it["created_at"]
     return out
