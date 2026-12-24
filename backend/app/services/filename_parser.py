@@ -369,6 +369,7 @@ def _set_title(out: ParsedName, rest: str) -> None:
 
 
 _ARTICLES = re.compile(r"^(the|a|an)\s+", re.I)
+_VOLUME_TAIL = re.compile(r"\s+(vol(ume)?|v|tom)\.?\s*\d+$")  # a volume marker that slipped into a series name
 # 0.52: "Dr. Strange" is "Doctor Strange" (series_dictionary.DOCTOR_NAMES): only before those names
 DOCTOR_ALIAS = re.compile(rf"\bdr\.?\s+(?=(?:{'|'.join(DOCTOR_NAMES)})\b)", re.I)
 
@@ -378,8 +379,7 @@ def plain_key(name: str) -> str:
     text = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode() or name
     text = text.lower().replace("&", " and ")
     text = _ARTICLES.sub("", text.strip())
-    # drop trailing volume markers that slipped into a series name
-    text = re.sub(r"\s+(vol(ume)?|v|tom)\.?\s*\d+$", "", text)
+    text = _VOLUME_TAIL.sub("", text)
     return re.sub(r"[^0-9a-z]+", "", text) or re.sub(r"\W+", "", name.lower())
 
 
@@ -389,14 +389,53 @@ def key_052(name: str) -> str:
     return plain_key(DOCTOR_ALIAS.sub("doctor ", name))
 
 
+def ascii_key(name: str) -> str:
+    """The key as 0.56-1.15 made it: every letter without an ASCII form was dropped ("ł", "ø", "ß", all of
+    Japanese or Cyrillic). ``migrations._letter_keys`` finds the stored keys to bring over, and
+    ``publishers.canonical`` the merges stored under it."""
+    return plain_key(_masterworks_key_form(DOCTOR_ALIAS.sub("doctor ", name)))
+
+
+# Latin letters Unicode does not decompose, by their name: "LATIN SMALL LETTER L WITH STROKE", "LATIN SMALL LETTER AE",
+# "LATIN LETTER SMALL CAPITAL P"
+_LATIN_LETTER = re.compile(r"LATIN (?:(?:SMALL|CAPITAL) )?(?:LETTER|LIGATURE)(?: SMALL CAPITAL)? ([A-Z]{1,2})(?: WITH .+)?$")
+_LATIN_ODD = {"ß": "ss", "ẞ": "ss", "ı": "i", "þ": "th", "Þ": "th", "ð": "d", "Ð": "d"}
+
+
+@functools.lru_cache(maxsize=4096)
+def _base_letter(ch: str) -> str:
+    """"ł" -> "l", "ø" -> "o", "æ" -> "ae", "ß" -> "ss"; any other character as it is."""
+    m = _LATIN_LETTER.match(unicodedata.name(ch, ""))
+    return _LATIN_ODD.get(ch) or (m.group(1).lower() if m else ch)
+
+
+@functools.lru_cache(maxsize=4096)
+def _other_script(ch: str) -> bool:
+    """A letter of another script than Latin (Japanese, Cyrillic, Greek, ...)."""
+    return ch.isalpha() and not unicodedata.name(ch, "").startswith(("LATIN", "MODIFIER"))
+
+
 def series_key(name: str) -> str:
     """Normalised grouping key: 'The Amazing Spider-Man' == 'amazing spiderman'; 0.52: 'Dr. Strange' ==
     'Doctor Strange' (only the names of ``series_dictionary.DOCTOR_NAMES``); 0.56: 'Daredevil Masterworks' ==
     'Marvel Masterworks: Daredevil', and a "The" after a Masterworks line does not count ('Marvel Masterworks: The
     Incredible Hulk' == 'Incredible Hulk Masterworks'; "Mighty Marvel Masterworks" stays another line). The key
     knows no publisher: a non-Marvel "X Masterworks" keeps its own name (``split_collection_line``), it only shares
-    the key of a "Marvel Masterworks: X" that does not exist."""
-    return plain_key(_masterworks_key_form(DOCTOR_ALIAS.sub("doctor ", name)))
+    the key of a "Marvel Masterworks: X" that does not exist.
+
+    Every letter counts: 'Słowa' == 'Slowa' (never 'sowa'), and a name written mostly in another script is keyed by
+    its own letters, so two such titles never meet in the digits or the Latin word they both hold. A Latin title with
+    a few foreign letters ('Bleach - ブリーチ') is keyed by its Latin part. A change of this function needs a migration
+    of the stored keys (``migrations._letter_keys`` is the last one)."""
+    if name.isascii():
+        return ascii_key(name)
+    whole = unicodedata.normalize("NFKC", name)
+    if sum(map(_other_script, whole)) * 2 > sum(ch.isalpha() for ch in whole):
+        text = _VOLUME_TAIL.sub("", _ARTICLES.sub("", whole.lower().replace("&", " and ").strip()))
+        # letters, digits and the marks written on letters (Hindi or Thai vowels); no spaces, no punctuation
+        if key := "".join(ch for ch in text if unicodedata.category(ch)[0] in "LNM"):
+            return key
+    return ascii_key("".join(ch if ch.isascii() else _base_letter(ch) for ch in unicodedata.normalize("NFKD", name)))
 
 
 # 0.52: collection lines (``series_dictionary``). "<X> Epic Collection[ NN][: | - ]<subtitle>": the series is
