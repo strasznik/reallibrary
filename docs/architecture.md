@@ -230,12 +230,16 @@ Books:
 - `services/item_search.py` + `services/search_index.py` - the one search behind every search box: `GET /comics`,
   `/series`, `/titles`, OPDS, MCP and the dialogs that pick an item or a series ask `item_search.find(db, text)`; the
   article list and any other short list use `search_index.among`. The words of the items (columns only) are kept in
-  memory, follow every commit through session events and are compared with the rows again after five minutes. Every
-  word must match somewhere in the item, in any field and order; `similar=true` on those endpoints also answers, when
-  nothing matches, with items one slip of the keys away, and the answer then says `"similar": true` (the page shows
-  "Nothing matches exactly"). `services/word_forms.py`: other endings of a word; lists of little words and of words
-  that introduce a number in `app/data/`. `services/sort_names.py`: the place of a name in an alphabetical list, also
-  as the SQL function `rl_sort` (`browse_sort.by_name`); use it instead of `lower(name)` for a list a person reads.
+  memory, about a kilobyte an item, and follow every commit through session events; every row is compared again after
+  a bulk statement on a searched column and once an hour. A library of more than 2000 items is read and compared by a
+  thread, in portions (`item_search.warm` after the start): no search waits for it. Until the index is there the rows
+  themselves answer (`_plain`: the same words and order, no other endings, nothing similar). `find` gives the
+  request's connection back to the pool before it waits for a lock. Every word must match somewhere in the item, in
+  any field and order; `similar=true` on those endpoints also answers, when nothing matches, with items one slip of
+  the keys away, and the answer then says `"similar": true` (the page shows "Nothing matches exactly").
+  `services/word_forms.py`: other endings of a word; lists of little words and of words that introduce a number in
+  `app/data/`. `services/sort_names.py`: the place of a name in an alphabetical list, also as the SQL function
+  `rl_sort` (`browse_sort.by_name`); use it instead of `lower(name)` for a list a person reads.
 - `services/fulltext.py` - "Search inside books": its own SQLite FTS5 file `<data>/fulltext.db` (a rebuildable cache,
   not in backups), text folded so snippets highlight the original. Never "rebuild" it from its content table. Words a
   PDF breaks at the end of a line are joined; Japanese and Chinese text gets an invisible break around every character.
