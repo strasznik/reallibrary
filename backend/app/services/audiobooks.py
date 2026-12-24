@@ -1291,7 +1291,7 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     changed: list[int] = []
     now = time.time()
     ready = [u for u in units if not _copying(u, now)]
-    moves = moved(db, ready, rows, roots, {a.id for a in gone})
+    moves = moved(db, library, ready, rows, roots, {a.id for a in gone})
     if moves:
         at = {str(u.path): u for u in units}
         if not all(m.grouped(at.get(str(m.path))) for m in moves):  # its files are grouped as the row holds them

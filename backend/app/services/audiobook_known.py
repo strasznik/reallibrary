@@ -21,7 +21,8 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Audiobook, AudioTrack
+from ..models import Audiobook, AudioTrack, Library
+from .moved_rows import may_go
 
 if TYPE_CHECKING:
     from .audiobooks import Unit
@@ -91,9 +92,10 @@ class Moved:
         return unit is not None and set(self.tracks) <= {unit.rel(p) for p, _st in unit.tracks}
 
 
-def moved(db: Session, units: list[Unit], known: Known, roots: list[Path], fresh: set[int]) -> list[Moved]:
-    """The missing rows whose files lie at a new place among ``units`` (this scan's, of paths without a row). ``fresh``:
-    the ids that went missing in this scan, asked first. Database reads only."""
+def moved(db: Session, library: Library, units: list[Unit], known: Known, roots: list[Path],
+          fresh: set[int]) -> list[Moved]:
+    """The missing rows whose files lie at a new place among ``units`` (this scan's of ``library``, of paths without a
+    row). ``fresh``: the ids that went missing in this scan, asked first. Database reads only, but for ``may_go``."""
     new = [u for u in units if not known.own(u.path)]
     if not new:
         return []
@@ -122,6 +124,8 @@ def moved(db: Session, units: list[Unit], known: Known, roots: list[Path], fresh
         if not mine:
             continue
         rel, size, mtime = mine[0]
+        if (rel.rsplit("/", 1)[-1], size, mtime) not in by_name or not may_go(row, library):
+            continue
         for place in by_name.get((rel.rsplit("/", 1)[-1], size, mtime), ()):
             if not place.endswith("/" + rel):
                 continue

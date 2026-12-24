@@ -37,7 +37,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,7 +57,7 @@ from ..models import (
     TrashItem,
     utcnow,
 )
-from . import audio_names, audiobooks, code_pages, out_of_sight, podcast_names, videos
+from . import audio_names, audiobooks, code_pages, moved_rows, out_of_sight, podcast_names, videos
 from .podcast_names import date_in, number_in, order_episodes, title_from_name
 
 log = logging.getLogger(__name__)
@@ -594,6 +594,23 @@ def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
     with walk_rules(library):
         return _scan_root(db, library, *args, **kwargs)
 
+
+def _stamp_and_files(unit: Unit) -> tuple[str, set[moved_rows.File]]:
+    return unit_stamp(unit), {(p.name, st.st_size, int(st.st_mtime)) for e in unit.episodes for p, st in e.files
+                              if st.st_size}
+
+
+def _files_of_rows(db: Session, podcast_ids: Collection[int]) -> dict[int, set[moved_rows.File]]:
+    out: dict[int, set[moved_rows.File]] = {}
+    for e in db.scalars(select(PodcastEpisode).join(Podcast, Podcast.id == PodcastEpisode.podcast_id)
+                        .where(Podcast.missing.is_(True))):
+        if e.podcast_id in podcast_ids:
+            out.setdefault(e.podcast_id, set()).update(
+                (rel, size, int(mtime)) for rel, size, mtime in ((e.audio_rel, e.audio_size, e.audio_mtime),
+                                                                 (e.video_rel, e.video_size, e.video_mtime)) if size)
+    return out
+
+
 def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Callable[[str], None] | None = None,
               force: bool = False) -> dict:
     """New, changed and gone podcasts under ``roots`` (a podcast library, or every podcast folder of the Dump). One
@@ -631,6 +648,11 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
     db.commit()
     changed: list[int] = []
     now = time.time()
+    # moved or renamed outside the app: the row goes along
+    again = moved_rows.rows_at(db, Podcast, library, (
+        u for u in units if str(u.path) not in known and not out_of_sight.beside(str(u.path), unseen)
+        and not any(still_being_written(f[1], now, empty=False) for e in u.episodes for f in e.files)),
+        _stamp_and_files, _files_of_rows)
     for i, unit in enumerate(units, 1):
         stats["seen"] += 1
         busy = [f for e in unit.episodes for f in e.files if still_being_written(f[1], now, empty=False)]
@@ -655,14 +677,13 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
             continue
         if row is not None and row.stamp == stamp and not row.missing and not force:
             continue
-        if row is None:  # moved or renamed outside the app: the same files under a missing row keep its id
-            row = db.scalar(select(Podcast).where(Podcast.missing.is_(True), Podcast.trashed.is_(False),
-                                                  Podcast.stamp == stamp).limit(1))
+        if row is None:
+            row = again.get(str(unit.path))
             if row is not None:
                 log.info("Podcast re-attached: %s -> %s", row.path, unit.path)
                 row.path, row.library_id, row.missing = str(unit.path), library.id, False
                 db.commit()
-                if not force:
+                if row.stamp == stamp and not force:
                     changed.append(row.id)
                     continue
         if progress:

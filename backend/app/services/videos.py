@@ -67,7 +67,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_VIDEO, Library, TrashItem, VideoCourse, VideoLesson, VideoProgress, utcnow, LIBRARY_IN_PLACE
-from . import audiobooks, out_of_sight, video_names, video_sub_files
+from . import audiobooks, moved_rows, out_of_sight, video_names, video_sub_files
 from .video_names import clean_name, dump_name_hints  # noqa: F401 - clean_name: the podcasts read their names with it
 
 log = logging.getLogger(__name__)
@@ -1147,6 +1147,21 @@ def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
         return _scan_root(db, library, *args, **kwargs)
 
 
+def _stamp_and_files(course: Course) -> tuple[str, set[moved_rows.File]]:
+    return course_stamp(course), {(course.rel(x.path), x.stat.st_size, int(x.stat.st_mtime)) for x in course.lessons
+                                  if x.stat.st_size}
+
+
+def _files_of_rows(db: Session, course_ids: Collection[int]) -> dict[int, set[moved_rows.File]]:
+    out: dict[int, set[moved_rows.File]] = {}
+    for course_id, rel, size, mtime in db.execute(
+            select(VideoLesson.course_id, VideoLesson.rel_path, VideoLesson.size, VideoLesson.mtime)
+            .join(VideoCourse, VideoCourse.id == VideoLesson.course_id).where(VideoCourse.missing.is_(True))):
+        if size and course_id in course_ids:
+            out.setdefault(course_id, set()).add((rel, size, int(mtime)))
+    return out
+
+
 def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
               force: bool = False, roots: list[Path] | None = None) -> dict:
     """New, changed and gone courses under ``root`` (a video library, or Dump/Videos; ``roots``: every video folder
@@ -1186,9 +1201,13 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
             row.missing = True
             stats["missing"] += 1
     db.commit()
+    now = time.time()
+    # moved or renamed outside the app: the row goes along
+    again = moved_rows.rows_at(db, VideoCourse, library, (
+        c for c in found_courses if str(c.path) not in known and not out_of_sight.beside(str(c.path), unseen)
+        and not any(still_being_written(x.stat, now, empty=False) for x in c.lessons)), _stamp_and_files, _files_of_rows)
     changed: list[int] = []
     thumbs = False  # frame thumbnails missing somewhere: one background job after the scan
-    now = time.time()
     # read once, for the first new or changed Dump course
     authors = functools.lru_cache(lambda: known_authors(db) if library.is_dump else video_names.NOBODY)
     for i, course in enumerate(found_courses, 1):
@@ -1211,9 +1230,8 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
             stamp = course_stamp(course)
             if row is not None and row.stamp == stamp and not row.missing and not force and row.read_rules >= READ_RULES:
                 continue
-            if row is None:  # moved or renamed outside the app: the same files under a missing row keep its id
-                row = db.scalar(select(VideoCourse).where(VideoCourse.missing.is_(True), VideoCourse.trashed.is_(False),
-                                                          VideoCourse.stamp == stamp).limit(1))
+            if row is None:
+                row = again.get(str(course.path))
                 if row is not None:
                     log.info("Video course re-attached: %s -> %s", row.path, course.path)
                     row.path, row.library_id, row.missing = str(course.path), library.id, False
@@ -1224,7 +1242,7 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
                         store_cover(row, None)  # the placeholder is drawn from the title and author
                     row.updated_at = utcnow()
                     db.commit()
-                    if not force and row.read_rules >= READ_RULES:
+                    if row.stamp == stamp and not force and row.read_rules >= READ_RULES:
                         changed.append(row.id)
                         continue
             if progress:
