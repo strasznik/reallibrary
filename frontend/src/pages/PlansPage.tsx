@@ -200,6 +200,11 @@ export function NewScopedPlan() {
     await run(async () => {
       setFound(await api.post<PlanCandidates>("/plans/candidates", { scope, name, kind }));
       setOff(new Set());
+      // the AI's tie-ins belong to the name they were asked for: another one starts without them
+      if (tieIns && (tieIns.name !== name.trim().replace(/\s+/g, " ") || tieIns.scope !== scope || tieIns.kind !== kind)) {
+        setTieId(null);
+        setOffMissing(new Set());
+      }
     });
     setBusy(false);
   };
