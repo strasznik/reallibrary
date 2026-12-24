@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from app.db import session_scope
-from app.models import Comic, OwnPlace, Series
+from app.models import Comic, Library, OwnPlace, Series, VideoCourse
 from app.services import own_files
 from app.services.library import cleanup_empty_series
 from tests.test_file_safety_0_26 import H
@@ -281,6 +281,31 @@ def test_stray_lesson_and_chapter_notes_are_listed_and_attached(libs):  # noqa: 
 
 
 # --- the "My notes" page -------------------------------------------------------------------------------------------
+
+def test_the_notes_of_a_removed_library_are_not_found_by_the_next_course_with_the_id(libs):  # noqa: F811
+    with session_scope() as db:
+        lib = Library(name="Ztest Own Removed", path=str(libs / "Ztest Own Removed"), kind="video")
+        db.add(lib)
+        db.flush()
+        rows = [VideoCourse(library_id=lib.id, path=f"{lib.path}/Course", title="Course"),
+                Comic(library_id=lib.id, path=f"{lib.path}/1.cbz", file_name="1.cbz", file_ext=".cbz", title="One")]
+        db.add_all(rows)
+        db.flush()
+        places = [OwnPlace(kind=kind, entity_id=row.id, path=f"{row.path} notes")
+                  for kind, row in zip(("video", "comic"), rows)]
+        db.add_all(places)
+        db.commit()
+        place_ids, row_ids = [p.id for p in places], [r.id for r in rows]
+        db.delete(lib)
+        db.commit()
+        db.expunge_all()  # the database deleted the rows, not the session
+        assert db.get(VideoCourse, row_ids[0]) is None and db.get(Comic, row_ids[1]) is None
+        for place_id, kind, row_id in zip(place_ids, ("video", "comic"), row_ids):
+            assert _place(db, kind, row_id) is None
+            place = db.get(OwnPlace, place_id)
+            assert place.kind == f"orphan-{kind}" and place.entity_id < 0
+            db.delete(place)
+
 
 def test_notes_page_lists_searches_and_reattaches_orphans(libs):  # noqa: F811
     s_id, ids, folder = _series_with(libs, "Ztest Own Page", numbers=(1, 2))
