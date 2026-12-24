@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 
 from .. import settings_store
 from ..models import (FMT_BOOK, KIND_BOOK, AuthorAlias, BookRename, Comic, IsbnCache, Library, OrganizeItem, Series,
-                      utcnow)
+                      tidy_name, utcnow)
 from . import series_row
 from .books import (_annas_archive, clean_book_title, cycle_pattern, file_stem, fix_mojibake, fold_chars, fold_words,
                     junk_meta_title, parse_book_filename, read_slug, slug_cycle, slug_like, spelled_like)
@@ -778,6 +778,7 @@ def rename(db: Session, comic: Comic, new: dict, *, by: str | None, owner: bool 
     from .filename_parser import series_key
     from .library import assign_series, cleanup_empty_series, lock, locked_fields, save_sidecar
 
+    new = new | {"series": tidy_name(new["series"])}  # as the comic stores it, or the undo takes it for another name
     row = BookRename(comic_id=comic.id, series_id=comic.series_id, old_title=comic.title,
                      old_series_name=comic.series_name, old_edition=comic.edition,
                      old_number=comic.number, old_number_value=comic.number_value, old_number_kind=comic.number_kind,
@@ -837,7 +838,8 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
     comic = db.get(Comic, row.comic_id)
     if comic is None:
         raise LookupError(NOT_FOUND)
-    if comic.title != row.new_title or comic.series_name != row.new_series_name:
+    named = tidy_name(row.new_series_name)
+    if comic.title != row.new_title or comic.series_name != named:
         raise ValueError(RENAMED_SINCE)
     comic.title, comic.edition = row.old_title, row.old_edition
     if comic.number != row.old_number and "number" not in locked_fields(comic):
@@ -869,7 +871,7 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
             other.title = old
             if more and "edition" not in locked_fields(other):
                 other.edition = more[0]
-        if len(more) > 1 and other is not None and other.book_id == comic.id and other.series_name == row.new_series_name \
+        if len(more) > 1 and other is not None and other.book_id == comic.id and other.series_name == named \
                 and "series_name" not in locked_fields(other):
             other.series_name = more[1]
             if "number" not in locked_fields(other):

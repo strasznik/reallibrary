@@ -522,6 +522,18 @@ def test_undo_of_an_in_place_rename_leaves_a_series_another_book_joined(rows, li
         assert db.get(Series, cb.series_id).description == "Zq the series B was alone in"
 
 
+@pytest.mark.parametrize("older", [False, True])
+def test_a_name_with_two_spaces_can_be_undone(rows, libs, older):  # noqa: F811
+    with session_scope() as db:
+        comic = db.get(Comic, _add(db, rows, libs, _books_lib(db, libs), "zqport.pdf", "zqport"))
+        row = book_titles.rename(db, comic, {"title": "Zqcichy  port", "series": "Zqcichy  port"}, by=None)
+        assert (comic.title, comic.series_name, comic.series.name) == ("Zqcichy  port", "Zqcichy port", "Zqcichy port")
+        if older:  # the name as a version before kept it
+            row.new_series_name = "Zqcichy  port"
+        book_titles.undo(db, row.id)
+        assert (comic.title, comic.series_name, comic.series.name) == ("zqport",) * 3
+
+
 @pytest.mark.parametrize("cycle_before", [False, True])
 def test_the_other_formats_follow_into_the_cycle_and_back(rows, libs, cycle_before):  # noqa: F811
     """A format that keeps the old wrong title as its series would take the book out of the cycle once it is the main one."""
