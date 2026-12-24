@@ -146,12 +146,19 @@ def _to_reading(db: Session, user: User, comic: Comic, pct: float, now) -> None:
                      at=now)
     p.percentage = pct
     p.location = None  # the browser's position (a CFI) gives way to the percentage
-    if pct >= DONE and not p.completed:
+    newly_done = pct >= DONE and not p.completed
+    if newly_done:
         p.completed, p.completed_at = True, now
     elif pct < DONE:
         p.completed = False
     p.updated_at = now
 
+    if pct >= DONE:
+        reading_log.finish_book(db, user.id, comic, now)
+    if newly_done:
+        from ..services import queue
+
+        queue.settle(db, user.id)  # a finished item leaves the read-later queue
 
 def _epoch(at) -> int:
     """0.45: stored times are naive UTC; ``timestamp()`` on them would read them as the server's local time."""

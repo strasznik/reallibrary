@@ -645,14 +645,8 @@ def save_progress(comic_id: PathId, body: ProgressIn, db: Session = Depends(get_
         p.completed_at = when
     p.completed = completed
     p.updated_at = when
-    if completed and comic.book_id:  # another format of a book read to the end: the book counts as read
-        book = db.get(ReadProgress, (user.id, comic.book_id))
-        if book is None:
-            book = ReadProgress(user_id=user.id, comic_id=comic.book_id, page=0)
-            db.add(book)
-        if not book.completed:
-            book.completed, book.completed_at = True, when
-            book.updated_at = max(book.updated_at or when, when)
+    if completed:
+        reading_log.finish_book(db, user.id, comic, when)
     if newly_done:
         from ..services import queue
 
