@@ -50,8 +50,9 @@ export default function Backups() {
         <div className="panel-title">{t("Database and settings backups")}</div>
         <p className="muted small">
           {t(
-            "A backup holds the database (reading progress, metadata, users) and settings — including the ComicVine key, so keep it safe. Comic files are not included.",
+            "A backup holds the database (reading progress, metadata, users), the settings — including the ComicVine key, so keep it safe — and the notes and subtitles kept in the data folder. Comic files are not included.",
           )}{" "}
+          {t("With in-place libraries, copy the folders “own” and “extras” of the data folder too: pictures and files added to notes, variant covers, found covers and extracted audio are only there.")}{" "}
           {t("New backups are restored to a temporary database and checked before rotation.")}{" "}
           {t("Last backup")}: {dateTime(s?.last_backup_at)}.
         </p>

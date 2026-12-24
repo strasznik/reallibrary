@@ -366,7 +366,8 @@ Each library has a mode, chosen in the setup wizard for the libraries it makes a
 - **Left in place**: the folder is only read. Nothing in it is created, renamed, moved, rewritten or deleted, whatever
   the other settings say; the folder may be read-only. What the app keeps (metadata, reading progress, your notes and
   their files, video subtitles, audiobook covers found online, variant covers, audio extracted from podcast videos)
-  lives in the database and the data folder, so keep backups on. **Remove** only hides an item (restore it from the
+  lives in the database and the data folder, so keep backups on and copy `data/own` and `data/extras` too: a backup
+  holds the notes and subtitles, not the other files ([Backups](#backups)). **Remove** only hides an item (restore it from the
   trash page), duplicates are reported and hidden, never moved. Not available there: the Dump as a target, uploads,
   Tidy up folders, renames and Restore original name, ComicInfo.xml writes, CBR to CBZ conversion, Replace file,
   moving items to another library and moving the library folder by the app. Changes made outside the app are noticed
@@ -477,6 +478,12 @@ to every 7 days, keeping the last 10. Restoring first creates a safety backup of
 copy of the database: they contain every API key you entered (ComicVine, Google Books, AI providers, web search, the
 mail server password), password hashes and device key hashes, so store them as privately as the data folder. Comic
 files are not part of the backup, and the sidecars next to them hold the metadata.
+
+The ZIP also holds the texts the app keeps in the data folder because their library is left in place: your notes and the
+subtitles made for video courses. A restore writes back the ones that are missing and never replaces a file. Not in it are
+the pictures and files you added to such notes (`data/own`) and the variant covers, covers found online and extracted
+audio of such libraries (`data/extras`): copy these two folders yourself. In libraries organised by the app all of this
+lies next to your files.
 
 ## Reading offline
 

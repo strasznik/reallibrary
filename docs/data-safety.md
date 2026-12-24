@@ -15,6 +15,8 @@
   temporary disk has no room for the trial, a new backup is kept without the badge and a restore stops. The badge
   records the last successful check for a given archive size and modification time. Recheck after transfer.
   Protect the archive like the live database. It includes credentials and excludes the collection itself.
+  Of the data folder it holds only texts (`backup.TEXTS`: notes, subtitles made for in-place courses). A restore
+  writes the missing ones, never over a file, and ignores every other path an uploaded ZIP names.
 - Database ids are given again after a delete. Never keep something under an id without a foreign key unless
   `services/left_behind.py` lets go of it. Folders of the data folder kept for a removed item move to
   `data/extras/removed`; nothing in them is deleted, and the user may.

@@ -1,9 +1,16 @@
-"""Backup & restore of the database and settings.
+"""Backup & restore of the database, the settings and the texts kept in the data folder.
 
 A backup is a ZIP with a consistent SQLite snapshot (online backup API),
 a readable ``settings.json`` and a manifest. Restoring copies the snapshot
 into the live database with the same API, so no files are swapped under
 running connections.
+
+The texts (``TEXTS``) are what a user wrote or paid for and no library folder
+holds: the notes of ``data/own`` and the subtitles the app made for courses of
+in-place libraries. A restore writes back those that are missing, never over a
+file and never outside the two folders, whatever paths the ZIP names. Pictures
+and files added to notes, found covers and extracted audio are not in it: they
+can be of any size (README and the Backups page name the folders to copy).
 
 Note: backups contain the ComicVine API key and password hashes.
 """
@@ -18,12 +25,17 @@ from contextlib import closing
 import tempfile
 import time
 import zipfile
+import zlib
+from collections.abc import Iterator
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ..config import APP_VERSION, get_config
 from ..db import create_schema, get_engine, session_scope
 from ..settings_store import all_settings, set_setting
+from . import atomic
+from .own_files import NAMES
+from .safe_move import rename_noreplace
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +43,11 @@ NAME_RE = re.compile(r"^(reallibrary|realcomics)-backup-[\w.-]+\.zip$")
 DB_MEMBERS = ("reallibrary.db", "realcomics.db")  # the second: backups made under the app's old name
 APP_NAMES = ("RealLibrary", "RealComics")
 PART_SUFFIX = ".part"
+# the texts in a backup, by the folder of the data folder: a name directly in an item's folder tree
+ITEM = r"[a-z_]{1,20}-\d{1,18}(?: \(\d+\))?"
+TEXTS = {"own": re.compile(rf"{ITEM}/(?:.+/)?(?:{'|'.join(re.escape(n.note) for n in NAMES.values())})"),
+         "extras": re.compile(r"video-\d{1,18}/(?:.+/)?[^/.][^/]*\.srt")}
+TEXT_MAX = 16 * 1024 * 1024  # one text; a note has at most 400,000 characters
 STALE_PART_S = 24 * 3600
 
 
@@ -103,6 +120,8 @@ def verify_backup(path: Path, *, remember: bool = True) -> None:
                     if not isinstance(json.loads(archive.read("settings.json")), dict):
                         raise ValueError("Invalid backup settings")
                 archive.extract(member, tmp)  # fixed member names, verified CRC
+                for info, _folder, _rel in _texts_in(archive):
+                    archive.read(info)
             with closing(sqlite3.connect(Path(tmp) / member)) as src, \
                     closing(sqlite3.connect(Path(tmp) / "trial.db")) as trial:
                 src.execute("PRAGMA trusted_schema=OFF")
@@ -112,7 +131,7 @@ def verify_backup(path: Path, *, remember: bool = True) -> None:
                 if not {"users", "libraries", "settings", "comics"} <= names or \
                         trial.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     raise ValueError("Backup verification failed")
-    except (sqlite3.DatabaseError, zipfile.BadZipFile) as exc:
+    except (sqlite3.DatabaseError, zipfile.BadZipFile, zlib.error) as exc:
         if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
             raise NoRoom(NO_ROOM) from exc
         raise ValueError("Backup verification failed") from exc
@@ -124,6 +143,71 @@ def verify_backup(path: Path, *, remember: bool = True) -> None:
         raise ValueError("Backup changed during verification")
     if remember:
         _remember(path, stamp)
+
+
+# --- the texts of the data folder ---------------------------------------------------------------------------------------
+
+def _texts() -> Iterator[tuple[str, Path]]:
+    """(name in the ZIP, file) of every text to keep."""
+    data = get_config().data_dir
+    for folder, wanted in TEXTS.items():
+        for dirpath, dirs, names in os.walk(data / folder):
+            dirs.sort()
+            for name in sorted(names):
+                path = Path(dirpath) / name
+                rel = path.relative_to(data / folder).as_posix()
+                if wanted.fullmatch(rel) and path.is_file() and path.stat().st_size <= TEXT_MAX:
+                    yield f"{folder}/{rel}", path
+
+
+def _write_texts(zf: zipfile.ZipFile) -> int:
+    n = 0
+    for name, path in _texts():
+        try:
+            data = path.read_bytes()
+        except OSError as exc:  # deleted this moment, or not readable: the rest of the backup is worth more
+            log.warning("Not in the backup: %s (%s)", path, exc)
+            continue
+        zf.writestr(name, data)
+        n += 1
+    return n
+
+
+def _texts_in(zf: zipfile.ZipFile) -> Iterator[tuple[zipfile.ZipInfo, str, PurePosixPath]]:
+    """(entry, folder, path in it) of the texts. Any other entry of the ZIP is not looked at: a name with "..", an
+    absolute one, another folder, another kind of file."""
+    for info in zf.infolist():
+        folder, _, rel = info.filename.partition("/")
+        path = PurePosixPath(rel)
+        if folder in TEXTS and TEXTS[folder].fullmatch(rel) and "\\" not in rel and info.file_size <= TEXT_MAX \
+                and path.as_posix() == rel and ".." not in path.parts:
+            yield info, folder, path
+
+
+def _restore_texts(zf: zipfile.ZipFile) -> int:
+    """The texts missing from the data folder written back. Returns how many."""
+    n = 0
+    for info, folder, rel in _texts_in(zf):
+        root = get_config().data_dir / folder
+        target = root / rel
+        try:
+            if os.path.lexists(target):
+                continue
+            if root.resolve() not in target.parent.resolve().parents:
+                log.warning("Not restored, a link leads out of the data folder: %s", target)
+                continue
+            data = zf.read(info)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part = atomic.temp_name(target.with_name("text"))
+            try:
+                part.write_bytes(data)
+                rename_noreplace(part, target)
+            finally:
+                part.unlink(missing_ok=True)
+            n += 1
+        except (OSError, zipfile.BadZipFile, zlib.error) as exc:  # one text must not stop the restore of the database
+            log.warning("Not restored: %s (%s)", target, exc)
+    return n
 
 
 def delete_backup(path: Path) -> None:
@@ -154,6 +238,7 @@ def create_backup(label: str = "") -> Path:
             with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as zf:
                 zf.write(snap, "reallibrary.db")
                 zf.writestr("settings.json", json.dumps(settings, ensure_ascii=False, indent=2))
+                _write_texts(zf)
                 zf.writestr("manifest.json", json.dumps(manifest, indent=2))
             with open(part, "rb") as fh:
                 os.fsync(fh.fileno())
@@ -221,6 +306,10 @@ def restore_backup(path: Path) -> None:
             engine.dispose()
         finally:
             src.close()
+        with zipfile.ZipFile(path) as zf:
+            texts = _restore_texts(zf)
+        if texts:
+            log.info("Restored %d notes and subtitles that were missing from the data folder", texts)
     create_schema()  # backups from older versions get new tables
     from . import dump_cache, home_cache, item_search
 

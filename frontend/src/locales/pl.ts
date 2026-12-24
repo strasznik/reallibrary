@@ -538,8 +538,10 @@ export const pl: Record<string, string> = {
     "Odtwarzam kopię — po zakończeniu może być potrzebne ponowne zalogowanie.",
   "Backup uploaded — you can restore it now": "Wgrano kopię — możesz ją teraz odtworzyć",
   "Database and settings backups": "Kopie zapasowe bazy i ustawień",
-  "A backup holds the database (reading progress, metadata, users) and settings — including the ComicVine key, so keep it safe. Comic files are not included.":
-    "Kopia zawiera bazę (postęp czytania, metadane, użytkownicy) i ustawienia — także klucz ComicVine, więc przechowuj ją bezpiecznie. Pliki komiksów nie są kopiowane.",
+  "A backup holds the database (reading progress, metadata, users), the settings — including the ComicVine key, so keep it safe — and the notes and subtitles kept in the data folder. Comic files are not included.":
+    "Kopia zawiera bazę (postęp czytania, metadane, użytkownicy), ustawienia — także klucz ComicVine, więc przechowuj ją bezpiecznie — oraz notatki i napisy trzymane w folderze danych. Pliki komiksów nie są kopiowane.",
+  "With in-place libraries, copy the folders “own” and “extras” of the data folder too: pictures and files added to notes, variant covers, found covers and extracted audio are only there.":
+    "Gdy masz biblioteki na miejscu, skopiuj też foldery „own” i „extras” z folderu danych: tylko tam są obrazki i pliki dodane do notatek, okładki wariantowe, znalezione okładki i wyodrębnione audio.",
   "Last backup": "Ostatnia kopia",
   "Back up now": "Utwórz kopię teraz",
   // the admins' banner of external services with problems (components/ServiceAlerts.tsx, serviceAlerts.ts)

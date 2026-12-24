@@ -67,5 +67,6 @@ automatically at start-up; take a backup first (Admin -> System -> Backups, or c
 ## Backups
 
 Admin -> System -> Backups creates them (and automatically every 7 days by default). They are ZIP files in
-`data/backups/`; copy that folder off the server from time to time. They hold the database and settings, not
-the comic files.
+`data/backups/`; copy that folder off the server from time to time. They hold the database, the settings, and the notes
+and subtitles kept in the data folder; not the comic files. With libraries left in place copy `data/own` and
+`data/extras` too: the pictures and files of your notes, variant covers, found covers and extracted audio are only there.
