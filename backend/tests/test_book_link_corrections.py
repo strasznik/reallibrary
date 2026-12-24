@@ -330,11 +330,14 @@ def test_one_book_in_two_series_is_no_cycle(shelf):
 
 def test_a_cycle_is_joined_and_parted(shelf):
     one, two = _two_series(shelf)
+    two.book_total, two.book_total_source, two.universe_ai = 9, "owner", "Zorvo"
+    shelf.db.flush()
     before = shelf.rows()
     (fix,) = shelf.found("cycle_together")
     assert fix.new == {"joined": f"Zorvo Saga: Winter Gardens (#{two.id})"}
     done = shelf.apply("cycle_together", fix)
     assert len(list(shelf.db.scalars(select(Comic).where(Comic.series_id == one.id)))) == 3
+    assert (one.book_total, one.book_total_source) == (9, "owner")  # the count of volumes goes along
     assert not shelf.found("cycle_together")
     shelf.undo("cycle_together", done)
     assert shelf.rows() == before
