@@ -117,7 +117,10 @@ for (const [a, b] of lost) assert.ok(!o.sameNote(a, b), `lost: ${JSON.stringify(
 // 0.90: "Open link" opens web addresses and the app's own files only
 assert.equal(o.openableLink("https://e.com/x"), "https://e.com/x");
 assert.equal(o.openableLink("HTTP://e.com"), "HTTP://e.com");
-assert.equal(o.openableLink("/api/own/comic/3/file/Pliki/a.pdf"), "/api/own/comic/3/file/Pliki/a.pdf");
+for (const kind of ["comic", "series", "video", "article", "watch_later"]) {
+  const own = `/api/own/${kind}/3/file/Pliki/a.pdf`;
+  assert.equal(o.openableLink(own), own);
+}
 for (const bad of ["javascript:alert(1)", "data:text/html,x", "/api/admin", "file:///etc/passwd", "", null]) {
   assert.equal(o.openableLink(bad), null, String(bad));
 }

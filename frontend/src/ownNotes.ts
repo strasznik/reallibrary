@@ -222,7 +222,7 @@ export function openableLink(href: string | null | undefined): string | null {
   if (!href) return null;
   const h = href.trim();
   if (/^https?:\/\//i.test(h)) return h;
-  if (/^\/api\/own\/(video|series|comic)\/\d+\/file\//.test(h)) return h;
+  if (/^\/api\/own\/(video|series|comic|article|watch_later)\/\d+\/file\//.test(h)) return h;
   return null;
 }
 
