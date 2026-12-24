@@ -288,6 +288,23 @@ def test_volumes_ranges_and_missing():
     assert [(p["number"], p["source"]) for p in ph] == [("2", "gap"), ("3", "gap"), ("5", "total"), ("6", "total")]
 
 
+def test_missing_volumes_make_sense():
+    def missing(numbers, total=None, titles=()):
+        books = [Comic(number=n, title=f"Part {i}") for i, n in enumerate(numbers)] + [Comic(title=t) for t in titles]
+        return book_cycles.missing(Series(name="Winter Gardens", book_total=total), books)
+
+    # one book numbered 227 does not miss 226 others; a cycle's volume 3, or a known total, does
+    assert missing(["227"]) == [] and missing(["227", "229"]) == [228] and missing([]) == []
+    assert missing(["3"]) == [1, 2] and missing(["11"], total=12) == [*range(1, 11), 12]
+    assert missing(["12", "13", "15"]) == [*range(1, 12), 14]
+    # the first volume is often named like the cycle, without a number
+    assert missing(["3"], titles=["Winter gardens"]) == [2]
+    assert missing([], total=3, titles=["Winter Gardens"]) == [2, 3]
+    assert missing(["3"], titles=["Winter Gardens: a Guide"]) == [1, 2]
+    s = Series(name="Winter Gardens", book_total=3)
+    assert book_cycles.view(s, [Comic(id=1, title="Winter Gardens"), Comic(id=2, number="2", title="Snow")], {})["owned"] == 2
+
+
 def test_cycle_order_next_unread_and_stand_in():
     s = Series(name="Zz Saga")
     books = [Comic(id=10, number="3", title="C"), Comic(id=11, number="1", title="A"), Comic(id=12, number="2", title="B")]
