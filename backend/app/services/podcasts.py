@@ -803,12 +803,12 @@ def recover_moves(db: Session) -> int:
 
 def destination(db: Session, p: Podcast, title: str | None = None) -> Path | None:
     """Where an accept puts a Dump podcast: ``<podcast library>/<Title>`` (one folder per podcast)."""
-    from .organizer import _safe_component
+    from .organizer import safe_folder
 
     lib = podcast_library(db)
     if lib is None:
         return None
-    return Path(lib.path) / _safe_component(title or p.title or Path(p.path).name or "Untitled")
+    return Path(lib.path) / safe_folder(title or p.title or Path(p.path).name or "Untitled")
 
 
 def accept(db: Session, p: Podcast) -> Podcast:

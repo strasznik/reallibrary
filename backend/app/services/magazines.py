@@ -1487,9 +1487,9 @@ def _padded(number: str) -> str:
 def folder_parts(comic: Comic) -> list[str]:
     """The folders of a library issue under its Magazines library, as ``destination`` lays them out: ``<Title>/<Year>``,
     ``<Title>/Specials`` or ``<Title>`` (no year). Used by "Tidy up folders" so it keeps the magazine layout."""
-    from .organizer import _safe_component
+    from .organizer import safe_folder
 
-    title = _safe_component(comic.series_name or "Unknown Magazine")
+    title = safe_folder(comic.series_name or "Unknown Magazine")
     if comic.special:
         return [title, SPECIALS_DIR]
     if comic.year:
@@ -1502,9 +1502,10 @@ def destination(library: Library, item: OrganizeItem, comic: Comic, db: Session 
     ``<Title>/<Title> <NNN>.<ext>``. Another format of an issue the library has already (same
     magazine and number, the same year when both say one) takes that issue's folder and name, so the two are one
     item even when only one of the names gave the month ("lm249_epub.epub" next to "Linux Magazine 249 (2024-05)")."""
-    from .organizer import _safe_component, safe_file_name
+    from .organizer import _safe_component, safe_file_name, safe_folder
 
     title = _safe_component(item.series or comic.series_name or "Unknown Magazine")
+    folder = safe_folder(title)
     ext = comic.file_ext or Path(comic.file_name).suffix
     if db is not None and not comic.special and (same := _same_issue(db, library, item, comic)) is not None:
         from .books import file_stem
@@ -1515,10 +1516,10 @@ def destination(library: Library, item: OrganizeItem, comic: Comic, db: Session 
                          item.title if comic.special or not item.number else None, comic.edition)
     name = safe_file_name(stem, ext)
     if comic.special:
-        return Path(library.path, title, SPECIALS_DIR, name)
+        return Path(library.path, folder, SPECIALS_DIR, name)
     if item.year:
-        return Path(library.path, title, str(item.year), name)
-    return Path(library.path, title, name)
+        return Path(library.path, folder, str(item.year), name)
+    return Path(library.path, folder, name)
 
 
 def _same_issue(db: Session, library: Library, item: OrganizeItem, comic: Comic) -> Comic | None:

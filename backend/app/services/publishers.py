@@ -254,9 +254,9 @@ def calm(name: str) -> str:
 
 
 def _folder(name: str) -> str:
-    from .organizer import _safe_component
+    from .organizer import safe_folder
 
-    return _safe_component(name)
+    return safe_folder(name)
 
 
 def _move_folder(db: Session, comic: Comic, new_top: str, moves: list) -> bool:

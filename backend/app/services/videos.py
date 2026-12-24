@@ -1401,12 +1401,12 @@ def recover_moves(db: Session) -> int:
 
 
 def destination(db: Session, c: VideoCourse, author: str | None = None, title: str | None = None) -> Path | None:
-    from .organizer import _safe_component
+    from .organizer import safe_folder
 
     lib = video_library(db)
     if lib is None:
         return None
-    return Path(lib.path) / _safe_component(author or c.author or UNKNOWN_AUTHOR) / _safe_component(
+    return Path(lib.path) / safe_folder(author or c.author or UNKNOWN_AUTHOR) / safe_folder(
         title or c.title or Path(c.path).stem or "Untitled")
 
 

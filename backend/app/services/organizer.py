@@ -281,6 +281,13 @@ def _safe_component(text: str, reserve: int = 0) -> str:
     return fit_name(text, "", limit=NAME_MAX_BYTES - reserve) if text else "_"
 
 
+def safe_folder(text: str) -> str:
+    """One folder name (``_safe_component``) the scans go into (``scanner.seen_folder``)."""
+    from .scanner import seen_folder
+
+    return seen_folder(_safe_component(text))
+
+
 def safe_file_name(stem: str, ext: str) -> str:
     """A file name from a template: the stem fits with the extension, a " (n)" for a taken name and the sidecar's
     suffix in NAME_MAX_BYTES."""
@@ -367,7 +374,7 @@ def build_destination(db: Session, item: OrganizeItem, comic: Comic) -> Path | N
         "title": _safe_component(item.title) if item.title else "",
     }
     folder = render_template(s["folder_template"], values)
-    folder_parts = [_safe_component(p) for p in folder.split("/") if p.strip()]
+    folder_parts = [safe_folder(p) for p in folder.split("/") if p.strip()]
     if s.get("rename_files"):
         template = s["file_template_manga"] if library.kind == KIND_MANGA else s["file_template_comic"]
         name = safe_file_name(render_template(template, values), comic.file_ext)

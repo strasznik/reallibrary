@@ -180,12 +180,12 @@ def _free_folder(folder: Path) -> Path:
 def destination(db: Session, members: list[Comic], dump: Library) -> Path:
     """The folder the item's files go to (see the module's text)."""
     from .books import file_stem
-    from .organizer import _safe_component
+    from .organizer import safe_folder
 
     main = members[0]
     folder = hint_folder(dump, main.library.kind)
     if len(members) > 1:
-        folder = _free_folder(folder / (_safe_component(file_stem(main.file_name)) or "Book"))
+        folder = _free_folder(folder / (safe_folder(file_stem(main.file_name)) or "Book"))
     return folder
 
 

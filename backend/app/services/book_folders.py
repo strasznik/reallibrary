@@ -67,7 +67,7 @@ def folder_parts(db: Session, *, author: str, series: str | None, title: str | N
                  publisher: str | None = None) -> list[str]:
     """The folders below the library for a book (``series`` empty or only the title: the single template)."""
     from .book_cycles import stand_in
-    from .organizer import _safe_component, render_template
+    from .organizer import _safe_component, render_template, safe_folder
 
     cycle, single = templates(db)
     in_cycle = bool((series or "").strip()) and not stand_in(series, title)
@@ -82,7 +82,7 @@ def folder_parts(db: Session, *, author: str, series: str | None, title: str | N
         "publisher": _safe_component(publisher) if publisher else "",
     }
     folder = render_template(template, values)
-    return [_safe_component(p) for p in folder.split("/") if p.strip()] or [values["author"]]
+    return [safe_folder(p) for p in folder.split("/") if p.strip()] or [safe_folder(values["author"])]
 
 
 def for_comic(db: Session, comic: Comic) -> list[str]:

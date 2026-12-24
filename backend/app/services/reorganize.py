@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 
 
 def _folder_parts(db: Session, comic: Comic, template: str) -> list[str]:
-    from .organizer import UNKNOWN_PUBLISHER, _safe_component, render_template
+    from .organizer import UNKNOWN_PUBLISHER, _safe_component, render_template, safe_folder
     from .publishers import canonical
 
     series = comic.series.name if comic.series is not None else (comic.series_name or Path(comic.file_name).stem)
@@ -47,7 +47,7 @@ def _folder_parts(db: Session, comic: Comic, template: str) -> list[str]:
         "title": _safe_component(comic.title) if comic.title else "",
     }
     folder = render_template(template, values)
-    return [_safe_component(p) for p in folder.split("/") if p.strip()]
+    return [safe_folder(p) for p in folder.split("/") if p.strip()]
 
 
 class _Folders(NamedTuple):
