@@ -46,10 +46,10 @@ def _words(text: str) -> list[str]:
 def _says_how(text: str) -> bool:
     """A bracket that says how the file was made or what it holds: no tag of anybody."""
     from .data_lists import shipped, source_tags
-    from .language import ALIASES
+    from .language import from_name
 
     markers, sources = shipped("release_markers"), source_tags()
-    return all(_NUMBER.fullmatch(w) or w in markers or w in ALIASES for w in _words(text)) \
+    return all(_NUMBER.fullmatch(w) or w in markers or from_name(f"({w})") for w in _words(text)) \
         or sources.is_edition(text) or any(p.search(text) for p in sources.patterns)
 
 
