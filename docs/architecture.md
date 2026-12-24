@@ -472,6 +472,12 @@ Reading and devices:
   interface's endpoint.
 - `services/offline.py` + `frontend/src/offline.ts` - "Download to browser" (IndexedDB, 8 MB chunks, pages sliced from
   the stored ZIP; the progress queue is `frontend/src/progressQueue.ts`); `frontend/public/sw.js` keeps the app shell (HTTPS only).
+  With something downloaded the app waits four seconds for a server that does not answer (`frontend/src/patience.ts`).
+- **The place in an item** has one rule for every reader and player: `frontend/src/placeKeeper.ts` (where to start, when a
+  place is saved, another device that got further), `usePlace.ts` around it; `services/reading_places.py` on the server.
+  A live save names the time stamp of the place it started from (`based_on`); when the stored place is newer the save is
+  not taken and the reader asks. Clients that do not send the field (OPDS, KOSync, CrossPoint, the offline queue, which
+  sends an age) save as before.
 - Reader preload: past 80 % the next item is prepared (`?preload=1`), one at a time, yielding the extraction gate.
 
 ## Frontend map

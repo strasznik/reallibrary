@@ -1,5 +1,5 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, lazy, Suspense, useContext, useEffect } from "react";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { createContext, lazy, Suspense, useContext, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { api, UNAUTHORIZED_EVENT, type AuthStatus, type User } from "./api";
 import { t, useLang } from "./i18n";
@@ -18,6 +18,7 @@ import TagsPage, { TagPage } from "./pages/TagsPage";
 import OfflinePage from "./pages/OfflinePage";
 import * as offline from "./offline";
 import * as audioOffline from "./audioOffline";
+import { answerWithin, serverGone } from "./patience";
 import { setInstancePalette } from "./theme";
 
 // 0.36: pages most visits never open are chunks of their own, loaded on first use (the main script was 849 KB).
@@ -60,6 +61,25 @@ export function flushOfflineQueues(): void {
   });
 }
 
+async function downloaded() {
+  const [comics, audiobooks] = await Promise.all([
+    offline.list().catch(() => []),
+    audioOffline.list().catch(() => []),
+  ]);
+  return { comics, audiobooks };
+}
+
+/** Who is signed in. As the app starts with something downloaded to this browser, it waits only a moment for a server
+ *  that does not answer (patience.ts) and shows what is downloaded; an answer that comes later is taken all the same. */
+async function loadStatus(qc: QueryClient): Promise<AuthStatus> {
+  const asked = api.get<AuthStatus>("/auth/status");
+  if (qc.getQueryData(["auth"])) return asked;
+  asked.catch(() => undefined); // looked at below
+  const { comics, audiobooks } = await downloaded();
+  if (!comics.length && !audiobooks.length) return asked;
+  return answerWithin(asked, (late) => qc.setQueryData(["auth"], late));
+}
+
 export function preloadReader(): void {
   void loadReadRoute().catch(() => undefined); // no server: the reader is whatever this tab already has
 }
@@ -68,10 +88,7 @@ export function preloadReader(): void {
  *  service worker keeps a chunk only once it was fetched. With an EPUB or an audiobook stored on this device they are
  *  fetched at idle time too, so the stored copy still opens after a release without a network. */
 export async function preloadOfflineChunks(): Promise<void> {
-  const [comics, audiobooks] = await Promise.all([
-    offline.list().catch(() => []),
-    audioOffline.list().catch(() => []),
-  ]);
+  const { comics, audiobooks } = await downloaded();
   const loads: Promise<unknown>[] = [];
   if (comics.some((c) => offline.isEpubBook(c.detail))) loads.push(import("./pages/BookReader"));
   if (audiobooks.length) loads.push(loadAudiobookPage());
@@ -92,7 +109,7 @@ export default function App() {
   const [lang] = useLang(); // re-render everything when the language changes
   const { data: status, isLoading, error, dataUpdatedAt: statusAt } = useQuery({
     queryKey: ["auth"],
-    queryFn: () => api.get<AuthStatus>("/auth/status"),
+    queryFn: () => loadStatus(qc),
     staleTime: 60_000,
     refetchInterval: (q) => q.state.data?.maintenance ? 5000 : false,
     networkMode: "always",
@@ -143,12 +160,17 @@ export default function App() {
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, [qc]);
 
-  // no connection to the server: what was downloaded to this browser is still readable
-  if (!status && error instanceof TypeError) {
+  // no connection to the server: what was downloaded to this browser is still readable. While the server is asked
+  // again that stays on the screen, and an item opened from there stays open when the server answers.
+  const [alone, setAlone] = useState(false);
+  const itemOpen = /^\/(read|audiobook)\//.test(location.pathname);
+  const withoutServer = status ? alone && itemOpen : serverGone(error) || (alone && isLoading);
+  if (withoutServer !== alone) setAlone(withoutServer);
+  if (withoutServer) {
     return (
       <Routes>
         <Route path="/read/:id" element={<ChunkErrorBoundary resetKey={location.pathname}><Suspense fallback={<PageLoading />}><ReadRoute /></Suspense></ChunkErrorBoundary>} />
-        <Route path="/audiobook/:id" element={<OfflineAudiobook />} />
+        <Route path="/audiobook/:id" element={<OfflineAudiobook connected={!!status} />} />
         <Route
           path="*"
           element={
@@ -274,17 +296,19 @@ function SeriesRoute() {
 }
 
 /** an audiobook stored on this device, played without the server (the offline shell has no user yet). */
-function OfflineAudiobook() {
+function OfflineAudiobook({ connected }: { connected: boolean }) {
   const location = useLocation();
   const qc = useQueryClient();
   return (
     <div className="offline-shell">
-      <div className="offline-banner">
-        {t("No connection to the server — showing what is downloaded to this browser.")}{" "}
-        <button className="btn btn-small" onClick={() => qc.invalidateQueries({ queryKey: ["auth"] })}>
-          {t("Try again")}
-        </button>
-      </div>
+      {!connected && (
+        <div className="offline-banner">
+          {t("No connection to the server — showing what is downloaded to this browser.")}{" "}
+          <button className="btn btn-small" onClick={() => qc.invalidateQueries({ queryKey: ["auth"] })}>
+            {t("Try again")}
+          </button>
+        </div>
+      )}
       <UserContext.Provider value={{ id: 0, username: "", is_admin: false }}>
         <ChunkErrorBoundary resetKey={location.pathname}>
           <Suspense fallback={<PageLoading />}>

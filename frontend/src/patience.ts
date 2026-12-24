@@ -5,6 +5,12 @@
  */
 export const PATIENCE_MS = 4000;
 
+/** The server is not there: no connection, no answer in time, or its proxy says so. */
+export function serverGone(err: unknown): boolean {
+  const status = (err as { status?: unknown } | null)?.status;
+  return err instanceof TypeError || status === 502 || status === 503 || status === 504;
+}
+
 /** The answer when it comes in time, else a TypeError like the one of a failed connection. An answer that comes after
  *  that goes to `late`. */
 export function answerWithin<T>(asked: Promise<T>, late?: (value: T) => void, ms = PATIENCE_MS): Promise<T> {

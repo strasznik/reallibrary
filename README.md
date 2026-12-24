@@ -131,7 +131,8 @@ player and an honest picture of what you own, *without ever taking anything away
 
 - **Tablet reader:** single page, double page, vertical (webtoon); swipe, tap zones, pinch and double-tap zoom,
   fullscreen, right to left for manga, keyboard shortcuts (`?`). Installable as a PWA.
-- **Reading state per user:** progress in percent, continue reading, start over, next up.
+- **Reading state per user:** progress in percent, continue reading, start over, next up. An item left open on one
+  device asks when you read on in it on another: go there, or stay.
 - **Home shelves:** continue reading, *Finish these* (complete runs, one missing issue, ended series) and
   *Because you read*.
 - **Page previews** (optional, Admin → Look and reading, "Allow spoilers"): three inside pages of each comic and of a
