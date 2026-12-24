@@ -864,14 +864,15 @@ def finish_shelf(db: Session, user: User, limit: int = 20) -> list[dict]:
         comics = [c for c in by_series.get(s.id, []) if not c.special]
         if len(comics) < 2 or s.creative_json:  # (a creative run has a numbering per volume: not on this shelf)
             continue
-        numbers = series_coverage(s.name, comics, overlaps=False,
-                                  magazine=s.library is not None and s.library.kind == KIND_MAGAZINE)["numbers"]
+        cover = series_coverage(s.name, comics, overlaps=False,
+                                magazine=s.library is not None and s.library.kind == KIND_MAGAZINE)
+        numbers = cover["numbers"]
         if len(numbers) < 2:
             continue
-        missing = [n["n"] for n in numbers if n["status"] == "missing"]
+        missing = [n["n"] for n in numbers if n["status"] == "missing"]  # (a long gap is one entry)
         try:
-            first, last = int(float(numbers[0]["n"])), int(float(numbers[-1]["n"]))
-        except ValueError:
+            first, last = int(cover["min"]), int(cover["max"])
+        except (TypeError, ValueError):  # a magazine whose numbers start again every year; nothing from #1 on
             continue
         # ComicVine counts the volumes of a manga, this map its chapters: nothing to compare
         total = s.cv_issue_count if s.library is None or s.library.kind != KIND_MANGA else None
@@ -880,7 +881,7 @@ def finish_shelf(db: Session, user: User, limit: int = 20) -> list[dict]:
                 status = "complete"
             else:
                 continue  # no gaps, but ComicVine does not say the run is over (or is unknown)
-        elif len(missing) == 1 and len(numbers) >= 3:
+        elif cover["stats"]["missing"] == 1 and len(numbers) >= 3:
             status = "one_gap"
         elif total and last >= total:
             status = "ended"

@@ -295,3 +295,10 @@ def test_the_list_of_a_series_carries_the_range(libs):  # noqa: F811
         item.number = "2"
         assert _item_dict(item, ten)["number_last"] is None
         assert json.loads(ten.locked_fields_json or "[]") == []
+
+
+def test_gaps_are_stretches():
+    assert number_range.gaps({1, 2, 6}) == [(3, 5)]
+    assert number_range.gaps({4, 6}, 1) == [(1, 3), (5, 5)]
+    assert number_range.gaps([], 1) == [] and number_range.gaps({3}, 3) == []
+    assert number_range.gaps({1, 20230115}) == [(2, 20230114)]

@@ -136,3 +136,55 @@ def test_without_overlaps_only_the_statuses():
 def test_compress():
     assert compress([3, 1, 2, 5, 7.5, 8, 9, 2]) == ["1-3", "5", "7.5", "8-9"]
     assert compress([]) == []
+
+
+def _entries(cov):
+    return [(e["n"], e["status"], e.get("count", 1)) for e in cov["numbers"]]
+
+
+def test_a_huge_number_makes_no_list_of_everything_below_it():
+    """"Example Daily #20230115.cbz" next to "#1", "#2": one entry each, whatever the number is."""
+    for big in ("20230115", "999999999999", "10000"):
+        cov = series_coverage("Example Daily", [comic(1, "issue", "1"), comic(2, "issue", "3"), comic(3, "issue", big)])
+        assert _entries(cov) == [("1", "issue", 1), ("2", "missing", 1), ("3", "issue", 1), (big, "issue", 1)]
+        assert cov["stats"]["missing"] == 1 and cov["max"] == "3"
+    only = series_coverage("Example Daily", [comic(1, "issue", "20230115"), comic(2, "issue", "20230116")])
+    assert [e["n"] for e in only["numbers"]] == ["20230115", "20230116"] and only["stats"]["missing"] == 0
+    assert (only["min"], only["max"]) == ("20230115", "20230116")
+
+
+def test_a_long_gap_is_one_entry_of_the_map():
+    cov = series_coverage("Example Weekly", [comic(1, "issue", "1"), comic(2, "issue", "2300"), comic(3, "issue", "2302")])
+    assert _entries(cov) == [("1", "issue", 1), ("2–2299", "missing", 2298), ("2300", "issue", 1),
+                             ("2301", "missing", 1), ("2302", "issue", 1)]
+    assert cov["stats"]["missing"] == 2299 and cov["max"] == "2302"
+    short = series_coverage("Example Weekly", [comic(1, "issue", "1"), comic(2, "issue", "102")])
+    assert len(short["numbers"]) == 102  # a hundred cells are still cells
+
+
+def test_one_far_number_of_a_collected_list_stands_alone():
+    """A page number read as an issue, or "collecting #1-6 and #1000": nothing is missing in front of it."""
+    issues = [comic(n, "issue", str(n)) for n in range(1, 5)]
+    cov = series_coverage("Saga", [*issues, comic(10, "tpb", "1", [rng(1, 6), rng(7578, None)])])
+    assert [e["n"] for e in cov["numbers"]] == ["1", "2", "3", "4", "5", "6", "7578"]
+    assert cov["stats"]["missing"] == 0 and cov["max"] == "6"
+    assert cov["numbers"][-1]["collected_in"] == [10]
+    # not alone: a range, a file of that number, a number within reach of the others
+    for far in (comic(11, "tpb", "2", [rng(500, 505)]), comic(11, "issue", "500")):
+        assert series_coverage("Saga", [*issues, far])["stats"]["missing"] == 495
+    assert series_coverage("Saga", [*issues, comic(11, "tpb", "2", [rng(290, None)])])["stats"]["missing"] == 285
+    many = [comic(n, "issue", str(n)) for n in (150, 160)]
+    assert series_coverage("Saga", [*many, comic(11, "tpb", "2", [rng(400, None)])])["stats"]["missing"] == 397
+    # a list of single numbers only: the lowest one is the measure
+    alone = series_coverage("Saga", [comic(11, "tpb", "2", [rng(3, None), rng(5, None), rng(4000, None)])])
+    assert [e["n"] for e in alone["numbers"] if e["status"] != "missing"] == ["3", "5", "4000"]
+    assert alone["stats"]["missing"] == 3
+    one = series_coverage("Saga", [comic(11, "tpb", "2", [rng(1000, None)])])  # nothing to measure by: #1-999 no gap
+    assert [e["n"] for e in one["numbers"]] == ["1000"] and one["stats"]["missing"] == 0
+
+
+def test_annuals_numbered_by_their_years_miss_no_year():
+    cov = series_coverage("Example Hero Annual", [comic(1, "annual", "1995"), comic(2, "annual", "1998")])
+    assert _entries(cov) == [("1995", "issue", 1), ("1998", "issue", 1)] and cov["stats"]["missing"] == 0
+    cov = series_coverage("Example Hero Annual", [comic(1, "annual", "1"), comic(2, "annual", "3")])
+    assert [e["n"] for e in cov["numbers"] if e["status"] == "missing"] == ["2"]

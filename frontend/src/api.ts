@@ -812,7 +812,9 @@ export interface CoverageOverlap {
 
 export interface Coverage {
   numbers: {
+    /** the number, or a long gap as one entry ("26–2299", `count` numbers) */
     n: string;
+    count?: number;
     status: "issue" | "collected" | "both" | "missing";
     issue_ids: number[];
     collected_in: number[];

@@ -263,6 +263,7 @@ export default function CoveragePanel({
                 className={cx(
                   "cov-cell",
                   `cov-${e.status}`,
+                  (e.count ?? 1) > 1 && "cov-gap",
                   e.repeat && "cov-repeat",
                   picked === e.n && "cov-picked",
                 )}

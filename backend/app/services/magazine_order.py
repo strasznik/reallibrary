@@ -23,6 +23,7 @@ from collections.abc import Callable, Iterable
 from itertools import groupby
 
 from .magazines import ISO_DAY
+from .number_range import gaps
 
 _NUMBER = re.compile(r"0*(\d{1,5})(?:-0*(\d{1,5}))?[a-z]?", re.I)
 _LAST_WEEK = 53  # a higher number is no number within a year
@@ -149,15 +150,17 @@ def missing(name: str, issues: list) -> list[dict]:
 
     out: list[dict] = []
     for run, own in _owned(issues, numbering(issues)).items():
-        gaps = [n for n in range(min(own), max(own)) if n not in own]
+        holes = gaps(own)
+        count = sum(last - first + 1 for first, last in holes)
         year = run[1] if run and run[0] == YEAR else None
         volume = label(run) if run and run[0] == VOLUME else ""
         base = {"format": "issue", "run": str(run), "run_year": year}
-        if len(gaps) > MAX_SINGLE:
-            out.append(base | {"first": gaps[0], "last": gaps[-1], "count": len(gaps), "number": None, "query": name,
-                               "number_value": float(gaps[0]), "label": f"{volume}#{gaps[0]}–{gaps[-1]}", "source": "range"})
+        if count > MAX_SINGLE:
+            first, last = holes[0][0], holes[-1][1]
+            out.append(base | {"first": first, "last": last, "count": count, "number": None, "query": name,
+                               "number_value": float(first), "label": f"{volume}#{first}–{last}", "source": "range"})
             continue
-        for n in gaps:
+        for n in (n for first, last in holes for n in range(first, last + 1)):
             out.append(base | {"number": str(n), "number_value": float(n), "label": f"{volume}#{n}", "source": "gap",
                                "query": f"{name} {volume}#{n}" + (f" {year}" if year else "")})
     return out

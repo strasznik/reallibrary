@@ -2618,6 +2618,10 @@ textarea.mono {
   background: transparent;
   cursor: default;
 }
+/* a long gap is one cell ("26–2299") */
+.cov-cell.cov-gap {
+  grid-column: span 2;
+}
 .cov-bars {
   display: flex;
   gap: 2px;
