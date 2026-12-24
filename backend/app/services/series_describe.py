@@ -207,7 +207,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     chain_settings = settings_store.provider_chain(db, None, lang) if settings_store.enabled_ai_providers(db) else []
     chain = ProviderChain(chain_settings) if chain_settings else None
     ids = jobs.rest_only(params or {}, list(db.scalars(candidates_query().with_only_columns(Series.id))))
-    ids = ai_failures.ready(db, JOB, ids)
+    ids = ai_failures.ready(db, JOB, ids, ctx)
     tries = ai_failures.Tries(db, JOB, chain)
     db.commit()
     ctx.update(total=len(ids), progress=0)

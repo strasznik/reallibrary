@@ -51,8 +51,11 @@ def resting_ids(job: str):
     return select(cast(AiFailure.item, Integer)).where(AiFailure.job == job, AiFailure.until > utcnow())
 
 
-def ready(db: Session, job: str, items: list, key=str) -> list:
-    """The items of an automatic run: without the ones left alone, those that failed before at the end."""
+def ready(db: Session, job: str, items: list, ctx=None, *, key=str) -> list:
+    """The items of an automatic run: without the ones left alone, those that failed before at the end. A run the
+    user started (``ctx``; also "retry failed items") asks about them all."""
+    if user_started(ctx):
+        return list(items)
     until = dict(db.execute(select(AiFailure.item, AiFailure.until).where(AiFailure.job == job)).all())
     now = utcnow()
     kept = [x for x in items if (until.get(key(x)) or now) <= now]

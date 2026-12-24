@@ -166,7 +166,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     if owner:
         ids = [int(i) for i in params.get("author_ids") or [] if isinstance(i, int)]
     else:
-        ids = ai_failures.ready(db, JOB, jobs.rest_only(params, list(db.scalars(candidates_query()))))
+        ids = ai_failures.ready(db, JOB, jobs.rest_only(params, list(db.scalars(candidates_query()))), ctx)
     tries = ai_failures.Tries(db, JOB, chain)
     off = turned_off(db, ctx)
     db.commit()

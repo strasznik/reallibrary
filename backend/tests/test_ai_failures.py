@@ -201,6 +201,8 @@ def test_author_notes_count_every_question_and_leave_the_refused_alone(libs, mon
         assert author_bio.waiting_count(db) == 0
         author_bio.run(db, Ctx(), {"author_ids": [author.id], "owner": True})  # "Write with AI"
         assert len(asked) == 3 and author_bio.used_today(db) == 2
+        author_bio.run(db, Ctx(tier=2))  # "Retry failed items" of a background run
+        assert len(asked) == 4
         for a in (*others, author):
             a.bio_source = None if a is not author else "none"
 
@@ -229,9 +231,11 @@ def test_a_series_the_ai_cannot_describe_is_not_asked_every_minute(series, monke
     assert asked.count("Zz053 Plain") == 2 and asked.count("Zz053 Linked") == 1 and runs == 2
     with session_scope() as db:
         assert sd.status(db)["on"] is True
+        sd.run(db, Ctx(tier=2))  # "Retry failed items"
+        assert asked.count("Zz053 Plain") == 3
         assert sd.start(db) == 7  # the user's Start asks again
         sd.run(db, Ctx())
-    assert asked.count("Zz053 Plain") == 3
+    assert asked.count("Zz053 Plain") == 4
 
 
 def test_a_stopped_run_of_descriptions_counts_its_questions_and_waits(series, monkeypatch):  # noqa: F811
@@ -271,6 +275,9 @@ def test_one_refused_name_does_not_cost_the_other_frames_their_publisher(libs, m
         assert sorted(map(sorted, mine[1:])) == [["Pubrefused Saga"], ["Pubtogether Saga"]]
         with session_scope() as db:
             assert not dump_publishers.needs_work(db)
+            before = len(asked)
+            dump_publishers.run(db, Ctx(tier=2))  # "Retry failed items"
+            assert ["Pubrefused Saga"] in asked[before:]
     finally:
         with session_scope() as db:
             settings_store.set_setting(db, "ai_providers", [])
@@ -311,7 +318,9 @@ def test_a_refused_frame_is_checked_twice_then_left_alone(libs, run_ai, monkeypa
         db.commit()
         for _ in range(4):
             run_check.run_frames(db, Ctx())
-    assert run_ai["asked"].count("Refusal Grimx") == 2
+        assert run_ai["asked"].count("Refusal Grimx") == 2
+        run_check.run_frames(db, Ctx(tier=2))  # "Retry failed items"
+        assert run_ai["asked"].count("Refusal Grimx") == 3
 
 
 def test_the_web_check_comes_back_for_what_it_could_not_fill(libs, after_ban, monkeypatch):  # noqa: F811

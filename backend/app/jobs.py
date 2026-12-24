@@ -4020,8 +4020,7 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
         ai_order = ai_fill.metadata_order(db) == ai_fill.AI_FIRST
         # 0.52: a run that stepped aside for the user's AI request goes on with the comics it had left
         ids = rest_only(params, [c.id for c in db.scalars(ai_fill.candidates_query(auto_cv, ai_first))])
-        if not ai_failures.user_started(ctx):
-            ids = ai_failures.ready(db, "ai_fill", ids)  # refused twice: left alone for a month
+        ids = ai_failures.ready(db, "ai_fill", ids, ctx)  # refused twice: left alone for a month
         tries = ai_failures.Tries(db, "ai_fill", chain)
         ctx.update(total=len(ids))
         filled = unsure = failed = from_cv = cv_asked = cv_after = 0

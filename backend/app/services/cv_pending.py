@@ -141,8 +141,7 @@ def _run(db: Session, ctx) -> str:
     cv_key = settings_store.get_setting(db, "comicvine_api_key")
     cv = ComicVine(cv_key)  # automatic: refuses (ComicVineOff) when the switch went off meanwhile
     ids = list(db.scalars(waiting_query()))
-    if not ai_failures.user_started(ctx):
-        ids = ai_failures.ready(db, JOB, ids)  # refused twice: left alone for a month
+    ids = ai_failures.ready(db, JOB, ids, ctx)  # refused twice: left alone for a month
     ids = ids[:BATCH]
     tries = ai_failures.Tries(db, JOB, chain)
     off = ai_fill.turned_off(db, ctx)

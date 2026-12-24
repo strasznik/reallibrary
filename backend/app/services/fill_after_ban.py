@@ -249,8 +249,7 @@ def _run(db: Session, ctx) -> str:
         return f"Waiting: {REASONS[NO_WEB]}"
     chain = ProviderChain(chain_settings)
     ids = list(db.scalars(waiting_query()))
-    if not ai_failures.user_started(ctx):
-        ids = ai_failures.ready(db, JOB, ids)  # refused twice: left alone for a month
+    ids = ai_failures.ready(db, JOB, ids, ctx)  # refused twice: left alone for a month
     tries = ai_failures.Tries(db, JOB, chain)
     db.commit()
     ctx.update(total=len(ids), progress=0)

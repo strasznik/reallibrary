@@ -177,8 +177,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     vocab = book_types.vocabulary(db)
     # 0.53 on the 0.52 AI lane: a run that stepped aside (yield_point) goes on with the books it had left
     ids = jobs.rest_only(params or {}, list(db.scalars(candidates_query().with_only_columns(Comic.id))))
-    if not ai_failures.user_started(ctx):
-        ids = ai_failures.ready(db, JOB, ids)  # refused twice: left alone for a month
+    ids = ai_failures.ready(db, JOB, ids, ctx)  # refused twice: left alone for a month
     tries = ai_failures.Tries(db, JOB, chain)
     off = turned_off(db, ctx)
     db.commit()

@@ -489,7 +489,7 @@ def _find(db: Session, ctx, manga: list[int]) -> str:
             todo.append(print_)
     db.commit()
     chain = ProviderChain(providers_for(db))
-    todo = ai_failures.ready(db, JOB, todo)  # refused twice: left alone for a month
+    todo = ai_failures.ready(db, JOB, todo, ctx)  # refused twice: left alone for a month
     tries = ai_failures.Tries(db, JOB, chain)
     kinds = dict(db.execute(select(Library.id, Library.kind)).all())
     from .publishers import known_publishers

@@ -682,7 +682,7 @@ def _run_frames(db: Session, ctx) -> str:
     if not chain_settings:
         return f"Not run: {NO_WEB}"
     # refused twice: left alone for a month
-    todo = ai_failures.ready(db, JOB_FRAMES, frames_to_check(db), key=lambda f: f[2])
+    todo = ai_failures.ready(db, JOB_FRAMES, frames_to_check(db), ctx, key=lambda f: f[2])
     db.commit()
     chain = ProviderChain(chain_settings)
     tries = ai_failures.Tries(db, JOB_FRAMES, chain)
@@ -812,7 +812,7 @@ def _run_series(db: Session, ctx, params: dict, job: str) -> str:
         chain_settings = web_providers(db)
         if not chain_settings:
             return f"Not run: {NO_WEB}"
-        todo = ai_failures.ready(db, JOB_SERIES, series_to_check(db), key=lambda s: s[2])
+        todo = ai_failures.ready(db, JOB_SERIES, series_to_check(db), ctx, key=lambda s: s[2])
         row = None
     frames_ready = list(db.scalars(select(RunCheck).where(RunCheck.kind == "frame", RunCheck.status == "ready",
                                                           RunCheck.verdict == "one")))

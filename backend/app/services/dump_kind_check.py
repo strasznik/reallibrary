@@ -112,12 +112,12 @@ def _dump_rows(db: Session, *, unchecked: bool = True):
     return db.execute(q.order_by(Comic.id)).all()
 
 
-def candidates(db: Session) -> list[int]:
+def candidates(db: Session, ctx=None) -> list[int]:
     """Dump files the job has not looked at whose votes may decide and whose library and format the user did not
     choose, without the ones the AI refused twice (services/ai_failures.py; database only)."""
     from .ai_failures import ready
 
-    return ready(db, JOB, [c.id for item, c in _dump_rows(db) if ke.applies(c) and not ke.owner_chose(item)])
+    return ready(db, JOB, [c.id for item, c in _dump_rows(db) if ke.applies(c) and not ke.owner_chose(item)], ctx)
 
 
 def reset(db: Session) -> int:
@@ -408,7 +408,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     params = params or {}
     clicked = bool(params.get("force_ai"))
     asked_ids = params.get("comic_ids")
-    ids = jobs.rest_only(params, [int(i) for i in asked_ids] if asked_ids else candidates(db))
+    ids = jobs.rest_only(params, [int(i) for i in asked_ids] if asked_ids else candidates(db, ctx))
     mode = "always" if clicked else ai_mode(db)
     providers = providers_for(db) if mode in ("always", "unsure") else []
     if clicked and not providers:
