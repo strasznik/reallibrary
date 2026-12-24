@@ -4,7 +4,7 @@ file that arrives alone finds the library's book (dump_books.match). Made-up nam
 import json
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
 from app.models import Base, Comic, Library, OrganizeItem, Series
@@ -297,3 +297,47 @@ def test_two_cycles_of_one_name(cycle, held, new, joins):
         assert (library._pick_run(db, comic, books, run.key) is run) is joins
         library.lock(comic, "series_name")  # the user typed the name of the series
         assert library._pick_run(db, comic, books, run.key) is run
+
+
+# --- the formats of a book in a big folder ----------------------------------------------------------------------------
+
+def test_only_the_files_that_may_be_the_book_are_loaded():
+    """A proposal in a folder of many files reads their names, and loads the rows of the few that are alike."""
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    db = Session(engine)
+    dump = Library(name="Dump", path="/d", kind="comic", is_dump=True)
+    db.add(dump)
+    db.flush()
+
+    def put(path: str, title: str, author=ADAM, **cols) -> int:
+        comic = book(path.rsplit("/", 1)[1], title, author, library_id=dump.id, **(cols | {"path": path}))
+        db.add(comic)
+        db.flush()
+        db.add(OrganizeItem(comic_id=comic.id, title=title, format="book", status="proposed", edited_json="[]"))
+        return comic.id
+
+    for n in range(300):
+        put(f"/d/New/Lampa i {'abcdefghijklmnopqrst'[n % 20]}{'uvwxyzabcdefghi'[n // 20]} noc.pdf", f"Noc {n}", EWA)
+    mine = put("/d/New/Zimowe ogrody.epub", "Zimowe ogrody")
+    same = put("/d/New/Zimowe ogrody - Adam Zorvo.pdf", "scan0001")  # its name and author
+    stem = put("/d/New/zimowe OGRODY.mobi", "x")
+    title = put("/d/Other/ZO final.pdf", "Zimowe ogrody")  # its title and author, elsewhere
+    for path, cols in (("/d/New/Zimowe ogrody 2.pdf", {}), ("/d/New/deep/Zimowe ogrody.pdf", {}),
+                       ("/d/News/Zimowe ogrody.pdf", {}), ("/d/New/Zimowe ogrody (1).pdf", {"trashed": True}),
+                       ("/d/New/Zimowe ogrody_.pdf", {"language": "de", "language_source": "epub"})):
+        put(path, "scan", None, **({"language": None} | cols))
+    db.commit()
+    db.expunge_all()
+    comic = db.get(Comic, mine)
+    comic.language, comic.language_source = "pl", "epub"
+    loaded = []
+    count = lambda target, _context: loaded.append(target.file_name)  # noqa: E731
+    event.listen(Comic, "load", count)
+    try:
+        found = dump_books.format_siblings(db, comic)
+    finally:
+        event.remove(Comic, "load", count)
+    assert {c.id for c, _ in found} == {same, stem, title}
+    assert len(loaded) < 10
+    db.close()

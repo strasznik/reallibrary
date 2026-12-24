@@ -84,6 +84,7 @@ def file_ext(name: str | Path) -> str:
     return Path(lower).suffix
 
 
+@lru_cache(maxsize=50_000)
 def file_stem(name: str | Path) -> str:
     """The name without its file type ("Title.fb2.zip" -> "Title")."""
     name = Path(name).name

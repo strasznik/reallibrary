@@ -626,30 +626,44 @@ def format_siblings(db: Session, comic: Comic, item: OrganizeItem | None = None)
     ``dump_book_frames.same_name`` says is this book's) and another type in its folder, and (0.79) Dump books of another
     type with another name that ``same_book_formats`` says are this book and that are no other edition or volume by
     their files (what the user typed on one card is followed by the others); never an attachment (ZIP, MP3, ...), a
-    trashed or missing file, a file already linked to a book, or a file of another known language."""
+    trashed or missing file, a file already linked to a book, or a file of another known language.
+
+    Asked for every proposal of a folder of thousands of files: the names and titles are compared first, and only the
+    few that may be the book are loaded."""
     import re
 
     from sqlalchemy import or_
 
     from .book_files import is_attachment_type
     from .books import file_stem
+    from .dump_book_frames import name_info, names_may_meet, same_by_name
 
     if comic.id is None or not comic.path:
         return []
-    folder, stem = Path(comic.path).parent, file_stem(comic.file_name).casefold()
-    base = select(Comic, OrganizeItem).outerjoin(OrganizeItem, OrganizeItem.comic_id == Comic.id).where(
-        Comic.library_id == comic.library_id, Comic.id != comic.id, Comic.format == "book", Comic.trashed.is_(False),
-        Comic.missing.is_(False), Comic.book_id.is_(None), Comic.file_ext != comic.file_ext)
-    rows = db.execute(base.where(Comic.path.like(str(folder).replace("%", "_") + "/%"))).all()
-    out = [(c, it) for c, it in rows if Path(c.path).parent == folder and file_stem(c.file_name).casefold() == stem]
+    folder, stem = f"{Path(comic.path).parent}/", file_stem(comic.file_name).casefold()
+    others = (Comic.library_id == comic.library_id, Comic.id != comic.id, Comic.format == "book",
+              Comic.trashed.is_(False), Comic.missing.is_(False), Comic.book_id.is_(None),
+              Comic.file_ext != comic.file_ext)
+
+    def load(ids: list[int]) -> list[tuple[Comic, OrganizeItem | None]]:
+        rows = select(Comic, OrganizeItem).outerjoin(OrganizeItem, OrganizeItem.comic_id == Comic.id)
+        return [(c, it) for c, it in db.execute(rows.where(Comic.id.in_(ids)).order_by(Comic.id))] if ids else []
+
     # (the names are usually similar): a name of the folder that is this book's by the name rule
     # ("X-ebookpoint.pdf" / "X.epub", "X (1).pdf", diacritics; services/dump_book_frames.same_name)
-    rest = [(c, it) for c, it in rows if Path(c.path).parent == folder and file_stem(c.file_name).casefold() != stem]
-    if rest:
-        from .dump_book_frames import same_by_name
-
+    named, similar, own = [], [], name_info(comic.file_name)
+    for cid, path, name in db.execute(select(Comic.id, Comic.path, Comic.file_name).where(
+            *others, Comic.path > folder, Comic.path < folder[:-1] + "0")):  # "0" is the character after "/"
+        if "/" in path[len(folder):]:
+            continue
+        if file_stem(name).casefold() == stem:
+            named.append(cid)
+        elif names_may_meet(own, name_info(name)):
+            similar.append(cid)
+    out = load(named)
+    if similar:
         mine = item if item is not None else db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
-        out += [(c, it) for c, it in rest if same_by_name(comic, mine, c, it)]
+        out += same_by_name(comic, mine, load(similar))
     # another name: candidates by the title's longest word or a shared ISBN (no pass over every Dump book)
     words = sorted(re.findall(r"\w{4,}", comic.title or ""), key=len, reverse=True)[:1]
     isbns = sorted(_isbns(comic))
@@ -657,12 +671,12 @@ def format_siblings(db: Session, comic: Comic, item: OrganizeItem | None = None)
         [Comic.title.like(f"%{w}%") for w in words]
     terms += [Comic.file_name.like(f"%{i}%") for i in isbns]
     if terms:
-        seen = {c.id for c, _ in out}
-        for c, it in db.execute(base.where(or_(*terms)).limit(200)).all():
-            if c.id not in seen and file_stem(c.file_name).casefold() != stem and same_book_formats(comic, c) \
-                    and not other_edition(comic, c) and not volumes_differ(comic, c):
-                seen.add(c.id)
-                out.append((c, it))
+        seen, titles = {c.id for c, _ in out}, titles_of_file(comic)
+        alike = [cid for cid, title, name, creators in db.execute(
+            select(Comic.id, Comic.title, Comic.file_name, Comic.creators_json).where(*others, or_(*terms)))
+                 if cid not in seen and titles_meet(*titles, *_file_titles(title, name, creators))]
+        out += [(c, it) for c, it in load(alike) if file_stem(c.file_name).casefold() != stem
+                and same_book_formats(comic, c) and not other_edition(comic, c) and not volumes_differ(comic, c)]
     mine = _name_key(comic.file_name)
     return [(c, it) for c, it in out if not is_attachment_type(c.file_name)
             and not languages_differ(comic, c, one_name=file_stem(c.file_name).casefold() == stem

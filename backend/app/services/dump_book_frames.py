@@ -215,6 +215,15 @@ def same_name(a: NameInfo, b: NameInfo, authors: set[str] = frozenset()) -> bool
         difflib.SequenceMatcher(None, a.norm, b.norm, autojunk=False).ratio() >= SIMILAR
 
 
+def names_may_meet(a: NameInfo, b: NameInfo) -> bool:
+    """``same_name`` before the authors are known: False only when no author could make the two one name."""
+    if not _numbers_agree(a, b):
+        return False
+    short, long_ = (a, b) if len(a.words) <= len(b.words) else (b, a)
+    n = len(short.words)
+    return bool(n and n < len(long_.words) and short.words in (long_.words[:n], long_.words[-n:])) or same_name(a, b)
+
+
 def squash(norm: str) -> str:
     """The letters and digits alone: file systems turn "Weren't" into "Werent" or "Weren_t"."""
     return norm.replace(" ", "")
@@ -348,13 +357,19 @@ def _same_by_name(a: Row, b: Row) -> bool:
         and not strangers(a.authors, b.authors, a.name.words)
 
 
-def same_by_name(comic: Comic, item: OrganizeItem | None, other: Comic, other_item: OrganizeItem | None) -> bool:
-    """``dump_books.format_siblings``: two Dump books of one folder that are one book by their names (``same_name``),
-    nothing keeping them apart (``apart``)."""
-    if item is None or other_item is None:
-        return False
-    a, b = _row(item, comic, "book"), _row(other_item, other, "book")
-    return a.folder == b.folder and not apart(a, b) and same_name(a.name, b.name, {*a.authors, *b.authors})
+def same_by_name(comic: Comic, item: OrganizeItem | None,
+                 others: list[tuple[Comic, OrganizeItem | None]]) -> list[tuple[Comic, OrganizeItem | None]]:
+    """``dump_books.format_siblings``: those of ``others`` (Dump books of the file's folder) that are one book with it
+    by their names (``same_name``), nothing keeping them apart (``apart``)."""
+    if item is None or not others:
+        return []
+    mine = _row(item, comic, "book")
+    out = []
+    for other, other_item in others:
+        if other_item is not None and same_name(mine.name, (row := _row(other_item, other, "book")).name,
+                                                {*mine.authors, *row.authors}) and not apart(mine, row):
+            out.append((other, other_item))
+    return out
 
 
 def one_book(a: Row, b: Row) -> bool:
