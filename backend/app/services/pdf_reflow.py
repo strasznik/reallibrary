@@ -431,7 +431,7 @@ def keep_hyphen(left: str, right: str, words: Counter, hyphenated: Counter) -> b
     rw = (_WORD.findall(right) or [""])[0]
     if not lw or not rw:
         return True  # "3-" + "4", "x-" + "(": nothing to join
-    if right[:1].isupper() or right[:1].isdigit() or lw.isupper():
+    if right[:1].isupper() or right[:1].isdecimal() or lw.isupper():
         return True  # "Bielsko-Biała", "COVID-19", "PDF-y"
     joined, both = (lw + rw).casefold(), f"{lw}-{rw}".casefold()
     if words[joined] > hyphenated[both]:

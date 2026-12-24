@@ -133,7 +133,7 @@ def id_like(text: str) -> bool:
     it (not just a capital first letter). "Programming", "INTRODUCTIO", "o-the-cours" are not."""
     if not ID_RE.match(text):
         return False
-    if any(ch.isdigit() for ch in text):
+    if any(ch.isdecimal() for ch in text):
         return True
     letters = [ch for ch in text if ch.isalpha()]
     upper_inside = any(ch.isupper() for ch in letters[1:])

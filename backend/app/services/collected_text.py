@@ -209,7 +209,7 @@ def _count(text: str) -> int:
 
 
 def _number(text: str) -> int:
-    return int(text) if text.isdigit() else _count(text)
+    return int(text) if text.isdecimal() else _count(text)
 
 
 def _in_digits(m: re.Match) -> str:
@@ -365,7 +365,7 @@ def _span(start: str, end: str | None, marked: bool) -> tuple[str, str | None] |
     short for 141-145 and "#893-889" is a series numbered downwards. None: no range of issues."""
     if end is None:
         return start, None
-    if start.lstrip("-").isdigit() and int(start) > int(end):
+    if start.lstrip("-").isdecimal() and int(start) > int(end):
         whole = start[: -len(end)] + end if len(start) > len(end) else ""
         if marked and len(start) == len(end) and int(start) - int(end) <= COUNTDOWN:
             start, end = end, start

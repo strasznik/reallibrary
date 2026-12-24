@@ -1406,7 +1406,7 @@ def transcript(text: str) -> str:
     out: list[str] = []
     for raw in text.replace("\r\n", "\n").split("\n"):
         line = _TAG.sub("", raw).strip()
-        if not line or line.isdigit() or _SRT_TIME.match(line) or line.startswith(("WEBVTT", "NOTE", "Kind:", "Language:")):
+        if not line or line.isdecimal() or _SRT_TIME.match(line) or line.startswith(("WEBVTT", "NOTE", "Kind:", "Language:")):
             continue
         line = " ".join(line.split())
         if out and (line == out[-1] or out[-1].endswith(line)):

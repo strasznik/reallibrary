@@ -511,7 +511,7 @@ def merge_audiobooks(body: MergeIn, db: Session = Depends(get_db), user: User = 
     """Merges the Dump audiobooks ``ids`` (in this order) into one audiobook (services/audiobook_merge.py)."""
     titles = {}
     for key, value in body.part_titles.items():
-        if key.isdigit() and len(value) <= 512:
+        if key.isdecimal() and len(value) <= 512:
             titles[int(key)] = value
     db.commit()
     try:

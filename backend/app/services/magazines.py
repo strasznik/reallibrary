@@ -316,7 +316,7 @@ _VOL_NO = re.compile(
 
 
 def _number(text: str) -> str:
-    return str(int(text)) if text.isdigit() else text
+    return str(int(text)) if text.isdecimal() else text
 
 
 def _date_match(text: str) -> tuple[re.Match, str, int, int] | None:
@@ -455,7 +455,7 @@ def _take_edition(text: str) -> tuple[str, str | None]:
     if not m:
         return text, None
     word = m.group("e").lower()
-    if word[0].isdigit():
+    if word[0].isdecimal():
         n = int(re.match(r"\d+", word).group(0))
         word = f"{n}{'th' if n % 100 in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
     else:
@@ -1416,7 +1416,7 @@ def file_stem_for(title: str, number: str | None, year: int | None, month: int |
 
 def _padded(number: str) -> str:
     """"7" -> "007", a double issue "7-8" -> "007-008"; anything else as it is."""
-    if number.isdigit():
+    if number.isdecimal():
         return number.zfill(3)
     if re.fullmatch(r"\d{1,4}-\d{1,4}", number):
         return "-".join(p.zfill(3) for p in number.split("-"))

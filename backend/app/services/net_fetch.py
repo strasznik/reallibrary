@@ -228,7 +228,7 @@ class Fetcher:
                             and ctype not in ("application/octet-stream", "binary/octet-stream"):
                         raise FetchError(f"Not a picture ({ctype})")
                     declared = resp.headers.get("content-length")
-                    if declared and declared.isdigit() and int(declared) > max_bytes:
+                    if declared and declared.isdecimal() and int(declared) > max_bytes:
                         raise FetchError("The page is too big" if kind == "page" else "The picture is too big")
                     # one layer of gzip/deflate only: the cap below is checked per decoded chunk, and one chunk of
                     # brotli, zstd or a doubly packed answer can already unpack to gigabytes

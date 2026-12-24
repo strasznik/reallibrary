@@ -1373,7 +1373,7 @@ def series_fix_apply(body: SeriesFixIn, db: Session = Depends(get_db), user: Use
     from ..services.run_split import apply_groups
 
     kind, _, raw = body.id.partition(":")
-    if kind not in series_fixes.KINDS or not raw.isdigit():
+    if kind not in series_fixes.KINDS or not raw.isdecimal():
         raise HTTPException(400, "Unknown proposal")
 
     def work(session: Session) -> dict:

@@ -70,7 +70,7 @@ class UploadGuard:
         self.size = 0
         self._next_check = CHECK_EVERY
         declared = request.headers.get("content-length", "")
-        self.declared = int(declared) if declared.isdigit() else None
+        self.declared = int(declared) if declared.isdecimal() else None
         if self.declared is not None and self.declared > self.limit:
             raise _too_big(self.gb)
         if free_bytes(folder) - (self.declared or 0) < MIN_FREE:

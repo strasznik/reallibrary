@@ -96,7 +96,7 @@ def _pages_element(comic: Comic, existing: ET.Element | None) -> ET.Element:
             del page.attrib["Type"]
     if not found:
         ET.SubElement(pages, "Page", {"Image": cover, "Type": "FrontCover"})
-        pages[:] = sorted(pages, key=lambda p: int(p.get("Image", "0")) if p.get("Image", "0").isdigit() else 0)
+        pages[:] = sorted(pages, key=lambda p: int(p.get("Image", "0")) if p.get("Image", "0").isdecimal() else 0)
     return pages
 
 

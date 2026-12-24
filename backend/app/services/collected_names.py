@@ -120,7 +120,7 @@ def _near(read: str, real: str) -> bool:
     read, real = read.replace("rn", "m"), real.replace("rn", "m")  # "TearnUp"
     if read == real:
         return True
-    if min(len(read), len(real)) < 3 or read.isdigit() or real.isdigit() or _KIND.sub("", read) == _KIND.sub("", real):
+    if min(len(read), len(real)) < 3 or read.isdecimal() or real.isdecimal() or _KIND.sub("", read) == _KIND.sub("", real):
         return False
     if len(read) == len(real):
         return sum(a != b for a, b in zip(read, real, strict=True)) == 1
@@ -183,7 +183,7 @@ def _uncovered(title: str, series: str) -> str:
         at = title.casefold().rfind(series.split()[0].casefold())
         return title[at:] if _DAMAGED.match(title) and at > 0 else title
     rest = iter(keys)
-    if all(k in rest for k in real) and all(len(k) <= 2 and k not in _SMALL and not k.isdigit()
+    if all(k in rest for k in real) and all(len(k) <= 2 and k not in _SMALL and not k.isdecimal()
                                             for k in keys if k not in real) and keys[-1] == real[-1]:
         return series
     return title

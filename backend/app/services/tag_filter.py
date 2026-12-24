@@ -96,7 +96,7 @@ def is_slug(name: str) -> bool:
 
 def _numbered(tokens: list[str]) -> bool:
     scan = scan_words()
-    numbers = [t for t in tokens if t.isdigit()]
+    numbers = [t for t in tokens if t.isdecimal()]
     if numbers and len(numbers) == len(tokens):
         return True  # "001", "1776" alone is a number, not a subject
     for i, t in enumerate(tokens):
@@ -107,7 +107,7 @@ def _numbered(tokens: list[str]) -> bool:
             return True
         if t == "polish" and i + 1 < len(tokens) and tokens[i + 1] in ("comic", "comics", "ebook", "ebooks"):
             return True  # "...-polish-comic-ebook": a scan's release note
-        if t == "no" and i + 1 < len(tokens) and tokens[i + 1].isdigit():
+        if t == "no" and i + 1 < len(tokens) and tokens[i + 1].isdecimal():
             return True
         if re.fullmatch(r"\d{4}", t) and YEAR_MIN <= int(t) <= YEAR_MAX and len(tokens) > 1:
             return True  # "joker-2011", "judge-death-2025-mega-special"

@@ -5273,7 +5273,7 @@ def _carry_thumbs(ctx: JobContext, old: Path, new: Path) -> tuple[int, int]:
         except OSError as exc:
             log.warning("Thumbnails: cannot carry %s to %s: %s", src, target, exc)
             comic_id = src.name.split("_", 1)[0]
-            ctx.fail_item(int(comic_id) if comic_id.isdigit() else 0, f"{src.parent.name}/{src.name}: {exc}")
+            ctx.fail_item(int(comic_id) if comic_id.isdecimal() else 0, f"{src.parent.name}/{src.name}: {exc}")
             failed += 1
     ctx.update(progress=len(files))
     return carried, failed

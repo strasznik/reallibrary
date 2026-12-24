@@ -988,7 +988,7 @@ def slug_reading(slug: dict, known: set[str] | None = None) -> dict:
            "number": None, "year": None, "isbn": None, "publisher": None, "edition": edition, "slug": True}
     if "tom" in words[1:]:
         at = words.index("tom", 1)
-        if at + 1 < len(words) and words[at + 1].isdigit():
+        if at + 1 < len(words) and words[at + 1].isdecimal():
             out["series"], out["number"] = _sentence(words[:at]), _index(words[at + 1])
             out["title"] = _sentence(words[at + 2:]) if words[at + 2:] else f"{out['series']} {out['number']}"
     return out
@@ -1063,7 +1063,7 @@ _TITLE_SPLIT = re.compile(r"\s*(?:\.|:|\s-)\s+")
 
 def roman_or_int(text: str) -> int | None:
     text = text.strip().lower()
-    if text.isdigit():
+    if text.isdecimal():
         return int(text)
     if not re.fullmatch(r"[ivxlc]+", text):
         return None
@@ -1126,7 +1126,7 @@ def slug_cycle(stem: str) -> dict | None:
     if named["series"]:
         return {"series": named["series"], "number": named["number"], "title": named["title"], "strong": True}
     words = named["title"].split()
-    at = next((i for i, w in enumerate(words) if i and w.isdigit() and len(w) <= 2), None)
+    at = next((i for i, w in enumerate(words) if i and w.isdecimal() and len(w) <= 2), None)
     if at is None or at + 1 >= len(words):
         return None
     return {"series": " ".join(words[:at]), "number": str(int(words[at])), "title": _sentence(words[at + 1:]),

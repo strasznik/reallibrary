@@ -118,7 +118,7 @@ class Titles:
 
 
 def _digits(key: str) -> str:
-    return "".join(c for c in key if c.isdigit())
+    return "".join(c for c in key if c.isdecimal())
 
 
 def _add(main: Main, r: dict, issues: int) -> None:

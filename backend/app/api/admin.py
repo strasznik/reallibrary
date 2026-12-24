@@ -481,7 +481,7 @@ def _env_port(*names: str, default: int) -> int:
     """The first of ``names`` set to a port number (an empty ``RC_X=`` line of a .env counts as not set)."""
     for name in names:
         raw = (os.environ.get(name) or "").strip()
-        if raw.isdigit() and 0 < int(raw) < 65536:
+        if raw.isdecimal() and 0 < int(raw) < 65536:
             return int(raw)
     return default
 

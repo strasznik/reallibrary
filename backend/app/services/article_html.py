@@ -638,7 +638,7 @@ def _keep_attr(tag: str, attr: str, value: str) -> str | None:
     if tag == "img" and attr == "src":
         return value if LOCAL_IMAGE.match(value) or is_web(value) or value.startswith("/api/articles/") else None
     if attr in ("width", "height"):
-        return value if value.isdigit() and len(value) < 6 else None
+        return value if value.isdecimal() and len(value) < 6 else None
     return value
 
 

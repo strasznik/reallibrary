@@ -536,12 +536,12 @@ def set_choice(db: Session, item: OrganizeItem, value: str | None) -> None:
     data = load(item)
     data.pop("choice", None)
     text = (value or "").strip()
-    if text.startswith("s:") and text[2:].isdigit():
+    if text.startswith("s:") and text[2:].isdecimal():
         series = db.get(Series, int(text[2:]))
         if series is None or series.library_id != item.library_id:
             raise ValueError("Series not found")
         data["choice"] = {"series_id": series.id}
-    elif text.startswith("y:") and text[2:].isdigit() and 1930 <= int(text[2:]) <= 2100:
+    elif text.startswith("y:") and text[2:].isdecimal() and 1930 <= int(text[2:]) <= 2100:
         data["choice"] = {"run": int(text[2:])}
     elif text == "c" and (book := data.get("contents")):  # the run its collected list names
         data["choice"] = {"title": book["title"], **(

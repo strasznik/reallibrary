@@ -218,7 +218,7 @@ def book_title(comic: Comic) -> str:
     removed ("v02 - Cold Orbit" -> "coldorbit"); "" when it holds nothing but a number or the series' name."""
     title = _TITLE_NUMBER.sub("", getattr(comic, "title", None) or "", count=1)
     folded = "".join(ch for ch in unicodedata.normalize("NFKD", title.casefold()) if ch.isalnum())
-    if not folded or folded.isdigit():
+    if not folded or folded.isdecimal():
         return ""
     series = getattr(comic, "series_name", None) or ""
     if folded == "".join(ch for ch in unicodedata.normalize("NFKD", series.casefold()) if ch.isalnum()):

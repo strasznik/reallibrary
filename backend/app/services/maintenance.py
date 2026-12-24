@@ -122,7 +122,7 @@ def _cache_cleanup(valid: dict[int, int], trash_ids: set[int]) -> int:
     trash_covers = root / "trash"
     if trash_covers.is_dir():
         for f in trash_covers.iterdir():
-            if not f.stem.isdigit() or int(f.stem) not in trash_ids:
+            if not f.stem.isdecimal() or int(f.stem) not in trash_ids:
                 f.unlink(missing_ok=True)
                 removed += 1
     return removed

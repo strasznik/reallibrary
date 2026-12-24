@@ -577,7 +577,7 @@ def special_hint(file_name: str, series_name: str | None = None) -> bool:
 
 
 def natural_key(text: str) -> list:
-    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", text)]
+    return [int(t) if t.isdecimal() else t.lower() for t in re.split(r"(\d+)", text)]
 
 
 # edition words that are not part of a character/franchise name ("Ghost Rider Epic Collection" -> ghost-rider)

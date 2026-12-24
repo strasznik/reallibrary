@@ -124,7 +124,7 @@ def ids_on(db: Session, user_id: int, shelf: str) -> set[int] | None:
     """The book ids on ``shelf`` (a status, or an own shelf's id as text); None = no such shelf for this user."""
     if shelf in SHELF_STATUSES:
         return {k for k, s in status_map(db, user_id).items() if s == shelf}
-    if shelf.isdigit():
+    if shelf.isdecimal():
         own = db.get(Shelf, int(shelf))
         if own is None or own.user_id != user_id:
             return None

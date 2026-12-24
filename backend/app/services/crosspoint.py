@@ -231,7 +231,7 @@ def _parse_cursor(cursor: str | None) -> tuple[int, str] | None:
     if not cursor:
         return None
     ts, sep, doc = cursor.partition(":")
-    if not sep or not ts.isdigit() or not doc:
+    if not sep or not ts.isdecimal() or not doc:
         raise Invalid("Malformed cursor")
     return int(ts), doc
 

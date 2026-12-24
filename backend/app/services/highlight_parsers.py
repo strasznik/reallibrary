@@ -236,7 +236,7 @@ class _Lua:
                 return out.decode("utf-8", "replace")
             if c == "\\":
                 nxt = s[self.i + 1:self.i + 2]
-                if nxt.isdigit():
+                if nxt.isdecimal():
                     m = re.match(r"\d{1,3}", s[self.i + 1:])
                     out.append(int(m.group(0)) & 0xFF)
                     self.i += 1 + m.end()

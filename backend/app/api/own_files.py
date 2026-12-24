@@ -146,7 +146,7 @@ async def upload(kind: Kind, entity_id: PathId, request: Request, name: str, ima
         if ext not in svc.IMAGE_EXTS:
             raise HTTPException(400, "A picture in a note is PNG, JPEG, GIF or WebP")
         declared = request.headers.get("content-length", "")
-        if declared.isdigit() and int(declared) > svc.IMAGE_MAX:
+        if declared.isdecimal() and int(declared) > svc.IMAGE_MAX:
             raise HTTPException(413, "The picture is too big (at most 30 MB)")
         stem, ext = svc.image_name(ext)
     else:

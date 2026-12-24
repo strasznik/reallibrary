@@ -128,7 +128,7 @@ _SPLIT = re.compile(r"\s*[:(\[]|\s+[-–—]\s+|[.,]\s+(?=(?i:tom|t\.|part|vol|v
 def _number(token: str | None) -> int | None:
     if not token:
         return None
-    if token.isdigit():
+    if token.isdecimal():
         return int(token)
     return _ROMAN.get(token)
 
