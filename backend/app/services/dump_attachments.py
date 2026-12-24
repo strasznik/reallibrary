@@ -172,9 +172,8 @@ def attachment_name(name: str, book_name: str, base: str) -> str:
     """The attachment ``name`` of the book file ``book_name`` once the book's file is named ``base`` (a stem): what
     followed the book's name stays ("X - kody.zip" -> "<base> - kody.zip"); the same name, or a name the book's only
     started with ("X.zip" of "X-ebookpoint.pdf"), becomes the book's ("<base>.zip")."""
-    from .book_file_names import _prefix_rest, real_ext, stem_of
+    from .book_file_names import _prefix_rest, beside, real_ext, stem_of
     from .book_files import has_marker, marker_split
-    from .organizer import safe_file_name
 
     rest = _prefix_rest(stem_of(name), stem_of(book_name))
     if has_marker(name):
@@ -183,7 +182,7 @@ def attachment_name(name: str, book_name: str, base: str) -> str:
         head, tail = marker_split(name)
         if _prefix_rest(head, stem_of(book_name)) != "":
             rest = "-" + tail
-    return safe_file_name(base + (rest or ""), real_ext(name))
+    return beside(base, rest or "", real_ext(name))
 
 
 def _item_of(db: Session, comic: Comic) -> OrganizeItem | None:

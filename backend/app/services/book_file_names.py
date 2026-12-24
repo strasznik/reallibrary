@@ -168,13 +168,20 @@ def former_stems(db: Session, book_ids: list[int]) -> dict[int, list[str]]:
     return out
 
 
+def beside(base: str, rest: str, ext: str) -> str:
+    """The name of a file that goes with a book's file named ``base``, a stem as it is on the disk: whole, shortened only
+    where the file system has no room for it (``organizer.safe_file_name`` caps the names made from a title)."""
+    from .safe_move import file_name_limit, fit_name
+
+    return fit_name(base + rest, ext, limit=file_name_limit())
+
+
 def member_names(main: Comic, members: list[Comic], base: str, *, old_stems: list[str] | tuple = ()) -> dict[int, str]:
     """{comic id: file name} for a book's other formats and attachments, named after ``base``: the stem the book's own
     file gets (its final name, a " (n)" included). An attachment keeps what follows the book's name, matched against
     the book's current stem and the stems it had before (``old_stems``)."""
     from .books import file_ext
     from .library import locked_fields
-    from .organizer import safe_file_name
 
     types: dict[str, int] = {}
     for c in [main, *members]:
@@ -193,7 +200,7 @@ def member_names(main: Comic, members: list[Comic], base: str, *, old_stems: lis
             rest = ""  # another format of the book named otherwise: one stem for the book
         if rest is None:
             continue  # an attachment of its own name, a second file of one type: its name stays
-        wanted = safe_file_name(base + rest, ext) if rest else safe_file_name(base, ext)
+        wanted = beside(base, rest, ext)
         if wanted != name:
             out[c.id] = wanted
     return out

@@ -1508,9 +1508,10 @@ def destination(library: Library, item: OrganizeItem, comic: Comic, db: Session 
     folder = safe_folder(title)
     ext = comic.file_ext or Path(comic.file_name).suffix
     if db is not None and not comic.special and (same := _same_issue(db, library, item, comic)) is not None:
+        from .book_file_names import beside
         from .books import file_stem
 
-        return Path(same.path).parent / safe_file_name(file_stem(same.file_name), ext)
+        return Path(same.path).parent / beside(file_stem(same.file_name), "", ext)
     month = comic.month if comic.month and item.year and (comic.year in (None, item.year)) else None
     stem = file_stem_for(title, item.number, item.year, month, bool(comic.special),
                          item.title if comic.special or not item.number else None, comic.edition)

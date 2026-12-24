@@ -155,12 +155,11 @@ def _follow_stem(dest: Path, planned: str, got: str) -> Path:
     """A book file's planned destination with the stem its book's own file really got ("Title.pdf" -> "Title
     (2).pdf" when the book's EPUB became "Title (2).epub" at the move)."""
     from . import book_file_names
-    from .organizer import safe_file_name
 
     rest = book_file_names._prefix_rest(book_file_names.stem_of(dest.name), planned)
     if rest is None:
         return dest
-    return dest.with_name(safe_file_name(got + rest, book_file_names.real_ext(dest.name)))
+    return dest.with_name(book_file_names.beside(got, rest, book_file_names.real_ext(dest.name)))
 
 
 def apply(db: Session, library_id: int | None = None, progress=None) -> dict:
