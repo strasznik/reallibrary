@@ -22,6 +22,7 @@ from ..security import (
     name_key,
     nobodys_hash,
     password_turn,
+    remove_keys,
     validate_password,
     verify_password,
 )
@@ -41,6 +42,7 @@ class Credentials(BaseModel):
 class PasswordChange(BaseModel):
     current_password: str
     new_password: str
+    remove_keys: bool = False  # the keys of this user's reading apps and AI clients go too
 
 
 def user_dict(u: User) -> dict:
@@ -288,5 +290,7 @@ def change_password(body: PasswordChange, request: Request, db: Session = Depend
     db_user = db.get(User, user.id)
     db_user.password_hash = hash_password(body.new_password)
     end_other_sessions(db, user.id, keep_token=request.cookies.get(COOKIE_NAME))  # this device stays signed in
+    if body.remove_keys:
+        remove_keys(db, user.id)
     db.commit()
     return {"ok": True}

@@ -442,6 +442,9 @@ export const pl: Record<string, string> = {
   "Password changed": "Hasło zmienione",
   "Current password": "Obecne hasło",
   "New password (min. 8 characters)": "Nowe hasło (min. 8 znaków)",
+  "These keys keep working after the change: reading apps {devices}, AI clients {ai}.":
+    "Te klucze będą działać także po zmianie: aplikacje do czytania {devices}, klienci AI {ai}.",
+  "Remove them too: every app then needs a new key": "Usuń je też: każda aplikacja będzie potrzebować nowego klucza",
   "Repeat new password": "Powtórz nowe hasło",
   "Change password": "Zmiana hasła",
   "My account": "Moje konto",

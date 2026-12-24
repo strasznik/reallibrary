@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import secrets
 import threading
 import unicodedata
@@ -10,12 +11,14 @@ from functools import lru_cache
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import get_config
 from .db import get_db
-from .models import AuthSession, User, utcnow
+from .models import KEY_SCOPE_MCP, ApiKey, AuthSession, User, utcnow
+
+log = logging.getLogger(__name__)
 
 COOKIE_NAME = "rc_session"
 _hasher = PasswordHasher()
@@ -148,6 +151,24 @@ def end_other_sessions(db: Session, user_id: int, keep_token: str | None = None)
     if keep_token:
         q = q.filter(AuthSession.token_hash != _token_hash(keep_token))
     return q.delete(synchronize_session=False)
+
+
+def key_counts(db: Session) -> dict[int, dict[str, int]]:
+    """The keys of each user that has some: of reading apps ("device_keys") and of AI clients ("ai_keys"). They are
+    no sessions: they go on working after a new password."""
+    out: dict[int, dict[str, int]] = {}
+    for user_id, scope, n in db.execute(select(ApiKey.user_id, ApiKey.scope, func.count(ApiKey.id))
+                                        .group_by(ApiKey.user_id, ApiKey.scope)):
+        row = out.setdefault(user_id, {"device_keys": 0, "ai_keys": 0})
+        row["ai_keys" if scope == KEY_SCOPE_MCP else "device_keys"] += n
+    return out
+
+
+def remove_keys(db: Session, user_id: int) -> int:
+    """Every key of a user, asked for together with a new password: each reading app and AI client needs a new one."""
+    n = db.query(ApiKey).filter(ApiKey.user_id == user_id).delete(synchronize_session=False)
+    log.info("%d keys of user %d removed with the password change", n, user_id)
+    return n
 
 
 def current_user_optional(request: Request, db: Session = Depends(get_db)) -> User | None:
