@@ -15,7 +15,9 @@ Groups (``groups``):
   contact data ("tel.: ..., e-mail: ...") becomes empty (its own group, key "").
 - "Wydawnictwo X" / "Dom Wydawniczy X" / "Wydawnictwo Internetowe X" and "X Publishing|Publications|Books|Media|Press"
   join "X" only when "X" is a book publisher too, and only on an admin's click (``merges``).
-- names that differ by a letter or two ("Sine Qua Non" / "Sine Que Non") are only listed (``similar``), a click merges.
+- names whose own word (``core``: without "Wydawnictwo", "Publishing", "Press", ... wherever they stand) is the same
+  ("Example" / "Agencja Wydawnicza Example") or differs by a letter or two ("Sine Qua Non" / "Sine Que Non") are only
+  listed (``similar``), a click merges. Two names the shared list knows as two publishers are never proposed as one.
 - imprints ("Helion (Sensus)", "Sensus", "Onepress", "Znak Literanova") have keys of their own: never merged.
 - ``clean_name`` also takes off places of publication and a second publisher ("Munich ; New York :
   Prestel" -> "Prestel", ``publisher_places.tidy``), so such names join their publisher's group. What stays unclear (a
@@ -33,10 +35,11 @@ back (and locks them: no pass renames them again) and keeps that group out of th
 
 import json
 import logging
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
-from difflib import SequenceMatcher
+from itertools import combinations
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -44,7 +47,7 @@ from sqlalchemy.orm import Session
 from .. import settings_store
 from ..models import KIND_BOOK, Comic, Job, Library, OrganizeItem, Publisher, PublisherFix, Series, utcnow
 from .filename_parser import series_key
-from .publisher_places import review
+from .publisher_places import fold, review
 from .publishers import ALIASES, BOOK_ALIASES, all_caps, calm, canonical, clean_name, merged_spellings, shouty
 
 log = logging.getLogger(__name__)
@@ -56,8 +59,13 @@ PASS_JOB = "publisher_names_pass"
 DECLINED = "_publisher_names_declined"  # keys an admin dismissed or undid: never proposed or applied again
 PREFIXES = ("wydawnictwo internetowe", "dom wydawniczy", "wydawnictwo")
 SUFFIXES = ("publishing", "publications", "books", "media", "press")
-SIMILAR = 0.88  # SequenceMatcher ratio of two keys listed as "similar"
-SIMILAR_MIN = 6  # shorter keys are never "similar" (too many neighbours)
+# words that say what a company does, not which one it is: names are compared without them ("similar")
+GENERIC = frozenset(
+    "wydawnictwo wydawnictwa wydawn wydawnicza wydawniczy wydawnicze dom agencja oficyna grupa internetowe publishing "
+    "publisher publishers publication publications pub books book media press comics studio studios entertainment "
+    "group company editions edition editorial ediciones edizioni editions verlag the of and i".split())
+SIMILAR_MIN = 6  # letters: a shorter core has too many neighbours to be listed for a typing error
+SIMILAR_LONG = 9  # from this length two different letters may be a typing error, below it one
 OPEN = ("proposed", "error")  # Dump proposals the pass may rewrite
 
 
@@ -125,6 +133,31 @@ def key_of(name: str | None) -> str:
     """The group key of a written name ("" = only contact data)."""
     clean = clean_name(name or "")
     return series_key(clean) if clean else ""
+
+
+def core(name: str | None) -> str:
+    """The name's own word: folded, without the generic words of ``GENERIC`` ("Wydawnictwo Example" and "Example Press"
+    -> "example"); "" when nothing else is left."""
+    words = re.findall(r"[^\W_]+", fold(clean_name(name or "") or ""))
+    return "".join(w for w in words if w not in GENERIC)
+
+
+def near(a: str, b: str, limit: int) -> bool:
+    """At most ``limit`` letters typed wrong, missing, added or swapped with the next one between the two words; a
+    different digit is no typing error ("studio84" / "studio85")."""
+    if abs(len(a) - len(b)) > limit or [c for c in a if c.isdigit()] != [c for c in b if c.isdigit()]:
+        return False
+    before, row = [], list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        older, before, row = before, row, [i]
+        for j, cb in enumerate(b, 1):
+            cost = min(before[j] + 1, row[j - 1] + 1, before[j - 1] + (ca != cb))
+            if i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb:
+                cost = min(cost, older[j - 2] + 1)
+            row.append(cost)
+        if min(row) > limit:
+            return False
+    return row[-1] <= limit
 
 
 def short_forms(name: str) -> list[tuple[str, str]]:
@@ -262,8 +295,9 @@ def groups(db: Session) -> dict[str, Group]:
 
 
 def _union(db: Session, parts: list[Group]) -> Group:
-    """Groups merged: the first part's user pick, else the other's, else the most frequent clean name among the
-    names as they came in (before the pass calmed "Wydawnictwo NASZA KSIĘGARNIA": "Nasza Księgarnia" wins)."""
+    """Groups merged: the first part's user pick, else the other's, else the shared list's name of the publisher, else
+    the most frequent clean name among the names as they came in (before the pass calmed "Wydawnictwo NASZA
+    KSIĘGARNIA": "Nasza Księgarnia" wins)."""
     merged = Group(set().union(*(g.keys for g in parts)), [r for g in parts for r in g.rows])
     merged.owner = next((g.owner for g in parts if g.owner), None)
     merged.known = next((g.known for g in parts if g.known), None)
@@ -273,7 +307,23 @@ def _union(db: Session, parts: list[Group]) -> Group:
         wrote, old = before.get((r.kind, r.id), (None, None))
         basis[old if wrote == r.name and old else r.name] += 1
     merged.basis = basis
+    if merged.owner is None and (entry := next((e for g in parts if (e := _entry(g))), None)) is not None:
+        merged.owner = _list_target(db, entry)
+        merged.keys.add(key_of(merged.owner))
     return merged
+
+
+def _entry(group: Group):
+    """The shared list's publisher of a group, or None."""
+    from .publisher_list import resolve
+
+    return next((e for n in (group.display, *group.names) if n and (e := resolve(n))), None)
+
+
+def _two_publishers(a: Group, b: Group) -> bool:
+    """The shared list knows the two groups as two different publishers."""
+    ea, eb = _entry(a), _entry(b)
+    return ea is not None and eb is not None and ea is not eb
 
 
 def suggestions(db: Session, strict: dict[str, Group] | None = None) -> tuple[list[dict], list[dict]]:
@@ -288,8 +338,8 @@ def suggestions(db: Session, strict: dict[str, Group] | None = None) -> tuple[li
             for rule, short in short_forms(name):
                 sk = series_key(short)
                 if sk not in strict or sk == k or f"merge:{k}>{sk}" in gone or f"merge:{k}>{sk}" in merges \
-                        or strict[sk].display == group.display:
-                    continue  # no such shorter publisher, dismissed, or already one name
+                        or strict[sk].display == group.display or _two_publishers(strict[sk], group):
+                    continue  # no such shorter publisher, dismissed, already one name, or two of the shared list
                 union = _union(db, [strict[sk], group])
                 if union.changes():
                     merges[f"merge:{k}>{sk}"] = {"key": f"merge:{k}>{sk}", "rule": rule, "group": union}
@@ -298,17 +348,31 @@ def suggestions(db: Session, strict: dict[str, Group] | None = None) -> tuple[li
             merges[item["key"]] = item
     paired = {frozenset(m["group"].keys) for m in merges.values()}
     similar = []
-    keys = sorted(k for k in strict if len(k) >= SIMILAR_MIN)
-    for i, a in enumerate(keys):
-        for b in keys[i + 1:]:
-            if abs(len(a) - len(b)) > 2 or a.startswith(b) or b.startswith(a) or frozenset((a, b)) in paired:
-                continue
-            m = SequenceMatcher(None, a, b)
-            if m.real_quick_ratio() >= SIMILAR and m.quick_ratio() >= SIMILAR and m.ratio() >= SIMILAR:
-                key = f"similar:{a}|{b}"
-                if key not in gone and strict[a].display != strict[b].display:
-                    similar.append({"key": key, "rule": "similar", "group": _union(db, [strict[a], strict[b]])})
+    for a, b in _similar_keys(strict):
+        key = f"similar:{a}|{b}"
+        if key in gone or any({a, b} <= keys for keys in paired) or strict[a].display == strict[b].display \
+                or (_entry(strict[a]) and _entry(strict[b])):
+            continue  # dismissed, a merge above, one name already, or both on the shared list (``listed`` has them)
+        similar.append({"key": key, "rule": "similar", "group": _union(db, [strict[a], strict[b]])})
     return list(merges.values()), similar
+
+
+def _similar_keys(strict: dict[str, Group]) -> list[tuple[str, str]]:
+    """Pairs of group keys (sorted) whose names have the same ``core``, or cores a typing error apart (``near``)."""
+    by_core: dict[str, list[str]] = {}
+    for k, group in strict.items():
+        if k and len(own := core(group.display)) >= 2:
+            by_core.setdefault(own, []).append(k)
+    pairs = {tuple(sorted(p)) for keys in by_core.values() for p in combinations(keys, 2)}
+    cores = sorted((c for c in by_core if len(c) >= SIMILAR_MIN), key=len)
+    for i, a in enumerate(cores):
+        limit = 1 if len(a) < SIMILAR_LONG else 2
+        for b in cores[i + 1:]:
+            if len(b) - len(a) > limit:
+                break
+            if a[0] == b[0] and near(a, b, limit):  # the first letter is rarely the wrong one ("northern"/"southern")
+                pairs |= {tuple(sorted((x, y))) for x in by_core[a] for y in by_core[b]}
+    return sorted(pairs)
 
 
 def _list_target(db: Session, entry) -> str:
@@ -331,13 +395,13 @@ def listed(db: Session, strict: dict[str, Group], gone: set[str]) -> list[dict]:
     Comics" -> "Marvel". Never applied by the pass (names already in the library change only on an admin's click,
     key "list:<key>><key>"); a group the user named (a merge, a pick, a locked clean name) is left as it is. An
     imprint is a publisher of its own: never proposed as its parent."""
-    from .publisher_list import resolve
+    from .publisher_list import entry_of
 
     out = []
     for k, group in sorted(strict.items()):
         if not k or group.owner or not group.display:
             continue
-        entry = resolve(group.display)
+        entry = entry_of(group.display)
         if entry is None:
             continue
         target = _list_target(db, entry)
@@ -361,7 +425,7 @@ def listed_comics(db: Session) -> list[dict]:
     it moves files of a ``{publisher}`` folder template). Key "comics:<name>"; hidden ones stay hidden."""
     from sqlalchemy import func
 
-    from .publisher_list import resolve
+    from .publisher_list import entry_of
 
     books = set(book_library_ids(db))
     counts: Counter = Counter()
@@ -377,7 +441,7 @@ def listed_comics(db: Session) -> list[dict]:
     gone = declined(db)
     out = []
     for name, n in sorted(counts.items(), key=lambda x: (-x[1], x[0].casefold())):
-        entry = resolve(name)
+        entry = entry_of(name)
         if entry is None or f"comics:{name}"[:600] in gone:
             continue
         target = _list_target(db, entry)

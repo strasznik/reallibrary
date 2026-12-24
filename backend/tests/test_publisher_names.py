@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app import settings_store
 from app.db import session_scope
 from app.models import Comic, Library, OrganizeItem, Publisher, PublisherFix, Series
-from app.services import organizer, publisher_names
+from app.services import data_lists, organizer, publisher_names
 from app.services.library import assign_series, get_or_create_publisher
 from app.services.publishers import calm, canonical, clean_name, shouty
 from tests.test_file_safety_0_26 import H, _admin, _books_lib
@@ -64,6 +64,12 @@ ONLY_CONTACT = '"tel.: 00 123 45 67, 00 765 43 21, e-mail: zq@zqpubco.pl"'
     ("Zqsource Inc. (Tier 3)", "Zqsource Inc. (Tier 3)"),
     ("Wydawnictwo Zqnasza", "Wydawnictwo Zqnasza"),
     ("Inc.", "Inc."),
+    # a copyright notice in the publisher field
+    ("Copyright © Zqexample Press 2010", "Zqexample Press"),
+    ("(c) 2015 by Zqexample Press", "Zqexample Press"),
+    ("© 2001, 2003 Zqexample Press Ltd.", "Zqexample Press"),
+    ("Copyright Zqclearance Center", "Copyright Zqclearance Center"),
+    ("© 2010", "© 2010"),
 ])
 def test_clean_name(raw, clean):
     assert clean_name(raw) == clean
@@ -306,6 +312,48 @@ def test_fuzzy_pair_only_listed_and_suffix_merge_listed(made, libs):  # noqa: F8
         assert {db.get(Comic, c).publisher_name for c in qua} == {"Zqsine Qua Non"}
         with pytest.raises(ValueError):
             publisher_names.approve(db, similar[0]["key"])  # gone: 409
+
+
+@pytest.mark.parametrize("a, b, same", [
+    ("Wydawnictwo Zqrunabook", "Agencja Wydawnicza ZQRUNABOOK", True),  # one name, other company words
+    ("Zqgamehouse", "Zqgamehouse Wydawnictwo", True),
+    ("Zqsine Qua Non", "Zqsine Que Non", True),  # a letter
+    ("Zqsecuritmu", "Zqsecuritum", True),  # two letters swapped
+    ("Wydawnictwo Zqalfa", "Wydawnictwo Zqalga Nova", False),  # only the company word in common
+    ("Wydawnictwo Zqkora", "Wydawnictwo Zqkura", True),
+    ("Zqstudio 84", "Zqstudio 85", False),  # a digit is no typing error
+    ("Zqoak Press", "Zqoar Press", False),  # short names have too many neighbours
+    ("Northern Zqlights Books", "Southern Zqlights Books", False),
+])
+def test_similar_compares_the_own_word_of_the_names(a, b, same):
+    groups = {publisher_names.key_of(n): publisher_names.Group(
+        {publisher_names.key_of(n)}, [publisher_names.Row("comic", i, i, n, False, n)]) for i, n in enumerate((a, b))}
+    assert len(groups) == 2
+    assert bool(publisher_names._similar_keys(groups)) is same
+
+
+def test_two_publishers_of_the_shared_list_are_never_one():
+    # "Znak" and "Znak Emotikon" are two entries; two names of one entry are the list's business, not a typing error
+    for a, b in (("Znak", "Znak Koncept"), ("Czarne", "Czarna")):
+        assert publisher_names._two_publishers(
+            *(publisher_names.Group({n}, [publisher_names.Row("comic", 1, 1, n, False, n)]) for n in (a, b))) \
+            is (a == "Znak")
+    names = [e.name for e in data_lists.shipped("publisher_aliases")]
+    groups = {publisher_names.key_of(n): publisher_names.Group(
+        {publisher_names.key_of(n)}, [publisher_names.Row("comic", i, i, n, False, n)]) for i, n in enumerate(names)}
+    assert all(publisher_names._two_publishers(groups[a], groups[b])
+               for a, b in publisher_names._similar_keys(groups))
+
+
+def test_a_merge_takes_the_shared_lists_name(made, libs):  # noqa: F811
+    with session_scope() as db:
+        _books_lib(db, libs)
+        for _ in range(3):
+            _book(db, made, "Literackie")  # more books than the full name
+        _book(db, made, "Wydawnictwo Literackie")
+        db.commit()
+        merges = [m for m in publisher_names.plan(db)["merges"] if "Literackie" in {v["name"] for v in m["variants"]}]
+        assert [m["name"] for m in merges] == ["Wydawnictwo Literackie"]
 
 
 def test_comics_untouched_by_the_pass(made, libs):  # noqa: F811
