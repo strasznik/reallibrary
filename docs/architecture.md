@@ -102,6 +102,15 @@ The Dump (inbox):
   editions started with its first edition), `services/series_fixes.py` ("Series to put right": click-to-accept
   proposals for annual series and collected-only series made under older rules; the decided ones left out).
 
+Corrections of stored values (Admin -> Tools -> "Corrections"):
+
+- `services/corrections.py` - the review: providers (`PROVIDERS`, `register`, `Kind`, `Fix`), the list made by the job
+  `corrections_scan` (once after an update, else on request) and kept in `Correction`, runs (`CorrectionRun`) with undo,
+  refused ones remembered. `services/correction_writes.py` writes a field as the editors do (a library book through
+  `book_titles.rename`, a series name with its key and its comics, sidecars after the commit) and says which fields the
+  user decided. `api/corrections.py`: administrators only; up to `INLINE_MAX` corrections are written in the request,
+  more by the jobs `corrections_apply` / `corrections_undo`. No file of the collection is changed.
+
 Series, names and tags:
 
 - `services/library.py` - metadata application, `assign_series`, `_pick_run` and the [run rules](DEVELOPMENT.md#series-runs).
@@ -417,6 +426,8 @@ Reading and devices:
 - Shared components: `Modal` (+ async `Confirm`), `Toast` (`useRun()` wraps API calls and shows errors), `Cards`,
   `BulkSelect` + `BulkEditDialog`, `ComicDialogs`, `CoverZoom`, `JobsDock`, `JobTiming`, `DescriptionPanel`,
   `TagGroups`, `OfflineButton`, `ComboInput`, `AuthorLinks`, `SeriesRef`, `ServiceAlerts`, `WebSources`, `FoldedList`.
+- `Corrections` (the review of stored values on the Tools page) with its logic in `corrections.ts`
+  (`scripts/test-corrections.mjs`): how a value is written (creators, lists, formats), which rows are ticked.
 - Actions that need an optional service (an AI provider, a ComicVine key, Whisper for subtitles) use
   `components/useCapability.ts` (`capabilities.ts`: hidden for users, switched off with a setup hint for admins while
   `/auth/status` `features` says the service is not set up; nothing hidden when it is or when the server does not say).

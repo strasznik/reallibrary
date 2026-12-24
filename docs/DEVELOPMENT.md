@@ -385,6 +385,16 @@ These are the rules the app is built around. A change that breaks one needs a ve
   task to `services/upgrades.py` (why, how many items, the job that fills it, each item tried once) instead of
   silently re-scanning or re-matching. Admins see it in Admin → Updates; nothing runs until they press "Fill in". A
   task that takes hours goes into `jobs.LONG_JOBS` (tier 4): at tier 3 it would hold the scans and lookups.
+- **A better rule offers its corrections.** When a rule reads names, numbers, titles or people better, items filed
+  before keep what the old rule stored. The rule's module registers a kind of correction next to it instead of rewriting
+  the library: `corrections.register(Kind(key, label, hint, propose))`, its name in `corrections.PROVIDERS`, the Polish
+  words for the label, the hint and the reasons in `pl.ts`. `propose(db)` reads the database only (no file, no
+  network, no AI) and yields a `Fix` per item: the stored value, the value of today's rule, a short reason, `sure=False`
+  when a person should look first. Linear time: it goes through the whole library. The administrator sees them in Admin →
+  Tools → "Corrections" (after an update also in Admin → Updates); nothing is written until they apply it, a field they
+  set by hand is never ticked, every run can be undone, what they leave alone is not offered again. Plain columns need
+  nothing more (`services/correction_writes.py` writes them as the editors do); links and other tables need the kind's
+  own `current`, `apply` and `undo`.
 - **Never leave the user guessing:** anything slow runs as a job (jobs dock, progress, ETA) or shows a progress
   indicator. Long work must not block a request without feedback.
 - **Tags are universes.** A tag (`Tag.kind == "tag"`) names the universe, the franchise or the main character an item

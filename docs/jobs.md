@@ -38,9 +38,10 @@ while the handler's session holds a write transaction.
   tag suggestions, previews, AI fill ...) runs once when the fast lane has been quiet for 15 s; it re-proposes only the
   Dump files the accepted items may change (`organizer.reproposal_ids`). A full `dump_analyze` runs daily.
 - **Retryable and resumable.** Record per-item failures with `ctx.fail_item(id, error)`; add a preflight branch in
-  `services/retry.py` for a job that changes files; keep handlers idempotent. Only side-effect-free types belong in
-  `jobs.AUTO_RESUME`; `jobs.FILE_CHANGING` lists the ones that move, delete or rewrite files (a test keeps them
-  apart). Waiting jobs merge their lists (`MERGE_LISTS`).
+  `services/retry.py` for a job that changes files; keep handlers idempotent. Only types that are harmless to run
+  again belong in `jobs.AUTO_RESUME` (side-effect-free, or skipping what is written already, as `corrections_apply`);
+  `jobs.FILE_CHANGING` lists the ones that move, delete or rewrite files (a test keeps them apart). Waiting jobs
+  merge their lists (`MERGE_LISTS`).
 - **Pause background work** (`services/background_pause.py`): main-lane tier 3 and the automatic AI jobs
   (`BACKGROUND_AI_JOBS`) are held; a new automatic AI job joins that set and checks `jobs.held_by_pause` between items.
 - **Stop.** On shutdown every job steps aside at its next yield point and the lanes are joined for 15 s. The user's
