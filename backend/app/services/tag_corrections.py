@@ -48,7 +48,7 @@ def _names(comic: Comic) -> list[str]:
     return sorted(t.name for t in comic.tags if t.kind == "tag")
 
 
-def _label(comic: Comic) -> str:
+def item_label(comic: Comic) -> str:
     number = f" #{comic.number}" if comic.number else ""
     title = f" - {comic.title}" if comic.title and comic.title != comic.series_name else ""
     return f"{comic.series_name or ''}{number}{title}".strip(" -") or comic.file_name
@@ -86,7 +86,7 @@ def _propose(db: Session) -> Iterator[corrections.Fix]:
                 have |= universes
                 sure = sure and bool(universes & series)
             if back:
-                yield corrections.Fix("comic", comic.id, _label(comic), {"tags": old}, {"tags": sorted([*old, *back])},
+                yield corrections.Fix("comic", comic.id, item_label(comic), {"tags": old}, {"tags": sorted([*old, *back])},
                                       BY_SERIES if sure else BY_LOG, sure)
 
 

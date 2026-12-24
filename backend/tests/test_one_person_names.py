@@ -1,6 +1,7 @@
 """One person under several spellings: the key of a name (services/authors.py), the people of one role
 (``one_each``), the author entities of books (services/book_authors.py: automatic joins, display names, the list of
-pairs, the migration of stored keys). Made-up names, on a database of its own."""
+pairs, the migration of stored keys) and the corrections kind for creators stored before. Made-up names, on a
+database of its own."""
 
 import json
 from itertools import permutations
@@ -9,7 +10,7 @@ import pytest
 from sqlalchemy import select, text
 
 from app.models import Author, AuthorAlias, AuthorMerge, AuthorPair, BookAuthor, Comic, Library
-from app.services import book_authors
+from app.services import book_authors, corrections, creator_corrections
 from app.services.authors import author_key, glued_initials, name_words, one_each, person_matches
 from app.services.comicinfo import parse_comicinfo
 from tests.test_universe_cleanup import db  # noqa: F401 (the in-memory database of its own)
@@ -253,3 +254,39 @@ def test_the_startup_step_runs_on_an_old_database(db, books):  # noqa: F811
     assert db.connection().execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": AUTHOR_NAMES_PASS}).first()
     _author_keys(db.connection())
     assert db.scalar(select(Comic.id).where(Comic.authors_dirty.is_(True))) is None  # the names are read again once
+
+
+# --- creators stored before ------------------------------------------------------------------------------------------
+
+def test_corrections_of_creators(db, books):  # noqa: F811
+    kind = corrections.KINDS["creator_names"]
+    comics = Library(name="Comics", path="/nowhere/Comics", kind="comic")
+    db.add(comics)
+    db.flush()
+
+    def comic(creators, **kw):
+        return _book(db, comics, None, format="issue", creators=creators, series_name="Qx Series", number="3", **kw).id
+
+    numbered = comic({"writer": ["Ann Example [12345]", "Ann Example"], "inker": ["Bob Sample"]})
+    twice = comic({"cover": ["Ana Ibanez", "Bob Sample", "Ana Ibáñez"]})
+    locked = comic({"writer": ["Ann Example [12345]"]}, locked_fields_json='["creators"]')
+    comic({"writer": ["Ann Example", "Bob Sample"], "penciller": ["Ann Example"]})  # two roles are no double
+    comic({"writer": ["Ann Example "]})
+    comic({"writer": ["Ann Example [12345]"]}, missing=True)
+    odd = comic({"writer": "Ann Example [12345]"})  # not a list: left alone
+    db.commit()
+
+    fixes = {f.entity_id: f for f in kind.propose(db)}
+    assert set(fixes) == {numbered, twice, locked} and odd not in fixes
+    new = {i: json.loads(f.new["creators_json"]) for i, f in fixes.items()}
+    assert new[numbered] == {"writer": ["Ann Example"], "inker": ["Bob Sample"]}
+    assert new[twice] == {"cover": ["Ana Ibáñez", "Bob Sample"]}
+    assert [fixes[i].reason for i in (numbered, twice)] == [creator_corrections.WITH_ID, creator_corrections.TWICE]
+    assert fixes[numbered].sure and not fixes[locked].sure  # the user's own list: only when they tick it
+    assert fixes[numbered].label == "Qx Series #3"
+    assert all(db.get(Comic, i).creators_json == f.old["creators_json"] for i, f in fixes.items())
+
+    for i, fix in fixes.items():
+        db.get(Comic, i).creators_json = fix.new["creators_json"]
+    db.flush()
+    assert not list(kind.propose(db))  # applied: nothing left

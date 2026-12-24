@@ -2411,6 +2411,11 @@ export const pl: Record<string, string> = {
   "This merge was undone already": "To połączenie zostało już cofnięte",
   "These names are tags of different kinds (a universe, a character, a genre): merge one kind at a time":
     "Te nazwy to tagi różnych rodzajów (uniwersum, postać, gatunek): łącz jeden rodzaj naraz",
+  "People listed twice or with a number": "Twórcy wpisani dwa razy albo z numerem",
+  "Creators other tools wrote with a ComicVine number (“Ann Example [12345]”), and a person who is in one role twice under two spellings. The name stays once, without the number.":
+    "Twórcy zapisani przez inne programy z numerem ComicVine („Ann Example [12345]”) oraz osoba wpisana w jednej roli dwa razy, w dwóch pisowniach. Nazwisko zostaje raz, bez numeru.",
+  "A ComicVine number stands behind a name": "Za nazwiskiem stoi numer ComicVine",
+  "One person is listed twice": "Ta sama osoba jest wpisana dwa razy",
   "Universe tags lost in a merge": "Tagi uniwersum utracone przy łączeniu",
   "Older merges of duplicate tags could turn the universe of an item (a tag) into a character, a team or a concept. Applying gives the tag back; the character stays.":
     "Dawniej łączenie zdublowanych tagów mogło zamienić uniwersum pozycji (tag) w postać, drużynę albo motyw. Zastosowanie przywraca tag; postać zostaje.",
