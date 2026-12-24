@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -115,7 +115,7 @@ class BookIndex:
     authors: dict[int, set[str]]
     by_title: dict[str, list[int]]
     by_main: dict[str, list[int]]
-    by_short: dict[str, list[int]]  # "Series 4: Title" under "title"
+    by_short: dict[str, list[int]] = field(default_factory=dict)  # "Series 4: Title" under "title"
 
 
 INDEX_TTL = 300.0  # seconds the name index of the Books libraries is reused while the books look the same
