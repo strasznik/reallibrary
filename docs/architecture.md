@@ -76,7 +76,8 @@ Files, scanning and caches:
 The Dump (inbox):
 
 - `services/organizer.py` - proposals (`propose`), frames (`dump_group_keys`), destinations (`build_destination`),
-  accepts (`apply_item`), "Restore original name".
+  accepts (`apply_item`), "Restore original name". An edit that goes to the other files of its frame sets the values of
+  all of them first and then makes their destinations inside `one_grouping` (the frame is grouped once, not per file).
 - `services/dump_cache.py` - the Dump grouping kept between requests; session events note what a write touched and the
   next request regroups only those keys (`_patch`); an unknown write means a full pass. A write that bypasses the ORM
   must call `dump_cache.invalidate()` (or pass `described(...)` execution options on a bulk statement). `GET /dump`
@@ -93,8 +94,9 @@ The Dump (inbox):
   `services/release_tags.py` (which release tags of file names stand on manga in the user's own library),
   `services/dump_strays.py` (audio and video files outside the Dump folders for them, counted by the scan),
   `services/dump_book_folders.py` (a book's folder name as its cycle when it reads like one), `services/dump_books.py`
-  (formats of one book share a name; a Dump book that IS a library book joins it), `services/dump_publishers.py` (AI
-  publisher lookup for frames without one).
+  (formats of one book share a name; a Dump book that IS a library book joins it; its index of the library's books
+  follows the rows changed since, `library_at_rest` asks for changes once per proposal), `services/dump_publishers.py`
+  (AI publisher lookup for frames without one).
 - `services/ai_frames.py` - "AI Assist" for a whole Dump frame (one call per frame, larger frames in batches); the
   user's click applies the answer and keeps an Undo (typed values stay, `keep_typed`; the values the AI gave carry the mark
   `organizer.AI_VALUE`); run proposals never become series names.

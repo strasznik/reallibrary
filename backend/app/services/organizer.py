@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session, contains_eager
+from sqlalchemy.orm import Session, contains_eager, defer
 
 from .. import audit, iostats, settings_store
 from ..models import (
@@ -433,8 +433,9 @@ def _dump_siblings(db: Session, comic: Comic, keys: set[str], *,
     with db.no_autoflush:
         # contains_eager: the item's comic comes from the explicit join (0.34: the joined load of OrganizeItem.comic
         # added a second copy of every comic column to the query)
+        # the list of its pages (most of a comic's row) says nothing here: read only for a file that is asked for it
         rows = db.execute(select(OrganizeItem, Comic).join(Comic, Comic.id == OrganizeItem.comic_id)
-                          .options(contains_eager(OrganizeItem.comic))
+                          .options(contains_eager(OrganizeItem.comic).defer(Comic.pages_json), defer(Comic.pages_json))
                           .where(or_(OrganizeItem.series_key.in_(sorted(keys)), OrganizeItem.series_key.is_(None)),
                                  *live)).all()
     found = {it.id: (it, c) for it, c in rows}
@@ -826,6 +827,40 @@ def grouping_pass(db: Session):
         _PASS.reset(token)
 
 
+# the groups of the frames an edit changed, while the destinations of all their files are made (``one_grouping``)
+_GROUPS: contextvars.ContextVar[dict | None] = contextvars.ContextVar("organizer_one_grouping", default=None)
+
+
+@contextmanager
+def one_grouping(db: Session):
+    """Around ``refresh_destination`` for many files of one frame, their values set before it: the group each is
+    accepted into (``accept_target``) comes from one grouping of the frame, not from one per file."""
+    # the libraries are held here: the session forgets a row nobody holds and reads it again for every file
+    token = _GROUPS.set({"db": db, "libraries": list(db.scalars(select(Library))), "groups": {}})
+    try:
+        yield
+    finally:
+        _GROUPS.reset(token)
+
+
+def _accept_group(db: Session, item: OrganizeItem, comic: Comic, key: str) -> str | None:
+    """The file's group (``dump_group_keys``) among all files of its series in the Dump, the accepted ones too."""
+    def grouped() -> tuple[dict[int, str], dict[int, tuple]]:
+        rows = [(item, comic), *_dump_siblings(db, comic, {key}, accepted=True)]
+        with db.no_autoflush:
+            return dump_group_keys(db, rows), {c.id: (it.library_id, it.format) for it, c in rows}
+
+    shared = _GROUPS.get()
+    if shared is None or shared["db"] is not db:
+        return grouped()[0].get(comic.id)
+    if key not in shared["groups"]:
+        shared["groups"][key] = grouped()
+    groups, read_as = shared["groups"][key]
+    if read_as.get(comic.id) != (item.library_id, item.format):  # its library or format was put right since
+        groups = grouped()[0]
+    return groups.get(comic.id)
+
+
 def _pass(db: Session) -> dict | None:
     state = _PASS.get()
     return state if state is not None and state["db"] is db else None
@@ -996,6 +1031,13 @@ def canonical(db: Session, name: str | None, *, book: bool = False, listed: bool
 
 
 def propose(db: Session, comic: Comic) -> OrganizeItem:
+    from .dump_books import library_at_rest
+
+    with library_at_rest(db):
+        return _propose(db, comic)
+
+
+def _propose(db: Session, comic: Comic) -> OrganizeItem:
     item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
     if item is None:
         item = OrganizeItem(comic_id=comic.id)
@@ -1186,12 +1228,23 @@ def _share_publisher(db: Session, item: OrganizeItem, comic: Comic, edited: set[
         if len(found) == 1:
             item.publisher = found.pop()
     if item.publisher:
-        for sibling, _ in siblings:
-            if not sibling.publisher and "publisher" not in json.loads(sibling.edited_json or "[]"):
-                sibling.publisher = item.publisher
-                _mark_ai_publisher(sibling, AI_PUBLISHER in edited_now(item),  # the AI's hint goes with it
-                                   "publisher_web" in edited_now(item))
-                refresh_destination(db, sibling)
+        followers = [it for it, _ in siblings if not it.publisher and "publisher" not in edited_now(it)]
+        for sibling in followers:
+            sibling.publisher = item.publisher
+            _mark_ai_publisher(sibling, AI_PUBLISHER in edited_now(item),  # the AI's hint goes with it
+                               "publisher_web" in edited_now(item))
+        _refresh_destinations(db, followers)
+
+
+def _refresh_destinations(db: Session, items: list[OrganizeItem]) -> None:
+    """``refresh_destination`` for the files of a frame that took a value from one of them."""
+    from .dump_books import library_at_rest
+
+    if not items:
+        return
+    with one_grouping(db), library_at_rest(db):
+        for item in items:
+            refresh_destination(db, item)
 
 
 def comic_format(comic: Comic, library: Library) -> str:
@@ -1824,9 +1877,7 @@ def accept_target(db: Session, item: OrganizeItem, comic: Comic) -> tuple[str, i
     key = _key_of(item, comic)
     if not key:
         return None
-    with db.no_autoflush:
-        groups = dump_group_keys(db, [(item, comic), *_dump_siblings(db, comic, {key}, accepted=True)])
-    return label_target(run_label(groups.get(comic.id)))
+    return label_target(run_label(_accept_group(db, item, comic, key)))
 
 
 def typed_fields(item: OrganizeItem) -> set[str]:
@@ -1954,6 +2005,7 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
     shared = {k: getattr(item, k) for k in SHARED if k in changes}
     if not shared or not propagate:
         return
+    followers = []
     with db.no_autoflush:  # one write at the end
         for sibling, comic in frame:
             own = set(json.loads(sibling.edited_json or "[]"))
@@ -1975,7 +2027,8 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
                     run_match.refresh(db, sibling, comic)
                 _follow_manga(db, sibling, comic, own)
                 _forget_reason(sibling)
-                refresh_destination(db, sibling)
+                followers.append(sibling)
+        _refresh_destinations(db, followers)  # where each goes depends on what all of them say now
     db.flush()
 
 
