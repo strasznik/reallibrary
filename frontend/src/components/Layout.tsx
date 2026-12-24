@@ -36,6 +36,7 @@ import { refreshAfterJobs } from "../jobRefresh";
 import { DATA_CHANGED_EVENT, refreshAfterDataChange } from "../dataVersion";
 import AppFooter from "./AppFooter";
 import JobsDock from "./JobsDock";
+import RestoreNotice from "./RestoreNotice";
 import ServiceAlerts from "./ServiceAlerts";
 import LibraryIcon from "./LibraryIcon";
 import { TopProgress } from "./Progress";
@@ -291,6 +292,7 @@ export default function Layout() {
 
       <main className="content">
         <TopProgress />
+        <RestoreNotice />
         <ReaderCacheNotice />
         <ThumbsNotice />
         <UpdatesNotice />

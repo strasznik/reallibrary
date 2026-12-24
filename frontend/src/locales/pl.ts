@@ -6957,4 +6957,7 @@ export const pl: Record<string, string> = {
   "More files are missing by now: {n}. Nothing was removed; look at the list again.": "Brakuje już większej liczby plików: {n}. Niczego nie usunięto; sprawdź listę jeszcze raz.",
   // the logs of what was applied (components/useLog.tsx)
   "Show older ({n} of {total})": "Pokaż starsze ({n} z {total})",
+  // following a restore (components/RestoreNotice.tsx)
+  "The backup is restored.": "Kopia zapasowa została odtworzona.",
+  "The backup was not restored.": "Kopia zapasowa nie została odtworzona.",
 };
