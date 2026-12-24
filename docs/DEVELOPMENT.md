@@ -163,6 +163,19 @@ common words ("Edge") and titles that begin books ("... Guide to ..."). `codes` 
 on their files; `publishers` are companies that publish periodicals and almost no books or comics. Add a row to the
 table in `tests/test_magazine_names.py` for what a new title should and should not catch.
 
+### Languages
+
+`languages.json` holds the words the app tells a file's language by (`services/language.py`); its `_about` explains
+every part. What decides whether a word belongs there:
+
+- `names` are codes and names that label a file ("[ENG]", "Example 012 GERMAN"). One that is also a word or a part of
+  names ("raw", "por", "chi") goes into `in_brackets` too, so that it counts only there. A name in the middle of a
+  title is what the book is about and is never read as a label.
+- `common` are small words of running text. Add only words that no neighbouring language shares: a Czech or Croatian
+  text must not come out as Polish. `tests/test_language.py` has made-up sentences for that.
+- `publishers`, `publisher_words`, `countries` and `isbn_groups` are evidence for a language other than English. English
+  ones are only a guess (`publishers.en`, `isbn_guess`), because translations often keep the original's metadata.
+
 ### Publishers
 
 `publisher_aliases.json` is the shared publisher list (`services/publisher_list.py`); `non_publishers.json` the values
@@ -202,24 +215,27 @@ the ISBN catalogues, the AI):
    Publisher names win over the list, also for the list's other spellings of that publisher.
 2. A value of `non_publishers.json` ("Unknown", "[s.n.]", "Independently published", "CreateSpace", a shop) means
    no publisher. Self-publishing and print-on-demand services count as none on purpose: as a publisher they would put
-   unrelated books of many authors under one name.
+   unrelated books of many authors under one name. So does a login name ("reader0427").
 3. A text naming two companies the list knows ("Marvel Comics / Dynamite Entertainment") becomes the first one: an
    item has one publisher (`Comic.publisher_name`, `OrganizeItem.publisher`, `Series.publisher_id`, the
    `{publisher}` folder), and the company named first leads the edition. A text whose parts are not all listed stays
-   whole ("Smith & Sons").
+   whole ("Smith & Sons"). "Company - Imprint" and "Company (Imprint)" are the imprint when the list has it under that
+   company ("Scholastic - Graphix" is Graphix), else the company ("Image - Example Studio" is Image).
 4. A legal form at the end goes; a spelling of the list becomes its name. Generic words are never taken off a name the
    list does not know ("DC Books", "Image Books" and "Marvel Press" are other companies).
 5. If the library already writes that publisher another way (another of its spellings, no row of the list's name
    yet), new items keep the library's spelling, so one publisher's comics never end up in two folders.
 6. A library file that sits in a folder named with one of the publisher's spellings keeps its own name
    (`assign_series` passes the file's folders): a library pointed at an existing `<Publisher>/<Series>/` tree keeps
-   the folder's spelling from the first scan, and a Dump volume filed with its series (which takes the series'
-   publisher, `organizer.series_lead`) keeps it on accept, also when the list's name is another publisher row here.
+   the folder's spelling from the first scan, and a Dump volume filed with its series (which takes the publisher of the
+   run it joins, `organizer.run_publisher`) keeps it on accept, also when the list's name is another publisher row here.
 
 Existing names are never rewritten on upgrade: Admin -> Tools -> Publisher names proposes the list's names (book
 publishers under "Merges to approve", rule "the shared publisher list", applied and undone like the other merges;
 comic publishers under "Comic publishers in the shared list", where a click queues the publisher merge, which may move
-files). A fresh install uses the list from the first file, except for the publisher folders it finds (rule 6).
+files). Values that are no publisher or name two, and publishers that contradict the file name, the language, ComicVine
+or the run, are offered in Admin -> Tools -> Corrections (`services/publisher_corrections.py`). A fresh install uses the
+list from the first file, except for the publisher folders it finds (rule 6).
 
 An install adds its own spellings in Admin -> Files and disks -> Own words for file names and tags -> "Publisher spellings",
 one publisher per line: `Name to use: other spelling, other spelling`. A line wins over the shipped list for the

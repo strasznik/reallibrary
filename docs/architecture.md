@@ -172,7 +172,11 @@ Metadata sources:
   the Polish National Library - one request at a time per source, a pause on 403/429/5xx, cache `isbn_cache`; fills
   empty unlocked fields only; covers kept in `<data>/isbn_covers/`; off by default; 1.4: every Dump file with an ISBN
   is asked too, a file not proposed as a book only for its records, the kind vote: `kind_only`, `kind_waiting`).
-- `services/language.py` + `detect_language` job - language from metadata, names, publisher, EPUB text and OCR.
+- `services/language.py` + `detect_language` job - language from metadata, names, folders, the text of e-books and PDFs,
+  OCR, and last the ISBN and publisher; `decide` is the one order for all kinds of files (its words:
+  `app/data/languages.json`). An assumed language (`language_source` "default") counts as unknown (`known`).
+- `services/language_corrections.py`, `services/publisher_corrections.py` - what the corrections review proposes for
+  languages, descriptions in another language than the item, publishers and series without one.
 - `services/releases.py` - new manga volumes from ComicVine, stored on the series; pages read the DB only.
 
 Books:
@@ -363,7 +367,7 @@ Audiobooks, videos, magazines, notes:
   editable.
 - `services/data_lists.py` + `app/data/*.json` - the shipped name-recognition lists (shop suffixes of book file names,
   tag stop-words, tool markers, scan words, source tags of file names, starter book tags per language, the
-  publisher list and the values that are no publisher, the lines of thick paperbacks; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
+  publisher list and the values that are no publisher, the lines of thick paperbacks, the words that tell a language; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
   call `merged(name)` / `merged_set(name)` (shipped + overlay); `load_all()` checks every file at start. See
   *Contributing data*.
 
