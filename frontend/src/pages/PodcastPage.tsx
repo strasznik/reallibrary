@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, uploadFile, type PodcastDetail, type PodcastEpisode } from "../api";
 import { useUser } from "../App";
+import { changedTexts } from "../changedTexts";
 import AudiobookPlayer from "../components/AudiobookPlayer";
 import { Cover, LoadFailed } from "../components/Cards";
 import Modal, { Confirm, TrashNote } from "../components/Modal";
@@ -424,9 +425,12 @@ function Actions({ pod }: { pod: PodcastDetail }) {
 function EditDialog({ pod, onClose }: { pod: PodcastDetail; onClose: () => void }) {
   const qc = useQueryClient();
   const run = useRun();
-  const [form, setForm] = useState({ title: pod.title, author: pod.author ?? "", description: pod.description ?? "" });
+  const [opened] = useState({ title: pod.title, author: pod.author ?? "", description: pod.description ?? "" });
+  const [form, setForm] = useState(opened);
   const save = async () => {
-    if (await run(() => api.patch(`/podcasts/${pod.id}`, form), t("Saved"))) {
+    const body = changedTexts(form, opened);
+    if (!Object.keys(body).length) return onClose();
+    if (await run(() => api.patch(`/podcasts/${pod.id}`, body), t("Saved"))) {
       qc.invalidateQueries({ queryKey: ["podcast", pod.id] });
       qc.invalidateQueries({ queryKey: ["podcasts"] });
       qc.invalidateQueries({ queryKey: ["dump-podcasts"] });

@@ -259,19 +259,6 @@ export function refetchAfterSave(reason: SaveReason, sinceFetchMs: number): bool
   return reason === "pause" && sinceFetchMs >= REFETCH_AFTER_MS;
 }
 
-/** 0.90: the Edit dialog sends only the texts the user changed (each one sent is locked against rescans and the AI,
- *  and a dialog opened on an older copy of the course must not write that copy back). Compared as the server stores
- *  them: trimmed, empty = none. */
-export function changedTexts(form: { title: string; author: string; description: string },
-                             course: { title: string; author: string | null; description: string | null }): Partial<typeof form> {
-  const out: Partial<typeof form> = {};
-  const norm = (v: string | null | undefined) => (v ?? "").trim();
-  if (norm(form.title) !== norm(course.title)) out.title = form.title;
-  if (norm(form.author) !== norm(course.author)) out.author = form.author;
-  if (norm(form.description) !== norm(course.description)) out.description = form.description;
-  return out;
-}
-
 /** A file name for an upload that does not collide with the names in `taken` (what the server does too). */
 export function freeName(name: string, taken: Set<string>): string {
   if (!taken.has(name)) return name;

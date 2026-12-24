@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, ApiError, type AudiobookDetail, type AudiobookWebCover, type LinkedBook } from "../api";
 import { useUser } from "../App";
+import { changedTexts } from "../changedTexts";
+import { wholeNumber } from "../numberField";
 import * as audio from "../audioOffline";
 import { useAiProvider } from "../components/AiProviderChooser";
 import AudiobookPlayer, { type PlayerChapter } from "../components/AudiobookPlayer";
@@ -359,18 +361,26 @@ function TrashPreview({ id }: { id: number }) {
   );
 }
 
-function EditDialog({ book, onClose }: { book: AudiobookDetail; onClose: () => void }) {
+function EditDialog({ book: current, onClose }: { book: AudiobookDetail; onClose: () => void }) {
   const qc = useQueryClient();
   const run = useRun();
-  const [form, setForm] = useState({
+  const [book] = useState(current); // as it was when the dialog opened
+  const [opened] = useState({
     title: book.title, author: book.author ?? "", narrator: book.narrator ?? "", year: book.year ? String(book.year) : "",
     description: book.description ?? "", series: book.series ?? "", volume: volumeText(book.series_index) ?? "",
   });
+  const [form, setForm] = useState(opened);
   const badVolume = parseVolume(form.volume) === undefined;
+  const year = wholeNumber(form.year, 1, 9999);
   const save = async () => {
-    const { volume, series, ...rest } = form;
-    // the series and volume only when changed (an edit locks them against the Dump's folder proposal)
-    const body = { ...rest, year: form.year ? Number(form.year) : 0, ...(seriesChanges(book, series, volume) ?? {}) };
+    const { volume, series, year: _year, ...texts } = form;
+    // only what was changed: an edit locks it (the series and volume against the Dump's folder proposal)
+    const body = {
+      ...changedTexts(texts, opened),
+      ...(form.year.trim() !== opened.year ? { year: year ?? 0 } : {}), // 0: no year
+      ...(seriesChanges(book, series, volume) ?? {}),
+    };
+    if (!Object.keys(body).length) return onClose();
     if (await run(() => api.patch(`/audiobooks/${book.id}`, body), t("Saved"))) {
       qc.invalidateQueries({ queryKey: ["audiobook", book.id] });
       qc.invalidateQueries({ queryKey: ["audiobooks"] });
@@ -381,14 +391,16 @@ function EditDialog({ book, onClose }: { book: AudiobookDetail; onClose: () => v
   const field = (key: keyof typeof form, label: string) => (
     <label className="field">
       <span>{label}</span>
-      <input value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} inputMode={key === "year" ? "numeric" : undefined} />
+      <input value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} inputMode={key === "year" ? "numeric" : undefined}
+             aria-invalid={(key === "year" && year === undefined) || undefined} />
+      {key === "year" && year === undefined && <span className="small warn-text">{t("A whole number from {min} to {max}, or empty", { min: 1, max: 9999 })}</span>}
     </label>
   );
   return (
     <Modal title={t("Edit audiobook")} onClose={onClose} footer={
       <>
         <button className="btn" onClick={onClose}>{t("Cancel")}</button>
-        <button className="btn btn-primary" onClick={save} disabled={!form.title.trim() || badVolume}>{t("Save")}</button>
+        <button className="btn btn-primary" onClick={save} disabled={!form.title.trim() || badVolume || year === undefined}>{t("Save")}</button>
       </>
     }>
       {field("title", t("Title"))}
