@@ -83,6 +83,7 @@ def _place(src: Path, dest: Path, sha256: str) -> str:
     """Copies ``src`` to ``dest`` without ever replacing a file: "added", "present" (the same bytes are there
     already) or "exists" (another file has that name: left alone). Raises OSError for a folder that cannot be
     written; the folders it made are removed again then."""
+    from .safe_move import keep_stat
     from .setup import _mkdirs, remove_created
 
     if dest.is_symlink() or dest.exists():
@@ -98,7 +99,7 @@ def _place(src: Path, dest: Path, sha256: str) -> str:
             with out, open(src, "rb") as inp:
                 shutil.copyfileobj(inp, out, 1 << 20)
             # the shipped file's time: a scan does not take the fresh copy for one still being written
-            shutil.copystat(src, dest)
+            keep_stat(src, dest)
         except BaseException:
             dest.unlink(missing_ok=True)  # our own half-written copy
             raise

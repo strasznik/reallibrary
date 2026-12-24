@@ -30,6 +30,7 @@ import stat
 import time
 import uuid
 import zipfile
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 
 from sqlalchemy import select
@@ -269,7 +270,8 @@ def extract(path: Path, comic_id: int | None = None) -> Path:
                     out.flush()
                     os.fsync(out.fileno())
                 stamp = time.mktime((*info.date_time, 0, 0, -1))
-                os.utime(dest, (stamp, stamp))
+                with suppress(OSError):  # a share of another user refuses dates
+                    os.utime(dest, (stamp, stamp))
             iostats.record("extract")
             (temp / MARKER).write_text(json.dumps({"zip": str(path), "size": st.st_size, "mtime_ns": st.st_mtime_ns,
                                                    "comic_id": comic_id}), encoding="utf-8")

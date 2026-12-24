@@ -13,6 +13,7 @@ the move itself:
 * another file system: a copy into a hidden temp file in the target folder, flushed to disk, then put at the
   final name the same way; the source goes only once the copy is in place and only while it is still the file that
   was copied (``unchanged``, also asked by a library move): a file somebody wrote to meanwhile stays, its copy goes.
+  A disk that refuses the date or the permissions (``keep_stat``) gets the file all the same.
 
 A taken name moves on to "<stem> (n)<ext>" (``unique=True``) or raises FileExistsError (``unique=False``). A name is
 not taken by the file itself: on a disk that ignores upper and lower case (or the Unicode form of a name) "Dc" and "DC"
@@ -30,7 +31,9 @@ import os
 import shutil
 import stat as stat_mod
 import uuid
+from collections import deque
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -144,7 +147,36 @@ def same_file(path: str | Path, before: Stamp | None) -> bool:
         # A file system may give a deleted file's inode to the next new file at once, so the same inode with
         # another size or time is another file (or one changed meanwhile): never treat it as ours.
         return now.size == before.size and now.mtime_ns == before.mtime_ns
-    return now.size == before.size and abs(now.mtime_ns - before.mtime_ns) < 2_000_000_000
+    return now.size == before.size and (_same_date(now.mtime_ns, before.mtime_ns) or any(
+        (size, source) == (now.size, before.mtime_ns) and _same_date(now.mtime_ns, got)
+        for size, got, source in tuple(_undated)))
+
+
+# The copies whose disk did not take the date of their source (size, the date the copy got, the source's): the file moved
+# is still known by them when its move has to be undone.
+_undated: deque[tuple[int, int, int]] = deque(maxlen=5000)
+
+
+def _same_date(a: int, b: int) -> bool:
+    return abs(a - b) < 2_000_000_000  # FAT keeps even seconds only
+
+
+def keep_stat(src: str | Path, copy: str | Path) -> None:
+    """The copy gets the date, permissions and extended attributes of ``src``, as far as its disk takes them: a share
+    mounted for another user lets the app write a file and refuses its date and permissions. Never fails for that; the
+    database keeps the date a file came in with (``Comic.original_mtime``)."""
+    before = os.stat(src)
+    try:
+        shutil.copystat(src, copy)
+    except OSError as exc:  # it stops at the first refusal: the others one by one
+        log.debug("Date or permissions of %s not kept on this disk: %s", copy, exc)
+        for keep in (lambda: os.utime(copy, ns=(before.st_atime_ns, before.st_mtime_ns)),
+                     lambda: os.chmod(copy, stat_mod.S_IMODE(before.st_mode))):
+            with suppress(OSError):
+                keep()
+    now = os.stat(copy)
+    if not _same_date(now.st_mtime_ns, before.st_mtime_ns):
+        _undated.append((now.st_size, now.st_mtime_ns, before.st_mtime_ns))
 
 
 CHANGED = "The file changed while it was being moved, try again"
@@ -291,7 +323,7 @@ def _copy_to_temp(src: Path, folder: Path) -> tuple[Path, os.stat_result]:
             os.fsync(fout.fileno())
             if fout.tell() != before.st_size or not unchanged(before, os.fstat(fin.fileno())):
                 raise SourceChanged()
-        shutil.copystat(src, temp)
+        keep_stat(src, temp)
     except BaseException:
         temp.unlink(missing_ok=True)
         raise

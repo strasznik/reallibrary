@@ -1,5 +1,6 @@
 """Moves to another disk (services/safe_move.py): a copy, then the source goes. What was written into the source while
-it was copied is never lost. Made-up names only."""
+it was copied is never lost, and a disk that refuses dates and permissions gets the file all the same. Made-up names
+only."""
 
 import os
 import shutil
@@ -9,8 +10,8 @@ import pytest
 
 from app.db import session_scope
 from app.models import Comic, OrganizeItem
-from app.services import organizer, safe_move
-from tests.disks import another_disk
+from app.services import library_move, organizer, safe_move, samples
+from tests.disks import another_disk, disk_of_another_user
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
 
 
@@ -92,3 +93,52 @@ def test_an_accept_of_a_file_still_written_to_leaves_it_in_the_dump(libs, monkey
         assert src.read_bytes().endswith(b" and the rest")
         assert not list((libs / "Comics").rglob("*Halfway*.cbz")) and not list((libs / "Comics").rglob(".rc-move-*"))
         assert db.get(Comic, comic.id).library.is_dump and db.get(OrganizeItem, item.id).status != "applied"
+
+
+# --- a disk that refuses dates and permissions -----------------------------------------------------------------------
+
+def _dated(path: Path, content: bytes = b"all of it") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    os.utime(path, (1_500_000_000, 1_500_000_000))
+    return path
+
+
+def test_a_disk_that_refuses_dates_gets_the_file_and_gives_it_back(tmp_path, monkeypatch):
+    src, disk = _dated(tmp_path / "Tidebook 04.cbz"), tmp_path / "disk"
+    disk_of_another_user(monkeypatch, disk)
+    before = safe_move.stamp(src)
+    dest = safe_move.move_file(src, disk / "Tidebook 04.cbz")
+    assert dest.read_bytes() == b"all of it" and not src.exists() and dest.stat().st_mtime > 1_600_000_000
+    assert safe_move.move_back(src, dest, before)  # the database write failed: known without its date
+    assert src.read_bytes() == b"all of it" and not dest.exists()
+    dest = safe_move.move_file(src, disk / "Tidebook 04.cbz")
+    (disk / "stranger").write_bytes(b"not it at all")
+    os.replace(disk / "stranger", dest)
+    assert not safe_move.move_back(src, dest, before)  # another file took its place
+
+
+def test_a_library_copy_and_the_samples_do_not_need_the_date_either(tmp_path, monkeypatch):
+    src, disk = _dated(tmp_path / "Tidebook 05.cbz"), tmp_path / "disk"
+    disk.mkdir()
+    disk_of_another_user(monkeypatch, disk)
+    sha, _before = library_move.copy_file(src, disk / "copy.part")
+    assert sha == samples.sha256_of(src) and (disk / "copy.part").read_bytes() == b"all of it"
+    assert samples._place(src, disk / "Sample" / "Tidebook 05.cbz", sha) == "added"
+
+
+def test_an_accept_to_such_a_disk_keeps_the_date_the_file_came_with(libs, monkeypatch):  # noqa: F811
+    with session_scope() as db:
+        path = make_cbz(libs / "Dump" / "Quiet Mill 001.cbz")
+        os.utime(path, (1_500_000_000, 1_500_000_000))
+        comic = import_file(db, path)
+        item = organizer.propose(db, comic)
+        item.publisher = "Tideprint"
+        organizer.refresh_destination(db, item)
+        db.commit()
+        disk_of_another_user(monkeypatch, libs / "Comics")
+        organizer.apply_item(db, item)
+        db.commit()
+        dest = Path(comic.path)
+        assert libs / "Comics" in dest.parents and dest.is_file() and not path.exists()
+        assert comic.original_mtime == 1_500_000_000 and comic.file_mtime == dest.stat().st_mtime

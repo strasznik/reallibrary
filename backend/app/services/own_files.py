@@ -584,10 +584,13 @@ def _copy_tree(src: Path, dest: Path, whole: bool) -> int:
                 if b and b not in a:
                     atomic.write_bytes(d, a + b"\n\n---\n\n" + b + b"\n", fsync=True)
             elif not d.exists():
-                d.parent.mkdir(parents=True, exist_ok=True)
                 import shutil
 
-                shutil.copy2(s, d)
+                from .safe_move import keep_stat
+
+                d.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(s, d)
+                keep_stat(s, d)
             iostats.record("file_read")
             copied += 1
     return copied

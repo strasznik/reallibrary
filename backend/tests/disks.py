@@ -1,4 +1,5 @@
-"""Disks a test machine does not have: a second one, one that ignores upper and lower case. Made-up names only."""
+"""Disks a test machine does not have: a second one, one that belongs to another user, one that ignores upper and lower
+case. Made-up names only."""
 
 import builtins
 import ctypes
@@ -24,6 +25,22 @@ def another_disk(monkeypatch, folder: Path) -> None:
         return real(src, dest, *args, **kw)
 
     monkeypatch.setattr(safe_move, "rename_noreplace", rename)
+
+
+def disk_of_another_user(monkeypatch, folder: Path) -> None:
+    """``folder`` is on another disk (``another_disk``), mounted for another user (SMB, exFAT, NTFS with uid=0): files
+    can be written there, their dates and permissions cannot be set."""
+    another_disk(monkeypatch, folder)
+
+    def refused(real):
+        def call(path, *args, **kw):
+            if not isinstance(path, int) and folder in Path(os.fsdecode(path)).parents:
+                raise PermissionError(errno.EPERM, "Operation not permitted", str(path))
+            return real(path, *args, **kw)
+        return call
+
+    monkeypatch.setattr(os, "utime", refused(os.utime))
+    monkeypatch.setattr(os, "chmod", refused(os.chmod))
 
 
 def _fold(name: str) -> str:
