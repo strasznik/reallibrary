@@ -42,7 +42,9 @@ an audiobook scan found placeholders (``after_scan``); the user's "Find a cover 
 it for that audiobook, a book the user links to a placeholder queues it for the covers of linked books only
 (``after_link``). A miss (asked, nothing matched) is remembered with its time (``Audiobook.web_cover_json``):
 never asked again automatically (only the user's "Find a cover online"); a miss because a source
-could not answer is asked again after a day. "Remove the online cover" deletes the file the app wrote (only while it is unchanged)
+could not answer is asked again after a day. So is a cover that could not be put next to the audiobook ("not_saved": a
+folder that cannot be written to, a picture there that cannot be shown - looked at before the web is asked). An
+audiobook of a library whose disk is not there waits for the disk. "Remove the online cover" deletes the file the app wrote (only while it is unchanged)
 and marks the audiobook "no_auto": no automatic search again, the picture's address is never taken again.
 """
 
@@ -82,6 +84,7 @@ SETTING_PAUSE = "_audiobook_cover_pause"
 SETTING_AT = "_audiobook_covers_at"
 
 FOUND, MISS, NO_AUTO, UNAVAILABLE = "found", "miss", "no_auto", "unavailable"
+NOT_SAVED = "not_saved"  # a picture cannot be put next to it (``run_one``)
 SOURCE_LABELS = {"book": "linked book", "itunes": "iTunes", "openlibrary": "Open Library", "google": "Google Books"}
 BOOK_MIN = 0.85  # a name match of a book at least this sure (audiobook_links: same title + same author = 0.95)
 EVERY = 600  # the scheduler queues a background run at most this often (seconds)
@@ -669,7 +672,7 @@ def wanted(a: Audiobook, *, manual: bool = False, linked: bool = False) -> str |
     if st.get("state") in (NO_AUTO, FOUND):
         # FOUND and a placeholder again: the picture went (by hand, outside the app): the user's choice
         return "the owner removed its cover"
-    if st.get("state") == MISS and not linked:
+    if st.get("state") in (MISS, NOT_SAVED) and not linked:
         # "nothing matched" is not asked again on its own, only by "Find a cover online"; a miss
         # because a source could not answer (``retry_days``) is asked again once that time is over
         days = st.get("retry_days")
@@ -688,9 +691,18 @@ def _due_query():
 
 
 def due_ids(db: Session, limit: int | None = None) -> list[int]:
-    out = []
+    """The audiobooks an automatic run asks for. Those of a library whose disk is not there wait for it: found covers
+    could not be saved, and the first ``BATCH`` would be asked again and again."""
+    from . import library_disk
+
+    out: list[int] = []
+    away: dict[int, bool] = {}
     for a in db.scalars(_due_query()):
         if wanted(a) is None:
+            if a.library_id not in away:
+                away[a.library_id] = library_disk.away(db, a.library)
+            if away[a.library_id]:
+                continue
             out.append(a.id)
             if limit and len(out) >= limit:
                 break
@@ -916,12 +928,20 @@ def detail(a: Audiobook) -> dict | None:
 def run_one(db: Session, a: Audiobook, *, manual: bool = False, linked: bool = False) -> str:
     """Looks up one audiobook and saves what matched: "found", "miss", "unavailable" or why it was skipped. Takes
     FILES_LOCK then DUMP_LOCK (after the user's waiting actions) only around the write."""
-    from .. import locks
+    from .. import jobs, locks
+    from . import library_disk
 
     why = wanted(a, manual=manual, linked=linked)
     if why is not None:
         return why
     path, aid = a.path, a.id
+    unit = audiobooks.unit_of(a)
+    if unit is None:
+        if library_disk.away(db, a.library):
+            raise library_disk.LibraryAway(path)
+        raise FileNotFoundError(_not_saved(db, a, jobs.FILE_NOT_THERE))
+    if unit.images:  # one that cannot be shown: nothing is written over it, so nobody is asked
+        return _not_saved(db, a, "a picture is there already")
     outcome = find(db, a, linked=linked)
     if outcome.found is None and linked:
         return "its linked books have no cover"  # no search was made: not a miss
@@ -949,12 +969,23 @@ def run_one(db: Session, a: Audiobook, *, manual: bool = False, linked: bool = F
             except (ValueError, FileExistsError, FileNotFoundError) as exc:
                 db.rollback()
                 log.info("Audiobook covers: %s not saved: %s", path, exc)
-                return "a picture is there already"
+                return _not_saved(db, a, "a picture is there already")
+            except OSError as exc:  # a folder that cannot be written to, a full disk
+                db.rollback()
+                _not_saved(db, a, exc.strerror or str(exc))
+                raise
     finally:
         locks.FILES_LOCK.release()
     log.info("Audiobook covers: %s got a cover from %s (%s)", path, SOURCE_LABELS[outcome.found.source],
              outcome.found.url)
     return FOUND
+
+
+def _not_saved(db: Session, a: Audiobook, why: str) -> str:
+    """Remembered, so that the web is not asked for the same picture every few minutes: tried again after a day."""
+    _set_state(a, state=NOT_SAVED, note=why, retry_days=1)
+    db.commit()
+    return why
 
 
 def enabled(db: Session) -> bool:
@@ -975,9 +1006,9 @@ def all_paused() -> bool:
 
 
 def queue_if_due(now: float | None = None, *, after_scan: bool = False) -> int | None:
-    """The scheduler (database only): the setting is on, audiobooks wait, no run is queued or running, the last
-    background run was queued more than EVERY ago (``after_scan``: right away), and a source can be asked or a
-    waiting audiobook has a book to copy from. Returns the job id."""
+    """The scheduler (database only, but for a look whether the disk of a waiting audiobook is there): the setting is on,
+    audiobooks wait, no run is queued or running, the last background run was queued more than EVERY ago
+    (``after_scan``: right away), and a source can be asked. Returns the job id."""
     from .. import jobs
     from ..db import session_scope
     from ..settings_store import get_setting, set_setting
@@ -988,9 +1019,11 @@ def queue_if_due(now: float | None = None, *, after_scan: bool = False) -> int |
             last = float(get_setting(db, SETTING_AT) or 0)
         except (TypeError, ValueError):
             last = 0.0
-        if (not after_scan and now - last < EVERY) or not enabled(db) or active(db) or not due_ids(db, 1):
+        if (not after_scan and now - last < EVERY) or not enabled(db) or active(db):
             return None
         if all_paused():  # every web source paused (or keyless Google): a run would only wait
+            return None
+        if not due_ids(db, 1):  # last: it looks whether the disk of a waiting audiobook is there
             return None
         set_setting(db, SETTING_AT, now)
     return jobs.enqueue(JOB)

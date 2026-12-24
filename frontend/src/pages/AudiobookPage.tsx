@@ -319,6 +319,8 @@ function WebCoverNote({ cover }: { cover: AudiobookWebCover }) {
     text = t("Cover found online: {source} ({file})", { source: t(COVER_SOURCES[cover.source] ?? cover.source), file: cover.file ?? "" });
   } else if (cover.state === "miss") {
     text = t("No matching cover was found online; use \"Find a cover online\" to search again");
+  } else if (cover.state === "not_saved") {
+    text = t("No cover could be put next to the audiobook: its folder cannot be written to, or a picture is there that cannot be shown. It is tried again after a day");
   } else if (cover.state === "no_auto") {
     text = t("The online cover was removed: it is not looked up automatically again");
   }
