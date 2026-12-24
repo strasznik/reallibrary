@@ -322,6 +322,27 @@ def test_send_to_kindle_api_and_size_limit(libs, smtp, monkeypatch):  # noqa: F8
         jobs.HANDLERS["send_to_kindle"](Ctx(), {"comic_id": book_id, "user_id": uid})
 
 
+def test_mails_wait_in_a_limited_number(libs, smtp):  # noqa: F811
+    from app.main import app
+
+    _user("kindle-many", "reader-pass-0056")
+    with session_scope() as db:
+        send_reader.save_smtp(db, {"max_mb": 25})
+        books = [_epub(db, libs, f"Many Novel {n}").id for n in range(21)]
+        db.commit()
+    try:
+        with TestClient(app) as client:
+            _signed_in(client, "kindle-many", "reader-pass-0056")
+            assert client.put("/api/me/reader", headers=H, json={"kindle_email": "many@kindle.com"}).status_code == 200
+            answers = [client.post(f"/api/comics/{id_}/send/kindle", headers=H) for id_ in books]
+            assert [r.status_code for r in answers] == [200] * 20 + [429]
+            assert answers[-1].json()["detail"] == send_reader.MANY_WAITING
+    finally:
+        with session_scope() as db:
+            for job in db.scalars(select(jobs.Job).where(jobs.Job.type == "send_to_kindle", jobs.Job.status == "queued")):
+                job.status = "done"
+
+
 def test_kindle_takes_epub_then_pdf_and_says_why_not(libs):  # noqa: F811
     with session_scope() as db:
         books = _books(db, libs)

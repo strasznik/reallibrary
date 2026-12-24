@@ -107,6 +107,8 @@ def send_kindle(comic_id: PathId, db: Session = Depends(get_db), user: User = De
     check = send_reader.kindle_check(db, comic, user)
     if not check["ok"]:
         raise HTTPException(413 if check.get("too_big") else 409, check["reason"])
+    if jobs.many_waiting(db, "send_to_kindle", user.id):
+        raise HTTPException(429, send_reader.MANY_WAITING)
     job_id = jobs.enqueue("send_to_kindle", {"comic_id": comic.id, "user_id": user.id, "by": user.username},
                           by_owner=True)
     return {"job_id": job_id}

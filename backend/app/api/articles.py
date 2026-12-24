@@ -258,6 +258,9 @@ def original_part(token: str, article_id: PathId, n: PathId, db: Session = Depen
 # --- saving a page --------------------------------------------------------------------------------------------------
 
 DUPLICATE = "This page is saved already"
+MANY_WAITING = "20 of your pages are still waiting to be saved. Try again when some of them are done."
+MIN_FREE = 1024 ** 3  # the data folder holds the database too
+NO_SPACE = "Not enough free space in the app's data folder to save a page (1 GB always stays free)"
 MAX_CAPTURE_CHARS = ah.MAX_HTML_CHARS
 
 
@@ -274,7 +277,8 @@ class CaptureIn(SaveIn):
 
 def _queue_save(db: Session, user: User, body: SaveIn, html: str | None, title: str | None) -> dict:
     from .. import jobs
-    from ..services import net_fetch
+    from ..config import get_config
+    from ..services import net_fetch, upload_guard
 
     if svc.article_library(db) is None:
         raise HTTPException(400, svc.NO_LIBRARY)
@@ -289,6 +293,10 @@ def _queue_save(db: Session, user: User, body: SaveIn, html: str | None, title: 
 
         return JSONResponse({"detail": DUPLICATE, "existing": old.id, "saved_at": _iso(old.saved_at),
                              "title": old.title}, status_code=409)
+    if html is not None and jobs.many_waiting(db, "article_fetch", user.id, having="incoming"):
+        raise HTTPException(429, MANY_WAITING)
+    if upload_guard.free_bytes(get_config().data_dir) < MIN_FREE:
+        raise HTTPException(507, NO_SPACE)
     params: dict = {"url": body.url.strip(), "user_id": user.id}
     if html is not None:
         params |= {"incoming": svc.keep_incoming(html), "bookmarklet": True}
@@ -360,5 +368,7 @@ def article_send_kindle(article_id: PathId, db: Session = Depends(get_db), user:
     check = send_reader.article_kindle_check(db, a, user)
     if not check["ok"]:
         raise HTTPException(400, check["reason"])
+    if jobs.many_waiting(db, "send_to_kindle", user.id):
+        raise HTTPException(429, send_reader.MANY_WAITING)
     job_id = jobs.enqueue("send_to_kindle", {"article_id": a.id, "user_id": user.id}, by_owner=True, dedupe=False)
     return {"job_id": job_id}

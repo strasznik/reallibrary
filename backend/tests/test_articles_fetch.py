@@ -6,6 +6,7 @@ No test touches the network: names are resolved by a fake resolver and requests 
 a real connection attempt fails the test."""
 
 import gzip
+import shutil
 import socket
 import threading
 import time
@@ -363,6 +364,43 @@ def test_endpoints_queue_the_job_check_duplicates_and_the_switch(lib, monkeypatc
     import shutil
 
     shutil.rmtree(articles.incoming_dir(), ignore_errors=True)
+
+
+def test_pages_wait_in_a_limited_number_and_never_fill_the_disk(lib, monkeypatch):
+    from app.api import articles as api
+    from app.main import app
+    from app.services import upload_guard
+
+    client, other = (_client(app, name, admin=False) for name in ("many-pages", "few-pages"))
+
+    def capture(who, n):
+        return who.post("/api/articles/capture", json={"url": f"https://example.com/many/{n}", "html": PAGE}, headers=H)
+
+    def kept():
+        return len(list(articles.incoming_dir().glob("*.html")))
+
+    try:
+        assert [capture(client, n).status_code for n in range(20)] == [200] * 20
+        waiting = kept()
+        r = capture(client, 20)
+        assert r.status_code == 429 and r.json()["detail"] == api.MANY_WAITING and kept() == waiting
+        assert capture(other, 21).status_code == 200  # another user's do not count
+        # an address for the server to fetch keeps no page
+        assert client.post("/api/articles", json={"url": "https://example.com/many/22"}, headers=H).status_code == 200
+        with session_scope() as db:
+            db.scalar(select(Job).where(Job.type == "article_fetch", Job.status == "queued")).status = "done"
+        assert capture(client, 23).status_code == 200
+        waiting = kept()
+        monkeypatch.setattr(upload_guard, "free_bytes", lambda folder: 1024 ** 3 - 1)
+        for r in (capture(other, 24),
+                  other.post("/api/articles", json={"url": "https://example.com/many/25"}, headers=H)):
+            assert r.status_code == 507 and r.json()["detail"] == api.NO_SPACE
+        assert kept() == waiting
+    finally:
+        with session_scope() as db:
+            for job in db.scalars(select(Job).where(Job.type == "article_fetch", Job.status == "queued")):
+                job.status = "done"
+        shutil.rmtree(articles.incoming_dir(), ignore_errors=True)
 
 
 # --- redirects inside the page, the Referer of pictures, the job's answer -------------------------------------------

@@ -3197,6 +3197,8 @@ export const pl: Record<string, string> = {
   "Converted to EPUB, then sent by e-mail to your Kindle address": "Przekonwertowana do EPUB i wysłana e-mailem na Twój adres Kindle",
   "Sent as {type} by e-mail to your Kindle address": "Wysyłana jako {type} e-mailem na Twój adres Kindle",
   "E-mail is not set up yet (an administrator does it in Admin → System → E-mail)": "E-mail nie jest jeszcze skonfigurowany (robi to administrator w Admin → System → E-mail)",
+  "20 of your books are still waiting to be sent. Try again when some of them are out.":
+    "20 Twoich książek wciąż czeka na wysłanie. Spróbuj ponownie, gdy część z nich wyjdzie.",
   "Add your Kindle address in My account first": "Najpierw dodaj swój adres Kindle w Moim koncie",
   "The file is {size} MB; e-mail delivery takes at most {max} MB. Copy it over USB or use Amazon's Send to Kindle website.": "Plik ma {size} MB; e-mailem można wysłać najwyżej {max} MB. Skopiuj go przez USB albo użyj strony Send to Kindle Amazona.",
   "Download for Kobo": "Pobierz na Kobo",
@@ -6002,6 +6004,10 @@ export const pl: Record<string, string> = {
   "Only the address arrived: the server fetches the page itself.": "Dotarł tylko adres: serwer sam pobierze stronę.",
   "This page is saved already (saved {date}).": "Ta strona jest już zapisana (zapisano {date}).",
   "This page is saved already": "Ta strona jest już zapisana",
+  "20 of your pages are still waiting to be saved. Try again when some of them are done.":
+    "20 Twoich stron wciąż czeka na zapisanie. Spróbuj ponownie, gdy część z nich będzie gotowa.",
+  "Not enough free space in the app's data folder to save a page (1 GB always stays free)":
+    "Za mało wolnego miejsca w folderze danych aplikacji, by zapisać stronę (1 GB zawsze zostaje wolny)",
   "Sign in to save this page.": "Zaloguj się, aby zapisać tę stronę.",
   "Turn on Articles?": "Włączyć artykuły?",
   "A read-later section for web pages: save a page (by its address, with a button in your browser, or by dropping a Markdown or MHTML file into its folder), read it here, download it as EPUB, send it to a Kindle or read it on an e-reader.": "Dział „przeczytaj później” na strony internetowe: zapisz stronę (po adresie, przyciskiem w przeglądarce albo wrzucając plik Markdown lub MHTML do jego folderu), czytaj ją tutaj, pobierz jako EPUB, wyślij na Kindle albo czytaj na czytniku.",

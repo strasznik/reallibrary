@@ -278,7 +278,8 @@ Audiobooks, videos, magazines, notes:
   again; a picture with a web address becomes a link: the reader never loads anything from another site).
   `services/mhtml.py` reads and writes MHTML with the standard library. Saving a page (`POST /api/articles`, the
   bookmarklet's `POST /api/articles/capture` with the page the browser shows, a `BIG_BODIES` entry of 9 MB, the page
-  kept in `<data>/articles/incoming/` for the job) runs the job `article_fetch` (media lane, the user's tier, never
+  kept in `<data>/articles/incoming/` for the job; refused while 20 of the user's wait, `jobs.many_waiting`, and both
+  when the data folder's disk has less than 1 GB free) runs the job `article_fetch` (media lane, the user's tier, never
   resumed by itself, not `FILE_CHANGING`: it only adds a folder): `save_page` fetches through
   `services/net_fetch.py` (the SSRF guard: http/https, every DNS answer public, the connection to the checked IP with
   the name in `Host` and as the TLS server name, redirects (and a `<meta>` refresh of at most 10 s) followed by hand

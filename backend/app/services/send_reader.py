@@ -59,6 +59,8 @@ CACHE_DAYS = 14
 CACHE_MAX_BYTES = 2 * 1024 ** 3
 EMAIL = re.compile(r"^[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[A-Za-z]{2,}$")
 
+MANY_WAITING = "20 of your books are still waiting to be sent. Try again when some of them are out."
+
 TARGET_EXT = {"kepub": ".kepub.epub", "epub": ".epub"}
 
 

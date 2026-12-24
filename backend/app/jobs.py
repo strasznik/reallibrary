@@ -920,6 +920,19 @@ def enqueue(job_type: str, params: dict | None = None, *, dedupe: bool = True, r
     return job_id
 
 
+USER_WAITING = 20  # how many saved pages, or mails to a Kindle, one user may have waiting
+
+
+def many_waiting(db, job_type: str, user_id: int, *, having: str | None = None) -> bool:
+    """This user (``user_id`` in the parameters) has USER_WAITING jobs of the kind waiting already; ``having``: only
+    those with this parameter."""
+    q = select(func.count(Job.id)).where(Job.type == job_type, Job.status == "queued",
+                                         func.json_extract(Job.params_json, "$.user_id") == user_id)
+    if having:
+        q = q.where(func.json_extract(Job.params_json, f"$.{having}").is_not(None))
+    return db.scalar(q) >= USER_WAITING
+
+
 # 0.40: the final state of a job whose status write failed (database locked past every retry), by job id: the
 # lane's retry (_run_guarded -> _run) writes it, instead of finding the row "running" and leaving it so until a
 # restart

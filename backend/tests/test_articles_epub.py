@@ -219,6 +219,9 @@ def test_send_to_kindle_mails_the_epub(article, reader, monkeypatch):
             assert out.startswith("Sent to Kindle: A Field Guide to Clouds")
             assert sent["to"] == "reader@kindle.example.com" and sent["name"].endswith(".epub")
             assert sent["data"][:2] == b"PK" and sent["mime"] == ("application", "epub+zip")
+            # at most 20 of one user's mails wait
+            codes = [client.post(f"/api/articles/{article}/kindle", headers=H).status_code for _ in range(20)]
+            assert codes == [200] * 19 + [429]
         finally:
             with session_scope() as db:
                 from app import settings_store
