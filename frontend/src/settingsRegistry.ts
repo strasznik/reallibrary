@@ -132,6 +132,7 @@ const ROWS: Row[] = [
   // --- Users and Tools
   ["allow_registration", "Allow new accounts", "On: anyone who opens the app can create an account (not an administrator). Off: nobody can; the very first account can always be created.", "users"],
   [null, "Change administrator password", undefined, "users", "password"],
+  [null, "Corrections", "When the app learns to read something better, what it stored earlier keeps the old value. Here is what today's version would store instead. Nothing changes until you apply it, no file is touched, and every correction can be undone.", "tools", "corrections"],
   ["series_descriptions_daily", "AI descriptions a day", "Series descriptions", "tools"],
   ["author_bios_daily", "Author notes by the AI in the background, per day", "Authors to merge", "tools"],
   // --- Technical settings: the defaults fit almost everyone; a stored value keeps working
@@ -267,6 +268,7 @@ export const KEYWORDS: Record<string, string> = {
 
   // other tabs
   trash_path: "trash bin deleted folder location kosz usunięte lokalizacja",
+  corrections: "corrections review fix wrong values old rules undo korekty poprawki błędne wartości stare reguły cofnij",
   "library-move": "move migrate relocate another disk new folder copy library przenieś przenoszenie biblioteki migracja inny dysk nowy folder kopiowanie",
   "book-types": "book types categories genres rodzaje kategorie gatunki typy książek",
   "video-categories": "video courses categories training lessons kursy wideo kategorie szkolenia lekcje",

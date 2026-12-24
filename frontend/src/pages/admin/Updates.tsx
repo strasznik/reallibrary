@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 import { api, type AuthStatus, type WebSourcesInfo } from "../../api";
 import { useAiProvider } from "../../components/AiProviderChooser";
 import FoldedList from "../../components/FoldedList";
@@ -153,7 +153,12 @@ function UpdateTasks() {
               </div>
               {(task.count > 0 || !!task.ai_count) && (
                 <div className="row gap-s wrap">
-                  {task.count > 0 && (
+                  {task.review && (
+                    <Link className="btn btn-small btn-primary" to={task.review}>
+                      {t("Review")}
+                    </Link>
+                  )}
+                  {task.count > 0 && !task.review && (
                     <button
                       className="btn btn-small"
                       disabled={!!task.blocked}
