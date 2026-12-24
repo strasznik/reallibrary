@@ -560,11 +560,27 @@ def _live_ids(db: Session, ids: list[int]) -> list[int]:
     return [c.id for c in rows if not c.trashed and not c.missing]
 
 
+def _stays_open(db: Session, group: DuplicateGroup) -> bool:
+    """A group of which only a part of the picked files went: with two or more left it waits on for a decision, for the
+    files that are left (its members and signature; the next detection then knows it), else it is done."""
+    left = set(_live_ids(db, [m.comic_id for m in group.members]))
+    if len(left) < 2:
+        return False
+    signature = _signature(group.reason, list(left))
+    twin = db.scalar(select(DuplicateGroup).where(DuplicateGroup.signature == signature, DuplicateGroup.id != group.id))
+    if twin is not None and twin.status != "resolved":
+        return False  # these files are a group of their own already: waiting, or "not duplicates"
+    group.members = [m for m in group.members if m.comic_id in left]
+    group.signature = signature if twin is None else f"{group.reason}:gone:{group.id}"
+    return True
+
+
 def trash_selected(db: Session, picks: list[dict], ctx=None, action: str = "trash selected") -> dict:
     """Moves the picked files of several pending groups to the trash, each like the group's own "Remove selected"
     (trash.move_to_trash with the Dump guard, reason "duplicate"; restorable from the trash). Re-checks every
     pick against the current state: a file outside its group, a protected one (protected_reason), or a group
-    that would lose its last copy is skipped with a reason. A group with a trashed file is resolved.
+    that would lose its last copy is skipped with a reason. A group with a trashed file is resolved, unless a picked
+    file was refused and two or more are left (``_stays_open``).
     0.34: a pick with ``allow_remove_all`` (the user chose "Delete all" for that group) may take every copy;
     each file is still checked against the group's other files (another format of a book, an attachment,
     another language stay) and goes to the trash, restorable, like any other."""
@@ -607,7 +623,7 @@ def trash_selected(db: Session, picks: list[dict], ctx=None, action: str = "tras
                 skip([i], reason)
             else:
                 safe.append(i)
-        any_trashed = False
+        went: set[int] = set()
         for i in safe:
             comic = alive[i]
             done += 1
@@ -627,7 +643,7 @@ def trash_selected(db: Session, picks: list[dict], ctx=None, action: str = "tras
                 log.info("Duplicates (%s): comic %s %s -> trash item %s, group %s", action, comic.id,
                          comic.file_name, moved.id, group_id)
                 trashed += 1
-                any_trashed = True
+                went.add(i)
             except (BeingMoved, DumpBusy, FilesBusy) as exc:
                 db.rollback()
                 skip([i], str(exc))
@@ -639,11 +655,12 @@ def trash_selected(db: Session, picks: list[dict], ctx=None, action: str = "tras
                 if ctx is not None:
                     ctx.fail_item(i, str(exc))
         done += len(wanted) - len(safe)
-        if any_trashed:
+        if went:
             group = db.get(DuplicateGroup, group_id)
-            group.status = "resolved"
-            group.resolved_at = utcnow()
-            groups_done += 1
+            if len(went) == len(go) or not _stays_open(db, group):
+                group.status = "resolved"
+                group.resolved_at = utcnow()
+                groups_done += 1
             db.commit()
     db.commit()
     return {"trashed": trashed, "groups": groups_done, "skipped": skipped}

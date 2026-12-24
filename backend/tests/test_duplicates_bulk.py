@@ -101,6 +101,52 @@ def test_protected_files_are_skipped_even_when_sent(libs):  # noqa: F811
         assert all(db.get(DuplicateGroup, g).status == "pending" for g in (gf, ga, gl, gb))
 
 
+def test_a_group_with_a_refused_file_waits_on_with_what_is_left(libs):  # noqa: F811
+    from app.main import app
+
+    with session_scope() as db:
+        group, (keep, copy, polish) = _group(db, libs, "Partfrog", n=3)
+        db.get(Comic, keep).language = db.get(Comic, copy).language = "en"
+        db.get(Comic, polish).language = "pl"
+        db.commit()
+    admin = _client(app, "dupbulk-admin", admin=True)
+    try:
+        res = admin.post(f"/api/duplicates/{group}/resolve", json={"trash": [copy, polish]}, headers=H)
+        assert res.status_code == 200, res.text
+        assert res.json()["trashed"] == 1
+        assert [(s["comic_id"], s["reason"]) for s in res.json()["skipped"]] == [(polish, "Another language")]
+        listed = {g["id"]: {m["id"] for m in g["members"]} for g in admin.get("/api/duplicates").json()}
+        assert listed[group] == {keep, polish}
+        with session_scope() as db:  # the next detection knows this group: the two files are not listed twice
+            assert db.get(DuplicateGroup, group).signature == f"same_issue:{keep},{polish}"
+        # leaving it as it is still closes it
+        assert admin.post(f"/api/duplicates/{group}/resolve", json={"trash": []}, headers=H).status_code == 200
+        assert group not in {g["id"] for g in admin.get("/api/duplicates").json()}
+    finally:
+        admin.__exit__(None, None, None)
+
+
+def test_a_group_with_one_file_left_is_closed(libs, monkeypatch):  # noqa: F811
+    real = trash.move_to_trash
+    with session_scope() as db:
+        alone, (a1, b1) = _group(db, libs, "Partnewt")
+        two, (a2, b2, c2) = _group(db, libs, "Parttoad", n=3)
+
+        def move(session, comic, **kw):
+            if comic.id in (b1, b2):
+                raise OSError("no space left")
+            return real(session, comic, **kw)
+
+        monkeypatch.setattr(trash, "move_to_trash", move)
+        out = duplicates.trash_selected(db, [{"group_id": alone, "comic_ids": [a1, b1], "allow_remove_all": True},
+                                             {"group_id": two, "comic_ids": [b2, c2]}])
+        assert out["trashed"] == 2 and out["groups"] == 1
+        assert {s["comic_id"] for s in out["skipped"]} == {b1, b2}
+        assert db.get(DuplicateGroup, alone).status == "resolved"  # one file left: nothing to compare
+        assert db.get(DuplicateGroup, two).status == "pending"
+        assert {m.comic_id for m in db.get(DuplicateGroup, two).members} == {a2, b2}
+
+
 def test_listing_marks_what_select_all_must_leave(libs):  # noqa: F811
     from app.api.manage import list_duplicates
 
