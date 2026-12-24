@@ -3,10 +3,11 @@
 // two minis, issues out of order, ...). Per row "Fix with AI" (the series page's AI Assist: a split is applied by
 // itself, with Undo) and on top "Fix all with AI" (one AI job per series on the AI lane, one at a time). An AI "one
 // run" against strong evidence is shown and never applied; a start year the split leaves wrong is the user's click.
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, type MixedRunsPage, type MixedRunsRow } from "../api";
 import { t, tn } from "../i18n";
+import { answered, loadAll, withRows } from "../mixedRuns";
 import { Confirm } from "./Modal";
 import { useRun } from "./Toast";
 import FoldedList from "./FoldedList";
@@ -59,12 +60,23 @@ export default function MixedRuns() {
   const load = async () => {
     setPage(await api.get<MixedRunsPage>("/admin/mixed-runs"));
   };
-  // while AI checks wait or run, the list follows them
+  // while AI checks wait or run (hours for a large library), only their state is asked for: the list itself is slow
+  const { data: waiting, dataUpdatedAt: asked } = useQuery({
+    queryKey: ["mixed-runs", "waiting"],
+    queryFn: () => api.get<number[]>("/admin/mixed-runs/waiting"),
+    enabled: !!page?.pending,
+    refetchInterval: 5000,
+  });
   useEffect(() => {
-    if (!page?.pending) return;
-    const timer = window.setTimeout(() => void load().catch(() => undefined), 5000);
-    return () => window.clearTimeout(timer);
-  }, [page]);
+    const ids = page && waiting ? answered(page, waiting) : [];
+    if (!page || !ids.length) return;
+    const work = loadAll(page, ids) ? load()
+      : api.get<MixedRunsPage>(`/admin/mixed-runs?${ids.map((id) => `series=${id}`).join("&")}`)
+        .then((now) => setPage((p) => p && withRows(p, ids, now)));
+    work.catch(() => undefined); // the next answer tries again
+    // once per answer about the state, never because the list changed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
 
   const act = async (fn: () => Promise<unknown>, done?: string) => {
     setBusy(true);

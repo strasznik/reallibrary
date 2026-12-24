@@ -174,3 +174,33 @@ def test_comic_rows_untouched_by_listing(libs):  # noqa: F811
         before = db.scalar(select(Comic.id).order_by(Comic.id.desc()).limit(1))
         mixed_runs.listing(db)
         assert db.scalar(select(Comic.id).order_by(Comic.id.desc()).limit(1)) == before and not db.dirty
+
+
+def test_a_page_that_follows_the_checks_asks_for_their_state_and_the_answered_rows_only(libs):  # noqa: F811
+    """"Fix all with AI" can take hours: the page asks which series still wait, and for the rows of the answered ones."""
+    from app.main import app
+
+    def specs(name):
+        return [(f"{name} v{v} 001 ({y}).cbz", 1, y) for v, y in ((1, 1991), (2, 2019))]
+
+    def ids(url):
+        return [r["id"] for r in client.get(url, headers=H).json()["series"]]
+
+    with session_scope() as db:
+        first, second = _series(db, "Waitx One", specs("Waitx One")), _series(db, "Waitx Two", specs("Waitx Two"))
+        first, second = first.id, second.id
+        old = RunCheck(kind="series", series_id=first, fingerprint="old", status="pending")
+        db.add(old)
+        db.flush()
+        db.add_all([RunCheck(kind="series", series_id=sid, fingerprint="new", status=status)
+                    for sid, status in ((first, "failed"), (second, "pending"))])
+        db.add(RunCheck(kind="frame", frame_key="waitx", fingerprint="new", status="pending"))
+    client = _admin_client(app)
+    waiting = client.get("/api/admin/mixed-runs/waiting", headers=H).json()
+    assert second in waiting and first not in waiting  # the newest check counts, as in the list
+    assert {first, second} <= set(ids("/api/admin/mixed-runs"))
+    assert ids(f"/api/admin/mixed-runs?series={first}") == [first]
+    assert ids(f"/api/admin/mixed-runs?series={first}&series={second}") == [first, second]
+    with session_scope() as db:
+        for row in db.scalars(select(RunCheck).where(RunCheck.fingerprint.in_(("old", "new")))):
+            db.delete(row)

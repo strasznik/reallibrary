@@ -1927,7 +1927,7 @@ def merge_tags(body: TagMergeIn, db: Session = Depends(get_db), user: User = Dep
 
 
 @router.get("/tags/merges")
-def tag_merges(before: int = Query(default=0, ge=0, le=MAX_ID), db: Session = Depends(get_db),
+def tag_merges(before: Annotated[int, Query(ge=0, le=MAX_ID)] = 0, db: Session = Depends(get_db),
                user: User = Depends(require_admin)):
     """The merges made, newest first, a portion at a time (``before``: the id of the last one shown): every one can be
     undone, however old."""

@@ -6,6 +6,7 @@ import shutil
 import threading
 import time
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -2545,12 +2546,21 @@ def stop_series_descriptions(db: Session = Depends(get_db), user: User = Depends
 # --- 0.64: series with mixed runs (services/mixed_runs.py) --------------------------------------------------------
 
 @router.get("/mixed-runs")
-def mixed_runs_list(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+def mixed_runs_list(series: Annotated[list[DbId] | None, Query(max_length=100)] = None, db: Session = Depends(get_db),
+                    user: User = Depends(require_admin)):
     """Library series of single issues that look like several runs (reasons, example files, the newest AI check and
-    its applied split, the start year fix). Database only, nothing is changed."""
+    its applied split, the start year fix); with ``series`` only those. Database only, nothing is changed."""
     from ..services import mixed_runs
 
-    return mixed_runs.listing(db)
+    return mixed_runs.listing(db, series)
+
+
+@router.get("/mixed-runs/waiting")
+def mixed_runs_waiting(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """The ids of the series an AI check still waits for: what the page asks while checks run."""
+    from ..services import mixed_runs
+
+    return mixed_runs.waiting(db)
 
 
 @router.post("/mixed-runs/fix-all")
@@ -2599,7 +2609,7 @@ def series_report_view(db: Session = Depends(get_db), user=Depends(require_admin
 
 
 @router.get("/series-report/log")
-def series_report_log(before: int = Query(default=0, ge=0, le=MAX_ID), db: Session = Depends(get_db),
+def series_report_log(before: Annotated[int, Query(ge=0, le=MAX_ID)] = 0, db: Session = Depends(get_db),
                       user=Depends(require_admin)):
     """The accepted groups, a portion at a time (``before``: the id of the last one shown): each can be taken back,
     however old."""
