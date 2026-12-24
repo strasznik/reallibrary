@@ -55,10 +55,13 @@ def test_the_catalogue_knows_the_publisher(filed):
     isbn = "9788300000024"
     with session_scope() as db:
         for source, name in (("google", "Independently published"), ("openlibrary", "Zqriver Press")):
-            db.add(IsbnCache(key=f"{source}:{isbn}", payload=json.dumps({"publisher": name})))
+            db.add(IsbnCache(key=f"{source}:{isbn}", payload=json.dumps({"title": "Zqcat", "publisher": name})))
     try:
         cid = filed("Zqcat.epub", "Unknown", "book", series_name="Zqcat", isbn=isbn)
-        assert _new(_fixes([cid], "publisher")[cid]) == ("Zqriver Press", pc.NONE, True)
+        other = filed("Quiet Rooms.epub", "Unknown", "book", series_name="Zqrooms", isbn=isbn, isbn_source="epub")
+        fixes = _fixes([cid, other], "publisher")
+        assert _new(fixes[cid]) == ("Zqriver Press", pc.NONE, True)
+        assert _new(fixes[other]) == (None, pc.NONE, True)  # the ISBN of another book, from an advert
     finally:
         with session_scope() as db:
             for source in ("google", "openlibrary"):

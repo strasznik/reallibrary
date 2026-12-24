@@ -134,10 +134,13 @@ def test_a_catalogue_is_a_hint(item):
         db.add(IsbnCache(key=f"google:{EN_ISBN}", payload=json.dumps({"none": True})))
     try:
         read = item("book", "Zq Example.pdf", language="pl", language_source="ocr", isbn=isbn)
-        title_word = item("book", "Learn Japanese.pdf", language="ja", language_source="filename", isbn=isbn)
-        fixes = _fixes([read, title_word])
+        title_word = item("book", "Zq Learn Japanese.pdf", language="ja", language_source="filename", isbn=isbn)
+        # the ISBN was read from an advert: the record is another book's, unless the user typed it
+        advert = item("book", "Quiet Rooms.pdf", language=None, language_source=None, isbn=isbn, isbn_source="pdf")
+        typed = item("book", "Quiet Rooms.epub", language=None, language_source=None, isbn=isbn, isbn_source="manual")
+        fixes = _fixes([read, title_word, advert, typed])
         assert {cid: (f.new["language"], f.reason, f.sure) for cid, f in fixes.items()} == {
-            read: ("de", lc.CATALOGUE, False), title_word: ("de", lc.CATALOGUE, True)}
+            read: ("de", lc.CATALOGUE, False), title_word: ("de", lc.CATALOGUE, True), typed: ("de", lc.CATALOGUE, True)}
     finally:
         with session_scope() as db:
             for key in (f"openlibrary:{isbn}", f"google:{EN_ISBN}"):

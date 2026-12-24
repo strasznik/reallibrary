@@ -6,8 +6,8 @@ book's text (the full-text index has the words of EPUB and text PDF books, of an
 publisher where its metadata only says "English", the name it arrived with, its folders, the page texts of a collected
 edition. A language that came from a word of the title ("Learn Japanese") gives way to the catalogue's, the other
 formats' or none: a scan has files without a language read by OCR. A catalogue that says another language than OCR, the
-AI or the metadata is only a hint (its record may be the original's), as is a comic's publisher. A language the user set
-is never questioned.
+AI or the metadata is only a hint (its record may be the original's), as is a comic's publisher; a record of another book
+says nothing. A language the user set is never questioned.
 
 ``description_language``: a description the AI wrote in another language than the publication, for libraries that ask
 for the publication's own ("Language of the descriptions"). Cleared, so that the normal filling writes it again; that
@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session, joinedload
 from ..models import FMT_ATTACHMENT, FMT_BOOK, Comic, ContentsText, IsbnCache
 from . import corrections, description_language, fulltext, language
 from .contents_text import kept as page_texts
+from .isbn_match import own_records
 from .library import locked_fields
 
 DECLARED = ("epub", "mobi", "fb2")  # ``language_source`` of what an e-book's metadata says
@@ -75,17 +76,23 @@ class _Texts:
         self.books = {formats.get(cid, cid): verdict for cid, verdict in self.found.items()}
 
 
-def _catalogue(db: Session) -> dict[str, str]:
-    """ISBN -> the language its catalogue records agree on."""
-    said: dict[str, set[str]] = {}
+def catalogue_records(db: Session, field: str) -> dict[str, list[dict]]:
+    """ISBN -> its catalogue records that say ``field``."""
+    out: dict[str, list[dict]] = {}
     for row in db.scalars(select(IsbnCache)):
         try:
             record = json.loads(row.payload)
         except ValueError:
             continue
-        if isinstance(record, dict) and (lang := language.normalize(record.get("language"))):
-            said.setdefault(row.key.partition(":")[2], set()).add(lang)
-    return {isbn: next(iter(langs)) for isbn, langs in said.items() if len(langs) == 1}
+        if isinstance(record, dict) and record.get(field):
+            out.setdefault(row.key.partition(":")[2], []).append(record)
+    return out
+
+
+def _said(comic: Comic, catalogue: dict[str, list[dict]]) -> str | None:
+    """The language the records of the item's own book agree on (its ISBN may be another book's: ``isbn_match``)."""
+    langs = {language.normalize(r["language"]) for r in own_records(comic, catalogue.get(comic.isbn or "", []))} - {None}
+    return langs.pop() if len(langs) == 1 else None
 
 
 def _read(db: Session, comic: Comic, texts: _Texts, pages: set[int]) -> language.Found | None:
@@ -110,13 +117,13 @@ def _read(db: Session, comic: Comic, texts: _Texts, pages: set[int]) -> language
 
 
 def _judge(db: Session, comic: Comic, texts: _Texts, pages: set[int],
-           catalogue: dict[str, str]) -> tuple[str | None, str, bool] | None:
+           catalogue: dict[str, list[dict]]) -> tuple[str | None, str, bool] | None:
     """(language, reason, sure) when it is not the stored one; None: nothing to correct."""
     stored, book = comic.language, comic.format == FMT_BOOK
     found = _read(db, comic, texts, pages)
     own = texts.found.get(comic.id)
     other = texts.books.get(comic.book_id or comic.id) if book and not own else None
-    said = catalogue.get(comic.isbn or "")
+    said = _said(comic, catalogue)
     if other and (found is None or found[1] not in LABELS):  # one book is in one language
         found, reason = (other, None), OTHER
     elif found is None or found[1] in language.WEAK:
@@ -140,7 +147,7 @@ def _items(db: Session, *where) -> Iterator[Comic]:
 
 def _languages(db: Session) -> Iterator[corrections.Fix]:
     formats = dict(db.execute(select(Comic.id, Comic.book_id).where(Comic.book_id.is_not(None))).all())
-    texts, catalogue = _Texts(formats), _catalogue(db)
+    texts, catalogue = _Texts(formats), catalogue_records(db, "language")
     pages = set(db.scalars(select(ContentsText.comic_id).where(ContentsText.data.is_not(None))))
     for comic in _items(db):
         if comic.language_source == language.MANUAL or "language" in locked_fields(comic):

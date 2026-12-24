@@ -104,6 +104,11 @@ def against(comic: Comic, record: dict) -> str | None:
                       comic.number, record, retold=retold)
 
 
+def own_records(comic: Comic, records: list[dict]) -> list[dict]:
+    """``records`` of the item's stored ISBN without the ones of another book; an ISBN the user typed keeps them all."""
+    return records if comic.isbn_source == "manual" else [r for r in records if not against(comic, r)]
+
+
 def other_book(names: list[str | None], authors: list[str], number: str | None, record: dict, *,
                retold: bool = True) -> str | None:
     """Why ``record`` (``isbn_lookup.record``) is of another book than the item with these ``names`` (its title first),
