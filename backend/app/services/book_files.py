@@ -267,6 +267,8 @@ def link(db: Session, comic: Comic, book: Comic, role: str, label: str | None = 
         from .book_versions import check_room, files_of
 
         check_room([c for c in files_of(db, book) if c.id != comic.id], comic.file_ext)
+    if comic.book_id != book.id:
+        comic.version_default = False  # that was the choice for the book it belonged to
     _set_link(db, comic, book, role, label)
     lock(comic, LOCK)
     db.flush()

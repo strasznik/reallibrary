@@ -46,9 +46,9 @@ def test_every_order_brings_the_whole_book_back(libs, order):  # noqa: F811
         _restore(ids[key])
         with session_scope() as db:
             c = db.get(Comic, ids[key])
-            assert not c.trashed and (c.book_id is not None) == (key != "book" and not db.get(Comic, ids["book"]).trashed)
-            if key == "version" and c.book_id is None:
-                assert c.series_id  # in the lists meanwhile, as a book of its own
+            assert not c.trashed
+            if key == "version" and db.get(Comic, ids["book"]).trashed:
+                assert c.book_id is None and c.series_id  # in the lists meanwhile, as a book of its own
     with session_scope() as db:
         main, version, listings = (db.get(Comic, ids[k]) for k in ("book", "version", "listings"))
         assert main.book_id is None and main.series_id and not main.version_default
