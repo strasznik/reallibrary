@@ -28,7 +28,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..models import (
     FMT_ATTACHMENT,
@@ -123,9 +123,10 @@ def _book(main: Comic, formats: list[Comic] = ()) -> _Book:
 
 def _books(db: Session) -> list[_Book]:
     formats, mains = defaultdict(list), []
-    for row in db.scalars(select(Comic).join(Library, Library.id == Comic.library_id).where(
-            Library.kind == KIND_BOOK, Library.is_dump.is_(False), Comic.format != FMT_ATTACHMENT,
-            Comic.file_role != ROLE_ATTACHMENT, Comic.missing.is_(False), Comic.trashed.is_(False)).order_by(Comic.id)):
+    rows = select(Comic).join(Library, Library.id == Comic.library_id).where(
+        Library.kind == KIND_BOOK, Library.is_dump.is_(False), Comic.format != FMT_ATTACHMENT,
+        Comic.file_role != ROLE_ATTACHMENT, Comic.missing.is_(False), Comic.trashed.is_(False))
+    for row in db.scalars(rows.order_by(Comic.id).options(selectinload(Comic.series))):
         if row.book_id is not None:
             formats[row.book_id].append(row)
         elif row.format == FMT_BOOK:
