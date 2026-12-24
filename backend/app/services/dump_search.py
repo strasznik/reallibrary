@@ -186,11 +186,12 @@ def _frame(snap, cid: int) -> str:
 
 def _joins(db: Session, snap, index: Index) -> frozenset[str]:
     """Frames whose files join a series already in the library ("This collection is already in the library"):
-    ``Snapshot.existing_series`` of a member, asked only where the target library holds a series of that name or the
-    file has a ComicVine volume (``existing_series`` answers None otherwise, without a query)."""
+    ``Snapshot.existing_series`` of a member, asked only where the target library holds a series of that name (or merged
+    one) or the file has a ComicVine volume (``existing_series`` answers None otherwise, without a query)."""
     if index.joins is not None:
         return index.joins
     from .filename_parser import series_key
+    from .merged_names import names as merged_names
     from .organizer import grouping_pass
 
     rows: dict[int, tuple] = {}
@@ -203,7 +204,7 @@ def _joins(db: Session, snap, index: Index) -> frozenset[str]:
 
     shelves = set(db.scalars(select(Library.id).where(Library.is_dump.is_(False))))
     names = {(lib, (key or "").split("@", 1)[0]) for lib, key in db.execute(select(Series.library_id, Series.key))
-             if lib in shelves}
+             if lib in shelves} | {n for n in merged_names(db) if n[0] in shelves}
     found: set[str] = set()
     with Session(bind=db.get_bind()) as own, grouping_pass(own):  # rows loaded here stay out of the request's session
         for cid in snap.ids:

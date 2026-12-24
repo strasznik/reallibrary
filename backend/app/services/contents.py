@@ -57,7 +57,7 @@ LINES = re.compile(r"\b(epic\s+collection|masterworks|dc\s+finest|marvel-verse|o
 NOISE = re.compile(r"\b(editors?|director|manager|president|senior|sales|publisher|licens\w*|copyright|rights\s+reserved|"
                    r"isbn|printed|manufactur\w*|growth|talent\s+relations|vp)\b", re.IGNORECASE)
 _LEAD = re.compile(r"^\s*(?:materials?\s+from|stories\s+from|plus|and|also)\s+", re.IGNORECASE)
-_WORDS = re.compile(r"[a-z0-9]+")
+_WORDS = re.compile(r"[^\W_]+")  # letters and digits of any script
 _PLAIN = {"the", "and", "vol", "volume", "book", "collection", "omnibus", "edition", "complete", "tpb"}
 
 IN_NAME = "the run's title is in the book's name"
@@ -202,13 +202,13 @@ def main_title(rec: M.Rec, titles: Titles, *, unknown_too: bool = False) -> Main
 
 
 def _tokens(text: str | None) -> set[str]:
-    return {w for w in _WORDS.findall(M._ascii(text or "")) if len(w) > 1 and w not in _PLAIN}
+    return {w for w in _WORDS.findall(M._plain(text or "")) if len(w) > 1 and w not in _PLAIN}
 
 
 def _begins(name: str | None, title: str) -> bool:
     """The name begins with the whole title, articles and the like aside."""
-    words = [w for w in _WORDS.findall(M._ascii(title)) if w not in _PLAIN]
-    return bool(words) and [w for w in _WORDS.findall(M._ascii(name or "")) if w not in _PLAIN][:len(words)] == words
+    words = [w for w in _WORDS.findall(M._plain(title)) if w not in _PLAIN]
+    return bool(words) and [w for w in _WORDS.findall(M._plain(name or "")) if w not in _PLAIN][:len(words)] == words
 
 
 def listed_runs(recs, titles: Titles) -> Counter:

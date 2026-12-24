@@ -7,12 +7,18 @@ numbers, coverage, new volumes); every rule that asks whether two files are the 
 (``last_value``: versions, duplicates, replacing), so a file of ten chapters is never a copy of its first chapter.
 
 A new ``number`` takes the old range away (attribute event in models.py), whatever sets it.
+
+The numbers a series misses are always kept as stretches (``gaps``), never as a set of every number: one file called
+"Example Daily #20230115.cbz" next to "#1" would make a list of twenty million. A number above ``LAST_COUNTED`` is no
+place in a numbering (the number of an event, a date): it is held, and nothing is missing below it.
 """
 
 import math
 import re
 
 # "1-10", "1 – 10", "10.5-12": at most four digits each, like the numbers of a file name
+LAST_COUNTED = 9999  # the oldest weeklies are in their thousands; four digits are also all a bare number in a name has
+
 _RANGE = re.compile(r"^\s*(\d{1,4}(?:\.\d+)?)\s*[-–—]\s*(\d{1,4}(?:\.\d+)?)\s*$")
 
 
@@ -51,3 +57,15 @@ def values(comic) -> list[float]:
         return []
     return sorted({float(comic.number_value), *map(float, whole_numbers(comic))} if last_value(comic) is not None
                   else {float(comic.number_value)})
+
+
+def gaps(held, first: int | None = None) -> list[tuple[int, int]]:
+    """The stretches of whole numbers between the held ones: {1, 2, 6} -> [(3, 5)]; ``first``: also the ones from it up
+    to the lowest number held."""
+    out: list[tuple[int, int]] = []
+    before = None if first is None else first - 1
+    for n in sorted(held):
+        if before is not None and n > before + 1:
+            out.append((before + 1, n - 1))
+        before = n if before is None else max(n, before)
+    return out

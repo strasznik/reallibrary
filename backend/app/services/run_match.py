@@ -131,7 +131,7 @@ def _people(creators_json: str | None) -> frozenset[str]:
         return frozenset()
     if not isinstance(creators, dict):
         return frozenset()
-    return frozenset(M.person_key(w) for w in (creators.get("writer") or []) if isinstance(w, str) and w.strip())
+    return M.person_keys(creators.get("writer"))
 
 
 def _ranges(collected_json: str | None) -> tuple[dict, ...]:
@@ -378,8 +378,18 @@ def refresh(db: Session, item: OrganizeItem, comic: Comic) -> dict:
         # when they pick a run the file does not fit
         decision = M.Decision("new" if not decision.candidates or decision.reasons[-1:] == [M.NO_KNOWN_RUN]
                               else "join", None, None, "none", decision.reasons, decision.candidates)
+    from .organizer import merged_home
+
+    # a merge the user made covers the files that come later: only the file's own ComicVine series says more
+    merged = merged_home(db, item, comic)
+    if merged is not None and decision.action == "join" and rec.cv_volume_id and (
+            linked := db.get(Series, decision.series_id or 0)) is not None and linked.id != merged.target.id \
+            and linked.cv_volume_id == rec.cv_volume_id:
+        merged = None
+    if merged is not None:
+        decision = M.Decision("join", merged.target.id, None, "strong", [merged.reason], [])
     book = by_contents(db, item.library_id, comic, rec, views) \
-        if not (decision.action == "join" and decision.strength in ("strong", "medium")) else None
+        if merged is None and not (decision.action == "join" and decision.strength in ("strong", "medium")) else None
     if book is not None and "series" in _edited(item):
         book[0].sure = False  # the user typed the series: the list is only shown
     if book is not None and book[0].sure:
@@ -399,6 +409,8 @@ def refresh(db: Session, item: OrganizeItem, comic: Comic) -> dict:
     data: dict = {"decision": {"action": decision.action, "series_id": decision.series_id, "run": decision.run,
                                "exact": decision.exact, "strength": decision.strength,
                                "reasons": decision.reasons[:6], "candidates": candidates}}
+    if merged is not None:
+        data["decision"]["merged"] = True
     if book is not None:
         d = book[0].decision
         if book[0].sure:
@@ -417,7 +429,8 @@ def refresh(db: Session, item: OrganizeItem, comic: Comic) -> dict:
         series_id = _legacy_series(db, item, comic)  # what the old rules (or the user's start year) will pick
     if book is not None and (data.get("choice") or {}).get("title"):
         rec, by_id = book[0].rec, {v.id: v for v in book[1]}  # filed there by the user: checked as a book of that title
-    level, reasons = _check(db, rec, series_id, by_id, item.library_id)
+    level, reasons = (None, []) if merged is not None and series_id == merged.target.id else \
+        _check(db, rec, series_id, by_id, item.library_id)
     if level:
         data["check"] = {"level": level, "reasons": reasons, "series_id": series_id}
     _store(item, data)
@@ -592,6 +605,8 @@ def name_for_run(db: Session, item: OrganizeItem, comic: Comic, target: tuple[st
     run's name and keeps its own as its line."""
     if target is None or stored_target(item) != tuple(target):
         return
+    if (load(item).get("decision") or {}).get("merged") and not load(item).get("choice"):
+        return  # a merged series' file: named like the others of the merge (``merged_names.take``)
     own = (comic.series_name or "").strip()
     if target[0] == "series":
         series = db.get(Series, target[1])
@@ -697,7 +712,7 @@ def card(db: Session | None, item: OrganizeItem | None) -> dict | None:
                      "reasons": book["reasons"]} if book and not choice else None,
         "choice": "c" if choice.get("title") else f"s:{choice['series_id']}" if choice.get("series_id") else f"y:{choice['run']}" if choice.get("run") else None,
         "target": None, "check": None,
-        "line": item.series if target is not None and series_key(head) != series_key(item.series or "") else None,
+        "line": item.series if target is not None and not d.get("merged") and series_key(head) != series_key(item.series or "") else None,
     }
     if target is not None:
         if target[0] == "series" and target[1] in names:

@@ -19,7 +19,8 @@ from ..db import get_db
 from ..models import (COLLECTED_FORMATS, EDITABLE_FORMATS, ROLE_ATTACHMENT, VOLUME_FORMATS, Comic, Library, ReadProgress,
                       Series, User, utcnow)
 from ..security import current_user, require_admin
-from ..services import book_files, images, item_search, magazines, number_range, pages, reading_log, series_cover, variants
+from ..services import (book_files, images, item_search, magazines, number_range, pages, reading_log, series_cover,
+                        series_rules, variants)
 from ..services.archive import MIME, ArchiveError
 from ..services.books import BookError, is_page_archive, read_book
 from ..services.collected import ranges_to_json
@@ -778,7 +779,7 @@ def _share_with_one_comic_series(db: Session, comic: Comic) -> None:
     series = db.get(Series, comic.series_id)
     others = db.scalar(select(Comic.id).where(Comic.series_id == comic.series_id, Comic.id != comic.id,
                                               Comic.missing.is_(False)).limit(1))
-    if series is not None and not series.description and others is None:
+    if series is not None and series_rules.wants_description(series) and others is None:
         series.description = comic.summary
 
 

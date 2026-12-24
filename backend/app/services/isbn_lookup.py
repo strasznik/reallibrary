@@ -66,7 +66,7 @@ from sqlalchemy.orm import Session
 
 from ..config import APP_NAME, APP_VERSION, REPO_URL, get_config
 from ..models import Comic, IsbnCache, Library, Series, utcnow
-from . import service_alerts
+from . import series_rules, service_alerts
 
 log = logging.getLogger(__name__)
 
@@ -767,7 +767,7 @@ def _wanted_magazine(comic: Comic, locked: set[str]) -> list[str]:
            if open_ and f not in locked]
     if "genres" not in locked and not has_themes(comic):  # 1.3: subjects are genres
         out.append("tags")
-    if comic.series is not None and not (comic.series.description or "").strip():
+    if comic.series is not None and series_rules.wants_description(comic.series):
         out.append("series_description")
     return out
 
@@ -1440,7 +1440,7 @@ def _apply_magazine(db: Session, comic: Comic, answer: dict) -> list[str]:
         if names and add_ai_tags(db, comic, names):
             filled["tags"] = values["tags"][1]
     if "series_description" in want and "series_description" in values and comic.series is not None \
-            and for_series and not (comic.series.description or "").strip():
+            and for_series and series_rules.wants_description(comic.series):
         comic.series.description = str(values["series_description"][0])
         comic.series.description_source = "isbn"
         filled["series_description"] = values["series_description"][1]

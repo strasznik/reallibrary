@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.api.admin import put_settings
-from app.api.library import get_series, search_links
+from app.api.library import finish_shelf, get_series, search_links
 from app.db import session_scope
 from app.models import User
 from app.services.library import assign_series
@@ -104,3 +104,18 @@ def test_chapters_after_volumes_start_at_the_first_chapter_owned(libs):  # noqa:
         comics = list(db.scalars(select(type(v1)).where(type(v1).series_id == v1.series_id)))
         out = missing_numbers(v1.series, comics)
     assert [(m["format"], m["number"]) for m in out] == [("issue", "98")]  # no "#1-96": those are in the volumes
+
+
+def test_a_number_no_series_counts_up_to_leaves_no_gap(libs):  # noqa: F811
+    """A day or an event as the number ("#20230115", "#1000000"): the page and Home name the real gap only."""
+    folder = libs / "Comics" / "Huge"
+    with session_scope() as db:
+        c = _add(db, folder, "Example Daily #1 (2023).cbz", 1, fmt="issue")
+        _add(db, folder, "Example Daily #3 (2023).cbz", 3, fmt="issue")
+        big = import_file(db, make_cbz(folder / "Example Daily #20230115 (2023).cbz"))
+        assert big.number == "20230115" and big.series_id == c.series_id
+        page = get_series(c.series_id, db, _user(db))
+        assert [m["number"] for m in page["missing"]] == ["2"]
+        assert [n["n"] for n in page["coverage"]["numbers"]] == ["1", "2", "3", "20230115"]
+        shelf = {s["id"]: s for s in finish_shelf(db, _user(db), limit=500)}
+        assert (shelf[c.series_id]["status"], shelf[c.series_id]["missing"]) == ("one_gap", ["2"])

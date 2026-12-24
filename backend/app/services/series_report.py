@@ -42,8 +42,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_config
-from ..models import KIND_COMIC, Comic, Library, OrganizeItem, RunCheck, Series, SeriesFix, SeriesMerge, utcnow
-from . import contents, creative_runs, run_match, series_match as M
+from ..models import (KIND_COMIC, Comic, Library, OrganizeItem, RunCheck, Series, SeriesFix, SeriesMerge, VariantCover,
+                      utcnow)
+from . import contents, creative_runs, run_match, series_match as M, series_row
 from .filename_parser import series_key
 from .run_match import base_key
 
@@ -63,9 +64,8 @@ FILE = "series_report.json"
 MAX_ITEMS = 400  # files listed per group in the answer (all of them are accepted)
 GONE = "This group is no longer in the report: run it again"
 NOTHING = "None of its files is where the report saw it: run the report again"
-_SNAPSHOT = ("key", "name", "publisher_id", "year", "cv_volume_id", "cv_issue_count", "description",
-             "description_source", "name_locked", "name_locked_by", "year_locked", "year_locked_by", "universe",
-             "run_info_json", "run_start", "run_source", "creative_json", "title_group")
+_VARIANTS = "_variants"  # in a stored source row (``series_row.values``): its variant covers, which follow its comics
+_TARGET_FIELDS = ("name", "name_locked", "name_locked_by", "creative_json", "run_start", "run_source")
 _lock = threading.Lock()
 
 _COLUMNS = run_match._COLUMNS + (Comic.locked_fields_json, Comic.special, Comic.library_id,
@@ -105,6 +105,13 @@ def _json_set(text: str | None) -> set[str]:
     return set(value) if isinstance(value, list) else set()
 
 
+def _content(g: dict) -> tuple:
+    """What a group is, whatever its title and writer are keyed by: a skipped one stays skipped when only that changed."""
+    target = g["target"]
+    return (g["library_id"], g["action"], target.get("series_id"), target.get("run") if target.get("new") else None,
+            tuple(target.get("volumes") or ()), tuple(sorted(i["id"] for i in g["items"])))
+
+
 def build(db: Session, progress=None) -> dict:
     """The report of every comic library, stored for the page (``load``). Skipped groups stay skipped."""
     groups: list[dict] = []
@@ -128,10 +135,11 @@ def build(db: Session, progress=None) -> dict:
                                g["target"]["name"].lower()))
     with _lock:
         old = load()
-        ids = {g["id"] for g in groups}
+        hidden = set(old.get("skipped") or [])
+        same = {_content(g) for g in old.get("groups") or [] if g["id"] in hidden}
         data = {"generated_at": utcnow().isoformat(), "groups": groups, "owner": owner[:500],
                 "owner_count": len(owner), "stats": dict(stats), "creative_pairs": pairs,
-                "skipped": [i for i in old.get("skipped") or [] if i in ids]}
+                "skipped": [g["id"] for g in groups if g["id"] in hidden or _content(g) in same]}
         save(data)
     return data
 
@@ -152,10 +160,8 @@ def _library(db: Session, library: Library, cat: dict, groups: list, owner_out: 
         edited[cid] = _json_set(text)
         if match and '"choice"' in match:
             picked.add(cid)
-    merged: set[int] = set()
-    for source_id, target_id in db.execute(select(SeriesMerge.source_id, SeriesMerge.target_id).where(
-            SeriesMerge.library_id == library.id, SeriesMerge.undone_at.is_(None))):
-        merged |= {source_id, target_id}
+    merged = set(db.scalars(select(SeriesMerge.target_id).where(SeriesMerge.library_id == library.id,
+                                                                SeriesMerge.undone_at.is_(None))))
     checked = set(db.scalars(select(RunCheck.series_id).where(RunCheck.decided.is_not(None),
                                                               RunCheck.series_id.is_not(None))))
     recs = {r.id: run_match._row_rec(r) for r in rows}
@@ -881,19 +887,21 @@ def apply(db: Session, group_id: str, *, by: str | None = None) -> dict:
         created = target.id
     elif target.library_id != library_id:
         raise ValueError(NOTHING)
-    elif target.run_start is None and shown.get("run"):
-        target.run_start, target.run_source = shown["run"], "owner"  # the user confirmed this series' run
     snapshots = {}
+    if created is None and target.run_start is None and shown.get("run"):
+        snapshots["target"] = {"run_start": None, "run_source": target.run_source}
+        target.run_start, target.run_source = shown["run"], "owner"  # the user confirmed this series' run
     moved = []
     for comic in comics:
         source = db.get(Series, comic.series_id)
         if source is not None and source.id not in snapshots:
-            snapshots[source.id] = {f: getattr(source, f) for f in _SNAPSHOT}
+            snapshots[source.id] = series_row.values(source)
         moved.append([comic.id, comic.series_id, comic.series_name, comic.edition_line])
         if series_key(comic.series_name or "") != base_key(target.key):
             comic.edition_line = comic.edition_line or comic.series_name  # its own name stays as its line
         comic.series_name = target.name
         comic.series_id = target.id
+    _take_along(db, snapshots, target.id)
     row = SeriesFix(library_id=library_id, action=g["action"], summary=summary(g), target_id=target.id,
                     created_series_id=created, comics_json=json.dumps(moved),
                     series_json=json.dumps(snapshots, ensure_ascii=False), comics=len(moved), by=by)
@@ -905,6 +913,24 @@ def apply(db: Session, group_id: str, *, by: str | None = None) -> dict:
     log.info("Series report: %s accepted (%s), %d comics, fix %s, by %s", g["action"], row.summary, len(moved),
              row.id, by)
     return {"comic_ids": [c.id for c in comics], "fix_id": row.id, "moved": len(moved)}
+
+
+def _take_along(db: Session, snapshots: dict, target_id: int) -> None:
+    """A source the move emptied goes: its favourites and read-later places go to the target like those of a merge, and
+    its stored row says which they were and which variant covers follow its comics (``undo`` gives both back)."""
+    from . import queue
+
+    db.flush()
+    gone = {sid: snap for sid, snap in snapshots.items()
+            if sid != "target" and db.scalar(select(Comic.id).where(Comic.series_id == sid).limit(1)) is None}
+    for sid, snap in gone.items():
+        if places := queue.series_places(db, sid, target_id):
+            snap[queue.PLACES] = places
+        if variants := list(db.scalars(select(VariantCover.id).where(VariantCover.series_id == sid))):
+            snap[_VARIANTS] = variants
+    for sid, snap in gone.items():
+        if queue.PLACES in snap:
+            queue.rehome_series(db, sid, target_id)
 
 
 def _apply_creative(db: Session, g: dict, by: str | None) -> dict:
@@ -945,13 +971,13 @@ def _apply_creative(db: Session, g: dict, by: str | None) -> dict:
         db.flush()
         created = target.id
     else:
-        snapshots["target"] = {f: getattr(target, f) for f in _SNAPSHOT}
+        snapshots["target"] = {f: getattr(target, f) for f in _TARGET_FIELDS}
         comics += [c for c in db.scalars(select(Comic).where(Comic.series_id == target.id, Comic.trashed.is_(False)))]
     moved = []
     for comic in comics:
         source = db.get(Series, comic.series_id)
         if source is not None and source.id != target.id and source.id not in snapshots:
-            snapshots[source.id] = {f: getattr(source, f) for f in _SNAPSHOT}
+            snapshots[source.id] = series_row.values(source)
         moved.append([comic.id, comic.series_id, comic.series_name, comic.edition_line, comic.volume,
                       comic.locked_fields_json])
         volume = volume_of.get(comic.id)
@@ -968,6 +994,7 @@ def _apply_creative(db: Session, g: dict, by: str | None) -> dict:
         target.run_start, target.run_source = info["volumes"][0], "owner"
     creative_runs.mark(target, info["volumes"], info["writer"], info.get("source") or "owner",
                        "; ".join(text for text, _ in g.get("evidence") or [])[:400])
+    _take_along(db, snapshots, target.id)
     row = SeriesFix(library_id=library_id, action=CREATIVE, summary=summary(g), target_id=target.id,
                     created_series_id=created, comics_json=json.dumps(moved),
                     series_json=json.dumps(snapshots, ensure_ascii=False), comics=len(moved), by=by)
@@ -993,6 +1020,7 @@ def note_back(db: Session, g: dict, comic_ids: list[int], *, by: str | None = No
 def undo(db: Session, fix_id: int, *, by: str | None = None) -> dict:
     """Takes one accepted group back: its comics that are still in the target return to the series they were in
     (a series removed since comes back under its old id and key) with their old names."""
+    from . import queue
     from .library import cleanup_empty_series
 
     row = db.get(SeriesFix, fix_id)
@@ -1013,17 +1041,12 @@ def undo(db: Session, fix_id: int, *, by: str | None = None) -> dict:
         source = restored.get(old_series) or db.get(Series, old_series)
         if source is not None and snap is not None and source.key != snap["key"]:
             source = None  # its id was given to another series since: it comes back under a new one
-            reuse = False
-        else:
-            reuse = True
         if source is None:
             if snap is None:
                 continue
             if db.scalar(select(Series.id).where(Series.library_id == row.library_id, Series.key == snap["key"])):
                 raise ValueError("A series with the old key exists again: undo is not possible")
-            source = Series(library_id=row.library_id, **{k: v for k, v in snap.items() if k in _SNAPSHOT})
-            if reuse:
-                source.id = old_series  # old links (/series/<id>) work again
+            source = series_row.revive(db, row.library_id, snap, old_series)
             db.add(source)
             db.flush()
             restored[old_series] = source
@@ -1033,10 +1056,25 @@ def undo(db: Session, fix_id: int, *, by: str | None = None) -> dict:
         back.append(comic.id)
     if not back:
         raise ValueError("None of its comics is in that series any more")
+    places = {}
+    for sid, snap in snapshots.items():
+        source = restored.get(sid) or db.get(Series, sid)
+        if source is None or source.key != snap["key"]:
+            continue
+        places[source.id] = snap.get(queue.PLACES)
+        for vid in snap.get(_VARIANTS) or []:
+            variant = db.get(VariantCover, vid)
+            if variant is not None and variant.series_id == row.target_id:
+                variant.series_id = source.id
+    queue.give_places(db, places, row.target_id, undone=row)
     target = db.get(Series, row.target_id) if was and row.target_id else None
+    if row.action != CREATIVE and db.scalar(select(SeriesFix.id).where(
+            SeriesFix.target_id == row.target_id, SeriesFix.id != row.id, SeriesFix.undone_at.is_(None)).limit(1)):
+        target = None  # another accepted group still says which run the target is
     if target is not None:
-        for f in ("name", "name_locked", "name_locked_by", "creative_json", "run_start", "run_source"):
-            setattr(target, f, was.get(f))
+        for f in _TARGET_FIELDS:
+            if f in was:
+                setattr(target, f, was[f])
     row.undone_at = utcnow()
     db.flush()
     cleanup_empty_series(db)

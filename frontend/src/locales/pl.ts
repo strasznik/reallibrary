@@ -6619,6 +6619,7 @@ export const pl: Record<string, string> = {
   "the other volumes of its line go there": "tam trafiają pozostałe tomy tej linii",
   "By its collected list:": "Według listy zebranych zeszytów:",
   "File it there": "Przypisz tam",
+  "\"{name}\" was merged into this series": "serię „{name}” połączono z tą serią",
   "it already holds {volumes} of the same name": "ma już {volumes} o tej samej nazwie",
   // the run candidates of a Dump card open to show their files (components/RunMatch.tsx)
   "holds {volumes} of this name": "ma {volumes} o tej nazwie",

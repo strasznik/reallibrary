@@ -926,8 +926,11 @@ def series_view(db: Session, series: Series) -> dict | None:
                     .order_by(RunCheck.id.desc()).limit(1))
     if row is None:
         return None
-    payload = json.loads(row.payload_json or "{}")
     comics = series_comics(db, series)
+    asked = set(json.loads(row.comic_ids_json or "[]"))
+    if asked and comics and asked.isdisjoint(c.id for c in comics):
+        return None  # asked about none of its comics: another series that had this id (``series_ids``)
+    payload = json.loads(row.payload_json or "{}")
     by_id = {c.id: c for c in comics}
     runs = []
     for r in payload.get("runs") or []:

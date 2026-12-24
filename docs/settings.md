@@ -217,6 +217,7 @@ Not settings for users; listed so the table is complete. `_`-prefixed keys are n
 | `_cv_pending_at` | `cv_pending.py` | When the last ComicVine pass for comics the AI left open was queued (one an hour) |
 | `_https_enabled` | `tls.py` | HTTPS switch (Admin → System → HTTPS) |
 | `_audio_url_secret` | `services/audiobooks.py`, `api/videos.py`, `POST /api/audiobooks/links/reset` | The key that signs external players' stream addresses (M3U "Open in player" of audiobooks and video courses; video addresses are signed with the scope "video", so they never open an audiobook) and the course page's attachment folder address; made once at the first playlist; a reset (new key) stops every address handed out, audiobooks' and courses' |
+| `_last_series_id` | `services/series_ids.py` | The last series id given: a new series never gets the id of one that is gone. Only goes up |
 | `_unreadable_backfill_done`, `_series_rules_0_46` (unused), `_migration_fill_after_ban`, `_migration_original_mtime_v2`, `_migration_youtube_name` | `migrations.py` | Done markers |
 | `_migration_cv_ban_2026_11_03` | none (older databases only) | Done marker of a retired one-time migration (while ComicVine was unavailable); unused and harmless |
 

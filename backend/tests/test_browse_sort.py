@@ -73,6 +73,13 @@ def test_run_start_keeps_each_run_together_in_number_order(shelfful):
     assert [r[2] for r in newest[:3]] == ["issue", "tpb", "omnibus"]  # number 1 of the 2011 run, by format
 
 
+def test_the_series_order_never_mixes_two_runs_of_one_name(shelfful):
+    from app.main import app
+
+    rows = [r for r in _runs(None, _list(_admin_client(app), sort="series")) if r[0] == NAME]
+    assert [r[1] for r in rows] == [1980, 1995, 1980, 2011, 2012, 2020]  # the 1980 run's #1, v01, #2, then the 2011 run
+
+
 def test_release_year_orders_the_items_themselves(shelfful):
     from app.main import app
 

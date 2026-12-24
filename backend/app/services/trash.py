@@ -272,7 +272,6 @@ def _record_trash(db: Session, comic: Comic, reason: str, src: Path, dest: Path,
 
 
 SERIES_ROW = "series_row"  # 0.46: in TrashItem.snapshot_json, the series the trash emptied (every column)
-_SERIES_SKIP = ("id",)
 
 
 def series_row(db: Session, comic: Comic) -> dict | None:
@@ -292,8 +291,10 @@ def series_row(db: Session, comic: Comic) -> dict | None:
         variant = db.scalar(select(VariantCover.id).where(VariantCover.series_id == series.id).limit(1))
     if other is not None or variant is not None:
         return None
-    return {c.name: getattr(series, c.key) for c in Series.__table__.columns if c.name not in _SERIES_SKIP} \
-        | {"id": series.id}
+    from . import queue, series_row as rows
+
+    places = queue.series_places(db, series.id)  # the favourites and read-later queues it is in go with its row
+    return rows.values(series) | {"id": series.id} | ({queue.PLACES: places} if places else {})
 
 
 def _snap(item: TrashItem) -> dict:
@@ -337,34 +338,30 @@ def hand_over_series_row(db: Session, item: TrashItem) -> None:
 def revive_series(db: Session, item: TrashItem, library: Library):
     """0.46: the series the trash of this item emptied, back under its old id (when free) with every field
     it had, when it is gone, belongs to the restore's library and no series took its key meanwhile (then that one
-    is of the name, and the run rule decides as before). Returns the series (added, not flushed) or None.
+    is of the name, and the run rule decides as before). Returns the series (added, not flushed) and its places in the
+    users' lists (``queue.give_places``, once the series is written), or (None, None).
     0.46: a series emptied by several trashes is revived from the row another item holds (``held_series_row``)."""
-    from ..models import Publisher, Series
+    from ..models import Series
 
     try:
         snap = json.loads(item.snapshot_json or "{}")
     except ValueError:
-        return None
+        return None, None
     row = snap.get(SERIES_ROW)
     if not isinstance(row, dict) and snap.get("series_id") and db.get(Series, snap["series_id"]) is None:
         # 0.46: the series was emptied by several trashes; the item of the comic that left it last holds its row,
         # whichever comic is restored first (else the run rule could split it: a 2019 run and a 1973 run)
         row = held_series_row(db, snap["series_id"], exclude=item.id)
     if not isinstance(row, dict) or not row.get("id") or row.get("library_id") != library.id:
-        return None
+        return None, None
     if db.scalar(select(Series.id).where(Series.library_id == library.id, Series.key == row.get("key"))):
-        return None  # still there (a variant kept it), or a series of the key was made since
-    new_id = row["id"]
-    if db.get(Series, new_id) is not None:  # SQLite handed the freed id to another series meanwhile
-        new_id = (db.scalar(select(func.max(Series.id))) or 0) + 1
-    columns = {c.name: c.key for c in Series.__table__.columns if c.name not in _SERIES_SKIP}
-    fields = {columns[k]: v for k, v in row.items() if k in columns}
-    if fields.get("publisher_id") and db.get(Publisher, fields["publisher_id"]) is None:
-        fields["publisher_id"] = None
-    series = Series(id=new_id, **fields)  # its own id: no flush needed (nothing written before process_file)
-    db.add(series)
+        return None, None  # still there (a variant kept it), or a series of the key was made since
+    from . import queue, series_row as rows
+
+    series = rows.revive(db, library.id, row, row["id"])  # with its id: no flush needed (nothing written before
+    db.add(series)  # process_file)
     log.info("Restore: series %s (id %s) is back with its comic", series.name, series.id)
-    return series
+    return series, row.get(queue.PLACES)
 
 
 def _remove_empty_dirs(start: Path, root: Path) -> None:
@@ -904,14 +901,19 @@ def _revive(db: Session, item: TrashItem, library: Library, dest: Path, src: Pat
                 target = pages.cover_path(comic)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(kept_cover, target)
-            home = None
+            home = places = None
             if comic.series_id is None:  # back into the series (run) it left: assign_series keeps it there
                 # 0.46: a series the trash emptied comes back as it was; else the 0.45 home series
-                home = revive_series(db, item, library) or _home_series(db, item, comic, library)
+                home, places = revive_series(db, item, library)
+                home = home or _home_series(db, item, comic, library)
                 if home is not None:
                     comic.series_id = home.id
         process_file(db, library, dest, dest.stat(), row=comic)  # unchanged file (size/mtime): no archive read
         db.flush()
+        if places:
+            from .queue import give_places
+
+            give_places(db, {home.id: places})
         assign_series(db, comic, library, back=home is not None and comic.series_id == home.id)
         from .book_files import regroup
 

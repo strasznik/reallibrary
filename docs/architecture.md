@@ -136,10 +136,11 @@ Series, names and tags:
   dropped onto a series: specials, variant covers in `<series folder>/Variant covers/`), `services/story_arc.py`
   (story-arc files with a `.txt` issue list), `services/coverage.py` + `coverage_recalc.py` (issues vs TPB/omnibus
   map from indicia OCR, ComicVine and AI), `services/collected.py` (indicia parsing + OCR), `services/missing.py`
-  (missing volumes as grey placeholders; 1.3: issues an owned collected edition reprints are a placeholder of source
-  "collected", not missing), `coverage.reprints` (a collected edition's "#7–12" on its card, from
-  `collected_json`, a `SUMMARY_COLS` column), `services/number_range.py` (one file with a range of numbers),
-  `services/reading_direction.py` (what a file says about the way its pages turn).
+  (missing volumes as grey placeholders; issues next to volumes are counted from the end of what the volumes collect;
+  1.3: issues an owned collected edition reprints are a placeholder of source "collected", not missing),
+  `coverage.reprints` (a collected edition's "#7–12" on its card, from `collected_json`, a `SUMMARY_COLS` column),
+  `services/number_range.py` (one file with a range of numbers), `services/reading_direction.py` (what a file says
+  about the way its pages turn).
 - `services/volume_words.py` (volume and chapter numbers as other languages, scripts and habits write them),
   `services/name_corrections.py` (what these rules would read differently in items filed before, for the corrections
   review).
@@ -233,7 +234,8 @@ Books:
   `queue.py` (favourites and the read-later queue; the queue IS "Want to read").
 - `services/browse_sort.py` - the orders of `GET /comics` (the Covers layout, Home's search results) and `GET /series`:
   best match (the search's own order), run start (each run kept together in number order), the item's own release year,
-  added, title; items without a year last, every order ends with the id (stable paging). `services/saved_views.py` + `api/saved_views.py`:
+  added, title; items without a year last, two runs of one name never mixed in the series order, every order ends with
+  the id (stable paging). `services/saved_views.py` + `api/saved_views.py`:
   saved views of a library page (`saved_views`: user, library, name, position, the page's checked URL parameters):
   a query, not a list of items, so a table of its own and no kind of shelf; per user, only libraries the user may
   open, removed with the library or the user (`ON DELETE CASCADE`).
@@ -441,6 +443,9 @@ Audiobooks, videos, magazines, notes:
   the library page (`misfiled`, `parent_magazine`; `reread` says what each file becomes). `POST
   /series/{id}/into-magazine` is a merge with an undo, `/own-magazine` ends the offer (`_magazines_apart`). `special` follows the current name and place on every scan
   and Dump proposal unless the user set it (`magazines.set_special`, the `special` locked field).
+- `services/run_numbering.py` - which numbering each single issue of a comic series belongs to, told by all of them (a run
+  ComicVine matched only in part is one numbering, two runs of one name are two); used through `api.common.numbering` by
+  the reading order, "next" and the missing numbers.
 - `services/magazine_order.py` - a magazine's numbering: one that goes on for ever, or one that starts again every year or
   volume (`numbering`, told by the issues themselves); from it the reading order, the next issue, the missing numbers
   (only between two owned issues, never across years), the issue map and which files are versions of one issue.

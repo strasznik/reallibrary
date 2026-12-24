@@ -1,5 +1,7 @@
 """The research prototype ``services/series_match.py``: a series is a run; join, start a run, or ask."""
 
+import pytest
+
 from app.services import series_match as M
 from app.services.series_match import Rec, SeriesView, decide
 
@@ -213,3 +215,46 @@ def test_neighbours_of_another_run_do_not_count():
     # another language is another run of files
     foreign = dated(7, 2015, {5: 2015, 7: 2015}, language="de")
     assert M._neighbours(issue(1, 6, 2015, language="en"), M.known_runs("examplehero", [foreign], None)) is None
+
+
+# --- names in every script -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("a, b", [
+    ("Łukasz Świerk", "Ł. Świerk"), ("Łukasz Świerk", "Lukasz Swierk"), ("José Example", "J. Example"),
+    ("Анна Иванова", "А. Иванова"), ("山田 花子", "山田花子"), ("O'Example Ann", "O’Example Ann"),
+])
+def test_one_person_spelled_two_ways(a, b):
+    assert M.person_key(a) and M.person_key(a) == M.person_key(b)
+
+
+@pytest.mark.parametrize("a, b", [
+    ("Анна Иванова", "Пётр Сидоров"), ("山田 花子", "鈴木 一郎"), ("Marek Łosiecki", "Marek Osiecki"),
+    ("Άννα Παππά", "Νίκος Ρήγας"),
+])
+def test_two_persons(a, b):
+    assert M.person_key(a) and M.person_key(b) and M.person_key(a) != M.person_key(b)
+
+
+def test_a_name_without_letters_is_nobody():
+    assert M.person_keys(["?", "1984", "", None, "Ann Writer"]) == {"a writer"}
+
+
+@pytest.mark.parametrize("ann, bob, one, two", [
+    ("Анна Иванова", "Пётр Сидоров", "Зима", "Лето"), ("山田 花子", "鈴木 一郎", "冬", "夏"),
+    ("Ann Writer", "Bob Other", "Winter", "Summer"),
+])
+def test_another_writers_book_of_the_same_title_is_not_filed_alone_in_any_script(ann, bob, one, two):
+    def book(id, number, writer, title, year):
+        return M.Rec(id=id, name="Example Hero", fmt="tpb", number=number, year=year, title=title,
+                     writers=M.person_keys([writer]))
+
+    held = M.SeriesView(1, "Example Hero", [book(1, 1.0, ann, "One", 2012), book(2, 2.0, ann, one, 2012)], run=2012)
+    assert M.decide(book(9, 2.0, bob, two, 2013), [held]).action == "abstain"
+    assert M.decide(book(9, 3.0, ann, two, 2013), [held]).action == "join"
+
+
+def test_a_story_title_is_compared_in_any_script():
+    from app.services import contents
+
+    assert contents._begins("Зимний кот: начало", "Зимний кот") and not contents._begins("Летний кот", "Зимний кот")

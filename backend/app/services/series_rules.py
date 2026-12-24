@@ -18,8 +18,8 @@ Who decided, strongest first (``RANK``):
 Every action asks here:
 
 * automatic paths (rescan, ComicVine/AI match, trash restore, variants) never move a comic out of a series with
-  any lock (``holds``) or a comic a user put there (``comic_held``), and never change a locked start year
-  (``year_free``);
+  any lock (``holds``) or a comic a user put there (``comic_held``), and never change a locked start year or the one of
+  a series a user named or merged into (``year_free``); a merged series gets no ComicVine volume either (``merged``);
 * a Dump accept files into the run its frame showed and may set a rule lock (``lock_year(..., RULE)``) or, with the
   user's start year, an ``owner`` lock (over a rule lock: the user confirmed that run's year);
 * "Join runs" and the series page's hints ("Split by runs", "Join runs") work on series nobody above the rule
@@ -36,7 +36,9 @@ A lock is only ever raised by an equal or stronger decider (``lock_name``/``lock
 one who set it (``unlock_name``).
 """
 
-from ..models import LOCK_MERGE, LOCK_OWNER, LOCK_RULE
+from sqlalchemy import and_, func, select
+
+from ..models import LOCK_MERGE, LOCK_OWNER, LOCK_RULE, Series, SeriesMerge
 
 OWNER, MERGE, RULE = LOCK_OWNER, LOCK_MERGE, LOCK_RULE
 RANK = {None: 0, RULE: 1, MERGE: 2, OWNER: 3}
@@ -63,8 +65,35 @@ def holds(series) -> bool:
 
 
 def year_free(series) -> bool:
-    """An automatic path (a file's year, a ComicVine start year) may change the series' start year."""
-    return year_by(series) is None
+    """An automatic path (a file's year, a ComicVine start year) may change the series' start year: nobody locked it,
+    and no user named the series or merged others into it (an empty year is filled all the same)."""
+    return year_by(series) is None and (series.year is None or not users(series))
+
+
+def users(series) -> bool:
+    """A user named the series or merged others into it: its year, its ComicVine volume and that volume's issue count
+    are part of that decision, whatever volume one of its comics is matched to later."""
+    return RANK[name_by(series)] >= RANK[MERGE]
+
+
+def merged(db, series) -> bool:
+    """A merge or a join into the series is active: its comics are of several ComicVine volumes, none is linked to it by
+    itself. (A series a user only renamed may still get its first link.)"""
+    if name_by(series) == MERGE:
+        return True
+    return series.id is not None and db.scalar(select(SeriesMerge.id).where(
+        SeriesMerge.target_id == series.id, SeriesMerge.undone_at.is_(None)).limit(1)) is not None
+
+
+def wants_description(series) -> bool:
+    """An automatic path (ComicVine, the ISBN catalogues, the only comic's text) may write the series' description: it
+    has none, and the user did not clear it. The series editor and its "Describe" buttons are the user's own asking."""
+    return not (series.description or "").strip() and series.description_source != OWNER
+
+
+def wanting_description():
+    """``wants_description`` for a query (a text of blanks aside)."""
+    return and_(Series.description.is_(None), func.coalesce(Series.description_source, "") != OWNER)
 
 
 def splittable(series, by_owner: bool = False) -> bool:

@@ -700,7 +700,7 @@ A series can be in several groups. The user's choice (`Series.title_group`, the 
   "check first" (`LINE_SPLIT`).
 - **Inside a creative series** the volume's start year is the issue's own `Comic.volume`, locked against scans
   when the group is accepted or the Dump files an issue there (`run_match.after_accept`). A locked volume year is
-  the issue's numbering (`api.common.run_of`): the reading order, "next", the missing-number lists
+  the issue's numbering (`api.common.numbering`, which other issues may join): the reading order, "next", the missing-number lists
   (`services/missing.py`), quality versions (`quality.version_key`) and duplicates keep "2011 #1" and "2014 #1"
   apart; the coverage is made per volume (`coverage.creative_coverage`, numbers "2011 #1"); cards show the
   volume year with the number (`run_volume` in the comic summary). The matcher sees a creative series as one view
@@ -762,6 +762,9 @@ year shown is the run's first volume / ComicVine start year.
   (`library._stays`); only its ComicVine volume moves it. "Split by runs" shows and moves the rest on the user's yes.
 - A trash restore puts the comic back into the series it left (`TrashItem.snapshot_json["series_id"]`), reviving a
   series the trash emptied with its old id when free (`trash.revive_series`).
+- A series that goes and may come back (a merge, an accepted group of the series report, the trash) is stored whole
+  (`services/series_row.py`: every column, read from the table) with its places in the users' favourites and read-later
+  queues (`queue.series_places`, `queue.give_places`). Never list its columns by hand.
 - The Dump "Start year" (`OrganizeItem.run_year`) is the frame's run label and the accept target: that run, else a new
   `key@year` series with a year lock.
 
@@ -783,9 +786,25 @@ or stronger decider (`lock_name`, `lock_year`) and removed only by who set it (`
 | User: rename series / edit a comic's series name | user pin / leaves any series | - | any |
 
 A merge or a join stays until the user undoes it: no automatic path splits, relabels, re-years, re-keys or moves
-comics out of a merged series, and the split/join hints do not show on it. Start years are never changed by
-themselves: `GET /series/{id}` sends a `year_hint` and the page offers "Set start year to YYYY". Series keys never
-change (except one migration for the "Dr." alias).
+comics out of a merged series, and the split/join hints do not show on it. It also covers the files that come later
+(`services/merged_names.py`): a file named like the merged series goes to the target while the merge is active, when the
+years fit the merged series as they would between runs of one name; it is then one of the merge's comics, so the undo
+gives it back. The Dump proposes the target and says why. A series name typed on a comic and a start year typed in the
+Dump are the user's own and win. A ComicVine match of one of its comics gives
+a series the user merged or named no other start year, and a merged one no volume either (`series_rules.merged`; a
+renamed series still gets its first link): the issue count and an empty description are only filled from the volume the
+series itself is linked to. A description the user cleared stays empty (`wants_description`: every automatic writer
+asks it); only the user's own "Describe" writes one again. Start years are never changed by themselves: `GET /series/{id}` sends a `year_hint` and the
+page offers "Set start year to YYYY".
+
+Series keys never change by themselves. When the rule of `series_key` changes, a migration brings the stored keys over
+(`migrations._doctor_keys`, `_masterworks_keys`, `_letter_keys`): `series.key`, and with it every key kept elsewhere -
+the rows an undo makes a series from, the renames, the magazines kept apart, the answers about creative runs
+(`services/stored_keys.py`). A new place that stores a series key belongs there.
+
+A series id is never given twice (`services/series_ids.py`, a `before_insert` hook): run checks, merges, report groups,
+renames and variant covers keep ids without a foreign key, and SQLite would give the id of a removed newest series to
+the next one. An undo brings a series back under its own id.
 
 ### Library kinds
 

@@ -410,6 +410,7 @@ def list_series(ctx: Context, args: dict) -> dict:
        "offset": OFFSET}, ["series_id"])
 def get_series(ctx: Context, args: dict) -> dict:
     from ..api.common import next_to_read, series_order
+    from .coverage import other_titles
     from .missing import missing_numbers
 
     s = series_row(ctx, args["series_id"])
@@ -419,7 +420,7 @@ def get_series(ctx: Context, args: dict) -> dict:
     nxt = next_to_read(comics, progress)
     offset, limit = int(args.get("offset") or 0), max(1, min(int(args.get("limit") or 200), 500))
     missing = [{k: m[k] for k in ("format", "number", "first", "last", "count", "label") if k in m}
-               for m in missing_numbers(s, comics)]
+               for m in missing_numbers(s, comics, other_titles(ctx.db, s.library_id, s.name))]
     return _series_brief(s, len(every), sum(1 for c in every if progress.get(c.id) and progress[c.id].completed)) | {
         "description": _cut(s.description), "locked": {"name": bool(s.name_locked), "year": bool(s.year_locked)},
         "next_to_read": brief(nxt, progress.get(nxt.id)) if nxt else None,

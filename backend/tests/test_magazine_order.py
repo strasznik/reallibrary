@@ -220,3 +220,17 @@ def test_the_versions_of_a_magazines_frame_in_the_dump():
     entries = [{"comic": {"id": c.id}, "group": "frame", "magazine": {"hint": False}} for c in files]
     manage._mark_best_versions(entries, files, items)
     assert [e["comic"]["id"] for e in entries if e.get("lower_quality")] == [4]
+
+
+def test_a_long_gap_of_a_magazine_is_one_entry():
+    from types import SimpleNamespace
+
+    issues = [SimpleNamespace(id=i, number=str(n), year=2020 + i, month=1, volume=None, special=False, language=None,
+                              format="book", file_name=f"{n}.pdf", cv_volume_id=None)
+              for i, n in enumerate((1, 40000, 40002))]
+    cov = series_coverage("Example Daily", issues, magazine=True)
+    assert [(e["n"], e.get("count", 1)) for e in cov["numbers"]] == [("1", 1), ("2–39999", 39998), ("40000", 1),
+                                                                    ("40001", 1), ("40002", 1)]
+    assert cov["stats"]["missing"] == 39999 and (cov["min"], cov["max"]) == ("1", "40002")
+    out = magazine_order.missing("Example Daily", issues)
+    assert [(m["first"], m["last"], m["count"]) for m in out] == [(2, 40001, 39999)]

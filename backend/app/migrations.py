@@ -823,6 +823,7 @@ def _letter_keys(conn) -> None:
       new key already, the two stay two series: this one gets the key of a second run ("slowa@2004"), so no scan
       moves its comics into the other one, it is logged, and Admin -> Libraries -> Tidy series names proposes the
       merge. The undo rows of renames follow the key.
+    * the keys stored for an undo and the user's decisions kept by key (``services/stored_keys.py``).
     * ``organize_items.series_key``, ``tag_suggestions.tag_key`` and the remembered publishers of Dump series.
     * the book publishers' own spellings and dismissed proposals (settings; ``_publisher_letter_keys``)."""
     from .services.filename_parser import ascii_key, series_key
@@ -831,6 +832,9 @@ def _letter_keys(conn) -> None:
     moved = 0
     if "series" in tables:
         moved += _series_letter_keys(conn, tables)
+        from .services.stored_keys import bring_over
+
+        moved += bring_over(conn, tables)
     if {"organize_items", "comics"} <= tables:
         named = "COALESCE(NULLIF(i.series, ''), c.series_name)"
         for item_id, name, key in conn.execute(text(

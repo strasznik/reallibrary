@@ -2,8 +2,11 @@
 
 No ComicVine needed: the gaps come from the numbers the series already has. Volume 1 and volume 7 in the library
 mean volumes 2-6 are missing. Each numbering is checked on its own: every format (TPB, omnibus, manga volume,
-single issues), and single issues per run ("#3" of the 1963 run and "#3" of the 2018 run are different books).
-Only whole numbers from 1 (single issues next to collected volumes: from the first issue owned) up to the highest one owned count (".1" specials, "0" and annuals are no gaps). When the
+single issues), and single issues per run ("#3" of the 1963 run and "#3" of the 2018 run are different books;
+``api.common.numbering``).
+Only whole numbers from 1 (single issues next to collected volumes: from the end of what those volumes collect, or
+from the first issue owned while a volume's list is not known) up to the highest one owned count (".1" specials, "0"
+and annuals are no gaps). A numbered one-shot is an issue that is there; it opens no numbering of its own. When the
 series is linked to a ComicVine volume, its issue count can add the volumes after the last one owned. A gap that
 is too long for single placeholders (a 700-issue run with ten issues owned) becomes one placeholder with the range.
 1.3: a gap of single issues that an owned collected edition reprints is no gap: a placeholder of source "collected"
@@ -14,11 +17,13 @@ Database only.
 import json
 from collections import defaultdict
 
-from ..models import COLLECTED_FORMATS, FMT_ANNUAL, FMT_MANGA, FMT_OMNIBUS, FMT_TPB, VOLUME_FORMATS, Comic, Series
-from .number_range import whole_numbers
+from ..models import (COLLECTED_FORMATS, FMT_ANNUAL, FMT_MANGA, FMT_OMNIBUS, FMT_ONE_SHOT, FMT_TPB, VOLUME_FORMATS, Comic,
+                      Series)
+from .number_range import LAST_COUNTED, whole_numbers
 
 MAX_SINGLE = 24  # more missing numbers than this in one numbering: one range placeholder instead
-COUNTED_FORMATS = ("issue", "unknown", FMT_TPB, FMT_OMNIBUS, FMT_MANGA)
+SINGLE = ("issue", "unknown", FMT_ONE_SHOT)
+COUNTED_FORMATS = (*SINGLE, FMT_TPB, FMT_OMNIBUS, FMT_MANGA)
 
 
 def _label(fmt: str, number: int) -> str:
@@ -33,10 +38,10 @@ def _query(series: Series, fmt: str, number: int) -> str:
     return f"{series.name} #{number}"
 
 
-def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
+def missing_numbers(series: Series, comics: list[Comic], others=frozenset()) -> list[dict]:
     """Placeholders: {format, run, number, label, query, source} for one missing book, or {format, run, first, last,
     count, label, query, source: "range"} for a long gap. ``run`` matches the run key the series page gets per comic."""
-    from ..api.common import run_of  # api.common imports services: import here
+    from ..api.common import numbering  # api.common imports services: import here
 
     if series.library is not None and series.library.kind == "magazine":
         from .magazine_order import missing
@@ -53,8 +58,9 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
     # 1.7: annuals have a numbering of their own, counted only in a series of annuals ("X Annual"), never one
     # numbered by its years ("Annual 1995" misses no "Annual 1994")
     annuals = is_annual(series.name)
+    run_of = numbering(comics)
     for c in comics:
-        fmt = "issue" if c.format == "unknown" else c.format
+        fmt = "issue" if c.format in SINGLE else c.format
         if fmt == FMT_ANNUAL and annuals and c.number_value is not None and c.number_value < 1000:
             pass
         elif fmt not in COUNTED_FORMATS or c.number_value is None:
@@ -65,11 +71,17 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
     # before the first issue owned are in the volumes, so the issue gaps start at the first one owned
     has_volumes = any(fmt in VOLUME_FORMATS for fmt, _ in groups)
     for (fmt, run), items in groups.items():
-        owned = {n for c in items for n in whole_numbers(c)}
-        if not owned:
+        owned = {n for c in items for n in whole_numbers(c) if n <= LAST_COUNTED}
+        # one-shots fill places, the issues say how far the numbers go
+        top = max((n for c in items if c.format != FMT_ONE_SHOT for n in whole_numbers(c) if n <= LAST_COUNTED),
+                  default=None)
+        if top is None:
             continue
-        top = max(owned)
-        start = min(owned) if has_volumes and fmt not in VOLUME_FORMATS else 1
+        start = 1
+        if has_volumes and fmt not in VOLUME_FORMATS:
+            start = min(owned)
+            if fmt == "issue" and sum(f == "issue" for f, _ in groups) == 1:
+                start = _after_volumes(series, comics, items, start, others)
         source_of: dict[int, str] = {n: "gap" for n in range(start, top) if n not in owned}
         # ComicVine knows how many volumes the linked volume has: the ones after the last one owned
         linked = series.cv_volume_id and series.cv_issue_count and fmt in VOLUME_FORMATS \
@@ -82,7 +94,7 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
         if fmt == "issue":
             # 1.3: an issue an owned collected edition reprints is not missing: one placeholder per edition and
             # stretch of numbers, "you have it in omnibus v02" (the edition's own ranges, its language rule)
-            out += _in_editions(series, comics, items, source_of, base)
+            out += _in_editions(series, comics, items, source_of, base, others)
         numbers = sorted(source_of)
         if not numbers:
             continue
@@ -98,12 +110,41 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
     return out
 
 
+def _after_volumes(series: Series, comics: list[Comic], items: list[Comic], first: int, others=frozenset()) -> int:
+    """Where the issues are counted from next to collected volumes: ``first`` (the first one owned), or right after what
+    the volumes collect before it when every one of them says what it collects ("#1-6" and issue 9: from 7)."""
+    from .coverage import apart
+
+    end = 0
+    for volume in (c for c in comics if c.format in VOLUME_FORMATS and not c.missing):
+        if all(apart(volume, c) for c in items):
+            continue  # another language's
+        numbers = _listed(series, volume, others)
+        if not numbers:
+            return first
+        end = max(end, max((n for n in numbers if n < first), default=0))
+    return end + 1 if end else first
+
+
+def _listed(series: Series, edition: Comic, others=frozenset()) -> set[int]:
+    """The issues of this series an edition's collected list names."""
+    from .coverage import _belongs, _range_numbers
+
+    try:
+        ranges = json.loads(edition.collected_json or "[]")
+    except ValueError:
+        return set()
+    return {int(n) for r in ranges if isinstance(r, dict) and r.get("start") is not None
+            and _belongs(r.get("title"), series.name or "", others=others)
+            for n in _range_numbers(r) if float(n).is_integer()}
+
+
 def _in_editions(series: Series, comics: list[Comic], items: list[Comic], source_of: dict[int, str],
-                 base: dict) -> list[dict]:
+                 base: dict, others=frozenset()) -> list[dict]:
     """The gap numbers of a run of single issues that an owned collected edition reprints, taken out of
     ``source_of`` and returned as placeholders {source "collected", first, last, count, in_format, in_number,
     in_comic}. An edition in another language than the run's issues does not count (``coverage.apart``)."""
-    from .coverage import _belongs, _range_numbers, apart
+    from .coverage import apart
 
     if not source_of:
         return []
@@ -112,13 +153,7 @@ def _in_editions(series: Series, comics: list[Comic], items: list[Comic], source
                           key=lambda c: (c.number_value is None, c.number_value or 0, c.id)):
         if items and all(apart(edition, c) for c in items):
             continue
-        try:
-            ranges = json.loads(edition.collected_json or "[]")
-        except ValueError:
-            continue
-        held = {int(n) for r in ranges if isinstance(r, dict) and r.get("start") is not None
-                and _belongs(r.get("title"), series.name or "") for n in _range_numbers(r) if float(n).is_integer()}
-        numbers = sorted(n for n in held if n in source_of)
+        numbers = sorted(n for n in _listed(series, edition, others) if n in source_of)
         for first, last in _stretches(numbers):
             for n in range(first, last + 1):
                 source_of.pop(n, None)
