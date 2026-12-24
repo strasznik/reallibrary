@@ -449,7 +449,8 @@ Audiobooks, videos, magazines, notes:
   folder inside the collection: one Markdown note + a pictures folder + a files folder. The names follow the install
   language (`own_files.NAMES`, `own_names()`): `My notes/` with `Note.md`, `Images/`, `Files/` (English), `Moje/` with
   `Notatka.md`, `Obrazy/`, `Pliki/` (Polish); never both in one install. `scanner.SKIP_DIRS` holds the own folder of
-  every language (`OWN_DIRS`). The browser gets the names from the API (`names` in the level and in `/own-notes`) and
+  every language (`OWN_DIRS`), except at the top of the Dump, where a folder of that name is the user's
+  (`scanner.DUMP_TOP_DIRS`; "Variant covers" too). The browser gets the names from the API (`names` in the level and in `/own-notes`) and
   never hard-codes them. Places are remembered (`OwnPlace`) and follow tidy-ups and merges; note writes carry a base
   version (409 on conflict). Editor: TipTap (`components/NoteEditor.tsx`, lazy chunk).
 - `install_language.py` - the install language (`install_language` setting, "en" | "pl"): set once by the setup

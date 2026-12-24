@@ -9,7 +9,8 @@ it, survives a lost database and reads fine in Finder. The names are those of th
 / ``Files`` / ``Chapters`` / ``Lessons`` / ``(main)`` / ``Series - ``; below, the English ones. The scanner, the
 watcher, the video and audiobook walks and the Dump never enter an own folder of either language
 (``scanner.SKIP_DIRS`` holds ``OWN_DIRS``): nothing in it is ever a comic, a book, a lesson, a chapter or an original
-attachment, also in a library moved from an install of the other language.
+attachment, also in a library moved from an install of the other language. The app makes none at the top of the Dump: a
+folder of such a name there is the user's, read like any other (``scanner.DUMP_TOP_DIRS``) unless a note is in it.
 
 One level = one folder holding ``Note.md`` (the note), ``Images/`` (pictures pasted or dropped into the note,
 linked from it by relative paths: ``![](Images/<name>.png)``) and ``Files/`` (the user's attachments):
