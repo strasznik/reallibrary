@@ -70,6 +70,15 @@ def test_issn_only_after_a_label():
     assert issn.find_all("Nakład 1499-0105 egz., tel. 14990113") == []  # no label: not an ISSN
     assert issn.find_all("ISSN 1499-0106") == []
     assert issn.find_all("urn:issn:1499-0113") == [MDW]
+    # words between the label and the number say which ISSN it is
+    for text in ("ISSN nr 1499-0113", "ISSN Nr. 1499-0113", "ISSN No. 1499-0113", "ISSN n° 1499-0113", "issn=1499-0113",
+                 "ISSN Print: 1499-0113", "ISSN print edition: 1499-0113", "ISSN (Printed edition only) 1499-0113",
+                 "ISSN - 1499-0113", "ISSN – 1499 - 0113", "ISSN-1499-0113", "pISSN 1499-0113", "p-ISSN: 14990113"):
+        assert issn.find_all(text) == [MDW], text
+    # other words, other numbers, letters around them: no ISSN
+    for text in ("ISSN phone 1499-0113", "ISSN, page 1499-0113", "ISSN no. 81499-0113", "ISSN 1499-01135", "ISSN online",
+                 "WISSNO 1499-0113", "ISSN printer 1499-0113", "ISSN number: not assigned; tel. 1499-0113"):
+        assert issn.find_all(text) == [], text
 
 
 def _epub(path: Path, *, identifier: str | None = None, masthead: str = "") -> Path:
@@ -224,14 +233,15 @@ def test_issn_read_job_and_start_queue(magazines, tmp_path, monkeypatch):
         c.issn, c.issn_checked = None, False
         Path(c.path).write_bytes(b"%PDF-1.4\n<x:xmpmeta><prism:issn>1499-0105</prism:issn></x:xmpmeta>\n%%EOF")
         assert cid in issn.unread_ids(db)
-        # an earlier test file may have left such a job waiting in the shared test database: this test is about
-        # a start with none
+        # an earlier test file may have left such a job waiting in the shared test database, or issues not read yet:
+        # this test is about a start with none
         from sqlalchemy import update
 
         from app.models import Job
 
         db.execute(update(Job).where(Job.type == "issn_read", Job.status.in_(("queued", "running")))
                    .values(status="done"))
+        db.execute(update(Comic).where(Comic.id != cid).values(issn_checked=True))
     queued = []
     monkeypatch.setattr(jobs, "enqueue", lambda t, *a, **kw: queued.append(t) or 1)
     main._issn_read()

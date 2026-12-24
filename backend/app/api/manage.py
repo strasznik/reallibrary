@@ -411,10 +411,11 @@ def _mark_best_versions(entries: list[dict], comics: list[Comic], items: dict, b
     book whatever their titles) and format family (``quality.book_version_key``)."""
     from collections import defaultdict
 
-    from ..services import quality
+    from ..services import magazine_order, quality
     from ..services.filename_parser import number_value
 
     by_id = {c.id: c for c in comics}
+    issues = {e["comic"]["id"] for e in entries if e.get("magazine")}  # files going to a Magazines library
     frames: dict[str, list[Comic]] = defaultdict(list)
     for entry in entries:
         comic = by_id.get(entry["comic"]["id"])
@@ -437,7 +438,8 @@ def _mark_best_versions(entries: list[dict], comics: list[Comic], items: dict, b
     marks: dict[int, dict] = {}
     for members in frames.values():
         if len(members) > 1:
-            marks.update(quality.mark_versions(members, key, year=year))
+            same = magazine_order.version_key(members, items) if members[0].id in issues else key
+            marks.update(quality.mark_versions(members, same, year=year))
     for entry in entries:
         entry.update(marks.get(entry["comic"]["id"]) or {})
 

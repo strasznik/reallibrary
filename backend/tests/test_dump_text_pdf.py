@@ -12,8 +12,8 @@ from PIL import Image
 from sqlalchemy import func, select
 
 from app.db import session_scope
-from app.models import KIND_MAGAZINE, Comic, IsbnCache, Library, utcnow
-from app.services import organizer, text_pdf
+from app.models import KIND_MAGAZINE, Comic, IsbnCache, Library, Series, utcnow
+from app.services import magazines, organizer, text_pdf
 from app.services.archive import PdfContainer
 from tests.test_file_safety_0_26 import _books_lib
 from tests.test_trash_and_dump import import_file, libs  # noqa: F401 (fixture)
@@ -229,15 +229,21 @@ def test_a_text_pdf_with_pictures_on_every_page_is_a_book(libs):  # noqa: F811
         assert _kind(db, item) == "book" and comic.format == "book"
 
 
-def test_a_magazine_name_still_goes_to_magazines(libs):  # noqa: F811
+def test_a_magazine_of_the_library_still_goes_to_magazines(libs):  # noqa: F811
     from tests.test_magazines import _mag_lib
 
-    path = _novel(_dump(libs, "Northwind Weekly nr 12 (2023).pdf"))
+    known = _novel(_dump(libs, "Northwind Weekly nr 12 (2023).pdf"))
+    unknown = _novel(_dump(libs, "Southwind Weekly nr 12 (2023).pdf"))
     with session_scope() as db:
-        _mag_lib(db, libs)
-        comic, item = _propose(db, path)
+        mags = _mag_lib(db, libs)
+        db.add(Series(library_id=mags.id, name="Northwind Weekly", key="northwind weekly"))
+        db.flush()
+        magazines.forget_titles(db)
+        comic, item = _propose(db, known)
         assert _kind(db, item) == KIND_MAGAZINE
         assert text_pdf.card(db, item, comic) is None
+        comic, item = _propose(db, unknown)  # no title anybody knows: only asked on the card
+        assert _kind(db, item) != KIND_MAGAZINE and magazines.MAYBE in json.loads(item.edited_json)
 
 
 def test_hint_folders_and_artbook_words_come_first(libs):  # noqa: F811

@@ -27,6 +27,7 @@ from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
 from .books import ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, BookInfo, file_ext, file_stem, placeholder_cover, read_book
 from .filename_parser import number_value, series_key
 from .formats import own_format
+from .magazines import numbers_start_again
 from .number_range import last_value
 
 log = logging.getLogger(__name__)
@@ -568,6 +569,8 @@ def replacement_check(db: Session, comic: Comic, index: dict | None = None, *, i
         if other.key != key:
             continue
         verdict = run_verdict(other, ev, runs.get((other.library_id, key), 1))
+        if verdict == SAME and not (ev.year and other.year) and numbers_start_again(db, other.series_id):
+            verdict = UNSURE  # "5" of a magazine that counts from 1 every year, and one of the two has no year
         if verdict is not None and fan != fan_made.fan_made(db.get(Comic, other.id)):
             continue  # a fan-made collection is no better version of a printed book (or the reverse)
         if verdict == SAME:

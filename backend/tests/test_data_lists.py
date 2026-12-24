@@ -106,6 +106,11 @@ def _broken(tmp_path: Path, name: str, content: str) -> Path:
                                  "ordinary": {"ch": ["end"]}}), "must be some of dash"),
     ("volume_words", json.dumps({"_about": "x", "volume": {"en": ["vol"]}, "chapter": {"en": ["ch"]},
                                  "ordinary": {}, "counters": {"ordinal": ["no"]}}), "single signs"),
+    ("magazine_words", json.dumps({"_about": "x"}), "'languages' must be an object"),
+    ("magazine_words", json.dumps({"_about": "x", "languages": {"xx": {"months": ["a"] * 11}}}), "twelve texts"),
+    ("magazine_words", json.dumps({"_about": "x", "languages": {"xx": {"months": list("abcdefghijka")}}}), "already month 1"),
+    ("magazine_words", json.dumps({"_about": "x", "languages": {"xx": {"months": list("abcdefghijkl"), "day": "x"}}}), "only the fields"),
+    ("magazine_words", json.dumps({"_about": "x", "languages": {"xx": {"months": list("abcdefghijkl"), "seasons": ["x"]}}}), "one text of words"),
 ])
 def test_a_broken_file_stops_the_start_with_its_name(tmp_path, name, content, message):
     folder = _broken(tmp_path, name, content)

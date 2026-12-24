@@ -1741,8 +1741,9 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
     refresh_destination(db, item)
     if was_book and not _joins_library_book(db, item, item.comic):
         propose(db, item.comic)  # 0.64: a title or author typed apart from the library book: a book of its own
-    elif "library_id" in changes and edited & {"magazine_hint", "magazine_special"}:
-        propose(db, item.comic)  # "not a magazine": proposed again from the file (services/magazines.py)
+    elif "library_id" in changes and (edited & {"magazine_hint", "magazine_special", "magazine_maybe"}
+                                      or getattr(_library(db, item.library_id), "kind", None) == KIND_MAGAZINE):
+        propose(db, item.comic)  # "a magazine", "not a magazine": read from the name again (services/magazines.py)
     if {"title", "series", "number"} & set(changes):  # 0.79: the book's other formats take the user's name
         from .dump_books import repropose_format_siblings
 

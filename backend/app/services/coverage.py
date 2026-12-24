@@ -110,15 +110,16 @@ def _file(c: Comic, labels: dict[int, str]) -> dict:
 
 def series_coverage(series_name: str, comics: list[Comic], *, overlaps: bool = True, magazine: bool = False) -> dict:
     """``overlaps=False``: the number statuses only (Home's "finish" shelf), no markers, files or overlaps.
-    ``magazine``: a magazine's issues count in any format (an EPUB issue is format "book")
-    and the map starts at the first issue owned (a magazine at #249 is not missing #1-248). So does the map of a
-    manga that has numbered volumes too: chapters 97-103 next to volumes 1-22 miss no chapter 1-96, the volumes hold
-    them (``missing.missing_numbers`` has the same rule)."""
+    ``magazine``: ``_magazine_coverage``. The map of a manga that has numbered volumes too starts at the first number
+    owned: chapters 97-103 next to volumes 1-22 miss no chapter 1-96, the volumes hold them (``missing.missing_numbers``
+    has the same rule)."""
+    if magazine:
+        return _magazine_coverage(comics, overlaps)
     singles: dict[float, list[Comic]] = {}
     # 1.7: annuals are a numbering of their own: counted only in a series of annuals ("X Annual")
     annuals = is_annual(series_name)
     for c in comics:
-        if (c.format in SINGLE_FORMATS or magazine or (annuals and c.format == FMT_ANNUAL)) and c.number_value is not None:
+        if (c.format in SINGLE_FORMATS or (annuals and c.format == FMT_ANNUAL)) and c.number_value is not None:
             for n in values(c):  # "c001-010" is there for every chapter it holds
                 singles.setdefault(n, []).append(c)
 
@@ -183,7 +184,7 @@ def series_coverage(series_name: str, comics: list[Comic], *, overlaps: bool = T
 
     known = set(singles) | set(covered)
     top = max((n for n in known if n == int(n)), default=0)
-    from_first = magazine or any(c.format == FMT_MANGA and c.number_value is not None for c in comics)
+    from_first = any(c.format == FMT_MANGA and c.number_value is not None for c in comics)
     first = int(min((n for n in known if n >= 1 and n == int(n)), default=1)) if from_first else 1
     universe = sorted(set(range(first, int(top) + 1)) | {n for n in known if n > 0} | ({0.0} if 0 in known else set()))
     numbers = []
@@ -216,11 +217,36 @@ def series_coverage(series_name: str, comics: list[Comic], *, overlaps: bool = T
         "editions": editions,
         "stats": stats,
         "max": _label(top) if top else None,
-        "min": str(first),
+        "min": "1",
         "has_collected": bool(editions),
         "unknown_editions": sum(1 for e in editions if not e["covers"]),
         "also_in": also_in,
     }
+
+
+def _magazine_coverage(comics: list[Comic], overlaps: bool) -> dict:
+    """The map of a magazine: its issues in any format (an EPUB issue is format "book"), from the first one owned (a
+    magazine at #249 is not missing #1-248). Numbers that start again every year or volume are a map each, one after the
+    other ("2024 #3"; services/magazine_order.py)."""
+    from .magazine_order import coverage_parts
+
+    numbers: list[dict] = []
+    stats = {"issue": 0, "collected": 0, "both": 0, "missing": 0, "repeated": 0, "contained": 0}
+    for period, owned in coverage_parts(comics):
+        for n in range(min(owned), max(owned) + 1):
+            files = owned.get(n, [])
+            status = "issue" if files else "missing"
+            stats[status] += 1
+            entry = {"n": f"{period}#{n}" if period else str(n), "status": status, "issue_ids": [c.id for c in files],
+                     "collected_in": []}
+            if overlaps:
+                repeat = any(not apart(a, b) for i, a in enumerate(files) for b in files[i + 1:])
+                stats["repeated"] += repeat
+                entry |= {"marks": {"issue": len(files), "tpb": 0, "omnibus": 0}, "repeat": repeat,
+                          "files": [_file(c, {}) for c in files]}
+            numbers.append(entry)
+    return {"numbers": numbers, "editions": [], "stats": stats, "max": numbers[-1]["n"] if numbers else None,
+            "min": numbers[0]["n"] if numbers else "1", "has_collected": False, "unknown_editions": 0, "also_in": {}}
 
 
 class _Part:

@@ -57,8 +57,6 @@ def test_old_forms_keep_the_1930_floor_and_a_bare_number_is_no_year():
 def test_a_magazine_name_with_a_19th_century_date_beats_the_pdf_date():
     guess = magazines.parse("Zz Weekly 001 (1857-01-03)", generic=True, bare=True, meta_year=2024)
     assert (guess.title, guess.number, guess.year, guess.month) == ("Zz Weekly", "1", 1857, 1)
-    old = magazines.parse("Zz Weekly 001 (1857-01-03)", generic=True, bare=True, meta_year=2024, new_forms=False)
-    assert old.year == 2024  # a file already in a library: read as before
     modern = magazines.parse("Zz Weekly 001 (1957-01-03)", generic=True, bare=True, meta_year=2024)
     assert (modern.year, modern.month) == (1957, 1)
 

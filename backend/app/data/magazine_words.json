@@ -1,0 +1,109 @@
+{
+  "_about": "The words a magazine's file name is read by (services/magazines.py), one block per language. 'months': twelve entries, January to December, each with every form of the name a cover date uses (nominative, genitive, abbreviation). 'seasons': the seasons of a quarterly's cover date. 'numbers': what stands before an issue number ('nr 7', 'Heft 7', 'week 7'); one written with a dot counts only with it ('č. 7', not 'Commodore C 64'). 'weekdays': the day names before a date, without Sunday (part of titles such as 'Bild am Sonntag'). 'specials': words that make a file a special of its magazine wherever they stand in the name; 'extras': only straight after the title or as the last word, and kept in the special's name ('Extra 2'). 'magazine': the word for a magazine itself, which a name may add to a title ('<title> Magazine 12'); 'periodical': the other things a periodical calls itself; a title that ends with one of the two is a magazine's. Lower case, several forms of one entry separated by spaces; diacritics may stay, a name is compared without them. Leave out a form that is also a common word of titles ('mag', 'gen', Italian 'estate', Swedish 'var'): it would cut real titles. To propose an addition, open a pull request that changes only this file and say in which names the word occurs (see docs/DEVELOPMENT.md, Contributing data).",
+  "languages": {
+    "en": {
+      "months": ["january jan", "february feb", "march mar", "april apr", "may", "june jun", "july jul", "august aug", "september sept sep", "october oct", "november nov", "december dec"],
+      "seasons": "spring summer autumn fall winter christmas holiday",
+      "numbers": "issue iss number numb num no nr edition ed week",
+      "weekdays": "monday mon tuesday tue wednesday wed thursday thu friday fri saturday sat",
+      "specials": ["special", "special edition", "special issue", "bookazine", "presents"],
+      "extras": ["extra", "bonus", "annual", "yearbook"],
+      "magazine": "magazine",
+      "periodical": "weekly biweekly monthly bimonthly quarterly gazette"
+    },
+    "pl": {
+      "months": ["styczeń stycznia", "luty lutego", "marzec marca", "kwiecień kwietnia", "maj maja", "czerwiec czerwca", "lipiec lipca", "sierpień sierpnia", "wrzesień września", "październik października", "listopad listopada", "grudzień grudnia"],
+      "seasons": "wiosna lato jesień zima",
+      "numbers": "nr numer zeszyt zesz",
+      "weekdays": "poniedziałek wtorek środa czwartek piątek sobota",
+      "specials": ["wydanie specjalne", "numer specjalny"],
+      "extras": ["ekstra", "rocznik"],
+      "magazine": "magazyn czasopismo",
+      "periodical": "tygodnik miesięcznik dwumiesięcznik kwartalnik"
+    },
+    "de": {
+      "months": ["januar jänner", "februar feber", "märz maerz mrz", "april", "mai", "juni", "juli", "august", "september", "oktober okt", "november", "dezember dez"],
+      "seasons": "frühling frühjahr sommer herbst winter",
+      "numbers": "nr nummer heft ausgabe kw",
+      "weekdays": "montag dienstag mittwoch donnerstag freitag samstag sonnabend",
+      "specials": ["sonderausgabe"],
+      "extras": ["sonderheft"],
+      "magazine": "magazin zeitschrift",
+      "periodical": "wochenblatt monatsheft"
+    },
+    "fr": {
+      "months": ["janvier janv", "février fevr", "mars", "avril", "mai", "juin", "juillet juil", "août", "septembre", "octobre", "novembre", "décembre déc"],
+      "seasons": "printemps été automne hiver",
+      "numbers": "numéro no n",
+      "weekdays": "lundi mardi mercredi jeudi vendredi samedi",
+      "specials": ["numéro spécial"],
+      "extras": ["hors série", "hors-série"],
+      "magazine": "magazine revue",
+      "periodical": "hebdomadaire mensuel trimestriel"
+    },
+    "es": {
+      "months": ["enero", "febrero", "marzo", "abril abr", "mayo", "junio", "julio", "agosto", "septiembre setiembre", "octubre", "noviembre", "diciembre dic"],
+      "seasons": "primavera verano otoño invierno",
+      "numbers": "número núm nro edición",
+      "specials": ["número especial", "edición especial"],
+      "extras": ["especial"],
+      "magazine": "revista",
+      "periodical": "semanal mensual"
+    },
+    "it": {
+      "months": ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre ott", "novembre", "dicembre dic"],
+      "seasons": "primavera autunno inverno",
+      "numbers": "numero num n",
+      "specials": ["numero speciale", "edizione speciale"],
+      "extras": ["speciale"],
+      "magazine": "rivista",
+      "periodical": "settimanale mensile"
+    },
+    "pt": {
+      "months": ["janeiro", "fevereiro fev", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro dez"],
+      "seasons": "primavera verão outono inverno",
+      "numbers": "número núm edição ed",
+      "specials": ["edição especial"],
+      "extras": ["especial"],
+      "magazine": "revista",
+      "periodical": "semanal mensal"
+    },
+    "nl": {
+      "months": ["januari", "februari", "maart mrt", "april", "mei", "juni", "juli", "augustus", "september", "oktober okt", "november", "december"],
+      "seasons": "lente voorjaar zomer herfst najaar winter",
+      "numbers": "nummer nr editie week",
+      "extras": ["speciaal"],
+      "magazine": "tijdschrift",
+      "periodical": "weekblad maandblad"
+    },
+    "sv": {
+      "months": ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober okt", "november", "december"],
+      "seasons": "sommar vinter",
+      "numbers": "nr nummer",
+      "magazine": "tidskrift tidning"
+    },
+    "da": {
+      "months": ["januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober okt", "november", "december"],
+      "seasons": "sommer efterår vinter",
+      "numbers": "nr nummer",
+      "magazine": "tidsskrift"
+    },
+    "cs": {
+      "months": ["leden ledna", "únor února", "březen března", "duben dubna", "květen května", "červen června", "červenec července", "srpen srpna", "září", "říjen října", "listopad listopadu", "prosinec prosince"],
+      "seasons": "jaro léto podzim zima",
+      "numbers": "č. číslo",
+      "specials": ["speciální vydání"],
+      "extras": ["speciál"],
+      "magazine": "časopis",
+      "periodical": "týdeník měsíčník čtvrtletník"
+    },
+    "ru": {
+      "months": ["январь января", "февраль февраля", "март марта", "апрель апреля", "май мая", "июнь июня", "июль июля", "август августа", "сентябрь сентября", "октябрь октября", "ноябрь ноября", "декабрь декабря"],
+      "seasons": "весна лето осень зима",
+      "numbers": "номер выпуск вып",
+      "specials": ["спецвыпуск", "специальный выпуск"],
+      "magazine": "журнал",
+      "periodical": "еженедельник ежемесячник"
+    }
+  }
+}

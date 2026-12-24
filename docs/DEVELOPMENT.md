@@ -180,6 +180,15 @@ common words ("Edge") and titles that begin books ("... Guide to ..."). `codes` 
 on their files; `publishers` are companies that publish periodicals and almost no books or comics. Add a row to the
 table in `tests/test_magazine_names.py` for what a new title should and should not catch.
 
+### Words of magazine names
+
+`magazine_words.json` holds the words an issue's file name is read by, one block per language: months and seasons, what
+stands before an issue number ("nr", "Heft"), weekdays, the words of specials, what a periodical calls itself. The
+reader (`services/magazine_facts.py`) knows no language of its own, so a new language is one more block. Leave out a form
+that is also a common word of titles; write a one-letter word with its dot ("č."), then it counts only with it. Add rows to
+`tests/fixtures/magazine_names.txt` (name, title, number, year, month; invented titles) for every habit the change is for,
+and run `tests/test_magazine_habits.py`: the rows of the other languages must stay as they are.
+
 ### Publishers
 
 `publisher_aliases.json` is the shared publisher list (`services/publisher_list.py`); `non_publishers.json` the values

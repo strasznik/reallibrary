@@ -580,7 +580,7 @@ def _writing(db: Session) -> None:
 def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) -> None:
     locked = locked_fields(comic)
     # a file already in a library (a row before this read) keeps the name forms it came in with: newer file-name
-    # forms apply to new files and to the Dump only (filename_parser ``new_forms``, magazines ``new_forms``)
+    # forms apply to new files and to the Dump only (filename_parser ``new_forms``, magazines ``stored_reading``)
     new_forms = library.is_dump or comic.id is None
     try:  # the page list this row had: an XML page 0 kept in it means indexes stored by 0.38 or older
         previous_names = json.loads(comic.pages_json or "[]") if comic.id is not None else []
@@ -600,6 +600,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         comic.unpack_status = comic.unpack_note = None
     # 0.51: a book in a comic archive (CBZ/CBR/CB7/CBT) is read page by page like a comic, below
     magazine = magazines.applies(library, path)  # an EPUB/MOBI issue is read like an e-book
+    kept = magazines.stored_reading(comic, library) if magazine else None
     if (content_kind(library, path) == KIND_BOOK and not is_book_archive_name(path.name)) \
             or (magazine and file_ext(path.name) in BOOK_EXTS - {".pdf"}):
         hashes.clear_content(comic)  # e-books and attachments have no pages to compare
@@ -613,7 +614,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         book_files.apply_sidecar(comic, side)
         _restore_original_hash(db, comic, side)
         if magazine:
-            magazines.apply_scan(comic, library, path, side, locked_fields(comic), new_forms=new_forms)
+            magazines.apply_scan(comic, library, path, side, locked_fields(comic), kept)
             # the magazine's ISSN from the EPUB's identifiers / masthead (services/issn.py)
             issn_svc.apply(comic, issn_svc.epub(path) if file_ext(path.name) in (".epub", ".kepub") else [])
         return
@@ -717,6 +718,8 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
 
     parsed = parse_filename(path.name, new_forms=new_forms)
     f_publisher, f_series, f_year = _folder_hints(library, path)
+    if magazine:
+        f_publisher = None  # "<Title>/<Year>/file": a magazine's folders never name its publisher
 
     # Priority (lowest -> highest): folders, file name, ComicInfo.xml, sidecar.
     # set_if_unlocked never touches fields the user corrected by hand.
@@ -764,7 +767,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         if isinstance(side.get("edition_line"), str) and side["edition_line"].strip() and not comic.edition_line:
             comic.edition_line = side["edition_line"].strip()[:512]  # filed in its run under the run's name
     if pdf_meta:
-        _pdf_hints(values, pdf_meta, artbook=kind == "artbook")
+        _pdf_hints(values, pdf_meta, artbook=kind == "artbook", dated=not magazine)
     if kind not in ("artbook", KIND_BOOK) and values.get("series_name"):
         if bare_line(values["series_name"]) and parsed.series and not bare_line(parsed.series) \
                 and series_key(parsed.series).startswith(series_key(values["series_name"])):
@@ -887,7 +890,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         book_files.apply_sidecar(comic, side)
     if magazine:  # title, issue number, cover date and specials (services/magazines.py)
         book_files.apply_sidecar(comic, side)
-        magazines.apply_scan(comic, library, path, side, locked_fields(comic), new_forms=new_forms)
+        magazines.apply_scan(comic, library, path, side, locked_fields(comic), kept)
         # the magazine's ISSN from the PDF info and the first pages read above (XMP only when they name
         # none); a comic archive has none (services/issn.py)
         issn_svc.apply(comic, issn_svc.from_pdf_scan(pdf_meta, pdf_text, path) if pdf_meta or pdf_text
@@ -917,7 +920,8 @@ def _dump_magazine(db: Session, comic: Comic, path: Path, pdf_meta: dict[str, st
     if magazines.magazine_library(db) is None:
         return
     item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id)) if comic.id is not None else None
-    if not owner_chose(item) and magazines.hint(db, comic) is not None:
+    guess = None if owner_chose(item) else magazines.hint(db, comic)
+    if guess is not None and magazines.decides(guess, comic):
         magazines.read_as_issue(comic)
         issn_svc.apply(comic, issn_svc.from_pdf_scan(pdf_meta, pdf_text, path) if path.suffix.lower() == ".pdf" else [])
 
@@ -1128,9 +1132,9 @@ def _pdf_date_year(value: str | None) -> int | None:
     return year if year and 1950 <= year <= 2100 else None
 
 
-def _pdf_hints(values: dict, meta: dict[str, str], *, artbook: bool) -> None:
+def _pdf_hints(values: dict, meta: dict[str, str], *, artbook: bool, dated: bool = True) -> None:
     """PDF document info fills gaps: a real Title (artbooks: becomes the series name),
-    Author as publisher for artbooks, the creation year."""
+    Author as publisher for artbooks, the creation year (``dated``; never a magazine's: it is no cover date)."""
     title = meta.get("Title", "")
     good_title = title and len(title) > 3 and not _JUNK_TITLE.match(title)
     if good_title:
@@ -1140,7 +1144,7 @@ def _pdf_hints(values: dict, meta: dict[str, str], *, artbook: bool) -> None:
             values["title"] = title
     if artbook and meta.get("Author") and not values.get("publisher_name"):
         values["publisher_name"] = meta["Author"][:255]
-    if not values.get("year"):
+    if dated and not values.get("year"):
         values["year"] = _pdf_date_year(meta.get("CreationDate"))
 
 

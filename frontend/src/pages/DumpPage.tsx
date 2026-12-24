@@ -20,8 +20,8 @@ import { Confirm, TrashNote } from "../components/Modal";
 import RunInfoLine from "../components/RunInfo";
 import RunMatchLine, { runGate } from "../components/RunMatch";
 import { AttachmentChip, BookAttachmentChip, BookAttachmentNote, DumpExtrasNote, KindEvidenceRow } from "../components/DumpExtras";
-import { MagazineChip, MagazineNote, SpecialSwitch } from "../components/DumpMagazine";
-import { booksLibraryId } from "../magazine";
+import { MagazineAsk, MagazineChip, MagazineNote, SpecialSwitch } from "../components/DumpMagazine";
+import { firstLibraryId } from "../magazine";
 import { useRun, useToast } from "../components/Toast";
 import { UnreadableBadge } from "../components/Unreadable";
 import { bytes, cx, fileDate, formatLabel, formatsFor, KIND_LABELS, LANGUAGES, languageLabel, newestIndex, numberLabel, numberText, pagesHint, pagesLabel, qualityParts } from "../util";
@@ -605,6 +605,12 @@ export default function DumpPage() {
     if (await run(() => api.post(`/comics/${item.comic.id}/special`, { special }))) refresh();
   };
 
+  // "Not a magazine" and "It is a magazine": to the first library of that kind, nothing to click without one
+  const sendTo = (item: DumpItem, kind: "book" | "magazine") => {
+    const id = firstLibraryId(data?.libraries ?? [], kind);
+    return id != null ? () => void patch(item, { library_id: id }, true) : undefined;
+  };
+
   const askKindAi = async (item: DumpItem) => {
     try {
       await api.post(`/dump/items/${item.comic.id}/kind-ai`, {});
@@ -1065,14 +1071,8 @@ export default function DumpPage() {
           <RunInfoLine info={item.run_info} />
           <DumpExtrasNote items={[item]} />
           <BookAttachmentNote item={item} />
-          <MagazineNote
-            item={item}
-            onNotMagazine={(() => {
-              const books = booksLibraryId(data?.libraries ?? []);
-              return books != null ? () => void patch(item, { library_id: books }, true) : undefined;
-            })()}
-            onSpecial={(special) => void setSpecial(item, special)}
-          />
+          <MagazineAsk item={item} onMagazine={sendTo(item, "magazine")} />
+          <MagazineNote item={item} onNotMagazine={sendTo(item, "book")} onSpecial={(special) => void setSpecial(item, special)} />
           {item.library_match && (
             <div className="replace-box match-box small">
               <div>
@@ -1521,6 +1521,7 @@ export default function DumpPage() {
                   </span>
                   <KindEvidenceRow item={m} libraries={data?.libraries ?? []} onPick={(id) => void patch(m, { library_id: id }, true)} onAskAi={() => void askKindAi(m)} />
                   <RunMatchLine item={m} onChoose={(choice) => patch(m, { run_choice: choice }, true)} />
+                  <MagazineAsk item={m} onMagazine={sendTo(m, "magazine")} />
                   {m.magazine && <div><SpecialSwitch item={m} onSpecial={(special) => void setSpecial(m, special)} /></div>}
                   <span className="muted small">
                     {bytes(m.comic.file_size)}

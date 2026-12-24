@@ -1,8 +1,9 @@
 // magazines (backend services/magazines.py): the series page's issue order and the Dump's
-// proposals. Everything in Dump/Magazines goes to the Magazines library; a file elsewhere whose name or embedded title looks like an issue ("lm123_epub.epub",
-// "LinuxMagazine nr 123") is proposed for Magazines with `magazine.hint` (the card's "Magazine?" chip): the user
-// accepts it like any proposal (0.79: no extra confirm) or sends it back to Books. Pure helpers, checked by
-// scripts/test-magazine.mjs.
+// proposals. Everything in Dump/Magazines goes to the Magazines library; a file elsewhere whose name or embedded title
+// holds a known magazine's title ("lm123_epub.epub", "LinuxMagazine nr 123") is proposed for Magazines with
+// `magazine.hint` (the card's "Magazine?" chip): the user accepts it like any proposal (0.79: no extra confirm) or sends
+// it back to Books. A name that only looks like an issue's ("Example World 05/2024") gets the chip and a button, and the
+// file goes where it went (`magazineMaybe`). Pure helpers, checked by scripts/test-magazine.mjs.
 
 /** A dated weekly's number is its cover date ("2024-11-16", 0.90): it sorts by date, never as issue 2024. */
 const ISSUE_DAY = /^\d{4}-\d{2}-(\d{2})$/;
@@ -12,6 +13,13 @@ export interface MagazineMark {
   special: boolean;
   month: number | null;
   edition?: string | null;
+  /** the magazine an unknown title reads like a special of ("Example World" for "Example World Sonderheft 2024") */
+  parent?: string | null;
+}
+
+/** A name that looks like an issue's, not enough to send its file to Magazines (backend ``magazines.MAYBE``). */
+export function magazineMaybe(item: { edited: string[]; magazine?: MagazineMark | null }): boolean {
+  return !item.magazine && item.edited.includes("magazine_maybe");
 }
 
 /** An issue number as people say it: "01" -> "1", "007-008" -> "7-8"; a dated weekly's date ("2024-11-16") stays
@@ -45,9 +53,9 @@ export function issueFacts(item: { number?: string | null; year?: number | null;
   };
 }
 
-/** The Books library a "Not a magazine" click sends the file to: the first one in the libraries' order. */
-export function booksLibraryId(libraries: { id: number; kind: string; is_dump?: boolean; enabled?: boolean }[]): number | null {
-  return libraries.find((l) => l.kind === "book" && !l.is_dump && l.enabled !== false)?.id ?? null;
+/** The library "Not a magazine" (Books) or "It is a magazine" sends a file to: the first one of the kind, in order. */
+export function firstLibraryId(libraries: { id: number; kind: string; is_dump?: boolean; enabled?: boolean }[], kind: "book" | "magazine"): number | null {
+  return libraries.find((l) => l.kind === kind && !l.is_dump && l.enabled !== false)?.id ?? null;
 }
 
 /** "05/2024" for the card: the cover month the name gave (the proposal holds the year only). */
@@ -56,20 +64,8 @@ export function coverDate(year: number | null | undefined, month: number | null 
   return month ? `${String(month).padStart(2, "0")}/${year}` : String(year);
 }
 
-/** The series page: a magazine's issues by number, then by cover date (a dated issue without a number by its date). */
-export function sortIssues<T extends { number?: string | null; year?: number | null; month?: number | null; id: number }>(items: T[]): T[] {
-  const num = (c: T) => {
-    if (ISSUE_DAY.test(c.number ?? "")) return Infinity;
-    const v = parseFloat(c.number ?? "");
-    return Number.isFinite(v) ? v : Infinity;
-  };
-  const date = (c: T) =>
-    ((c.year ?? 9999) * 100 + (c.month ?? 0)) * 100 + Number(ISSUE_DAY.exec(c.number ?? "")?.[1] ?? 0);
-  return [...items].sort((a, b) => num(a) - num(b) || date(a) - date(b) || a.id - b.id);
-}
-
-/** 0.77: a magazine's series page groups its issues by cover year, oldest first like the issues (reading
- *  order); issues without a year last. Keeps the order inside a year. */
+/** 0.77: a magazine's series page groups its issues by cover year, oldest first; issues without a year last. Keeps the
+ *  server's reading order inside a year (backend services/magazine_order.py). */
 export function byYear<T extends { year?: number | null }>(items: T[]): { year: number | null; items: T[] }[] {
   const groups = new Map<number | null, T[]>();
   for (const c of items) {
@@ -87,14 +83,15 @@ export function coverageOpenByDefault(libraryKind: string | null | undefined): b
 }
 
 /** 0.77: the missing issues a year group shows: each missing number once, in the group of the owned issue just before
- *  it (the highest owned number below it), else in the first group. ``groups``: the owned numbers per group, in order. */
-export function missingInGroup(groups: (string | null | undefined)[][], missing: number, group: number): boolean {
+ *  it (the highest owned number below it in the same numbering: a magazine may count from 1 again every year), else in
+ *  the first group. ``groups``: the owned issues per group, in order. */
+export function missingInGroup(groups: { number?: string | null; run?: string }[][], missing: { number_value: number; run: string }, group: number): boolean {
   let best = -1;
   let bestNumber = -Infinity;
-  groups.forEach((numbers, i) => {
-    for (const n of numbers) {
-      const v = parseFloat(n ?? "");
-      if (Number.isFinite(v) && v < missing && v > bestNumber) {
+  groups.forEach((issues, i) => {
+    for (const c of issues) {
+      const v = ISSUE_DAY.test(c.number ?? "") || (c.run ?? missing.run) !== missing.run ? NaN : parseFloat(c.number ?? "");
+      if (Number.isFinite(v) && v < missing.number_value && v > bestNumber) {
         bestNumber = v;
         best = i;
       }

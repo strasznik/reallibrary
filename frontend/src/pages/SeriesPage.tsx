@@ -37,7 +37,7 @@ import { getLang, t } from "../i18n";
 import { useCapability } from "../components/useCapability";
 import WebSources from "../components/WebSources";
 import { coverBody, headerCover, isCoverTile } from "../seriesCover";
-import { byYear, coverageOpenByDefault, issueNumber, missingInGroup, sortIssues } from "../magazine";
+import { byYear, coverageOpenByDefault, issueNumber, missingInGroup } from "../magazine";
 import { MANAGED } from "../libraryMode";
 import { canGoBackToDump } from "../backToDump";
 
@@ -63,18 +63,18 @@ const MISSING_KEY = "rc-show-missing";
 
 type Entry = { comic: SeriesDetail["comics"][number] } | { missing: MissingVolume };
 
-const family = (format: string) => (format === "unknown" ? "issue" : format);
+const family = (format: string, magazine = false) => (format === "unknown" || magazine ? "issue" : format);
 
 /** The section's covers with the missing volumes between them: each placeholder goes before the first owned book
  *  of the same format (and run, for single issues) with a higher number, else after the last one. */
-function withMissing(items: SeriesDetail["comics"], missing: MissingVolume[]): Entry[] {
+function withMissing(items: SeriesDetail["comics"], missing: MissingVolume[], magazine: boolean): Entry[] {
   const out: Entry[] = items.map((comic) => ({ comic }));
   const num = (c: SeriesDetail["comics"][number]) => {
     const v = parseFloat(c.number ?? "");
     return Number.isFinite(v) ? v : Infinity;
   };
   const same = (c: SeriesDetail["comics"][number], m: MissingVolume) =>
-    family(c.format) === m.format && ((m.format !== "issue" && m.format !== "annual") || (c.run ?? "None") === m.run);
+    family(c.format, magazine) === m.format && ((m.format !== "issue" && m.format !== "annual") || (c.run ?? "None") === m.run);
   for (const m of [...missing].sort((a, b) => a.number_value - b.number_value)) {
     let at = out.findIndex((e) => "comic" in e && same(e.comic, m) && num(e.comic) > m.number_value);
     if (at < 0) {
@@ -184,10 +184,10 @@ export default function SeriesPage() {
     if (items.length) sections.set(title, [...(sections.get(title) ?? []), ...items]);
   }
   if (s.library_kind === "magazine") {
-    // 0.77: a magazine's issues by cover year (one section per year, unknown year last)
-    const all = sortIssues([...sections.values()].flat());
+    // 0.77: a magazine's issues by cover year (one section per year, unknown year last), in the server's reading order
+    const listed = new Set([...sections.values()].flat());
     sections.clear();
-    for (const g of byYear(all)) sections.set(g.year != null ? String(g.year) : t("Year unknown"), g.items);
+    for (const g of byYear(s.comics.filter((c) => listed.has(c)))) sections.set(g.year != null ? String(g.year) : t("Year unknown"), g.items);
   }
 
   // single issue -> "also in TPB Vol. 1"; collected edition -> "collects #1–6"
@@ -567,11 +567,12 @@ export default function SeriesPage() {
                     (m) =>
                       // 1.3: an issue an owned edition reprints is shown always (it is not missing)
                       (showMissing || m.source === "collected") &&
-                      items.some((c) => family(c.format) === m.format) &&
+                      items.some((c) => family(c.format, isMagazine) === m.format) &&
                       // 0.77: a magazine's year groups: each missing issue once, after the owned issue before it
-                      (!isMagazine || missingInGroup([...sections.values()].map((g) => g.map((c) => c.number)), m.number_value, groupIndex)),
+                      (!isMagazine || missingInGroup([...sections.values()], m, groupIndex)),
                   )
                 : [],
+              isMagazine,
             ).map((e) =>
               "comic" in e ? (
                 e.comic.book_formats?.length ? (

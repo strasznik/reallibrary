@@ -27,11 +27,13 @@ from posixpath import dirname, join, normpath
 
 from ..models import Comic
 
-# "ISSN 1425-1698", "ISSN: 1425 1698", "e-ISSN 2299-3398", "eISSN", "ISSN (online) ...", "ISSN-L ..."
-_LABEL = re.compile(r"(?<![A-Za-z])(?:e-?)?ISSN(?:-L)?(?:\s*\([^)\n]{0,16}\))?\s*[:：]?\s*"
-                    r"(\d{4})\s*[-‐‑‒–—]?\s*(\d{3}[\dXx])(?![\dXx])", re.IGNORECASE)
+# "ISSN 1425-1698", "ISSN: 1425 1698", "e-ISSN 2299-3398", "pISSN", "ISSN (online) ...", "ISSN-L ...", "ISSN nr ...",
+# "ISSN Print: ...", "issn=..."
+_LABEL = re.compile(r"(?<![A-Za-z])(?:[ep]-?)?ISSN(?:-L)? ?(?:\([^)]{0,32}\) ?)?"
+                    r"(?:(?:n[ro°º]|numer|number|print(?:ed)?|druk|online|web|digital|edition|version)(?![^\W\d_])\.? ?){0,3}"
+                    r"[:：=#‐‑‒–—-]? ?(\d{4}) ?[-‐‑‒–—]? ?(\d{3}[\dXx])(?![\dXx])", re.IGNORECASE)
 _URN = re.compile(r"urn:issn:\s*(\d{4})\s*-?\s*(\d{3}[\dXx])", re.IGNORECASE)
-_TAGS = re.compile(r"<[^>]+>")
+_TAGS = re.compile(r"<[^<>]+>")
 
 
 def check_digit(first7: str) -> str:
@@ -58,7 +60,7 @@ def find_all(text: str | None) -> list[str]:
     tags are dropped first (an EPUB page puts the number in another span than the label)."""
     if not text:
         return []
-    text = _TAGS.sub(" ", text)
+    text = " ".join(_TAGS.sub(" ", text).split())
     found: list[tuple[int, str]] = []
     for rx in (_LABEL, _URN):
         for m in rx.finditer(text):

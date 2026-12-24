@@ -7,7 +7,8 @@ Only whole numbers from 1 (single issues next to collected volumes: from the fir
 series is linked to a ComicVine volume, its issue count can add the volumes after the last one owned. A gap that
 is too long for single placeholders (a 700-issue run with ten issues owned) becomes one placeholder with the range.
 1.3: a gap of single issues that an owned collected edition reprints is no gap: a placeholder of source "collected"
-says which edition holds it ("you have it in omnibus v02"). Database only.
+says which edition holds it ("you have it in omnibus v02"). A magazine's gaps: services/magazine_order.py.
+Database only.
 """
 
 import json
@@ -37,20 +38,23 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
     count, label, query, source: "range"} for a long gap. ``run`` matches the run key the series page gets per comic."""
     from ..api.common import run_of  # api.common imports services: import here
 
+    if series.library is not None and series.library.kind == "magazine":
+        from .magazine_order import missing
+
+        return missing(series.name or "", comics)
     if series.library is not None and series.library.kind == "book":  # 0.56: a book cycle (services/book_cycles.py)
         from .book_cycles import is_cycle, placeholders
 
         books = [c for c in comics if c.book_id is None]
         return placeholders(series, books) if is_cycle(series, books) else []
     groups: dict[tuple[str, str], list[Comic]] = defaultdict(list)
-    magazine = series.library is not None and series.library.kind == "magazine"
     from .library import is_annual
 
     # 1.7: annuals have a numbering of their own, counted only in a series of annuals ("X Annual"), never one
     # numbered by its years ("Annual 1995" misses no "Annual 1994")
     annuals = is_annual(series.name)
     for c in comics:
-        fmt = "issue" if c.format == "unknown" or (magazine and c.format == "book") else c.format
+        fmt = "issue" if c.format == "unknown" else c.format
         if fmt == FMT_ANNUAL and annuals and c.number_value is not None and c.number_value < 1000:
             pass
         elif fmt not in COUNTED_FORMATS or c.number_value is None:
@@ -66,10 +70,6 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
             continue
         top = max(owned)
         start = min(owned) if has_volumes and fmt not in VOLUME_FORMATS else 1
-        if magazine:
-            from .magazines import missing_start
-
-            start = missing_start(series, owned)  # from the first issue owned
         source_of: dict[int, str] = {n: "gap" for n in range(start, top) if n not in owned}
         # ComicVine knows how many volumes the linked volume has: the ones after the last one owned
         linked = series.cv_volume_id and series.cv_issue_count and fmt in VOLUME_FORMATS \
@@ -78,9 +78,8 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
         if linked and series.cv_issue_count > top:
             source_of.update({n: "comicvine" for n in range(top + 1, series.cv_issue_count + 1)})
         year = min((c.year for c in items if c.year), default=None)
-        # a magazine's missing issue has no year of its own ("(2023)" beside 2024 issues)
-        base = {"format": fmt, "run": run, "run_year": year if fmt not in VOLUME_FORMATS and not magazine else None}
-        if fmt == "issue" and not magazine:
+        base = {"format": fmt, "run": run, "run_year": year if fmt not in VOLUME_FORMATS else None}
+        if fmt == "issue":
             # 1.3: an issue an owned collected edition reprints is not missing: one placeholder per edition and
             # stretch of numbers, "you have it in omnibus v02" (the edition's own ranges, its language rule)
             out += _in_editions(series, comics, items, source_of, base)
