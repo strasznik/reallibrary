@@ -1917,7 +1917,8 @@ AUTO_RESUME = {"scan", "scan_paths", "metadata", "collected", "duplicates", "dum
                # only creates a picture file that is not there (never moves, deletes or rewrites one)
                "audiobook_covers",
                # the database and the sidecars; a correction already written (or undone) is not touched again
-               "corrections_scan", "corrections_apply", "corrections_undo"}
+               "corrections_scan", "corrections_apply", "corrections_undo",
+               "tag_universe_cleanup", "tag_universe_undo"}  # the same: gone on with, sidecars included
 FILE_CHANGING = frozenset({"dump_apply", "dump_actions", "restore", "trash_purge", "disk_cleanup", "write_comicinfo",
                            "convert_cbz", "reorganize_folders", "merge_publishers", "trash_duplicates",
                            "move_thumbs", "move_reader_cache", "dump_unzip", "trash_comics",

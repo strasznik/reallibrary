@@ -43,7 +43,8 @@ tag any more are dismissed.
 ``run`` (job ``tag_universe_cleanup``, the user's click) makes the plan again at its start and does it: every change is
 logged (``TagCleanupRun`` + ``TagCleanupChange``, the merges as ``TagMerge``), the sidecars of the changed comics are
 rewritten after the commits (ComicInfo.xml inside the archives is not: the files keep their own metadata), and
-``undo`` (job ``tag_universe_undo``) takes one run back. Characters, teams, places, story arcs, concepts and genres
+``undo`` (job ``tag_universe_undo``) takes one run back. Both start again by themselves after a restart: a run cut off
+goes on in its own row (``_cut_off``), and the sidecars still to be written are kept with the job. Characters, teams, places, story arcs, concepts and genres
 from ComicVine and ComicInfo.xml are details, not tags: never touched here, but for the case of the genres.
 """
 
@@ -502,19 +503,66 @@ def _chunks(items: list, size: int = CHUNK):
         yield items[start:start + size]
 
 
-def _write_sidecars(db: Session, ctx, comic_ids: set[int], message: str) -> None:
+def _write_sidecars(db: Session, ctx, ids: list[int], done: dict[str, int]) -> None:
+    """The last step: the tags are done and committed, and the job keeps which sidecars are left, so a stop or a kill
+    of the app leaves none of them with the tags of before (a rescan would read those back)."""
+    from .. import jobs
     from .tags import write_sidecars
 
-    ids = sorted(comic_ids)
-    ctx.update(message=message, total=len(ids), progress=0)
+    if isinstance(ctx, jobs.JobContext):
+        ctx.keep_rest(ids, done)
+    ctx.update(message="Writing sidecars", total=len(ids), progress=0)
     for n, part in enumerate(_chunks(ids, 200)):
+        jobs.yield_point(ctx, ids[n * 200:], db, done=done)
         write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(part)))))
+        db.commit()
         ctx.update(progress=min(len(ids), (n + 1) * 200))
 
 
+def _logged_comics(db: Session, row: TagCleanupRun) -> set[int]:
+    """The comics a run changed, from its log."""
+    return set(db.scalars(select(TagCleanupChange.comic_id).where(TagCleanupChange.run_id == row.id,
+                                                                  TagCleanupChange.comic_id.is_not(None)))) \
+        | set(db.scalars(select(TagMergeEntry.comic_id).where(
+            TagMergeEntry.merge_id.in_(json.loads(row.merge_ids_json or "[]")))))
+
+
+def _cut_off(db: Session, options: Options, by: str | None) -> TagCleanupRun | None:
+    """The newest run when the app ended in the middle of it (its summary has no "comics" yet) and it is asked for
+    again: gone on with in its row, so one Undo takes all of it back and all its comics get their sidecars."""
+    row = db.scalar(select(TagCleanupRun).order_by(TagCleanupRun.id.desc()).limit(1))
+    if row is None or row.undone_at is not None or "comics" in json.loads(row.summary_json or "{}") \
+            or row.by != by or json.loads(row.options_json or "{}") != asdict(options):
+        return None
+    return row
+
+
+COUNTS = ("merged", "kept", "removed", "trimmed", "added", "to_genre", "dismissed", "genres", "genre_pairs", "comics")
+
+
 def run(db: Session, ctx, params: dict) -> str:
-    """The job: the plan made now, done step by step (merges, removals, moves to the genres, default tags, suggestions),
-    committed in chunks under the Dump lock, logged for ``undo``; then the sidecars of the changed comics."""
+    """The job: the plan made now and done (``_tidy``), then the sidecars of the changed comics."""
+    from .. import jobs
+
+    if params.get(jobs.REST_IDS) is None:
+        counts, changed = _tidy(db, ctx, params)
+    else:  # stopped while it wrote the sidecars
+        counts, changed = Counter(), params[jobs.REST_IDS]
+    _write_sidecars(db, ctx, changed, {k: counts[k] for k in COUNTS})
+    counts = jobs.tally(ctx, **{k: counts[k] for k in COUNTS})
+    return (f"Tags tidied: {counts['merged']} merged into universes, {counts['kept']} kept as your tags, "
+            f"{counts['removed']} removed from comics, {counts['trimmed']} over the limit trimmed, "
+            f"{counts['added']} universe tags added, "
+            f"{counts['to_genre']} moved to the genres, {counts['dismissed']} suggestions dismissed "
+            f"({counts['comics']} comics)"
+            + (f"; {counts['genres']} genres joined that differed only in case" if counts["genres"] else "")
+            + (f"; {counts['genre_pairs']} genres under several names wait in Admin → Updates"
+               if counts["genre_pairs"] else ""))
+
+
+def _tidy(db: Session, ctx, params: dict) -> tuple[Counter, list[int]]:
+    """The plan, step by step (merges, removals, moves to the genres, default tags, suggestions), committed in chunks
+    under the Dump lock, logged for ``undo``: what was done and the comics whose sidecars are to be written."""
     from .. import locks
     from . import genre_names, tag_merge
     from .tag_links import AUTO, MANUAL
@@ -522,13 +570,24 @@ def run(db: Session, ctx, params: dict) -> str:
     options = Options.from_raw(params)
     plan = make_plan(db, options)
     moved = tag_merge.move_aliases(db, "tag", plan.aliases)
-    run_row = TagCleanupRun(by=params.get("by"), options_json=json.dumps(asdict(options)),
-                            summary_json=json.dumps({ALIASES: moved}))
-    db.add(run_row)
-    db.commit()
-    changed: set[int] = set()
-    merge_ids: list[int] = []
-    counts: Counter = Counter()
+    run_row = _cut_off(db, options, params.get("by"))
+    if run_row is None:
+        run_row = TagCleanupRun(by=params.get("by"), options_json=json.dumps(asdict(options)))
+        db.add(run_row)
+        db.flush()
+    before = json.loads(run_row.summary_json or "{}")  # of a run that was cut off: its counts and moved aliases
+    moved |= before.pop(ALIASES, None) or {}
+    counts: Counter = Counter(before)
+    merge_ids: list[int] = json.loads(run_row.merge_ids_json or "[]")
+    changed = _logged_comics(db, run_row)
+
+    def save() -> None:
+        """One step is done: committed with its log and the counts so far."""
+        run_row.merge_ids_json = json.dumps(merge_ids)
+        run_row.summary_json = json.dumps(dict(counts) | {ALIASES: moved})
+        db.commit()
+
+    save()
 
     def change(action: str, comic_id: int | None = None, kind: str | None = None, name: str | None = None,
                cv_id: int | None = None, suggestion_id: int | None = None, source: str | None = None) -> None:
@@ -563,8 +622,7 @@ def run(db: Session, ctx, params: dict) -> str:
                     source = _source(db, comic_id, kept.id)
                     if _link(db, comic_id, tag.id, source):
                         change("added", comic_id, "tag", extra, source=source)
-            run_row.merge_ids_json = json.dumps(merge_ids)
-            db.commit()
+            save()
     db.expire_all()
 
     for action in ("remove", "genre"):
@@ -586,7 +644,7 @@ def run(db: Session, ctx, params: dict) -> str:
                         if _link(db, comic_id, genre.id):
                             change("added", comic_id, "genre", d.targets[0])
                 _drop_unused(db, [d.tag_id for d, _ in part])
-                db.commit()
+                save()
             ctx.update(progress=min(len(work), (n + 1) * CHUNK))
 
     ctx.update(total=len(plan.trims), progress=0, message="Trimming automatic tags over the limit")
@@ -600,7 +658,7 @@ def run(db: Session, ctx, params: dict) -> str:
                         change("removed", comic_id, "tag", tag.name, tag.cv_id, source=AUTO)
                         counts["trimmed"] += 1
                     _drop_unused(db, [tag.id])
-            db.commit()
+            save()
         ctx.update(progress=min(len(plan.trims), (n + 1) * CHUNK))
 
     ctx.update(total=len(plan.adds), progress=0, message="Adding the universe tags of series names")
@@ -610,7 +668,7 @@ def run(db: Session, ctx, params: dict) -> str:
                 if _link(db, comic_id, _tag(db, "tag", name).id, AUTO):
                     change("added", comic_id, "tag", name, source=AUTO)
                     counts["added"] += 1
-            db.commit()
+            save()
         ctx.update(progress=min(len(plan.adds), (n + 1) * CHUNK))
 
     ctx.update(total=len(plan.genres), progress=0, message="Joining genres that differ only in case")
@@ -624,10 +682,9 @@ def run(db: Session, ctx, params: dict) -> str:
                 ctx.fail_item(d.name, str(exc))
                 continue
             merge_ids.append(out["merge_id"])
-            run_row.merge_ids_json = json.dumps(merge_ids)
             changed.update(out["comic_ids"])
             counts["genres"] += 1
-            db.commit()
+            save()
         ctx.update(progress=i + 1)
     if pairs := genre_names.propose(db):  # several names of one genre: the user merges them
         counts["genre_pairs"] = pairs
@@ -640,31 +697,25 @@ def run(db: Session, ctx, params: dict) -> str:
                 sug.status = "dismissed"
                 change("dismissed", suggestion_id=sug.id)
                 counts["dismissed"] += 1
-            db.commit()
+            save()
 
-    summary = dict(counts, comics=len(changed))
-    run_row.summary_json = json.dumps(summary | {ALIASES: moved})
-    run_row.merge_ids_json = json.dumps(merge_ids)
-    db.commit()
+    counts["comics"] = len(changed)
+    save()
+    log.info("Tag cleanup %s: %s", run_row.id, dict(counts))
     db.expire_all()
-    _write_sidecars(db, ctx, changed, "Writing sidecars")
-    log.info("Tag cleanup %s: %s", run_row.id, summary)
-    return (f"Tags tidied: {counts['merged']} merged into universes, {counts['kept']} kept as your tags, "
-            f"{counts['removed']} removed from comics, {counts['trimmed']} over the limit trimmed, "
-            f"{counts['added']} universe tags added, "
-            f"{counts['to_genre']} moved to the genres, {counts['dismissed']} suggestions dismissed "
-            f"({len(changed)} comics)"
-            + (f"; {counts['genres']} genres joined that differed only in case" if counts["genres"] else "")
-            + (f"; {counts['genre_pairs']} genres under several names wait in Admin → Updates"
-               if counts["genre_pairs"] else ""))
+    return counts, sorted(changed)
 
 
 def undo(db: Session, ctx, params: dict) -> str:
     """The job: one run taken back, newest change first: added tags go, removed ones come back, dismissed suggestions
-    wait again, then its merges are undone (``tag_merge.undo``). A comic deleted since is skipped."""
-    from .. import locks
+    wait again, then its merges are undone (``tag_merge.undo``). A comic deleted since is skipped. Cut off by a restart
+    it goes over the whole log again (what is back already stays so)."""
+    from .. import jobs, locks
     from . import tag_merge
 
+    if params.get(jobs.REST_IDS) is not None:  # stopped while it wrote the sidecars
+        _write_sidecars(db, ctx, params[jobs.REST_IDS], {"comics": 0})
+        return f"Tag cleanup taken back ({jobs.tally(ctx, comics=0)['comics']} comics)"
     row = db.get(TagCleanupRun, int(params.get("run_id") or 0))
     if row is None:
         raise ValueError("This tag cleanup is not known")
@@ -673,7 +724,6 @@ def undo(db: Session, ctx, params: dict) -> str:
     known = {i for i in db.scalars(select(Comic.id))}
     changes = list(db.scalars(select(TagCleanupChange).where(TagCleanupChange.run_id == row.id)
                               .order_by(TagCleanupChange.id.desc())))
-    touched: set[int] = set()
     ctx.update(total=len(changes), progress=0, message="Taking the tag cleanup back")
     for n, part in enumerate(_chunks(changes)):
         with locks.background_hold():
@@ -688,30 +738,31 @@ def undo(db: Session, ctx, params: dict) -> str:
                 if ch.action == "added":
                     tag = db.scalar(select(Tag).where(Tag.kind == ch.kind, Tag.name == ch.name))
                     if tag is not None and _unlink(db, ch.comic_id, tag.id):
-                        touched.add(ch.comic_id)
                         _drop_unused(db, [tag.id])
-                elif ch.action == "removed" and _link(db, ch.comic_id, _tag(db, ch.kind, ch.name, ch.cv_id).id,
-                                                      ch.source):
-                    touched.add(ch.comic_id)
+                elif ch.action == "removed":
+                    _link(db, ch.comic_id, _tag(db, ch.kind, ch.name, ch.cv_id).id, ch.source)
             db.commit()
         ctx.update(progress=min(len(changes), (n + 1) * CHUNK))
     db.expire_all()
     for merge_id in reversed(json.loads(row.merge_ids_json or "[]")):
         with locks.background_hold():
+            merge = db.get(TagMerge, merge_id)
+            if merge is not None and merge.undone_at is not None:
+                continue  # taken back already: by hand, or before a restart
             try:
-                out = tag_merge.undo(db, merge_id, sidecars_now=False)
-            except ValueError as exc:  # undone by hand already
+                tag_merge.undo(db, merge_id, sidecars_now=False)
+            except ValueError as exc:
                 db.rollback()
                 ctx.fail_item(str(merge_id), str(exc))
                 continue
-            touched.update(out["comic_ids"])
             db.commit()
     tag_merge.put_aliases_back(db, json.loads(row.summary_json or "{}").get(ALIASES) or {})
     row.undone_at = utcnow()
     db.commit()
+    touched = sorted(_logged_comics(db, row) & known)
     db.expire_all()
-    _write_sidecars(db, ctx, touched, "Writing sidecars")
-    return f"Tag cleanup taken back ({len(touched)} comics)"
+    _write_sidecars(db, ctx, touched, {"comics": len(touched)})
+    return f"Tag cleanup taken back ({jobs.tally(ctx, comics=len(touched))['comics']} comics)"
 
 
 def runs(db: Session, limit: int = 10) -> list[dict]:
