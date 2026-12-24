@@ -38,6 +38,10 @@ HTTP_PORT, HTTPS_PORT = listen_ports()
 # the port browsers reach from outside (like api/admin._public_ports): RC_HTTPS_PORT here means the host port
 PUBLIC_HTTPS_PORT = int(os.environ.get("RC_PUBLIC_HTTPS_PORT", os.environ.get("RC_HTTPS_PORT", str(HTTPS_PORT))))
 EARLY_EXIT_SECONDS = 15  # an HTTPS child dying this fast means the certificate did not load
+# How long open requests may still run after a stop: uvicorn waits for all of them before it ends the app, and one
+# download or audio book can last for hours; the running jobs would never be told to step aside. With
+# ``unreadable.flush`` (3 s) and ``jobs.STOP_WAIT`` (15 s) this stays inside Docker's stop_grace_period (compose: 30s)
+STOP_REQUESTS = 8
 
 
 class _Redirect(http.server.BaseHTTPRequestHandler):
@@ -62,7 +66,7 @@ def _uvicorn_cmd(https: bool) -> list[str]:
     # 0.74: uvicorn never rewrites the client from X-Forwarded-* (it believed them from any peer); the app's
     # ForwardedHeaders middleware does it, only for the addresses in the setting trusted_proxies
     cmd = [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--workers", "1",
-           "--no-proxy-headers"]
+           "--no-proxy-headers", "--timeout-graceful-shutdown", str(STOP_REQUESTS)]
     if https:
         cmd += ["--port", str(HTTPS_PORT), "--ssl-certfile", str(tls.cert_path()), "--ssl-keyfile", str(tls.key_path())]
     else:

@@ -1983,7 +1983,7 @@ def start(initial_scan: bool) -> None:
 # how long ``stop`` waits for the lanes. A job with yield points steps aside at its next item
 # (a file being moved or written is finished first: yield points sit between two items); a job without them is cut off
 # after this, as before, and ``_recover`` marks it interrupted. Docker's stop_grace_period must be longer (compose:
-# 30s): uvicorn's own shutdown and ``unreadable.flush`` (3 s) come around it
+# 30s): open requests (``serve.STOP_REQUESTS``) and ``unreadable.flush`` (3 s) come before it
 STOP_WAIT = 15.0
 
 
