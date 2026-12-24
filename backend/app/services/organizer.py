@@ -2368,11 +2368,15 @@ def books_outside_books(db: Session) -> list[Comic]:
     return sorted(by_book.values(), key=lambda c: c.path)
 
 
+NAME_HELD = "The entry of a missing file has the original name"
+
+
 def restore_original_name(db: Session, comic: Comic) -> Path:
     """Undoes a rename made by the app: the file (with its sidecar) gets back the name it arrived
     with, in its current folder. The current extension stays, since a CBR -> CBZ conversion may
-    have changed it on purpose. Raises FileExistsError when another file holds that name. A book file's
-    name is locked then (``book_file_names.LOCK``)."""
+    have changed it on purpose. Raises FileExistsError when another file, or the entry of a missing one, holds that
+    name. A book file's name is locked then (``book_file_names.LOCK``). Whatever fails after the rename gives the
+    file its name back before it is raised: the caller only rolls back."""
     from .write_guard import refuse_in_place
 
     refuse_in_place(comic.library)
@@ -2388,14 +2392,31 @@ def restore_original_name(db: Session, comic: Comic) -> Path:
     original = Path(comic.original_name).name
     original_ext = library_file_ext(comic.library, original)
     dest = src.with_name(original[:len(original) - len(original_ext)] + comic.file_ext)
-    if dest != src:
-        if dest.exists() and not safe_move.same_entry(src, dest):
-            raise FileExistsError("A different file already uses the original name")
-        try:
-            safe_move.move_file(src, dest, db=db, unique=False)  # never over a file that took the name meanwhile
-        except FileExistsError:
-            raise FileExistsError("A different file already uses the original name") from None
+    if dest == src:
+        _original_name_back(db, comic, src, dest)
+        return dest
+    if dest.exists() and not safe_move.same_entry(src, dest):
+        raise FileExistsError("A different file already uses the original name")
+    if path_in_database(dest, db):
+        raise FileExistsError(NAME_HELD)
+    before = safe_move.stamp(src)
+    try:
+        safe_move.move_file(src, dest, db=db, unique=False)  # never over a file that took the name meanwhile
+    except FileExistsError:
+        raise FileExistsError("A different file already uses the original name") from None
+    try:
         safe_move.move_sidecar(src, dest)
+        _original_name_back(db, comic, src, dest)
+    except BaseException:
+        if _move_back(src, dest, before):
+            audit.record("restore name undone", comic.id, src.name, dest, src)
+        raise
+    return dest
+
+
+def _original_name_back(db: Session, comic: Comic, src: Path, dest: Path) -> None:
+    """The database's side of ``restore_original_name``: the file is at ``dest`` now."""
+    if dest != src:
         iostats.record("file_move")
         audit.record("restore name", comic.id, src.name, src, dest)
         comic.path, comic.file_name = str(dest), dest.name
@@ -2410,7 +2431,6 @@ def restore_original_name(db: Session, comic: Comic) -> Path:
         for child in db.scalars(select(Comic).where(Comic.book_id == comic.id, Comic.missing.is_(False),
                                                     Comic.trashed.is_(False))):
             save_sidecar(db, child)
-    return dest
 
 
 def _remove_empty_parents(db: Session, folder: Path) -> None:
