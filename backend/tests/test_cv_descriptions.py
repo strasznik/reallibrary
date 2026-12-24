@@ -90,6 +90,8 @@ def test_rematch_replaces_the_copied_series_text(libs):  # noqa: F811
         comic.summary = "My own words."
         apply_cv(db, comic, metadata_from_issue(issue("2", "<p>Other.</p>"), VIZ), comic.library, overwrite=False)
         assert comic.summary == "My own words."
+        db.delete(comic)  # a later test's volumes of the same series would follow it into the manga library
+    path.unlink()
 
 
 def test_a_series_already_in_the_library_pins_its_edition():

@@ -21,13 +21,15 @@ def dump(libs, tmp_path):  # noqa: F811
     """The Dump, for this test in a folder of its own."""
     with session_scope() as db:
         lib = db.scalar(select(Library).where(Library.is_dump.is_(True)))
-        before, lib.path = lib.path, str(tmp_path / "Dump")
+        before = lib.path, lib.folder_ino
+        lib.path, lib.folder_ino = str(tmp_path / "Dump"), None  # as the panel does: a new folder, not a disk that is away
     (tmp_path / "Dump").mkdir()
     yield tmp_path / "Dump"
     with session_scope() as db:
         for comic in db.scalars(select(Comic).where(Comic.path.startswith(str(tmp_path)))):
             db.delete(comic)
-        db.scalar(select(Library).where(Library.is_dump.is_(True))).path = before
+        lib = db.scalar(select(Library).where(Library.is_dump.is_(True)))
+        lib.path, lib.folder_ino = before
 
 
 def _scanned(dump: Path) -> set[str]:
