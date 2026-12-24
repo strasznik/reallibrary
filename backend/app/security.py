@@ -1,7 +1,11 @@
 import hashlib
 import secrets
+import threading
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
+from functools import lru_cache
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -16,16 +20,56 @@ from .models import AuthSession, User, utcnow
 COOKIE_NAME = "rc_session"
 _hasher = PasswordHasher()
 
+# Making or checking a password hash takes 64 MiB of memory and a processor for a moment (argon2), on purpose. Two at a
+# time are enough for a home; the others wait, at the sign-in form at most eight (a waiting request holds one of the
+# threads that answer everybody), and more than that are asked to come back.
+_turns = threading.BoundedSemaphore(2)
+_waiting = threading.BoundedSemaphore(8)
+_own = threading.local()
+SIGN_INS_BUSY = "Many people are signing in right now; try again in a moment."
+
+
+@contextmanager
+def password_turn(*, may_refuse: bool = False) -> Iterator[None]:
+    """This thread's turn to work on passwords; one taken around several checks counts once. ``may_refuse``: 429 when
+    too many wait already."""
+    if getattr(_own, "turn", False):
+        yield
+        return
+    if not _turns.acquire(blocking=False):
+        if may_refuse and not _waiting.acquire(blocking=False):
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, SIGN_INS_BUSY, headers={"Retry-After": "5"})
+        try:
+            _turns.acquire()
+        finally:
+            if may_refuse:
+                _waiting.release()
+    _own.turn = True
+    try:
+        yield
+    finally:
+        _own.turn = False
+        _turns.release()
+
 
 def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+    with password_turn():
+        return _hasher.hash(password)
 
 
 def verify_password(password_hash: str, password: str) -> bool:
     try:
-        return _hasher.verify(password_hash, password)
+        with password_turn():
+            return _hasher.verify(password_hash, password)
     except (VerificationError, InvalidHashError):
         return False
+
+
+@lru_cache(maxsize=1)
+def nobodys_hash() -> str:
+    """A hash no password fits. An unknown user name is checked against it, so the answer takes as long as for a known
+    one and does not tell which names exist."""
+    return hash_password(secrets.token_urlsafe(32))
 
 
 def validate_password(password: str) -> None:

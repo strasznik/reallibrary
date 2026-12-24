@@ -3661,6 +3661,7 @@ export const pl: Record<string, string> = {
   // 0.74: sign-in brake; request body limit
   "Request body too large": "Za duże żądanie (treść ponad limit)",
   "Too many failed sign-in attempts; try again in a few minutes.": "Za dużo nieudanych prób logowania; spróbuj ponownie za kilka minut.",
+  "Many people are signing in right now; try again in a moment.": "W tej chwili loguje się wiele osób; spróbuj za moment.",
   "Trusted proxies: IP addresses only, e.g. 192.168.1.10": "Zaufane proxy: tylko adresy IP, np. 192.168.1.10",
   "This comic's format changed since: nothing to undo": "Format tego komiksu zmienił się od tego czasu: nie ma czego cofać",
   // 0.70: book folders by author (Admin -> Libraries -> Naming)

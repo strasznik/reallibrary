@@ -19,6 +19,8 @@ from ..security import (
     end_other_sessions,
     hash_password,
     name_key,
+    nobodys_hash,
+    password_turn,
     validate_password,
     verify_password,
 )
@@ -240,14 +242,24 @@ def login(body: Credentials, request: Request, response: Response, db: Session =
     from ..services.client_ip import login_throttle
 
     name = name_key(body.username)
-    wait = login_throttle.retry_after(request, name)  # 0.74: before the password is checked
-    if wait:
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY_SIGN_INS, headers={"Retry-After": str(wait)})
-    user = next((u for u in accounts(db, body.username) if verify_password(u.password_hash, body.password)), None)
-    if user is None:
-        login_throttle.failed(request, name)
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid username or password.")
-    login_throttle.succeeded(request, name)
+
+    def brake() -> None:
+        wait = login_throttle.retry_after(request, name)  # 0.74: before the password is checked
+        if wait:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY_SIGN_INS,
+                                headers={"Retry-After": str(wait)})
+
+    brake()
+    with password_turn(may_refuse=True):
+        brake()  # again: the ones that came at the same moment and were checked first count too
+        found = accounts(db, body.username)
+        user = next((u for u in found if verify_password(u.password_hash, body.password)), None)
+        if user is None:
+            if not found:
+                verify_password(nobodys_hash(), body.password)
+            login_throttle.failed(request, name)
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid username or password.")
+        login_throttle.succeeded(request, name)
     create_session(db, user, response, request.headers.get("user-agent"), https=request.url.scheme == "https")
     return user_dict(user)
 
