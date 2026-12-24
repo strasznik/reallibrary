@@ -12,7 +12,7 @@ from sqlalchemy import text
 from app.config import get_config
 from app.db import get_engine, session_scope
 from app.models import Comic, OwnPlace
-from app.services import backup
+from app.services import backup, left_behind
 from tests.test_left_behind import _library, _read, _remove, _text, _write
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 from tests.test_videos import _admin
@@ -46,7 +46,8 @@ LEFT_OUT = ("own/comic-7/Images/shot.png", "own/comic-7/Files/Note.md.pdf", "own
             "extras/removed/video-9/old.en.srt", "extras/video-3/notes.txt")
 
 
-def test_what_a_backup_holds_and_what_a_restore_writes(data):
+def test_what_a_backup_holds_and_what_a_restore_writes(data, monkeypatch):
+    monkeypatch.setattr(left_behind, "settle_up", lambda db: None)  # these items are not in the database (test_left_behind)
     for rel in KEPT + LEFT_OUT:
         _put(data, rel, f"text of {rel}")
     path = backup.create_backup("texts")
