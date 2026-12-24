@@ -1314,6 +1314,8 @@ export const pl: Record<string, string> = {
   "File name template must contain {series}": "Szablon nazwy pliku musi zawierać {series}",
   "Not a RealLibrary backup.": "To nie jest kopia RealLibrary.",
   "Corrupt backup file.": "Uszkodzony plik kopii.",
+  "The backup was made by a newer version of RealLibrary. Update the app, then restore it. Version of the backup:":
+    "Kopię zrobiła nowsza wersja RealLibrary. Zaktualizuj aplikację, a potem odtwórz kopię. Wersja kopii:",
   "The database inside the backup is corrupt.": "Baza w kopii jest uszkodzona.",
   "Not a RealLibrary backup (reallibrary.db/manifest.json missing).": "To nie jest kopia RealLibrary (brak reallibrary.db/manifest.json).",
   "Choose a target library.": "Wybierz bibliotekę docelową.",

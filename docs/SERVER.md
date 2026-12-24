@@ -64,6 +64,9 @@ docker compose pull && docker compose up -d
 Building from the repository instead: `docker compose up -d --build`. Database changes are applied
 automatically at start-up; take a backup first (Admin -> System -> Backups, or copy `data/`).
 
+To go back to an older version, start it and restore the backup made before the update: the updated database holds
+values the older version does not know. For the same reason the app refuses a backup made by a newer version.
+
 ## Backups
 
 Admin -> System -> Backups creates them (and automatically every 7 days by default). They are ZIP files in

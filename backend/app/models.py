@@ -1281,7 +1281,8 @@ class TagMergeProposal(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     batch: Mapped[str | None] = mapped_column(String(32))  # "job-<id>"
-    kind: Mapped[str] = mapped_column(String(16), default="tag")  # the one kind of tags it is about (``Tag.kind``)
+    # the one kind of tags it is about (``Tag.kind``); the default also in the database: 1.15 writes no kind
+    kind: Mapped[str] = mapped_column(String(16), default="tag", server_default="tag")
     target: Mapped[str] = mapped_column(String(255))
     members_json: Mapped[str] = mapped_column(Text)  # tag names of that kind merged into the target
     notes: Mapped[str | None] = mapped_column(String(300))

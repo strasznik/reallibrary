@@ -51,6 +51,7 @@ TEXT_MAX = 16 * 1024 * 1024  # one text; a note has at most 400,000 characters
 STALE_PART_S = 24 * 3600
 
 
+NEWER = "The backup was made by a newer version of RealLibrary. Update the app, then restore it. Version of the backup: "
 NO_ROOM = "Not enough room on the temporary disk to verify the backup"
 
 
@@ -274,7 +275,14 @@ def prune(keep: int) -> None:
             pass
 
 
+def _release(version: str) -> tuple[int, int]:
+    """"1.15" -> (1, 15), also with anything after it ("1.15.2", "1.15-dev"); (0, 0) for what is no version."""
+    m = re.match(r"(\d{1,6})\.(\d{1,6})", version)
+    return (int(m[1]), int(m[2])) if m else (0, 0)
+
+
 def validate(path: Path) -> None:
+    """ValueError when the ZIP is no backup this version can restore."""
     try:
         with zipfile.ZipFile(path) as zf:
             names = set(zf.namelist())
@@ -283,6 +291,9 @@ def validate(path: Path) -> None:
             manifest = json.loads(zf.read("manifest.json"))
             if manifest.get("app") not in APP_NAMES:
                 raise ValueError("Not a RealLibrary backup.")
+            made_by = str(manifest.get("version") or "")
+            if _release(made_by) > _release(APP_VERSION):  # its columns and rules are unknown here
+                raise ValueError(NEWER + made_by[:20])
     except zipfile.BadZipFile as exc:
         raise ValueError("Corrupt backup file.") from exc
 

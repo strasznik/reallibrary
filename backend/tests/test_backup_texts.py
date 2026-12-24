@@ -1,13 +1,16 @@
 """A backup holds the texts of the data folder too (notes and the subtitles made for in-place libraries); a restore
-writes back those that are missing, never over a file, never anywhere else (services/backup.py ``TEXTS``)."""
+writes back those that are missing, never over a file, never anywhere else (services/backup.py ``TEXTS``). One made by a
+newer version is refused."""
 
+import json
 import shutil
 import zipfile
 
 import pytest
+from sqlalchemy import text
 
 from app.config import get_config
-from app.db import session_scope
+from app.db import get_engine, session_scope
 from app.models import Comic, OwnPlace
 from app.services import backup
 from tests.test_left_behind import _library, _read, _remove, _text, _write
@@ -118,3 +121,27 @@ def test_a_damaged_text_fails_the_check(data):
     path.write_bytes(raw)
     with pytest.raises(ValueError, match="verification failed"):
         backup.verify_backup(path)
+
+
+@pytest.mark.parametrize(("made_by", "running", "fits"), [
+    ("1.15", "1.15", True), ("1.9", "1.15", True), ("0.90", "1.0", True), ("1.15.3", "1.15", True), ("", "1.15", True),
+    ("1.16", "1.15", False), ("2.0", "1.99", False), ("1.10", "1.9", False)])
+def test_a_backup_of_a_newer_version_is_refused_with_words(tmp_path, monkeypatch, made_by, running, fits):
+    path = tmp_path / "b.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("reallibrary.db", b"")
+        zf.writestr("manifest.json", json.dumps({"app": "RealLibrary", "version": made_by}))
+    monkeypatch.setattr(backup, "APP_VERSION", running)
+    if fits:
+        backup.validate(path)
+    else:
+        with pytest.raises(ValueError, match=f"newer version.*: {made_by}$"):
+            backup.validate(path)
+
+
+def test_a_version_that_knows_no_kinds_of_tag_merges_can_store_one():
+    with get_engine().begin() as conn:  # without the kind, as an older version does
+        conn.execute(text("INSERT INTO tag_merge_proposals (target, members_json, status, created_at) "
+                          "VALUES ('zz old version', '[]', 'rejected', '2020-01-01')"))
+        assert conn.execute(text("SELECT kind FROM tag_merge_proposals WHERE target = 'zz old version'")).scalar() == "tag"
+        conn.execute(text("DELETE FROM tag_merge_proposals WHERE target = 'zz old version'"))
