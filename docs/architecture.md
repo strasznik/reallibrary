@@ -252,8 +252,8 @@ Audiobooks, videos, magazines, notes:
   own; loose files at a root belong to no podcast. An episode's identity is its `key` (the file stem): progress
   (per user, shared by its audio and video) and the extract record follow it; all paths below the podcast folder are
   relative. `podcast_names.py` reads the dates, numbers and titles, all names of a podcast together (`style_of`: day or
-  month first, bare numbers that count). Order (`order_episodes`, oldest = `idx` 0): the date in the names/tags when at
-  least four of five episodes have one, else the number likewise, else by name when most names carry numbers, else by
+  month first, bare numbers that count). Order (`order_episodes`, oldest = `idx` 0): the date in the names/tags when
+  two of three episodes have one, else the number likewise, else by name when most names carry numbers, else by
   file date; each user picks newest or oldest first per podcast (`PodcastView`). A season or year folder is titled
   after its show too (`folder_title`). Scans list + `stat`; tags
   (mutagen) and lengths (`videos.media_duration`) only for new or changed files. Moves reuse

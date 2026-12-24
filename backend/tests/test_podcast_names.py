@@ -58,12 +58,13 @@ def test_dates_and_the_title_without_them(name, day, title):
     ("Puntata 12", 12), ("Avsnitt 12", 12), ("Выпуск 12", 12), ("harbour-talk-episode-12", 12),
     ("E12 - Talk", 12), ("e12_talk", 12), ("#42 Talk", 42), ("(12) Talk", 12), ("nr 12 Rozmowa", 12),
     ("No. 5 Talk", 5), ("012 - Talk", 12), ("0123 Talk", 123), ("00 - Trailer", 0), ("7.", 7),
+    ("Harbour Talk 007 - The Lock", 7),
     # no episode numbers
     ("3 Things About Harbours", None), ("10 Tips for Sailors", None), ("99% Harbour", None), ("1984 and Us", None),
     ("2023 Review", None), ("Harbour Talk Part 2", None), ("No Country for Radio", None), ("Shop no1 in town", None),
     ("Bonus Episode 3", None), ("2024-05-01_0600_Talk", None), ("12-13 Double", None), ("1716875349_talk", None),
     ("Interview with 50 Cent", None), ("Apollo 13", None), ("Harbour Talk 45", None), ("1.5 Hours of Rain", None),
-    ("Hope 2 Folge", None), ("Trailer", None),
+    ("Hope 2 Folge", None), ("Trailer", None), ("Harbour Talk 45 - The Lock", None), ("Agent 007", None),
 ])
 def test_episode_numbers(name, number):
     assert number_in(name) == number
@@ -72,6 +73,8 @@ def test_episode_numbers(name, number):
 def test_names_are_read_in_the_style_of_their_podcast():
     counted = [f"Harbour Talk {n}" for n in range(40, 48)]
     assert style_of(counted).counted and number_in("Harbour Talk 45", style_of(counted)) == 45
+    titled = [f"Harbour Talk {n} - {w}" for n, w in enumerate(("Ferry 7", "Lock", "Rain", "Fog"), 9)]
+    assert [number_in(n, style_of(titled)) for n in titled] == [9, 10, 11, 12]
     lead = [f"{n} The Lock" for n in range(1, 6)]
     assert [number_in(n, style_of(lead)) for n in lead] == [1, 2, 3, 4, 5]
     lists = ["3 Things About Harbours", "7 Habits of Sailors", "10 Tips", "5 Minutes with Nora", "50 Ways"]
@@ -125,6 +128,9 @@ def test_one_episode_without_a_date_or_number_keeps_the_order_of_the_others():
     # the files' dates follow the episodes: they say where the bonus belongs
     keys = ["#1 Zed", "#2 Alpha", "Bonus chat", "#3 Mid", "#4 Low"]
     assert _order(_rows(*keys, days=[1, 2, 3, 4, 5])) == (keys, "number")
+    dated = [f"2024-0{m}-02 {w}" for m, w in enumerate(("Quay", "Ember", "Moss", "Anchor"), 1)]
+    assert _order(_rows("Zero hour", *dated, "Farewell", days=[1, 2, 3, 4, 5, 6])) == (
+        ["Zero hour", *dated, "Farewell"], "date")  # two of three have a date
     many = [f"Talk 202401{d:02}" for d in range(1, 13)]
     assert _order(_rows("Outtakes", "Teaser", "Pilot", *many)) == (["Pilot", "Teaser", *many, "Outtakes"], "date")
 

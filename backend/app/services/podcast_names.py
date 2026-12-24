@@ -8,10 +8,10 @@ One name often cannot tell: "05-01-2024" is a day in May or in January, "3 Thing
 "3 The Harbour" between "2 The Ferry" and "4 The Lock" is. So ``style_of`` looks at all names of a podcast first and the
 other functions read each name in that ``Style``.
 
-Order (``order_episodes``): by the date when at least four of five episodes (or all but one) have one, else by the
-episode number when as many have one and the numbers differ, else by name when most names carry numbers, else by the
-files' dates. An episode without a date or a number (a trailer, a bonus) then goes in by the date of its file, when the
-file dates follow the order; otherwise a trailer or pilot goes first and the rest last.
+Order (``order_episodes``): by the date when two of three episodes have one, else by the episode number when as many
+have one and the numbers differ, else by name when most names carry numbers, else by the files' dates. An episode
+without a date or a number (a trailer, a bonus) then goes in by the date of its file, when the file dates follow the
+order; otherwise a trailer or pilot goes first and the rest last.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ _NR = re.compile(rf"(?:{_BEFORE}(?:nr|no|vol)\.\s*#?\s*|^\s*(?:nr|no|vol)\s*#?\s
 _BRACKET = re.compile(r"^\s*[\[(](\d{1,4})[\])]")
 _LEADING = re.compile(r"^\s*(\d{1,5})(?=\s*[-–._)\]:](?!\d)|\s*$)")  # a number and a mark after it: "012 - Title"
 _BARE = re.compile(r"^\s*(\d{1,5})\s+(?=\D)")  # "12 Title", "3 Things": only the other names can tell
-_TAIL = re.compile(r"^(.*?[^\W\d_])[\s_#-]*(\d{1,5})$")
+_TAIL = re.compile(r"^(.*?[^\W\d_])[\s_#-]*(\d{1,5})(?=$|\s+[-–—|]\s|\s*:\s)")  # "The Show 45", "The Show 45 - Title"
 _FIRST = re.compile(rf"{_BEFORE}(?:{words('first_episode')}){_AFTER}", re.I)
 
 _SPAN = r"(?:\s*[-–/]\s*(?:(?:19|20)?\d\d))?"
@@ -110,7 +110,8 @@ def date_in(name: str, style: Style = PLAIN) -> tuple[str | None, str]:
 
 def number_in(name: str, style: Style = PLAIN) -> int | None:
     """The episode number of a name: "S02E05", "Season 2 Episode 5" and "2x05" (as 2005), "Episode 12", "Odcinek 12",
-    "#12", "E12", "012 - Title". A date, a year and the count of the bonus episodes are never read as a number."""
+    "#12", "E12", "012 - Title", "The Show 012 - Title". A date, a year and the count of the bonus episodes are never read
+    as a number."""
     _d, name = date_in(name, style)
     for rx in (_SXE, _SEASON, _X):
         if m := rx.search(name):
@@ -125,7 +126,7 @@ def number_in(name: str, style: Style = PLAIN) -> int | None:
             return None  # a year at the start
         if m.re is _LEADING or style.counted or m[1].startswith("0"):
             return int(m[1])
-    if style.counted and (m := _TAIL.match(name.strip())):
+    if (m := _TAIL.match(name.strip())) and (style.counted or m[2].startswith("0") and m.end() < len(name.strip())):
         return int(m[2])
     return None
 
@@ -178,7 +179,7 @@ def order_rule(rows: Sequence[dict]) -> str:
         return "name"
 
     def most(count: int) -> bool:
-        return count >= max(1, 0.8 * n) or n >= 3 and count >= n - 1
+        return 3 * count >= 2 * n
 
     if most(sum(bool(r.get("date")) for r in rows)):
         return "date"
