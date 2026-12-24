@@ -337,8 +337,15 @@ Audiobooks, videos, magazines, notes:
 - `services/magazines.py` - library kind `magazine`: issues are `comics` rows (series = title, number = issue,
   year + month = cover date, `special` = a bookazine); layout `<Title>/<Year>/<Title> <NNN> (<YYYY-MM>).<ext>`;
   detection from known titles (`known_titles`: the shipped `magazine_titles.json`, the setting `extra_magazine_titles`,
-  the series of the Magazines library), title codes and generic patterns ("Title Vol. 1 No. 1" / "v01n01" =
-  `Comic.volume` + issue, never a special); site tags (`SITE_TAGS`) are noise. A title marked `specials`, or one of
+  the series of the Magazines library), title codes and any other title before a number or a date; site tags
+  (`SITE_TAGS`) are noise. The number and the date of every name are read by `services/magazine_facts.py` with the words
+  of `magazine_words.json` (twelve languages): a number a word names, a volume with its number, the cover date (its month
+  is the number when there is no other, a dated weekly's number is its day), double issues ("7-8"). The folders name the
+  title, never the publisher; the day a PDF was made is no cover date; a file in the library keeps its reading at a later
+  scan (`stored_reading`), what a better reader says differently is offered in the corrections review
+  (`services/magazine_corrections.py`). In the Dump only a listed title, a title of the library or an ISSN sends a file to
+  Magazines (`decides`); any other name that looks like an issue's gets a chip on its card (`MAYBE`), and a special of a
+  title nobody knows is offered (`PARENT`). A title marked `specials`, or one of
   the user's own list, makes every name that begins with it a magazine (`Known.always`): no AI, no ISBN record argues
   with it. Other signs (an ISSN without an ISBN, a magazine site, a periodical's publisher) are votes in
   `kind_evidence.magazine_votes`. A Dump file read as a magazine gets no search for collected issues, no run check and
@@ -347,6 +354,11 @@ Audiobooks, videos, magazines, notes:
   the library page (`misfiled`, `parent_magazine`; `reread` says what each file becomes). `POST
   /series/{id}/into-magazine` is a merge with an undo, `/own-magazine` ends the offer (`_magazines_apart`). `special` follows the current name and place on every scan
   and Dump proposal unless the user set it (`magazines.set_special`, the `special` locked field).
+- `services/magazine_order.py` - a magazine's numbering: one that goes on for ever, or one that starts again every year or
+  volume (`numbering`, told by the issues themselves); from it the reading order, the next issue, the missing numbers
+  (only between two owned issues, never across years), the issue map and which files are versions of one issue.
+  `api/common.series_order`, `missing.missing_numbers`, `coverage.series_coverage` and the callers of
+  `quality.mark_versions` ask it for a series of a Magazines library.
 - `services/own_files.py` - the user's own notes and files per course, chapter, lesson, series or item, in an own
   folder inside the collection: one Markdown note + a pictures folder + a files folder. The names follow the install
   language (`own_files.NAMES`, `own_names()`): `My notes/` with `Note.md`, `Images/`, `Files/` (English), `Moje/` with

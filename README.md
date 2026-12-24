@@ -247,13 +247,14 @@ player and an honest picture of what you own, *without ever taking anything away
 - **A library kind of its own** for issues of periodicals, read in the same readers as comics and books (PDF, EPUB,
   CBZ, ...), with covers and progress.
 - **Filed by title, year and issue number** (`<Title>/<Year>/<Title> <NNN> (<YYYY-MM>)`); a name with only a cover
-  date gives the month as the issue number; one issue in several formats is one item.
+  date gives the month as the issue number; one issue in several formats is one item. Dates and numbers are read in
+  twelve languages, with double issues, volumes, weeklies and seasons.
 - **Specials and bookazines in a section of their own**, by topic, with their own count; they never look like missing
   issues.
-- **Missing issues** per magazine, counted from the first issue you own.
-- **Intake through the Dump** (`Dump/Magazines`); magazine-looking files elsewhere in the Dump are proposed as
-  magazines, and you decide. A list of known titles, your own additions and the magazines you already have tell an
-  issue from a comic or a book.
+- **Missing issues** per magazine, between the issues you own; a magazine that starts again at number 1 every year is
+  ordered and counted year by year.
+- **Intake through the Dump** (`Dump/Magazines`). Elsewhere in the Dump a list of known titles, your own additions and
+  the magazines you already have tell an issue from a comic or a book; a name that only looks like an issue's asks you.
 - **ISSN** read from an issue and edited by hand; with ISBN lookups switched on, it finds the magazine in the Polish
   National Library catalogue.
 
