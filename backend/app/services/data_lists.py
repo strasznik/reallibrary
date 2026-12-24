@@ -40,7 +40,8 @@ class Spec:
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
     # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
-    # (magazine_titles: titles with a flag, codes, publishers), "video" (video_words: services/video_names.py),
+    # (magazine_titles: titles with a flag, codes, publishers), "editions" (edition_words: two sets of words),
+    # "genres" (genre_names: the names of one genre per language), "video" (video_words: services/video_names.py),
     # "isbn_words" (services/isbn_pages.py: named lists of phrases), "numbering" (volume_words: words per language, the
     # places where ordinary words count, counters), "magazine_words" (the words of cover dates and issue numbers per
     # language), "groups" (named lists of words: ``groups`` names them), "languages" (languages.json: services/language.py)
@@ -68,6 +69,10 @@ SPECS: dict[str, Spec] = {
     "universe_tags": Spec("universe_tags.json", None, "keep", "universes"),
     # lines of thick paperbacks (services/formats.py ``collection_line``)
     "collection_lines": Spec("collection_lines.json", None, "lower"),
+    # the English and Polish names of genres (services/genre_names.py)
+    "genre_names": Spec("genre_names.json", None, "keep", "genres"),
+    # words of an edition (services/tag_filter.py, services/universe_tags.py)
+    "edition_words": Spec("edition_words.json", None, "lower", "editions"),
     # "volume" and "chapter" in other languages and scripts (services/volume_words.py)
     "volume_words": Spec("volume_words.json", None, "lower", "numbering"),
     # endings that make another form of a short word (services/word_forms.py)
@@ -102,6 +107,7 @@ SPECS: dict[str, Spec] = {
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
+EDITION_KEYS = ("collection", "behind")
 NON_PUBLISHER_KEYS = ("placeholders", "self_publishing", "shops")
 ISBN_WORD_KEYS = ("adverts", "not_adverts", "ebook", "print", "sets", "volume_marks", "title_words",
                   "series_words")
@@ -151,8 +157,17 @@ def _parse(spec: Spec, data) -> object:
         return _strings(spec, data.get("items"), "items")
     if spec.shape == "publishers":
         return _publishers(spec, data.get("publishers"))
+    if spec.shape == "editions":
+        return {key: frozenset(_strings(spec, data.get(key), key)) for key in EDITION_KEYS}
     if spec.shape == "magazines":
         return _magazines(spec, data)
+    if spec.shape == "genres":
+        from .genre_names import TableError, parse
+
+        try:
+            return parse(data.get("genres"))
+        except TableError as exc:
+            raise _problem(spec, str(exc)) from None
     if spec.shape == "isbn_words":
         return _isbn_words(spec, data)
     if spec.shape == "numbering":

@@ -212,6 +212,8 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     # EXPERIMENTAL Watch later (services/watch_later.py; ``watch_videos`` / ``watch_states`` come from create_all)
     ("trash_items", "watch_id", "INTEGER"),
     ("users", "limited_libraries", "BOOLEAN NOT NULL DEFAULT 0"),
+    # a proposal of duplicate tags is about one kind of tags (services/tag_merge.py)
+    ("tag_merge_proposals", "kind", "VARCHAR(16) NOT NULL DEFAULT 'tag'"),
     # a book's title and authors that only a guess of its file name gave (services/book_readings.py)
     ("comics", "unsure_fields_json", "TEXT"),
     # the run a kept Dump publisher answer is for (services/dump_publishers.py); null: one numbering, or not known
@@ -291,6 +293,10 @@ def run(engine: Engine) -> None:
             from .services.tag_links import guess
 
             guess(conn)
+        if ("tag_merge_proposals", "kind") in added:
+            from .services.tag_merge import sort_proposals
+
+            sort_proposals(conn)
         _year_locked_by(conn)
         _name_locked_by(conn)
         _series_rules(conn)
@@ -298,6 +304,7 @@ def run(engine: Engine) -> None:
         _manga_format(conn)
         _manga_collects_nothing(conn)
         _book_indexes(conn)
+        _tag_index(conn)
         _dump_indexes(conn)
         _original_mtime(conn)
         _unreadable(conn)
@@ -310,6 +317,7 @@ def run(engine: Engine) -> None:
         _tidy_series_names(conn)
         _doctor_keys(conn)
         _link_book_authors(conn)  # 0.56
+        _author_keys(conn)
         _masterworks_keys(conn)
         _letter_keys(conn)
         _ai_years(conn)  # 0.64
@@ -410,6 +418,13 @@ def _book_indexes(conn) -> None:
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_book_id ON comics (book_id)"))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_suggested_book_id ON comics (suggested_book_id)"))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_content_hash ON comics (content_hash)"))
+
+
+def _tag_index(conn) -> None:
+    """The items of a tag are looked up by the tag (its page, merges, a delete): without this index each lookup reads
+    every link of the library."""
+    if {row[1] for row in conn.execute(text("PRAGMA table_info(comic_tags)"))}:
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comic_tags_tag_id ON comic_tags (tag_id)"))
 
 
 def _dump_indexes(conn) -> None:
@@ -693,6 +708,7 @@ def _doctor_keys(conn) -> None:
 
 
 AUTHORS_MIGRATION = "_book_authors_linked_0_56"
+AUTHOR_NAMES_PASS = "_author_names_pass_done"
 
 
 def _link_book_authors(conn) -> None:
@@ -713,6 +729,24 @@ def _link_book_authors(conn) -> None:
     conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, 'true')"), {"k": AUTHORS_MIGRATION})
     if marked:
         log.info("Migration: %d books wait to be linked to their authors (services/book_authors.py)", marked)
+
+
+def _author_keys(conn) -> None:
+    """The keys of the authors' spellings follow ``authors.author_key`` (``book_authors.rekey``; a no-op once done).
+    Once: the books of authors with several spellings are linked again, so the names shown follow today's rule."""
+    tables = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))}
+    if not {"settings", "comics", "authors", "author_aliases", "author_pairs", "author_merges", "book_authors"} <= tables:
+        return
+    from .services.book_authors import rekey
+
+    if changed := rekey(conn):
+        log.info("Migration: %d stored keys of author names", changed)
+    if conn.execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": AUTHOR_NAMES_PASS}).first():
+        return
+    conn.execute(text(
+        "UPDATE comics SET authors_dirty = 1 WHERE id IN (SELECT comic_id FROM book_authors WHERE author_id IN"
+        " (SELECT author_id FROM author_aliases GROUP BY author_id HAVING COUNT(*) > 1))"))
+    conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, 'true')"), {"k": AUTHOR_NAMES_PASS})
 
 
 def _masterworks_keys(conn) -> None:

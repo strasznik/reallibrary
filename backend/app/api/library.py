@@ -1846,7 +1846,8 @@ class TagMergeIn(BaseModel):
     target: str
     members: list[str]
     proposal_id: DbId | None = None  # the AI proposal this merge decides (marked applied)
-    kind: Annotated[str | None, Field(pattern="^[a-z]{1,16}$")] = None  # 1.3: the Tags page: "tag" only
+    # the kind of tags to merge ("tag" from the Tags page); a proposal brings its own
+    kind: Annotated[str | None, Field(pattern="^[a-z]{1,16}$")] = None
 
 
 def _series_span(s: Series, comics) -> dict:
@@ -1893,7 +1894,8 @@ def merge_tags(body: TagMergeIn, db: Session = Depends(get_db), user: User = Dep
 
     def work(session: Session) -> dict:
         out = tag_merge.merge(session, body.target, body.members, by=user.username, proposal_id=body.proposal_id,
-                              sidecars_now=False, of_kind=body.kind, new_aliases=body.kind is None)
+                              sidecars_now=False, of_kind=proposal.kind if proposal is not None else body.kind,
+                              new_aliases=proposal is not None or body.kind is None)
         if proposal is not None:
             proposal.status, proposal.decided_at = "applied", utcnow()
         return out
@@ -1950,16 +1952,16 @@ def start_tag_cleanup(body: TagCleanupIn, db: Session = Depends(get_db), user: U
     """The AI looks for near-duplicate tags (job ``tag_cleanup``, AI lane); what it finds waits for review."""
     from .. import jobs
     from ..services.ai import AIError
-    from ..services.tag_merge import batch_size, inventory
+    from ..services.tag_merge import batches
 
     try:
         provider_chain(db, body.provider, body.lang)
     except AIError as exc:
         raise HTTPException(400, str(exc)) from None
-    n = len(inventory(db))
+    calls = batches(db)
     job_id = jobs.enqueue("tag_cleanup", {"provider": body.provider, "lang": "pl" if body.lang == "pl" else "en",
                                           "by": user.username}, by_owner=True)
-    return {"job_id": job_id, "tags": n, "calls": math.ceil(n / batch_size(db)) if n else 0}
+    return {"job_id": job_id, "tags": sum(len(names) for _, names in calls), "calls": len(calls)}
 
 
 # --- 0.37: natural-language search -> the /comics filters (services/ai_search.py) ------------------------

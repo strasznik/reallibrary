@@ -13,16 +13,13 @@ names (``filename_parser.default_tags``: "Wedrowiec 01 - Noc w miescie (Polish c
   "judge-dredd-the-complete-case-files", "...-facsimile-edition").
 
 Automatic sources skip these (``library.set_tags`` without ``manual``, ``library.apply_default_tags``,
-``filename_parser.default_tags``); the user's own edits never pass through here. ``proper_for_slug`` turns a slug
-equal to a character, team or location the library knows ("iron-man") into that tag ("Iron Man") at import (also a
-user tag or genre written properly, e.g. after the cleanup turned "transformers" into "Transformers"). "Tidy tags"
+``filename_parser.default_tags``); the user's own edits never pass through here. "Tidy tags"
 (services/universe_cleanup.py) uses the same rules on the tags already stored. ``generic_words`` (plain words that name
 nothing alone) keep such a word from becoming a tag suggestion (services/autotag.py) or a one-word alias of the shared
 universe list (a test); ``title_case`` spells a slug the user keeps as a tag.
 """
 
 import re
-import unicodedata
 
 MARKER, NUMBERED, COLLECTION = "marker", "numbered", "collection"
 
@@ -69,18 +66,23 @@ def scan_words() -> frozenset[str]:
     return merged_set("scan_words")
 
 
-# a collected edition, a special printing or a creator's run: never what a story is about
-COLLECTION_WORDS = {"collection", "collections", "complete", "omnibus", "omnibuses", "compendium", "masterworks",
-                    "essential", "essentials", "archives", "treasury", "tpb", "hc", "vol", "volume", "volumes",
-                    "deluxe", "edition", "epic", "facsimile", "anniversary", "sketchbook", "companion", "giant",
-                    "exclusive", "annual", "annuals", "library", "visionaries", "reedycja", "wydanie", "tom"}
+def edition_words() -> dict[str, frozenset[str]]:
+    """Words of an edition (``app/data/edition_words.json``): "collection" (a collected edition or a special printing,
+    wherever the word stands) and "behind" (more words that say it only behind a universe's name)."""
+    from .data_lists import shipped
+
+    return shipped("edition_words")
+
+
 YEAR_MIN, YEAR_MAX = 1930, 2035
 
 
 def words(text: str) -> list[str]:
-    """Lower-case ASCII words of a name ("Spider-Man: Noir" -> ["spider", "man", "noir"]); diacritics dropped."""
-    ascii_text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()
-    return [w for w in re.split(r"[^0-9a-z]+", ascii_text.lower()) if w]
+    """The words of a name in lower case without diacritics ("Spider-Man: Noir" -> ["spider", "man", "noir"],
+    "Złota Era" -> ["zlota", "era"]); every script keeps its letters."""
+    from .dump_search import fold as folded
+
+    return folded(text).split()
 
 
 def fold(text: str) -> str:
@@ -122,7 +124,8 @@ def _collection(tokens: list[str]) -> bool:
         return False  # one word alone ("Sketchbook" as a series) is a name, not an edition of something
     if "by" in tokens[1:]:
         return True  # "daredevil-by-chip-zdarsky", "x-23-by-mariko-tamaki"
-    if any(t in COLLECTION_WORDS for t in tokens):
+    collection = edition_words()["collection"]
+    if any(t in collection for t in tokens):
         return True
     return "case" in tokens and "files" in tokens
 
@@ -150,34 +153,3 @@ def junk_reason(name: str, kind: str = "tag") -> str | None:
     if _collection(tokens):
         return COLLECTION
     return None
-
-
-PROPER_KINDS = ("character", "team", "location", "concept", "genre", "tag")
-
-
-def proper_for_slug(db, name: str) -> tuple[str, str] | None:
-    """(kind, name) of the tag of a proper spelling the slug ``name`` names ("iron-man" -> ("character", "Iron Man");
-    "transformers" -> ("tag", "Transformers")), or None (not a slug, or nothing of that name). Characters, teams and
-    locations first, then the most used. One query (no index: a few thousand short rows)."""
-    if not is_slug(name):
-        return None
-    from sqlalchemy import func, select
-
-    from ..models import Tag, comic_tags
-
-    key = fold(name)
-    if len(key) < 3:
-        return None
-    flat = func.lower(func.replace(func.replace(func.replace(func.replace(Tag.name, "-", ""), " ", ""), ".", ""),
-                                   "'", ""))
-    rows = db.execute(select(Tag.kind, Tag.name, func.count(comic_tags.c.comic_id))
-                      .outerjoin(comic_tags, comic_tags.c.tag_id == Tag.id)
-                      .where(Tag.kind.in_(PROPER_KINDS), flat == key).group_by(Tag.id)).all()
-    # a proper spelling only: another slug ("iron-man" itself) is no target; a user tag or a genre counts when the
-    # user (or the cleanup) wrote it properly ("Transformers", "What If")
-    rows = [r for r in rows if fold(r[1]) == key and not is_slug(r[1]) and r[1] != r[1].lower()]
-    if not rows:
-        return None
-    kind, proper, _ = max(rows, key=lambda r: (PROPER_KINDS[::-1].index(r[0]) > 2, r[2],
-                                               PROPER_KINDS[::-1].index(r[0]), r[1]))
-    return kind, proper

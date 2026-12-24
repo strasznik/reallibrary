@@ -93,9 +93,11 @@ def parse_comicinfo(data: bytes) -> ComicInfo | None:
         if m := re.search(r"\[(?:CVDB|Issue ID)\s*:?\s*(\d+)\]", source, re.I):
             info.cv_issue_id = int(m.group(1))
             break
+    from .authors import one_each
+
     for xml_name, role in _CREATOR_FIELDS.items():
         if value := text(xml_name):
-            info.creators[role] = _split(value)
+            info.creators[role] = one_each(_split(value))
     for xml_name, kind in _TAG_FIELDS.items():
         if value := text(xml_name):
             info.tags[kind] = _split(value)

@@ -74,6 +74,37 @@ def test_every_built_in_book_universe_is_a_universe_of_the_list(polish):
     ("Gwiezdne wojny", ["Star Wars"]),
     ("", []),
     ("Tulacz 01 - Noc nad jeziorem", []),
+    # a plain word in front of an edition, a number or a creator is the whole name
+    ("Invincible Compendium", ["Invincible"]),
+    ("Persona 5", ["Persona"]),
+    ("BLAME! Master Edition", ["Blame!"]),
+    ("Blade Annual #2", ["Blade"]),
+    ("Runaways by Ann Example & Bo Sample", ["Runaways"]),
+    ("Saga, Book 3: Qx Return", ["Saga"]),
+    ("saga-deluxe-edition", ["Saga"]),
+    ("Doom 2099", []),  # a longer number is part of the name
+    ("Halo by Night", []),  # no creator: one word
+    ("Warhammer 40,000 3", ["Warhammer 40,000"]),
+    ("Invincible Summer", []),
+    ("Special Edition 5", []),
+    # spin-offs and events of a universe, characters of another universe's first name
+    ("Spider-Geddon", ["Spider-Man"]),
+    ("Spider-Girl: The Next Generation", ["Spider-Man"]),
+    ("Flash Thompson", ["Spider-Man"]),
+    ("Edge of Venomverse", ["Venom"]),
+    ("PunisherMAX", ["Punisher"]),
+    ("Ghostrider 5", ["Ghost Rider"]),
+    ("The Mask Strikes Back", ["The Mask"]),
+    ("Excalibur Special Edition", ["X-Men"]),
+    ("Sword of Excalibur", []),
+    ("Winter Soldier", ["Captain America"]),
+    ("Winter Soldiers of Qx", []),
+    ("X-Force: Child's Play", ["X-Men"]),
+    ("Child's Play 2", ["Child's Play"]),
+    ("GTO - Great Teacher Onizuka", ["Great Teacher Onizuka"]),
+    ("Nova: Resurrection", ["Nova"]),
+    ("Bossa Nova", []),
+    ("Quantum & Woody", ["Quantum and Woody"]),
 ])
 def test_find(text, tags):
     assert find(text) == tags
@@ -227,7 +258,32 @@ def test_suggestions_offer_universes_not_every_character(libs):  # noqa: F811
         db.flush()
         vocab = autotag.vocabulary(db)
         assert "qx13villain" not in vocab and vocab["spiderman"] == ("Spider-Man", "tag")
-        assert {vocab[k][0] for k in autotag.found_in(c.title, vocab)} == {"Donald Duck"}
+        assert {vocab[k][0] for k in autotag.found_in(c.title, vocab, {})} == {"Donald Duck"}
+        db.rollback()
+
+
+def test_suggestions_read_plain_words_like_the_list_and_own_tags_as_words(libs):  # noqa: F811
+    """A listed name that is a plain word counts as a whole name only; the library's own tags are found as words
+    anywhere, whatever letters they are written with."""
+    own = ["Qx20 Złota Era", "Qx20 Énigme", "Ночной Курьер", "黄昏の配達人"]
+    with session_scope() as db:
+        c = import_file(db, make_cbz(libs / "Comics" / "Qx20 Words" / "Qx20 Words 001.cbz"))
+        c.tags = [_tag_row(db, "tag", name) for name in own]
+        db.flush()
+        vocab = autotag.vocabulary(db)
+        mine = autotag.own_words(db, vocab)
+
+        def found(text):
+            return {vocab[k][0] for k in autotag.found_in(text, vocab, mine)}
+
+        assert found("Invincible Iron Man") == {"Iron Man"}
+        assert found("The Darkness Falls on Qx20") == set() and found("She-Hulk and the Doom Squad") == {"She-Hulk"}
+        assert found("Invincible") == {"Invincible"} and found("Invincible 5") == {"Invincible"}
+        assert found("Return of the Qx20 Zlota Era") == found("QX20 ZŁOTA ERA: powrót") == {"Qx20 Złota Era"}
+        assert found("Qx20 enigme") == {"Qx20 Énigme"}
+        assert found("Ночной курьер: начало") == {"Ночной Курьер"}
+        assert found("黄昏の配達人 3") == {"黄昏の配達人"}
+        assert found("Qx20 Złota") == set()  # whole names only
         db.rollback()
 
 

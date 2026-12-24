@@ -44,6 +44,8 @@ export interface UniversePreview {
   owner: Group;
   user: Group;
   books: Group & { to_genre: boolean };
+  /** genres that differ from another one only in case, with the spelling to keep */
+  genres: Group;
   add: { links: number; comics: number; rows: { name: string; comics: number }[] };
   /** automatic tags over the limit (at most `over_limit.limit` per item), the least relevant first */
   trim: { links: number; comics: number; rows: { name: string; comics: number }[] };
@@ -141,7 +143,7 @@ export default function UniverseCleanup() {
     </label>
   );
   const nothing = data && !data.merge.tags && !data.remove.tags && !data.junk.tags && !data.add.links && !data.suggestions
-    && !data.trim.links && !(data.books.to_genre && data.books.tags);
+    && !data.trim.links && !(data.books.to_genre && data.books.tags) && !data.genres.tags;
   const apply = async () => {
     await api.post("/tags/universe-cleanup/apply", { ...options, keep: [...keep] });
     setKeep(new Set());
@@ -208,12 +210,17 @@ export default function UniverseCleanup() {
             keep={keep}
             onKeep={toggleKeep}
           />
-          <Rows id="junk" title={t("Removed: markers, issue and scan names, editions")} group={data.junk} />
+          <Rows
+            id="junk"
+            title={t("Removed: markers, issue and scan names, editions, a book's own title or author")}
+            group={data.junk}
+          />
           <Rows
             id="books"
             title={data.books.to_genre ? t("Moved to the genres: book subjects") : t("Kept: book subjects")}
             group={data.books}
           />
+          <Rows id="genres" title={t("Genres written in two ways: one spelling")} group={data.genres} arrow />
           <Rows
             id="owner"
             title={t("Kept: written by you")}

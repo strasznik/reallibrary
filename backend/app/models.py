@@ -274,7 +274,8 @@ comic_tags = Table(
     "comic_tags",
     Base.metadata,
     Column("comic_id", ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True),
-    Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True),
+    # its own index: "the items of this tag" (a tag's page, a merge, the delete of a tag) reads no other tag's links
+    Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True, index=True),
     # who put the tag on the item: "manual" (the user) or "auto" (an automatic source); only automatic tags count
     # towards universe_tags.MAX_AUTO_TAGS (services/tag_links.py). The ORM inserts links without it (the default
     # applies), so the paths that know the source stamp it (tag_links.mark)
@@ -530,6 +531,7 @@ SUMMARY_COLS = (
     Comic.collected_json,  # 1.3: a collected edition's card names the issues it reprints (coverage.reprints)
     Comic.edition_line,  # the edition line of a comic filed in its run under the run's name (its card shows it)
     Comic.locked_fields_json,  # a locked volume year is part of an issue's numbering (api.common.run_of)
+    Comic.original_name,  # whether a collected edition is a fan's is read from it too (services/fan_made.py)
 )
 # the big text columns no page of a series shows
 DETAIL_DEFER = (Comic.pages_json, Comic.collected_raw, Comic.content_extras_json)
@@ -1274,11 +1276,12 @@ class TagMergeProposal(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     batch: Mapped[str | None] = mapped_column(String(32))  # "job-<id>"
+    kind: Mapped[str] = mapped_column(String(16), default="tag")  # the one kind of tags it is about (``Tag.kind``)
     target: Mapped[str] = mapped_column(String(255))
-    members_json: Mapped[str] = mapped_column(Text)  # tag names (any kind) merged into the target
+    members_json: Mapped[str] = mapped_column(Text)  # tag names of that kind merged into the target
     notes: Mapped[str | None] = mapped_column(String(300))
     source: Mapped[str | None] = mapped_column(String(64))
-    # pending | applied | rejected | undone
+    # pending | applied | rejected | undone | withdrawn (mixed kinds: tag_merge.sort_proposals)
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)

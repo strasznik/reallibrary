@@ -247,7 +247,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             if confidence >= 0.4:
                 outcome["type"] = book_types.apply_ai_type(comic, data.get("book_type"), types)
                 outcome["tags"] = book_types.add_ai_tags(db, comic, data.get("tags"), vocab=vocab,
-                                                         ignored=ignored_keys(db), table=aliases(db))
+                                                         ignored=ignored_keys(db), table=aliases(db, book_types.GENRE))
             comic.book_classified = True
             db.flush()
             if outcome.get("type") or outcome.get("tags"):

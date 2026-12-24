@@ -171,6 +171,14 @@ there only when an article's own text never sits in a box of that name; add a pa
 Collection"). A line belongs there when its books regularly pass 450 pages and are sold as paperbacks; leave out words
 that ordinary series names use.
 
+`edition_words.json` holds the words that say which edition of a work a name is: `collection` ("Omnibus") marks a tag as
+an edition, `behind` ("Classic", "Master") says so only after a name. A plain-word universe is read in front of both
+("Invincible Compendium"). Leave out words that also belong to names.
+
+`genre_names.json` holds the English and Polish names of one genre per entry, the main name of each language first (the
+starter genres use the same names: a test ties them together). A library that uses several names of an entry gets them
+as a merge to confirm. Only names that mean the same: "Crime" and "Kryminał", not "Crime" and "Thriller".
+
 `video_words.json` holds what the video course rules know (`services/video_names.py`, `services/video_sub_files.py`):
 course platforms, the words that make a numbered folder a chapter ("Section 2"), the names of folders with exercise
 files and with subtitles, and languages in their own spelling. A platform is a place that publishes courses of many
@@ -337,9 +345,11 @@ an accepted suggestion (`tag_merge.add_tag`, default source manual), a name the 
 sidecar's tags it does not list as automatic. Automatic: `apply_default_tags`, the ComicInfo.xml mapping in `set_tags`
 (also a tag that comes in as a merged name's target), `tag_series_universe`, the additions of "Tidy tags". The ORM
 inserts links without the column, so a path that knows the source stamps it after a flush (`tag_links.mark`); a manual
-path upgrades an automatic link it touches, an automatic path never downgrades a manual one. A merge
-(`tag_merge.merge`) gives the kept tag `manual` when any merged tag link was manual, else `auto`; `TagMergeEntry.source`
-and `TagCleanupChange.source` keep each removed link's source so the undos put it back as it was. The sidecar lists the
+path upgrades an automatic link it touches, an automatic path never downgrades a manual one. A merge stays inside one
+kind: a universe tag never becomes a character or a genre of the name (`tag_merge.MIXED`), and the AI looks for
+duplicates in one kind at a time. A merged name counts for its kind only (`tag_merge.aliases(db, kind)`; an entry of an
+older version, stored without a kind, for every kind). A merge (`tag_merge.merge`) gives the kept tag `manual` when any merged tag link was
+manual, else `auto`; `TagMergeEntry.source` and `TagCleanupChange.source` keep each removed link's source so the undos put it back as it was. The sidecar lists the
 item's automatic tags in `auto_tags` (written whenever the item has tags, also empty; `tags` keeps its old shape for
 older versions; ComicInfo.xml is read first, so a tag the record calls the user's is upgraded to `manual` even when
 the file's `<Tags>` brought it as automatic); a sidecar without the key is one of an older version and is read with
@@ -365,7 +375,10 @@ an undone "Tidy tags" run is not redone by a scan.
 **A book's themes are genres.** The AI's themes and the catalogues' subjects (`book_types.add_ai_tags`,
 `isbn_lookup.subject_tags`) are tags of kind `genre`, edited in the item editor (lock `genres`: no automatic source
 adds or replaces genres then). A book counts as having its themes when it has a genre or (an older book, not tidied
-yet) a tag naming no universe (`book_types.has_themes`), so it is not asked again.
+yet) a tag naming no universe (`book_types.has_themes`), so it is not asked again. An automatic genre takes the
+spelling the library uses already ("fantasy" -> "Fantasy", `genre_names.spelling`); "Tidy tags" joins genres that differ
+only in case, but for those of an item whose genres the user edited, and offers several names of one genre ("History",
+"Historia") as merges. The user confirms those.
 
 ## Product rules
 

@@ -184,18 +184,19 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
     (e.g. from ComicInfo.xml, read first) becomes the user's when the record says so. A tag the item carries already
     otherwise keeps its source on the automatic and curated paths."""
     from . import tag_links
-    from .tag_merge import aliases as tag_aliases
+    from .tag_merge import aliases_by_kind
     from .tags import clean_tag_name, ignored_keys, is_ignored, tag_key
 
     if "tags" in locked_fields(comic):
         return
     ignored = set() if manual or not any(tags.values()) else ignored_keys(db)
     # 0.37: names merged into another tag (services/tag_merge.py) come in as that tag; 0.38: also by hand
-    merged = tag_aliases(db) if any(tags.values()) else {}
+    tables = aliases_by_kind(db, [kind for kind, names in tags.items() if names]) if any(tags.values()) else {}
     existing = {} if replace else {(t.kind, t.name): t for t in comic.tags}
     before = set(existing)
     listed: list[Tag] = []  # the tags (kind "tag") the list names, also ones the item carries already
-    have = {tag_key(t.name) for t in existing.values()} if merged else set()
+    have = {(t.kind, tag_key(t.name)) for t in existing.values()}
+    from .genre_names import spelling as genre_spelling
     from .tag_filter import junk_reason
     from .universe_tags import find as universe_find
 
@@ -204,6 +205,7 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
     for kind, names in tags.items():
         if kind == "genre" and genres_mine:
             continue
+        merged = tables.get(kind) or {}
         for name in names:
             if kind == "tag" and is_ignored(name, ignored):
                 continue  # 1.3: the ignored list (a tag deleted on the Tags page) is about tags, never details
@@ -230,22 +232,25 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
                 if applied is not None and tag_key(alias) != tag_key(name) \
                         and not any(a["from"] == name for a in applied):
                     applied.append({"from": name, "to": alias})
-                if tag_key(alias) in have:
+                if (kind, tag_key(alias)) in have:
                     if manual and kind == "tag":
                         listed += [t for t in existing.values() if t.kind == "tag" and tag_key(t.name) == tag_key(alias)]
-                    continue  # the comic carries the merged tag already (of any kind)
+                    continue  # the comic carries the merged tag already (a character of that name is no tag)
                 name, cv_id = alias, None
+            if kind == "genre" and not manual and not curated and name and (kind, name) not in existing:
+                plain = split_cv_id(name)[0]
+                if (written := genre_spelling(db, plain)) != plain:
+                    name = written  # "fantasy" where the library writes "Fantasy"
             if name and name.strip() and (kind, split_cv_id(name)[0]) not in existing:
                 tag = get_or_create_tag(db, kind, name, cv_id)
                 existing[(kind, tag.name)] = tag
-                if merged:
-                    have.add(tag_key(tag.name))
+                have.add((kind, tag_key(tag.name)))
                 if kind == "tag":
                     listed.append(tag)
             elif name and name.strip() and kind == "tag":
                 listed.append(existing[(kind, split_cv_id(name)[0])])
     if auto:
-        _add_universes(db, comic, auto, existing, merged, before=before)
+        _add_universes(db, comic, auto, existing, tables["tag"], before=before)
     comic.tags = list(existing.values())
     new = [t for k, t in existing.items() if k not in before and t.kind == "tag"]
     if manual:
@@ -335,11 +340,11 @@ def own_tags_query():
 
 
 def own_tag_name(name: str | None) -> bool:
-    """A name as the user writes tags: not a slug, not all lower case."""
+    """A name as the user writes tags: not a slug, not all lower case (a script without capitals counts)."""
     from .tag_filter import is_slug
 
     name = (name or "").strip()
-    return bool(name) and not is_slug(name) and name != name.lower()
+    return any(map(str.isalpha, name)) and not is_slug(name) and not name.islower()
 
 
 def own_tag(db: Session, name: str) -> bool:
@@ -1536,15 +1541,17 @@ def apply_cv(db: Session, comic: Comic, meta: CvMetadata, library: Library, *, o
     if comic.summary and comic.summary in meta.series_texts and "summary" not in locked_fields(comic):
         comic.summary = None  # the series text copied by older versions: not this comic's description
     set_if_unlocked(comic, "summary", meta.summary, only_if_empty=fill)
+    from .authors import one_each
+
     if meta.creators and "creators" not in locked_fields(comic):
         creators = json.loads(comic.creators_json or "{}")
         for role, names in meta.creators.items():
-            creators[role] = list(dict.fromkeys((creators.get(role) or []) + names))
+            creators[role] = one_each((creators.get(role) or []) + names)
         comic.creators_json = json.dumps(creators, ensure_ascii=False)
     if meta.volume_authors and manga_like(comic, library) and "creators" not in locked_fields(comic):
         # ComicVine lists a volume's people without roles; for a manga the busiest ones are the author
         creators = json.loads(comic.creators_json or "{}")
-        creators["author"] = list(dict.fromkeys((creators.get("author") or []) + meta.volume_authors))
+        creators["author"] = one_each((creators.get("author") or []) + meta.volume_authors)
         comic.creators_json = json.dumps(creators, ensure_ascii=False)
     set_tags(db, comic, meta.tags, ids=meta.tag_ids)
     if (

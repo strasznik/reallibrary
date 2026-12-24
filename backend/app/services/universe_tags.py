@@ -13,8 +13,9 @@ also plain words: only a whole series name, or its part before a colon, counts).
 
 * ``display(entry)``: the name this install writes (``pl`` on a Polish install, else ``name``);
 * ``find(text)``: the universes a series name, a title or a tag names, in order: a whole-name match first (titles
-  included), then every alias found as whole words, a longer alias winning over a shorter one inside it, left to
-  right ("She-Hulk" is not "Hulk", "Spider-Man/Deadpool" is both);
+  included; also in front of an edition, a number or a creator: "Persona 5", "Invincible Compendium"), then every
+  alias found as whole words, a longer alias winning over a shorter one inside it, left to right ("She-Hulk" is not
+  "Hulk", "Spider-Man/Deadpool" is both);
 * ``canonical(name)``: the universe a whole name is a spelling of (None: none).
 
 Names are compared as ``dump_search.fold`` words (case, diacritics, punctuation ignored; "ł" is "l"); a leading
@@ -179,6 +180,24 @@ _HEAD = re.compile(r"\s*(?::|\s[-–—]\s)\s*")
 _TEAM_UP = re.compile(r"\s*(?:&|/|\+|\bvs\.?(?=\s)|\bversus\b|\band\b)\s*", re.IGNORECASE)
 
 
+def _whole(k: tuple[str, ...], whole: dict[tuple[str, ...], Universe]) -> Universe | None:
+    """The universe a whole name is, also in front of what only says which edition or part it is: "by <creator>" (two
+    words at least: "Halo by Night" is a name), then, from the end, words of an edition (``tag_filter.edition_words``)
+    and numbers of up to three digits (a longer one is a year or part of the name: "Blade Runner 2049")."""
+    from .tag_filter import edition_words
+
+    if k in whole:
+        return whole[k]
+    n = k.index("by", 1) if "by" in k[1:-2] else len(k)
+    edition = edition_words().values()
+    while n > MAX_WORDS or k[:n] not in whole:
+        last = k[n - 1]
+        if n == 1 or not (any(last in found for found in edition) or (last.isdecimal() and len(last) < 4)):
+            return None
+        n -= 1
+    return whole[k[:n]]
+
+
 def _whole_keys(text: str) -> list[tuple[str, ...]]:
     """The keys a name counts as a whole name with: the name without brackets, its part before a colon or a dash,
     and each name of a team-up in that part ("Blade: Vampire Hunter (1994)" -> blade vampire hunter, blade;
@@ -196,7 +215,7 @@ def lookup(text: str | None) -> list[Universe]:
     idx = index()
     found: list[Universe] = []
     for k in _whole_keys(text):
-        u = idx["whole"].get(k)
+        u = _whole(k, idx["whole"])
         if u is not None and u not in found:
             found.append(u)
     tokens = words(_BRACKETS.sub(" ", text))

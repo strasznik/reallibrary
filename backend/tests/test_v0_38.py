@@ -57,10 +57,10 @@ def test_a_merged_name_gives_the_kept_tag_everywhere(libs, monkeypatch):  # noqa
         # scans (ComicInfo.xml / sidecar) and ComicVine
         c2 = db.get(Comic, ids[2])
         c2.tags_defaulted = False  # 1.3: as a new item (its default tags come when it is filed)
-        set_tags(db, c2, {"character": ["Zapster"]})
-        apply_cv(db, c2, CvMetadata(status="matched", tags={"character": ["ZAPSTER"]}), c2.library, overwrite=False)
-        # 1.3: the series' default tag "Zap Hero" (kind "tag") sits next to the character of that name
-        assert {t.name for t in c2.tags} == {"Zap Hero"} and any(t.kind == "tag" for t in c2.tags)
+        set_tags(db, c2, {"character": ["Zapster"], "tag": ["zapster"]})
+        apply_cv(db, c2, CvMetadata(status="matched", tags={"character": ["Zapster"]}), c2.library, overwrite=False)
+        # the merge was about tags: a character of the old name is a detail and stays as its source writes it
+        assert {(t.kind, t.name) for t in c2.tags} == {("tag", "Zap Hero"), ("character", "Zapster")}
         # tag suggestions: a series named like the merged tag suggests the kept one
         autotag.suggest(db)
         sugs = db.scalars(select(TagSuggestion).where(TagSuggestion.comic_id == oid)).all()
@@ -109,7 +109,7 @@ def test_cleanup_batch_is_250_by_default_and_a_setting(libs, monkeypatch):  # no
         admin.put_settings({"tag_cleanup_batch": 120}, db, None)
         assert tag_merge.batch_size(db) == 120
         names = [(f"Batchtag {i:04d}", 1) for i in range(300)]
-        monkeypatch.setattr(tag_merge, "inventory", lambda db: names)
+        monkeypatch.setattr(tag_merge, "inventory", lambda db, kind: names if kind == "tag" else [])
         calls = []
         monkeypatch.setattr(tag_merge, "ask", lambda settings, part: calls.append(len(part)) or {"groups": []})
         settings_store.set_setting(db, "ai_providers", MOCK)

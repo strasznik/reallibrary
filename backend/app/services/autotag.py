@@ -5,29 +5,25 @@ Vocabulary (1.3: tags are universes, services/universe_tags.py) = the universes 
 writes them + the tags the library uses as the user writes them (kind "tag", not a slug, not all lower case, on a
 comic outside the Books libraries: a book's subjects are no universe). Until
 1.3 every character, team and short series name was a candidate, which flooded the list with guest appearances. A
-comic gets a suggestion when a vocabulary name, or an alias of a listed universe, appears in its series name or
-title (spelling variants like "Spiderman" / "Spider-Man" match). Nothing is tagged until accepted.
+comic gets a suggestion when its series name or title names a universe the way the shared list reads names
+(``universe_tags.find``: "Invincible" is a universe as a whole name, a plain word in "Invincible Iron Man") or holds one
+of the library's own tags as whole words (``matches``; "Night Courier" / "nightcourier", with or without diacritics).
+Nothing is tagged until accepted.
 """
-
-import re
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Comic, Library, Series, Tag, TagSuggestion
 from .filename_parser import series_key
+from .tag_filter import words
 
 # names that are words rather than characters/teams
 STOP = {"comics", "comic", "annual", "special", "omnibus", "volume", "issue", "collection", "edition", "complete",
         "ultimate", "classic", "presents", "universe", "origins", "legends", "tales", "stories", "adventures",
         "chronicles", "saga", "book", "story", "world", "graphic", "novel", "deluxe", "absolute", "marvel", "image",
         "dark", "horse", "black", "white", "first", "last", "new", "all", "the", "and", "man", "woman", "girl", "boy"}
-SEPARATORS = re.compile(r"\s*(?:/|&|\+|\bvs\.?\b|\bversus\b|\bmeets\b|\band\b|\bi\b|:|\s-\s)\s*", re.I)
-
-
-def _tokens(text: str) -> list[str]:
-    text = text.lower().replace("&", " ")
-    return [t for t in re.split(r"[^0-9a-ząćęłńóśźż]+", text) if t]
+MAX_WORDS = 4  # words of a text that make up one of the library's own tags
 
 
 def _usable(key: str) -> bool:
@@ -44,7 +40,6 @@ def _nicer(a: str, b: str) -> bool:
 def vocabulary(db: Session) -> dict[str, tuple[str, str]]:
     """key -> (display name, kind "tag"): the shared list's universes and the library's own tags (see the module
     text). Tags an admin deleted (`ignored_tags`) are left out."""
-    from .library import own_tag_name, own_tags_query
     from .tags import ignored_series_keys
     from .universe_tags import display_names
 
@@ -53,47 +48,55 @@ def vocabulary(db: Session) -> dict[str, tuple[str, str]]:
         key = series_key(name)
         if _usable(key):
             vocab.setdefault(key, (name, "tag"))
-    for name in db.scalars(own_tags_query().distinct()):
-        if not own_tag_name(name):
-            continue
-        key = series_key(name)
+    for spelling, name in _own_names(db):
+        key = series_key(spelling)
         if _usable(key):
             vocab.setdefault(key, (name, "tag"))
-    from .tag_merge import aliases
-
-    own = {n.casefold() for n in db.scalars(select(Tag.name).where(Tag.kind == "tag").distinct()) if n}
-    for member, target in aliases(db).items():  # a name the user merged into a tag of theirs suggests that tag
-        key = series_key(member)
-        if target and target.casefold() in own and _usable(key):
-            vocab.setdefault(key, (target, "tag"))
     for key in ignored_series_keys(db):
         vocab.pop(key, None)
     return vocab
 
 
-def found_in(text: str, vocab: dict[str, tuple[str, str]]) -> set[str]:
-    """Vocabulary keys a text names: the names themselves (``matches``) and the listed universes' aliases
-    ("Kaczor Donald", "Peter Parker")."""
+def _own_names(db: Session) -> list[tuple[str, str]]:
+    """(spelling, tag name) of the library's own tags: each as it is written, then the names the user merged into a tag
+    of theirs (they suggest that tag)."""
+    from .library import own_tag_name, own_tags_query
+    from .tag_merge import aliases
+
+    names = [(name, name) for name in db.scalars(own_tags_query().distinct()) if own_tag_name(name)]
+    in_use = {n.casefold() for n in db.scalars(select(Tag.name).where(Tag.kind == "tag").distinct()) if n}
+    return names + [(member, target) for member, target in aliases(db).items()
+                    if target and target.casefold() in in_use]
+
+
+def own_words(db: Session, vocab: dict[str, tuple[str, str]]) -> dict[str, str]:
+    """What ``matches`` looks for: {the words of an own name written together: its vocabulary key}, without the names
+    of the shared list."""
+    from . import universe_tags
+
+    listed = {series_key(n) for n in universe_tags.display_names()}
+    out: dict[str, str] = {}
+    for spelling, _ in _own_names(db):
+        key = series_key(spelling)
+        if key in vocab and key not in listed:
+            out.setdefault("".join(universe_tags.key(spelling)), key)
+    return out
+
+
+def found_in(text: str, vocab: dict[str, tuple[str, str]], own: dict[str, str]) -> set[str]:
+    """Vocabulary keys a text names: the listed universes (their aliases too: "Kaczor Donald", "Peter Parker") and the
+    library's own names (``own``: ``own_words``)."""
     from .universe_tags import find
 
-    keys = matches(text, vocab)
-    keys |= {k for k in (series_key(n) for n in find(text)) if k in vocab}
-    return keys
+    return {k for k in (series_key(n) for n in find(text)) if k in vocab} | {own[k] for k in matches(text, own)}
 
 
-def matches(text: str, vocab: dict[str, tuple[str, str]]) -> set[str]:
-    """Vocabulary keys found in a text, as whole words or word sequences (1-4 words)."""
-    found: set[str] = set()
-    parts = [p for p in SEPARATORS.split(text) if p]
-    for chunk in [text, *parts]:
-        tokens = _tokens(chunk)
-        for size in range(1, 5):
-            for i in range(len(tokens) - size + 1):
-                key = "".join(tokens[i:i + size])
-                key = re.sub(r"^the", "", key) if size > 1 else key
-                if key in vocab:
-                    found.add(key)
-    return found
+def matches(text: str, names) -> set[str]:
+    """The ``names`` (each its words written together) found in a text as whole words or sequences of up to
+    ``MAX_WORDS`` words."""
+    tokens = words(text)
+    found = {"".join(tokens[i:i + size]) for size in range(1, MAX_WORDS + 1) for i in range(len(tokens) - size + 1)}
+    return {name for name in found if name in names}
 
 
 def suggest(db: Session) -> int:
@@ -103,6 +106,7 @@ def suggest(db: Session) -> int:
     from .tag_merge import alias_of, aliases
 
     table = aliases(db)
+    own = own_words(db, vocab)
     known = {(s.tag_key, s.comic_id) for s in db.scalars(select(TagSuggestion))}
     dump_ids = select(Library.id).where(Library.is_dump.is_(True))
     created = 0
@@ -112,7 +116,7 @@ def suggest(db: Session) -> int:
         for source, text in (("series", comic.series.name if comic.series else comic.series_name), ("title", comic.title)):
             if not text:
                 continue
-            for key in found_in(text, vocab):
+            for key in found_in(text, vocab, own):
                 # "Deadpool" #1 needs no "Deadpool" tag — the series already says so
                 if key in has or (key, comic.id) in known or key == own_series:
                     continue

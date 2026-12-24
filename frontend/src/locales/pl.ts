@@ -2439,6 +2439,22 @@ export const pl: Record<string, string> = {
   "The target name cannot be empty": "Nazwa, która zostaje, nie może być pusta",
   "Merge not found": "Nie ma takiego połączenia",
   "This merge was undone already": "To połączenie zostało już cofnięte",
+  "These names are tags of different kinds (a universe, a character, a genre): merge one kind at a time":
+    "Te nazwy to tagi różnych rodzajów (uniwersum, postać, gatunek): łącz jeden rodzaj naraz",
+  "People listed twice or with a number": "Twórcy wpisani dwa razy albo z numerem",
+  "Creators other tools wrote with a ComicVine number (“Ann Example [12345]”), and a person who is in one role twice under two spellings. The name stays once, without the number.":
+    "Twórcy zapisani przez inne programy z numerem ComicVine („Ann Example [12345]”) oraz osoba wpisana w jednej roli dwa razy, w dwóch pisowniach. Nazwisko zostaje raz, bez numeru.",
+  "A ComicVine number stands behind a name": "Za nazwiskiem stoi numer ComicVine",
+  "One person is listed twice": "Ta sama osoba jest wpisana dwa razy",
+  "Universe tags lost in a merge": "Tagi uniwersum utracone przy łączeniu",
+  "Older merges of duplicate tags could turn the universe of an item (a tag) into a character, a team or a concept. Applying gives the tag back; the character stays.":
+    "Dawniej łączenie zdublowanych tagów mogło zamienić uniwersum pozycji (tag) w postać, drużynę albo motyw. Zastosowanie przywraca tag; postać zostaje.",
+  "A merge turned this tag into a character, a team or a concept; the series is of this universe":
+    "Łączenie zamieniło ten tag w postać, drużynę albo motyw; seria należy do tego uniwersum",
+  "A merge turned this tag into a character, a team or a concept":
+    "Łączenie zamieniło ten tag w postać, drużynę albo motyw",
+  "The merge was undone since: this tag belongs to the item again":
+    "To połączenie zostało od tego czasu cofnięte: tag znów należy do pozycji",
   "This proposal was already decided": "Ta propozycja jest już rozstrzygnięta",
   // 0.38
   "“{from}” was merged into “{to}”: added as “{to}”": "„{from}” połączono wcześniej z „{to}”: dodano jako „{to}”",
@@ -5959,7 +5975,10 @@ export const pl: Record<string, string> = {
   "Merged into their universe": "Scalone w swoje uniwersum",
   "Added from series names": "Dodane z nazw serii",
   "Removed: no universe": "Usunięte: bez uniwersum",
-  "Removed: markers, issue and scan names, editions": "Usunięte: znaczniki, nazwy zeszytów i skanów, wydania",
+  "Removed: markers, issue and scan names, editions, a book's own title or author":
+    "Usunięte: znaczniki, nazwy zeszytów i skanów, wydania, własny tytuł lub autor książki",
+  "Genres written in two ways: one spelling": "Gatunki pisane na dwa sposoby: jedna pisownia",
+  "one genre under several names": "jeden gatunek pod kilkoma nazwami",
   "Moved to the genres: book subjects": "Przeniesione do gatunków: tematy książek",
   "Kept: book subjects": "Zostają: tematy książek",
   "Kept: written by you": "Zostają: wpisane przez Ciebie",
@@ -5982,6 +6001,9 @@ export const pl: Record<string, string> = {
   "Show all ({n})": "Pokaż wszystkie ({n})",
   "Names the shared list of universes does not know. Tick the ones that are a universe or a franchise for you: they stay as your tags, spelled like their series.": "Nazwy, których nie zna wspólna lista uniwersów. Zaznacz te, które są dla Ciebie uniwersum albo marką: zostaną jako Twoje tagi, zapisane jak ich seria.",
   "Kept as your tags: {n}": "Zachowane jako Twoje tagi: {n}",
+  "; {a} genres joined that differed only in case": "; połączone gatunki różniące się tylko wielkością liter: {a}",
+  "; {a} genres under several names wait in Admin → Updates":
+    "; gatunki pod kilkoma nazwami do potwierdzenia w Admin → Uzupełnienia: {a}",
   "Tag cleanup taken back ({a} comics)": "Porządki w tagach cofnięte (komiksy: {a})",
   // 1.4: an EPUB copy of a book's PDF (components/EpubCopy.tsx, services/pdf_epub.py)
   "Make an EPUB copy": "Zrób kopię w EPUB",

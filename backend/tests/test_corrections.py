@@ -564,4 +564,5 @@ def test_every_kind_has_polish_words(monkeypatch):
     words = WORDS.read_text("utf-8")
     for kind in corrections.load().values():
         for text in (kind.label, kind.hint):
-            assert f"  {json.dumps(text, ensure_ascii=False)}:" in words, f"no Polish for {text!r}"
+            keys = (json.dumps(text, ensure_ascii=False), text)  # prettier writes a one-word key without quotes
+            assert any(f"\n  {key}:" in words for key in keys), f"no Polish for {text!r}"
