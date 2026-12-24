@@ -129,6 +129,9 @@ export const JOB_MESSAGE_PATTERNS = [
   "Video thumbnails: {a} made, {b} failed (placeholder kept), {c} course(s)", // video_thumbs
   "Extracted the audio of {a} episode(s), {b} failed", // podcast_extract
   "Articles saved: {a}, failed: {b}", // article_import
+  "Not a Markdown or MHTML file: {name}", // article_import (a file that failed)
+  "The file is too big to read as an article: {name}", // article_import (a file that failed)
+  "The page is only a redirect ({address}): save the address it leads to instead", // article_fetch, article_import
   "Pictures stored: {a}, left as links: {b}", // article_fetch ("Store the pictures")
   "Saved: {name}", // article_fetch
   // EXPERIMENTAL Watch later (services/watch_later.py)

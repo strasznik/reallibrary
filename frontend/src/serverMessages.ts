@@ -114,6 +114,13 @@ export const SERVER_MESSAGE_PATTERNS = [
   "AI server error {code}",
   "Cannot reach {name} ({reason})",
   "Cannot reach {url}: {reason}",
+  // the trash of every kind (backend services/trash.py, own_files.py and the media services)
+  "No longer in the trash: {path}",
+  "File is no longer in the trash: {path}",
+  "Already in the trash: {path}",
+  // notes and video categories (backend services/own_files.py, video_categories.py)
+  "The note is too long (at most {count} characters)",
+  "At most {count} categories",
   // podcasts (backend services/podcasts.py)
   "A file of this name is in the podcast folder already: {name}",
   "A file named {name} is there already: nothing was written",

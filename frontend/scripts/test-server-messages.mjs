@@ -25,6 +25,10 @@ assert.equal(serverPattern('The trash folder overlaps "Books" (/library/Books)',
 assert.equal(serverPattern("Dump: use an absolute path (e.g. /library/Comics)", tPl), "Dump: podaj ścieżkę bezwzględną (np. /library/Komiksy)");
 assert.equal(serverPattern("Cannot read the trash folder: [Errno 13] Permission denied: '/x'", tPl),
   "Nie można odczytać folderu kosza: [Errno 13] Permission denied: '/x'"); // an unknown reason stays as it is
+// a restore, of any kind, whose files somebody deleted from the trash folder; a row that is gone
+assert.equal(serverPattern("No longer in the trash: /trash/2026-01-02/Some Podcast", tPl), "Nie ma już tego w koszu: /trash/2026-01-02/Some Podcast");
+assert.equal(serverPattern("File is no longer in the trash: /trash/a.cbz", tPl), "Pliku nie ma już w koszu: /trash/a.cbz");
+for (const s of ["The record is gone", "The variant cover's record is gone", "Already hidden"]) assert.notEqual(tPl(s), s);
 // the AI and web search tests: an address with ":" in it, a reason with ": " in it
 assert.equal(serverPattern("Cannot reach http://192.0.2.5:11434/v1: [Errno 111] Connection refused", tPl),
   "Brak połączenia z http://192.0.2.5:11434/v1: [Errno 111] Connection refused");
