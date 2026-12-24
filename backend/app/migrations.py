@@ -24,6 +24,7 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("series", "title_group", "VARCHAR(255)"),  # the group chosen for the Titles view (services/title_groups.py)
     ("comics", "edition_line", "VARCHAR(512)"),
     ("comics", "number_last", "VARCHAR(32)"),  # a file holding a range of numbers (services/number_range.py)
+    ("comics", "file_direction", "VARCHAR(3)"),  # what the file says itself (services/reading_direction.py)
     ("organize_items", "match_json", "TEXT"),
     # in-place libraries (services/write_guard.py): every library of an older install stays managed
     ("libraries", "mode", "VARCHAR(16) NOT NULL DEFAULT 'managed'"),
@@ -428,12 +429,13 @@ def _manga_format(conn) -> None:
 
 def _fix_manga_direction(conn) -> None:
     """Up to 0.03 a sidecar written outside a manga library (Dump, a comics folder) kept a manga left to right
-    after it moved: in a manga library only a direction the user chose (locked) may be left to right."""
+    after it moved: in a manga library only a direction the user chose (locked) or the file itself states
+    (``file_direction``) may be left to right."""
     if not {row[1] for row in conn.execute(text("PRAGMA table_info(comics)"))}:
         return
     fixed = conn.execute(text(
         "UPDATE comics SET reading_direction = 'rtl' WHERE reading_direction = 'ltr'"
-        " AND library_id IN (SELECT id FROM libraries WHERE kind = 'manga')"
+        " AND library_id IN (SELECT id FROM libraries WHERE kind = 'manga') AND COALESCE(file_direction, '') <> 'ltr'"
         " AND COALESCE(locked_fields_json, '') NOT LIKE '%\"reading_direction\"%'"
     )).rowcount
     if fixed:

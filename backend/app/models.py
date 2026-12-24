@@ -373,6 +373,8 @@ class Comic(Base):
     summary: Mapped[str | None] = mapped_column(Text)
     creators_json: Mapped[str] = mapped_column(Text, default="{}")
     reading_direction: Mapped[str] = mapped_column(String(3), default="ltr")
+    # ltr | rtl | None: what the file itself says (its ComicInfo, a webtoon; services/reading_direction.py)
+    file_direction: Mapped[str | None] = mapped_column(String(3))
     # ISO 639-1 code (en, pl, ja, …) and where it came from (comicinfo, filename, ocr, manual, …)
     language: Mapped[str | None] = mapped_column(String(8))
     language_source: Mapped[str | None] = mapped_column(String(16))

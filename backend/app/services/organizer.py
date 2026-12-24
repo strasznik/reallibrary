@@ -672,7 +672,8 @@ def _manga_edition(db: Session, item: OrganizeItem, comic: Comic) -> str | None:
 
 
 def _follow_manga(db: Session, item: OrganizeItem, comic: Comic, edited: set[str]) -> None:
-    """A volume going to a manga library reads right to left and is a tankobon volume, like its siblings."""
+    """A volume going to a manga library reads right to left (unless the file says else) and is a tankobon volume,
+    like its siblings."""
     lib = db.get(Library, item.library_id) if item.library_id else None
     if lib is None or lib.kind != KIND_MANGA:
         return
@@ -680,8 +681,8 @@ def _follow_manga(db: Session, item: OrganizeItem, comic: Comic, edited: set[str
         item.format = manga_format(item.format, True) or item.format
         if comic.number_kind == "vol" and item.format in ("issue", "unknown"):
             item.format = "manga"  # "v01" names a tankobon volume, whatever its page count says
-    if comic.reading_direction != "rtl" and "reading_direction" not in locked_fields(comic):
-        comic.reading_direction = "rtl"
+    if "reading_direction" not in locked_fields(comic):
+        comic.reading_direction = default_direction(lib, comic)
 
 
 # 0.45: loads shared by one grouping pass (``dump_group_keys``): every library and the library series of every
@@ -2002,7 +2003,7 @@ def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Libr
                  "year": "year", "format": "format", "title": "title"}
     lock(comic, *[field_map[f] for f in edited if f in field_map])
     if "reading_direction" not in locked_fields(comic):
-        comic.reading_direction = default_direction(library)
+        comic.reading_direction = default_direction(library, comic)
     if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
         comic.collected_status = "pending"
     from . import run_match
@@ -2139,7 +2140,7 @@ def move_to_library(db: Session, comic: Comic, target: Library) -> Path:
         raise
     audit.record("move to library", comic.id, src.name, src, dest)
     if "reading_direction" not in locked_fields(comic):
-        comic.reading_direction = default_direction(target)
+        comic.reading_direction = default_direction(target, comic)
     fit_comic_format(comic, target)  # a book moved to Comics/Manga/Artbooks is a comic now
     from .folders import prune_empty
 

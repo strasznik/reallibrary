@@ -1214,8 +1214,10 @@ def settle_books_meta(db: Session) -> int:
     return len(rows)
 
 
-def default_direction(library: Library) -> str:
-    return "rtl" if library.kind == KIND_MANGA else "ltr"
+def default_direction(library: Library, comic: Comic) -> str:
+    """The direction of a comic nobody chose one for: a manga library's is right to left, unless the file itself
+    says it reads left to right (services/reading_direction.py)."""
+    return "rtl" if library.kind == KIND_MANGA and comic.file_direction != "ltr" else "ltr"
 
 
 def existing_folder(parent: Path, *names: str) -> Path | None:
@@ -1338,8 +1340,10 @@ def looks_like_manga(db: Session, comic: Comic, library: Library | None = None) 
 
 def detect_dump_manga(db: Session, comic: Comic, library: Library) -> bool:
     """A manga waiting in Dump reads right to left already, as it will in the Manga library. Only turns
-    left to right into right to left, never over a direction the user chose. True when it changed."""
-    if not library.is_dump or comic.reading_direction == "rtl" or "reading_direction" in locked_fields(comic):
+    left to right into right to left, never over a direction the user chose or the file states. True when it
+    changed."""
+    if not library.is_dump or comic.reading_direction == "rtl" or comic.file_direction == "ltr" \
+            or "reading_direction" in locked_fields(comic):
         return False
     if not looks_like_manga(db, comic, library):
         return False

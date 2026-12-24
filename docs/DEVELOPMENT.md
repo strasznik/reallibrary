@@ -747,6 +747,10 @@ replacing). "v01-03" of a manga is still the format `manga`; an edition that bin
 as thick as an omnibus) is `omnibus`. A series with numbered volumes and chapters misses no chapter before the first one
 owned (the volumes hold them), and ComicVine's list of volumes is compared with the volumes only.
 
+**Reading direction.** `services/reading_direction.py`: the user's choice, then ComicInfo `<Manga>` ("YesAndRightToLeft"
+or "No"), then a webtoon (the word in the file name or the ComicInfo, or pages that are tall strips in most of the
+file), then the library's default. What the file says is kept in `Comic.file_direction`.
+
 **Omnibus or TPB.** From `OMNIBUS_MIN_PAGES` pages a file without a format word is an omnibus, except in the lines of
 thick paperbacks (`collection_lines.json`, `formats.collection_line`): a TPB. The library series' most common format
 fills in what a Dump file does not say itself (`organizer.series_lead`, `keeps_own_format`), but never "omnibus" for a

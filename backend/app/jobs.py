@@ -4961,8 +4961,9 @@ def page_sizes_query():
 def _page_sizes(ctx: JobContext, params: dict) -> str:
     """0.43: the median size of up to 5 inside pages of the comics the best-version comparison needs
     (``page_sizes_query``), from the image headers; in path order, each written at once. A Dump file: read without
-    DUMP_LOCK, written under it only when it is still the same file (dump_write). Steps aside for urgent jobs."""
-    from .services import pages
+    DUMP_LOCK, written under it only when it is still the same file (dump_write). Steps aside for urgent jobs.
+    Pages that are webtoon strips say how the file reads (services/reading_direction.py)."""
+    from .services import pages, reading_direction
 
     read = 0
     with session_scope() as db:
@@ -4982,6 +4983,7 @@ def _page_sizes(ctx: JobContext, params: dict) -> str:
                 if current and pages.needs_page_size(comic):
                     def write(comic=comic, size=size) -> None:
                         comic.page_width, comic.page_height = size
+                        reading_direction.after_page_size(comic)
 
                     try:
                         write_retrying(db, write)
