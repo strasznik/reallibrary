@@ -43,6 +43,15 @@ assert.equal(serverPattern("Its old copy in the new folder (another kind of entr
   "Jego starej kopii w nowym folderze (innego rodzaju) nie da się usunąć: Folder utworzony przez to przenoszenie nie jest pusty: zostaje");
 assert.equal(serverPattern("Stopped: files the library lists lie in folders a move leaves behind; measure again to see them", tPl),
   "Zatrzymano: pliki znane bibliotece leżą w folderach, których przenoszenie nie zabiera; zmierz ponownie, by je zobaczyć");
+// libraries, files, web pages and outside services
+assert.equal(serverPattern('Path overlaps library "Comics" (/library/Comics)', tPl), "Ścieżka nakłada się na bibliotekę „Comics” (/library/Comics)");
+assert.equal(serverPattern('The trash folder overlaps library "Books" (/library/Books)', tPl), "Folder kosza nakłada się na bibliotekę „Books” (/library/Books)");
+assert.equal(serverPattern("RAR extraction failed: 01.jpg came out with 10 of 20 bytes", tPl), "Nie udało się rozpakować RAR: 01.jpg ma 10 z 20 bajtów");
+assert.equal(serverPattern("RAR extraction failed: no listing to match the members by content", tPl),
+  "Nie udało się rozpakować RAR: no listing to match the members by content");
+assert.equal(serverPattern("The site answered HTTP 403", tPl), "Strona odpowiedziała kodem HTTP 403");
+assert.equal(serverPattern("Google Books refused the request (HTTP 429)", tPl), "Google Books: zapytanie odrzucone (HTTP 429)");
+assert.equal(serverPattern("http://192.0.2.5:1234/models did not return a model list", tPl), "http://192.0.2.5:1234/models nie zwrócił listy modeli");
 // English stays the message itself; a message no pattern matches as a whole is left to serverText
 assert.equal(serverPattern("Cannot create /library/Comics: Permission denied", en), "Cannot create /library/Comics: Permission denied");
 assert.equal(serverPattern("Cannot reach http://h:1/v1: x", en), "Cannot reach http://h:1/v1: x");

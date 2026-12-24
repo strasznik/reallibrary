@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { pl } from "../src/locales/pl.ts";
 import { JOB_MESSAGE_PATTERNS, jobMessage } from "../src/jobMessages.ts";
 import { pickForm } from "../src/plural.ts";
+import { serverPattern } from "../src/serverMessages.ts";
 
 const fill = (text, params) => (params ? text.replace(/\{(\w+)\}/g, (m, k) => (params[k] != null ? String(params[k]) : m)) : text);
 // as i18n.t: an entry with plural forms read with a number {n} picks its form
@@ -85,4 +86,18 @@ assert.equal(jobMessage("Stopped by you (Video thumbnails: 2 made, 0 failed (pla
   "Zatrzymane przez Ciebie (Miniatury filmów: zrobione 2, nieudane 0 (została zastępcza okładka), kursy: 1)");
 assert.ok(jobMessage("Subtitles: 1 extracted from the files, 1 made by Whisper, 0 skipped (they have subtitles), 0 kept (your own files), 0 without speech, 0 failed; 1 from YouTube (the author's subtitles)", tPl)
   .endsWith("; 1 z YouTube (napisy autora)"));
+// places of the admin panel: today's names, also in results stored when they were called otherwise
+assert.equal(jobMessage("Found writers for 3 of 9 — review them in Admin → Gaps after updates", tPl),
+  "Znalezieni scenarzyści: 3 z 9 — przejrzyj ich w Admin → Braki po aktualizacji");
+assert.equal(jobMessage("Found writers for 3 of 9 — review them in Admin → Updates", en),
+  "Found writers for 3 of 9 — review them in Admin → Gaps after updates");
+assert.equal(jobMessage("Found 2 groups of duplicate tags in 90 tags (1 AI calls) — review them in Admin → Updates", tPl),
+  "Grupy zduplikowanych tagów: 2 (sprawdzone tagi: 90, zapytania do AI: 1) — przejrzyj je w Admin → Narzędzia");
+assert.equal(jobMessage("Not run: series descriptions are stopped (Admin → Jobs → Series descriptions)", tPl),
+  "Nie uruchomiono: opisy serii są zatrzymane (Admin → Narzędzia → Opisy serii)");
+// a reason that is a server message with a name or a code in it, alone, inside a result and in a list of failed items
+const reasonText = (text) => serverPattern(text, tPl) ?? tPl(text);
+assert.equal(jobMessage("Stopped: Anthropic error 500", tPl, reasonText), "Zatrzymano: Błąd Anthropic 500");
+assert.equal(jobMessage("The file is missing: /library/Zorvex 1.cbz; Corrupt ZIP archive: File is not a zip file", tPl, reasonText),
+  "Brakuje pliku: /library/Zorvex 1.cbz; Uszkodzone archiwum ZIP: File is not a zip file");
 console.log("job messages: ok");

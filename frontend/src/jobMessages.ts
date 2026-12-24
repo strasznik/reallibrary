@@ -263,6 +263,18 @@ export const JOB_MESSAGE_PATTERNS = [
   "Nothing to convert: {name}", // convert_book
   "Backup verified",
   "Created {name}", // backup
+  "Found {a} groups of duplicate tags in {b} tags ({c} AI calls, {d} failed) — review them in Admin → Tools", // tag_cleanup
+  "Found {a} groups of duplicate tags in {b} tags ({c} AI calls) — review them in Admin → Tools", // tag_cleanup
+  "The AI found writers for {a} of {b}, {c} failed — review them in Admin → Gaps after updates", // fill_creators with the AI
+  "The AI found writers for {a} of {b} — review them in Admin → Gaps after updates", // fill_creators with the AI
+  "Plan kept as it was: {reason}", // reading_plan_recalc
+  "Looking for collected issues: {name}", // detect
+  "Accepted as a book of its own, not as a quality version: {reason}", // accept
+  "Waiting for the file to finish copying: {name}", // accept
+  "Unpacked into {name}, but the ZIP could not go to the trash: {reason}", // dump_unzip
+  "Comparing contents: {name}", // duplicates
+  "Reading the series of {name}", // series_report
+  "Tie-ins of {name}: {a} in the library, {b} missing", // plan_tie_ins
   "series descriptions are stopped (Admin → Tools → Series descriptions)", // series_describe ("Not run: ...")
   "Not run: {reason}",
   "Waiting: {reason}",
@@ -299,7 +311,9 @@ const withPlacesOfToday = (message: string) =>
     .replace(/Admin → Updates/g, "Admin → Gaps after updates")
     .replace("Admin → Jobs → Series descriptions", "Admin → Tools → Series descriptions");
 
-export function jobMessage(stored: string, t: Translate): string {
+/** ``reasonText`` translates a reason inside a message; the app gives api.serverText, which also knows the server
+ *  messages with a path, a name or a code in them (serverMessages.ts). */
+export function jobMessage(stored: string, t: Translate, reasonText: (text: string) => string = (text) => t(text)): string {
   const message = withPlacesOfToday(stored);
   const whole = t(message);
   if (whole !== message) return whole;
@@ -312,7 +326,7 @@ export function jobMessage(stored: string, t: Translate): string {
         names.map((n, i) => {
           const v = m[i + 1] as string;
           // a text part holding pieces translated already stays as it is (they are put back below)
-          return [n, isNumberPlaceholder(n) ? Number(v) : v.includes("\u0000") ? v : t(v)];
+          return [n, isNumberPlaceholder(n) ? Number(v) : v.includes("\u0000") ? v : reasonText(v)];
         }),
       );
       done.push(t(pattern, params));
@@ -321,7 +335,7 @@ export function jobMessage(stored: string, t: Translate): string {
   }
   // reasons joined with "; " (the failed items of a job, a 409 with several reasons): each part
   // that is a known sentence is translated on its own
-  if (out.includes("; ")) out = out.split("; ").map((part) => (part.includes("\u0000") ? part : t(part))).join("; ");
+  out = out.split("; ").map((part) => (part.includes("\u0000") ? part : reasonText(part))).join("; ");
   // a piece may hold earlier pieces (a text placeholder): put back until none is left
   for (let i = 0; i <= done.length && out.includes("\u0000"); i++) out = out.replace(/\u0000(\d+)\u0000/g, (_, k) => done[Number(k)]);
   return out;

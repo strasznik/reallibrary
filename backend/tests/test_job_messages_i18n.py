@@ -206,4 +206,12 @@ def test_the_reasons_a_zip_was_not_unpacked_are_translated_also_joined():
     assert _untranslated(joined, patterns, keys) == ""
     # 0.90: the Admin sections live in pages/admin/ (lazy chunks) next to AdminPage.tsx
     admin = [FRONT / "pages" / "AdminPage.tsx", *sorted((FRONT / "pages" / "admin").glob("*.tsx"))]
-    assert sum(p.read_text().count('.slice(0, 2).join("; "), t)}') for p in admin) == 1  # through jobMessage
+    assert sum(p.read_text().count('.slice(0, 2).join("; "), t, serverText)}') for p in admin) == 1  # through jobMessage
+
+
+def test_the_names_of_the_jobs_are_translated():
+    from app import jobs
+
+    # a name of one word is a key without quotes there ("Backup")
+    missing = sorted({name for name in jobs.JOB_LABELS.values() if " " in name} - _pl_keys())
+    assert not missing, "job names without Polish:\n" + "\n".join(missing)

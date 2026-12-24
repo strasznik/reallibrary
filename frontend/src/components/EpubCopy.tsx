@@ -111,7 +111,7 @@ function JobLine({ job, pdfId }: { job: EpubCopyJob; pdfId: number }) {
       <div className="row gap-s center-v">
         <LoaderCircle size={14} className="spin" />
         <span className="grow">
-          {job.status === "queued" ? t("EPUB copy: waiting for its turn…") : job.message ? jobMessage(job.message, t) : t("Making the EPUB copy…")}
+          {job.status === "queued" ? t("EPUB copy: waiting for its turn…") : job.message ? jobMessage(job.message, t, serverText) : t("Making the EPUB copy…")}
         </span>
         {job.total > 0 && (
           <span className="muted">
@@ -136,7 +136,7 @@ function LastResult({ job }: { job: EpubCopyJob }) {
       <div className="epub-copy-result epub-copy-ok" data-testid="epub-copy-done">
         <div className="row gap-s">
           <CircleCheck size={16} className="epub-copy-ok-icon" aria-hidden />
-          <span className="grow">{job.message ? jobMessage(job.message, t) : t("The EPUB copy is ready")}</span>
+          <span className="grow">{job.message ? jobMessage(job.message, t, serverText) : t("The EPUB copy is ready")}</span>
         </div>
         <div className="row gap-s wrap">
           <Link className="btn btn-small" to={`/read/${job.result_id}`}>

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { NavLink } from "react-router";
-import { api, type Job } from "../../api";
+import { api, serverText, type Job } from "../../api";
 import RetryDialog from "../../components/RetryDialog";
 import { t } from "../../i18n";
 import { JobTiming, useNow } from "../../components/JobTiming";
@@ -59,9 +59,9 @@ export default function Jobs() {
                   </td>
                   {/* 0.74: the column takes the rest of the width; results with numbers are translated piece by piece */}
                   <td className="small job-result">
-                    {j.message && jobMessage(j.message, t)}
+                    {j.message && jobMessage(j.message, t, serverText)}
                     {j.failed_examples.length > 0 && (
-                      <div className="muted">{jobMessage(j.failed_examples.map((f) => f.error).filter((v, i, a) => a.indexOf(v) === i).slice(0, 2).join("; "), t)}</div>
+                      <div className="muted">{jobMessage(j.failed_examples.map((f) => f.error).filter((v, i, a) => a.indexOf(v) === i).slice(0, 2).join("; "), t, serverText)}</div>
                     )}
                   </td>
                   <td className="nowrap small job-time">
