@@ -1,0 +1,16 @@
+{
+  "_about": "Numbers written as words in book titles and file names: 'Example Book Two', 'Example. Część druga' (services/dump_book_frames.py). 'units' are the words that say a number of a volume or part follows or precedes; a number word counts only right after or right before one of them, so 'The First Example' has no number. 'numbers' lists the words per number, any language. Lower case; diacritics and case are ignored when a name is read. Leave out words that are ordinary next to a unit in some language. To propose an addition, open a pull request that changes only this file and give a file name that shows it (see docs/DEVELOPMENT.md, Contributing data).",
+  "units": ["book", "part", "volume", "vol", "tom", "część", "księga", "band", "teil", "buch", "tome", "partie", "livre", "tomo", "parte", "libro", "deel", "díl"],
+  "numbers": {
+    "1": ["one", "first", "pierwszy", "pierwsza", "pierwsze", "eins", "erster", "erste", "erstes", "premier", "première", "primero", "primera", "primo", "prima", "eerste", "první"],
+    "2": ["two", "second", "drugi", "druga", "drugie", "zwei", "zweiter", "zweite", "zweites", "deux", "deuxième", "segundo", "segunda", "secondo", "seconda", "tweede", "druhý"],
+    "3": ["three", "third", "trzeci", "trzecia", "trzecie", "drei", "dritter", "dritte", "drittes", "trois", "troisième", "tercero", "tercera", "terzo", "terza", "derde", "třetí"],
+    "4": ["four", "fourth", "czwarty", "czwarta", "czwarte", "vier", "vierter", "vierte", "viertes", "quatre", "quatrième", "cuarto", "cuarta", "quarto", "quarta", "vierde", "čtvrtý"],
+    "5": ["five", "fifth", "piąty", "piąta", "piąte", "fünf", "fünfter", "fünfte", "fünftes", "cinq", "cinquième", "quinto", "quinta", "vijfde", "pátý"],
+    "6": ["six", "sixth", "szósty", "szósta", "szóste", "sechs", "sechster", "sechste", "sixième", "sexto", "sexta", "sesto", "sesta", "zesde", "šestý"],
+    "7": ["seven", "seventh", "siódmy", "siódma", "siódme", "sieben", "siebter", "siebte", "sept", "septième", "séptimo", "séptima", "settimo", "settima", "zevende", "sedmý"],
+    "8": ["eight", "eighth", "ósmy", "ósma", "ósme", "acht", "achter", "achte", "huit", "huitième", "octavo", "octava", "ottavo", "ottava", "achtste", "osmý"],
+    "9": ["nine", "ninth", "dziewiąty", "dziewiąta", "dziewiąte", "neun", "neunter", "neunte", "neuf", "neuvième", "noveno", "novena", "nono", "nona", "negende", "devátý"],
+    "10": ["ten", "tenth", "dziesiąty", "dziesiąta", "dziesiąte", "zehn", "zehnter", "zehnte", "dix", "dixième", "décimo", "décima", "decimo", "tiende", "desátý"]
+  }
+}

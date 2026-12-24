@@ -3,19 +3,23 @@ library. A Dump e-book that is a book the Books library already has, in another
 format (or another quality of the same format), is proposed exactly as the library shows that book, and on accept it
 joins the book instead of becoming a second book. Books only: comics and manga are unchanged.
 
-When a Dump file is the library book (``match``):
+When a Dump file is the library book (``match``): it is compared with every file the library's books have, their
+other formats too (each format has an ISBN of its own, and often another spelling of the title), by
 
-* the same ISBN (``book_duplicates.same_isbn``: primary to primary or alternate), or
-* the same folded title and the same author (``isbn_lookup.fold_title``, ``authors.author_key`` or the author entity
-  of 0.56 part 1 through ``author_aliases``). The Dump side's author comes from the file (its metadata) or from its
-  name: "Author - Title" or "Title - Author" counts even when the name alone does not look like a person's
-  ("Zorvo - Ciche ogrody"). Nothing may say they are other editions (``book_duplicates.other_edition``: two
-  different ISBNs, years more than one apart).
+* the same ISBN (``book_identity.meets_by_isbn``: primary to primary; an alternate only with the title or the author),
+* the same folded title and the same author (``isbn_lookup.fold_title``, ``authors.author_key``, the author entity
+  of 0.56 part 1 through ``author_aliases``, or the same words of a name). The Dump side's author comes from the file
+  (its metadata) or from its name: "Author - Title" or "Title - Author" counts even when the name alone does not look
+  like a person's ("Zorvo - Ciche ogrody"),
+* the same file name (``_match_name``: another file type of a name of two words or more, as two files in one Dump
+  folder are one book; the name it arrived with counts too), unless both files name authors and no name is common.
 
-Never: a copy in another known language (one file = one language: a translation is another book; the language the
-language job assumes for a file it could not read, ``language_source`` "default", is not known), an attachment, a
-file the user sent to another library. The user's edits decide: a typed title or author is the Dump side's title
-or author, and with either typed the ISBN alone no longer joins (a renamed file is a book of its own).
+Never: another edition (``book_identity.other_edition``) or another volume (``book_identity.other_volume``), an
+attachment, a file the user sent to another library, a copy in another known language (one file = one language: a
+translation is another book). The language the language job assumes for a file it could not read (``language_source``
+"default") is not known; one read from the name, or a MOBI's "en", says nothing about two files of one name
+(``languages_differ``). The user's edits decide: a typed title or author is the Dump side's title or author, and with
+either typed neither the ISBN nor the name alone joins (a renamed file is a book of its own).
 
 What it changes:
 
@@ -32,15 +36,27 @@ What it changes:
 """
 
 import functools
+import json
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import FMT_ATTACHMENT, KIND_BOOK, ROLE_ATTACHMENT, Comic, Library, OrganizeItem
+from .book_identity import (
+    arrived_as,
+    authors_meet,
+    meets_by_isbn,
+    neighbours,
+    other_edition,
+    other_volume,
+    place_of,
+    strangers,
+    volumes_differ,
+)
 
 log = logging.getLogger(__name__)
 
@@ -48,22 +64,35 @@ FORMAT = "format"  # joins as another format of the book
 VERSION = "version"  # the same format: a 0.59 quality version, when the user picks it
 BY_ISBN = "isbn"
 BY_TITLE = "title"
+BY_NAME = "name"
 DEFAULT_LANGUAGE = "default"  # jobs._detect_language: the language assumed when the file did not tell
+NAME_LANGUAGES = ("filename", "folder")  # read from the file's or the folder's name
+CONVERTER_LANGUAGE = ("mobi", "en")  # what many converters write into every MOBI they make
+MIN_NAME_WORDS, MIN_NAME_LETTERS = 2, 10  # a file name shorter than this ("scan 1") names no book
 OWN_BOOK = "own_book"  # 0.66: marker in OrganizeItem.edited_json: the user unticked "joins as a quality version"
 
 
 @dataclass
 class BookMatch:
     book: Comic
-    how: str  # BY_ISBN | BY_TITLE
+    how: str  # BY_ISBN | BY_TITLE | BY_NAME
     joins: str  # FORMAT | VERSION
     room: bool  # one more format (FORMAT) or version (VERSION) fits the book
     versions: int  # the book's files of this file's format family (VERSION), else 0
 
 
-# --- the library's books, indexed by ISBN and folded title ------------------------------------------------------
+# --- the files of the library's books, indexed by ISBN, folded title and file name ---------------------------------
 
-_cache: dict[int, tuple[tuple, dict, dict]] = {}
+@dataclass
+class _Files:
+    """Ids of the files (book rows and their other formats, never attachments) per ISBN, title and name."""
+    stamp: tuple
+    isbn: dict[str, list[int]] = field(default_factory=dict)
+    title: dict[str, list[int]] = field(default_factory=dict)
+    name: dict[str, list[int]] = field(default_factory=dict)
+
+
+_cache: dict[int, _Files] = {}
 _cache_lock = threading.Lock()
 
 
@@ -73,36 +102,50 @@ def _fingerprint(db: Session, library_id: int) -> tuple:
     return count, top, str(newest)
 
 
-def _index(db: Session, library_id: int) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
-    """(ISBN -> book ids, folded title -> book ids) of the library's books (their own rows), kept until a row of the
-    library changes (count, newest id, newest change)."""
-    import json
-
-    from .isbn_lookup import fold_title
-
+def _index(db: Session, library_id: int) -> _Files:
+    """Kept until a row of the library changes (count, newest id, newest change)."""
     stamp = _fingerprint(db, library_id)
     with _cache_lock:
         hit = _cache.get(library_id)
-        if hit is not None and hit[0] == stamp:
-            return hit[1], hit[2]
-    by_isbn: dict[str, list[int]] = {}
-    by_title: dict[str, list[int]] = {}
-    rows = db.execute(select(Comic.id, Comic.title, Comic.isbn, Comic.isbn_alternates, Comic.file_name)
-                      .where(Comic.library_id == library_id, Comic.book_id.is_(None), Comic.missing.is_(False),
-                             Comic.trashed.is_(False), Comic.format != FMT_ATTACHMENT,
-                             Comic.file_role != ROLE_ATTACHMENT).order_by(Comic.id))
-    for cid, title, isbn, alts, _name in rows:
-        try:
-            more = [v for v in json.loads(alts or "[]") if isinstance(v, str)]
-        except (ValueError, TypeError):
-            more = []
-        for value in {isbn, *more} - {None, ""}:
-            by_isbn.setdefault(value, []).append(cid)
-        if (folded := fold_title(title)):
-            by_title.setdefault(folded, []).append(cid)
+        if hit is not None and hit.stamp == stamp:
+            return hit
+    out = _Files(stamp)
+    rows = db.execute(select(Comic.id, Comic.title, Comic.isbn, Comic.isbn_alternates, Comic.file_name,
+                             Comic.original_name)
+                      .where(Comic.library_id == library_id, Comic.missing.is_(False), Comic.trashed.is_(False),
+                             Comic.format != FMT_ATTACHMENT, Comic.file_role != ROLE_ATTACHMENT).order_by(Comic.id))
+    for cid, title, isbn, alts, file_name, original in rows:
+        for table, values in ((out.isbn, {isbn, *_listed(alts)}), (out.title, {_folded(title)}),
+                              (out.name, {_name_key(file_name), _name_key(original)})):
+            for value in values - {None, ""}:
+                table.setdefault(value, []).append(cid)
     with _cache_lock:
-        _cache[library_id] = (stamp, by_isbn, by_title)
-    return by_isbn, by_title
+        _cache[library_id] = out
+    return out
+
+
+def _listed(alternates: str | None) -> list[str]:
+    try:
+        return [v for v in json.loads(alternates or "[]") if isinstance(v, str)]
+    except (ValueError, TypeError):
+        return []
+
+
+@functools.lru_cache(maxsize=50_000)
+def _folded(title: str | None) -> str:
+    from .isbn_lookup import fold_title
+
+    return fold_title(title)
+
+
+def _name_key(file_name: str | None) -> str:
+    """The letters and digits of a cleaned file name (``dump_book_frames.name_info``); "" for one too short to name a
+    book."""
+    from .dump_book_frames import name_info, squash
+
+    name = name_info(file_name or "")
+    key = squash(name.norm)
+    return key if len(name.words) >= MIN_NAME_WORDS and len(key) >= MIN_NAME_LETTERS else ""
 
 
 def forget() -> None:
@@ -117,11 +160,21 @@ def known_language(comic: Comic) -> bool:
     return bool(comic.language) and comic.language_source != DEFAULT_LANGUAGE
 
 
+def languages_differ(a: Comic, b: Comic, *, one_name: bool = False) -> bool:
+    """Two known languages, not the same. ``one_name``: the files have the same name, which is more than a language
+    read from it or a MOBI's "en" says (``_weak_language``)."""
+    if a.language == b.language or not known_language(a) or not known_language(b):
+        return False
+    return not (one_name and (_weak_language(a) or _weak_language(b)))
+
+
+def _weak_language(comic: Comic) -> bool:
+    return comic.language_source in NAME_LANGUAGES or (comic.language_source, comic.language) == CONVERTER_LANGUAGE
+
+
 # --- the Dump side ------------------------------------------------------------------------------------------------
 
 def _edited(item: OrganizeItem) -> set[str]:
-    import json
-
     try:
         return set(json.loads(item.edited_json or "[]"))
     except ValueError:
@@ -201,7 +254,7 @@ def _same_author(db: Session, wanted: str, book: Comic) -> bool:
     theirs = {author_key(n) for n in book_names(book)} - {""}
     if not key or not theirs:
         return False
-    if key in theirs:
+    if authors_meet([key], theirs):
         return True
     ids = _author_entities(db, theirs | {key})
     return ids.get(key) is not None and ids.get(key) in {ids.get(k) for k in theirs}
@@ -219,41 +272,100 @@ def _room(db: Session, book: Comic, comic: Comic) -> tuple[str, bool, int]:
 
 def match(db: Session, item: OrganizeItem | None, comic: Comic) -> BookMatch | None:
     """The library book this Dump file is (another format or another quality of it), or None. Database only."""
-    from .book_duplicates import other_edition, same_isbn
-    from .isbn import alternates
-    from .isbn_lookup import fold_title
-    from .library import other_language
-
     library = _eligible(db, item, comic)
     if library is None:
         return None
-    edited = _edited(item)
-    by_isbn, by_title = _index(db, library.id)
-
-    def usable(cid: int) -> Comic | None:
-        book = db.get(Comic, cid)
-        if book is None or book.id == comic.id or book.book_id is not None or book.missing or book.trashed:
-            return None
-        return None if other_language(book, comic) and known_language(book) and known_language(comic) else book
-
-    hit: tuple[Comic, str] | None = None
+    edited, files = _edited(item), _index(db, library.id)
+    found = None
     if not edited & {"title", "author"}:  # a typed title or author: the user's book, the ISBN alone does not join
-        for cid in sorted({cid for v in {comic.isbn, *alternates(comic)} - {None, ""} for cid in by_isbn.get(v, [])}):
-            if (book := usable(cid)) is not None and same_isbn(comic, book):
-                hit = (book, BY_ISBN)
-                break
-    if hit is None:
-        for title, author in dump_pairs(item, comic, edited):
-            for cid in by_title.get(fold_title(title), []):
-                book = usable(cid)
-                if book is None or other_edition(comic, book) or not _same_author(db, author, book):
-                    continue
-                if hit is None or book.id < hit[0].id:
-                    hit = (book, BY_TITLE)
-    if hit is None:
+        found = _match_isbn(db, item, comic, files)
+    found = found or _match_title(db, item, comic, files, edited)
+    if found is None and not edited & {"title", "author", "series", "number"}:
+        found = _match_name(db, item, comic, files)
+    if found is None:
         return None
-    joins, room, versions = _room(db, hit[0], comic)
-    return BookMatch(book=hit[0], how=hit[1], joins=joins, room=room, versions=versions)
+    book, how = found
+    joins, room, versions = _room(db, book, comic)
+    return BookMatch(book=book, how=how, joins=joins, room=room, versions=versions)
+
+
+def _book_of(db: Session, comic: Comic, file_id: int) -> tuple[Comic, Comic] | None:
+    """(the library file, the book it belongs to), or None when it is no candidate for ``comic``."""
+    file = db.get(Comic, file_id)
+    book = db.get(Comic, file.book_id) if file is not None and file.book_id else file
+    if file is None or book is None or comic.id in (file.id, book.id) or file.missing or file.trashed \
+            or book.missing or book.trashed:
+        return None
+    one_name = bool(name := _name_key(comic.original_name or comic.file_name)) \
+        and name in (_name_key(file.file_name), _name_key(file.original_name))
+    return None if languages_differ(file, comic, one_name=one_name) else (file, book)
+
+
+def _fits(db: Session, item: OrganizeItem, comic: Comic, file: Comic, book: Comic, title: str | None = None) -> bool:
+    """Nothing says ``comic`` (its title read as ``title``) is another edition or volume than the book's ``file``;
+    nor may the book have a file of the same type that is another edition."""
+    from .book_versions import by_family, family, files_of
+
+    if other_edition(comic, file) or other_volume(place_of(comic, item, title=title), place_of(book, also=(file,))):
+        return False
+    return not any(other_edition(comic, own) for own in by_family(files_of(db, book)).get(family(comic), []))
+
+
+def _nearest(comic: Comic, hits: list[tuple[Comic, Comic]]) -> Comic | None:
+    """Several books fit: the one whose file has a neighbouring ISBN, then the nearest year, then the oldest row."""
+    def key(hit: tuple[Comic, Comic]):
+        file, book = hit
+        years = abs(comic.year - file.year) if comic.year and file.year else 0
+        return not neighbours(comic.isbn, file.isbn), years, book.id
+
+    return min(hits, key=key)[1] if hits else None
+
+
+def _match_isbn(db: Session, item: OrganizeItem, comic: Comic, files: _Files) -> tuple[Comic, str] | None:
+    from .isbn import alternates
+
+    ids = {cid for v in {comic.isbn, *alternates(comic)} - {None, ""} for cid in files.isbn.get(v, [])}
+    for cid in sorted(ids):
+        if (hit := _book_of(db, comic, cid)) is None or not meets_by_isbn(comic, hit[0]):
+            continue
+        file, book = hit
+        if comic.isbn == file.isbn:
+            if not other_volume(place_of(comic, item), place_of(book, also=(file,))):
+                return book, BY_ISBN
+        elif _fits(db, item, comic, file, book):
+            return book, BY_ISBN
+    return None
+
+
+def _match_title(db: Session, item: OrganizeItem, comic: Comic, files: _Files,
+                 edited: set[str]) -> tuple[Comic, str] | None:
+    hits: dict[int, tuple[Comic, Comic]] = {}
+    for title, author in dump_pairs(item, comic, edited):
+        for cid in files.title.get(_folded(title), []):
+            if cid in hits or (hit := _book_of(db, comic, cid)) is None:
+                continue
+            file, book = hit
+            if (_same_author(db, author, file) or _same_author(db, author, book)) \
+                    and _fits(db, item, comic, file, book, title):
+                hits[cid] = hit
+    book = _nearest(comic, list(hits.values()))
+    return (book, BY_TITLE) if book is not None else None
+
+
+def _match_name(db: Session, item: OrganizeItem, comic: Comic, files: _Files) -> tuple[Comic, str] | None:
+    """A file that arrives alone, by its name: another file type of the very same name."""
+    from .book_versions import family
+
+    hits = []
+    keys = {_name_key(comic.original_name), _name_key(comic.file_name)} - {""}
+    for cid in sorted({cid for key in keys for cid in files.name.get(key, [])}):
+        if (hit := _book_of(db, comic, cid)) is None or family(hit[0]) == family(comic):
+            continue
+        if not strangers(_author_keys(comic), _author_keys(hit[0]), arrived_as(comic).words) \
+                and _fits(db, item, comic, *hit):
+            hits.append(hit)
+    book = _nearest(comic, hits)
+    return (book, BY_NAME) if book is not None else None
 
 
 # --- what the proposal, the card and the accept take from it ------------------------------------------------------
@@ -382,14 +494,15 @@ def joins_on_accept(db: Session, item: OrganizeItem, comic: Comic) -> Comic | No
 
 def join(db: Session, comic: Comic, book: Comic) -> bool:
     """After the accept's move: ``comic`` becomes another format of ``book`` (``book_files.link``: locked, in the
-    sidecars). Language and authors the file lacks are the book's. False (logged) when it cannot: the book is gone,
-    or it has 3 formats meanwhile; the file stays a book of its own."""
+    sidecars). The language (when the file has none, or only a weak guess) and the authors the file lacks are the
+    book's. False (logged) when it cannot: the book is gone, or it has no room for another file meanwhile; the file
+    stays a book of its own."""
     from . import book_files
 
     if book.missing or book.trashed or book.book_id is not None:
         log.info("Accept of %s: the book %s is gone, kept as a book of its own", comic.file_name, book.id)
         return False
-    if not known_language(comic) and known_language(book):
+    if known_language(book) and (not known_language(comic) or _weak_language(comic) and not _weak_language(book)):
         comic.language, comic.language_source = book.language, book.language_source
     if comic.creators_json in (None, "", "{}") and book.creators_json:
         comic.creators_json = book.creators_json
@@ -427,26 +540,43 @@ def _titles_of(own: str | None, named: str | None) -> tuple[frozenset[str], froz
     """(the titles folded with the parts before a subtitle, the whole titles folded) of these two titles."""
     import re
 
-    from .isbn_lookup import fold_title
-
     out: set[str] = set()
     for title in (own, named):
         if title:
-            out.add(fold_title(title))
-            out.add(fold_title(re.split(r"\s*(?::|\s-\s|\s–\s| _ )\s*", title, maxsplit=1)[0]))
-    full = {t for t in (fold_title(own), fold_title(named)) if len(t) >= 3}
+            out.add(_folded(title))
+            out.add(_folded(re.split(r"\s*(?::|\s-\s|\s–\s| _ )\s*", title, maxsplit=1)[0]))
+    full = {t for t in (_folded(own), _folded(named)) if len(t) >= 3}
     return frozenset(t for t in out if len(t) >= 3), frozenset(full)
 
 
-def _fold_titles(comic: Comic) -> set[str]:
-    """The book's title folded, and its part before a subtitle ("The Glass Harbour: the Life of ..." -> also "the glass
-    harbour"); its title read from the file name too (an Anna's Archive name)."""
-    return set(_titles_of(comic.title, _named(comic.file_name or "")[0])[0])
+def titles_of_file(comic: Comic) -> tuple[frozenset[str], frozenset[str]]:
+    """(titles, whole titles) of a book file, folded: its own title and the one its file name gives, the first also as
+    their parts before a subtitle ("The Glass Harbour: the Life of ..." -> also "the glass harbour").
+
+    "Winter Gardens - Mary Zorn" may be read either way round, so a title that is one of the file's authors is no
+    title. The name's title counts next to the file's own only when it says the same (one begins with the other, or
+    they share half of the words), or when the name is made of fields (an Anna's Archive name)."""
+    return _file_titles(comic.title, comic.file_name or "", comic.creators_json)
 
 
-def _full_titles(comic: Comic) -> set[str]:
-    """The book's whole titles folded (its own, the one its file name gives), without the cut before a subtitle."""
-    return set(_titles_of(comic.title, _named(comic.file_name or "")[0])[1])
+@functools.lru_cache(maxsize=50_000)
+def _file_titles(own: str | None, file_name: str, creators_json: str | None) \
+        -> tuple[frozenset[str], frozenset[str]]:
+    from .authors import author_key
+    from .books import _annas_archive, file_stem
+
+    named = _named(file_name)[0]
+    if own and named:
+        authors, a, b = _author_keys_of(creators_json), _folded(own), _folded(named)
+        if author_key(named) in authors:
+            named = None
+        elif author_key(own) in authors:
+            own = None
+        elif not (a.startswith(b) or b.startswith(a)):
+            mine, theirs = set(a.split()), set(b.split())
+            if len(mine & theirs) * 2 < min(len(mine), len(theirs)) and _annas_archive(file_stem(file_name)) is None:
+                named = None
+    return _titles_of(own, named)
 
 
 def titles_meet(mine: set[str], my_full: set[str], theirs: set[str], their_full: set[str]) -> bool:
@@ -483,24 +613,20 @@ def _author_keys(comic: Comic) -> list[str]:
 def same_book_formats(comic: Comic, other: Comic) -> bool:
     """0.79 (e.g. an EPUB and a PDF from Anna's Archive, names differing in the md5 and metadata):
     two Dump files of other types that are one book, though their names differ: the same title (folded; or the part
-    before a subtitle) AND either a shared ISBN (the file's or the name's) or the main author of one among the other's
-    authors. A title is always needed (a box set shares an ISBN with its volumes); a whole title, never
+    before a subtitle) AND either a shared ISBN (the file's or the name's) or an author of both. A title is always needed (a box set shares an ISBN with its volumes); a whole title, never
     only the parts before a subtitle (``titles_meet``)."""
-    if comic.file_ext == other.file_ext or not titles_meet(_fold_titles(comic), _full_titles(comic),
-                                                           _fold_titles(other), _full_titles(other)):
+    if comic.file_ext == other.file_ext or not titles_meet(*titles_of_file(comic), *titles_of_file(other)):
         return False
-    if _isbns(comic) & _isbns(other):
-        return True
-    mine, theirs = _author_keys(comic), _author_keys(other)
-    return bool(mine and theirs and (mine[0] in theirs or theirs[0] in mine))
+    return bool(_isbns(comic) & _isbns(other)) or authors_meet(_author_keys(comic), _author_keys(other))
 
 
 def format_siblings(db: Session, comic: Comic, item: OrganizeItem | None = None) \
         -> list[tuple[Comic, OrganizeItem | None]]:
     """The other formats of a Dump book: e-book files of the same name (any case; or a name
     ``dump_book_frames.same_name`` says is this book's) and another type in its folder, and (0.79) Dump books of another
-    type with another name that ``same_book_formats`` says are this book; never an attachment (ZIP, MP3, ...), a trashed
-    or missing file, a file already linked to a book, or a file of another known language."""
+    type with another name that ``same_book_formats`` says are this book and that are no other edition or volume by
+    their files (what the user typed on one card is followed by the others); never an attachment (ZIP, MP3, ...), a
+    trashed or missing file, a file already linked to a book, or a file of another known language."""
     import re
 
     from sqlalchemy import or_
@@ -533,11 +659,14 @@ def format_siblings(db: Session, comic: Comic, item: OrganizeItem | None = None)
     if terms:
         seen = {c.id for c, _ in out}
         for c, it in db.execute(base.where(or_(*terms)).limit(200)).all():
-            if c.id not in seen and file_stem(c.file_name).casefold() != stem and same_book_formats(comic, c):
+            if c.id not in seen and file_stem(c.file_name).casefold() != stem and same_book_formats(comic, c) \
+                    and not other_edition(comic, c) and not volumes_differ(comic, c):
                 seen.add(c.id)
                 out.append((c, it))
+    mine = _name_key(comic.file_name)
     return [(c, it) for c, it in out if not is_attachment_type(c.file_name)
-            and not (known_language(comic) and known_language(c) and comic.language != c.language)]
+            and not languages_differ(comic, c, one_name=file_stem(c.file_name).casefold() == stem
+                                     or bool(mine) and mine == _name_key(c.file_name))]
 
 
 def _owner_named(comic: Comic, item: OrganizeItem | None) -> bool:

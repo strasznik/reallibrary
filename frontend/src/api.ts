@@ -967,7 +967,7 @@ export interface DumpLibraryBook {
   joins: "format" | "version";
   /** one more format (or version) fits the book (at most 3) */
   room: boolean;
-  how: "isbn" | "title";
+  how: "isbn" | "title" | "name";
 }
 
 export interface DumpItem {

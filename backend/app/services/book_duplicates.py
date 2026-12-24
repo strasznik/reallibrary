@@ -14,7 +14,8 @@ Copies of the same bytes are found already by the comic detection ("identical").
   them, nothing is ticked and "Keep the best" keeps every copy (``EDITION``); the user may still tick one by hand.
 
 What is never a duplicate: the same book's other formats and attachments (rows with ``book_id``, left out like for
-comics), and copies of another file type family (an EPUB and a PDF of one title are two formats of one book that
+comics), another volume (``book_identity.volumes_differ``: volumes may share their set's ISBN, or the cycle's name as
+their title), and copies of another file type family (an EPUB and a PDF of one title are two formats of one book that
 should be linked, not trashed: ``family``). The language rules of the comic duplicates hold (another language stays).
 A book row that carries other formats or attachments is never trashed from here (``has_children``).
 
@@ -74,9 +75,12 @@ def _isbns(comic: Comic) -> tuple[str | None, set[str]]:
 
 
 def same_isbn(a: Comic, b: Comic) -> bool:
+    """One ISBN names both; never two volumes, which may both carry the ISBN of their set."""
+    from .book_identity import volumes_differ
+
     pa, aa = _isbns(a)
     pb, ab = _isbns(b)
-    return bool((pa and (pa == pb or pa in ab)) or (pb and pb in aa))
+    return bool((pa and (pa == pb or pa in ab)) or (pb and pb in aa)) and not volumes_differ(a, b)
 
 
 def author_ids(db: Session | None, comics: list[Comic]) -> dict[str, int]:
@@ -154,6 +158,8 @@ def _components(ids: list[int], linked) -> list[list[int]]:
 def find(comics: list[Comic], grouped_pairs: set[frozenset[int]]) -> list[tuple[str, list[int]]]:
     """The book groups among ``comics`` (the duplicate detection's list), skipping sets already grouped by a comic
     reason (``grouped_pairs``, updated)."""
+    from .book_identity import volumes_differ
+
     books = [c for c in comics if is_book_row(c)]
     by_id = {c.id: c for c in books}
     out: list[tuple[str, list[int]]] = []
@@ -185,10 +191,9 @@ def find(comics: list[Comic], grouped_pairs: set[frozenset[int]]) -> list[tuple[
         for c in members:
             if (key := identity(c, authors)) is not None:
                 by_identity[key].append(c.id)
-        for ids in by_identity.values():
-            if len(ids) < 2:
-                continue
-            ids.sort()
+        volumes = [ids for one_title in by_identity.values() for ids in
+                   _components(sorted(one_title), lambda a, b: not volumes_differ(by_id[a], by_id[b]))]
+        for ids in volumes:
             same = _components(ids, lambda a, b: not other_edition(by_id[a], by_id[b])
                                and similar_size(by_id[a], by_id[b]))
             for group in same:

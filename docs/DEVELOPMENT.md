@@ -154,6 +154,10 @@ files together and prefer adding a type to renaming one.
 Collection"). A line belongs there when its books regularly pass 450 pages and are sold as paperbacks; leave out words
 that ordinary series names use.
 
+`number_words.json` holds the numbers that book titles and file names write as words ("Book Two", "część druga"): the
+words that stand next to such a number (`units`) and the words per number, in any language. A number word counts only
+next to a unit, so a common word ("first") does no harm; a unit must not be an ordinary word in front of a number.
+
 ### Magazine titles
 
 `magazine_titles.json` holds the periodicals the Dump knows (`services/magazines.py`). A title there needs an issue

@@ -517,9 +517,13 @@ AUTO_REASONS = ("book_isbn", "book_title", "book_edition")
 
 def same_book(a: Comic, b: Comic, authors: dict[str, int] | None = None) -> bool:
     """One book: the same primary ISBN; two different primary ISBNs never; else the same title and author (0.56
-    ``identity``) and nothing saying they are other editions (years, printed page counts)."""
+    ``identity``) and nothing saying they are other editions (years, printed page counts). Never two volumes, whatever
+    they share: a set's ISBN, the cycle's name as the title."""
     from .book_duplicates import PAGES_CLOSE, identity, other_edition
+    from .book_identity import volumes_differ
 
+    if volumes_differ(a, b):
+        return False
     if a.isbn and b.isbn:
         return a.isbn == b.isbn
     key = identity(a, authors)

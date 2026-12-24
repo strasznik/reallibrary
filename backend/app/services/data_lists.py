@@ -40,7 +40,7 @@ class Spec:
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
     # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
-    # (magazine_titles: titles with a flag, codes, publishers)
+    # (magazine_titles: titles with a flag, codes, publishers), "numbers" (number_words: units, words per number)
     shape: str = "words"
 
 
@@ -66,6 +66,8 @@ SPECS: dict[str, Spec] = {
     "collection_lines": Spec("collection_lines.json", None, "lower"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
+    # "Book Two", "część druga" in the names of books (services/dump_book_frames.py)
+    "number_words": Spec("number_words.json", None, "lower", "numbers"),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
@@ -118,6 +120,8 @@ def _parse(spec: Spec, data) -> object:
         return _publishers(spec, data.get("publishers"))
     if spec.shape == "magazines":
         return _magazines(spec, data)
+    if spec.shape == "numbers":
+        return _number_words(spec, data)
     if spec.shape == "universes":
         from .universe_tags import ListError, parse
 
@@ -179,6 +183,27 @@ def _magazines(spec: Spec, data: dict) -> MagazineTable:
             raise _problem(spec, f"code {code!r} must be 2 to 4 lower-case letters and name one of the titles")
     return MagazineTable(tuple((n, bool(item.get("specials"))) for n, item in zip(names, items)), dict(codes),
                          _strings(spec, data.get("publishers"), "publishers"))
+
+
+@dataclass(frozen=True)
+class NumberWords:
+    units: tuple[str, ...]  # "book", "tom": a number word counts next to one of them only
+    numbers: dict[str, int]  # "two", "druga" -> 2
+
+
+def _number_words(spec: Spec, data: dict) -> NumberWords:
+    """The words of a volume's number: one meaning per word."""
+    units = _strings(spec, data.get("units"), "units")
+    table = data.get("numbers")
+    if not isinstance(table, dict) or not table or not all(n.isdecimal() and int(n) for n in table):
+        raise _problem(spec, "'numbers' must be an object (number: its words)")
+    numbers: dict[str, int] = {}
+    for number, words in table.items():
+        for word in _strings(spec, words, f"numbers.{number}"):
+            if word in numbers or word in units:
+                raise _problem(spec, f"'numbers.{number}': {word!r} has another meaning already")
+            numbers[word] = int(number)
+    return NumberWords(units, numbers)
 
 
 def _unique_keys(spec: Spec, values) -> tuple[str, ...]:

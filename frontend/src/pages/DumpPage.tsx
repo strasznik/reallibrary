@@ -1178,7 +1178,7 @@ export default function DumpPage() {
                 </Link>{" "}
                 ({item.library_book.book_format}) {t("as the {format} format", { format: item.library_book.format })}{" "}
                 <span className="muted">
-                  · {item.library_book.how === "isbn" ? t("same ISBN") : t("same title and author")}
+                  · {{ isbn: t("same ISBN"), title: t("same title and author"), name: t("same file name") }[item.library_book.how]}
                 </span>
                 {!item.library_book.room && (
                   <div className="muted">{t("That book already has 4 formats: accepted, this file becomes a book of its own.")}</div>

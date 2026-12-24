@@ -3480,6 +3480,7 @@ export const pl: Record<string, string> = {
   "as the {format} format": "jako format {format}",
   "same ISBN": "ten sam ISBN",
   "same title and author": "ten sam tytuł i autor",
+  "same file name": "ta sama nazwa pliku",
   "That book already has 4 formats: accepted, this file becomes a book of its own.": "Ta książka ma już 4 formaty: po akceptacji ten plik będzie osobną książką.",
   "{n} of at most 3 quality versions of this format": "{n} z najwyżej 3 wersji jakości tego formatu",
   "Add it as another quality version of that book, or accept it as a book of its own (a duplicate to decide on the Duplicates page).": "Dodaj ją jako inną wersję jakości tej książki albo zaakceptuj jako osobną książkę (duplikat do rozstrzygnięcia na stronie Duplikaty).",

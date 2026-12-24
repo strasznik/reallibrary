@@ -99,6 +99,9 @@ def _broken(tmp_path: Path, name: str, content: str) -> Path:
                                    "shops": ["UNKNOWN!"]}), "the same name"),
     ("non_publishers", json.dumps({"_about": "x", "placeholders": []}), "'self_publishing' is missing"),
     ("publisher_aliases", json.dumps({"_about": "x", "publishers": [{"name": "Zq"}]}), "'source'"),
+    ("number_words", json.dumps({"_about": "x", "units": ["book"], "numbers": ["one"]}), "'numbers' must be an object"),
+    ("number_words", json.dumps({"_about": "x", "units": ["book"], "numbers": {"1": ["one"], "2": ["two", "ONE"]}}),
+     "'one' has another meaning"),
 ])
 def test_a_broken_file_stops_the_start_with_its_name(tmp_path, name, content, message):
     folder = _broken(tmp_path, name, content)

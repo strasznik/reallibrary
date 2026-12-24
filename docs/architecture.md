@@ -183,7 +183,8 @@ Books:
   with book naming.
 - `services/book_files.py` (one book, several files: other formats and attachments point at the book's row via
   `Comic.book_id`), `book_versions.py` + `book_quality.py` (quality versions per format family; the served version
-  is the user's pick, else the best score), `book_duplicates.py` (ISBN / title / edition groups; editions are never
+  is the user's pick, else the best score), `book_identity.py` (what keeps two book files apart: another edition or
+  volume; an ISBN or author in common), `book_duplicates.py` (ISBN / title / edition groups; editions are never
   one book), `book_pages.py` (real pages vs EPUB chapters vs estimated pages from the text length; never compare
   them with each other), `book_titles.py` (clean titles from shop slugs, `SHOP_SUFFIXES`, Anna's-Archive-style names;
   cycles), `book_file_names.py` (tidy also renames Books files, logged with undo), `book_authors.py` +
