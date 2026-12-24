@@ -361,13 +361,14 @@ def magazine_votes(comic: Comic, path: Path) -> list[Vote]:
     from . import magazines
     from .data_lists import shipped
     from .filename_parser import series_key
-    from .text_pdf import _magazine_name
+    from .text_pdf import pictures_only
 
-    guess = magazines.detect(comic, generic=(comic.file_ext or path.suffix).lower() not in COMIC_ARCHIVE_EXTS)
+    pictures = pictures_only(comic)
+    guess = magazines.detect(comic, pictures=pictures)
     if magazines.by_title(guess) or (guess is not None and guess.always):
         return [Vote("name", KIND_MAGAZINE, STRONG, MAGAZINE_TITLE)]
     out = []
-    if guess is not None or _magazine_name(path.name):
+    if guess is not None or magazines.issue_name(path.name, pictures=pictures):
         out.append(Vote("name", KIND_MAGAZINE, WEAK, NAME_MAGAZINE))
     if (stored(comic).get("issn") or comic.issn) and not comic.isbn:
         out.append(Vote("issn", KIND_MAGAZINE, WEAK, ISSN))
@@ -390,7 +391,7 @@ def _weigh(comic: Comic, found: list[Vote], own: list[Vote]) -> list[Vote]:
     from . import magazines
 
     others = [v for v in found if v.strength == STRONG and v.kind not in (None, KIND_MAGAZINE)]
-    guess = magazines.detect(comic, generic=(comic.file_ext or "") not in COMIC_ARCHIVE_EXTS) if others else None
+    guess = magazines.detect(comic) if others else None
     if guess is not None and guess.always:
         return [replace(v, strength=WEAK) if v in others else v for v in found] + own
     if any(v.source in ("isbn", "comicvine") for v in others):

@@ -21,14 +21,14 @@ from tests.test_trash_and_dump import import_file, libs  # noqa: F401 (fixture)
 LINE = "The quiet harbour town woke slowly under a pale and patient sky."  # 64 characters
 
 
-def _pdf(path: Path, pages: list[tuple[int, int]], marker: str = "", full: bool = False) -> Path:
+def _pdf(path: Path, pages: list[tuple[int, int]], marker: str = "", full: bool = False, shade: int = 0x80) -> Path:
     """A PDF with, per page, (lines of text, image objects drawn): a real text layer (Helvetica) and tiny
-    grey image XObjects; ``full``: under the text lies a picture of the whole page."""
+    image XObjects of one ``shade`` (grey); ``full``: under the text lies a picture of the whole page."""
     objs: list[bytes] = [b"<< /Type /Catalog /Pages 2 0 R >>", b""]
     font_id, image_id = 3, 4
     objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
     objs.append(b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray "
-                b"/BitsPerComponent 8 /Length 1 >>\nstream\n\x80\nendstream")
+                b"/BitsPerComponent 8 /Length 1 >>\nstream\n" + bytes([shade]) + b"\nendstream")
     kids = []
     for lines, images in pages:
         ops = ["q 420 0 0 800 0 0 cm /Im1 Do Q"] if full else []
