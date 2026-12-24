@@ -98,6 +98,7 @@ def test_a_new_look_that_says_the_same_is_no_change(client, libs):  # noqa: F811
             organizer.propose(db, db.get(OrganizeItem, i).comic)
     answer = _accept(client, ids[1:], cards)
     assert answer["queued"] == 2 and "changed" not in answer
+    _move(answer["job_id"])
 
 
 def test_an_accept_that_says_nothing_about_the_cards_is_not_compared(client, libs):  # noqa: F811
@@ -117,7 +118,9 @@ def test_the_users_own_edit_gives_the_card_a_new_look(client, libs):  # noqa: F8
     card = client.patch(f"/api/dump/items/{item_id}", json={"title": "Night"}, headers=H).json()
     assert card["shown"] and card["shown"] != old["shown"]
     assert _shown(client)[item_id]["shown"] == card["shown"]
-    assert _accept(client, [item_id], {item_id: card})["queued"] == 1
+    answer = _accept(client, [item_id], {item_id: card})
+    assert answer["queued"] == 1 and "changed" not in answer
+    _move(answer["job_id"])
 
 
 def test_a_card_with_an_edit_still_waiting_is_not_compared(client, libs):  # noqa: F811
@@ -127,6 +130,10 @@ def test_a_card_with_an_edit_still_waiting_is_not_compared(client, libs):  # noq
         db.commit()
     card = _shown(client)[item_id]
     assert card["pending"] and card["title"] == "Night" and card["shown"] is None
+    with session_scope() as db:
+        dump_actions.apply_pending(db)
+    card = _shown(client)[item_id]
+    assert not card["pending"] and card["title"] == "Night" and card["shown"]
 
 
 def test_every_value_the_accept_files_counts():
