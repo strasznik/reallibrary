@@ -20,6 +20,7 @@ from .. import jobs
 from ..db import get_db
 from ..models import User, utcnow
 from ..security import require_admin
+from ..services import video_names
 from ..services import video_subtitles as subs_svc
 from ..services import video_youtube as svc
 from ..services import videos as videos_svc
@@ -64,7 +65,7 @@ def lookup(course_id: PathId, body: LookupIn, db: Session = Depends(get_db), use
     x = _pick(c, body.idx, key=body.key)
     lesson_s = x.duration_s or 0.0
     name = x.rel_path.rsplit("/", 1)[-1]
-    course_title, lesson_title = c.title or "", svc.search_title(name) or x.title or ""
+    course_title, lesson_title = video_names.course_title(c.title or ""), svc.clean_title(x.title)
     db.commit()  # nothing open while YouTube answers (seconds)
     if not svc.available():
         raise HTTPException(400, svc.NOT_INSTALLED)

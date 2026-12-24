@@ -5,9 +5,9 @@ their subtitles. How:
 
 * A lesson whose file name carries a YouTube id in one of yt-dlp's usual forms is matched directly (``name_id``):
   "Title [dQw4w9WgXcQ].mp4" (``bracket``), "Title-dQw4w9WgXcQ.mp4" (``dash``), "dQw4w9WgXcQ.mp4" (``stem``). An id is
-  11 characters of [A-Za-z0-9_-]; the dash and whole-stem forms also need an id-like text (``id_like``: a digit, or
-  upper and lower case mixed inside it), so "Programming.mp4" or "Intro-to-Programming.mp4" are no ids. The id is then
-  confirmed by YouTube's metadata: the length must be close to the lesson's (``name_confirmed``).
+  11 characters of [A-Za-z0-9_-]; the dash and whole-stem forms also need an id-like text (``video_names.id_like``: a
+  digit, or upper and lower case mixed inside it, and no words), so "Programming.mp4" or "Intro-to-Programming.mp4" are
+  no ids. The id is then confirmed by YouTube's metadata: the length must be close to the lesson's (``name_confirmed``).
 * Without an id: YouTube is searched by the lesson's title (course title + lesson title, then the lesson title alone),
   up to ``SEARCH_RESULTS`` hits are shown (title, channel, length, thumbnail), the one whose length is within
   ``DURATION_MATCH_S`` of the file is preselected (``rank``). Nothing is downloaded until the user confirms.
@@ -54,7 +54,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import VideoCourse, VideoYoutubeMatch, utcnow
-from . import video_subtitles as vs
+from . import video_names, video_subtitles as vs
+from .video_names import ID_RE
 
 log = logging.getLogger(__name__)
 
@@ -69,9 +70,6 @@ SOURCE_TRANSLATED = "youtube_translated"
 # a worse one, a worse one by a better one only with "overwrite"
 RANK = {SOURCE_AUTHOR: 3, SOURCE_AUTO: 2, SOURCE_TRANSLATED: 1}
 MATCH_SOURCES = frozenset({"name", "search", "link"})
-ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
-_BRACKET = re.compile(r"\[([A-Za-z0-9_-]{11})\]$")
-_DASH = re.compile(r"-([A-Za-z0-9_-]{11})$")
 SEARCH_RESULTS = 5  # shown to the user
 SEARCH_FETCH = 8  # asked of YouTube per query (ranked by length, the best SEARCH_RESULTS shown)
 DURATION_MATCH_S = 2.0  # a search hit this close to the file's length is preselected
@@ -128,34 +126,15 @@ class Stopped(Exception):
 
 # --- ids --------------------------------------------------------------------------------------------------------------
 
-def id_like(text: str) -> bool:
-    """An 11-character text that looks like a YouTube id, not a word: a digit, or upper and lower case mixed inside
-    it (not just a capital first letter). "Programming", "INTRODUCTIO", "o-the-cours" are not."""
-    if not ID_RE.match(text):
-        return False
-    if any(ch.isdecimal() for ch in text):
-        return True
-    letters = [ch for ch in text if ch.isalpha()]
-    upper_inside = any(ch.isupper() for ch in letters[1:])
-    lower = any(ch.islower() for ch in letters)
-    return upper_inside and lower
-
-
 def name_id(file_name: str) -> tuple[str, str] | None:
     """(id, form) of a YouTube id in a lesson's file name, in yt-dlp's usual forms: "Title [ID].ext" ("bracket"),
-    "Title-ID.ext" ("dash"), "ID.ext" ("stem"); None otherwise. The dash and stem forms need ``id_like``."""
-    stem = PurePosixPath(file_name).stem.strip()
-    m = _BRACKET.search(stem)
-    if m:
-        return m.group(1), "bracket"
-    if ID_RE.match(stem) and id_like(stem):
-        return stem, "stem"
-    m = _DASH.search(stem)
-    if m and len(stem) > 12 and id_like(m.group(1)):
-        return m.group(1), "dash"
-    return None
+    "Title-ID.ext" ("dash"), "ID.ext" ("stem"); None otherwise (``video_names.split_id``)."""
+    found = video_names.split_id(PurePosixPath(file_name).stem, any_bracket=True)
+    return found[1:] if found is not None else None
 
 
+# paths of an embedded player that are 11 characters long and no video
+NO_VIDEO_IDS = frozenset({"videoseries", "live_stream"})
 _LINK_PATTERNS = (
     re.compile(r"(?:^|//)(?:www\.|m\.|music\.)?youtube(?:-nocookie)?\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/|v/)"
                r"([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])"),
@@ -170,7 +149,7 @@ def parse_link(text: str) -> str | None:
         return raw
     for pattern in _LINK_PATTERNS:
         m = pattern.search(raw)
-        if m:
+        if m and m.group(1) not in NO_VIDEO_IDS:
             return m.group(1)
     return None
 
@@ -228,26 +207,14 @@ def rank(results: list[dict], lesson_s: float) -> tuple[list[dict], str | None]:
     return top, pick
 
 
-_LEAD_NUMBER = re.compile(r"^\s*(?:\d+[\s._)\-:]*)+")
-
-
 def clean_title(text: str) -> str:
-    """A lesson's title for a search: an id in brackets, the file type and a leading number ("01 - ") taken off."""
-    t = re.sub(r"\[[A-Za-z0-9_-]{11}\]", " ", str(text or ""))
-    t = _LEAD_NUMBER.sub("", t)
-    t = t.replace("_", " ")
-    return " ".join(t.split())[:MAX_QUERY]
-
-
-def search_title(file_name: str) -> str:
-    """A lesson's search words from its file name: the stem without a YouTube id in yt-dlp's forms, then
-    ``clean_title``."""
-    stem = PurePosixPath(file_name).stem
-    found = name_id(file_name)
-    if found is not None:
-        vid, form = found
-        stem = stem[: -len(vid) - (2 if form == "bracket" else 1)] if form != "stem" else ""
-    return clean_title(stem)
+    """A lesson's title as search words: without a YouTube id, the technical end of a file's name and the number that
+    orders it; "" when nothing else is left."""
+    t = video_names.file_title(video_names.tidy(str(text or "")))
+    if video_names.id_like(t):
+        return ""
+    t = re.sub(r"\[([A-Za-z0-9_-]{11})\]", lambda m: " " if video_names.id_like(m.group(1)) else m.group(0), t)
+    return " ".join(video_names.without_order_number(video_names.strip_tail(t)).split())[:MAX_QUERY]
 
 
 def queries(course_title: str, lesson_title: str) -> list[str]:

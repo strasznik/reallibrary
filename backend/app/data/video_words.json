@@ -1,0 +1,69 @@
+{
+  "_about": "Words the video course rules know (services/video_names.py, services/video_sub_files.py). 'platforms': places that publish courses, written as the app shows them; 'aliases' are other spellings met in folder names. A platform at the start or the end of a course folder's name ('Udemy - Example Course') is its author, never its title. 'chapter_words': a folder named with one of them and a number ('Section 2', 'Moduł 3') is a chapter of the course above it; lower case, without diacritics. 'extras_folders': folders whose videos are material for exercises or samples, not lessons. 'subtitle_folders': folders beside the lessons that hold their subtitle files. 'languages': a language as it is named in its own tongue or in Polish -> its ISO 639-1 code (the English names and the codes are known to the app already). To propose an addition, open a pull request that changes only this file and say where such names occur, with an invented example (see docs/DEVELOPMENT.md, Contributing data).",
+  "platforms": [
+    {"name": "A Cloud Guru", "aliases": ["ACloudGuru"]},
+    {"name": "CBT Nuggets", "aliases": ["CBTNuggets"]},
+    {"name": "Codecademy"},
+    {"name": "Coursera"},
+    {"name": "CreativeLive"},
+    {"name": "DataCamp"},
+    {"name": "Domestika"},
+    {"name": "ebookpoint"},
+    {"name": "eduweb"},
+    {"name": "edX"},
+    {"name": "egghead", "aliases": ["egghead.io"]},
+    {"name": "Frontend Masters", "aliases": ["FrontendMasters"]},
+    {"name": "FutureLearn"},
+    {"name": "INE"},
+    {"name": "Khan Academy"},
+    {"name": "KodeKloud"},
+    {"name": "Laracasts"},
+    {"name": "LinkedIn Learning", "aliases": ["LinkedIn"]},
+    {"name": "Linux Academy"},
+    {"name": "Lynda", "aliases": ["Lynda.com"]},
+    {"name": "MasterClass"},
+    {"name": "MIT OpenCourseWare", "aliases": ["MIT OCW"]},
+    {"name": "O'Reilly", "aliases": ["OReilly"]},
+    {"name": "Packt", "aliases": ["Packt Publishing", "PacktPub"]},
+    {"name": "Pluralsight"},
+    {"name": "Skillshare"},
+    {"name": "Strefa Kursów", "aliases": ["StrefaKursow"]},
+    {"name": "The Great Courses", "aliases": ["Great Courses", "TTC", "TTC Video", "The Teaching Company"]},
+    {"name": "Treehouse", "aliases": ["Team Treehouse"]},
+    {"name": "Udacity"},
+    {"name": "Udemy"},
+    {"name": "videopoint"},
+    {"name": "Vimeo"},
+    {"name": "YouTube"},
+    {"name": "Zero To Mastery"}
+  ],
+  "chapter_words": [
+    "section", "chapter", "module", "part", "week", "day", "lesson", "unit", "lecture", "disc", "disk", "dvd", "cd",
+    "vol", "volume", "season", "session", "block", "topic", "level", "episode", "ep", "stage", "step",
+    "rozdzial", "modul", "lekcja", "czesc", "cz", "sekcja", "tydzien", "dzien", "sezon", "plyta", "temat", "blok",
+    "poziom", "odcinek", "etap", "krok", "wyklad",
+    "kapitel", "abschnitt", "teil", "woche", "lektion", "tag", "stufe", "folge",
+    "lecon", "chapitre", "partie", "semaine", "niveau",
+    "modulo", "seccion", "capitulo", "parte", "leccion", "semana", "nivel", "secao", "aula", "capitolo", "lezione",
+    "sezione", "settimana",
+    "hoofdstuk", "deel", "les", "kapitola", "lekce", "cast", "tyden", "del", "uke", "vecka", "avsnitt", "luku", "osa",
+    "fejezet", "resz",
+    "глава", "часть", "урок", "модуль", "неделя", "раздел", "розділ", "частина"
+  ],
+  "extras_folders": [
+    "exercise files", "exercise-files", "exercises files", "project files", "source files", "source code",
+    "course materials", "sample", "samples"
+  ],
+  "subtitle_folders": [
+    "subs", "sub", "subtitles", "subtitle", "captions", "caption", "cc", "srt", "vtt", "napisy", "untertitel",
+    "sous-titres", "subtitulos", "legendas", "sottotitoli", "titulky", "ondertitels", "субтитры"
+  ],
+  "languages": {
+    "polski": "pl", "polskie": "pl", "deutsch": "de", "francais": "fr", "espanol": "es", "castellano": "es",
+    "italiano": "it", "portugues": "pt", "nederlands": "nl", "cesky": "cs", "cestina": "cs", "slovencina": "sk",
+    "magyar": "hu", "svenska": "sv", "norsk": "no", "dansk": "da", "suomi": "fi", "turkce": "tr", "romana": "ro",
+    "русский": "ru", "українська": "uk", "日本語": "ja", "中文": "zh", "한국어": "ko",
+    "angielski": "en", "angielskie": "en", "niemiecki": "de", "francuski": "fr", "hiszpanski": "es", "wloski": "it",
+    "rosyjski": "ru", "ukrainski": "uk", "czeski": "cs"
+  }
+}

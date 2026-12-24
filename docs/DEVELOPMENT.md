@@ -154,6 +154,12 @@ files together and prefer adding a type to renaming one.
 Collection"). A line belongs there when its books regularly pass 450 pages and are sold as paperbacks; leave out words
 that ordinary series names use.
 
+`video_words.json` holds what the video course rules know (`services/video_names.py`, `services/video_sub_files.py`):
+course platforms, the words that make a numbered folder a chapter ("Section 2"), the names of folders with exercise
+files and with subtitles, and languages in their own spelling. A platform is a place that publishes courses of many
+teachers, never one teacher or channel. A chapter word must not be a word that courses are named after. Add a row to
+`tests/test_video_names.py` for a name that should and one that should not be caught.
+
 ### Magazine titles
 
 `magazine_titles.json` holds the periodicals the Dump knows (`services/magazines.py`). A title there needs an issue

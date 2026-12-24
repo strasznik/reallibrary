@@ -40,7 +40,7 @@ class Spec:
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
     # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
-    # (magazine_titles: titles with a flag, codes, publishers)
+    # (magazine_titles: titles with a flag, codes, publishers), "video" (video_words: services/video_names.py)
     shape: str = "words"
 
 
@@ -66,6 +66,8 @@ SPECS: dict[str, Spec] = {
     "collection_lines": Spec("collection_lines.json", None, "lower"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
+    # course platforms, chapter words, folder names and languages of video courses (services/video_names.py)
+    "video_words": Spec("video_words.json", None, "keep", "video"),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
@@ -124,6 +126,13 @@ def _parse(spec: Spec, data) -> object:
         try:
             return parse(data.get("universes"))
         except ListError as exc:
+            raise _problem(spec, str(exc)) from None
+    if spec.shape == "video":
+        from .video_names import parse_words
+
+        try:
+            return parse_words(data)
+        except ValueError as exc:
             raise _problem(spec, str(exc)) from None
     if spec.shape == "sections":
         out_words: list[str] = []
