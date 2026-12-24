@@ -15,6 +15,7 @@ from app.models import Audiobook, AudioLink, AudioProgress, AudioTrack, Comic, L
 from app.services import audiobook_merge, audiobooks, scanner
 from app.services.audiobook_known import Known
 from tests.test_audiobooks import _audio_lib, _dump
+from tests.test_scan_unreadable_folder import _unreadable
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -110,7 +111,7 @@ def shelf(libs, monkeypatch):  # noqa: F811
             with pytest.MonkeyPatch.context() as patch, session_scope() as db:
                 if plain:  # the rules of the version before
                     walk = audiobooks._walk
-                    patch.setattr(audiobooks, "_walk", lambda folder, top, units, known=None: walk(folder, top, units))
+                    patch.setattr(audiobooks, "_walk", lambda folder, top, units, known=None, unlisted=None: walk(folder, top, units))
                 stats = scanner.scan_library(db, db.get(Library, self.lib))
                 db.commit()
                 return stats
@@ -390,3 +391,48 @@ def test_the_rows_are_asked_once_per_question(shelf):
         audiobooks.discover(shelf.root, known)
         assert len(known._tracks) <= 3
         assert db.scalar(select(func.count()).select_from(AudioTrack)) >= 9
+
+
+# --- a folder that cannot be listed for a while -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("blind", ["Ferry/CD1", "Ferry/CD2", "Ferry", ""])
+def test_a_disc_that_cannot_be_read_keeps_the_listeners_place(shelf, monkeypatch, blind):
+    """A permission or a share's hiccup: the book stays as it was, and the position with it."""
+    before = shelf.old(*[f"Ferry/CD{d}/{t:02d}.mp3" for d in (1, 2, 3) for t in (1, 2)], "Other/01.mp3")
+    with session_scope() as db:
+        db.get(AudioProgress, (shelf.user, before["Ferry"]["id"])).track = 1
+    before = shelf.rows()
+    assert before["Ferry"]["at"] == ("CD1/02.mp3", 30.0)
+    _tree(shelf.root / "Other", ("02.mp3", 9))
+    with monkeypatch.context() as patch:
+        _unreadable(patch, shelf.root / blind if blind else shelf.root)
+        stats = shelf.scan()
+        assert stats["errors"] == 1 and stats["missing"] == 0
+        during = shelf.rows()
+        assert during["Ferry"] == before["Ferry"]
+        assert during["Other"]["tracks"] == (["01.mp3", "02.mp3"] if blind else ["01.mp3"])  # the others go on
+    shelf.scan()
+    assert shelf.rows()["Ferry"] == before["Ferry"] and len(shelf.rows()["Other"]["tracks"]) == 2
+
+
+def test_an_unreadable_folder_of_no_track_never_holds_a_book_back(shelf, monkeypatch):
+    before = shelf.old("Ferry/01.mp3", "Ferry/02.mp3", "Ferry/Private/notes.txt")
+    _tree(shelf.root / "Ferry", ("03.mp3", 9))
+    _tree(shelf.root / "New", ("01.mp3", 9), "Private/notes.txt")
+    with monkeypatch.context() as patch:
+        _unreadable(patch, shelf.root / "Ferry/Private", shelf.root / "New/Private")
+        assert shelf.scan()["errors"] == 2
+    after = shelf.rows()
+    assert after["Ferry"]["tracks"] == ["01.mp3", "02.mp3", "03.mp3"] and after["Ferry"]["at"] == before["Ferry"]["at"]
+    assert after["New"]["tracks"] == ["01.mp3"]
+
+
+def test_a_stray_file_beside_an_unreadable_book_makes_no_book_of_their_folder(shelf, monkeypatch):
+    before = shelf.old("Nora Vale/Ferry/01.mp3", "Nora Vale/Ferry/02.mp3")
+    _tree(shelf.root / "Nora Vale", ("Stray.mp3", 9))
+    with monkeypatch.context() as patch:
+        _unreadable(patch, shelf.root / "Nora Vale/Ferry")
+        shelf.scan()
+        assert shelf.rows() == before
+    shelf.scan()
+    assert set(shelf.rows()) == {"Nora Vale/Ferry", "Nora Vale/Stray.mp3"}
