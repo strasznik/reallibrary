@@ -15,7 +15,7 @@ from .api import (admin, articles, audiobooks, auth, books, comics, corrections,
                   library_moves, lists, manage, mcp, now_reading, opds, own_files, plans, podcasts, reader, reading,
                   saved_views, setup, video_subtitles, video_youtube, videos, watch_later)
 from .config import APP_NAME, APP_VERSION, get_config
-from .db import create_schema, init_engine, session_scope
+from .db import ReleaseDb, create_schema, init_engine, session_scope
 from .models import KIND_ARTBOOK, KIND_COMIC, Library, User
 from .security import require_admin
 from .services import data_version, library_disk, write_guard
@@ -704,6 +704,7 @@ async def lifespan(_app: FastAPI):
 
 # 0.46: the API description is the admin's (it lists every route); served below behind require_admin
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan, docs_url=None, openapi_url=None)
+app.add_middleware(ReleaseDb)  # the innermost layer: no database connection is held while an answer is sent
 
 
 @app.exception_handler(RequestValidationError)

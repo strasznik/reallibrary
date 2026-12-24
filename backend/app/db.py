@@ -1,11 +1,11 @@
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-
-import logging
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from starlette.requests import HTTPConnection
 
 from .config import get_config
 
@@ -53,6 +53,9 @@ def init_engine() -> Engine:
         f"sqlite:///{cfg.db_path}",
         connect_args={"check_same_thread": False, "timeout": 30},
         pool_pre_ping=True,
+        # a request holds one while its route runs (at most 40 at once, the server's worker threads), a job lane one or
+        # two: nobody waits for a connection. The ones above ``pool_size`` are closed after use
+        pool_size=10, max_overflow=50,
     )
     event.listen(_engine, "connect", _set_sqlite_pragmas)
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
@@ -93,10 +96,39 @@ def session_scope() -> Iterator[Session]:
         db.close()
 
 
-def get_db() -> Iterator[Session]:
-    """FastAPI dependency."""
+def get_db(request: HTTPConnection) -> Iterator[Session]:
+    """FastAPI dependency. Its connection goes back before the first byte of the answer (``ReleaseDb``)."""
     db = SessionLocal()
+    request.scope.setdefault(_SESSIONS, []).append(db)
     try:
         yield db
     finally:
         db.close()
+
+
+_SESSIONS = "reallibrary.sessions"  # key in the request's ASGI scope: the sessions ``get_db`` opened for it
+
+
+class ReleaseDb:
+    """ASGI layer: the sessions of a request are closed when its answer begins. FastAPI ends the dependency only after
+    the last byte is sent, so a download over a slow line kept its database connection for as long as it took, and a
+    few of them left none for anybody else. The route is over by then: the answer holds what it read. (A closed session
+    that is used all the same, by a background task, opens a connection again; ``get_db`` closes it at the end.)"""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        sessions: list[Session] = []
+        scope[_SESSIONS] = sessions
+
+        async def releasing(message):
+            if message["type"] == "http.response.start":
+                for db in sessions:
+                    db.close()
+            await send(message)
+
+        await self.app(scope, receive, releasing)

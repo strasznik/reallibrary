@@ -933,6 +933,10 @@ See [Frontend map](architecture.md#frontend-map).
   suffix).
 - **Empty paths:** pydantic-settings turns an empty `RC_*` path into `Path(".")`; optional path settings need the
   "empty is unset" validator in `config.py`.
+- **No database connection while bytes go out** (`db.ReleaseDb`): the sessions of `get_db` are closed when the answer
+  begins, or a few downloads over slow lines leave no connection for anybody else. A route that streams reads all it
+  needs from the database before it returns; a generator that needs more opens its own short session
+  (`test_downloads_db.py`).
 - **Caches that a raw SQL write bypasses:** `dump_cache` and `home_cache` are invalidated by ORM session events; a
   write that bypasses the ORM must invalidate them.
 - **Non-admin users:** comics of the Dump and switched-off libraries answer 404 (`common.readable_by_all`); detail has
