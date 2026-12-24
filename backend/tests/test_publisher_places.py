@@ -300,7 +300,8 @@ def test_unclear_endpoints(made, libs):  # noqa: F811
         assert db.get(Comic, series).publisher_name == "Routledge"
 
 
-def test_new_marker_queues_the_pass_once_on_the_next_start(made, libs):  # noqa: F811
+def test_new_marker_queues_the_pass_once_on_the_next_start(made, libs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(jobs.JobContext, "should_yield", lambda self: False)  # jobs other tests left in the lane
     assert publisher_names.PASS_KEY == "publisher_names_2026_11_18"
     with session_scope() as db:
         _books_lib(db, libs)

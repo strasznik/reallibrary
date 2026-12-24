@@ -370,10 +370,11 @@ def test_comics_untouched_by_the_pass(made, libs):  # noqa: F811
         assert db.get(Comic, comic.id).publisher_name == "ZQCOMICS Inc."
 
 
-def test_admin_endpoints_and_job(made, libs):  # noqa: F811
+def test_admin_endpoints_and_job(made, libs, monkeypatch):  # noqa: F811
     from app import jobs
     from app.models import Job
 
+    monkeypatch.setattr(jobs.JobContext, "should_yield", lambda self: False)  # jobs other tests left in the lane
     with session_scope() as db:
         _books_lib(db, libs)
         a = _book(db, made, "Wydawnictwo Zqotwarte")
