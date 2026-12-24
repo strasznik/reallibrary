@@ -220,10 +220,15 @@ def find(text: str | None) -> list[str]:
     return [display(u) for u in lookup(text)]
 
 
-def canonical(name: str | None) -> str | None:
-    """The tag name of the universe a whole name is a spelling of ("amazing spider-man" is not one: see ``find``)."""
+def entry(name: str | None) -> Universe | None:
+    """The universe a whole name is a spelling of ("amazing spider-man" is not one: see ``find``)."""
     k = key(" ".join(_BRACKETS.sub(" ", name or "").split()))
-    u = index()["whole"].get(k) if k else None
+    return index()["whole"].get(k) if k else None
+
+
+def canonical(name: str | None) -> str | None:
+    """The tag name of the universe a whole name is a spelling of (``entry``)."""
+    u = entry(name)
     return display(u) if u is not None else None
 
 

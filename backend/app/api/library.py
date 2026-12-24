@@ -478,7 +478,7 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
     progress = progress_map(db, user.id, [c.id for c in every])
     nxt = next_to_read(comics, progress)
     summary = next((c.summary for c in comics if c.summary), None)
-    from ..services import creative_runs
+    from ..services import book_universes, creative_runs
 
     if (creative_volumes := creative_runs.volumes_of(s)):
         from ..services.coverage import creative_coverage
@@ -580,7 +580,8 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
         "titles": [{"key": k, "name": n} for k, n in title_groups.of_library(db, s.library_id).get(s.id, [])]
         if s.library.kind == KIND_COMIC else [],
         "title_group": s.title_group,
-        "universe_ai": s.universe_ai if user.is_admin and not s.universe else None,
+        "universe_ai": book_universes.proposed_name(db, s.universe_ai)
+        if user.is_admin and s.universe_ai and not s.universe else None,
     }
 
 
