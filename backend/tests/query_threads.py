@@ -5,6 +5,7 @@ workers). On a busy CI runner such a thread queries the same engine while a test
 import threading
 
 BACKGROUND = ("dump-regroup", "unreadable-record", "watcher", "video-thumb-watch", "podcast-extract-watch",
+              "search-index",
               "prepare-", "offline-", "whisper-request", "ollama-pull",
               "worker", "fast_worker", "ai_worker", "media_worker", "scheduler")  # jobs.start's threads
 

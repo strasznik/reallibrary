@@ -17,8 +17,8 @@ from app.models import Comic, DuplicateGroup, DuplicateMember, Library, Series
 from app.services import book_files, book_versions, duplicates
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 
-ISBN = "9780000000019"
-OTHER_ISBN = "9780000000026"
+ISBN = "9780660000015"
+OTHER_ISBN = "9780660000022"
 COVER = "f0f0f0f0f0f0f0f0"
 
 
@@ -160,12 +160,12 @@ def test_unknown_bytes_other_edition_or_language_are_not_linked(shelf):
         n2 = shelf(db, "Zz066 Nohash B", title="Zz066 Nohash", isbn=ISBN)
         # another primary ISBN is another edition, even when it names the first as an alternate: years apart it is no
         # copy at all, in the same year the two are offered for a look
-        e1 = shelf(db, "Zz066 Ed A", title="Zz066 Edition", isbn="9780000000033", year=2018)
-        e2 = shelf(db, "Zz066 Ed B", title="Zz066 Edition 2.0", isbn="9780000000040", year=2021,
-                   isbn_alternates=json.dumps(["9780000000033"]))
-        s1 = shelf(db, "Zz066 Same A", title="Zz066 Same Year", isbn="9780000000057", year=2018)
-        s2 = shelf(db, "Zz066 Same B", title="Zz066 Same Year 2.0", isbn="9780000000064", year=2018,
-                   isbn_alternates=json.dumps(["9780000000057"]))
+        e1 = shelf(db, "Zz066 Ed A", title="Zz066 Edition", isbn="9780660000039", year=2018)
+        e2 = shelf(db, "Zz066 Ed B", title="Zz066 Edition 2.0", isbn="9780660000046", year=2021,
+                   isbn_alternates=json.dumps(["9780660000039"]))
+        s1 = shelf(db, "Zz066 Same A", title="Zz066 Same Year", isbn="9780660000053", year=2018)
+        s2 = shelf(db, "Zz066 Same B", title="Zz066 Same Year 2.0", isbn="9780660000060", year=2018,
+                   isbn_alternates=json.dumps(["9780660000053"]))
         # one file = one language
         l1 = shelf(db, "Zz066 Lang A", title="Zz066 Lang", language="pl")
         l2 = shelf(db, "Zz066 Lang B", title="Zz066 Lang", language="en")

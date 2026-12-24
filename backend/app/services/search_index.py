@@ -111,7 +111,7 @@ class Query:
     def loose(self) -> tuple[str, ...]:
         """The words that must be there even when nothing has all of them: no single letters, no little word and no
         "vol." at the end."""
-        spare = _word_list("search_skip_words") | (_word_list("search_number_words") & {self.words[-1]})
+        spare = _word_list("search_skip_words") | (_word_list("search_number_words") & {*self.words[-1:]})
         return tuple(w for w in self.words if w not in spare and (len(w) > 1 or w.isdigit() or _UNSPACED.match(w)))
 
 

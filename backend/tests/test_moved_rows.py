@@ -65,7 +65,7 @@ class Shelf:
         with session_scope() as db:
             return {r.path.replace(f"{self.root}/", "").replace(f"{self.intake}/", "Dump/"): (r.id, r.title)
                     for r in db.scalars(select(self.model).where(self.model.missing.is_(False)))
-                    if r.path.startswith((f"{self.root}/", f"{self.intake}/Zz"))}
+                    if r.path.startswith((f"{self.root}/", f"{self.intake}/Zz Tide"))}
 
     def type_title(self, title: str) -> int:
         from app.services import audiobooks, podcasts, videos
@@ -83,12 +83,12 @@ def shelf(libs, request):  # noqa: F811
     yield out
     with session_scope() as db:
         for row in list(db.scalars(select(out.model))):
-            if row.path.startswith((str(out.root), f"{out.intake}/Zz")):
+            if row.path.startswith((str(out.root), f"{out.intake}/Zz Tide")):
                 db.delete(row)
         db.flush()
         db.delete(db.get(Library, out.lib_id))
     shutil.rmtree(out.root, ignore_errors=True)
-    for folder in out.intake.glob("Zz*"):
+    for folder in out.intake.glob("Zz Tide*"):
         shutil.rmtree(folder)
 
 

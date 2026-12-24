@@ -79,11 +79,12 @@ def big(tmp_path, monkeypatch):
 def test_until_the_index_is_there_the_rows_answer(big):
     big.go.clear()
     early = {q: big.find(q) for q in ("zzquill harbour", "harbour zzquill 7", "ZZSPIDERMOTH 12", "zzolta laka",
-                                      "zzbrandt ember", "zzember", "writer", "zznothing", "2", "")}
+                                      "zzbrandt ember", "zzember", "writer", "zznothing", "2", "%", "")}
     assert not item_search._kept.ready
     assert early["harbour zzquill 7"].items == (25,) and early["zzquill harbour"].series == (1,)
     assert early["zzolta laka"].items[:2] == (4, 8)  # letters of any alphabet
     assert early["writer"].items == early["zznothing"].items == ()  # the name of a role is no word of an item
+    assert early["%"].items == ()  # no word at all
     assert not big.find("zzquell harbour", similar=True).items  # nothing similar yet
     big.go.set()
     assert big.settled()

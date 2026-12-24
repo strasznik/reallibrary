@@ -124,6 +124,8 @@ def test_a_marker_zip_is_never_unpacked_and_a_plain_bundle_still_is(libs):  # no
         assert marked.unpack_status is None and marked.format == "attachment"
         plain, _ = _dump(db, _zip(libs / "Dump" / "Zz1123 bundle.zip"))
         assert plain.unpack_status == "pending"  # an e-book bundle without a marker or a book of its name: as before
+        plain.missing = True  # not left in the Dump for another test's unpacking
+        Path(plain.path).unlink()
 
 
 def test_a_marker_zip_goes_with_the_library_book_and_lands_next_to_it(libs):  # noqa: F811
