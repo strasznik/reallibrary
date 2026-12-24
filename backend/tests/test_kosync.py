@@ -38,6 +38,34 @@ def test_partial_md5_matches_koreader(tmp_path):
         assert partial_md5(f) == _reference_partial_md5(f)
 
 
+def test_a_page_file_opens_at_the_devices_page(libs):  # noqa: F811
+    """On page n of N the device sends n / N (rounded): the browser opens page n, stored as n - 1."""
+    from app.api.kosync import _to_reading
+    from app.models import Comic, utcnow
+    from tests.test_trash_and_dump import make_cbz
+
+    _user("page-reader", "reader-pass-2")
+    with session_scope() as db:
+        comic = import_file(db, make_cbz(libs / "Comics" / "Paged" / "Paged 001.cbz", pages=11))
+        user = db.scalar(select(User).where(User.username == "page-reader"))
+        for count in (11, 337, 1200):
+            comic.page_count = count
+            for n in {1, 2, 5, 6, 7, count // 2, count - 1, count}:
+                _to_reading(db, user, comic, round(n / count, 4), utcnow())
+                db.flush()
+                p = db.get(ReadProgress, (user.id, comic.id))
+                assert p.page == n - 1, (n, count)
+        _to_reading(db, user, comic, 0, utcnow())
+        assert p.page == 0
+        book = _book(db, libs, "Paged Novel")  # chapters as before: the one the share falls into
+        assert isinstance(book, Comic) and book.page_count > 4
+        for pct, page in ((0, 0), (0.5 / book.page_count, 0), (1 / book.page_count + 0.001, 1), (1, book.page_count - 1)):
+            _to_reading(db, user, book, pct, utcnow())
+            db.flush()
+            assert db.get(ReadProgress, (user.id, book.id)).page == page
+        db.rollback()
+
+
 def _book(db, libs, name):  # noqa: F811
     books = db.scalar(select(Library).where(Library.kind == "book"))
     if books is None:
