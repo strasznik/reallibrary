@@ -4,20 +4,35 @@
  * - per USER: the key is `rl-audio-positions:<user id>`; on a shared tablet user B never starts from A's
  *   position and A's unsent positions are never posted as B's. Without a server (offline shell) the last signed-in
  *   user of this browser is used.
- * - a live save carries no time: the server's clock stamps it. Only a save that could not be sent is
- *   queued; it is sent later with its AGE in seconds (how long ago it was listened to), so a device whose clock is
- *   off by minutes still compares correctly with the server's positions.
+ * - a live save carries no time: the server's clock stamps it, and it says which place it started from. Only a save
+ *   that could not be sent is queued; it is sent later with its AGE in seconds (how long ago it was listened to), so a
+ *   device whose clock is off by minutes still compares correctly with the server's positions.
+ * - where to start: the newest place known (placeKeeper.ts), the server's, or one of this device.
  * - a stored copy is only used when it is the server's current audiobook (`copyState`).
  */
+import { laterStamp, newestPlace, resumes, type Known } from "./placeKeeper";
 
-export interface LocalPosition {
+export interface AudioPlace {
   track: number;
   position: number;
   completed?: boolean;
+}
+/** a place as the server tells it (api/audiobooks.py); `again`: finished before and listened to since */
+export interface ServerPosition extends AudioPlace {
+  completed: boolean;
+  updated_at: string;
+  again?: boolean;
+  elsewhere?: boolean;
+}
+export interface LocalPosition extends AudioPlace {
+  again?: boolean;
   /** when it was listened to, by this device's clock (ISO); only ever compared with this device's clock */
   at: string;
-  /** not on the server yet */
+  /** not on the server yet, and the time stamp of the server's place it started from ("" = none) */
   pending?: boolean;
+  from?: string;
+  /** on the server: its time stamp there (entries of older versions do not say) */
+  stamp?: string;
 }
 type Positions = Record<string, LocalPosition>;
 export type Post = (path: string, body: unknown) => Promise<unknown>;
@@ -75,12 +90,12 @@ function write(key: string | null, p: Positions) {
     /* storage unavailable: the position is simply not kept locally */
   }
 }
-function settle(key: string | null, id: number | string, at: string) {
+/** The entry sent is no longer waiting: the server's place takes its seat (without an answer the entry just stays). */
+function settle(key: string | null, id: number | string, at: string, answer?: ServerPosition) {
   const now = read(key);
-  if (now[id]?.at === at) {
-    now[id] = { ...now[id], pending: false };
-    write(key, now);
-  }
+  if (now[id]?.at !== at) return; // a newer one was written down meanwhile
+  now[id] = answer?.updated_at ? fromServer(answer) : { ...now[id], pending: false };
+  write(key, now);
 }
 
 const offline = (err: unknown) => err instanceof TypeError || (typeof navigator !== "undefined" && navigator.onLine === false);
@@ -91,21 +106,44 @@ export function localPosition(id: number): LocalPosition | null {
   return read(userKey())[id] ?? null;
 }
 
-/** Saves where the player is: here at once, on the server when it answers (else queued and sent later). */
-export async function savePosition(post: Post, id: number, track: number, position: number, completed?: boolean): Promise<void> {
+/** Writes the player's place down on this device, before it is sent. `from`: the server's time stamp of the place it
+ *  started from. */
+export function keepPosition(id: number, place: AudioPlace, from: string): void {
   const key = userKey();
-  const at = new Date().toISOString();
-  const extra = completed !== undefined ? { completed } : {};
   const all = read(key);
-  all[id] = { track, position, at, ...extra, pending: true };
+  all[id] = { ...place, at: new Date().toISOString(), pending: true, from };
   write(key, all);
+}
+
+/** The place the server holds: kept for this device when it is newer than its own (listened further elsewhere), so the
+ *  stored copy starts there without the server. */
+export function rememberPosition(id: number, server: ServerPosition | null): void {
+  const key = userKey();
+  const all = read(key);
+  if (!key || !server || all[id]?.pending || laterStamp(all[id]?.stamp ?? "", server.updated_at) === all[id]?.stamp) return;
+  all[id] = fromServer(server);
+  write(key, all);
+}
+
+function fromServer(p: ServerPosition): LocalPosition {
+  return { track: p.track, position: p.position, completed: p.completed, again: p.again, at: p.updated_at, stamp: p.updated_at };
+}
+
+/** Sends the place written down with `keepPosition`. null: it cannot go through now and stays queued. Any other failure
+ *  is thrown. */
+export async function sendPosition(post: Post, id: number, place: AudioPlace, from: string): Promise<ServerPosition | null> {
+  const key = userKey();
+  const at = read(key)[id]?.at ?? "";
   try {
-    await post(`/audiobooks/${id}/progress`, { track, position, ...extra }); // live: the server's clock decides
-    settle(key, id, at);
+    const answer = (await post(`/audiobooks/${id}/progress`, { ...place, based_on: from })) as ServerPosition;
+    settle(key, id, at, answer); // live: the server's clock decides
+    return answer;
   } catch (err) {
-    if (offline(err)) return; // stays queued
+    if (offline(err)) return null;
     const code = status(err);
-    if (code !== null && code >= 400 && code < 500 && code !== 401 && code !== 403) settle(key, id, at); // gone for good
+    if (code === null || code === 401 || code === 403 || code >= 500) return null;
+    settle(key, id, at); // gone for good
+    throw err;
   }
 }
 
@@ -116,16 +154,17 @@ export async function flushPositions(post: Post, now: () => number = Date.now): 
   for (const [id, p] of Object.entries(read(key))) {
     if (!p.pending) continue;
     const age = Math.max(0, (now() - Date.parse(p.at)) / 1000);
+    let answer: ServerPosition | undefined;
     try {
-      await post(`/audiobooks/${id}/progress`, { track: p.track, position: p.position, age: Math.round(age),
-                                                 ...(p.completed !== undefined ? { completed: p.completed } : {}) });
+      answer = (await post(`/audiobooks/${id}/progress`, { track: p.track, position: p.position, age: Math.round(age),
+                                                 ...(p.completed !== undefined ? { completed: p.completed } : {}) })) as ServerPosition;
       sent++;
     } catch (err) {
       if (err instanceof TypeError) break; // still offline
       const code = status(err);
       if (code === null || code === 401 || code === 403 || code >= 500) break;
     }
-    settle(key, id, p.at);
+    settle(key, id, p.at, answer);
   }
   return sent;
 }
@@ -134,16 +173,29 @@ export function pendingPositions(): number {
   return Object.values(read(userKey())).filter((p) => p.pending).length;
 }
 
-/** Where to start: the newer of the server's progress and this device's own (compared on this device's clock only
- * when the server's answer is older than the local save: a local position that is still pending wins). */
-export function startPosition(detail: { id: number; progress: { track: number; position: number; updated_at: string } | null }):
-  { track: number; position: number } {
+/** The server's place with its time stamp; a finished audiobook without one has only the mark. */
+export function knownPosition(p: ServerPosition | null): Known<AudioPlace> | null {
+  if (!p) return null;
+  return { place: p.completed && !p.track && !p.position ? null : { track: p.track, position: p.position }, stamp: p.updated_at };
+}
+
+/** The newest place known for the audiobook (`detail`: the server's, or stored with the copy), and where the player
+ *  starts: there, or at the beginning of a finished audiobook. */
+export function startPosition(detail: { id: number; duration_s?: number; tracks?: { start: number }[]; progress: ServerPosition | null }):
+  Known<AudioPlace> & { start: AudioPlace } {
   const local = localPosition(detail.id);
   const server = detail.progress;
-  if (local && (!server || local.pending)) return { track: local.track, position: local.position };
-  if (server) return { track: server.track, position: server.position };
-  if (local) return { track: local.track, position: local.position };
-  return { track: 0, position: 0 };
+  const sent = local && !local.pending && local.stamp ? { place: { ...local, completed: !!local.completed }, stamp: local.stamp } : null;
+  const newest = newestPlace<AudioPlace & { completed: boolean; again?: boolean; from?: string }>(
+    [server && { place: server, stamp: server.updated_at }, sent],
+    local?.pending ? { place: { ...local, completed: local.completed ?? !!server?.completed }, at: local.at, from: local.from } : null,
+  );
+  // an entry of an older version that was sent: better than nothing when the server's is not known
+  const p = newest.place ?? (local && { ...local, completed: !!local.completed });
+  if (!p) return { place: null, stamp: "", start: { track: 0, position: 0 } };
+  const share = ((detail.tracks?.[p.track]?.start ?? 0) + p.position) / (detail.duration_s || Infinity);
+  const place = { track: p.track, position: p.position };
+  return { place, stamp: newest.stamp, start: resumes(p, share) ? place : { track: 0, position: 0 } };
 }
 
 /** The copy stored on this device versus the server's audiobook: "none", "current", "outdated" (the files changed

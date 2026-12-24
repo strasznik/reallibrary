@@ -50,7 +50,7 @@ COMIC_IGNORED = frozenset({"ko_hash", "quick_hash", "full_hash", "content_hash",
                            "pages_json", "cover_hash", "cover_width", "cover_height", "preview_json",
                            "meta_checked_at", "updated_at", "isbn_checked", "unpack_status", "unpack_note",
                            "collected_raw", "companion_mtime", "read_reason", "read_failed_at", "read_tried_at",
-                           "read_stamp", "read_where", "read_message",
+                           "read_stamp", "read_where", "read_message", "damaged_pages",
                            "authors_dirty"})  # 0.56: author links to redo (book_authors.sync)
 _TEXT_WRITE = re.compile(r"\b(insert|update|delete|replace)\b[^;]*\b(" + "|".join(sorted(TABLES)) + r")\b", re.IGNORECASE)
 

@@ -214,14 +214,47 @@ export function subtitleTrack(subs: { n: number; lang: string }[], pref: string 
   return String(hit.n);
 }
 
-/** 0.90: what a progress save sent and what the server answered (`POST /videos/{id}/progress`). */
+/** 0.90: what a progress save sent and what the server answered (`POST /videos/{id}/progress`): the place it holds now
+ *  (`elsewhere`: a newer one of another device). While the answer is awaited the page shows the place sent: `from` is
+ *  then the server's time stamp it started from. */
 export interface SentProgress { lesson: number; key?: string; position: number; duration?: number; completed?: boolean }
-export interface ProgressAnswer { position: number; completed: boolean; kept?: boolean; progress?: unknown }
+export interface ProgressAnswer {
+  position: number;
+  /** left out: as it was */
+  completed?: boolean;
+  updated_at?: string;
+  from?: string;
+  kept?: boolean;
+  elsewhere?: boolean;
+  progress?: unknown;
+}
+
+/** what the player notes of a lesson, an episode or a saved video (placeKeeper.ts) */
+export interface VideoPlace { position: number; duration?: number; completed?: boolean }
+
+/** A saved place with the server's time stamp; one that is only ticked as watched has no place, only the mark. */
+export function knownPlayed(p: { position: number; completed?: boolean; updated_at?: string; from?: string } | null):
+  { place: VideoPlace | null; stamp: string } {
+  if (!p) return { place: null, stamp: "" };
+  return { place: p.completed && !p.position ? null : { position: p.position }, stamp: p.from ?? p.updated_at ?? "" };
+}
+
 type ProgressCourse = {
   duration_s: number;
   progress: unknown;
-  lessons: { idx: number; key: string; duration_s: number; progress: { position: number; completed: boolean; updated_at: string } | null }[];
+  lessons: { idx: number; key: string; duration_s: number; progress: SavedPlace | null }[];
 };
+export interface SavedPlace { position: number; completed: boolean; updated_at: string; from?: string }
+
+/** The place an answer (or a place on its way) puts into a cached lesson, episode or saved video. */
+export function placeOf(answer: ProgressAnswer, old: SavedPlace | null, now = new Date().toISOString()): SavedPlace {
+  return {
+    position: answer.position,
+    completed: answer.completed ?? !!old?.completed,
+    updated_at: answer.updated_at ?? (answer.kept && old ? old.updated_at : now),
+    ...(answer.from !== undefined ? { from: answer.from } : {}),
+  };
+}
 
 /** 0.90: the course in the cache with one lesson's saved progress written in (instead of fetching the whole course
  *  again every 10 s while a lesson plays). Null when the lesson is not in the cached course any more (its file changed):
@@ -235,8 +268,7 @@ export function patchProgress<C extends ProgressCourse>(course: C, sent: SentPro
   const lesson = {
     ...old,
     ...(learned ? { duration_s: learned } : {}),
-    progress: { position: answer.position, completed: answer.completed,
-                updated_at: answer.kept && old.progress ? old.progress.updated_at : now },
+    progress: placeOf(answer, old.progress, now),
   };
   const lessons = course.lessons.slice();
   lessons[at] = lesson;

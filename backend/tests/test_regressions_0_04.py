@@ -228,8 +228,9 @@ def test_the_edit_dialog_is_offered_only_libraries_that_can_hold_the_file(libs, 
         books = _library(db, "Audit Books", "book")
         comic = import_file(db, path)
         targets = move_targets(db, comic)
-        # an audiobook library holds no comic file either, nor a video library (magazines come only from the Dump)
-        comic_libs = {lib.id for lib in db.scalars(select(Library).where(Library.kind.not_in(("book", "audiobook", "video", "magazine")),
+        # the other kinds hold no comic file either (magazines come only from the Dump)
+        others = ("book", "audiobook", "video", "magazine", "podcast", "article", "watch_later")
+        comic_libs = {lib.id for lib in db.scalars(select(Library).where(Library.kind.not_in(others),
                                                                          Library.is_dump.is_(False)))}
         dump_ids = {lib.id for lib in db.scalars(select(Library).where(Library.is_dump.is_(True)))}
         assert comic.library_id in targets and comic_libs <= set(targets)
@@ -421,7 +422,7 @@ def test_a_new_rar_gives_its_comicinfo_and_cover_in_one_pass(libs, monkeypatch):
             passes.append([name])
             return super().read(name)
 
-        def read_many(self, names):
+        def read_many(self, names, damaged=None):
             passes.append(list(names))
             return {n: archive.ZipContainer.read(self, n) for n in names}
 

@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import KIND_MAGAZINE, KIND_MANGA, VOLUME_FORMATS, Comic, Library, ReadProgress
-from ..services import book_pages, magazine_order, previews, run_numbering
+from ..services import book_pages, magazine_order, previews, reading_places, run_numbering
 from ..services.fan_made import fan_made
 from ..services.filename_parser import natural_key
 from ..services.library import unsure_fields
@@ -66,6 +66,12 @@ def cover_version(c: Comic) -> str:
     return f"{c.cover_page}-{int(c.file_mtime)}" + (f"-{online}" if online else "")
 
 
+def file_version(c: Comic) -> str:
+    """What the addresses of a file, its pages and thumbnails name: browsers keep pages for a day, and after a
+    replaced or changed file they must ask for the new ones."""
+    return f"{int(c.file_mtime)}-{c.file_size}"
+
+
 def cover_url(c: Comic) -> str:
     return f"/api/comics/{c.id}/cover?v={cover_version(c)}"
 
@@ -85,7 +91,8 @@ def progress_dict(p: ReadProgress | None) -> dict | None:
     if p is None:
         return None
     return {"page": p.page, "completed": p.completed, "location": p.location, "percentage": p.percentage,
-            "updated_at": p.updated_at.isoformat() + "Z"}
+            "updated_at": reading_places.stamp(p.updated_at),
+            "again": reading_places.read_again(p.completed, p.completed_at, p.updated_at)}
 
 
 def comic_summary(c: Comic, progress: ReadProgress | None = None) -> dict:
@@ -236,6 +243,7 @@ def comic_detail(c: Comic, progress: ReadProgress | None, prev_id: int | None, n
         "series_description": _series_text(c),
         "file_ext": c.file_ext,
         "file_size": c.file_size,
+        "file_version": file_version(c),
         "quality": quality_dict(c),
         "sha256": c.full_hash,
         "original_sha256": _original_sha256(c),

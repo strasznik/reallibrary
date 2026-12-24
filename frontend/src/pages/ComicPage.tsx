@@ -56,10 +56,12 @@ import { t } from "../i18n";
 import { coverBody, offerOnComic } from "../seriesCover";
 import { editionShown } from "../bookLabels";
 import * as offline from "../offline";
+import { resumes } from "../placeKeeper";
 import { singleTrashToast, type TrashResult } from "../trashToast";
 import { backToDumpToast, canGoBackToDump, type BackToDumpResult } from "../backToDump";
 import { regularChoices, regularToast } from "../seriesDrop";
 import { isInPlace, MANAGED } from "../libraryMode";
+import { fileUrl } from "../fileAddress";
 import { bytes, comicTitle, dateTime, formatLabel, ISBN_SOURCES, LANGUAGE_SOURCES, languageLabel, pagesHint, pagesLabel, qualityParts, cx, progressFraction, readState, seriesLabel, VOLUME_FORMATS } from "../util";
 import WebSources from "../components/WebSources";
 import { useCapability } from "../components/useCapability";
@@ -140,7 +142,7 @@ export default function ComicPage() {
   const [dropped, setDropped] = useState<File[] | null>(null);
   const { data: c, isLoading, error } = useQuery({
     queryKey: ["comic", id],
-    queryFn: () => api.get<ComicDetail>(`/comics/${id}`),
+    queryFn: () => offline.comicDetail(Number(id)),
   });
   // the page stays mounted when the address names another comic (Back, a link): a dialog opened for the
   // previous comic must close, or its form (typed for that comic) would be saved onto this one
@@ -158,11 +160,15 @@ export default function ComicPage() {
   const refresh = () => qc.invalidateQueries();
   const state = readState(c);
   const markRead = async (completed: boolean) => {
-    if (await run(() => api.post(`/comics/${c.id}/read`, { completed }))) refresh();
+    if (!(await run(() => api.post(`/comics/${c.id}/read`, { completed })))) return;
+    if (!completed) offline.forgetPlace(c.id);
+    refresh();
   };
   // "unread" removes the progress row: the next read starts on page 1 (only for this user)
   const resetProgress = async () => {
-    if (await run(() => api.post(`/comics/${c.id}/read`, { completed: false }), t("Reading progress reset"))) refresh();
+    if (!(await run(() => api.post(`/comics/${c.id}/read`, { completed: false }), t("Reading progress reset")))) return;
+    offline.forgetPlace(c.id);
+    refresh();
   };
   const job = async (path: string, msg: string) => {
     if (await run(() => api.post(path))) toast(msg);
@@ -218,9 +224,11 @@ export default function ComicPage() {
   // 0.59: a book with quality versions opens this user's chosen version, else the default (book_files.read_id)
   const readId = c.book_files?.role === "book" && c.book_files.read_id ? c.book_files.read_id : c.id;
   const readVersion = readId !== c.id ? c.book_files?.files.find((f) => f.id === readId) : undefined;
+  // a finished item read on since opens there too, not at its beginning
+  const again = state === "read" && resumes(c.progress, c.progress!.percentage ?? (c.progress!.page + 1) / Math.max(1, c.page_count));
   const readLabel = readVersion
     ? t("Read: {version}", { version: qualityName(readVersion.quality?.label, t) })
-    : state === "reading"
+    : state === "reading" || again
       ? c.pages_kind === "chapters" // an EPUB's position is a chapter, not a page
         ? t("Continue (ch. {n}/{total})", { n: c.progress!.page + 1, total: c.page_count })
         : t("Continue (p. {n}/{total})", { n: c.progress!.page + 1, total: c.page_count })
@@ -318,7 +326,7 @@ export default function ComicPage() {
 
           {isAttachment ? (
             <div className="row gap wrap">
-              <a className="btn btn-primary" href={`/api/comics/${c.id}/file`} download>
+              <a className="btn btn-primary" href={fileUrl(c)} download>
                 <Download size={16} /> {t("Download {type}", { type: c.file_ext.replace(/^\./, "").toUpperCase() })}
               </a>
             </div>
@@ -629,7 +637,7 @@ export default function ComicPage() {
             )}
             {offline.canStore(c) && <OfflineButton comic={c} />}
             {!isAttachment && (
-              <a className="btn btn-small" href={`/api/comics/${c.id}/file`} download title={t("Save the original file to this device")}>
+              <a className="btn btn-small" href={fileUrl(c)} download title={t("Save the original file to this device")}>
                 <Download size={14} /> {isBook ? t("Download {type}", { type: c.file_ext.replace(/^\./, "").toUpperCase() }) : t("Download file")}
               </a>
             )}

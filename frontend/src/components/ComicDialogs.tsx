@@ -4,6 +4,7 @@ import { useBookTypeAdd } from "./BookTypeAdd";
 import { ChevronLeft, ChevronRight, Download, Search, Sparkles } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { aliasNote, api, ApiError, type ComicDetail, type CvIssue, type CvVolume, type Format, type Library } from "../api";
+import { pageUrl, thumbUrl } from "../fileAddress";
 import { CREATOR_LABELS, cx, formatLabel, formatsFor, isbn13, issnNorm, LANGUAGES, numberText, VOLUME_FORMATS } from "../util";
 import CoverZoom from "./CoverZoom";
 import ComboInput, { useSuggestions } from "./ComboInput";
@@ -584,7 +585,7 @@ function CoverPickerList({ comic, images, count, current, onClose, onSaved }: {
   const [limit, setLimit] = useState(Math.min(count, 24));
   const [busy, setBusy] = useState(false);
   const src = (i: number, w: number) =>
-    images ? `/api/comics/${comic.id}/cover-images/${i}?w=${w}` : `/api/comics/${comic.id}/thumbs/${i}?w=${w}`;
+    images ? `/api/comics/${comic.id}/cover-images/${i}?w=${w}&v=${comic.file_version}` : thumbUrl(comic, i, w);
   const label = (i: number) => (images ? t("Picture {n}", { n: i + 1 }) : t("Page {n}", { n: i + 1 }));
 
   const save = async () => {
@@ -682,7 +683,7 @@ export function CvMatchDialog({
   const [issues, setIssues] = useState<CvIssue[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [zoom, setZoom] = useState<null | { image: string; full?: string | null; label: string; issue?: CvIssue }>(null);
-  const ourCover = { src: `/api/comics/${comic.id}/pages/${comic.cover_page}`, label: t("Your file") };
+  const ourCover = { src: pageUrl(comic, comic.cover_page, 1800), label: t("Your file") };
 
   const run = async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
     setBusy(true);

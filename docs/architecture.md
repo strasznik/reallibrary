@@ -62,6 +62,8 @@ Files, scanning and caches:
   picked); `services/quality.py` - the best version (`version_key`, page resolution, sources, size).
 - `services/unreadable.py` - read failures per file (only real archive/decoder errors, never ENOSPC/EMFILE or our own
   bugs); Diagnostics "Unreadable files" and the `read_retry` job. A new reader of files records its failures there.
+  A file with some damaged pages (`archive.DamagedPages`, `Comic.damaged_pages`) is listed with their numbers and is
+  not unreadable: the reader shows the others, and a job that wants a few pages takes them from `pages.read_sample`.
 - `services/unzip.py` - Dump ZIPs holding comics/books are unpacked by a job with zip-slip, symlink, password, size,
   ratio and free-space checks, into a hidden folder first; the ZIP goes to the trash; resumable by a marker.
 - `services/upload_guard.py` - upload limit and a 10 GB free-space floor, checked before and while streaming.
@@ -517,7 +519,15 @@ Reading and devices:
   refreshes open pages). A new tool keeps these rules and gets a test that reads its result back through the
   interface's endpoint.
 - `services/offline.py` + `frontend/src/offline.ts` - "Download to browser" (IndexedDB, 8 MB chunks, pages sliced from
-  the stored ZIP; the progress queue is `frontend/src/progressQueue.ts`); `frontend/public/sw.js` keeps the app shell (HTTPS only).
+  the stored ZIP; the progress queue is `frontend/src/progressQueue.ts`; the database itself, shared with downloaded
+  audiobooks, `browserStore.ts`: the record last, pieces of cut-off downloads freed at the start);
+  `frontend/public/sw.js` keeps the app shell (HTTPS only). With something downloaded the app waits four seconds for a server that does not answer (`frontend/src/patience.ts`).
+- **The place in an item** has one rule for every reader and player: `frontend/src/placeKeeper.ts` (where to start, when a
+  place is saved, another device that got further), `usePlace.ts` around it; `services/reading_places.py` on the server.
+  A live save names the time stamp of the place it started from (`based_on`); when the stored place is newer the save is
+  not taken and the reader asks. Clients that do not send the field (OPDS, KOSync, CrossPoint, the offline queue, which
+  sends an age) save as before. A file that comes back with fewer pages moves the places past its end
+  (`reading_places.fit_pages`).
 - Reader preload: past 80 % the next item is prepared (`?preload=1`), one at a time, yielding the extraction gate.
 
 ## Frontend map

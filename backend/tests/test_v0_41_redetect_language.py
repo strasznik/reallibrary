@@ -41,7 +41,7 @@ def _comics(db, libs, name: str, setups: dict) -> dict[str, int]:
 def _run(monkeypatch, answer, params):
     seen = []
     monkeypatch.setattr(language, "from_page_images", lambda data: seen.append(1) or answer)
-    monkeypatch.setattr(pages, "read_pages_direct", lambda comic, picks, width: [(b"x", ".jpg") for _ in picks])
+    monkeypatch.setattr(pages, "read_sample", lambda comic, picks, width: [(i, b"x") for i in picks])
     out = jobs.HANDLERS["detect_language"](Ctx(), params)
     return out, len(seen)
 

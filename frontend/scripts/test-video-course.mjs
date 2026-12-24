@@ -132,6 +132,14 @@ console.log("video course: subtitle language ok");
   // a later save already stored ("kept"): the server's values, the old time
   const kept = v.patchProgress(c, { lesson: 0, key: "a", position: 1 }, { kept: true, position: 50, completed: true }, "t3");
   assert.deepEqual(kept.lessons[0].progress, P(50, true, "t0"));
+  // the server's time stamp counts, not this device's clock; on its way it keeps the one it started from
+  const stamped = v.patchProgress(c, { lesson: 0, key: "a", position: 9 }, { position: 9, completed: false, updated_at: "s1" }, "t4");
+  assert.deepEqual(stamped.lessons[0].progress, P(9, false, "s1"));
+  const going = v.patchProgress(stamped, { lesson: 0, key: "a", position: 12 }, { position: 12, from: "s1" }, "t5");
+  assert.deepEqual(going.lessons[0].progress, { ...P(12, false, "t5"), from: "s1" });
+  assert.deepEqual(v.knownPlayed(going.lessons[0].progress), { place: { position: 12 }, stamp: "s1" });
+  assert.deepEqual(v.knownPlayed({ position: 0, completed: true, updated_at: "s2" }), { place: null, stamp: "s2" }); // only ticked
+  assert.deepEqual(v.knownPlayed(null), { place: null, stamp: "" });
   // the lesson's file changed under the page: no patch, the caller fetches the course
   assert.equal(v.patchProgress(c, { lesson: 0, key: "zzz", position: 1 }, { position: 1, completed: false }), null);
   assert.equal(v.patchProgress(c, { lesson: 7, position: 1 }, { position: 1, completed: false }), null);

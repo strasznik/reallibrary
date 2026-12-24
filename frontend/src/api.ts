@@ -35,10 +35,10 @@ function setPending(delta: number) {
   busyListeners.forEach((fn) => fn());
 }
 
-async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: Method, path: string, body?: unknown, keepalive = false): Promise<T> {
   setPending(1);
   try {
-    return await send<T>(method, path, body);
+    return await send<T>(method, path, body, keepalive);
   } finally {
     setPending(-1);
   }
@@ -96,11 +96,12 @@ export function sendOnLeave(path: string, body: unknown): void {
   }
 }
 
-async function send<T>(method: Method, path: string, body?: unknown): Promise<T> {
+async function send<T>(method: Method, path: string, body?: unknown, keepalive = false): Promise<T> {
   const request = (cache: RequestCache) =>
     fetch(`/api${path}`, {
       method,
       cache,
+      keepalive,
       credentials: "same-origin",
       headers: {
         "X-Requested-With": "RealLibrary",
@@ -165,6 +166,8 @@ export const api = {
   put: <T>(path: string, body: unknown = {}) => request<T>("PUT", path, body),
   patch: <T>(path: string, body: unknown = {}) => request<T>("PATCH", path, body),
   del: <T>(path: string) => request<T>("DELETE", path),
+  /** A small save that also arrives when the page is closed right after it (a reader's or player's place). */
+  save: <T>(path: string, body: unknown, method: "POST" | "PUT" = "POST") => request<T>(method, path, body, true),
 };
 
 /** PUT a file as the raw request body, reporting progress (used for uploads). */
@@ -317,6 +320,11 @@ export interface Progress {
   page: number;
   completed: boolean;
   updated_at: string;
+  /** only for a place of this device that is not on the server yet: the server's time stamp of the place it started from
+   *  ("" = none); `updated_at` is then this device's time */
+  from?: string;
+  /** finished before and read on since: it opens at this place, not at its beginning */
+  again?: boolean;
   /** books (EPUB): the CFI of the place last read; comics never set it */
   location?: string | null;
   /** books: how far through the book (0..1); from the browser's reader or an e-paper reader (KOSync) */
@@ -434,6 +442,8 @@ export interface ComicDetail extends ComicSummary {
   series_brief?: SeriesBrief | null;
   file_ext: string;
   file_size: number;
+  /** the version of the file, named by its addresses (fileAddress.ts) */
+  file_version: string;
   sha256: string | null;
   /** the SHA-256 the file entered the library with, when its bytes changed since (null otherwise) */
   original_sha256: string | null;
@@ -491,6 +501,8 @@ export interface BookFile {
   file_name: string;
   file_ext: string;
   file_size: number;
+  /** the version of the file, named by its addresses (fileAddress.ts) */
+  file_version: string;
   role: "book" | "format" | "attachment";
   label: string | null;
   page_count: number;
@@ -750,7 +762,7 @@ export interface SeriesDetail {
     authors?: string[];
     run?: string;
     /** 0.29, Books: every format of the book (its own file first) and how many attachments go with it */
-    book_formats?: { type: string; comic_id: number; size: number; pages?: number; pages_kind?: PagesKind; est_pages?: number | null }[];
+    book_formats?: { type: string; comic_id: number; size: number; file_version: string; pages?: number; pages_kind?: PagesKind; est_pages?: number | null }[];
     /** 0.71: the file's type (".cbz") and size, for the table view */
     file_ext?: string;
     file_size?: number;
@@ -1086,6 +1098,8 @@ export interface DumpItem {
   unpack?: { status: "pending" | "failed" | "extracted"; note: string | null } | null;
   /** 0.39: the file cannot be read (reason code: components/Unreadable.tsx) */
   unreadable?: { reason: string; error: string | null; where?: string | null } | null;
+  /** some pages of the file are damaged (1-based), the others can be read */
+  damaged_pages?: number[];
   replace_candidate: {
     id: number;
     file_name: string;
@@ -1742,6 +1756,8 @@ export interface UnreadableFile {
   size: number;
   error: string | null;
   reason: string;
+  /** reason "partly": the damaged pages (1-based), the others can be read */
+  pages: number[];
   /** which reader failed: scan, language, collected, previews, isbn, content_hash, cover_size, reader, pages */
   where: string | null;
   first_seen: string | null;
@@ -2002,6 +2018,8 @@ export interface AudioProgress {
   elapsed: number;
   share: number;
   updated_at: string;
+  /** finished before and listened to since */
+  again?: boolean;
 }
 
 export interface AudiobookSummary {
@@ -2257,6 +2275,16 @@ export interface SubtitleJob {
   finished_at: string | null;
 }
 
+/** where the user is in a lesson, a podcast episode or a saved video */
+export interface PlayedPlace {
+  position: number;
+  completed: boolean;
+  updated_at: string;
+  /** only while this browser's place is on its way to the server: the time stamp of the server's place it started from
+   *  ("" = none) */
+  from?: string;
+}
+
 export interface VideoLesson {
   idx: number;
   chapter: number;
@@ -2278,7 +2306,7 @@ export interface VideoLesson {
   subtitles: VideoSubtitle[];
   /** subtitle streams inside the file as a subtitle job's probe found them (null = not probed) */
   embedded?: { text: string[]; bitmap: number } | null;
-  progress: { position: number; completed: boolean; updated_at: string } | null;
+  progress: PlayedPlace | null;
   /** 0.90: the file has no picture (a recorded talk, an MP3 in a course): the list shows an audio mark, not a frame */
   audio_only?: boolean;
 }
@@ -2558,7 +2586,7 @@ export interface PodcastEpisode {
   extracted: boolean;
   /** the extract kept the video's sound as it is (false: converted to AAC) */
   extract_copied: boolean | null;
-  progress: { position: number; completed: boolean; updated_at: string } | null;
+  progress: PlayedPlace | null;
 }
 
 export interface PodcastDetail extends PodcastSummary {
@@ -2603,6 +2631,10 @@ export interface ArticleItem {
   read_at: string | null;
   /** how far the reader got (0..1) */
   percentage: number | null;
+  /** when that was saved (`from`: PlayedPlace); `again`: read before, and read on since */
+  place_at: string | null;
+  from?: string;
+  again?: boolean;
   words: number;
   source: "url" | "bookmarklet" | "file-md" | "file-mhtml";
   missing: boolean;
@@ -2666,7 +2698,10 @@ export const articleApi = {
   },
   get: (id: number) => api.get<ArticleDetail>(`/articles/${id}`),
   content: (id: number) => api.get<{ html: string; stamp: string }>(`/articles/${id}/content`),
-  setState: (id: number, body: { read?: boolean; percentage?: number }) => api.put<ArticleItem>(`/articles/${id}/state`, body),
+  setRead: (id: number, read: boolean) => api.put<ArticleItem>(`/articles/${id}/state`, { read }),
+  /** `based_on`: the time stamp of the place the page started from (placeKeeper.ts) */
+  savePlace: (id: number, body: { percentage: number; based_on: string }) =>
+    api.save<ArticleItem & { elsewhere?: boolean }>(`/articles/${id}/state`, body, "PUT"),
   rename: (id: number, title: string) => api.patch<{ ok: boolean; title: string }>(`/articles/${id}`, { title }),
   remove: (id: number) => api.del<{ ok: boolean; trash_id: number | null }>(`/articles/${id}`),
   save: (url: string, again = false) => api.post<ArticleSaved>("/articles", { url, again }),
@@ -2757,7 +2792,9 @@ export interface WatchDetail extends WatchItem {
   subtitles: WatchSubtitle[];
   summary: WatchSummary | null;
   summary_job: number | null;
+  /** when the position was saved last (`from`: PlayedPlace) */
   updated_at: string | null;
+  from?: string;
   can_change: boolean;
   library_id: number;
   path: string | null;

@@ -110,7 +110,7 @@ def test_1_a_job_read_failure_does_not_hide_the_comic(libs, monkeypatch):  # noq
     def failing(*a, **k):
         raise archive.ArchiveError("RAR extraction failed: bsdtar: RAR solid archive support unavailable.")
 
-    monkeypatch.setattr(pages, "read_pages_direct", failing)
+    monkeypatch.setattr(pages, "read_sample", failing)
     jobs.HANDLERS["detect_language"](Ctx(), {"comic_ids": [cid]})
     with session_scope() as db:
         comic = db.get(Comic, cid)
@@ -137,7 +137,8 @@ def test_2_retry_reads_every_page_before_a_file_leaves_the_list(libs, monkeypatc
     jobs.HANDLERS["read_retry"](Ctx(), {"comic_ids": [cid]})
     with session_scope() as db:
         comic = db.get(Comic, cid)
-        assert comic.read_stamp is not None, "a scan-only retry let the file leave the list"
+        assert unreadable.damaged_pages(comic) == [2], "a scan-only retry let the file leave the list"
+        assert comic.read_stamp is None  # three of its four pages can be read
         assert cid in _listed_ids(db)
 
 
@@ -344,7 +345,7 @@ def test_9_reader_extraction_failure_is_listed(libs, monkeypatch):  # noqa: F811
         def __exit__(self, *a):
             return False
 
-        def extract_pages(self, dest, names, on_progress=None):
+        def extract_pages(self, dest, names, on_progress=None, damaged=None):
             raise archive.ArchiveError("RAR extraction failed: CRC error")
 
     monkeypatch.setattr(pages, "open_container", lambda p: Broken())
@@ -427,7 +428,7 @@ def test_12_the_badge_count_uses_a_partial_index(libs):  # noqa: F811
         q = select(func.count(Comic.id)).where(*unreadable.listed())
         sql = str(q.compile(db.get_bind(), compile_kwargs={"literal_binds": True}))
         plan = " ".join(str(r) for r in db.execute(text("EXPLAIN QUERY PLAN " + sql)))
-    assert "ix_comics_unreadable" in plan, plan
+    assert "ix_comics_unreadable" in plan and "ix_comics_damaged_pages" in plan, plan
 
 
 def test_12_files_with_an_error_from_before_0_39_are_listed_once(libs):  # noqa: F811

@@ -21,7 +21,7 @@ from pathlib import Path
 from .. import audit, iostats, locks
 from ..config import APP_NAME, APP_VERSION
 from ..models import FMT_ATTACHMENT, FMT_BOOK, KIND_ARTBOOK, KIND_BOOK, Comic, Library
-from . import atomic, hashes, images, pages, previews
+from . import atomic, hashes, images, pages, previews, unreadable
 from .archive import detect_kind, rmtree_quiet
 
 log = logging.getLogger(__name__)
@@ -273,6 +273,7 @@ def write_into_cbz(comic: Comic) -> str:
     st = path.stat()
     pages.retag_caches(comic.id, comic.file_mtime, st.st_mtime, comic.cover_page)
     previews.retag(comic, comic.file_mtime, st.st_mtime)
+    unreadable.same_pages(comic, st.st_size, st.st_mtime)
     comic.file_size = st.st_size
     comic.file_mtime = st.st_mtime
     comic.quick_hash = images.quick_hash(path)

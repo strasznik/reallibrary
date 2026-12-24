@@ -35,6 +35,7 @@ from ..models import (
 from ..security import current_user, require_admin
 from ..services import audiobooks as audio_svc
 from ..services import podcasts as svc
+from ..services import reading_places
 from ..services.dump_search import fold
 from ..services.upload_guard import clean_name, discard, publish_upload, receive
 from ..services.library_caps import capabilities
@@ -338,10 +339,11 @@ class ProgressIn(BaseModel):
     duration: float | None = Field(default=None, ge=0, le=10**7)
     completed: bool | None = None
     age: float | None = Field(default=None, ge=0, le=10**9)  # a save sent late: how many seconds ago
+    based_on: reading_places.StartedFrom = None  # the place this player started from (services/reading_places.py)
 
 
 def _progress_answer(db: Session, p: Podcast, user: User, r: PodcastProgress) -> dict:
-    return {"position": r.position, "completed": r.completed,
+    return {"position": r.position, "completed": r.completed, "updated_at": reading_places.stamp(r.updated_at),
             "progress": _progress_summary(p, _rows(db, user.id, [p.id]).get(p.id))}
 
 
@@ -360,6 +362,8 @@ def save_progress(podcast_id: PathId, body: ProgressIn, db: Session = Depends(ge
                                                 PodcastProgress.podcast_id == p.id, PodcastProgress.key == e.key))
     if r is not None and body.age is not None and r.updated_at and r.updated_at > at:
         return {"kept": True, "position": r.position, "completed": r.completed}
+    if r is not None and body.age is None and reading_places.moved_elsewhere(r.updated_at, body.based_on):
+        return _progress_answer(db, p, user, r) | reading_places.ELSEWHERE  # heard on another device since
     if r is None:
         r = PodcastProgress(user_id=user.id, podcast_id=p.id, key=e.key)
         db.add(r)

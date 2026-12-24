@@ -15,14 +15,25 @@ import Modal, { Confirm, TrashNote } from "../components/Modal";
 import { useRun, useToast } from "../components/Toast";
 import { t, tn } from "../i18n";
 import { useCapability } from "../components/useCapability";
+import { answerWithin } from "../patience";
 import { bytes, clock, cx, hms } from "../util";
 import { HIDE_NOTE, isInPlace, removeLabel } from "../libraryMode";
 
 /** The audiobook's detail: falls back to the copy stored on this device when the server does not answer. */
 function useAudiobook(id: number) {
+  const qc = useQueryClient();
   const query = useQuery({
     queryKey: ["audiobook", id],
-    queryFn: () => api.get<AudiobookDetail>(`/audiobooks/${id}`),
+    queryFn: async () => {
+      const asked = api.get<AudiobookDetail>(`/audiobooks/${id}`).then((detail) => {
+        audio.rememberPosition(id, detail.progress);
+        return detail;
+      });
+      asked.catch(() => undefined); // looked at below
+      const copy = await audio.get(id).catch(() => undefined);
+      return copy ? answerWithin(asked, (late) => qc.setQueryData(["audiobook", id], late)) : asked;
+    },
+    staleTime: 0, // the player starts at the newest place: it waits for this answer, not for one cached earlier
     retry: (count, err) => !(err instanceof TypeError) && !(err instanceof ApiError && err.status === 404) && count < 2,
     networkMode: "always",
   });
@@ -39,7 +50,12 @@ function useAudiobook(id: number) {
 
 export default function AudiobookPage() {
   const id = Number(useParams().id);
-  const { book, stored, copy, reload, isLoading, error } = useAudiobook(id);
+  const { book, stored, copy, reload, isLoading, error, isFetchedAfterMount } = useAudiobook(id);
+  const qc = useQueryClient();
+  const saved = (progress: audio.ServerPosition) => {
+    qc.setQueryData<AudiobookDetail>(["audiobook", id], (d) => d && { ...d, progress: { ...d.progress, ...progress } as AudiobookDetail["progress"] });
+    void qc.invalidateQueries({ queryKey: ["audiobooks"], refetchType: "none" }); // the lists, when they are shown again
+  };
   const [seekTo, setSeekTo] = useState<{ at: number } | null>(null);
   const seekDone = useCallback(() => setSeekTo(null), []); // a remount never replays the last chapter click
   const playStored = copy === "current" || copy === "offline";
@@ -106,8 +122,11 @@ export default function AudiobookPage() {
               })}
             </div>
           )}
-          <AudiobookPlayer key={`${book.id}-${book.stamp}-${playStored}`} book={book} stored={playStored} chapters={chapters}
-                           seekTo={seekTo} onSeekDone={seekDone} />
+          {!isFetchedAfterMount || stored === undefined ? <div className="audio-player is-loading" aria-busy="true" /> : (
+            <AudiobookPlayer key={`${book.id}-${book.stamp}-${playStored}`} book={book} stored={playStored} chapters={chapters}
+                             places={audio.audiobookPlaces(book, saved)} latest={audio.knownPosition(book.progress)}
+                             seekTo={seekTo} onSeekDone={seekDone} />
+          )}
           <Actions book={book} stored={stored ?? null} outdated={copy === "outdated"} onStored={reload} online={online} />
           {online && <BookLinks book={book} />}
         </div>

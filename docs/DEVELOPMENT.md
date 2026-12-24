@@ -978,8 +978,9 @@ See [Frontend map](architecture.md#frontend-map).
   (`tests/test_rar_unrar.py` checks the order). `unar` returned short pages for some RAR5 archives: never install or use
   it. 7-Zip alone has no RAR codec. unrar quirks: members always go through `-scfl -n@list` (a UTF-8 list file), even a
   single one (a name starting with "@" is read as a list file); `-p-` never asks for a password. Neither tool fails for
-  a member it did not find: `RarContainer._check_extracted` and `pages._extract` check the files. Extractor exits for
-  no room, memory or permissions are `OSError`s, never an unreadable file. 7z uses py7zr.
+  a member it did not find: `RarContainer._check_extracted` and `pages._extract` check the files. A damaged member fails
+  the whole extraction (a conversion must copy every page or none), except for a caller that passes `damaged` and goes
+  on without it (reading). Extractor exits for no room, memory or permissions are `OSError`s, never an unreadable file. 7z uses py7zr.
 - **File names** the app makes are capped in UTF-8 bytes, not characters (`safe_move.fit_name`, 255 minus the sidecar
   suffix).
 - **Empty paths:** pydantic-settings turns an empty `RC_*` path into `Path(".")`; optional path settings need the

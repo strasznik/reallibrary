@@ -19,7 +19,7 @@ import { useCapability } from "../components/useCapability";
 import VideoPlayer, { subtitleLabel, type PlayerCourse } from "../components/VideoPlayer";
 import { getLang, t } from "../i18n";
 import { bytes, fileDate } from "../util";
-import type { ProgressAnswer, SentProgress } from "../videoCourse";
+import type { ProgressAnswer, SaveReason, SentProgress } from "../videoCourse";
 import { duration } from "../watchStyles";
 
 const BUSY_MS = 2500;
@@ -35,8 +35,9 @@ export default function WatchLaterPage() {
   const [deleting, setDeleting] = useState(false);
   const [summarising, setSummarising] = useState(false);
   const [showDescription, setShowDescription] = useState(false);
-  const { data: v, isLoading, error } = useQuery({
+  const { data: v, isLoading, error, isFetchedAfterMount } = useQuery({
     queryKey: ["watch-later-video", watchId],
+    staleTime: 0, // the player starts at the newest place: it waits for this answer, not for one cached earlier
     queryFn: () => watchApi.get(watchId),
     enabled: watchId > 0,
     // a download or a summary running: the page follows it
@@ -57,17 +58,22 @@ export default function WatchLaterPage() {
         idx: 0, chapter: 0, title: v.title, duration_s: v.duration_s, size: v.file_size, ext: v.ext, mime: v.mime,
         key: v.video_id, name: v.title, rel_path: "", url: v.video_url,
         subtitles: v.subtitles.map((s) => ({ n: s.n, lang: s.lang, url: s.url, source: s.source, yt_auto: s.yt_auto })),
-        progress: { position: v.position, completed: v.watched, updated_at: v.updated_at ?? "" },
+        progress: { position: v.position, completed: v.watched, updated_at: v.updated_at ?? "", from: v.from },
       }],
     };
-    // the player keeps its own place while it plays: only a new file or new subtitles make a new course
-  }, [v?.id, v?.video_url, v?.subtitles.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    // nothing else the player shows changes while the page polls a running job
+  }, [v?.id, v?.video_url, v?.subtitles.length, v?.position, v?.watched, v?.updated_at, v?.from]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (isLoading) return <div className="page-loading" />;
   if (!v) return <div className="page"><LoadFailed error={error} /></div>;
 
-  const onSaved = (_sent: SentProgress, answer: ProgressAnswer) => {
-    if (answer.completed !== v.watched) refresh();
+  // every place goes into the cached video, so the page opened again starts there
+  const onSaved = (_sent: SentProgress, answer: ProgressAnswer, reason: SaveReason | null) => {
+    qc.setQueryData<WatchDetail>(["watch-later-video", watchId], (d) => d && {
+      ...d, position: answer.position, watched: answer.completed ?? d.watched,
+      ...(answer.from !== undefined ? { from: answer.from } : { updated_at: answer.updated_at ?? d.updated_at, from: undefined }),
+    });
+    if (reason !== null && answer.completed !== v.watched) refresh();
   };
   const setWatched = (watched: boolean) =>
     run(async () => {
@@ -81,7 +87,9 @@ export default function WatchLaterPage() {
         <Link to={`/library/${v.library_id}`}>{t("YouTube")}</Link>
       </div>
 
-      {course ? (
+      {course && !isFetchedAfterMount ? (
+        <div className="page-loading" />
+      ) : course ? (
         <VideoPlayer base="watch-later" course={course} lesson={course.lessons[0]} autoplay={false} startPosition={null}
                      onLesson={() => undefined} onSaved={onSaved} />
       ) : (

@@ -126,7 +126,7 @@ def no_file_reads(monkeypatch):
 
     for module in (archive, pages):
         monkeypatch.setattr(module, "open_container", refuse)
-    monkeypatch.setattr(pages, "read_pages_direct", refuse)
+    monkeypatch.setattr(pages, "_read_some", refuse)
     monkeypatch.setattr(pages, "read_page_direct", refuse)
     return opened
 

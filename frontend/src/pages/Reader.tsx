@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -15,13 +15,21 @@ import {
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { api, ApiError, serverText, type ComicDetail, type ComicSummary } from "../api";
+import { api, ApiError, serverText, type ComicSummary } from "../api";
+import { knownPlace, useComicPlace, useMoved, useReaderDetail } from "../comicPlace";
 import { hideBrokenImage } from "../components/Cards";
+import ElsewhereNote from "../components/ElsewhereNote";
 import { ProgressBar } from "../components/Progress";
 import { useToast } from "../components/Toast";
+import { PAGE_DAMAGED, pageIsDamaged } from "../damagedPages";
+import { pageUrl } from "../fileAddress";
 import { comicTitle, cx } from "../util";
 import { t } from "../i18n";
 import * as offline from "../offline";
+import { resumes } from "../placeKeeper";
+import { Settle } from "../settle";
+import { pageOf, spreadsOf } from "../spreads";
+import { UserScroll, watchUserScroll } from "../userScroll";
 
 type Mode = "single" | "double" | "vertical";
 type Fit = "screen" | "width" | "original";
@@ -52,7 +60,6 @@ function savePref(key: string, value: string) {
 
 // PDF pages are rendered server-side; ask for a width that suits this screen.
 const renderWidth = Math.min(3200, Math.max(1000, Math.round((window.screen.width * (window.devicePixelRatio || 1)) / 400) * 400));
-const pageUrl = (id: number, n: number, w: number = renderWidth) => `/api/comics/${id}/pages/${n}?w=${w}`;
 // zoomed-in PDF pages (artbooks!) are re-rendered sharper
 const ZOOM_WIDTH = 3200;
 
@@ -72,7 +79,6 @@ export default function Reader() {
   const { id } = useParams();
   const comicId = Number(id);
   const navigate = useNavigate();
-  const qc = useQueryClient();
   const [searchParams] = useSearchParams();
   // a comic downloaded to this browser is read from there (no server preparation, works offline)
   const [localRec, setLocalRec] = useState<offline.OfflineComic | null | undefined>(undefined);
@@ -88,20 +94,9 @@ export default function Reader() {
     };
   }, [comicId]);
   const local = !!localRec;
-  const { data: comic, error: comicError } = useQuery({
-    queryKey: ["comic", String(comicId)],
-    queryFn: async () => {
-      try {
-        return await api.get<ComicDetail>(`/comics/${comicId}`);
-      } catch (err) {
-        const rec = await offline.get(comicId).catch(() => undefined);
-        if (rec) return offline.withQueuedProgress(rec.detail); // offline: the details stored with the download
-        throw err;
-      }
-    },
-    networkMode: "always",
-    retry: (count, err) => !(err instanceof TypeError) && count < 2,
-  });
+  const { data: comic, error: comicError } = useReaderDetail(comicId);
+  // where the reader is: what is saved and when, and the question when another device read on (placeKeeper.ts)
+  const { keeper, elsewhere } = useComicPlace(comicId, comic);
   // the file on the server was replaced after the download (other page count): the stored copy is read, say so
   // (offline the details are the stored ones, so this only shows while the server answers)
   const toast = useToast();
@@ -112,7 +107,7 @@ export default function Reader() {
     if (localRec.detail.page_count !== serverPages)
       toast(t("The copy in this browser differs from the file on the server — download it again to read the current version."));
   }, [localRec, serverPages, comicId, toast]);
-  const { data: nextComic, refetch: refetchNext } = useQuery({
+  const { data: nextComic } = useQuery({
     queryKey: ["next", comicId],
     queryFn: () => api.get<ComicSummary | null>(`/comics/${comicId}/next`).catch(() => null),
     enabled: !!comic,
@@ -150,7 +145,7 @@ export default function Reader() {
           .catch((err: unknown) => {
             if (localUrlsRef.current !== urls) return;
             delete urls[n]; // "Retry" asks for it again
-            setLocalErrors((e) => ({ ...e, [n]: err instanceof Error ? err.message : "" }));
+            setPageErrors((e) => ({ ...e, [n]: err instanceof Error ? err.message : "" }));
             setFailedPages((f) => new Set(f).add(n));
           });
       }
@@ -165,11 +160,11 @@ export default function Reader() {
     },
     [comicId],
   );
-  const src = (id: number, n: number, w?: number) => (local ? localUrls[n] : pageUrl(id, n, w) + bust(n));
+  const src = (n: number, w = renderWidth) => (local ? localUrls[n] : pageUrl(comic!, n, w) + bust(n));
   const [loadingPages, setLoadingPages] = useState<Set<number>>(new Set());
   const [failedPages, setFailedPages] = useState<Set<number>>(new Set());
-  /** downloaded comic: why a stored page could not be read (e.g. "Damaged download — download it again") */
-  const [localErrors, setLocalErrors] = useState<Record<number, string>>({});
+  /** why a page could not be read, when it is known: damaged in the file, a damaged download */
+  const [pageErrors, setPageErrors] = useState<Record<number, string>>({});
   // bumped per page on "Retry" so the browser requests the image again
   const [retryNonce, setRetryNonce] = useState<Record<number, number>>({});
   const bust = (n: number) => (retryNonce[n] ? `&r=${retryNonce[n]}` : "");
@@ -187,7 +182,11 @@ export default function Reader() {
   const [isFs, setIsFs] = useState(false);
   const [help, setHelp] = useState(false);
   const vScrolled = useRef(false);
-  const vEndSaved = useRef(false); // vertical mode: "finished" progress posted once per comic
+  /** vertical mode: the page to hold on the screen while the pictures above it arrive, until the user scrolls */
+  const vHold = useRef<number | null>(null);
+  /** vertical mode: the user scrolled since the last page counted as read (userScroll.ts) */
+  const vByUser = useRef(false);
+  const vScroll = useRef(new UserScroll());
   const [vWidth, setVWidth] = useState(() => Number(pref("rc-reader-vwidth", "100")) || 100);
   const resetZoom = useCallback(() => setZoom({ scale: 1, x: 0, y: 0 }), []);
 
@@ -207,11 +206,12 @@ export default function Reader() {
     setEnded(false);
     setAspects({});
     setFailedPages(new Set());
-    setLocalErrors({});
+    setPageErrors({});
     setRetryNonce({});
     resetZoom();
     vScrolled.current = false;
-    vEndSaved.current = false;
+    vHold.current = null;
+    vByUser.current = false;
   }, [comicId, resetZoom]);
 
   useEffect(() => {
@@ -219,12 +219,19 @@ export default function Reader() {
     if (!comic || page !== null || localRec === undefined) return;
     setDir(comic.reading_direction);
     const fromUrl = searchParams.get("page");
-    // progress made offline and not sent yet counts too (the cached details may predate it)
-    const progress = offline.withQueuedProgress(comic).progress;
-    const start = fromUrl !== null ? Number(fromUrl) - 1 : progress && !progress.completed ? progress.page : 0;
+    const progress = comic.progress; // the newest place known (offline.ts)
     const total = localRec ? localRec.pages.length : comic.page_count;
+    const start = fromUrl !== null ? Number(fromUrl) - 1 : progress && resumes(progress, (progress.page + 1) / total) ? progress.page : 0;
+    keeper.open(knownPlace(progress));
     setPage(Math.max(0, Math.min(total - 1, start || 0)));
-  }, [comic, page, searchParams, localRec]);
+  }, [comic, page, searchParams, localRec, keeper]);
+  // from here on moving counts as reading
+  const shownAll = !!comic && page !== null && ready;
+  useEffect(() => {
+    if (shownAll) keeper.reached();
+  }, [shownAll, keeper]);
+
+  const moved = useMoved(keeper, "page", "from");
 
   // show the toolbars briefly when a comic opens, then get out of the way
   useEffect(() => {
@@ -247,26 +254,10 @@ export default function Reader() {
   }, [nextComic, page, count]);
 
   // --- spreads (double page mode) ----------------------------------------------------
-  const spreads = useMemo(() => {
-    const out: number[][] = [];
-    if (mode !== "double") {
-      for (let i = 0; i < count; i++) out.push([i]);
-      return out;
-    }
-    const wide = (n: number) => (aspects[n] ?? 0.7) > 1;
-    if (count > 0) out.push([0]); // cover alone
-    let k = 1;
-    while (k < count) {
-      if (wide(k) || k + 1 >= count || wide(k + 1)) {
-        out.push([k]);
-        k += 1;
-      } else {
-        out.push([k, k + 1]);
-        k += 2;
-      }
-    }
-    return out;
-  }, [mode, count, aspects]);
+  const spreads = useMemo(
+    () => spreadsOf(count, mode === "double", (n) => (aspects[n] ?? 0.7) > 1),
+    [mode, count, aspects],
+  );
 
   const spreadIndex = useMemo(() => {
     if (page === null) return 0;
@@ -277,59 +268,67 @@ export default function Reader() {
   const lastVisible = current.length ? Math.max(...current) : 0;
 
   // --- progress ----------------------------------------------------------------------
-  const pendingSave = useRef<number | null>(null);
-  // 0.56: opened at a hit of "Search inside books" (?page=N&from=search): a look, not reading; nothing is saved
-  // while the reader stays on that page
-  const peekPage = useRef<number | null>(
-    searchParams.get("from") === "search" && searchParams.get("page") ? Number(searchParams.get("page")) - 1 : null,
-  );
-  const saveProgress = useCallback(
-    (p: number) => {
-      offline.saveProgress(comicId, p).catch(() => {}); // offline: queued and sent later
-    },
-    [comicId],
-  );
+  // (the vertical mode notes its pages where it scrolls, below)
   useEffect(() => {
-    if (page === null) return;
-    const p = mode === "vertical" ? page : lastVisible;
-    if (peekPage.current !== null) {
-      if (page === peekPage.current) return;
-      peekPage.current = null;
-    }
-    pendingSave.current = p;
-    const t = setTimeout(() => {
-      saveProgress(p);
-      pendingSave.current = null;
-    }, 700);
-    return () => clearTimeout(t);
-  }, [page, lastVisible, mode, saveProgress]);
-  useEffect(
-    () => () => {
-      if (pendingSave.current !== null) saveProgress(pendingSave.current);
-      qc.invalidateQueries({ predicate: (q) => ["home", "comic", "series-detail", "series", "comics"].includes(String(q.queryKey[0])) });
-    },
-    [saveProgress, qc],
-  );
+    if (page !== null && mode !== "vertical") keeper.at({ page: lastVisible });
+  }, [page, lastVisible, mode, keeper]);
 
   // --- navigation --------------------------------------------------------------------
   const topAlign = useRef(true);
+  /** shows a page: the user's turn, or the place read on another device */
+  const showPage = useCallback(
+    (n: number) => {
+      setPage(n);
+      topAlign.current = true;
+      resetZoom();
+    },
+    [resetZoom],
+  );
+  const turnTo = useCallback(
+    (n: number) => {
+      setAim(null);
+      moved();
+      showPage(n);
+      if (mode !== "vertical") return;
+      vScrollTo(n);
+      keeper.at({ page: n });
+    },
+    [moved, showPage, mode, keeper],
+  );
+  // The page the slider, or an arrow key held down in a PDF, points at while it moves. The pages passed are not shown:
+  // the server draws a PDF's pages one after another, and the one the user stops at would come last.
+  const [aim, setAim] = useState<number | null>(null);
+  const turnLatest = useRef(turnTo);
+  turnLatest.current = turnTo;
+  const settle = useMemo(() => new Settle<number>((n) => turnLatest.current(n), 150), []);
+  const aimAt = (n: number) => {
+    setAim(n);
+    settle.at(n);
+  };
+  useEffect(() => {
+    setAim(null);
+    return () => settle.drop();
+  }, [comicId, settle]);
+  /** one step of a key; false: an ordinary turn of the page */
+  const aimOn = (delta: 1 | -1, held: boolean) => {
+    if (aim === null && !(held && comic?.file_ext === ".pdf" && !local)) return false;
+    const to = spreads[spreads.findIndex((s) => s.includes(aim ?? page ?? 0)) + delta];
+    if (to) aimAt(pageOf(to, delta));
+    return true;
+  };
   const go = useCallback(
     (delta: 1 | -1) => {
       if (page === null) return;
       if (delta > 0 && spreadIndex >= spreads.length - 1) {
-        offline
-          .saveProgress(comicId, count - 1)
-          .catch(() => {})
-          .finally(() => refetchNext());
+        moved();
+        keeper.at({ page: count - 1, completed: true }, "now");
         setEnded(true);
         return;
       }
       if (delta < 0 && spreadIndex <= 0) return;
-      setPage(spreads[spreadIndex + delta][0]);
-      topAlign.current = true;
-      resetZoom();
+      turnTo(pageOf(spreads[spreadIndex + delta], delta));
     },
-    [page, spreadIndex, spreads, count, resetZoom, comicId, refetchNext],
+    [page, spreadIndex, spreads, count, moved, keeper, turnTo],
   );
   const next = useCallback(() => go(1), [go]);
   const prev = useCallback(() => go(-1), [go]);
@@ -355,15 +354,18 @@ export default function Reader() {
     }
   }, [local, page, mode, wantLocal]);
 
-  // preload neighbours
+  // preload neighbours, once the reader stays on a page: those of the pages leafed through are not needed
   useEffect(() => {
     if (!comic || mode === "vertical" || local) return;
-    for (const s of [spreads[spreadIndex + 1], spreads[spreadIndex + 2], spreads[spreadIndex - 1]]) {
-      for (const n of s ?? []) {
-        const img = new Image();
-        img.src = pageUrl(comic.id, n);
+    const timer = setTimeout(() => {
+      for (const s of [spreads[spreadIndex + 1], spreads[spreadIndex + 2], spreads[spreadIndex - 1]]) {
+        for (const n of s ?? []) {
+          const img = new Image();
+          img.src = pageUrl(comic, n, renderWidth);
+        }
       }
-    }
+    }, 250);
+    return () => clearTimeout(timer);
   }, [comic, spreads, spreadIndex, mode, local]);
 
   // --- zoom / pan geometry -----------------------------------------------------------
@@ -397,6 +399,10 @@ export default function Reader() {
       return next;
     });
     setFailedPages((s) => (s.has(n) ? s : new Set(s).add(n)));
+    const urls = localUrlsRef.current; // (replaced when the comic changes)
+    const damaged = () => localUrlsRef.current === urls && setPageErrors((e) => ({ ...e, [n]: PAGE_DAMAGED }));
+    if (local) damaged(); // what is stored is no picture
+    else void pageIsDamaged(pageUrl(comic!, n, renderWidth)).then((yes) => yes && damaged());
   };
   const retryPage = (n: number) => {
     setFailedPages((s) => {
@@ -404,21 +410,27 @@ export default function Reader() {
       next.delete(n);
       return next;
     });
+    setPageErrors(({ [n]: _, ...rest }) => rest);
     if (local) {
       // a stored page: read it out of the download again (there is no image request to repeat)
-      setLocalErrors(({ [n]: _, ...rest }) => rest);
       wantLocal(n, n);
       return;
     }
     setLoadingPages((s) => new Set(s).add(n));
     setRetryNonce((r) => ({ ...r, [n]: (r[n] ?? 0) + 1 }));
   };
-  const pageError = (n: number) => (
-    <>
-      <span>{t("Could not load page {n}", { n: n + 1 })}</span>
-      {localErrors[n] && <span className="small">{t(localErrors[n])}</span>}
-    </>
-  );
+  const pageError = (n: number) =>
+    pageErrors[n] === PAGE_DAMAGED ? (
+      <span>{t("This page is damaged")}</span>
+    ) : (
+      <>
+        <span>{t("Could not load page {n}", { n: n + 1 })}</span>
+        {pageErrors[n] && <span className="small">{t(pageErrors[n])}</span>}
+        <button className="btn btn-small" onClick={() => retryPage(n)}>
+          {t("Retry")}
+        </button>
+      </>
+    );
 
   const onImageLoad = (n: number, img: HTMLImageElement) => {
     const ratio = img.naturalWidth / Math.max(1, img.naturalHeight);
@@ -639,27 +651,27 @@ export default function Reader() {
       if (mode === "vertical" && ["ArrowUp", "ArrowDown", " ", "PageUp", "PageDown"].includes(e.key)) return;
       switch (e.key) {
         case "ArrowRight":
-          right();
+          if (!aimOn(dir === "rtl" ? -1 : 1, e.repeat)) right();
           break;
         case "ArrowLeft":
-          left();
+          if (!aimOn(dir === "rtl" ? 1 : -1, e.repeat)) left();
           break;
         case " ":
         case "PageDown":
         case "ArrowDown":
           e.preventDefault();
-          next();
+          if (!aimOn(1, e.repeat)) next();
           break;
         case "PageUp":
         case "ArrowUp":
           e.preventDefault();
-          prev();
+          if (!aimOn(-1, e.repeat)) prev();
           break;
         case "Home":
-          setPage(0);
+          turnTo(0);
           break;
         case "End":
-          setPage(count - 1);
+          turnTo(count - 1);
           break;
         case "f":
           toggleFullscreen();
@@ -724,12 +736,23 @@ export default function Reader() {
 
   // --- vertical (continuous) mode ------------------------------------------------------
   const vRef = useRef<HTMLDivElement>(null);
+  const vScrollTo = (n: number) => {
+    vHold.current = n;
+    vRef.current?.querySelector<HTMLElement>(`[data-page="${n}"]`)?.scrollIntoView();
+  };
+  /** the place in vertical mode: the page in the middle, or the end once it was reached */
+  const vPlace = (n: number) => {
+    const root = vRef.current;
+    const atEnd = !!root && root.scrollTop + root.clientHeight >= root.scrollHeight - 4;
+    return atEnd ? { page: count - 1, completed: true } : { page: n };
+  };
   useEffect(() => {
-    if (mode !== "vertical" || !vRef.current || page === null) return;
+    // (not before `ready`: the "Preparing" card stands where the pages will be)
+    if (mode !== "vertical" || !ready || !vRef.current || page === null) return;
     const root = vRef.current;
     if (!vScrolled.current) {
       vScrolled.current = true;
-      root.querySelector<HTMLElement>(`[data-page="${page}"]`)?.scrollIntoView();
+      vScrollTo(page);
     }
     const io = new IntersectionObserver(
       (entries) => {
@@ -740,20 +763,47 @@ export default function Reader() {
       { root, rootMargin: "-50% 0px -50% 0px" },
     );
     root.querySelectorAll("[data-page]").forEach((el) => io.observe(el));
-    const onScroll = () => {
-      if (vEndSaved.current || root.scrollTop + root.clientHeight < root.scrollHeight - 4) return;
-      vEndSaved.current = true;
-      saveProgress(count - 1);
-    };
-    root.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      io.disconnect();
-      root.removeEventListener("scroll", onScroll);
-    };
-  }, [mode, count, page === null, saveProgress]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => io.disconnect();
+  }, [mode, count, page === null, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (mode !== "vertical") vScrolled.current = false;
+    if (mode !== "vertical") {
+      vScrolled.current = false;
+      vHold.current = null;
+    }
   }, [mode]);
+  // the pictures above the start page arrive with other heights than their boxes had
+  useEffect(() => {
+    if (mode === "vertical" && vHold.current !== null) vScrollTo(vHold.current);
+  }, [aspects, mode]);
+  // only what the user scrolled to counts as read (userScroll.ts)
+  useEffect(() => {
+    const root = vRef.current;
+    if (mode !== "vertical" || !ready || !root) return;
+    const onScroll = () => {
+      vHold.current = null;
+      vByUser.current = true;
+      moved();
+      const at = vPlace(0);
+      if (at.completed) keeper.at(at, "now");
+    };
+    // everything fits on the screen: there is nothing to scroll, trying to is the end
+    const onTry = () => {
+      if (root.scrollHeight <= root.clientHeight + 4) onScroll();
+    };
+    return watchUserScroll(root, vScroll.current, onScroll, onTry);
+  }, [mode, count, page === null, ready, moved, keeper]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (mode !== "vertical" || page === null || !vByUser.current) return;
+    vByUser.current = false;
+    keeper.at(vPlace(page));
+  }, [page, mode, keeper]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const goElsewhere = () => {
+    const there = keeper.goThere();
+    if (!there) return;
+    showPage(Math.min(there.page, count - 1));
+    if (mode === "vertical") vScrollTo(Math.min(there.page, count - 1));
+  };
 
   // --- render --------------------------------------------------------------------------
   if (!comic || page === null || !ready) {
@@ -787,7 +837,7 @@ export default function Reader() {
   }
 
   const shown = dir === "rtl" ? [...current].reverse() : current;
-  const pageLabel = current.length > 1 ? `${Math.min(...current) + 1}–${Math.max(...current) + 1}` : `${page + 1}`;
+  const pageLabel = aim !== null ? `${aim + 1}` : current.length > 1 ? `${Math.min(...current) + 1}–${Math.max(...current) + 1}` : `${page + 1}`;
   const nextModes: Record<Mode, Mode> = { single: "double", double: "vertical", vertical: "single" };
   const nextFits: Record<Fit, Fit> = { screen: "width", width: "original", original: "screen" };
   const ModeIcon = mode === "single" ? RectangleVertical : mode === "double" ? Columns2 : GalleryVertical;
@@ -801,10 +851,12 @@ export default function Reader() {
               <Fragment key={n}>
                 <img
                   data-page={n}
-                  src={src(comic.id, n)}
+                  src={src(n)}
                   alt={t("Page {n}", { n: n + 1 })}
                   loading={Math.abs(n - page) < 3 ? "eager" : "lazy"}
-                  style={aspects[n] ? undefined : { minHeight: "60vh" }}
+                  // a page keeps its box while its picture is let go: a browser that does not hold the scroll place
+                  // itself would run on through the shrinking pages
+                  style={aspects[n] ? { aspectRatio: aspects[n] } : { minHeight: "60vh" }}
                   onLoad={(e) => onImageLoad(n, e.currentTarget)}
                   onError={() => onImageError(n)}
                   draggable={false}
@@ -812,9 +864,6 @@ export default function Reader() {
                 {failedPages.has(n) && (
                   <div className="page-error static" onClick={(e) => e.stopPropagation()}>
                     {pageError(n)}
-                    <button className="btn btn-small" onClick={() => retryPage(n)}>
-                      {t("Retry")}
-                    </button>
                   </div>
                 )}
               </Fragment>
@@ -846,7 +895,7 @@ export default function Reader() {
             {shown.map((n) => (
               <img
                 key={`${comic.id}-${n}`}
-                src={src(comic.id, n, comic.file_ext === ".pdf" && zoom.scale > 1.4 ? ZOOM_WIDTH : renderWidth)}
+                src={src(n, comic.file_ext === ".pdf" && zoom.scale > 1.4 ? ZOOM_WIDTH : renderWidth)}
                 alt={t("Page {n}", { n: n + 1 })}
                 draggable={false}
                 onLoad={(e) => {
@@ -875,9 +924,6 @@ export default function Reader() {
             .map((n) => (
               <div key={n} className="page-error" onPointerDown={(e) => e.stopPropagation()}>
                 {pageError(n)}
-                <button className="btn btn-small" onClick={() => retryPage(n)}>
-                  {t("Retry")}
-                </button>
               </div>
             ))}
         </div>
@@ -927,6 +973,11 @@ export default function Reader() {
 
       {help && <ShortcutsOverlay onClose={() => setHelp(false)} />}
 
+      {elsewhere && (
+        <ElsewhereNote text={t("You read on to page {n} on another device", { n: elsewhere.page + 1 })}
+                       onGo={goElsewhere} onStay={() => keeper.stay()} />
+      )}
+
       {mode !== "vertical" && (
         <div className="reader-bottom">
           <span className="small mono">{pageLabel}</span>
@@ -934,13 +985,9 @@ export default function Reader() {
             type="range"
             min={0}
             max={count - 1}
-            value={page}
+            value={aim ?? page}
             dir={dir}
-            onChange={(e) => {
-              topAlign.current = true;
-              resetZoom();
-              setPage(Number(e.target.value));
-            }}
+            onChange={(e) => aimAt(Number(e.target.value))}
             aria-label={t("Page")}
           />
           <span className="small mono">{count}</span>

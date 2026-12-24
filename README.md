@@ -133,7 +133,8 @@ player and an honest picture of what you own, *without ever taking anything away
 
 - **Tablet reader:** single page, double page, vertical (webtoon); swipe, tap zones, pinch and double-tap zoom,
   fullscreen, right to left for manga, keyboard shortcuts (`?`). Installable as a PWA.
-- **Reading state per user:** progress in percent, continue reading, start over, next up.
+- **Reading state per user:** progress in percent, continue reading, start over, next up. An item left open on one
+  device asks when you read on in it on another: go there, or stay.
 - **Home shelves:** continue reading, *Finish these* (complete runs, one missing issue, ended series) and
   *Because you read*.
 - **Page previews** (optional, Admin → Look and reading, "Allow spoilers"): three inside pages of each comic and of a
@@ -500,8 +501,9 @@ lies next to your files.
 *Download to browser* on a comic stores it in that browser (phone, tablet, laptop) and the reader then takes the
 pages from there: nothing is extracted on the server, and it reads without a connection. *Downloaded* in the menu
 lists what is stored. Pages read offline are sent to the server when it is reachable again; if you read further
-on another device in the meantime, the newer progress wins. No extra app is needed: it is the same web app, also
-when added to the home screen.
+on another device in the meantime, the newer progress wins. What is stored also opens, after a few seconds, when the
+network is there but the server does not answer. No extra app is needed: it is the same web app, also when added to
+the home screen.
 
 Audiobooks work the same way: *Download to device* on an audiobook stores its tracks and cover in the browser, and
 the player then plays them from there, also without a connection. The listening position is kept on the device and

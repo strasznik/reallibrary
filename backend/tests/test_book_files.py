@@ -695,7 +695,7 @@ def test_language_job_skips_ebooks_it_cannot_render(libs, monkeypatch):  # noqa:
         seen.append(comic.file_name)
         raise OSError("stop here")  # the job logs and moves on; only the selection matters
 
-    monkeypatch.setattr("app.services.pages.read_pages_direct", fake_pages)
+    monkeypatch.setattr("app.services.pages.read_sample", fake_pages)
     jobs._detect_language(jobs.JobContext(0), {})
     assert "Scan.pdf" in seen and "Paper.docx" not in seen
 

@@ -5,17 +5,27 @@ explains, ``read_failed_at`` first seen, ``read_tried_at`` last tried, ``read_st
 mtime). Automatic reads (scans, language detection, OCR, previews, hashes, cover sizes) skip a row with an error
 until the file changes (the scanner sees a new size or mtime and reads it again) or the user retries it
 ("Try again": job ``read_retry``). Diagnostics -> "Unreadable files" lists them all with what to do.
+
+A file of which only some pages are damaged is not unreadable: the reader shows the others, every job goes on reading
+it (it chooses other pages, ``pages.read_sample``) and the list names the pages (``Comic.damaged_pages``: the file's
+stamp, their indexes, first seen, last tried).
 """
 
 from __future__ import annotations
 
 import errno
+import json
 import queue
 import threading
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
+from sqlalchemy import select, union_all
+from sqlalchemy.orm import aliased
+
 from ..models import Comic, utcnow
+from .archive import ArchiveError, DamagedPages
 
 # reason codes (the frontend's UNREADABLE_REASONS explains each one)
 EMPTY = "empty"  # 0 bytes: a copy or download that never wrote anything
@@ -27,10 +37,11 @@ PDF_DAMAGED = "pdf_damaged"
 NO_PAGES = "no_pages"  # an archive without images (e.g. a RAR holding one PDF)
 IMAGE = "image"  # a page no decoder knows
 TOO_LARGE = "too_large"  # a page too large for a thumbnail (WebP 16383 px; scaled since 0.39)
+PARTLY = "partly"  # some pages are damaged, the others can be read (``Comic.damaged_pages``)
 OTHER = "other"
 
 REASONS = (EMPTY, ERROR_PAGE, NOT_ARCHIVE, RAR_UNSUPPORTED, RAR_DAMAGED, PDF_DAMAGED, NO_PAGES, IMAGE, TOO_LARGE,
-           OTHER)
+           PARTLY, OTHER)
 
 
 def stamp_of(size: int | None, mtime: float | None) -> str:
@@ -60,7 +71,6 @@ def is_read_error(exc: BaseException) -> bool:
 
     from PIL import UnidentifiedImageError
 
-    from .archive import ArchiveError
     from .books import BookError
 
     import lzma
@@ -140,7 +150,9 @@ def record(comic: Comic, error: BaseException | str, *, where: str, sniff: bool 
     reader). ``set_error`` only for the scanner: a file it cannot open gets ``Comic.error`` as before 0.39;
     a job's failure on a page leaves ``error`` alone (the comic stays listed, acceptable, in OPDS), it is only
     kept here so the automatic readers skip the file. ``sniff``: read the first 16 bytes to tell a saved web page
-    (callers that hold the file anyway)."""
+    (callers that hold the file anyway). ``DamagedPages``: only their numbers are kept, as long as others are good."""
+    if isinstance(error, DamagedPages) and _record_damaged(comic, error.pages, all_known=where == PAGES):
+        return
     message = str(error)[:500] or type(error).__name__
     stamp = stamp_of(comic.file_size, comic.file_mtime)
     now = utcnow()
@@ -154,6 +166,35 @@ def record(comic: Comic, error: BaseException | str, *, where: str, sniff: bool 
         comic.error = message
     head = _head(comic.path) if sniff and comic.file_size else None
     comic.read_reason = classify(message, size=comic.file_size, head=head)
+
+
+def _record_damaged(comic: Comic, pages: list[int], *, all_known: bool) -> bool:
+    """Keeps the damaged pages of the current file: with those known before (one reader sees a broken checksum,
+    another a picture no decoder knows), or, ``all_known``, instead of them. An earlier failure of the whole file is
+    settled: its pages were read. False when no page would be left: then the file is unreadable."""
+    known = _damaged(comic)
+    found = sorted(set(pages) | (set() if all_known else set(known.get("pages", []))))
+    if not found or len(found) >= (comic.page_count or 0):
+        return False
+    now = utcnow().isoformat() + "Z"
+    clear(comic)
+    comic.damaged_pages = json.dumps({"file": stamp_of(comic.file_size, comic.file_mtime), "pages": found,
+                                      "first_seen": known.get("first_seen") or now, "last_tried": now})
+    return True
+
+
+def _damaged(comic: Comic) -> dict:
+    """What is known of the damaged pages of the current file ({}: none)."""
+    try:
+        known = json.loads(comic.damaged_pages or "{}")
+    except ValueError:
+        return {}
+    return known if known.get("file") == stamp_of(comic.file_size, comic.file_mtime) else {}
+
+
+def damaged_pages(comic: Comic) -> list[int]:
+    """The pages of the current file known to be damaged (0-based)."""
+    return list(_damaged(comic).get("pages", []))
 
 
 def record_by_id(comic_id: int, error: BaseException, *, where: str) -> None:
@@ -227,47 +268,67 @@ def flush(timeout: float = 5.0) -> None:
 def clear(comic: Comic) -> None:
     """The file was read: it leaves the list."""
     comic.read_reason = comic.read_failed_at = comic.read_tried_at = comic.read_stamp = None
-    comic.read_where = comic.read_message = None
+    comic.read_where = comic.read_message = comic.damaged_pages = None
 
 
 def drop_stale(comic: Comic) -> None:
     """A recorded failure whose stamp is not the file's current one (the file changed, or a moved file's row was
     re-attached) says nothing about this file: gone (a new failure is recorded on its own)."""
+    known = comic.damaged_pages if _damaged(comic) else None
     if comic.read_stamp is not None and comic.read_stamp != stamp_of(comic.file_size, comic.file_mtime):
         clear(comic)
+    comic.damaged_pages = known
 
 
 def clear_after_scan(comic: Comic) -> None:
     """The scanner read a file. A failure of the scanner itself, or of an earlier version of the file, is gone;
     a page-level failure of the very same file stays (the scan reads the listing and the cover only): only a
     retry that reads every page (``check_pages``) clears it."""
-    if comic.read_where in (None, SCAN) or comic.read_stamp != stamp_of(comic.file_size, comic.file_mtime):
+    drop_stale(comic)
+    if comic.read_where in (None, SCAN):
+        known = comic.damaged_pages
         clear(comic)
+        comic.damaged_pages = known
+
+
+def same_pages(comic: Comic, size: int, mtime: float) -> None:
+    """The app rewrote the file (its ComicInfo.xml) and copied the pages as they were: the damaged ones stay known.
+    Called before the row gets the new size and date."""
+    known = _damaged(comic)
+    comic.damaged_pages = json.dumps({**known, "file": stamp_of(size, mtime)}) if known else None
 
 
 def readable():
     """Automatic readers skip these: the scanner could not open the file (``error``), a reader failed on this
-    very file (``read_stamp``) or the scan waits to be done again (0.40: ``read_pending``)."""
+    very file (``read_stamp``) or the scan waits to be done again (0.40: ``read_pending``). Not a file with some
+    damaged pages (``damaged_pages``)."""
     return (Comic.error.is_(None), Comic.read_stamp.is_(None), Comic.read_pending.is_not(True))
 
 
 def listed() -> tuple:
     """The rows of "Unreadable files": a recorded read failure of a file that is there. Every listed row has a
-    ``read_stamp`` (the partial index ``ix_comics_unreadable`` keeps the badge count free). Not listed: a file
+    ``read_stamp`` or ``damaged_pages`` (partial indexes keep the badge count free). Not listed: a file
     still being copied (an error without a stamp, read again once the copy ends), a ZIP the unzip job could not
     unpack or not trash (not a read problem: its Dump card says what happened and offers "Try again")."""
-    return (Comic.read_stamp.is_not(None), Comic.missing.is_(False), Comic.trashed.is_(False),
+    row = aliased(Comic)
+    there = row.missing.is_(False), row.trashed.is_(False)
+    return (Comic.id.in_(union_all(  # (an OR of the two would use neither index)
+        select(row.id).where(row.read_stamp.is_not(None), *there),
+        select(row.id).where(row.damaged_pages.is_not(None), *there))),
             Comic.unpack_status.is_(None) | Comic.unpack_status.not_in(["failed", "extracted"]))
 
 
 def summary(comic: Comic) -> dict:
+    known = _damaged(comic) if comic.read_stamp is None else {}
     return {
         "id": comic.id, "path": comic.path, "file_name": comic.file_name, "library": comic.library.name,
         "in_dump": bool(comic.library.is_dump), "size": comic.file_size,
-        "error": comic.read_message or comic.error, "where": comic.read_where or SCAN,
-        "reason": comic.read_reason or classify(comic.read_message or comic.error or "", size=comic.file_size),
-        "first_seen": comic.read_failed_at.isoformat() + "Z" if comic.read_failed_at else None,
-        "last_tried": comic.read_tried_at.isoformat() + "Z" if comic.read_tried_at else None,
+        "error": comic.read_message or comic.error, "where": comic.read_where or (None if known else SCAN),
+        "reason": PARTLY if known else
+        comic.read_reason or classify(comic.read_message or comic.error or "", size=comic.file_size),
+        "pages": [i + 1 for i in known.get("pages", [])],  # the damaged ones, as the reader counts them
+        "first_seen": comic.read_failed_at.isoformat() + "Z" if comic.read_failed_at else known.get("first_seen"),
+        "last_tried": comic.read_tried_at.isoformat() + "Z" if comic.read_tried_at else known.get("last_tried"),
         "folder": str(Path(comic.path).parent),
     }
 
@@ -275,43 +336,53 @@ def summary(comic: Comic) -> dict:
 def check_pages(comic: Comic) -> None:
     """0.39: "Try again" reads the whole file, not only what a scan reads (listing, ComicInfo, cover): every
     page is extracted (one pass for a solid RAR/7z, into a hidden temporary folder on the reader cache disk) and
-    must be there, non-empty and decodable; every PDF page is rendered (small). Raises on the first failure.
-    E-books (no page images) are left to the scanner's read."""
+    must be there, non-empty and decodable; every PDF page is rendered (small). Raises ``DamagedPages`` with every
+    page that fails, or the failure of the whole file. E-books (no page images) are left to the scanner's read."""
     import io
     import tempfile
 
     from PIL import Image
+    from pypdfium2 import PdfiumError
 
     from . import images  # noqa: F401 - registers the JPEG XL decoder
-    from .archive import ArchiveError, PdfContainer, open_container
+    from .archive import PdfContainer, open_container
 
     names = json_names(comic)
     path = Path(comic.path)
     if not names and comic.file_ext != ".pdf":
         return
 
-    def verify(data: bytes, name: str) -> None:
-        if not data:
-            raise ArchiveError(f"Page {name} is empty")
+    failed: dict[int, str] = {}
+
+    def verify(index: int, read: Callable[[], bytes], name: str) -> None:
         try:
-            Image.open(io.BytesIO(data)).verify()
-        except Exception as exc:  # noqa: BLE001 - any decoder complaint is a page that cannot be shown
-            raise ArchiveError(f"Page {name} cannot be decoded: {exc}") from exc
+            data = read()
+            if not data:
+                raise ArchiveError(f"Page {name} is empty")
+            try:
+                Image.open(io.BytesIO(data)).verify()
+            except Exception as exc:  # noqa: BLE001 - any decoder complaint is a page that cannot be shown
+                raise ArchiveError(f"Page {name} cannot be decoded: {exc}") from exc
+        except (ArchiveError, PdfiumError) as exc:
+            failed[index] = str(exc)
 
     with open_container(path) as container:
         if isinstance(container, PdfContainer):
             for i in range(container.page_count()):
-                verify(container.render(i, target_width=200, quality=60), f"{i + 1}")
-            return
-        if not container.solid:
-            for name in names:
-                verify(container.read(name), name)
-            return
-        root = _check_root_ready()
-        with tempfile.TemporaryDirectory(prefix=".rc-check-", dir=root) as tmp:
-            container.extract_pages(Path(tmp), names)  # checks that every page came out (archive.py)
-            for name in names:
-                verify((Path(tmp) / name).read_bytes(), name)
+                verify(i, lambda i=i: container.render(i, target_width=200, quality=60), f"{i + 1}")
+        elif not container.solid:
+            for i, name in enumerate(names):
+                verify(i, lambda name=name: container.read(name), name)
+        else:
+            with tempfile.TemporaryDirectory(prefix=".rc-check-", dir=_check_root_ready()) as tmp:
+                container.extract_pages(Path(tmp), names, damaged=(damaged := {}))
+                for i, name in enumerate(names):
+                    if name in damaged or not (Path(tmp) / name).is_file():
+                        failed[i] = str(damaged.get(name) or f"Page {name} did not come out of the archive")
+                    else:
+                        verify(i, (Path(tmp) / name).read_bytes, name)
+    if failed:
+        raise DamagedPages(list(failed), next(iter(failed.values())))
 
 
 CHECK_DIR = ".rc-check"  # hidden, app-named: never a folder of the user's
@@ -354,8 +425,6 @@ def remove_check_leftovers() -> int:
 
 
 def json_names(comic: Comic) -> list[str]:
-    import json
-
     try:
         return list(json.loads(comic.pages_json or "[]"))
     except ValueError:

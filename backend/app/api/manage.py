@@ -39,6 +39,7 @@ from ..services.organizer import (
     shown_stamp,
 )
 from ..services import trash as trash_service
+from ..services import unreadable
 from ..settings_store import get_setting, trash_dir
 from .common import MAX_IDS, comic_summary, cover_url, DbId, IdList, original_date, PathId, quality_dict, Year
 
@@ -152,6 +153,8 @@ def _item_dict(item: OrganizeItem | None, comic: Comic, db: Session | None = Non
         "unreadable": {"reason": comic.read_reason or "other", "error": comic.read_message or comic.error,
                        "where": comic.read_where}
         if comic.read_stamp and comic.unpack_status not in ("failed", "extracted") else None,
+        # some pages are damaged, the others can be read: their numbers
+        "damaged_pages": [i + 1 for i in unreadable.damaged_pages(comic)],
         # one series (current proposal), library, language and run: one frame on the Dump page (dump_group_keys)
         "group": group,
         # the library series this file joins on accept ("already 12 volumes, this one is added"), database only

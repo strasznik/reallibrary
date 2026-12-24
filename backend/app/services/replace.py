@@ -24,8 +24,8 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats
 from ..locks import DUMP_LOCK
-from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library, OrganizeItem, ReadProgress, Series, TrashItem, utcnow
-from . import fan_made, hashes, images, kosync, pages, safe_move, sidecar
+from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library, OrganizeItem, Series, TrashItem, utcnow
+from . import fan_made, hashes, images, kosync, pages, reading_places, safe_move, sidecar
 from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
 from .audiobooks import Move, recover_moves
 from .books import ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, BookInfo, file_ext, file_stem, placeholder_cover, read_book
@@ -461,14 +461,13 @@ def _after_replace(db: Session, comic: Comic, old_path: Path, target: Path, kind
     step("dropping the page cache", lambda: pages.drop_caches(comic.id))
 
     def layer() -> None:
+        pages_before = comic.page_count
         _refresh_file_layer(comic, target, kind, info)
         if new_sha256:  # moved, not rewritten: the known hash stays true (the layer clears it for others)
             comic.full_hash = new_sha256
         if reason != "converted":  # another file (moved, so its date is its own); a conversion keeps the original's
             comic.original_mtime = came_with or comic.file_mtime
-        last = max(comic.page_count - 1, 0)  # the new version may have a different page count
-        for p in db.scalars(select(ReadProgress).where(ReadProgress.comic_id == comic.id)):
-            p.page = min(p.page, last)
+        reading_places.fit_pages(db, comic, pages_before)
         db.flush()
 
     step("reading the new file", layer)

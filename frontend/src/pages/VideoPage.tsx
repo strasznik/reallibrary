@@ -41,8 +41,9 @@ export default function VideoPage() {
   const user = useUser();
   const qc = useQueryClient();
   const fetchedAt = useRef(0); // when the course was last fetched (a patched cache does not count)
-  const { data: course, isLoading, error } = useQuery({
+  const { data: course, isLoading, error, isFetchedAfterMount } = useQuery({
     queryKey: ["video", id],
+    staleTime: 0, // the player starts at the newest place: it waits for this answer, not for one cached earlier
     queryFn: () => {
       fetchedAt.current = Date.now();
       return api.get<VideoDetail>(`/videos/${id}`);
@@ -51,11 +52,11 @@ export default function VideoPage() {
   const [current, setCurrent] = useState<Current | null>(null);
   useEffect(() => setCurrent(null), [id]);
   useEffect(() => {
-    if (course && current === null && course.lessons.length) {
+    if (course && isFetchedAfterMount && current === null && course.lessons.length) {
       const s = startAt(course);
       setCurrent({ lesson: s.lesson, autoplay: false, position: s.position });
     }
-  }, [course, current]);
+  }, [course, isFetchedAfterMount, current]);
   // the course changed under the player (a lesson trashed, the order changed): keep showing the same lesson
   // by its file, or the one now at its place when it went to the trash (paused)
   const seen = useRef<VideoLesson[] | null>(null);
@@ -80,21 +81,14 @@ export default function VideoPage() {
   // 0.90: the player's saves (every 10 s while playing) write their answer into the cached course; the whole course is
   // fetched again only for "watched", a lesson change, a pause after a long play or a lesson not found in the cache.
   // The course lists (library, home, book pages) are only marked stale: they fetch when they are shown again.
-  const progressSaved = useCallback((sent: SentProgress, answer: ProgressAnswer, reason: SaveReason) => {
+  const progressSaved = useCallback((sent: SentProgress, answer: ProgressAnswer, reason: SaveReason | null) => {
     const cached = qc.getQueryData<VideoDetail>(["video", id]);
     const next = cached ? patchProgress(cached, sent, answer) : null;
     if (next) qc.setQueryData(["video", id], next);
+    if (reason === null) return; // on its way
     if (!next || refetchAfterSave(reason, Date.now() - fetchedAt.current)) qc.invalidateQueries({ queryKey: ["video", id] });
     qc.invalidateQueries({ queryKey: ["videos"], refetchType: "none" });
     qc.invalidateQueries({ queryKey: ["book-videos"], refetchType: "none" });
-  }, [qc, id]);
-  // a lesson left (another lesson picked, the page left): its position went out with keepalive and no answer
-  const progressLeft = useCallback((sent: SentProgress) => {
-    const cached = qc.getQueryData<VideoDetail>(["video", id]);
-    const was = cached?.lessons.find((x) => x.idx === sent.lesson && x.key === sent.key);
-    const next = cached && was ? patchProgress(cached, sent, { position: sent.position, completed: !!was.progress?.completed }) : null;
-    if (next) qc.setQueryData(["video", id], next);
-    qc.invalidateQueries({ queryKey: ["videos"], refetchType: "none" });
   }, [qc, id]);
   const ownChanged = useCallback(() => {
     qc.invalidateQueries({ queryKey: ["own"] });
@@ -121,10 +115,12 @@ export default function VideoPage() {
       </div>
       <div className="video-layout">
         <div className="video-main">
-          {lesson ? (
+          {lesson && !current ? (
+            <div className="page-loading" />
+          ) : lesson ? (
             <VideoPlayer course={course} lesson={lesson} autoplay={!!current?.autoplay}
                          startPosition={current?.lesson === lesson.idx ? current.position : null}
-                         onLesson={pick} onSaved={progressSaved} onLeft={progressLeft} />
+                         onLesson={pick} onSaved={progressSaved} />
           ) : (
             <div className="alert alert-error">{t("No video found")}</div>
           )}

@@ -135,13 +135,16 @@ def _to_reading(db: Session, user: User, comic: Comic, pct: float, now) -> None:
     if p is None:
         p = ReadProgress(user_id=user.id, comic_id=comic.id, page=0)
         db.add(p)
-    chapters = max(comic.page_count, 1)
-    before_page, before_share = (None, None) if p in db.new else (p.page, p.percentage)
-    p.page = min(chapters - 1, int(pct * chapters)) if pct > 0 else 0
-    if pct > 0 and p.page == 0 and chapters > 1:
-        p.page = 1 if pct >= 1 / chapters else 0
     from ..services import reading_log
 
+    chapters = max(comic.page_count, 1)
+    before_page, before_share = (None, None) if p in db.new else (p.page, p.percentage)
+    if reading_log.page_based(comic):  # on page n of N the device says n / N: pages count from 0 here
+        p.page = max(0, min(chapters, round(pct * chapters)) - 1)
+    else:
+        p.page = min(chapters - 1, int(pct * chapters)) if pct > 0 else 0
+        if pct > 0 and p.page == 0 and chapters > 1:
+            p.page = 1 if pct >= 1 / chapters else 0
     # 0.56: the reading log (stats); a page-based file (a PDF) counts pages, an e-book its share
     reading_log.note(db, user.id, comic, before_page=before_page, before_share=before_share, page=p.page, share=pct,
                      at=now)

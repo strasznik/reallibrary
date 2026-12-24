@@ -1,6 +1,8 @@
 // Podcasts (pages/PodcastPage.tsx, components/Podcasts.tsx): which episodes are shown in which order, which one the
 // page opens on, which file of an episode plays, and what may be offered for it. Pure: scripts/test-podcast.mjs.
 
+import type { SavedPlace } from "./videoCourse";
+
 export type Media = "audio" | "video";
 
 interface MediaLike {
@@ -12,7 +14,7 @@ export interface EpisodeLike {
   audio: MediaLike | null;
   video: MediaLike | null;
   extracted?: boolean;
-  progress: { position: number; completed: boolean; updated_at: string } | null;
+  progress: SavedPlace | null;
 }
 
 /** The episodes as the user reads them: newest first (the default) or oldest first. ``idx`` 0 is the oldest. */
@@ -65,6 +67,6 @@ export function resumeAt(e: { duration_s: number; progress: EpisodeLike["progres
 
 /** The podcast in the cache with one episode's saved position written in (no fetch of the whole podcast per save). */
 export function withProgress<T extends { episodes: E[] }, E extends EpisodeLike>(
-  detail: T, idx: number, position: number, completed: boolean, at: string): T {
-  return { ...detail, episodes: detail.episodes.map((e) => (e.idx === idx ? { ...e, progress: { position, completed, updated_at: at } } : e)) };
+  detail: T, idx: number, place: (old: SavedPlace | null) => SavedPlace): T {
+  return { ...detail, episodes: detail.episodes.map((e) => (e.idx === idx ? { ...e, progress: place(e.progress) } : e)) };
 }

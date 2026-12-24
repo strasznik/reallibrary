@@ -88,6 +88,7 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("comics", "read_stamp", "VARCHAR(48)"),
     ("comics", "read_where", "VARCHAR(16)"),
     ("comics", "read_message", "TEXT"),
+    ("comics", "damaged_pages", "TEXT"),  # some pages damaged, the others read
     # 0.40: a scan that failed because of this machine, not the file (services/scanner.process_file)
     ("comics", "read_pending", "BOOLEAN DEFAULT 0"),
     # 0.44: the start year a user gave a Dump file's run, and a series whose start year a user set
@@ -359,6 +360,8 @@ def _unreadable(conn) -> None:
         return
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_unreadable ON comics (missing, trashed)"
                       " WHERE read_stamp IS NOT NULL"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_damaged_pages ON comics (missing, trashed)"
+                      " WHERE damaged_pages IS NOT NULL"))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_error ON comics (missing) WHERE error IS NOT NULL"))
     if conn.execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": UNREADABLE_BACKFILL}).first():
         return  # once: from then on the scanner and the jobs keep the list themselves

@@ -162,7 +162,7 @@ def test_2_the_reader_does_not_list_a_file_when_the_cache_disk_is_full(libs, mon
         def __exit__(self, *a):
             return False
 
-        def extract_pages(self, dest, names, on_progress=None):
+        def extract_pages(self, dest, names, on_progress=None, damaged=None):
             raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(pages, "open_container", lambda p: Full())
@@ -338,7 +338,7 @@ def test_8_the_reader_records_after_releasing_its_lock_and_the_gate(libs, monkey
         def __exit__(self, *a):
             return False
 
-        def extract_pages(self, dest, names, on_progress=None):
+        def extract_pages(self, dest, names, on_progress=None, damaged=None):
             raise archive.ArchiveError("RAR extraction failed: CRC error")
 
     held = []

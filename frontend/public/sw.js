@@ -2,6 +2,9 @@
  * Comics and books downloaded to the browser live in IndexedDB (see src/offline.ts); API calls are never cached here.
  * Browsers run service workers only over HTTPS (or on localhost). */
 const SHELL = "rc-shell-v1";
+/* a server that does not answer (a phone on the train, away from home): the cached app opens after this long, as long
+ * as the app itself waits when it can go on without the server (src/patience.ts) */
+const PATIENCE_MS = 4000;
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -50,6 +53,16 @@ async function keepShell(response) {
   }
 }
 
+/* The app's page: the server's when it answers in time (a fresh app), else the cached one, also when only its proxy
+ * answers (502-504). An answer that comes later still renews the cache. */
+async function appPage(asked) {
+  const cached = await caches.match("/");
+  if (!cached) return asked;
+  const late = new Promise((resolve) => setTimeout(() => resolve(cached), PATIENCE_MS));
+  const answered = asked.then((response) => ([502, 503, 504].includes(response.status) ? cached : response), () => cached);
+  return Promise.race([answered, late]);
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
@@ -57,17 +70,14 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/opds")) return;
 
   if (request.mode === "navigate") {
-    // network first (fresh app), the cached page when offline
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          // never keep an error page (or a file opened directly) as the app
-          const html = (response.headers.get("content-type") || "").includes("text/html");
-          if (response.ok && html) event.waitUntil(keepShell(response.clone()));
-          return response;
-        })
-        .catch(() => caches.match("/")),
-    );
+    const asked = fetch(request).then((response) => {
+      // never keep an error page (or a file opened directly) as the app
+      const html = (response.headers.get("content-type") || "").includes("text/html");
+      if (response.ok && html) event.waitUntil(keepShell(response.clone()));
+      return response;
+    });
+    event.waitUntil(asked.catch(() => undefined));
+    event.respondWith(appPage(asked));
     return;
   }
   if (url.pathname.startsWith("/assets/") || /\.(png|ico|webmanifest)$/.test(url.pathname)) {

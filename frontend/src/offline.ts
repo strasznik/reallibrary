@@ -7,8 +7,13 @@
  * DecompressionStream). Reading progress made offline is queued and sent when the server is reachable.
  * IndexedDB works over plain HTTP too; only opening the whole app without a network needs HTTPS.
  */
-import { api, type ComicDetail } from "./api";
+import { api, type ComicDetail, type Progress } from "./api";
 import { browserUser } from "./audioLocal";
+import { BrowserStore, CHUNK, done, pieces } from "./browserStore";
+import { PAGE_DAMAGED } from "./damagedPages";
+import { t } from "./i18n";
+import { newestPlace, type Known } from "./placeKeeper";
+import { answerWithin } from "./patience";
 import * as queue from "./progressQueue";
 import { isEpubBook as epubBook } from "./readerChoice";
 
@@ -27,39 +32,20 @@ export interface OfflineComic {
   chunks: number;
   savedAt: string;
   cover: Blob | null;
+  /** whose progress `detail` carries (not said by downloads of older versions) */
+  user?: number | null;
+  /** the last place of each user of this browser that the server confirmed (null: none, started over) */
+  places?: Record<number, Progress | null>;
 }
 type Manifest =
   | { state: "ready"; source: "original" | "bundle"; size: number; pages: PageRef[] }
   | { state: "preparing"; done: number; total: number }
   | { state: "error"; error: string };
 
-const DB_NAME = "realcomics-offline"; // legacy name, kept so existing downloads survive
-const CHUNK = 8 * 1024 * 1024;
 export const supported = typeof indexedDB !== "undefined" && typeof ReadableStream !== "undefined";
 
-let dbPromise: Promise<IDBDatabase> | null = null;
-function db(): Promise<IDBDatabase> {
-  dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const d = req.result;
-      if (!d.objectStoreNames.contains("comics")) d.createObjectStore("comics", { keyPath: "id" });
-      if (!d.objectStoreNames.contains("chunks")) d.createObjectStore("chunks");
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  return dbPromise;
-}
-function done<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-async function store(name: "comics" | "chunks", mode: IDBTransactionMode = "readonly"): Promise<IDBObjectStore> {
-  return (await db()).transaction(name, mode).objectStore(name);
-}
+const browser = new BrowserStore("realcomics-offline", "comics"); // legacy name, kept so existing downloads survive
+const store = (name: "comics" | "chunks", mode?: IDBTransactionMode) => browser.store(name, mode);
 
 export async function list(): Promise<OfflineComic[]> {
   if (!supported) return [];
@@ -71,8 +57,13 @@ export async function get(id: number): Promise<OfflineComic | undefined> {
 }
 export async function remove(id: number): Promise<void> {
   await done((await store("comics", "readwrite")).delete(id));
-  await done((await store("chunks", "readwrite")).delete(IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER])));
+  await done((await store("chunks", "readwrite")).delete(pieces(id)));
   openFiles.delete(id);
+}
+
+/** Frees what a download left behind that was cut off. */
+export async function dropCutOff(): Promise<void> {
+  if (supported) await browser.dropCutOff();
 }
 
 /** Space the browser lets this site use, when it tells. */
@@ -115,9 +106,15 @@ export async function download(detail: ComicDetail, onProgress: (p: DownloadProg
   if (manifest.state === "error") throw new Error(manifest.error);
   void navigator.storage?.persist?.(); // ask the browser not to evict downloads under storage pressure
 
+  await browser.downloading(detail.id, (alive) => fetchInto(detail, manifest, onProgress, alive, signal));
+}
+
+type Ready = Extract<Manifest, { state: "ready" }>;
+async function fetchInto(detail: ComicDetail, manifest: Ready, onProgress: (p: DownloadProgress) => void,
+                         alive: () => void, signal?: AbortSignal): Promise<void> {
   await remove(detail.id).catch(() => undefined); // a previous, maybe partial download
-  const res = await fetch(`/api/comics/${detail.id}/offline/file?source=${manifest.source}`, { credentials: "same-origin", signal });
-  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
+  const res = await fetch(`/api/comics/${detail.id}/offline/file?source=${manifest.source}&v=${detail.file_version}`, { credentials: "same-origin", signal });
+  if (!res.ok || !res.body) throw new Error(t("Download failed ({status})", { status: res.status }));
   const reader = res.body.getReader();
   let index = 0;
   let received = 0;
@@ -136,11 +133,12 @@ export async function download(detail: ComicDetail, onProgress: (p: DownloadProg
     parts.push(value);
     partSize += value.byteLength;
     received += value.byteLength;
+    alive();
     onProgress({ phase: "downloading", done: received, total: manifest.size });
     if (partSize >= CHUNK) await flush();
   }
   await flush();
-  if (received !== manifest.size) throw new Error("The download was incomplete — try again");
+  if (received !== manifest.size || !(await browser.complete(detail.id, index))) throw new Error("The download was incomplete — try again");
   let cover: Blob | null = null;
   try {
     cover = await (await fetch(detail.cover_url, { credentials: "same-origin" })).blob();
@@ -155,6 +153,7 @@ export async function download(detail: ComicDetail, onProgress: (p: DownloadProg
     chunks: index,
     savedAt: new Date().toISOString(),
     cover,
+    user: browserUser(),
   };
   // the record is written last: a comic counts as downloaded only once all of it is stored
   await done((await store("comics", "readwrite")).put(record));
@@ -171,7 +170,7 @@ async function file(id: number) {
       const rec = await get(id);
       if (!rec) throw new Error("Not downloaded");
       const s = await store("chunks");
-      const blobs = await done(s.getAll(IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER])) as IDBRequest<Blob[]>);
+      const blobs = await done(s.getAll(pieces(id)) as IDBRequest<Blob[]>);
       return { file: new Blob(blobs), rec }; // a composite blob: no copy of the data
     })();
     openFiles.set(id, p);
@@ -195,49 +194,124 @@ export async function pageBlob(id: number, index: number): Promise<Blob> {
   const header = new DataView(await f.slice(ref.offset, ref.offset + 30).arrayBuffer());
   if (header.getUint32(0, true) !== 0x04034b50) throw new Error("Damaged download — download it again");
   const start = ref.offset + 30 + header.getUint16(26, true) + header.getUint16(28, true);
+  if (!ref.size) throw new Error(PAGE_DAMAGED); // the server could not read it and kept its place
   const raw = f.slice(start, start + ref.size, ref.type);
   if (ref.method === 0) return raw;
   const stream = raw.stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Blob([await new Response(stream).arrayBuffer()], { type: ref.type });
+  try {
+    return new Blob([await new Response(stream).arrayBuffer()], { type: ref.type });
+  } catch {
+    throw new Error(PAGE_DAMAGED); // its data does not unpack: damaged in the file itself
+  }
 }
 
-// --- reading progress made offline ----------------------------------------------------------------
+// --- where the reader is: this device's part of it (the rules: placeKeeper.ts) ---------------------
 
-/**
- * Saves reading progress (for a book also the position inside the chapter, an EPUB CFI); when it cannot go through now
- * it is queued for this user (the latest position per item) and sent later (progressQueue.ts).
- */
-export async function saveProgress(comicId: number, page: number, completed?: boolean, location?: string,
-                                   percentage?: number | null): Promise<void> {
-  const progress: queue.SavedProgress = { page };
-  if (completed !== undefined) progress.completed = completed;
-  if (location) progress.location = location;
-  if (percentage != null) progress.percentage = percentage; // shared with e-paper readers (KOSync)
-  await queue.save(api.post, browserUser(), comicId, progress);
+/** places the server confirmed in this tab (user:item) and when: details asked for earlier may not know them yet */
+const confirmed = new Map<string, { progress: Progress; at: number }>();
+const placeKey = (id: number) => `${browserUser()}:${id}`;
+
+/** A place read here, written down before it is sent (progressQueue.ts). */
+export function keepProgress(id: number, progress: queue.SavedProgress, from: string): void {
+  queue.keep(browserUser(), id, progress, from);
 }
 
-/**
- * `detail` with the progress queued offline when that is newer than the one it carries. Offline, the details
- * come from the download (progress as it was then), so without this a downloaded comic reopens where it was
- * when it was downloaded instead of where it was left.
- */
-export function withQueuedProgress(detail: ComicDetail): ComicDetail {
-  const q = queue.queued(browserUser(), detail.id);
-  if (!q) return detail;
-  const p = detail.progress;
-  if (p && Date.parse(p.updated_at) >= Date.parse(q.at)) return detail; // the server already has newer progress
-  // `completed` as the server will work it out when the queue is sent (api/comics.py save_progress)
-  const completed = q.completed ?? ((!q.location && q.page >= detail.page_count - 1) || !!p?.completed);
-  // a book reopens at the queued position inside the chapter (entries from before books keep the old one)
-  const location = q.location !== undefined ? q.location : (p?.location ?? null);
-  return { ...detail, progress: { page: q.page, completed, updated_at: q.at, location, percentage: q.percentage ?? null } };
+/** Sends it. null: no connection (or the server is down): it stays queued for this user and goes later. */
+export async function sendProgress(id: number, progress: queue.SavedProgress, from: string): Promise<queue.SaveAnswer | null> {
+  const answer = await queue.send(api.save, browserUser(), id, progress, from);
+  if (answer) placeConfirmed(id, answer);
+  return answer;
 }
 
 /** Sends the progress that waits. The server keeps whatever is newer, so another device is not undone. */
 export function flushProgress(): Promise<number> {
-  return queue.flush(api.post, browserUser);
+  return queue.flush(api.post, browserUser, Date.now, placeConfirmed);
 }
 
 export function pendingProgress(): number {
   return queue.pending(browserUser());
+}
+
+/** The server holds this place now: kept for this tab and with the downloaded copy. */
+function placeConfirmed(id: number, a: queue.SaveAnswer): void {
+  const progress: Progress = { page: a.page, completed: a.completed, location: a.location, percentage: a.percentage,
+                               updated_at: a.updated_at, again: a.again };
+  confirmed.set(placeKey(id), { progress, at: performance.now() });
+  void keepWithCopy(id, progress);
+}
+
+/** The place goes with the downloaded copy, so the item opens there without the server. Nothing without a copy. */
+async function keepWithCopy(id: number, progress: Progress | null): Promise<void> {
+  const user = browserUser();
+  if (!supported || !user) return;
+  try {
+    const s = await store("comics", "readwrite");
+    const rec = await done(s.get(id) as IDBRequest<OfflineComic | undefined>);
+    if (rec) await done(s.put({ ...rec, places: { ...rec.places, [user]: progress } }));
+  } catch {
+    /* storage unavailable: the copy opens at the place it was downloaded with */
+  }
+}
+
+/** The progress was reset by hand ("Start over", "Mark as unread"): nothing of this device brings the old place back. */
+export function forgetPlace(id: number): void {
+  queue.forget(browserUser(), id);
+  confirmed.delete(placeKey(id));
+  void keepWithCopy(id, null);
+}
+
+const known = (p: Progress | null | undefined): Known<Progress> | null => (p ? { place: p, stamp: p.from ?? p.updated_at } : null);
+
+/** `detail` with the newest place this device knows; `askedAt` (performance.now): when the server was asked for it. */
+export function withNewestPlace(detail: ComicDetail, askedAt = 0): ComicDetail {
+  const here = confirmed.get(placeKey(detail.id));
+  const q = queue.queued(browserUser(), detail.id);
+  const p = detail.progress;
+  const newest = newestPlace<Progress>([known(p), here && here.at >= askedAt ? known(here.progress) : null], q && {
+    at: q.at,
+    from: q.from,
+    place: {
+      page: q.page,
+      // as the server will work it out when the queue is sent (api/comics.py save_progress)
+      completed: q.completed ?? ((!q.location && q.page >= detail.page_count - 1) || !!p?.completed),
+      updated_at: q.at,
+      // a book reopens at the queued position inside the chapter (entries from before books keep the old one)
+      location: q.location !== undefined ? q.location : (p?.location ?? null),
+      percentage: q.percentage ?? null,
+    },
+  });
+  if (newest.unsent) return { ...detail, progress: { ...newest.place!, from: newest.stamp } };
+  return newest.place === p ? detail : { ...detail, progress: newest.place };
+}
+
+/** An item's details from the server, never with a place older than the one just read here. */
+export async function comicDetail(id: number): Promise<ComicDetail> {
+  const askedAt = performance.now();
+  return withNewestPlace(await api.get<ComicDetail>(`/comics/${id}`), askedAt);
+}
+
+/** An item's details for its reader: the server's. With a copy in this browser it does not wait for a server that does
+ *  not answer: the details stored with the copy, at the newest place this device knows (an answer that comes after all
+ *  goes to `late`). */
+export async function openComic(id: number, late?: (detail: ComicDetail) => void): Promise<ComicDetail> {
+  const asked = comicDetail(id).then((detail) => {
+    // read further on another device: the copy opens there too when the server is gone
+    if (detail.progress?.from === undefined) void keepWithCopy(id, detail.progress);
+    return detail;
+  });
+  asked.catch(() => undefined); // looked at below
+  const rec = await get(id).catch(() => undefined);
+  if (!rec) return asked;
+  try {
+    return await answerWithin(asked, late);
+  } catch {
+    return withNewestPlace({ ...rec.detail, progress: storedPlace(rec) });
+  }
+}
+
+function storedPlace(rec: OfflineComic): Progress | null {
+  const user = browserUser();
+  const own = user ? rec.places?.[user] : undefined;
+  if (own !== undefined) return own;
+  return rec.user === undefined || rec.user === user ? rec.detail.progress : null; // another user's place is not mine
 }

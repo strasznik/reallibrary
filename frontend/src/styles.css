@@ -2283,6 +2283,39 @@ div.dup-warning {
   accent-color: var(--accent);
   height: 2rem;
 }
+/* read on another device meanwhile: one quiet line with "Go there" and "Stay here" (components/ElsewhereNote.tsx) */
+.elsewhere-note {
+  position: absolute;
+  left: 50%;
+  bottom: calc(4.2rem + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 0.9rem;
+  width: max-content;
+  max-width: min(520px, calc(100vw - 2rem));
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elev);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+  font-size: 0.9rem;
+}
+.article-elsewhere .elsewhere-note {
+  position: fixed;
+}
+.elsewhere-note.in-page {
+  position: static;
+  transform: none;
+  justify-content: space-between;
+  width: auto;
+  max-width: 100%;
+  box-shadow: none;
+}
 .reader-end {
   position: absolute;
   inset: 0;
@@ -6163,6 +6196,9 @@ select {
   box-shadow: var(--shadow);
   max-width: 560px;
   min-width: 0;
+}
+.audio-player.is-loading {
+  min-height: 15rem;
 }
 .audio-now {
   min-width: 0;
