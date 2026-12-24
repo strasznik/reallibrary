@@ -3132,8 +3132,8 @@ def _corrections_apply(ctx: JobContext, params: dict) -> str:
 
     with session_scope() as db:
         out = corrections.apply(db, int(params["run_id"]), params.get("ids") or [], ctx, params)
-    return "Corrections applied: {done}, left out: {skipped}".format(
-        **tally(ctx, done=out["done"], skipped=len(out["skipped"])))
+    n = tally(ctx, done=out["done"], skipped=len(out["skipped"]))
+    return f"Corrections applied: {n['done']}, left out: {n['skipped']}"
 
 
 @handler("corrections_undo")
@@ -3143,8 +3143,8 @@ def _corrections_undo(ctx: JobContext, params: dict) -> str:
 
     with session_scope() as db:
         out = corrections.undo(db, int(params["run_id"]), params.get("ids") or [], ctx, params)
-    return "Corrections undone: {done}, left out: {skipped}".format(
-        **tally(ctx, done=out["done"], skipped=len(out["skipped"])))
+    n = tally(ctx, done=out["done"], skipped=len(out["skipped"]))
+    return f"Corrections undone: {n['done']}, left out: {n['skipped']}"
 
 
 @handler("duplicates")

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   applied, AS_PROPOSED, changes, dropped, FIELD_LABELS, fieldLabel, isTicked, NONE, onNewList, PAGE_OF, readable,
-  selection, ticked, toggle,
+  selection, ticked, toggle, VALUE_LABELS,
 } from "../src/corrections.ts";
 import { pl } from "../src/locales/pl.ts";
 
@@ -21,6 +21,8 @@ assert.deepEqual(one({ title: "Old", year: 1999, number: "1" }, { title: "New", 
   [{ field: "title", old: "Old", new: "New", same: 0 }, { field: "year", old: "1999", new: "", same: 0 }]);
 assert.deepEqual(one({ format: "issue" }, { format: "tpb" })[0], { field: "format", old: "Issue", new: "TPB", same: 0 });
 assert.deepEqual(one({ language: null }, { language: "pl" })[0], { field: "language", old: "", new: "Polish", same: 0 });
+assert.deepEqual(one({ number_kind: "none", reading_direction: "rtl" }, { number_kind: "chapter", reading_direction: "ltr" }),
+  [{ field: "number_kind", old: "", new: "Chapter", same: 0 }, { field: "reading_direction", old: "Right to left", new: "Left to right", same: 0 }]);
 // a list: what goes and what comes; the rest is only counted
 assert.deepEqual(one({ tags: ["a", "b", "c"] }, { tags: ["a", "c", "d", "e"] })[0],
   { field: "tags", old: "b", new: "d, e", same: 2 });
@@ -38,7 +40,8 @@ assert.equal(readable("special", true, words), "yes");
 assert.equal(readable("extra", { a: [], b: 0 }, words), "b: 0");
 
 // names of fields: known ones have Polish words, another one is shown as its column is called
-for (const label of Object.values(FIELD_LABELS)) assert.ok(label in pl, `no Polish for the field ${label}`);
+for (const label of [...Object.values(FIELD_LABELS), ...Object.values(VALUE_LABELS).flatMap((v) => Object.values(v)).filter(Boolean)])
+  assert.ok(label in pl, `no Polish for ${label}`);
 assert.equal(fieldLabel("creators_json", (x) => x), "Creators");
 assert.equal(fieldLabel("some_new_json", (x) => x), "some new");
 assert.deepEqual(Object.keys(PAGE_OF).sort(), ["audiobook", "comic", "course", "series"]);

@@ -305,6 +305,11 @@ def test_a_kind_with_its_own_writing(libs):  # noqa: F811
     assert _undo(done["run_id"])["done"] == 1
     with session_scope() as db:
         assert tags(db, Fix("comic", cid, "", {}, {}, "")) == {"tags": ["qz-a", "qz-b"]}
+    # the user's lock on the tags has two names
+    with session_scope() as db:
+        for name in ("tags", "default_tags"):
+            comic = Comic(locked_fields_json=json.dumps([name]))
+            assert correction_writes.locked("comic", comic, ["tags", "title"]) == ["tags"]
     # a kind that is gone cannot undo what only it can write
     with session_scope() as db:
         assert corrections.offer_again(db, [db.scalar(select(Correction.id))]) == 1

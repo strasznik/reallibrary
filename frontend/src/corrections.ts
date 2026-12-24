@@ -65,7 +65,16 @@ export const FIELD_LABELS: Record<string, string> = {
   creators_json: "Creators", author: "Author", authors: "Creators", narrator: "Narrator", tags: "Tags",
   genres: "Genres", collected: "Collected issues", collected_json: "Collected issues", category: "Category",
   universe: "Universe", tracks: "Tracks", chapters: "Chapters", special: "Special", page_count: "Pages",
-  cover_page: "Cover",
+  print_pages: "Printed pages", cover_page: "Cover", number_last: "Last number", isbn_alternates: "Other ISBNs",
+  reading_direction: "Reading direction", file_direction: "Page order in the file",
+};
+
+const DIRECTIONS = { ltr: "Left to right", rtl: "Right to left" };
+/** Stored codes a person reads as words. */
+export const VALUE_LABELS: Record<string, Record<string, string>> = {
+  number_kind: { issue: "Issue", vol: "Volume", chapter: "Chapter", none: "" },
+  reading_direction: DIRECTIONS,
+  file_direction: DIRECTIONS,
 };
 
 /** How a value of a field is said: the words that are not in the value itself. */
@@ -109,6 +118,8 @@ export function readable(field: string, value: unknown, words: Words): string {
       .map((k) => `${people ? words.role(k) : k}: ${readable("", value[k], words)}`).join("; ");
   }
   if (typeof value === "boolean") return words.t(value ? "yes" : "no");
+  const label = VALUE_LABELS[field]?.[String(value)];
+  if (label !== undefined) return label && words.t(label);
   if (field === "format") return words.format(String(value));
   if (field === "language") return words.language(String(value));
   return String(value);

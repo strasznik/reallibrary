@@ -33,8 +33,8 @@ PROTECTED = frozenset({"id", "path", "library_id", "file_name", "file_ext", "ori
                        "locked_fields_json", "series_id", "book_id", "key"})
 # a comic's columns that follow a corrected one; their values before and after are kept for the undo
 FOLLOWING = ("number_value", "number_kind", "collected_status", "isbn_lookup", "publisher_name", "edition_line")
-# the name a field is locked under, where it is not its own
-LOCKED_AS = {"creators_json": "creators", "number_value": "number", "number_kind": "number",
+# the name a field is (also) locked under
+LOCKED_AS = {"creators_json": "creators", "number_value": "number", "number_kind": "number", "number_last": "number",
              "collected_json": "collected", "tags": "default_tags"}
 KEY_TAKEN = "A series with the old name was created since: this cannot be undone"
 NEEDS_NAME = "A name cannot be empty"
@@ -62,7 +62,7 @@ def locked(entity: str, row, names) -> list[str]:
         from . import videos
 
         held = videos.locked(row)
-    return sorted(n for n in names if LOCKED_AS.get(n, n) in held)
+    return sorted(n for n in names if held & {n, LOCKED_AS.get(n, n)})
 
 
 def _series_held(series: Series) -> set[str]:
