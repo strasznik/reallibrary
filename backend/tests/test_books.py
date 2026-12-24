@@ -429,6 +429,7 @@ def test_moved_collection_mount_rewrites_stored_paths(libs, tmp_path):  # noqa: 
     old_root, new_root = tmp_path / "comics", tmp_path / "collection"
     (new_root / "library" / "Moved").mkdir(parents=True)
     (new_root / "dump").mkdir()
+    (new_root / "library" / "Moved" / "Thing 001.cbz").write_bytes(b"x")
     with session_scope() as db:
         lib = Library(name="Moved", path=str(old_root / "library" / "Moved"), kind="comic", sort_order=12)
         db.add(lib)

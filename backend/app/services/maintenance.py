@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 
 from ..config import get_config
 from ..db import get_engine
-from ..models import Comic, CvCache, OrganizeItem, Publisher, Series, Tag, TrashItem, comic_tags, utcnow
+from ..models import Comic, CvCache, Library, OrganizeItem, Publisher, Series, Tag, TrashItem, comic_tags, utcnow
 from . import atomic
 from .archive import rmtree_quiet
 from .library import cleanup_empty_series
@@ -188,23 +188,41 @@ def _moved_root(lib_path: Path, library_dir: Path) -> tuple[Path, Path] | None:
     return None
 
 
+MOUNT_SAMPLE = 50  # files of a library looked for under the new root
+
+
+def _files_there(db, lib: Library, root: Path) -> bool | None:
+    """Whether the library's files are under ``root`` now: at least half of a sample. None: it has none to look for."""
+    from .library_move import known_files
+
+    rels = sorted(known_files(db, lib.id, Path(lib.path)))
+    sample = rels[::max(1, len(rels) // MOUNT_SAMPLE)][:MOUNT_SAMPLE]
+    return sum(os.path.lexists(root / rel) for rel in sample) * 2 >= len(sample) if sample else None
+
+
 def fix_moved_mount(db, library_dir: Path) -> int:
     """The collection is mounted under another name now (compose: /comics -> /library). Library paths whose
     root is gone, but which exist under the root the configuration points at, are rewritten — libraries,
     comics, trash items, Dump proposals and the folder settings — in the database only; nothing on disk moves.
-    Returns how many rows changed. Safe to run on every start: a root that still exists is left alone."""
-    from ..models import Library
-    from .library_move import rewrite_root
+    Returns how many rows changed. Safe to run on every start: a root that still exists is left alone, and so is one
+    that is only away (a disk not connected) while a folder of the same name lies under the configured root: the
+    libraries' own files must be there (``_files_there``), and no other library may have that folder."""
+    from .library_move import path_clash, rewrite_root
 
-    moved: dict[str, str] = {}
-    for lib in db.scalars(select(Library)):
+    moved: dict[tuple[str, str], list[bool | None]] = {}
+    for lib in db.scalars(select(Library)).all():
         if Path(lib.path).is_dir():
             continue
         pair = _moved_root(Path(lib.path), Path(library_dir))
         if pair:
-            moved[str(pair[0])] = str(pair[1])
+            there = _files_there(db, lib, pair[1] / Path(lib.path).relative_to(pair[0]))
+            moved.setdefault((str(pair[0]), str(pair[1])), []).append(there)
     changed = 0
-    for old_root, root in moved.items():
+    for (old_root, root), there in moved.items():
+        if (False in there and True not in there) or path_clash(db, old_root, root):
+            log.warning("The folder %s is not there (a disk that is not connected?); %s holds folders of the same "
+                        "name but not its files: nothing is changed", old_root, root)
+            continue
         # every stored path (the same list a library move rewrites: services/library_move.PATH_COLUMNS, the JSON
         # columns and the settings); before, audiobooks, videos, notes and variant covers kept the old root
         changed += sum(rewrite_root(db, old_root, root).values())
