@@ -45,6 +45,7 @@ from .. import audit, iostats, settings_store
 from ..models import KIND_ARTICLE, LIBRARY_IN_PLACE, Article, ArticleState, Library, TrashItem, User, utcnow
 from . import article_html as ah
 from . import out_of_sight
+from .atomic import temp_name
 
 log = logging.getLogger(__name__)
 
@@ -1378,10 +1379,14 @@ def epub_for(db: Session, a: Article) -> Path:
                 year=a.published_at.year if a.published_at else None, description=a.excerpt,
                 identifier=f"urn:uuid:{a.uid}")
     folder.mkdir(parents=True, exist_ok=True)
-    tmp = folder / f".{a.id}-{stamp}.epub"
-    write_epub(tmp, Document(blocks=blocks, notes=[], stats={}), meta, extra_pictures=pictures,
-               generator=EPUB_GENERATOR, modified=a.saved_at)
-    os.replace(tmp, path)
+    tmp = temp_name(path)  # its own: a reader and a sync can ask for the same article at the same time
+    try:
+        write_epub(tmp, Document(blocks=blocks, notes=[], stats={}), meta, extra_pictures=pictures,
+                   generator=EPUB_GENERATOR, modified=a.saved_at)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     for old in folder.glob(f"{a.id}-*.epub"):
         if old != path:
             old.unlink(missing_ok=True)

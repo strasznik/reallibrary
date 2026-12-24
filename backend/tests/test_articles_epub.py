@@ -134,6 +134,36 @@ def test_the_epub_is_the_same_bytes_when_made_again(article):
         assert hashlib.sha256(first).digest() == hashlib.sha256(again).digest() and a.ko_hash == ko
 
 
+def test_two_requests_at_the_same_time_make_it_once_each(article, monkeypatch):
+    from app.services import epub_writer
+
+    real, others = epub_writer.write_epub, []
+
+    def write(tmp, *args, **kwargs):
+        real(tmp, *args, **kwargs)
+        if not others:  # the second request comes in between the first one's file and its place
+            others.append(None)
+            with session_scope() as db:
+                others.append(articles.epub_for(db, db.get(Article, article)).read_bytes())
+    monkeypatch.setattr(epub_writer, "write_epub", write)
+    with session_scope() as db:
+        path = articles.epub_for(db, db.get(Article, article))
+        assert path.read_bytes() == others[1]
+    assert [p.name for p in articles.epub_dir().iterdir()] == [path.name]
+
+
+def test_a_failed_epub_leaves_nothing_behind(article, monkeypatch):
+    from app.services import epub_writer
+
+    def write(tmp, *_args, **_kwargs):
+        tmp.write_bytes(b"half")
+        raise OSError("No space left on device")
+    monkeypatch.setattr(epub_writer, "write_epub", write)
+    with session_scope() as db, pytest.raises(OSError):
+        articles.epub_for(db, db.get(Article, article))
+    assert not list(articles.epub_dir().iterdir())
+
+
 @pytest.fixture
 def reader():
     from app.main import app
