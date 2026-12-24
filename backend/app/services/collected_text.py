@@ -210,12 +210,19 @@ def _in_digits(m: re.Match) -> str:
     return f"issues #{first}-{last}" if m.group(2).lower() != "and" or last == first + 1 else f"issues #{first} and #{last}"
 
 
+def _year(m: re.Match) -> str:
+    """"(20 | 3)", "(202 1)" and "(1961!)" -> the year, when it can be one."""
+    year = re.sub(r"[|Il]", "1", re.sub(r"[\s.!,]", "", m.group(1)))
+    return f"({year})" if 1930 <= int(year) <= 2049 else m.group(0)
+
+
 def _repair(text: str) -> str:
     """The usual damage of a page reader undone, where only one reading makes sense."""
     text = _REMARK.sub(" ", _ISSUES_IN_WORDS.sub(_in_digits, text))
     text = re.sub(r"(?<=#\d)[°•·](?=\d)", "-", text)
     text = text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
     text = re.sub(r"\b1(?=\s+(?:Am|AM)\b)", "I", text)
+    text = re.sub(r"\(\s?([12][\s.]?[09][\s.]{0,2}[\d|Il][\s.]{0,2}[\d|Il])[\s!.,]*\)", _year, text)
     text = re.sub(r"(?<=[a-z]{3}) s (?=[A-Z])", "'s ", text)  # "Tomorrow s Heroes"
     text = re.sub(r"(?<=\d)\s*=\s*(?=\d)", "-", text)
     text = re.sub(r"(?<=\d)\s*-\s*\"\s*(?=\d)", "-", text)
@@ -316,6 +323,7 @@ def _title(raw: str) -> str:
         if '"' in before or not _NAMED.fullmatch(before):  # ("Mice from Mars" is a title)
             raw = raw[told.end():]
     raw = re.sub(r"\s*#\s*\D{1,4}$", "", raw)  # "Example Hero # da" before "#1-4"
+    raw = re.sub(r"(?<=\w)\s*\([12]\d[\w%|.! ]{1,4}\)\s*#?\s*$", "", raw)  # "(196%)": a year nobody can tell any more
     before = None
     while before != raw:
         before, raw = raw, _TAIL.sub("", re.sub(r"[#\s,.:;\-–—|_\"(]+$", "", raw))

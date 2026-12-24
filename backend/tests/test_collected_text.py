@@ -174,6 +174,9 @@ def test_two_columns_read_as_one_are_no_certain_list():
     ("Collecting stories that originally debuted in Hero: City Tales #7-18.", [("Hero: City Tales", "7", "18", None)]),
     ("Collects the Some Press Comics series Example: Fading #1-4, the heart-wrenching Hero #96-98 and Tomorrow s Heroes #1",
      [("Example: Fading", "1", "4", None), ("Hero", "96", "98", None), ("Tomorrow's Heroes", "1", None, None)]),
+    # damaged years
+    ("Collecting Example Hero (20 | 3) #1-13, Hero Annual (201 4) #1, Villain (1961!) #48-50 and Sidekick (196%) #354",
+     [("Example Hero", "1", "13", 2013), ("Hero Annual", "1", None, 2014), ("Villain", "48", "50", 1961), ("Sidekick", "354", None, None)]),
     ("Collecting Example Mice from Mars #1-3", [("Example Mice from Mars", "1", "3", None)]),
     ("Collecting Hero: On Trial #1-3 — by Ann Writer and Bob Painter — plus the classic Villain (1968) #182",
      [("Hero: On Trial", "1", "3", None), ("Villain", "182", None, 1968)]),
