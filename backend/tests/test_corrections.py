@@ -215,7 +215,8 @@ def test_a_book_goes_through_the_book_names_tool(libs):  # noqa: F811
         db.add(pdf)
         db.flush()
         bid, pid, sid = book.id, pdf.id, book.series_id
-    _kind([Fix("comic", bid, "qzbook", {"title": "qzbook", "year": 1999}, {"title": "A proper title", "year": 2001}, ""),
+    _kind([Fix("comic", bid, "qzbook", {"title": "qzbook", "year": 1999},
+               {"title": "A proper title", "year": 2001}, ""),
            _title_fix(pid, "qzbook", "A proper title")])
     done = _all_of()
     assert [s["reason"] for s in done["skipped"]] == [corrections.ALREADY]  # its other format had followed
