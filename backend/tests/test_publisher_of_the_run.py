@@ -27,7 +27,8 @@ def _shelf(db, libs, name: str, publisher: str, lang: str = "en", kind: str = "c
     from pathlib import Path
 
     lib = _library(db, libs, kind)
-    comic = import_file(db, make_cbz(Path(lib.path) / publisher / name))
+    folder = name.split()[0] if kind == "magazine" else publisher  # a magazine's folder is its title
+    comic = import_file(db, make_cbz(Path(lib.path) / folder / name))
     comic.language, comic.publisher_name = lang, publisher
     assign_series(db, comic, lib)
     comic.series.publisher_id = get_or_create_publisher(db, publisher).id
@@ -95,9 +96,11 @@ def test_a_series_of_another_kind_of_library_does_not_lead(libs):  # noqa: F811
         assert (item.library_id, item.publisher) == (comics.id, "")
         for i in (1, 2, 3):
             _shelf(db, libs, f"Zqorbit {i:03d} (2019).cbz", "Zqorbit House")
-        _shelf(db, libs, "Zqorbit 001 (2020).cbz", "Zqorbit Media", kind="magazine")
+        issue = _shelf(db, libs, "Zqorbit 001 (2020).cbz", "Zqorbit Media", kind="magazine")
+        assert issue.series.name == "Zqorbit"
         magazine = _waiting(db, libs, "Magazines/Zqorbit 004 (2019).cbz")
         assert organizer.propose(db, magazine).library_id == magazines.id
+        db.rollback()  # no title may stay in Magazines for other tests of the shared database
 
 
 def test_answers_are_kept_per_run_and_language(libs, mock_ai, monkeypatch):  # noqa: F811
