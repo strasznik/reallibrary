@@ -1529,6 +1529,7 @@ export const pl: Record<string, string> = {
   "The file still has the name it arrived with": "Plik ma nadal nazwę, z jaką trafił do biblioteki",
   "A different file already uses the original name": "Inny plik używa już oryginalnej nazwy",
   "The entry of a missing file has the original name": "Oryginalną nazwę ma wpis brakującego pliku",
+  "The trash folder is not there (is its disk connected?)": "Folderu kosza nie ma (czy jego dysk jest podłączony?)",
   "The file is missing from disk": "Pliku nie ma na dysku",
   "The file changed while it was being moved, try again": "Plik zmienił się w trakcie przenoszenia, spróbuj ponownie",
   "Removed files go here first and stay until you delete them or empty the trash. An optional retention period deletes them on its own.":

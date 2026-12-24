@@ -5,7 +5,8 @@ the comic (``trashed``); its row, reading progress and id stay, so a restore bri
 it back under the same links. Items are deleted permanently — file and row —
 after ``trash_retention_days`` (scheduler -> ``trash_purge`` job) or when the
 user empties the trash. Files placed in the trash folder by hand are never
-touched — only items recorded here.
+touched — only items recorded here. While the trash folder itself is away (``is_away``)
+nothing is forgotten.
 """
 
 import json
@@ -401,6 +402,35 @@ class HiddenKept(ValueError):
     """Delete forever / Empty trash / the retention purge met a hidden item of an in-place library."""
 
 
+AWAY = "The trash folder is not there (is its disk connected?)"
+EXPIRED = "trash expired"
+
+
+class TrashAway(OSError):
+    """An item whose file is not at its place because the whole trash is not there: it is kept. Deleting it would only
+    forget it, and its file would come back with the disk as a file nobody knows."""
+
+    def __str__(self) -> str:
+        return AWAY
+
+
+def is_away(db: Session, item: TrashItem | None = None, *, empty_too: bool = False) -> bool:
+    """The trash folder (for an ``item`` the one it went to, when the setting changed since) is not there.
+    ``empty_too``: or nothing is in it. The folder a disk is mounted on looks like that without the disk, a trash
+    emptied by hand too: only the user can tell (Delete forever, Empty trash), the retention waits."""
+    root = settings_store.trash_dir(db)
+    if item is not None and root not in Path(item.trash_path).parents:  # <the trash folder then>/<library>/...
+        name = _safe_component(item.library_name or "")
+        root = next((p.parent for p in reversed(Path(item.trash_path).parents) if p.name == name), None)
+        if root is None:
+            return False
+    try:
+        with os.scandir(root) as entries:
+            return empty_too and next(entries, None) is None
+    except OSError:
+        return True
+
+
 def delete_item(db: Session, item: TrashItem, action: str = "delete forever",
                 wait: float | None = locks.DUMP_LOCK_WAIT) -> int:
     """Deletes the file for good. Returns the number of bytes freed.
@@ -441,6 +471,8 @@ def _delete_item(db: Session, item: TrashItem, action: str) -> int:
         raise LookupError(ITEM_GONE)
     freed = 0
     owned = owns_file(db, item)
+    if owned and not os.path.lexists(item.trash_path) and is_away(db, item, empty_too=action == EXPIRED):
+        raise TrashAway()
     from .own_files import delete_files as delete_own_file, is_own_item
 
     if is_own_item(item):  # one of the user's own files (services/own_files.py): only that file
@@ -620,7 +652,7 @@ def purge_expired(db: Session) -> tuple[int, int]:
     cutoff = utcnow() - timedelta(days=days)
     ids = list(db.scalars(select(TrashItem.id).where(TrashItem.trashed_at <= cutoff, TrashItem.hidden.is_(False))
                           .order_by(TrashItem.id)))
-    return _delete_each(db, ids, "trash expired", None)  # the trash_purge job: waits for the Dump
+    return _delete_each(db, ids, EXPIRED, None)  # the trash_purge job: waits for the Dump
 
 
 def has_expired(db: Session) -> bool:
@@ -634,7 +666,9 @@ def has_expired(db: Session) -> bool:
 
 def empty(db: Session) -> tuple[int, int]:
     """Every item, one at a time (DumpBusy when a long job holds the Dump before the first one, FilesBusy when a
-    job moving files holds FILES_LOCK)."""
+    job moving files holds FILES_LOCK; TrashAway when the trash folder is not there)."""
+    if is_away(db):
+        raise TrashAway()
     ids = list(db.scalars(select(TrashItem.id).where(TrashItem.hidden.is_(False)).order_by(TrashItem.id)))
     return _delete_each(db, ids, "empty trash", locks.DUMP_LOCK_WAIT)
 

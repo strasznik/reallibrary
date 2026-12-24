@@ -3266,10 +3266,12 @@ def _restore(ctx: JobContext, params: dict) -> str:
 
 @handler("trash_purge")
 def _trash_purge(ctx: JobContext, params: dict) -> str:
-    from .services.trash import purge_expired
+    from .services.trash import AWAY, has_expired, is_away, purge_expired
 
     with session_scope() as db:
         count, freed = purge_expired(db)
+        if not count and has_expired(db) and is_away(db, empty_too=True):
+            return f"Not run: {AWAY}"
     return f"Deleted {count} file(s), freed {freed // (1024 * 1024)} MB"
 
 
