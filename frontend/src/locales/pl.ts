@@ -1095,6 +1095,10 @@ export const pl: Record<string, string> = {
 
   // progress
   "Working: {n} job(s)": "W toku: {n}",
+  "{n} job failed": "{n} zadanie nie powiodło się",
+  "{n} jobs failed": "{n} zadania nie powiodły się|{n} zadań nie powiodło się",
+  "{n} job stopped": "Zatrzymano {n} zadanie",
+  "{n} jobs stopped": "Zatrzymano {n} zadania|Zatrzymano {n} zadań",
   Done: "Gotowe",
   "Cannot open the comic": "Nie można otworzyć komiksu",
   "Preparing for reading… {p}%": "Przygotowuję do czytania… {p}%",
