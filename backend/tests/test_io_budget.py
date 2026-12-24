@@ -205,6 +205,62 @@ def test_admin_moves_the_reader_cache_to_another_disk(tmp_path, monkeypatch):
         cover.unlink(missing_ok=True)
 
 
+@pytest.mark.parametrize("killed", [False, True])
+def test_a_cut_off_move_of_the_reader_cache_leaves_no_copies(tmp_path, monkeypatch, killed):
+    """The new folder counts from the start of the job: the next run saw nothing to move, and the old copies the first
+    had not reached (up to the cache's whole size) stayed on the old disk for good."""
+    from app import config as config_mod
+    from app import jobs, settings_store
+    from app.config import get_config
+    from app.db import session_scope
+    from app.models import Job
+
+    cfg, new = get_config(), tmp_path / "ssd" / "reallibrary-cache"
+    new.mkdir(parents=True)
+    old = tmp_path / "hdd"
+    copies = [old / "extract" / f"{n}-1" for n in (1, 2, 3)]
+    for copy in copies:
+        copy.mkdir(parents=True)
+        (copy / "0.jpg").write_bytes(b"x")
+    for root in (old, new):
+        (root / config_mod.READER_MARKER).touch()
+    config_mod.set_reader_override(str(old))
+    remove, removed = archive.rmtree_quiet, []
+
+    class Killed(BaseException):
+        pass
+
+    def dropped(path):
+        if killed and len(removed) == 1:
+            removed.append("killed")
+            raise Killed
+        remove(path)
+        removed.append(path)
+
+    monkeypatch.setattr(archive, "rmtree_quiet", dropped)
+    monkeypatch.setattr(jobs.JobContext, "should_yield", lambda _ctx: not killed and len(removed) == 1)
+    params = {"folder": str(new), "value": str(new)}
+    try:
+        job_id = jobs.enqueue("move_reader_cache", params, dedupe=False)
+        if killed:
+            with pytest.raises(Killed):
+                jobs.HANDLERS["move_reader_cache"](jobs.JobContext(job_id, "move_reader_cache"), params)
+        else:
+            jobs._run(job_id)
+            removed.append("the app started again")
+        assert cfg.reader_root == new and sum(c.exists() for c in copies) == 2
+        jobs._run(job_id)
+        assert not (old / "extract").exists()
+        with session_scope() as db:
+            job = db.get(Job, job_id)
+            assert job.message == f"Reader cache: {new}; removed {2 if killed else 3} working copies from {old}"
+            assert settings_store.get_setting(db, "_reader_cache_left") == []
+    finally:
+        config_mod.set_reader_override(None)
+        with session_scope() as db:
+            settings_store.set_setting(db, "reader_cache_path", "")
+
+
 def test_admin_moves_covers_and_previews_to_another_disk(tmp_path, monkeypatch):
     from app import config as config_mod
     from app import settings_store

@@ -5707,32 +5707,40 @@ def _library_move_scan(ctx: JobContext, params: dict) -> str:
 @handler("move_reader_cache")
 def _move_reader_cache(ctx: JobContext, params: dict) -> str:
     """The reader cache moves: new extractions go to the new disk at once; the old working copies are dropped
-    folder by folder (they are rebuilt from the library on the next read)."""
+    folder by folder (they are rebuilt from the library on the next read). ``_reader_cache_left``: the folders still
+    holding old copies, so what a stop leaves there is dropped by the next run."""
     from .config import set_reader_override
     from .services.archive import rmtree_quiet
     from .services.reader_cache import WORKING, drop_copies
 
     cfg = get_config()
     folder, value = Path(params["folder"]), params.get("value", "")
-    old = cfg.reader_root
     with session_scope() as db:
+        left = list(dict.fromkeys([*(settings_store.get_setting(db, "_reader_cache_left") or []), str(cfg.reader_root)]))
         settings_store.set_setting(db, "reader_cache_path", value)
         settings_store.set_setting(db, "_reader_cache_marked", str(folder))
+        settings_store.set_setting(db, "_reader_cache_left", left)
     set_reader_override(value or None)
     dropped = 0
-    if cfg.reader_root != old:
-        copies = [d for name in WORKING if (old / name).is_dir() for d in (old / name).iterdir()]
+    olds = [Path(p) for p in left if Path(p) != cfg.reader_root]
+    if olds:
+        copies = [d for old in olds for name in WORKING if (old / name).is_dir() for d in (old / name).iterdir()]
         ctx.update(total=len(copies))
         for i, d in enumerate(copies):
+            yield_point(ctx, [str(d) for d in copies[i:]], done={"dropped": dropped})
             ctx.update(progress=i, message=d.name)
             if d.is_dir():
                 rmtree_quiet(d)
             else:
                 d.unlink(missing_ok=True)
             dropped += 1
-        drop_copies(old)
+        for old in olds:
+            drop_copies(old)
         ctx.update(progress=len(copies))
-    return f"Reader cache: {cfg.reader_root}; removed {dropped} working copies from {old}"
+    with session_scope() as db:
+        settings_store.set_setting(db, "_reader_cache_left", [])
+    return (f"Reader cache: {cfg.reader_root}; removed {tally(ctx, dropped=dropped)['dropped']} working copies from "
+            f"{', '.join(str(p) for p in olds) or cfg.reader_root}")
 
 
 def wait_idle(timeout: float = 30) -> None:
