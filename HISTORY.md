@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.15 (2026-12-24)
+
 ### Fixes
 - Lists of collected issues: a page with the publisher's catalogue ("Example Hero Vols. 1-19") is no longer taken for the list of the book, and the credits of single issues no longer outweigh the list of the whole book. Version 1.14 could show such a page instead of the right list. Admin → Updates offers "Collected issues: read again": the texts are kept, so this takes minutes.
 - More lists are read right: "Originally published by … as", an opening word the page reader damaged ("G@ollecting"), and a first number torn apart ("#1 46-153" is #146-153).
