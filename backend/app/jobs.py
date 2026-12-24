@@ -4687,11 +4687,12 @@ def _audiobook_covers(ctx: JobContext, params: dict) -> str:
     """Audiobooks showing the placeholder get a cover from a linked book or online, saved as a
     picture next to them (services/audiobook_covers.py). Main lane: tier 3 from the scheduler / after a scan, a yield
     point per audiobook; tier 2 for the user's "Find a cover online" (``audiobook_ids`` + ``manual``: also after a
-    miss or a removed cover). The web is asked with nothing open; the file is written under FILES_LOCK + DUMP_LOCK."""
+    miss or a removed cover) and for a book just linked (``linked``: only the covers of its linked books, no web). The
+    web is asked with nothing open; the file is written under FILES_LOCK + DUMP_LOCK."""
     from .models import Audiobook
     from .services import audiobook_covers as covers
 
-    manual = bool(params.get("manual"))
+    manual, linked = bool(params.get("manual")), bool(params.get("linked"))
     with session_scope() as db:
         asked = params.get("audiobook_ids")
         ids = rest_only(params, [int(i) for i in asked] if asked else covers.due_ids(db, covers.BATCH))
@@ -4704,11 +4705,11 @@ def _audiobook_covers(ctx: JobContext, params: dict) -> str:
             if a is None:
                 continue
             ctx.update(progress=i, message=a.title)
-            if not manual and covers.all_paused() and covers.wanted(a) is None:
+            if not manual and not linked and covers.all_paused() and covers.wanted(a) is None:
                 stopped = "every online source is paused"
                 break
             try:
-                result = covers.run_one(db, a, manual=manual)
+                result = covers.run_one(db, a, manual=manual, linked=linked)
             except Exception as exc:  # noqa: BLE001 - one audiobook never stops the run
                 db.rollback()
                 ctx.fail_item(aid, str(exc))

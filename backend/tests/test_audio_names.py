@@ -240,5 +240,10 @@ def test_good_texts_stay(texts):
     assert code_pages.repair(texts) == texts
 
 
+def test_two_broken_letters_side_by_side():
+    assert code_pages.repair(["Z³¹b"]) == ["Złąb"] and code_pages.repair(["£¹ka"]) == ["Łąka"]
+    assert code_pages.repair(["10 £¹", "m³¹ 2", "a·°b"]) == ["10 £¹", "m³¹ 2", "a·°b"]
+
+
 def test_repair_keeps_the_order_and_empty_values():
     assert code_pages.repair([None, "", "Rozdzia³ 1"]) == ["", "", "Rozdział 1"]

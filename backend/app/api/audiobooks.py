@@ -575,6 +575,7 @@ def link(body: LinkIn, db: Session = Depends(get_db), user: User = Depends(requi
     book, a = _pair(db, body, user)
     links.set_status(db, book.id, a.id, links.LINKED, source=body.source)
     db.commit()
+    covers.after_link(db, a)
     return {"ok": True}
 
 

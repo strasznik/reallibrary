@@ -386,6 +386,43 @@ def test_linked_book_cover_is_copied_without_network(libs, net):  # noqa: F811
     assert (st["source"], st["url"]) == ("book", f"book:{bid}")
 
 
+def test_a_book_linked_later_gives_its_cover_without_a_search(libs, net):  # noqa: F811
+    with session_scope() as db:
+        book = _book(db, libs, "Zlink Złota Rzeka", "Piotr Zlinkowski")
+        lib = _audio_lib(db, libs)
+        folder = _folder_book(Path(lib.path), "Nobody Known", "Zlink Audio Rzeka", n=1)  # no name match
+        _scan(db, lib)
+        aid, bid = _row(db, folder).id, book.id
+    _run(aid)  # asked everywhere, nothing matched
+    assert _state(aid)["state"] == covers.MISS
+    net.calls.clear()
+    admin = _admin()
+    pair = {"book_id": bid, "audiobook_id": aid}
+
+    def queued() -> list[dict]:
+        with session_scope() as db:
+            rows = db.scalars(select(Job).where(Job.type == covers.JOB, Job.status == "queued")).all()
+            out = [json.loads(j.params_json or "{}") for j in rows]
+            for j in rows:
+                db.delete(j)
+        return [p for p in out if p.get("audiobook_ids") == [aid]]
+
+    with session_scope() as db:
+        settings_store.set_setting(db, covers.SETTING_AUTO, False)
+    assert admin.post("/api/audiobook-links", json=pair, headers=H).status_code == 200
+    assert queued() == []  # switched off: no picture is put next to the files
+    with session_scope() as db:
+        settings_store.set_setting(db, covers.SETTING_AUTO, True)
+    assert admin.post("/api/audiobook-links", json=pair, headers=H).status_code == 200
+    [params] = queued()
+    assert params["linked"] is True
+    jobs.HANDLERS[covers.JOB](_Ctx(), params)
+    assert net.calls == [] and (folder / "cover.jpg").is_file()
+    assert (_state(aid)["source"], _state(aid)["url"]) == ("book", f"book:{bid}")
+    with session_scope() as db:  # it has a cover now: another link changes nothing
+        assert covers.after_link(db, db.get(Audiobook, aid)) is None
+
+
 def test_a_user_removes_a_wrong_cover_then_no_automatic_lookup(libs, net):  # noqa: F811
     net.itunes["Zdel Kruche Lody"] = [_itunes("Zdel Kruche Lody", "Lena Zdelska", 5)]
     with session_scope() as db:

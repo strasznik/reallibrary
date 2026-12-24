@@ -3,10 +3,11 @@
 Three ways in, the user always decides:
 
 * by name, computed when a page asks (never stored, never applied): the folded title (no "(audiobook)", "[MP3]",
-  "czyta X", case, diacritics, punctuation) of both sides, and the author key (``authors.author_key``, the one the
-  author pages and the book duplicates use) of the audiobook against every author spelling of the book. Same title +
-  same author = 0.95; same main title (before ":" or " - ") + same author = 0.85; same title and the audiobook names
-  no author = 0.6. Two different authors never match;
+  "czyta X", case, diacritics, punctuation, letters of a wrong code page) of both sides, and the author key
+  (``authors.author_key``, the one the author pages and the book duplicates use) of the audiobook against every author
+  spelling of the book. Same title + same author = 0.95; same main title (before ":" or " - ") + same author = 0.85;
+  "Series 4: Title" and "Title" + same author = 0.8; same title and the audiobook names no author = 0.6. Two different
+  authors never match;
 * by the AI, on the user's click (job ``audiobook_link_ai``, AI lane, the user's tier): the closest candidates of
   the other side go to the provider chain, its pick (one of them, confidence >= ``AI_MIN``) is stored as a
   suggestion (``AudioLink`` status "suggested", source "ai");
@@ -27,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import KIND_AUDIOBOOK, KIND_BOOK, Audiobook, AudioLink, Comic, Library, utcnow
+from . import code_pages
 from .authors import author_key
 from .dump_search import fold
 
@@ -35,26 +37,33 @@ log = logging.getLogger(__name__)
 AI_MIN = 0.5
 JOB = "audiobook_link_ai"
 LINKED, SUGGESTED, REJECTED = "linked", "suggested", "rejected"
-_NOISE = re.compile(r"\b(audiobook|audiobooki|audio book|ksiazka audio|mp3|m4b|unabridged|lektor)\b")
 _VOLUME = re.compile(r"\b(?:tom|part|czesc|vol|volume|book|ksiega|tome|band)\s*(\d{1,3})\b")
-_VOLUME_ONLY = re.compile(r"(?:tom|part|czesc|vol|volume|book|ksiega|tome|band)\s*\d{1,3}")
+
+
+def _with_volume(key) -> str:
+    return f"{key.main} {key.volume}" if key.main and key.volume is not None else key.main
 
 
 def title_keys(title: str | None) -> tuple[str, str]:
-    """(whole title, main title before ":" / " - " / " – ") folded."""
+    """(whole title, main title before ":", " - ", "(", "?") folded: the key the cover search uses
+    (``audiobook_covers.work_key``), so both find the same book. The volume is part of the main key ("Harbour Tales -
+    Tom 1" is not "Harbour Tales - Tom 2"); a main title that is only a volume gives the title after it."""
+    from .audiobook_covers import work_key
     from .audiobooks import clean_name
 
-    text = clean_name(title or "")
-    main = re.split(r"\s*:\s*|\s+[-–]\s+", text, maxsplit=1)[0]
-    whole = " ".join(_NOISE.sub(" ", fold(text)).split()) or fold(text)  # "Lektor" is a title, never empty
-    main_key = " ".join(_NOISE.sub(" ", fold(main)).split()) or fold(main)
-    # "Wiedźmin - Tom 1" and "Wiedźmin - Tom 2" are different works: a volume number
-    # after the main title is part of its key; a main title that is only a volume ("Tom 1 - ...") gives none
-    if _VOLUME_ONLY.fullmatch(main_key):
-        main_key = ""
-    elif m := _VOLUME.search(fold(text[len(main):])):
-        main_key = f"{main_key} {int(m.group(1))}"
-    return whole, main_key
+    key = work_key(title)
+    whole = key.whole or fold(clean_name(title or ""))  # "Lektor" is a title, never empty
+    if key.volume is None and (m := _VOLUME.search(whole[len(key.main):])):  # "Harbour Tales - Winter Ferry, tom 3"
+        return whole, f"{key.main} {int(m.group(1))}" if key.main else ""
+    return whole, _with_volume(key)
+
+
+def short_key(title: str | None) -> str:
+    """The key of "Title" when the title is "Series 4: Title" (``audiobook_covers.after_series``), else ""."""
+    from .audiobook_covers import after_series
+
+    key = after_series(title)
+    return _with_volume(key) if key is not None else ""
 
 
 def author_keys(names: list[str]) -> set[str]:
@@ -106,6 +115,7 @@ class BookIndex:
     authors: dict[int, set[str]]
     by_title: dict[str, list[int]]
     by_main: dict[str, list[int]]
+    by_short: dict[str, list[int]]  # "Series 4: Title" under "title"
 
 
 INDEX_TTL = 300.0  # seconds the name index of the Books libraries is reused while the books look the same
@@ -144,27 +154,32 @@ def book_index(db: Session) -> BookIndex:
 
 
 def _build_index(db: Session) -> BookIndex:
-    books = {b.id: b for b in db.scalars(books_query())}
-    names = book_authors(db, list(books.values()))
-    by_title: dict[str, list[int]] = {}
-    by_main: dict[str, list[int]] = {}
-    authors = {}
-    for bid, b in books.items():
-        whole, main = title_keys(book_title(b))
-        authors[bid] = author_keys(names.get(bid, []))
+    books = list(db.scalars(books_query()))
+    return _index_of(books, book_authors(db, books))
+
+
+def _index_of(books: list[Comic], names: dict[int, list[str]]) -> BookIndex:
+    index = BookIndex({b.id: b for b in books}, {}, {}, {}, {})
+    for b in books:
+        title = code_pages.repair([book_title(b)])[0]
+        whole, main = title_keys(title)
+        index.authors[b.id] = author_keys(names.get(b.id, []))
         if whole:
-            by_title.setdefault(whole, []).append(bid)
-        if main and len(main) >= 4:
-            by_main.setdefault(main, []).append(bid)
-    return BookIndex(books, authors, by_title, by_main)
+            index.by_title.setdefault(whole, []).append(b.id)
+        if len(main) >= 4:
+            index.by_main.setdefault(main, []).append(b.id)
+        if short := short_key(title):
+            index.by_short.setdefault(short, []).append(b.id)
+    return index
 
 
 def name_matches(index: BookIndex, a: Audiobook) -> list[tuple[int, float]]:
     """Books whose title (and author, when the audiobook names one) match the audiobook: [(book id, confidence)]."""
-    whole, main = title_keys(a.title)
+    title, author = code_pages.repair([a.title, a.author])
+    whole, main = title_keys(title)
     if not whole:
         return []
-    mine = author_keys([a.author] if a.author else [])
+    mine = author_keys([author] if author else [])
     out: dict[int, float] = {}
 
     def consider(bid: int, base: float) -> None:
@@ -179,9 +194,12 @@ def name_matches(index: BookIndex, a: Audiobook) -> list[tuple[int, float]]:
 
     for bid in index.by_title.get(whole, []):
         consider(bid, 0.95)
-    if main and len(main) >= 4:
+    if len(main) >= 4:
         for bid in index.by_main.get(main, []) + index.by_title.get(main, []):
             consider(bid, 0.85)
+    if mine:  # the shorter name of a series' book is only sure enough with its author
+        for bid in index.by_main.get(short_key(title), []) + index.by_short.get(main, []):
+            consider(bid, 0.8)
     return sorted(out.items(), key=lambda kv: (-kv[1], kv[0]))
 
 
@@ -228,10 +246,7 @@ def links_for_book(db: Session, book: Comic, *, admin: bool) -> dict:
     suggested = [{"audiobook_id": r.audiobook_id, "source": r.source, "confidence": r.confidence, "note": r.note}
                  for r in rows.values() if r.status == SUGGESTED and r.audiobook_id in allowed]
     if admin:
-        whole, main = title_keys(book_title(book))
-        names = author_keys(book_authors(db, [book]).get(book.id, []))
-        index = BookIndex({book.id: book}, {book.id: names}, {whole: [book.id]} if whole else {},
-                          {main: [book.id]} if main and len(main) >= 4 else {})
+        index = _index_of([book], book_authors(db, [book]))
         seen = {aid for _bid, aid in rows}
         for aid, a in allowed.items():
             if aid in seen:

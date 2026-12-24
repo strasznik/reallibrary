@@ -19,7 +19,7 @@ _POLISH = set("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ")
 _CENTRAL = _POLISH | set("áčďéěíňřšťúůýžÁČĎÉĚÍŇŘŠŤÚŮÝŽäöüÄÖÜßőűŐŰâăîșțşţĂÂÎŞŢľĺŕĽĹŔôÔ")
 _PUNCTUATION = set("„”“’‘–—…•«»§°·\xa0 \n")
 # signs of Latin-1 (and its control characters) that are letters in the code pages of Central Europe
-_ODD = re.compile("[¡-¿×÷\x80-\x9f]")
+_ODD = re.compile("[¡-¿×÷\x80-\x9f]+")
 # common Polish words and endings read as Latin-1: "siê", "jêzyk", "-iñski", "-owiæ", "Rozdzia³"
 _POLISH_SHAPE = re.compile(r"\bsiê\b|\bjêzyk|êdzy|iñsk[ia]|yñsk[ia]|owiæ|awiæ|owaæ|\brozdzia³|\btytu³", re.I)
 _CYRILLIC_RUN = re.compile("[À-ÿ¨¸]{3,}")
@@ -37,16 +37,16 @@ def _bytes(text: str) -> bytes | None:
 
 
 def _is_evidence(text: str, m: re.Match) -> bool:
-    """A sign where it never stands: between two letters, or (£ ¿ ¯ ¶ ¦: the letters Ł ż Ż ś Ś) at the start of a word
+    """Signs where they never stand: between two letters, or (£ ¿ ¯ ¶ ¦: the letters Ł ż Ż ś Ś) at the start of a word
     in lower case. "¿" opening a question that is closed later is Spanish."""
-    sign, before, after = m.group(), text[m.start() - 1:m.start()], text[m.end():m.end() + 1]
-    if "\x80" <= sign <= "\x9f":
+    signs, before, after = m.group(), text[m.start() - 1:m.start()], text[m.end():m.end() + 1]
+    if any("\x80" <= c <= "\x9f" for c in signs):
         return before.isalpha() or after.isalpha()
     if before.isalpha() and after.isalpha():
-        return sign not in "·°"
-    if sign not in "£¿¯¶¦" or not after.islower() or before.isalnum():
+        return not set(signs) <= set("·°")
+    if signs[0] not in "£¿¯¶¦" or not after.islower() or before.isalnum():
         return False
-    return not (sign == "¿" and "?" in text[m.end():])
+    return not (signs[0] == "¿" and "?" in text[m.end():])
 
 
 def _code_page(texts: list[str]) -> str | None:
