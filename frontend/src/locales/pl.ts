@@ -1430,6 +1430,7 @@ export const pl: Record<string, string> = {
   "Tags to add (comma separated)": "Tagi do dodania (po przecinku)",
   "Tags to remove (comma separated)": "Tagi do usunięcia (po przecinku)",
   "Year must be a number, e.g. 2016": "Rok musi być liczbą, np. 2016",
+  "A whole number from {min} to {max}, or empty": "Liczba całkowita od {min} do {max} albo puste",
   "Fill in at least one field — empty fields stay unchanged.": "Wypełnij przynajmniej jedno pole — puste pola pozostają bez zmian.",
   "Edited fields are locked against ComicVine and scans, like in the single-comic editor.": "Edytowane pola są zablokowane przed ComicVine i skanowaniem, tak jak w edytorze pojedynczego komiksu.",
 

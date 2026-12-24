@@ -38,6 +38,7 @@ import { bookTypeByAi, bookTypeChange, bookTypeChoices, showsBookType } from "..
 import { authorChange, authorShown, cycleChange, titleChange } from "../dumpBookFields";
 import { universeChange, universeShown } from "../bookUniverses";
 import { editionShown } from "../bookLabels";
+import { wholeNumber } from "../numberField";
 import WrapInput from "../components/WrapInput";
 import { useCapability } from "../components/useCapability";
 
@@ -1008,7 +1009,14 @@ export default function DumpPage() {
             <EditableField
               label={t("Year")}
               value={item.year?.toString() ?? null}
-              onSave={(v) => patch(item, { year: v ? Number(v) : null }, alone)}
+              onSave={(v) => {
+                const year = wholeNumber(v, 1, 9999);
+                if (year === undefined) {
+                  toast(t("Year must be a number, e.g. 2016"), "error");
+                  return false;
+                }
+                return patch(item, { year }, alone);
+              }}
               inputMode="numeric"
             />
             {/* 0.77: magazines have no runs (no start year) */}
