@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 import app.main  # noqa: F401 - the routes are imported before a fixture replaces the ComicVine client
 from app import jobs, settings_store
@@ -56,6 +56,8 @@ def ask_comicvine(libs, cv, monkeypatch):  # noqa: F811
 
     def make(order: str, name: str) -> int:
         if order == "waiting":
+            with session_scope() as db:  # the shared database holds other tests' waiting comics
+                db.execute(update(Comic).where(Comic.cv_pending.is_(True)).values(cv_pending=False))
             return _pending(libs, cv, name, meta_status="ai", meta_source="ai:local", cv_pending=True, year=2007)
         with session_scope() as db:
             settings_store.set_setting(db, "metadata_order", order)

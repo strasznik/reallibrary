@@ -165,8 +165,8 @@ def test_run_checks_and_publishers_stop_too(libs, run_ai, monkeypatch):  # noqa:
 
 def test_publishers_stop_too(libs, mock_ai, monkeypatch):  # noqa: F811
     monkeypatch.setattr(dump_publishers, "BATCH", 1)
-    _frame(libs, "Puboff Saga")
-    _frame(libs, "Puboff Other Saga")
+    _frame(libs, "Pubswitch Saga")
+    _frame(libs, "Pubswitch Other Saga")
     real = dump_publishers.ask
 
     def ask(*args):
