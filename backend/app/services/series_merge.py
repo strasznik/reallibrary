@@ -28,7 +28,8 @@ NOTHING_BACK = "The comics of this merge are no longer in the series: nothing to
 
 # 0.45: with its year lock and who set it (an undo gave a split run back unlocked)
 _SOURCE_FIELDS = ("key", "name", "publisher_id", "year", "cv_volume_id", "cv_issue_count", "description",
-                  "name_locked", "releases_json", "universe", "year_locked", "year_locked_by", "name_locked_by")
+                  "name_locked", "releases_json", "universe", "year_locked", "year_locked_by", "name_locked_by",
+                  "description_source", "universe_ai", "book_total", "book_total_source")
 FILLED = "_target_filled"  # 0.45: in source_json, the target's fields the merge filled (undo clears them again)
 JOIN = "_join"  # 0.46: in source_json, a "Join runs" merge (it pins like a merge)
 REREAD = "_reread"  # in source_json, what the comics were before a merge that read them anew ({id: values})
@@ -152,6 +153,9 @@ def merge(db: Session, source: Series, target: Series, *, by: str | None = None,
         target.publisher_id = filled["publisher_id"] = source.publisher_id
     if target.year is None and source.year:
         target.year = filled["year"] = source.year  # 0.44: the merged series keeps the target's start year
+    if target.book_total is None and source.book_total:  # how many volumes the cycle has, and who said so
+        target.book_total = filled["book_total"] = source.book_total
+        target.book_total_source = source.book_total_source
     if filled:
         snapshot[FILLED] = filled
     if join:
@@ -316,8 +320,10 @@ def undo(db: Session, merge_id: int, *, by: str | None = None) -> dict:
     if target is not None and others is None:
         series_rules.unlock_name(target, series_rules.MERGE)
     for field, value in filled.items():  # 0.45: what the merge filled in the target, unless changed since
-        if target is not None and field in ("year", "publisher_id") and getattr(target, field) == value:
+        if target is not None and field in ("year", "publisher_id", "book_total") and getattr(target, field) == value:
             setattr(target, field, None)
+            if field == "book_total":
+                target.book_total_source = None
     row.undone_at = utcnow()
     db.flush()
     log.info("Series merge %s undone: %s (id %s) back with %d comics, by %s", row.id, source.name, source.id,

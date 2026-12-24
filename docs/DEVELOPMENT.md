@@ -205,6 +205,10 @@ word should and should not change.
 of a name that says something else is its release tag (`services/release_tags.py`). General words only: never a group's
 or a person's name, an install learns those from its own files.
 
+`number_words.json` holds the numbers that book titles and file names write as words ("Book Two", "część druga"): the
+words that stand next to such a number (`units`) and the words per number, in any language. A number word counts only
+next to a unit, so a common word ("first") does no harm; a unit must not be an ordinary word in front of a number.
+
 ### Magazine titles
 
 `magazine_titles.json` holds the periodicals the Dump knows (`services/magazines.py`). A title there needs an issue

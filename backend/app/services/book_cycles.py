@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 
 OWNER, AI = "owner", "ai"
 MAX_TOTAL = 500
+FAR_VOLUME = 10
 TOTAL_INVALID = "The number of volumes must be a whole number from 1 to 500, or empty"
 _RANGE = re.compile(r"^\s*(\d{1,3})\s*[-–]\s*(\d{1,3})\s*$")
 
@@ -76,18 +77,30 @@ def ordered(books: list[Comic]) -> list[Comic]:
     return sorted(books, key=key)
 
 
-def missing(series: Series, books: list[Comic]) -> list[int]:
-    """Volumes not on the shelf: every gap below the highest volume owned, and up to the total when it is known."""
+def owned_volumes(series: Series, books: list[Comic]) -> set[int]:
+    """The volumes on the shelf. A book without a number that is named like the cycle is its volume 1 ("Winter Gardens"
+    next to "Winter Gardens 2"), unless another book is."""
     owned = {n for b in books for n in volumes_of(b.number)}
-    top = max([*owned, series.book_total or 0])
-    if not owned and not series.book_total:
+    if 1 not in owned and (owned or series.book_total) \
+            and any(not b.number and stand_in(series.name, b.title) for b in books):
+        owned.add(1)
+    return owned
+
+
+def missing(series: Series, books: list[Comic]) -> list[int]:
+    """Volumes not on the shelf: every gap below the highest volume owned, and up to the total when it is known.
+    Without a total, one or two books with high numbers (``FAR_VOLUME``: number 227 of a publisher's line) say nothing
+    about the numbers before them."""
+    owned, total = owned_volumes(series, books), series.book_total
+    if not owned and not total:
         return []
-    return [n for n in range(1, top + 1) if n not in owned]
+    first = 1 if total or min(owned) <= FAR_VOLUME or len(owned) > 2 else min(owned)
+    return [n for n in range(first, max([*owned, total or 0]) + 1) if n not in owned]
 
 
 def placeholders(series: Series, books: list[Comic]) -> list[dict]:
     """The series page's grey placeholders for a cycle (services/missing.py shape, format "book")."""
-    owned_top = max([n for b in books for n in volumes_of(b.number)] or [0])
+    owned_top = max(owned_volumes(series, books), default=0)
     out = []
     for n in missing(series, books):
         out.append({"format": "book", "run": "", "run_year": None, "number": str(n), "number_value": float(n),
@@ -118,7 +131,7 @@ def view(series: Series, books: list[Comic], progress: dict) -> dict:
         "is_cycle": is_cycle(series, books),
         "total": series.book_total,
         "total_source": series.book_total_source,
-        "owned": len({n for b in books for n in volumes_of(b.number)}),
+        "owned": len(owned_volumes(series, books)),
         "missing": missing(series, books),
         "next_id": nxt.id if nxt else None,
         "order": [b.id for b in order],

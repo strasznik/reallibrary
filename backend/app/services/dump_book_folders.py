@@ -27,13 +27,15 @@ Otherwise the folder is a cycle when it holds books of two or more titles, or th
 or the file's title or name contains the folder's name ("Cycle - Title" in "Cycle"); a lone book in a folder of an
 unrelated name (a download folder) gets no cycle. The volume number comes from the file's name ("tom 2", "Vol. 3",
 "cz. II", "02 - Title", "Cycle 02 - Title") when the file gives none, and a title that is only "02 - Title" loses the
-number. Several files of one folder therefore share one cycle proposal and become one cycle frame on the Dump page
+number; "101-ideas" and "4-week plan" are titles, unless the folder's files count on ("1-Title", "2-Title"). Several
+files of one folder therefore share one cycle proposal and become one cycle frame on the Dump page
 (``organizer.dump_group_keys``); the 0.93 book frames (``dump_book_frames``) keep each book's files together inside
 it. "Author - Cycle" as a folder name gives the cycle alone.
 """
 
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 
@@ -54,7 +56,13 @@ _MARKED = re.compile(_MARK + r"\s*(\d{1,3}|[ivxlc]{1,6})(?![\w])", re.IGNORECASE
 # alone only after a padded number ("01 Title"): "7 Seeds", "100 Bullets" or "451 stopni Fahrenheita" are titles
 _LEADING = re.compile(r"^\s*(?:[\[(]\s*0*(\d{1,3})\s*[\])]\s*[-–._:]*\s*|0*(\d{1,3})\s*[-–._:)]+\s*"
                       r"|0+(\d{1,2})\s+(?=\D))(?P<rest>(?!\d)\S.*)?$")
+# "101-ideas-for-dinner", "4-week plan", "30_days": a dash or underscore that joins the number to the next word, too
+_JOINED = re.compile(r"^\s*([1-9]\d{0,2})[-–_](?=[^\W\d_])")
 _TAGS = re.compile(r"\[[^\]]*\]|\{[^}]*\}")
+# the volumes a folder holds, at the end of its name: "Cycle (1-3)", "Cycle tom 1-3", "Cycle 1-3"
+_RANGE = re.compile(r"\s*(?:[(\[]\s*(?:(?:tomy?|t\.|cz\.|vols?\.?|volumes?|books?|parts?|#)\s*)?0*(\d{1,3})\s*[-–]\s*0*(\d{1,3})"
+                    r"\s*[)\]]|[\s,(-](?:tomy?|t\.|cz\.|vols?\.?|volumes?|books?|parts?|#)\s*0*(\d{1,3})\s*[-–]\s*0*(\d{1,3})"
+                    r"|\s0*(1)\s*[-–]\s*0*(\d{1,2}))\s*$", re.IGNORECASE)
 
 
 def _fold(text: str) -> str:
@@ -64,15 +72,28 @@ def _fold(text: str) -> str:
 
 
 def clean_folder_name(name: str) -> str:
-    """A folder name as a cycle: no "[tags]", underscores as spaces, one space."""
+    """A folder name as a cycle: no "[tags]", no range of volumes at its end ("Cycle (1-3)"), underscores as spaces,
+    one space."""
     out = re.sub(r"\s+", " ", _TAGS.sub(" ", name.replace("_", " "))).strip(" -–.")
+    if m := _RANGE.search(out):
+        first, last = (int(g) for g in m.groups() if g)
+        out = out[:m.start()].strip(" -–.,") if first < last and out[:m.start()].strip(" -–.,") else out
     return out or name.strip()
 
 
-def volume_in_name(stem: str, folder: str | None = None) -> tuple[str | None, str | None]:
+def counts_its_books(stems: list[str]) -> bool:
+    """The file names of a folder begin with volume numbers written without a space ("1-Title", "2-Title"): at least
+    two of them follow one another. One "101-ideas" or "30-days" is a title."""
+    numbers = {int(m.group(1)) for stem in stems if (m := _JOINED.match(stem))}
+    return any(n + 1 in numbers for n in numbers)
+
+
+@functools.lru_cache(maxsize=50_000)
+def volume_in_name(stem: str, folder: str | None = None, *, counted: bool = False) -> tuple[str | None, str | None]:
     """(volume number, the rest after a leading number) a book file's name says: "02 - Title" -> ("2", "Title"),
     "Cycle tom 3 - Title" -> ("3", None), "Cycle 04 - Title" in the folder "Cycle" -> ("4", "Title"); (None, None)
-    when it says none. A four-digit year is never a volume."""
+    when it says none. A four-digit year is never a volume; nor is a number joined to the next word ("4-week plan"),
+    unless ``counted``: the folder's files say so (``counts_its_books``)."""
     from .books import fold_chars, roman_or_int
 
     text = stem.strip()
@@ -83,10 +104,10 @@ def volume_in_name(stem: str, folder: str | None = None) -> tuple[str | None, st
             after = text[lead.end():].lstrip(" -–._:,")
             if (bare := re.fullmatch(r"0*(\d{1,3})\s*", after)) and 0 < int(bare.group(1)) <= MAX_VOLUME:
                 return str(int(bare.group(1))), None  # "Cycle 3"
-            n, rest = volume_in_name(after)
+            n, rest = volume_in_name(after, counted=True)
             if n is not None:
                 return n, rest
-    if m := _LEADING.match(text):
+    if (m := _LEADING.match(text)) and (counted or not _JOINED.match(text)):
         number = int(next(g for g in m.groups()[:3] if g is not None))
         if 0 < number <= MAX_VOLUME and m.group("rest"):
             return str(number), m.group("rest").strip()
@@ -123,35 +144,51 @@ def is_book_file(comic: Comic, fmt: str | None = None) -> bool:
         and not is_attachment_type(comic.file_name) and comic.book_id is None
 
 
-def _folder_books(db: Session, comic: Comic, folder: Path) -> list[tuple[Comic, OrganizeItem | None]]:
-    """The book files directly in ``folder`` (this one included), with their proposals."""
+def _folder_books(db: Session, comic: Comic, folder: Path) -> list[tuple[str, str | None, str | None]]:
+    """(name without its type, title, ``creators_json``) of the book files directly in ``folder``, this one included;
+    the proposal's title before the file's. Columns only: every proposal of a big folder asks."""
+    from .books import file_stem
+
     prefix = str(folder).rstrip("/") + "/"
-    escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    rows = db.execute(select(Comic, OrganizeItem).outerjoin(OrganizeItem, OrganizeItem.comic_id == Comic.id)
-                      .where(Comic.library_id == comic.library_id, Comic.missing.is_(False),
-                             Comic.trashed.is_(False), Comic.path.like(escaped + "%", escape="\\"))).all()
-    out = [(c, it) for c, it in rows if "/" not in c.path[len(prefix):] and is_book_file(c, it.format if it else None)]
-    if not any(c.id == comic.id for c, _ in out):
-        out.append((comic, None))
+    out, own = [], False
+    for row in db.execute(select(Comic.id, Comic.path, Comic.file_name, Comic.original_name, Comic.title, Comic.format,
+                                 Comic.file_role, Comic.book_id, Comic.creators_json, OrganizeItem.title.label("said"),
+                                 OrganizeItem.format.label("proposed"))
+                          .outerjoin(OrganizeItem, OrganizeItem.comic_id == Comic.id)
+                          .where(Comic.library_id == comic.library_id, Comic.missing.is_(False),
+                                 Comic.trashed.is_(False), Comic.path > prefix, Comic.path < prefix[:-1] + "0")):
+        if "/" not in row.path[len(prefix):] and is_book_file(row, row.proposed):
+            out.append((file_stem(row.original_name or row.file_name), row.said or row.title, row.creators_json))
+            own = own or row.id == comic.id
+    if not own:
+        out.append((file_stem(comic.original_name or comic.file_name), comic.title, comic.creators_json))
     return out
 
 
-def _title_key(title: str | None, stem: str, folder: str) -> str:
+@functools.lru_cache(maxsize=50_000)
+def _names_of(creators_json: str | None) -> tuple[str, ...]:
+    from .book_authors import book_names
+
+    return tuple(book_names(Comic(creators_json=creators_json)))
+
+
+@functools.lru_cache(maxsize=50_000)
+def _title_key(title: str | None, stem: str, folder: str, counted: bool = False) -> str:
     """One key per book of a folder: its title folded, without a volume number the name leads with."""
-    text = title or volume_in_name(stem, folder)[1] or stem
-    return _fold(volume_in_name(text, folder)[1] or text)
+    text = title or volume_in_name(stem, folder, counted=counted)[1] or stem
+    return _fold(volume_in_name(text, folder, counted=counted)[1] or text)
 
 
 def distinct_titles(keys: list[str]) -> int:
     """How many books the title keys name: a key that starts with another ("X Subtitle" and "X") is the same book."""
-    found: list[str] = []
+    found: set[str] = set()
     for key in sorted({k for k in keys if k}, key=len):
-        if not any(key == k or key.startswith(k + " ") for k in found):
-            found.append(key)
+        if not any(key[:i] in found for i, ch in enumerate(key) if ch == " "):
+            found.add(key)
     return len(found)
 
 
-def mixed_authors(names: list[list[str]]) -> bool:
+def mixed_authors(names: list) -> bool:
     """Books of a folder whose known authors share nobody (books without an author do not count)."""
     from .authors import author_key
 
@@ -228,11 +265,11 @@ def propose_folder_cycle(db: Session, item: OrganizeItem, comic: Comic, auto: di
     if own and not from_folder and not stand_in(own, title):
         return None  # the file names its own cycle
     books = _folder_books(db, comic, folder)
-    keys = [_title_key((it.title if it is not None and it.title else c.title), file_stem(c.original_name or c.file_name),
-                       raw) for c, it in books]
-    titles = distinct_titles(keys)
-    number, rest = volume_in_name(stem, raw)
-    numbered = any(volume_in_name(file_stem(c.original_name or c.file_name), raw)[0] for c, _ in books)
+    stems = [name for name, _, _ in books]
+    counted = counts_its_books(stems)
+    titles = distinct_titles([_title_key(own_title, name, raw, counted) for name, own_title, _ in books])
+    number, rest = volume_in_name(stem, raw, counted=counted)
+    numbered = any(volume_in_name(name, raw, counted=counted)[0] for name in stems)
     if titles <= 1 and number is None and _is_title_folder(raw, title, stem, authors):
         if from_folder and title:
             auto["series"] = title  # the scan read the title folder as a cycle: no cycle after all
@@ -241,7 +278,7 @@ def propose_folder_cycle(db: Session, item: OrganizeItem, comic: Comic, auto: di
 
     if author_key(raw) in {author_key(a) for a in authors} and not numbered:
         return None  # an author folder
-    if mixed_authors([book_names(c) for c, _ in books]):
+    if mixed_authors([_names_of(creators) for creators in {creators for _, _, creators in books}]):
         return None  # books of different authors: a folder of downloads, no cycle
     cycle = _without_author(raw, authors)
     words = f" {_fold(cycle)} "
@@ -256,7 +293,7 @@ def propose_folder_cycle(db: Session, item: OrganizeItem, comic: Comic, auto: di
         auto["number"] = number
         if rest and "title" not in locked and "title" not in edited and title \
                 and _fold(title) != _fold(rest) and _fold(title).endswith(_fold(rest)) \
-                and volume_in_name(title, raw)[0] == number:
+                and volume_in_name(title, raw, counted=counted)[0] == number:
             auto["title"] = rest  # "02 - Title" -> "Title" (volume 2)
     return "cycle"
 

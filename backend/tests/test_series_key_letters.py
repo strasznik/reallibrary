@@ -40,6 +40,7 @@ def test_one_name_one_key(a, b):
 
 @pytest.mark.parametrize("a, b", [
     ("Słowa", "Sowa"), ("Łuk", "Uk"),
+    ("C", "C++"), ("C", "C#"), ("C++", "C#"), ("Learning C++", "Learning C"),
     ("22世紀の猫", "22世紀の犬"), ("猫の町:re", "犬の町:re"), ("Кот 2050", "Дом 2050"), ("कमल 2", "कमाल 2"),
 ])
 def test_two_names_two_keys(a, b):
@@ -52,6 +53,8 @@ def test_latin_names_keep_their_key():
                  "Pokémon Café", "Paper Crane - ツル", "Paper Crane ツル 2", "Żółć", "X-Θ", "100%", "...", ""):
         assert series_key(name) == ascii_key(name) or "ł" in name.lower(), name
     assert series_key("Paper Crane - ツル") == "papercrane"
+    for name in ("Rocket Mole #3", "A+", "Channel++ Z", "Ab++", "C+", "#C", "C ++", "1#2"):  # no name of a language
+        assert series_key(name) == ascii_key(name), name
     letters = string.ascii_letters + string.digits + string.punctuation + " "
     for i in range(len(letters)):
         name = f"{letters[i:]} The {letters[:i]} v2"
@@ -109,6 +112,8 @@ def test_the_migration_brings_stored_keys_over(libs):
             "renamed": Series(library_id=manga, key="ukitara", name="Bow and guitar", year=2004, name_locked=True),
             "chosen": Series(library_id=manga, key="somethingelse", name="Słoń", year=2005),
             "ascii": Series(library_id=manga, key="papercrane", name="Paper Crane", year=2006),
+            "signs": Series(library_id=manga, key="lampsinc", name="Lamps in C++", year=2007),
+            "number": Series(library_id=manga, key="rocketmole3", name="Rocket Mole #3", year=2008),
         }
         db.add_all(rows.values())
         db.flush()
@@ -132,7 +137,7 @@ def test_the_migration_brings_stored_keys_over(libs):
     with session_scope() as db:
         assert {k: db.get(Series, i).key for k, i in ids.items()} == {
             "plain": "slowanocy", "run": "slowanocy@2010", "script": "22世紀の猫", "renamed": "lukitara",
-            "chosen": "somethingelse", "ascii": "papercrane"}
+            "chosen": "somethingelse", "ascii": "papercrane", "signs": "lampsincplusplus", "number": "rocketmole3"}
         assert [db.get(OrganizeItem, i).series_key for i in more[0]] == ["slowanocy", "slonce"]
         assert db.get(TagSuggestion, more[1]).tag_key == "blekit"
         kept = db.get(DumpPublisherAnswer, more[2])

@@ -74,7 +74,7 @@ def volume(own: str, series: str, title: str | None = None) -> float | None:
     from .dump_book_folders import volume_in_name
 
     for text, folder in ((own, series), (title or "", series)):
-        n, _ = volume_in_name(text, folder) if text else (None, None)
+        n, _ = volume_in_name(text, folder, counted=True) if text else (None, None)
         if n is not None:
             return float(n)
     return None

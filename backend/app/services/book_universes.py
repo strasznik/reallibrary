@@ -15,14 +15,22 @@ Names are written in the spelling the library already uses (``canonical``: folde
 compare exactly. The "Universe" field suggests values: the edit fields list the library's
 universes first, then ``BUILT_IN`` (well-known book universes, one spelling each, Polish names where Polish
 editions use them); a typed name that folds to a built-in one takes the built-in spelling (``canonical``).
+
+The other names of a built-in universe ("Discworld" / "Świat Dysku", "Gwiezdne wojny") are its spellings in the
+shared list of universes (``universe_tags``): a proposal in one of them takes the name the library uses, else the
+install's own (``proposed_name``); a name the user typed is only changed into its translation when the library writes
+that one already. A name that so far is only proposed never decides how another one is spelled.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import KIND_BOOK, Comic, Library, OrganizeItem, Series
+from . import universe_tags
 from .dump_search import fold
 
 MAX_LEN = 120
@@ -115,15 +123,62 @@ def suggestions(db: Session) -> list[str]:
     return out
 
 
+def _listed(name: str | None):
+    """The built-in universe a whole name is a spelling of: its entry in the shared list; None: none."""
+    entry = universe_tags.entry(name)
+    return entry if entry is not None and any(universe_tags.entry(n) is entry for n in BUILT_IN) else None
+
+
+def _same(a: str, b: str) -> bool:
+    """Two names of one universe: folded alike, or spellings of one built-in universe."""
+    return fold(a) == fold(b) or _listed(a) is not None and _listed(a) is _listed(b)
+
+
+def _translations(name: str) -> set[str]:
+    """The folded names of a built-in universe in the languages the list knows, without its sub-series and heroes."""
+    entry = _listed(name)
+    names = {fold(n) for n in (entry.name, entry.pl) if n} if entry is not None else set()
+    return names if fold(name) in names else {fold(name)}
+
+
 def canonical(db: Session, value) -> str | None:
-    """The library's spelling of a universe ("uniwersum metro 2033" -> "Uniwersum Metro 2033"), else the built-in
-    one ("wiedzmin" -> "Wiedźmin"), else the value."""
+    """The library's spelling of a universe ("uniwersum metro 2033" -> "Uniwersum Metro 2033"; "Discworld" when the
+    library writes "Świat Dysku"), else the built-in one ("wiedzmin" -> "Wiedźmin"), else the value."""
     name = clean(value)
     if name is None:
         return None
-    key = fold(name)
-    return next((k for k in known(db) if fold(k) == key), None) or next(
-        (k for k in BUILT_IN if fold(k) == key), name)
+    key, used = fold(name), known(db, proposals=False)
+    same = _translations(name)
+    return next((k for k in used if fold(k) == key), None) or next((k for k in used if fold(k) in same), None) \
+        or next((k for k in BUILT_IN if fold(k) == key), None) or next((k for k in known(db) if fold(k) == key), name)
+
+
+def proposed_name(db: Session, name: str) -> str:
+    """How a universe the app proposes is written: as the library writes it, under any of its names, else a built-in
+    one as this install names it, else as it was proposed before."""
+    if used := next((k for k in known(db, proposals=False) if _same(k, name)), None):
+        return used
+    if entry := _listed(name):
+        return universe_tags.display(entry)
+    return next((k for k in known(db) if fold(k) == fold(name)), name)
+
+
+def namer(db: Session) -> Callable[[str | None], str | None]:
+    """A function for the series of a library: the universe the name of one says, as ``proposed_name`` writes it. The
+    library's own universes are known by their whole name, those of several words also inside a longer one; the
+    built-in ones as ``universe_tags.lookup`` finds them. None: it says none, or two."""
+    own = {universe_tags.key(name): name for name in known(db, proposals=False)}
+    names: dict[str, str] = {}
+
+    def named(series_name: str | None) -> str | None:
+        words, whole = universe_tags.words(series_name), universe_tags.whole_keys(series_name or "")
+        found = [name for key, name in own.items() if key in whole or len(key) > 1 and any(
+            words[i:i + len(key)] == key for i in range(len(words) - len(key) + 1))]
+        found += [u.name for u in universe_tags.lookup(series_name) if _listed(u.name) is not None]
+        written = {names.setdefault(name, proposed_name(db, name)) for name in found}
+        return written.pop() if len(written) == 1 else None
+
+    return named
 
 
 def set_for_series(db: Session, series: Series, value) -> bool:
@@ -168,10 +223,9 @@ def apply_ai(db: Session, book: Comic, data: dict) -> str | None:
         confidence = float(data.get("confidence") or 0)
     except (TypeError, ValueError):
         confidence = 0.0
-    match = next((k for k in known(db) if fold(k) == fold(name)), None)
-    if confidence < (MIN_CONFIDENCE if match is not None else NEW_MIN):
+    match = proposed_name(db, name)
+    if confidence < (MIN_CONFIDENCE if any(_same(k, match) for k in known(db)) else NEW_MIN):
         return None
-    match = match or next((k for k in BUILT_IN if fold(k) == fold(name)), name)  # a new one: the built-in spelling
     if series.universe_ai == match:
         return None
     series.universe_ai = match
@@ -204,4 +258,4 @@ def proposals(db: Session) -> list[dict]:
     """The AI's pending proposals (series without a universe), for the admin's list."""
     rows = db.scalars(_book_series(db).where(Series.universe_ai.is_not(None), Series.universe.is_(None))
                       .order_by(Series.universe_ai, Series.name))
-    return [{"series_id": s.id, "series": s.name, "universe_ai": s.universe_ai} for s in rows]
+    return [{"series_id": s.id, "series": s.name, "universe_ai": proposed_name(db, s.universe_ai)} for s in rows]

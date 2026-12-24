@@ -15,6 +15,7 @@ from app.models import Comic, DuplicateGroup, OrganizeItem
 from app.services import dump_books, dump_cache, organizer, scanner
 from app.services.dump_book_folders import (
     clean_folder_name,
+    counts_its_books,
     distinct_titles,
     mixed_authors,
     volume_in_name,
@@ -74,6 +75,32 @@ def test_volume_numbers_from_names():
     # titles, never volumes: a year, a number word of the title, "Book N" without a separator, a decimal
     for name in ("1984", "2001 Odyseja", "7 Seeds", "100 Bullets", "451 stopni", "The Jungle Book 2", "3.14 Pi"):
         assert volume_in_name(name) == (None, None), name
+
+
+@pytest.mark.parametrize("name", ["101-ideas-for-dinner-ewa-zorn", "4-week plan", "30_days_of_gardens", "12-angry-lamps"])
+def test_a_number_joined_to_the_next_word_is_the_title(name):
+    assert volume_in_name(name) == (None, None)
+    # a zero in front, a space, or a folder that counts its files make it a volume
+    assert volume_in_name("0" + name)[0] is not None and volume_in_name(name, counted=True)[0] is not None
+    assert volume_in_name("Zq2 Saga-2-Druga", "Zq2 Saga") == ("2", "Druga")
+
+
+def test_a_folder_that_counts_its_books():
+    assert counts_its_books(["1-Lampa", "2-Okno"]) and counts_its_books(["3_Most", "4_Dom", "Dodatek"])
+    assert not counts_its_books(["101-ideas"]) and not counts_its_books(["30-days", "10-minute-meals"])
+    assert not counts_its_books(["01-Lampa", "02-Okno"])  # read without its help
+    assert not counts_its_books([])
+
+
+@pytest.mark.parametrize("folder, cycle", [
+    ("Zq2 Saga (1-3)", "Zq2 Saga"), ("Zq2 Saga tom 1-3", "Zq2 Saga"), ("Zq2 Saga, tomy 1-12", "Zq2 Saga"),
+    ("Zq2 Saga (tom 4-6)", "Zq2 Saga"), ("Zq2 Saga 1-3", "Zq2 Saga"), ("Zq2 Saga - vol. 01-10", "Zq2 Saga"),
+    # no volumes: years, a title, one volume, a name that is nothing else
+    ("Zq2 Saga (1914-1918)", "Zq2 Saga (1914-1918)"), ("Zq2 Area 51-52", "Zq2 Area 51-52"),
+    ("Zq2 Saga tom 2", "Zq2 Saga tom 2"), ("Zq2 Catch-22", "Zq2 Catch-22"), ("1-3", "1-3"),
+])
+def test_the_volumes_a_folder_holds_are_no_part_of_its_name(folder, cycle):
+    assert clean_folder_name(folder) == cycle
 
 
 def test_title_counting_author_mix_and_folder_names():

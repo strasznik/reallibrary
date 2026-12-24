@@ -1637,7 +1637,9 @@ def queue_if_due(now: float | None = None) -> int | None:
 
 
 def fold_title(text: str | None) -> str:
-    """Shared with the book duplicates: case, diacritics and punctuation ignored."""
-    text = unicodedata.normalize("NFKD", text or "")
+    """Shared with the book duplicates: case, diacritics and punctuation ignored ("C++" and "C#" are not "C")."""
+    from .filename_parser import letter_signs
+
+    text = unicodedata.normalize("NFKD", letter_signs(text or ""))
     text = "".join(ch for ch in text if not unicodedata.combining(ch)).replace("ł", "l").replace("Ł", "L")
     return " ".join(re.sub(r"[^\w]+", " ", text.casefold()).split())

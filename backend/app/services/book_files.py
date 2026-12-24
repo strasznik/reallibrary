@@ -240,8 +240,9 @@ def _set_loose(db: Session, comic: Comic) -> None:
         assign_series(db, comic, comic.library)  # back in the lists as a book (or a loose attachment) of its own
 
 
-def link(db: Session, comic: Comic, book: Comic, role: str, label: str | None = None) -> None:
-    """By hand: ``comic`` becomes a format or an attachment of ``book``."""
+def link(db: Session, comic: Comic, book: Comic, role: str, label: str | None = None, *, sidecar: bool = True) -> None:
+    """By hand: ``comic`` becomes a format or an attachment of ``book``. ``sidecar`` False: the caller writes them,
+    after its commit."""
     if role not in ROLES:
         raise ValueError("The role is a format or an attachment")
     if book.id == comic.id:
@@ -264,18 +265,19 @@ def link(db: Session, comic: Comic, book: Comic, role: str, label: str | None = 
     lock(comic, LOCK)
     db.flush()
     cleanup_empty_series(db)
-    for c in (book, *children(db, book)):  # 0.55: the book too (it may have taken the file's type)
+    for c in (book, *children(db, book)) if sidecar else ():  # 0.55: the book too (it may have taken the file's type)
         save_sidecar(db, c)
 
 
-def unlink(db: Session, comic: Comic) -> None:
+def unlink(db: Session, comic: Comic, *, sidecar: bool = True) -> None:
     """By hand: the file stands on its own again (a book, or a loose attachment)."""
     if not comic.book_id:
         return
     _set_loose(db, comic)
     lock(comic, LOCK)
     db.flush()
-    save_sidecar(db, comic)
+    if sidecar:
+        save_sidecar(db, comic)
 
 
 def set_label(db: Session, comic: Comic, label: str | None) -> None:

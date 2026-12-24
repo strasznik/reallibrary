@@ -3529,6 +3529,7 @@ export const pl: Record<string, string> = {
   "as the {format} format": "jako format {format}",
   "same ISBN": "ten sam ISBN",
   "same title and author": "ten sam tytuł i autor",
+  "same file name": "ta sama nazwa pliku",
   "That book already has 4 formats: accepted, this file becomes a book of its own.": "Ta książka ma już 4 formaty: po akceptacji ten plik będzie osobną książką.",
   "{n} of at most 3 quality versions of this format": "{n} z najwyżej 3 wersji jakości tego formatu",
   "Add it as another quality version of that book, or accept it as a book of its own (a duplicate to decide on the Duplicates page).": "Dodaj ją jako inną wersję jakości tej książki albo zaakceptuj jako osobną książkę (duplikat do rozstrzygnięcia na stronie Duplikaty).",
@@ -4465,6 +4466,30 @@ export const pl: Record<string, string> = {
   "“Publishing” / “Books” / “Media” / “Press” at the end": "„Publishing” / „Books” / „Media” / „Press” na końcu",
   "similar spelling — check before merging": "podobna pisownia — sprawdź przed scaleniem",
   "locked name, applied by you": "zablokowana nazwa, zastosowana przez Ciebie",
+  // corrections of the links between books (backend services/book_link_corrections.py)
+  "Files that look like another book": "Pliki, które wyglądają na inną książkę",
+  "Formats and quality versions whose volume, or title and file name, are not those of the book they are part of. Each becomes a book of its own, or part of the book it does look like. The files stay where they are; “Tidy up folders” later moves such a file to its own place.":
+    "Formaty i wersje jakości, których tom albo tytuł i nazwa pliku nie pasują do książki, do której należą. Każdy taki plik staje się osobną książką albo częścią tej, na którą wygląda. Pliki zostają na miejscu; „Uporządkuj foldery” przeniesie taki plik później na jego własne miejsce.",
+  "One book kept as two": "Jedna książka zapisana jako dwie",
+  "Books in one language that share an ISBN, the title and author, the file name, or the volume of a cycle. One becomes another format or a quality version of the other; both files stay, each with its own reading position. The files stay where they are; “Tidy up folders” later puts them together under the book's name.":
+    "Książki w jednym języku, które mają ten sam ISBN, tytuł i autora, nazwę pliku albo tom cyklu. Jedna staje się innym formatem albo wersją jakości drugiej; oba pliki zostają, każdy ze swoim miejscem w czytaniu. Pliki zostają tam, gdzie są; „Uporządkuj foldery” ułoży je później razem pod nazwą książki.",
+  "One cycle in two series": "Jeden cykl w dwóch seriach",
+  "Two series with the same name and an author in common. The smaller one is merged into the other, as on the series page. The files stay where they are; “Tidy up folders” later puts the books into one folder.":
+    "Dwie serie o tej samej nazwie i ze wspólnym autorem. Mniejsza zostaje scalona z większą, tak jak na stronie serii. Pliki zostają na miejscu; „Uporządkuj foldery” ułoży później książki w jednym folderze.",
+  "Universes that a series' name says": "Uniwersa, które wynikają z nazwy serii",
+  "Book series without a universe whose name says one: a universe of your library or a well-known one. Their books get its tag, as when you type it yourself.":
+    "Serie książek bez uniwersum, których nazwa je wskazuje: uniwersum z Twojej biblioteki albo powszechnie znane. Ich książki dostają jego tag, tak jak po wpisaniu ręcznym.",
+  "It is another volume": "To inny tom",
+  "Neither its title nor its file name is the book's": "Ani tytuł, ani nazwa pliku nie pasują do tej książki",
+  "Both have the same ISBN": "Obie mają ten sam ISBN",
+  "Both have the same title and author": "Obie mają ten sam tytuł i autora",
+  "Their files have the same name": "Ich pliki mają tę samą nazwę",
+  "Both are the same volume of one cycle": "Obie są tym samym tomem jednego cyklu",
+  "They have one name and an author in common, and no volume is another book in each": "Mają tę samą nazwę i wspólnego autora, a żaden tom nie jest w każdej z nich inną książką",
+  "The name of the series says it": "Wynika to z nazwy serii",
+  "The other book is gone, or part of another one by now": "Drugiej książki już nie ma albo należy teraz do innej",
+  "Part of": "Część książki",
+  "Joined with": "Połączona z",
   // 0.79: universes of books
   "Books of this universe": "Książki tego uniwersum",
   "The AI proposes the universe": "AI proponuje uniwersum",

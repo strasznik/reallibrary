@@ -853,7 +853,10 @@ def _stand_in(db: Session, item: OrganizeItem, comic: Comic):
         series_name=item.series or comic.series_name, library=library, collected_json=comic.collected_json,
         language=comic.language, title=item.title if item.title is not None else comic.title,
         year=item.year, volume=comic.volume, creators_json=comic.creators_json,
-        file_name=comic.file_name, original_name=comic.original_name)
+        file_name=comic.file_name, original_name=comic.original_name,
+        # the accept locks what the user typed (``_finish_applied``); the name of a book's series decides
+        locked_fields_json=json.dumps(["series_name"]) if "series" in (item.edited_json or "")
+        else comic.locked_fields_json)
 
 
 def _accept_run(db: Session, item: OrganizeItem, comic: Comic, key: str) -> Series | None:
@@ -1060,6 +1063,9 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
         propose_cycle(db, comic, auto, edited)  # "Valdor 1. ..." read before its cycle's other volumes
     # a Dump book in a folder of its own: the folder's name as its cycle (none better)
     propose_folder_cycle(db, item, comic, auto, edited)
+    from .known_cycles import propose as propose_known_cycle
+
+    propose_known_cycle(db, item, comic, auto, edited)  # else a cycle of the library that its title or name says
     for key, value in auto.items():
         if key not in edited:
             setattr(item, key, value)

@@ -488,6 +488,15 @@ def ascii_key(name: str) -> str:
     return plain_key(_masterworks_key_form(DOCTOR_ALIAS.sub("doctor ", name)))
 
 
+# "C", "C++" and "C#" are three names: a sign joined to a letter that stands alone
+_LETTER_SIGN = re.compile(r"(?<![\w+#])([A-Za-z])(\+\+|#)(?![\w+#])")
+
+
+def letter_signs(text: str) -> str:
+    """"C++" -> "Cplusplus", "C#" -> "Csharp"; everything else as it is ("Example #3", "A+")."""
+    return _LETTER_SIGN.sub(lambda m: m.group(1) + ("sharp" if m.group(2) == "#" else "plusplus"), text)
+
+
 # Latin letters Unicode does not decompose, by their name: "LATIN SMALL LETTER L WITH STROKE", "LATIN SMALL LETTER AE",
 # "LATIN LETTER SMALL CAPITAL P"
 _LATIN_LETTER = re.compile(r"LATIN (?:(?:SMALL|CAPITAL) )?(?:LETTER|LIGATURE)(?: SMALL CAPITAL)? ([A-Z]{1,2})(?: WITH .+)?$")
@@ -517,8 +526,10 @@ def series_key(name: str) -> str:
 
     Every letter counts: 'Słowa' == 'Slowa' (never 'sowa'), and a name written mostly in another script is keyed by
     its own letters, so two such titles never meet in the digits or the Latin word they both hold. A Latin title with
-    a few foreign letters ('Bleach - ブリーチ') is keyed by its Latin part. A change of this function needs a migration
+    a few foreign letters ('Bleach - ブリーチ') is keyed by its Latin part. 'C', 'C++' and 'C#' are three keys
+    (``letter_signs``). A change of this function needs a migration
     of the stored keys (``migrations._letter_keys`` is the last one)."""
+    name = letter_signs(name)
     if name.isascii():
         return ascii_key(name)
     whole = unicodedata.normalize("NFKC", name)

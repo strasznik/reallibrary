@@ -13,21 +13,21 @@ app's own:
 * attachment: the Dump book of its folder ``book_files.match_key`` names (``dump_attachments.book_for``: the same name;
   else the longest book name it starts with + separator; else the one book name that is its own + separator + more);
 * format or quality version by metadata (any folder): the same folded title (or its part before a subtitle against
-  the other's whole title: ``dump_books.titles_meet``) AND a shared ISBN (the file's or its name's) or the main
-  author of one among the other's authors (``dump_books.same_book_formats``, here also for the same file type: a
-  quality version);
+  the other's whole title: ``dump_books.titles_meet``) AND a shared ISBN (the file's or its name's) or an author of
+  both (``dump_books.same_book_formats``, here also for the same file type: a quality version);
 * format or quality version by name (same folder only; ``same_name``): the names cleaned (``name_info``: case,
   diacritics, separators, a shop/source suffix "-ebookpoint", an Anna's Archive name's title, copy and quality tags
   at the end "(1)", "copy", "small", "300dpi") are equal; or equal without their parenthesised parts ("X (Polish
   Edition)"); or one is the other plus the author's name ("Title - Author"); or the same words in another order; or
-  they are very similar (``difflib`` ratio >= ``SIMILAR``, within a block of the same first two words), and in every
-  case the numbers in the names agree (volume, part, "tom 2", "wydanie ii": ``numbers``) and so do their years when
-  both names give one;
+  the same letters ("Weren't" / "Werent"); or they are very similar (``difflib`` ratio >= ``SIMILAR``, within a block
+  of the same first two words) and only a slip of the pen or a name cut short tells them apart (``_slips``: "Northern
+  Lamps" is not "Southern Lamps"). In every case the numbers in the names agree (volume, part, "tom 2", "wydanie ii",
+  "Book Two": ``numbers``) and so do their years when both names give one;
 * same stem, another type, same folder (``dump_books.format_siblings``' first rule).
 
-Guards, any one keeps two files apart (``apart``): another edition (``book_duplicates.other_edition``: editions, two
-primary ISBNs, years more than one apart), another volume number (the proposals', or one has a volume and the names'
-numbers differ), another known language (one file = one language), the user's "a book of
+Guards, any one keeps two files apart (``apart``): another edition (``book_identity.other_edition``: editions, years,
+two ISBNs of one file type), another volume (``book_identity.other_volume``), another known language (one file = one
+language; a language read from the name says nothing about two files of one name), the user's "a book of
 its own" (``dump_books.OWN_BOOK`` on the card, ``book_files.LOCK`` on the file), or a title the user typed on one of
 them that differs from the other's proposal (the way to split a frame the rules joined).
 
@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..models import FMT_ATTACHMENT, FMT_BOOK, KIND_BOOK, ROLE_ATTACHMENT, Comic, OrganizeItem
+from .book_identity import Place, authors_meet, other_edition, other_volume, place_of, strangers
 
 SIMILAR = 0.9  # difflib ratio of two cleaned names that are one book (see ``same_name``)
 MIN_NAME = 4  # a cleaned name shorter than this (letters and digits) never joins by name
@@ -65,8 +66,13 @@ _MORE_SOURCES = ("helion", "onepress", "sensus", "septem", "nexto", "woblink", "
 _QUALITY = ("copy", "kopia", "small", "big", "large", "mini", "hq", "lq", "hd", "sd", "compressed", "optimized",
             "optimised", "scan", "scanned", "ocr", "lowres", "low res", "highres", "high res", "low", "high",
             "medium", "web", "print")
-_ROMAN_AFTER = re.compile(r"\b(?:wydanie|wyd|edition|ed|vol|volume|tom|t|part|pt|cz|czesc|ksiega|book)\s*\.?\s*"
-                          r"([ivxlc]{1,6})\b")
+_ROMAN_AFTER = re.compile(r"(?<![a-z0-9])(?:(?:wydanie|wyd|edition|ed|vol|volume|tom|part|czesc|ksiega|book)[\s._-]*"
+                          r"|(?:t|pt|cz)\s*\.?\s*)([ivxlc]{1,6})(?![a-z0-9])")
+_VOLUME_SHORT = ("t", "pt", "cz")  # written before a volume's number, next to the words of ``number_words.json``
+# a roman numeral that stands alone: in brackets, or at the end of a name or of its part ("Example II", "Example III -
+# Title"); a single letter only in brackets ("Example X", "Example V" may be names)
+_ROMAN_ALONE = re.compile(r"[(\[]\s*([ivx]{1,5})\s*[)\]]|(?<=[a-z0-9])[\s._-]+(i{2,3}|iv|vi{1,3}|ix|xi{1,3}|xiv|xv)"
+                          r"(?=\s*$|\s*[-–(\[.])")
 _ISBN_LIKE = re.compile(r"(?<!\d)(?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dx](?!\d)")
 _YEAR = re.compile(r"(?<!\d)(1[89]\d\d|20\d\d)(?!\d)")
 _WORDS = re.compile(r"[\W_]+")
@@ -96,8 +102,9 @@ class NameInfo:
     norm: str  # the cleaned name: folded words joined by one space
     core: str  # the same without its parenthesised / bracketed parts
     words: tuple[str, ...]
-    numbers: tuple[int, ...]  # the numbers in it (digits, roman numerals after "tom", "wydanie", ...), sorted
+    numbers: tuple[int, ...]  # the numbers in it (digits, roman numerals, "Book Two"), sorted
     years: tuple[int, ...]
+    volume: int | None = None  # the one volume it marks ("tom 2", "(IV)", "Book Two"), if any
 
 
 def _roman(text: str) -> int | None:
@@ -111,6 +118,36 @@ def _roman(text: str) -> int | None:
     return total or None
 
 
+@functools.lru_cache(maxsize=1)
+def _number_words() -> tuple[frozenset[str], dict[str, int], re.Pattern]:
+    """(the words a number stands next to, number word -> number, a volume's mark: "tom 2", "Vol. 3", "cz. 1"; an
+    edition's number is no volume), folded (``app/data/number_words.json``)."""
+    from .data_lists import shipped
+
+    table = shipped("number_words")
+    units = frozenset(_fold(u) for u in table.units)
+    marks = "|".join(sorted(units, key=len, reverse=True))
+    # "tom-2" and "vol_2" in a shop's name; "T-34" is no volume
+    return units, {_fold(w): n for w, n in table.numbers.items()}, re.compile(
+        rf"(?<![a-z0-9])(?:(?:{marks})[\s._-]*|(?:{'|'.join(_VOLUME_SHORT)})\s*\.?\s*)"
+        r"(?:(\d{1,3})(?![a-z0-9])|([ivx]{1,5})(?=\s*$|\s*[-–()\[\].,:_]))")
+
+
+def _numbers_of(text: str, words: tuple[str, ...]) -> tuple[list[int], int | None]:
+    """(every number of a folded name without its years, the one volume it marks)."""
+    units, spelled, marks = _number_words()
+    romans = {m.start(1): m.group(1) for m in _ROMAN_AFTER.finditer(text)}
+    alone = {m.start(g): m.group(g) for m in _ROMAN_ALONE.finditer(text) for g in (1, 2) if m.group(g)}
+    after = [spelled[w] for unit, w in zip(words, words[1:]) if unit in units and w in spelled]  # "Book Two"
+    # "second book": a number, no mark of the volume ("My First Book of ...")
+    before = [spelled[w] for w, unit in zip(words, words[1:]) if unit in units and w in spelled]
+    said = [int(d) if d else _roman(r) for d, r in marks.findall(text)]
+    said += [_roman(r) for at, r in alone.items() if at not in romans] + after
+    volumes = {n for n in said if n}
+    numbers = [int(d) for d in re.findall(r"\d+", text)] + [_roman(r) for r in (romans | alone).values()]
+    return [n for n in numbers if n is not None] + after + before, volumes.pop() if len(volumes) == 1 else None
+
+
 def name_info(file_name: str) -> NameInfo:
     """The cleaned form of a book file's name (see the module's text)."""
     from .books import shop_suffixes
@@ -122,6 +159,7 @@ def name_info(file_name: str) -> NameInfo:
 def _name_info(file_name: str, shops: frozenset[str]) -> NameInfo:
     global _TAGS
     from .books import _annas_archive, file_stem
+    from .filename_parser import letter_signs
 
     if _TAGS is None or _TAGS[0] != shops:
         _TAGS = (shops, _tags_pattern(shops))
@@ -130,7 +168,7 @@ def _name_info(file_name: str, shops: frozenset[str]) -> NameInfo:
     annas = _annas_archive(stem)
     if annas is not None and annas.get("title"):
         stem = annas["title"]
-    text = _fold(stem).strip()
+    text = _fold(letter_signs(stem)).strip()
     while True:
         cut = tags.sub("", text).strip()
         if cut == text or not _WORDS.sub("", cut):
@@ -139,12 +177,11 @@ def _name_info(file_name: str, shops: frozenset[str]) -> NameInfo:
     text = _ISBN_LIKE.sub(" ", text)
     years = tuple(sorted(int(y) for y in _YEAR.findall(text)))
     no_years = _YEAR.sub(" ", text)
-    numbers = [int(d) for d in re.findall(r"\d+", no_years)]
-    numbers += [n for r in _ROMAN_AFTER.findall(no_years) if (n := _roman(r))]
     words = tuple(w for w in _WORDS.split(text) if w)
+    numbers, volume = _numbers_of(no_years, words)
     core_text = re.sub(r"[(\[][^)\]]*[)\]]", " ", text)
     return NameInfo(norm=" ".join(words), core=" ".join(w for w in _WORDS.split(core_text) if w), words=words,
-                    numbers=tuple(sorted(numbers)), years=years)
+                    numbers=tuple(sorted(numbers)), years=years, volume=volume)
 
 
 def _long_enough(text: str) -> bool:
@@ -161,7 +198,7 @@ def same_name(a: NameInfo, b: NameInfo, authors: set[str] = frozenset()) -> bool
     authors, for "Title - Author" next to "Title"). The numbers must agree first."""
     if not (_long_enough(a.norm) and _long_enough(b.norm)) or not _numbers_agree(a, b):
         return False
-    if a.norm == b.norm or (a.core and a.core == b.core and _long_enough(a.core)):
+    if squash(a.norm) == squash(b.norm) or (a.core and a.core == b.core and _long_enough(a.core)):
         return True
     if len(a.words) >= 2 and sorted(a.words) == sorted(b.words):
         return True  # "Title - Author" / "Author - Title"
@@ -174,7 +211,46 @@ def same_name(a: NameInfo, b: NameInfo, authors: set[str] = frozenset()) -> bool
                       long_.words[:-n] if long_.words[-n:] == short.words else None):
             if extra and author_key(" ".join(extra)) in authors:
                 return True
-    return difflib.SequenceMatcher(None, a.norm, b.norm, autojunk=False).ratio() >= SIMILAR
+    return _slips(a.words, b.words) and \
+        difflib.SequenceMatcher(None, a.norm, b.norm, autojunk=False).ratio() >= SIMILAR
+
+
+def names_may_meet(a: NameInfo, b: NameInfo) -> bool:
+    """``same_name`` before the authors are known: False only when no author could make the two one name."""
+    if not _numbers_agree(a, b):
+        return False
+    short, long_ = (a, b) if len(a.words) <= len(b.words) else (b, a)
+    n = len(short.words)
+    return bool(n and n < len(long_.words) and short.words in (long_.words[:n], long_.words[-n:])) or same_name(a, b)
+
+
+def squash(norm: str) -> str:
+    """The letters and digits alone: file systems turn "Weren't" into "Werent" or "Weren_t"."""
+    return norm.replace(" ", "")
+
+
+def _one_slip(a: str, b: str) -> bool:
+    """One letter wrong, missing or too many, or two neighbours swapped, in a word of four letters or more."""
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 4 or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        off = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(off) == 1 or (len(off) == 2 and off[1] == off[0] + 1 and a[off[0]] == b[off[1]]
+                                 and a[off[1]] == b[off[0]])
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    at = next((i for i in range(len(short)) if short[i] != long_[i]), len(short))
+    return short[at:] == long_[at + 1:]
+
+
+def _slips(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    """The same words but for slips of the pen (``_one_slip``), or one name cut short in the middle of a word."""
+    short, long_ = (a, b) if len(a) <= len(b) else (b, a)
+    for i, word in enumerate(short):
+        if not _one_slip(word, long_[i]):
+            return i == len(short) - 1 and len(word) >= 3 and long_[i].startswith(word)
+    return len(short) == len(long_)
 
 
 # --- the rows -------------------------------------------------------------------------------------------------------
@@ -192,6 +268,7 @@ class Row:
     isbns: set[str] = field(default_factory=set)
     authors: list[str] = field(default_factory=list)
     edited: set[str] = field(default_factory=set)
+    place: Place | None = None  # books only: its volume, title and cycle
 
 
 def _edited(item: OrganizeItem) -> set[str]:
@@ -220,15 +297,16 @@ def eligible(item: OrganizeItem | None, comic: Comic, kind_of) -> str | None:
 
 def _row(item: OrganizeItem, comic: Comic, kind: str) -> Row:
     from .book_files import _key, own_key
-    from .dump_books import _author_keys, _fold_titles, _full_titles, _isbns
+    from .dump_books import _author_keys, _isbns, titles_of_file
 
     # an attachment's name without its marker word ("X-dodatek.zip" as "X")
     row = Row(item=item, comic=comic, attachment=kind == "attachment", folder=str(Path(comic.path).parent),
               key=own_key(comic.file_name) if kind == "attachment" else _key(comic.file_name), edited=_edited(item))
     if not row.attachment:
         row.name = name_info(comic.file_name)
-        row.titles = _fold_titles(comic)
-        row.full = _full_titles(comic)
+        titles, full = titles_of_file(comic)
+        row.titles, row.full = set(titles), set(full)
+        row.place = place_of(comic, item)
         row.isbns = _isbns(comic)
         row.authors = _author_keys(comic)
     return row
@@ -244,39 +322,30 @@ def _own_book(row: Row) -> bool:
 
 def apart(a: Row, b: Row) -> bool:
     """Something says these two book files are not one book (see the module's text)."""
-    from .book_duplicates import other_edition
-    from .dump_books import known_language
     from .isbn_lookup import fold_title
 
     if a.item.library_id != b.item.library_id or other_edition(a.comic, b.comic):
         return True
-    if known_language(a.comic) and known_language(b.comic) and a.comic.language != b.comic.language:
+    if _other_language(a, b) or _own_book(a) or _own_book(b):
         return True
-    if _own_book(a) or _own_book(b):
-        return True
-    if _volume(a) is not None and _volume(b) is not None and _volume(a) != _volume(b):
+    if a.place is not None and b.place is not None and other_volume(a.place, b.place):
         return True  # volume 2 is another book than volume 1 or than the cycle's first one ("X - tom 2" / "X")
-    if (_volume(a) is None) != (_volume(b) is None) and a.name is not None and b.name is not None \
-            and a.name.numbers != b.name.numbers:
-        return True  # one has a volume its name says ("X - tom 2"), the other none
     typed = "title" in a.edited or "title" in b.edited
     return typed and fold_title(a.item.title) != fold_title(b.item.title)
 
 
-def _volume(row: Row) -> float | None:
-    from .filename_parser import number_value
+def _other_language(a: Row, b: Row) -> bool:
+    from .dump_books import languages_differ
 
-    return number_value(row.item.number if row.item.number is not None else row.comic.number)
+    return languages_differ(a.comic, b.comic, one_name=a.name is not None and b.name is not None
+                            and a.name.norm == b.name.norm)
 
 
 def _same_by_metadata(a: Row, b: Row) -> bool:
     from .dump_books import titles_meet
 
-    if not titles_meet(a.titles, a.full, b.titles, b.full):
-        return False
-    if a.isbns & b.isbns:
-        return True
-    return bool(a.authors and b.authors and (a.authors[0] in b.authors or b.authors[0] in a.authors))
+    return titles_meet(a.titles, a.full, b.titles, b.full) \
+        and (bool(a.isbns & b.isbns) or authors_meet(a.authors, b.authors))
 
 
 def _same_by_name(a: Row, b: Row) -> bool:
@@ -284,16 +353,23 @@ def _same_by_name(a: Row, b: Row) -> bool:
         return False
     if a.key == b.key and a.comic.file_ext != b.comic.file_ext:
         return True  # format_siblings' first rule: same stem, another type
-    return same_name(a.name, b.name, {*a.authors, *b.authors})
+    return same_name(a.name, b.name, {*a.authors, *b.authors}) \
+        and not strangers(a.authors, b.authors, a.name.words)
 
 
-def same_by_name(comic: Comic, item: OrganizeItem | None, other: Comic, other_item: OrganizeItem | None) -> bool:
-    """``dump_books.format_siblings``: two Dump books of one folder that are one book by their names (``same_name``),
-    nothing keeping them apart (``apart``)."""
-    if item is None or other_item is None:
-        return False
-    a, b = _row(item, comic, "book"), _row(other_item, other, "book")
-    return a.folder == b.folder and not apart(a, b) and same_name(a.name, b.name, {*a.authors, *b.authors})
+def same_by_name(comic: Comic, item: OrganizeItem | None,
+                 others: list[tuple[Comic, OrganizeItem | None]]) -> list[tuple[Comic, OrganizeItem | None]]:
+    """``dump_books.format_siblings``: those of ``others`` (Dump books of the file's folder) that are one book with it
+    by their names (``same_name``), nothing keeping them apart (``apart``)."""
+    if item is None or not others:
+        return []
+    mine = _row(item, comic, "book")
+    out = []
+    for other, other_item in others:
+        if other_item is not None and same_name(mine.name, (row := _row(other_item, other, "book")).name,
+                                                {*mine.authors, *row.authors}) and not apart(mine, row):
+            out.append((other, other_item))
+    return out
 
 
 def one_book(a: Row, b: Row) -> bool:
@@ -341,7 +417,7 @@ def _name_blocks(row: Row) -> list[tuple]:
     """The buckets in which a book's name is compared with the names of its folder."""
     name = row.name
     out = [("n", name.norm), ("c", name.core), ("s", " ".join(sorted(name.words))), ("k", row.key),
-           ("b", " ".join(name.words[:2]))]
+           ("j", squash(name.norm)), ("b", " ".join(name.words[:2]))]
     out += [("p", " ".join(name.words[:k])) for k in range(1, len(name.words))]
     out += [("e", " ".join(name.words[k:])) for k in range(1, len(name.words))]
     return out
@@ -397,7 +473,7 @@ def components(rows: list[Row]) -> dict[int, int]:
                     if block[1]:
                         blocks.setdefault(block, []).append(r)
             for block, members_of in sorted(blocks.items()):
-                if block[0] in "ncsk":
+                if block[0] in "ncskj":
                     _pairs(members_of, union, one_book)
             for r in folder_books:  # "Title" next to "Title - Author" / "Author - Title"
                 for other in blocks.get(("p", r.name.norm), []) + blocks.get(("e", r.name.norm), []):

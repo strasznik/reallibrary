@@ -44,7 +44,8 @@ class Spec:
     # "genres" (genre_names: the names of one genre per language), "video" (video_words: services/video_names.py),
     # "isbn_words" (services/isbn_pages.py: named lists of phrases), "numbering" (volume_words: words per language, the
     # places where ordinary words count, counters), "magazine_words" (the words of cover dates and issue numbers per
-    # language), "groups" (named lists of words: ``groups`` names them), "languages" (languages.json: services/language.py)
+    # language), "groups" (named lists of words: ``groups`` names them), "languages" (languages.json: services/language.py),
+    # "numbers" (number_words: units, words per number)
     shape: str = "words"
     groups: tuple[str, ...] = ()
 
@@ -106,6 +107,8 @@ SPECS: dict[str, Spec] = {
     "junk_titles": Spec("junk_titles.json", None, "lower"),
     # the names of languages in file names and the common words of a text (services/language.py)
     "languages": Spec("languages.json", None, "lower", "languages"),
+    # "Book Two", "część druga" in the names of books (services/dump_book_frames.py)
+    "number_words": Spec("number_words.json", None, "lower", "numbers"),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
@@ -178,6 +181,8 @@ def _parse(spec: Spec, data) -> object:
         return _magazine_words(spec, data)
     if spec.shape == "languages":
         return _languages(spec, data)
+    if spec.shape == "numbers":
+        return _number_words(spec, data)
     if spec.shape == "universes":
         from .universe_tags import ListError, parse
 
@@ -406,6 +411,27 @@ def _languages(spec: Spec, data: dict) -> LanguageWords:
         raise _problem(spec, f"'in_brackets': {unknown[0]!r} is not one of the 'names'")
     by_word("common")
     return LanguageWords(common={code: frozenset(ws) for code, ws in table("common").items()}, **words, **lists)
+
+
+@dataclass(frozen=True)
+class NumberWords:
+    units: tuple[str, ...]  # "book", "tom": a number word counts next to one of them only
+    numbers: dict[str, int]  # "two", "druga" -> 2
+
+
+def _number_words(spec: Spec, data: dict) -> NumberWords:
+    """The words of a volume's number: one meaning per word."""
+    units = _strings(spec, data.get("units"), "units")
+    table = data.get("numbers")
+    if not isinstance(table, dict) or not table or not all(n.isdecimal() and int(n) for n in table):
+        raise _problem(spec, "'numbers' must be an object (number: its words)")
+    numbers: dict[str, int] = {}
+    for number, words in table.items():
+        for word in _strings(spec, words, f"numbers.{number}"):
+            if word in numbers or word in units:
+                raise _problem(spec, f"'numbers.{number}': {word!r} has another meaning already")
+            numbers[word] = int(number)
+    return NumberWords(units, numbers)
 
 
 def _unique_keys(spec: Spec, values) -> tuple[str, ...]:

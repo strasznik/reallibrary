@@ -198,7 +198,7 @@ def _whole(k: tuple[str, ...], whole: dict[tuple[str, ...], Universe]) -> Univer
     return whole[k[:n]]
 
 
-def _whole_keys(text: str) -> list[tuple[str, ...]]:
+def whole_keys(text: str) -> list[tuple[str, ...]]:
     """The keys a name counts as a whole name with: the name without brackets, its part before a colon or a dash,
     and each name of a team-up in that part ("Blade: Vampire Hunter (1994)" -> blade vampire hunter, blade;
     "Deadpool & Cable" -> deadpool cable, deadpool, cable)."""
@@ -214,7 +214,7 @@ def lookup(text: str | None) -> list[Universe]:
         return []
     idx = index()
     found: list[Universe] = []
-    for k in _whole_keys(text):
+    for k in whole_keys(text):
         u = _whole(k, idx["whole"])
         if u is not None and u not in found:
             found.append(u)
@@ -239,10 +239,15 @@ def find(text: str | None) -> list[str]:
     return [display(u) for u in lookup(text)]
 
 
-def canonical(name: str | None) -> str | None:
-    """The tag name of the universe a whole name is a spelling of ("amazing spider-man" is not one: see ``find``)."""
+def entry(name: str | None) -> Universe | None:
+    """The universe a whole name is a spelling of ("amazing spider-man" is not one: see ``find``)."""
     k = key(" ".join(_BRACKETS.sub(" ", name or "").split()))
-    u = index()["whole"].get(k) if k else None
+    return index()["whole"].get(k) if k else None
+
+
+def canonical(name: str | None) -> str | None:
+    """The tag name of the universe a whole name is a spelling of (``entry``)."""
+    u = entry(name)
     return display(u) if u is not None else None
 
 

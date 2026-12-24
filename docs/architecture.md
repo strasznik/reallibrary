@@ -216,12 +216,15 @@ Books:
   beside a book, read once with a new or changed book file; the best source after the sidecar and the user's locks.
 - `services/book_files.py` (one book, several files: other formats and attachments point at the book's row via
   `Comic.book_id`), `book_versions.py` + `book_quality.py` (quality versions per format family; the served version
-  is the user's pick, else the best score), `book_duplicates.py` (ISBN / title / edition groups; editions are never
-  one book), `book_pages.py` (real pages vs EPUB chapters vs estimated pages from the text length; never compare
-  them with each other), `book_titles.py` (clean titles from shop slugs, `SHOP_SUFFIXES`, Anna's-Archive-style names;
+  is the user's pick, else the best score), `book_identity.py` (what keeps two book files apart: another edition or
+  volume; an ISBN or author in common), `book_link_corrections.py` (the lists of the corrections review about a wrong
+  link, one book kept as two, one cycle in two series), `known_cycles.py` (a Dump book whose title or name says a cycle
+  the library has), `book_duplicates.py` (ISBN / title / edition groups; editions are never one book), `book_pages.py`
+  (real pages vs EPUB chapters vs estimated pages from the text length; never compare them with each other),
+  `book_titles.py` (clean titles from shop slugs, `SHOP_SUFFIXES`, Anna's-Archive-style names;
   cycles, also the first volume that came before the others), `book_corrections.py` (books' part of the corrections
-  review: authors, titles and cycles that today's rules read better),
-  `book_file_names.py` (tidy also renames Books files, logged with undo), `book_authors.py` +
+  review: authors, titles and cycles that today's rules read better), `book_file_names.py` (tidy also renames Books
+  files, logged with undo), `book_authors.py` +
   `book_author_names.py` (authors as entities, aliases, merge proposals, undo), `book_cycles.py` (a cycle IS the Books
   series; totals and gaps), `book_universes.py`, `book_types.py` (one type per book from the admin's list, the AI
   picks only from it), `shelves.py` + `reading_log.py` + `reading_stats.py` (statuses, shelves, reading days, goals),
