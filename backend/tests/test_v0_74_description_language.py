@@ -106,11 +106,27 @@ def test_publication_mode_asks_in_the_items_language(items, mode, monkeypatch, i
         assert f"Write the summary in {name}." in system
 
 
-@pytest.mark.parametrize("index", [5, 6])
-def test_an_unknown_language_falls_back_to_the_app_language(items, mode, index):
+def test_a_language_the_app_does_not_know_falls_back_to_the_app_language(items, mode):
     mode("publication")
     with session_scope() as db:
-        assert dl.for_comic(db, APP | {"_language": "Polish"}, db.get(Comic, items["comics"][index]))["_language"] == "Polish"
+        assert dl.for_comic(db, APP | {"_language": "Polish"}, db.get(Comic, items["comics"][6]))["_language"] == "Polish"
+
+
+def test_a_language_not_known_yet_is_left_to_the_model(items, mode, monkeypatch):
+    """The same answer names the language: the text must not come in the app's while the book is in another."""
+    mode("publication")
+    with session_scope() as db:
+        comic = db.get(Comic, items["comics"][5])
+        own = "the language the publication itself is written in (English when you cannot tell)"
+        for language, source in ((None, None), ("en", "default")):  # an assumed language is not known either
+            comic.language, comic.language_source = language, source
+            settings = dl.for_comic(db, APP, comic)
+            assert settings["_language"] == own
+            assert f"Write the summary in {own}." in _system_of(monkeypatch, lambda: ai.suggest(settings, comic))
+            assert "language" not in ai.comic_describe_context(comic)["known_metadata"]
+        comic.language, comic.language_source = "pl", "ocr"
+        assert dl.for_comic(db, APP, comic)["_language"] == "Polish"
+        assert ai.comic_describe_context(comic)["known_metadata"]["language"] == "pl"
 
 
 def test_a_series_uses_the_language_of_most_of_its_items(items, mode):
@@ -197,7 +213,7 @@ def test_the_ai_fill_job_asks_each_comic_in_its_language(libs, mode, monkeypatch
 
     try:
         jobs.HANDLERS["ai_fill"](Ctx(), {})
-        assert [asked.get(cid) for cid in ids] == ["Polish", "Japanese", "English"]
+        assert [asked.get(cid) for cid in ids] == ["Polish", "Japanese", dl.OWN_LANGUAGE.format("English")]
     finally:
         with session_scope() as db:
             for cid in ids:
