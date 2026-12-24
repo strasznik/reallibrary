@@ -5458,9 +5458,11 @@ def wait_idle(timeout: float = 30) -> None:
 @handler("check_new_volumes")
 def _check_new_volumes(ctx: JobContext, params: dict) -> str:
     """Asks ComicVine for the issue list of each manga series due for a check (one cached call per series) and
-    stores the volumes newer than the user's last one. Touches no comic, file or sidecar."""
+    stores the volumes newer than the user's last one. Touches no comic, file or sidecar. When ComicVine cannot be
+    reached for two series in a row the run stops; the daily run asks again."""
     from .services import releases
-    from .services.comicvine import AUTO_OFF_MESSAGE, ComicVine, ComicVineError, automatic_allowed, is_limit, is_off
+    from .services.comicvine import (AUTO_OFF_MESSAGE, ComicVine, ComicVineError, automatic_allowed, is_limit, is_off,
+                                     is_unavailable)
 
     with session_scope() as db:
         if not automatic_allowed(db):  # 0.46: no automatic ComicVine (the series page's button still asks)
@@ -5471,17 +5473,22 @@ def _check_new_volumes(ctx: JobContext, params: dict) -> str:
             return str(exc)
         series = releases.due_series(db, force=bool(params.get("force")))
         ctx.update(total=len(series))
-        found = 0
+        found = down = 0
         for i, s in enumerate(series):
             ctx.update(progress=i, message=f"ComicVine: {s.name}")
             try:
                 found += bool(releases.check_series(db, cv, s))
+                down = 0
             except ComicVineError as exc:
                 if is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
                     later = defer_for_comicvine(db, "check_new_volumes", params) if is_limit(exc) else ""
                     db.commit()
                     return f"Stopped: {exc} (checked {i} series)" + later
-                releases.remember_failure(s, str(exc))
+                down = down + 1 if is_unavailable(exc) else 0
+                releases.remember_failure(s, str(exc), again=releases.OUTAGE_AGAIN if down else releases.CHECK_EVERY)
+                if down > 1:
+                    db.commit()
+                    return f"Stopped: {exc} (checked {i + 1 - down} series)"
             db.commit()
         ctx.update(progress=len(series))
     return f"Checked {len(series)} manga series, {found} with new volumes"

@@ -14,6 +14,7 @@ from .filename_parser import normalize_number, number_value
 from .number_range import values
 
 CHECK_EVERY = timedelta(days=7)
+OUTAGE_AGAIN = timedelta(hours=20)  # ComicVine could not be reached: the next daily run asks again
 MAX_PER_RUN = 100  # ComicVine allows ~200 requests per resource per hour; the rest waits for the next run
 
 
@@ -103,9 +104,9 @@ def check_series(db: Session, cv, series: Series) -> bool | None:
     return any(not i["upcoming"] for i in newer)
 
 
-def remember_failure(series: Series, message: str) -> None:
-    """A failed check waits for the next week too (keeps what was found before)."""
-    data = stored(series) | {"checked": utcnow().isoformat(), "error": message}
+def remember_failure(series: Series, message: str, *, again: timedelta = CHECK_EVERY) -> None:
+    """A failed check waits for the next week too (keeps what was found before), or for ``again``."""
+    data = stored(series) | {"checked": (utcnow() - CHECK_EVERY + again).isoformat(), "error": message}
     series.releases_json = json.dumps(data, ensure_ascii=False)
 
 
