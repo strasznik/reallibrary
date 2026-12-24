@@ -4,6 +4,7 @@ import { useBookTypeAdd } from "./BookTypeAdd";
 import { ChevronLeft, ChevronRight, Download, Search, Sparkles } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { aliasNote, api, ApiError, type ComicDetail, type CvIssue, type CvVolume, type Format, type Library } from "../api";
+import { createLatest } from "../latest";
 import { CREATOR_LABELS, cx, formatLabel, formatsFor, isbn13, issnNorm, LANGUAGES, numberText, VOLUME_FORMATS } from "../util";
 import CoverZoom from "./CoverZoom";
 import ComboInput, { useSuggestions } from "./ComboInput";
@@ -684,14 +685,19 @@ export function CvMatchDialog({
   const [zoom, setZoom] = useState<null | { image: string; full?: string | null; label: string; issue?: CvIssue }>(null);
   const ourCover = { src: `/api/comics/${comic.id}/pages/${comic.cover_page}`, label: t("Your file") };
 
-  const run = async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
+  const failed = (err: unknown) => toast(err instanceof ApiError ? err.message : t("ComicVine error"), "error");
+  // the lists belong to what is open now: a slower answer to an earlier search or volume is dropped
+  const [latest] = useState(createLatest);
+  const load = async <T,>(path: string, show: (answer: T) => void) => {
+    const current = latest.ask();
     setBusy(true);
     try {
-      return await fn();
+      const answer = await api.get<T>(path);
+      if (current()) show(answer);
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : t("ComicVine error"), "error");
+      if (current()) failed(err);
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   };
 
@@ -699,8 +705,7 @@ export function CvMatchDialog({
     e?.preventDefault();
     setVolume(null);
     setIssues(null);
-    const res = await run(() => api.get<CvVolume[]>(`/comicvine/search?q=${encodeURIComponent(query)}`));
-    if (res) setVolumes(res);
+    await load<CvVolume[]>(`/comicvine/search?q=${encodeURIComponent(query)}`, setVolumes);
   };
 
   useEffect(() => {
@@ -708,14 +713,16 @@ export function CvMatchDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const [people, setPeople] = useState<string[] | null>(null);
+  // who worked on it (cached on the server): tells same-name series apart, e.g. "by Donny Cates"
+  const { data: people } = useQuery({
+    queryKey: ["cv-people", volume?.id],
+    queryFn: () => api.get<{ people: string[] }>(`/comicvine/volumes/${volume!.id}/people`).then((r) => r.people, () => []),
+    enabled: !!volume,
+  });
   const pickVolume = async (v: CvVolume) => {
     setVolume(v);
-    setPeople(null);
-    // who worked on it (cached on the server): tells same-name series apart, e.g. "by Donny Cates"
-    api.get<{ people: string[] }>(`/comicvine/volumes/${v.id}/people`).then((r) => setPeople(r.people), () => setPeople([]));
-    const res = await run(() => api.get<CvIssue[]>(`/comicvine/volumes/${v.id}/issues`));
-    if (res) setIssues(res);
+    setIssues(null);
+    await load<CvIssue[]>(`/comicvine/volumes/${v.id}/issues`, setIssues);
   };
 
   const apply = async (body: { issue_id?: number; volume_id?: number }) => {
@@ -723,11 +730,16 @@ export function CvMatchDialog({
       onPick(body);
       return;
     }
-    const res = await run(() => api.post(`/comics/${comic.id}/match`, body));
-    if (res) {
+    setBusy(true);
+    try {
+      await api.post(`/comics/${comic.id}/match`, body);
       toast(t("Matched with ComicVine"), "success");
       onSaved();
       onClose();
+    } catch (err) {
+      failed(err);
+    } finally {
+      setBusy(false);
     }
   };
 
