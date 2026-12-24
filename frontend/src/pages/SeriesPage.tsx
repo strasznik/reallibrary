@@ -135,7 +135,7 @@ export default function SeriesPage() {
   /** 0.29: files dropped onto the page (or picked) waiting for the "Special / Variant cover" choice */
   const [dropped, setDropped] = useState<File[] | null>(null);
   /** a series can hold one volume in several languages: show only one of them ("" = all, "?" = unknown) */
-  const [language, setLanguage] = useState("");
+  const [chosenLanguage, setLanguage] = useState("");
   // grey placeholders for missing volumes (remembered on this device)
   const [showMissing, setShowMissingState] = useState(() => localStorage.getItem(MISSING_KEY) !== "0");
   const setShowMissing = (on: boolean) => {
@@ -177,6 +177,8 @@ export default function SeriesPage() {
   const missingCount = (s.missing ?? []).filter((m) => m.source !== "collected").reduce((n, m) => n + (m.count ?? 1), 0);
   // languages of the items ("?" = unknown), when the series has the same volume in more than one
   const languages = Array.from(new Set(s.comics.map((c) => c.language ?? "?"))).sort();
+  // the last item of the chosen language can leave the series while it is chosen: everything again, not an empty page
+  const language = languages.includes(chosenLanguage) ? chosenLanguage : "";
   const sections = new Map<string, SeriesDetail["comics"]>();
   for (const f of s.library_kind === "manga" ? MANGA_SECTION_ORDER : SECTION_ORDER) {
     const title = sectionTitle(f, s.library_kind);
@@ -185,10 +187,13 @@ export default function SeriesPage() {
   }
   if (s.library_kind === "magazine") {
     // 0.77: a magazine's issues by cover year (one section per year, unknown year last), in the server's reading order
-    const listed = new Set([...sections.values()].flat());
+    const kept = new Set([...sections.values()].flat());
     sections.clear();
-    for (const g of byYear(s.comics.filter((c) => listed.has(c)))) sections.set(g.year != null ? String(g.year) : t("Year unknown"), g.items);
+    for (const g of byYear(s.comics.filter((c) => kept.has(c)))) sections.set(g.year != null ? String(g.year) : t("Year unknown"), g.items);
   }
+
+  // what is on the screen: "Select all" must not tick comics that the language filter hides
+  const listed = [...sections.values()].flat();
 
   // single issue -> "also in TPB Vol. 1"; collected edition -> "collects #1–6"
   const editionNote = (c: SeriesDetail["comics"][number]): string | undefined => {
@@ -469,8 +474,8 @@ export default function SeriesPage() {
                   />
                 )}
                 {select.active && (
-                  <button className="btn btn-ghost" onClick={() => select.selectAll(s.comics.map((c) => c.id))}>
-                    {t("Select all ({n})", { n: s.comics.length })}
+                  <button className="btn btn-ghost" onClick={() => select.selectAll(listed.map((c) => c.id))}>
+                    {t("Select all ({n})", { n: listed.length })}
                   </button>
                 )}
               </>
@@ -533,7 +538,10 @@ export default function SeriesPage() {
               type="button"
               className={cx("chip", language === code && "active")}
               aria-pressed={language === code}
-              onClick={() => setLanguage(code)}
+              onClick={() => {
+                if (code !== language) select.stop(); // like the filters of the library page
+                setLanguage(code);
+              }}
             >
               {label}{" "}
               <span className="muted">{code ? s.comics.filter((c) => (c.language ?? "?") === code).length : s.comics.length}</span>
@@ -543,7 +551,7 @@ export default function SeriesPage() {
       )}
       {view === "table" && (
         <SeriesTable
-          items={[...[...sections.values()].flat(), ...specials.filter((c) => !language || (c.language ?? "?") === language)]}
+          items={[...listed, ...specials.filter((c) => !language || (c.language ?? "?") === language)]}
           specialIds={new Set(specials.map((c) => c.id))}
           libraryId={s.library_id}
           isAdmin={user.is_admin}
