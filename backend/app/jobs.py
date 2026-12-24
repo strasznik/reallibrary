@@ -4048,12 +4048,14 @@ def _issn_read(ctx: JobContext, params: dict) -> str:
 @handler("fill_creators")
 def _fill_creators(ctx: JobContext, params: dict) -> str:
     """Only the creators, from the ComicVine issue with the comic's number in its series, stored as proposals
-    for review (services/proposals.py): no comic changes here. Each comic is tried once (services/upgrades.py)."""
+    for review (services/proposals.py): no comic changes here. Each comic is tried once (services/upgrades.py). An outage
+    of ComicVine stops the run; it goes on by itself."""
     from .services import proposals, upgrades
     from .services.comicvine import (AUTO_OFF_MESSAGE, ComicVine, ComicVineError, automatic_allowed, is_limit, is_off,
-                                     metadata_from_issue)
+                                     is_unavailable, metadata_from_issue)
 
     filled = 0
+    down = 0  # requests in a row ComicVine gave no answer to: one may be that issue, two are an outage
     batch = f"job-{getattr(ctx, 'job_id', '')}"
     tried: list[int] = []  # marked as checked in batches: mark_checked rewrites the whole list
 
@@ -4089,10 +4091,12 @@ def _fill_creators(ctx: JobContext, params: dict) -> str:
                     hit = cv.find_issue(comic.cv_volume_id, comic.number or "1")  # a TPB without a number is issue 1
                     issue_id = hit.get("id") if hit else None
                 creators = metadata_from_issue(cv.issue(issue_id), None).creators if issue_id else {}
+                down = 0
             except ComicVineError as exc:
-                if is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
+                down = down + 1 if is_unavailable(exc) else 0
+                if down > 1 or is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
                     flush_tried()
-                    later = defer_for_comicvine(db, "fill_creators", params) if is_limit(exc) else ""
+                    later = defer_for_comicvine(db, "fill_creators", params) if down or is_limit(exc) else ""
                     return f"Stopped: {exc} (found writers for {filled} — review them in Admin → Updates)" + later
                 ctx.fail_item(comic.id, str(exc))
                 continue
@@ -5077,7 +5081,7 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
     from .services import ai_usage, descriptions, proposals
     from .services.ai import AIError, ProviderChain, comic_cover, comic_describe_context, describe
     from .services.comicvine import (AUTO_OFF_MESSAGE, ComicVine, ComicVineError, automatic_allowed, is_limit, is_off,
-                                     metadata_from_issue)
+                                     is_unavailable, metadata_from_issue)
 
     from .services.library import comicvine_applies
 
@@ -5086,6 +5090,7 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
     include = tuple(params.get("include") or ("empty", "short"))
     batch = f"job-{getattr(ctx, 'job_id', '')}"
     found = no_text = failed = 0
+    down = 0  # requests in a row ComicVine gave no answer to (``_fill_creators``)
     with session_scope() as db:
         ids = descriptions.candidates(db, min_words, include, comicvine_only=source == "comicvine")
         if params.get("comic_ids"):  # "retry failed items"
@@ -5131,9 +5136,11 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
                                 raise
                 else:
                     text = metadata_from_issue(cv.issue(comic.cv_issue_id), None).summary
+                    down = 0
             except ComicVineError as exc:
-                if is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
-                    later = defer_for_comicvine(db, "fill_descriptions", params) if is_limit(exc) else ""
+                down = down + 1 if is_unavailable(exc) else 0
+                if down > 1 or is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
+                    later = defer_for_comicvine(db, "fill_descriptions", params) if down or is_limit(exc) else ""
                     return f"Stopped: {exc} (found {found} descriptions — review them in Admin → Updates)" + later
                 ctx.fail_item(comic.id, str(exc))
                 failed += 1

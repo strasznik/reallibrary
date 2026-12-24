@@ -44,11 +44,12 @@ class Lane:
 
 @pytest.fixture
 def lane(shelf, monkeypatch):  # noqa: F811
-    keys = ("comicvine_api_key", "comicvine_auto")
+    keys = ("comicvine_api_key", "comicvine_auto", "_upgrade_checked_creators")
     with session_scope() as db:
         kept = {k: settings_store.get_setting(db, k) for k in keys}
         settings_store.set_setting(db, "comicvine_api_key", "step-aside-key-1")
         settings_store.set_setting(db, "comicvine_auto", True)
+        settings_store.set_setting(db, "_upgrade_checked_creators", [])  # ids of an earlier test's comics
     s = shelf("Step aside", files=3)
     with session_scope() as db:
         rows = list(db.scalars(select(Comic).where(Comic.library_id == s.id).order_by(Comic.path)))
@@ -199,3 +200,36 @@ def test_a_proposal_decided_while_the_job_runs_is_not_applied(lane, monkeypatch)
         assert db.get(Job, job_id).message == "Applied 1, skipped 1 (written by hand meanwhile)"
         assert db.get(Comic, rejected).summary is None and db.get(Comic, by_hand).summary == "My own words."
         assert [db.get(Proposal, i).status for i in ids] == ["applied", "rejected", "rejected"]
+
+
+@pytest.mark.parametrize("kind", ["fill_creators", "fill_descriptions"])
+def test_an_outage_of_comicvine_is_not_asked_through(lane, monkeypatch, kind):
+    """Every comic left was asked, half a minute of waiting each, and listed as failed."""
+    class Cv:
+        down = True
+
+        def __init__(self, *_a): ...
+
+        def issue(self, issue_id):
+            lane.asked.append(issue_id)
+            if self.down:
+                raise comicvine.ComicVineUnavailable("Cannot connect to ComicVine: timed out")
+            return {"id": issue_id, "person_credits": [{"name": "Ada Zorn", "role": "writer"}],
+                    "description": "A long night at the lighthouse by the sea."}
+
+    monkeypatch.setattr(comicvine, "ComicVine", Cv)
+    params = _creators(lane) | ({"source": "comicvine"} if kind == "fill_descriptions" else {})
+    with session_scope() as db:
+        settings_store.set_setting(db, "_cv_deferred", [])
+    job_id = jobs.enqueue(kind, params, dedupe=False)
+    jobs._run(job_id)
+    with session_scope() as db:
+        assert db.get(Job, job_id).message.startswith("Stopped: Cannot connect to ComicVine: timed out")
+        later = settings_store.get_setting(db, "_cv_deferred")
+        assert [i["type"] for i in later] == [kind]
+        settings_store.set_setting(db, "_cv_deferred", [])
+    assert len(lane.asked) == 2
+    monkeypatch.setattr(Cv, "down", False)  # it goes on by itself, the two comics asked in vain included
+    jobs._run(jobs.enqueue(kind, later[0]["params"], dedupe=False))
+    with session_scope() as db:
+        assert set(db.scalars(select(Proposal.comic_id).where(Proposal.comic_id.in_(lane.ids)))) == set(lane.ids)
