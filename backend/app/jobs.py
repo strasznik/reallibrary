@@ -1867,9 +1867,10 @@ FILES_EXCLUSIVE = (FILE_CHANGING - FAST_LANE) | FAST_FILE_JOBS
 def _recover() -> None:
     """Startup: jobs that were running are interrupted (side-effect-free ones start again), queued ones go back
     on their lane. Dump items accepted in a job that was interrupted come back to the Dump list with a note, like
-    every file-changing job waits for a manual, checked retry (the item may have moved already: the retry and
-    apply_item see that); items whose job had not started yet stay hidden, their job runs as queued. A burst of
-    accepts whose follow-up was still waiting for its quiet period gets it now."""
+    every file-changing job waits for a manual, checked retry; one whose file is in its library already is finished
+    here instead (``organizer.finish_left``), one caught between the move and the database went back to the Dump in
+    ``main.bootstrap``. Items whose job had not started yet stay hidden, their job runs as queued. A burst of accepts
+    whose follow-up was still waiting for its quiet period gets it now."""
     resume: list[tuple[str, dict, int, int, bool]] = []
     rewrites: list[list[int] | None] = []  # interrupted archive rewrites: their working files are cleaned up
     with session_scope() as db:
@@ -1904,6 +1905,7 @@ def _recover() -> None:
         except Exception:  # noqa: BLE001 - housekeeping must never stop the start
             log.exception("Cleaning up after an interrupted rewrite failed")
     release_items(RELEASED_RESTART)
+    _finish_left_accepts()
     _queue_dump_actions()  # the user's Dump edits stored before the restart: applied, not lost
     for job_type, params, job_id, attempt, by_owner in resume:  # file-changing jobs wait for a manual, checked retry
         enqueue(job_type, params, retry_of=job_id, attempt=attempt, by_owner=by_owner)
@@ -1913,6 +1915,17 @@ def _recover() -> None:
             _follow_up(db, accepted=follow_up if isinstance(follow_up, list) else None)
             settings_store.set_setting(db, FOLLOW_UP_PENDING, False)
     queue_dump_analysis()  # 0.32: files a scan read before the restart and nothing proposed yet
+
+
+def _finish_left_accepts() -> None:
+    """Files an interrupted accept had already moved into their library: the rest of the accept is done now."""
+    from .services.organizer import finish_left
+
+    try:
+        with session_scope() as db:
+            finish_left(db)
+    except Exception:  # noqa: BLE001 - a repair must never stop the start
+        log.exception("Finishing the accepts a stop of the app cut off failed")
 
 
 def start(initial_scan: bool) -> None:

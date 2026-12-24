@@ -2030,8 +2030,10 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
         raise ValueError(IN_TRASH)
     if comic.missing:
         raise FileNotFoundError(f"{GONE}: {comic.path}")
-    if not comic.library.is_dump:
-        item.status = "applied"  # the file already left the Dump (an earlier attempt got that far)
+    if not comic.library.is_dump:  # the file already left the Dump (an earlier attempt got that far)
+        if comic.series_id is None and comic.library_id == library.id:
+            _finish_left(db, item, comic, library)
+        item.status = "applied"
         return
     if library.kind != KIND_BOOK:  # every book lives in Books (a proposal made before 0.28 goes there now)
         fit_library_to_book(db, item)
@@ -2092,9 +2094,7 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
     if not src.exists():
         raise FileNotFoundError(f"{GONE}: {src}")
     before = safe_move.stamp(src)
-    # the name is claimed by the move itself (never over a file that took it meanwhile, e.g. a trash restore);
-    # a path a missing or trashed row still holds is skipped too
-    dest = safe_move.move_file(src, dest, db=db)
+    dest, step = _move_accepted(db, comic, src, dest)
     iostats.record("file_move")
     audit.record("accept", comic.id, src.name, src, dest)
     # Checkpoint right after the move: whatever fails below, the database must know where
@@ -2115,8 +2115,10 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
     except Exception:
         db.rollback()
         if _move_back(src, dest, before):  # the database still says Dump: the file goes back there
+            step.finish()  # (else its journal stays: the next start tries again)
             audit.record("accept undone", comic.id, src.name, dest, src)
         raise
+    step.finish()
 
     try:
         _finish_applied(db, item, comic, library, dest, src, target=target, book=joins, attach_to=attach_to)
@@ -2140,6 +2142,85 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
         raise AppliedWithError(item.message) from exc
     if library.kind == KIND_BOOK:
         _after_book_accept(db, comic, library, src, carried)
+
+
+ACCEPTED = "accept"  # the kind of the journals of accepts (audiobooks.Move)
+
+
+def _move_accepted(db: Session, comic: Comic, src: Path, dest: Path):
+    """Moves an accepted file to the first free name (never over a file that took it meanwhile, e.g. a trash restore;
+    a path a missing or trashed row still holds is skipped too). The move, with the files that follow it (sidecar,
+    story arc list), is written down before it is made: an app stopped before the database has it finds the file back
+    in the Dump at the next start (``recover_accepts``), its proposal as the user left it. Returns the new path and the
+    move, to ``finish`` after the commit."""
+    from .audiobooks import Move, _make_parents
+    from .sidecar import sidecar_path
+    from .story_arc import companion_for, companion_txt
+
+    made = _make_parents(dest.parent)
+    for candidate in safe_move.candidates(dest, db):
+        plan = [(src, candidate)]
+        if sidecar_path(src).exists():
+            plan.append((sidecar_path(src), sidecar_path(candidate)))
+        if (arc_list := companion_txt(src)) is not None and not companion_for(candidate, arc_list).exists():
+            plan.append((arc_list, companion_for(candidate, arc_list)))
+        step = Move(candidate, plan, claimed=made, kind=ACCEPTED)
+        step.write_journal(comic.id)
+        try:
+            return safe_move.move_file(src, candidate, db=db, unique=False), step
+        except FileExistsError:  # taken in this instant
+            step.finish()
+        except BaseException:
+            step.finish()  # the file is where it was
+            raise
+    raise OSError(f"Cannot find a free file name for {dest}")
+
+
+def recover_accepts(db: Session) -> int:
+    """At startup: a file whose accept was cut off before the database had its new place goes back to the Dump."""
+    from .audiobooks import recover_moves
+
+    return recover_moves(db, kind=ACCEPTED, done=lambda data: db.scalar(
+        select(Comic.id).where(Comic.path == data.get("target")).limit(1)) is not None)
+
+
+def finish_left(db: Session) -> int:
+    """At startup: accepts cut off right after the database had the file's new place. Such a comic has no series, so it
+    is on no list, and nothing would ever read the card's values again: the accept is finished with them. How many."""
+    rows = db.execute(select(OrganizeItem, Comic, Library).join(Comic, Comic.id == OrganizeItem.comic_id)
+                      .join(Library, Library.id == Comic.library_id)
+                      .where(OrganizeItem.status.in_(("queued", "error")), OrganizeItem.library_id == Library.id,
+                             Library.is_dump.is_(False), Comic.series_id.is_(None), Comic.trashed.is_(False))).all()
+    done = 0
+    for item, comic, library in rows:
+        if not Path(comic.path).exists():  # its library is not mounted yet: the next start does it
+            continue
+        try:
+            _finish_left(db, item, comic, library)
+            db.commit()
+            done += 1
+            log.info("The accept of %s, cut off by a stop of the app, is finished", comic.file_name)
+        except Exception:  # noqa: BLE001 - one file never stops the start; the next start tries again
+            db.rollback()
+            log.exception("The accept of %s could not be finished", comic.path)
+    return done
+
+
+def _finish_left(db: Session, item: OrganizeItem, comic: Comic, library: Library) -> None:
+    """The steps after the move of an accept that did not get there, as the card says (``apply_item``). What the Dump
+    knew before the move (the book accepted before it in the same job) is asked of the library."""
+    joins = attach_to = None
+    if library.kind == KIND_BOOK:
+        from . import dump_attachments
+        from .dump_books import joins_on_accept
+
+        joins = joins_on_accept(db, item, comic)
+        if comic.format == FMT_ATTACHMENT:
+            attach_to = dump_attachments.joins_on_accept(db, item, comic)
+    _finish_applied(db, item, comic, library, Path(comic.path), None, target=accept_target(db, item, comic),
+                    book=joins, attach_to=attach_to)
+    if library.kind == KIND_BOOK:
+        dump_attachments.link_waiting(db, comic, library)
 
 
 def _after_book_accept(db: Session, comic: Comic, library: Library, src: Path, carried: list[int]) -> None:
@@ -2173,7 +2254,7 @@ def _keep_run_info(db: Session, item: OrganizeItem, comic: Comic) -> None:
         series.run_info_json = item.run_info_json
 
 
-def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Library, dest: Path, src: Path, *,
+def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Library, dest: Path, src: Path | None, *,
                     target: tuple[str, int] | None = None, book: Comic | None = None,
                     attach_to: Comic | None = None) -> None:
     # Accepted values become the comic's metadata; edited ones are locked.
@@ -2238,7 +2319,8 @@ def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Libr
     save_sidecar(db, comic)
     if book is not None and book is not comic:
         save_sidecar(db, book)
-    _remove_empty_parents(db, src.parent)
+    if src is not None:
+        _remove_empty_parents(db, src.parent)
     cleanup_empty_series(db)
 
 

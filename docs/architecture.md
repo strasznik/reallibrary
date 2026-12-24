@@ -282,7 +282,8 @@ Audiobooks, videos, magazines, notes:
   library is not mounted it waits (the next scan tries again, `retry_moves`), and after `KEPT_STARTS` starts that could
   not settle it, it goes to `<data>/moves-set-aside` and the files are listed in Diagnostics. A move is refused while
   files are still being copied. The parts file of a merge is in the journal of its move too (`Move.made` / `drop`): it
-  is on the disk only when the database holds the merged audiobook. Streams via
+  is on the disk only when the database holds the merged audiobook. A Dump accept has such a journal too (kind
+  `accept`, `organizer._move_accepted`). Streams via
   the session or signed URLs (`_audio_url_secret`, "Open in player" M3U). `audiobook_covers.py` (a picture file next
   to the audiobook from a linked book or online catalogues, only on a title + author match; off by default),
   `audiobook_merge.py` (parts of one audiobook via a `.audiobook-parts.json` marker), `audiobook_series.py`,

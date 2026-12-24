@@ -134,6 +134,9 @@ def bootstrap() -> None:
         from .services.audiobooks import recover_moves
 
         recover_moves(db)  # an audiobook move a crash left half done is finished or undone
+        from .services.organizer import recover_accepts
+
+        recover_accepts(db)  # a Dump file whose accept was cut off in the middle of its move is back in the Dump
         from .services.videos import recover_moves as recover_video_moves
 
         recover_video_moves(db)  # the same for a video course's move
