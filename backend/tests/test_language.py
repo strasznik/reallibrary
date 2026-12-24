@@ -73,13 +73,22 @@ def test_from_name(name, expected):
     (["Japonskie"], "Manga", "ja"),
     (["Angielskie"], "Książki", "en"),  # sorted by the user: the files' language, not the word's
     (["Książki", "Magazyny"], "Książki", None),  # the user's words for what is in it
-    (["Jan Żółciński"], "Books", "pl"),
     (["Learn Japanese"], "Books", None),
     (["Star Wardens"], "Polish comics", "pl"),
     (["Star Wardens"], "Półka", None),
 ])
 def test_from_folders(folders, library, expected):
     assert from_folders(folders, library) == expected
+
+
+@pytest.mark.parametrize("folders, expected", [
+    (["Books", "Jan Żółciński", "Star Wardens"], "pl"),
+    (["Żółte noce", "Książki"], "pl"),  # the user's word for what is in it
+    (["Learn Japanese", "Raw"], None),
+    (["星の番人", "Vol 1"], "ja"),
+])
+def test_from_folder_titles(folders, expected):
+    assert language.from_folder_titles(folders) == expected
 
 
 def test_a_long_name_is_read_in_linear_time():
@@ -89,6 +98,7 @@ def test_a_long_name_is_read_in_linear_time():
     for piece in ("(", "12 ENG ", "polish edition ", " -- ", "_.", "ą", "語"):
         from_name(piece * 50_000)
         from_folders([piece * 50_000], piece * 50_000)
+        language.from_folder_titles([piece * 50_000])
     assert time.monotonic() - start < 2
 
 
@@ -210,7 +220,10 @@ PL_ISBN, EN_ISBN = "9788300000000", "9780000000000"
     ({"comicinfo": "pl", "name": "Example 01 ENG"}, ("pl", "comicinfo")),
     ({"name": "Example 01 ENG", "folders": ["Polish"], "earlier": [("pl", "ocr")]}, ("en", "filename")),
     ({"name": "Example 01", "folders": ["Polish"], "earlier": [("en", "default")]}, ("pl", "folder")),
-    # what cannot be read again is kept, also over a publisher
+    ({"name": "Ja", "folders": ["Ja"]}, None),  # a folder with the file's own name is its title
+    # what cannot be read again is kept, also over the name of an author's folder or a publisher
+    ({"name": "Example 01", "folders": ["Jan Żółciński"], "earlier": [("en", "ocr")]}, ("en", "ocr")),
+    ({"name": "Example 01", "folders": ["Jan Żółciński"], "earlier": [("en", "default")]}, ("pl", "folder")),
     ({"name": "Example 01", "earlier": [("en", "ocr")], "publisher": "Egmont Polska"}, ("en", "ocr")),
     ({"name": "Example 01", "earlier": [("en", "sidecar"), ("pl", "ocr")]}, ("en", "sidecar")),
     ({"name": "Example 01", "earlier": [(None, "sidecar"), ("pl", "ai")]}, ("pl", "ai")),

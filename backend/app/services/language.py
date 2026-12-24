@@ -3,8 +3,8 @@
 
 ``decide`` is the one order of the evidence, for the scan and for the review of stored values: the user's own choice,
 the language an e-book declares (checked against its text), the verdict of the text, ComicInfo <LanguageISO>, a label
-in the file's name, the folders, a PDF's text layer, what an earlier reading found that cannot be read again (OCR, the
-AI, a catalogue: from the sidecar or the row), and only then a Polish ISBN or publisher. What is still unknown is read
+in the file's name or on its folders, a PDF's text layer, what an earlier reading found that cannot be read again (OCR,
+the AI, a catalogue: from the sidecar or the row), and only then the folders' own names, a Polish ISBN or publisher. What is still unknown is read
 by OCR of two inner pages (``detect_language`` job); when that gives nothing ``guess`` looks at the book's other
 formats, an English publisher and the ISBN, and last comes the default language, which counts as unknown everywhere
 (``known``): anything better replaces it.
@@ -172,16 +172,21 @@ def _about_files(word: str) -> bool:
 
 
 def from_folders(folders: Iterable[str], library: str = "") -> str | None:
-    """The folders of a file, the nearest first: a label like a file name's, or a folder named after a language. A
-    folder that only says what it holds ("Książki"), and the library's name, are in the user's language, not the files'."""
+    """The language a file is sorted under: its folders, the nearest first, then the library's name, by a label like a
+    file name's or a folder named after a language."""
+    names = [name[:_MAX_NAME] for name in (*reversed(list(folders)), library)]
+    return next((lang for name in names if (lang := _folder_label(name) or _label(name))), None)
+
+
+def from_folder_titles(folders: Iterable[str]) -> str | None:
+    """The language the folders are named in (a series, an author), the nearest first. A folder that only says what it
+    holds ("Książki") is in the user's language, not the files'."""
     for folder in reversed(list(folders)):
         folder = folder[:_MAX_NAME]
-        if lang := _folder_label(folder) or _label(folder):
-            return lang
         words = [fold(w) for w in _WORD.findall(folder)]
-        if words and not all(_about_files(w) for w in words) and (lang := from_name(folder)):
+        if words and not all(_about_files(w) for w in words) and (lang := _name_script(folder) or _letters(folder)):
             return lang
-    return _folder_label(library[:_MAX_NAME]) or _label(library[:_MAX_NAME])
+    return None
 
 
 def stale_label(name: str, language: str | None) -> bool:
@@ -322,6 +327,7 @@ def decide(*, declared: Iterable[str | None] = (), kind: str = "file", text: str
     never lost for want of better evidence, but a guess ("default", "publisher") is no evidence, and one read from the
     name is dropped when the name is read differently today."""
     before = [(lang, source) for code, source in earlier if (lang := normalize(code))]
+    folders = [f for f in folders if fold(f) != fold(name)]  # named after the file: a title, no label
     if by_hand := next((e for e in before if e[1] == MANUAL), None):
         return by_hand
     chosen, by_text = declared_choice([d for d in declared if d], text)
@@ -338,6 +344,8 @@ def decide(*, declared: Iterable[str | None] = (), kind: str = "file", text: str
              if source not in WEAK and not (source == "filename" and stale_label(name, lang))]
     if fresh:
         return fresh[0]
+    if lang := from_folder_titles(folders):
+        return lang, "folder"
     if lang := from_isbn(isbn):
         return lang, ISBN_GROUP
     if lang := from_publisher(publisher):
