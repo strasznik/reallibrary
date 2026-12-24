@@ -17,10 +17,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from .. import audit, iostats, settings_store
-from ..models import KIND_BOOK, KIND_MAGAZINE, Comic, Library
+from ..models import KIND_BOOK, KIND_MAGAZINE, Comic, Library, Series
 from . import folder_case
 
 log = logging.getLogger(__name__)
@@ -59,10 +59,11 @@ class _Folders(NamedTuple):
 
 def _folders(db: Session, libs: dict[int, Library], comics: list[Comic], by_id: dict[int, Comic]) -> _Folders:
     """Where the template puts every file, spelled the way its disk can hold it."""
-    from .book_folders import for_comic
+    from .book_folders import for_comic, linked_authors
     from .magazines import folder_parts
 
     template = settings_store.get_setting(db, "folder_template") or "{publisher}/{series}"
+    authors = linked_authors(db) if any(lib.kind == KIND_BOOK for lib in libs.values()) else {}
     parts: dict[int, dict[int, tuple[str, ...]]] = {lib_id: {} for lib_id in libs}
     for c in comics:
         owner = by_id.get(c.book_id) if c.book_id else c  # a book's other formats follow the book's folder
@@ -72,7 +73,7 @@ def _folders(db: Session, libs: dict[int, Library], comics: list[Comic], by_id: 
         # 0.70: a Books library by author ("{author}/{series}", "{author}/{title}"); its other formats and
         # attachments follow the book's row
         if lib.kind == KIND_BOOK:
-            found = for_comic(db, owner)
+            found = for_comic(db, owner, authors)
         elif lib.kind == KIND_MAGAZINE:  # the magazine layout of the Dump accept, never the comic template
             found = folder_parts(owner)
         else:
@@ -97,6 +98,11 @@ def plan(db: Session, library_id: int | None = None) -> list[dict]:
     one of "along" / "stay" on a book's first file: the names of the record and the cover that go with it or stay behind
     (``_records``). Reads the database, and the disk only for the names files would get and the folders books leave. The
     plan never sends two files to one path: a taken name gets " (n)" here already."""
+    with settings_store.read_once(db):
+        return _plan(db, library_id)
+
+
+def _plan(db: Session, library_id: int | None) -> list[dict]:
     from . import book_file_names
 
     libs = {lib.id: lib for lib in db.scalars(select(Library).where(Library.is_dump.is_(False),
@@ -104,7 +110,8 @@ def plan(db: Session, library_id: int | None = None) -> list[dict]:
             if not lib.in_place}  # an in-place library is never tidied (its files stay where they are)
     if library_id:
         libs = {k: v for k, v in libs.items() if k == library_id}
-    q = select(Comic).where(Comic.library_id.in_(list(libs)), Comic.missing.is_(False), Comic.trashed.is_(False))
+    q = select(Comic).where(Comic.library_id.in_(list(libs)), Comic.missing.is_(False), Comic.trashed.is_(False)) \
+        .options(selectinload(Comic.series).joinedload(Series.publisher))
     comics = sorted(db.scalars(q), key=lambda c: c.id)
     by_id = {c.id: c for c in comics}
     # book files are named after the book; Books libraries only (never comics or magazines)
@@ -117,9 +124,11 @@ def plan(db: Session, library_id: int | None = None) -> list[dict]:
     old_stems = book_file_names.former_stems(
         db, [c.id for c in comics if c.book_id is None and libs[c.library_id].kind == KIND_BOOK]) if book_lib else {}
     folders = _folders(db, libs, comics, by_id)
-    # every current path (a file moving away too: a swap takes two runs)
-    taken = {lib_id: folder_case.Names((c.path for c in comics if c.library_id == lib_id), fold=lib_id in folders.blind)
-             for lib_id in libs}
+    # every current path (a file moving away too: a swap takes two runs) and what the move itself would skip (a missing
+    # row, a trash item; a file on the disk is seen by free_name)
+    held = book_file_names.held_in_database(db)
+    taken = {lib_id: folder_case.Names([*(c.path for c in comics if c.library_id == lib_id), *held],
+                                       fold=lib_id in folders.blind) for lib_id in libs}
     names: dict[int, str] = {}
     out = []
     # 0.90: a book's own row first, then its files: they are named after the name the book's file really gets
@@ -136,8 +145,7 @@ def plan(db: Session, library_id: int | None = None) -> list[dict]:
             wanted = current.name  # the same name to this disk: it keeps the Unicode form it has
         name = current.name
         if current.parent != target_dir or wanted != current.name:
-            # 0.90: what the move would skip counts here too (a file on disk, a missing row, a trash item)
-            name = book_file_names.free_name(target_dir, wanted, taken[lib.id], c.path, db)
+            name = book_file_names.free_name(target_dir, wanted, taken[lib.id], c.path)
         if main_book:
             names.update(book_file_names.member_names(c, members.get(c.id, []), book_file_names.stem_of(name),
                                                       old_stems=old_stems.get(c.id, ())))

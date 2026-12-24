@@ -28,7 +28,7 @@ import re
 import uuid
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats
@@ -229,30 +229,29 @@ def numbered(name: str, wanted: str) -> bool:
     return fit_name(stem_of(wanted), ext, f" ({int(m.group(2))})", limit=file_name_limit()) == name
 
 
-def held(path: Path, db: Session | None) -> bool:
-    """Taken the way ``safe_move.move_file`` sees it: a file on disk, a comic (also a missing one), a trash item or
-    a variant cover in the database, or another file's sidecar."""
-    from .organizer import _path_taken
-    from .sidecar import sidecar_path
+def held_in_database(db: Session) -> list[str]:
+    """The paths of no file in a library that ``safe_move.move_file`` skips all the same: missing and trashed comics,
+    trash items, variant covers (``organizer.path_in_database``, read once for a whole plan)."""
+    from ..models import TrashItem, VariantCover
 
-    if db is None:
-        return False
-    return _path_taken(path, db) or sidecar_path(path).exists()
+    return [path for query in (select(Comic.path).where(or_(Comic.missing.is_(True), Comic.trashed.is_(True))),
+                               select(TrashItem.trash_path), select(VariantCover.path))
+            for path in db.scalars(query) if path]
 
 
-def free_name(folder: Path, wanted: str, taken: set[str], own: str | None, db: Session | None = None) -> str:
-    """``wanted``, or "<stem> (n)<ext>" when another file holds it (``taken``: paths the plan already gives; with
-    ``db`` also what ``safe_move.move_file`` would skip: files on disk, missing rows, trash items, variant covers);
-    the file's own current path counts as free, also in another spelling on a disk that ignores case. A file already
-    named "<wanted stem> (n)" in that folder keeps its name while the plain name is held (no "(2)" -> "(3)" -> "(2)"
-    on every run)."""
+def free_name(folder: Path, wanted: str, taken: set[str], own: str | None) -> str:
+    """``wanted``, or "<stem> (n)<ext>" when another file holds it: a path in ``taken`` (what the plan gives already and
+    what the database holds), a file on the disk or another file's sidecar. The file's own current path counts as free,
+    also in another spelling on a disk that ignores case. A file already named "<wanted stem> (n)" in that folder keeps
+    its name while the plain name is held (no "(2)" -> "(3)" -> "(2)" on every run)."""
     from .safe_move import file_name_limit, fit_name, same_entry
+    from .sidecar import sidecar_path
 
     def free(name: str) -> bool:
         path = folder / name
         if own is not None and same_entry(own, path):
             return True
-        return str(path) not in taken and not held(path, db)
+        return str(path) not in taken and not path.exists() and not sidecar_path(path).exists()
 
     if free(wanted):
         return wanted

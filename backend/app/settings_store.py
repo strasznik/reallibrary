@@ -2,6 +2,7 @@
 
 import json
 import secrets
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -355,11 +356,31 @@ PALETTES = ("paper", "graphite", "sage", "dusk")  # frontend/src/theme.ts PALETT
 # under their new names only; migrations._retire_renamed_settings carried their values over and deleted the old rows
 
 
+_ONCE = "settings_read_once"  # Session.info: {key: value} while ``read_once`` lasts
+
+
 def get_setting(db: Session, key: str) -> Any:
+    once = db.info.get(_ONCE)
+    if once is not None and key in once:
+        return once[key]
     row = db.get(Setting, key)
-    if row is None:
-        return _defaults().get(key)
-    return json.loads(row.value)
+    value = _defaults().get(key) if row is None else json.loads(row.value)
+    if once is not None:
+        once[key] = value
+    return value
+
+
+@contextmanager
+def read_once(db: Session):
+    """While it lasts this session reads every setting from the database only once: for a pass that only reads and asks
+    for the same few settings for every file. The values are shared, so nobody may change them in place."""
+    outer = db.info.get(_ONCE)
+    db.info[_ONCE] = {} if outer is None else outer
+    try:
+        yield
+    finally:
+        if outer is None:
+            del db.info[_ONCE]
 
 
 def is_stored(db: Session, key: str) -> bool:
@@ -369,6 +390,7 @@ def is_stored(db: Session, key: str) -> bool:
 
 
 def _write(db: Session, key: str, value: Any) -> None:
+    db.info.get(_ONCE, {}).pop(key, None)
     row = db.get(Setting, key)
     encoded = json.dumps(value)
     if row is None:
