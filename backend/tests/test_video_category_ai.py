@@ -320,3 +320,22 @@ def test_the_prompt_is_short_and_names_the_list():
     judged = video_category_ai.judge({"category": " programowanie ", "confidence": "0.7", "reason": "  a\nb "}, CATS)
     assert judged["state"] == "proposed" and judged["category"] == "Programowanie" and judged["reason"] == "a b"
     assert video_category_ai.judge("not json", CATS)["state"] == "none"
+
+
+@pytest.mark.parametrize("answer, share", [(0.7, 0.7), ("0.7", 0.7), (1, 1), (85, 0.85), ("85%", 0.85), ("1%", 0.01), (850, 0), (-3, 0),
+                                           (None, 0), ("high", 0), (float("nan"), 0), (float("inf"), 0), ([], 0)])
+def test_a_confidence_is_a_share_whatever_the_model_writes(answer, share):
+    out = video_category_ai.judge({"category": "Joga", "confidence": answer, "reason": ""}, CATS)
+    assert out["confidence"] == share
+    assert out["state"] == ("proposed" if share >= video_category_ai.MIN_CONFIDENCE else "none")
+    json.dumps(out, allow_nan=False)
+
+
+@pytest.mark.parametrize("raw", ["Joga.", '"Joga"', " joga ", "„Joga”"])
+def test_signs_around_a_category_do_not_lose_it(raw):
+    assert video_category_ai.judge({"category": raw, "confidence": 0.9}, CATS)["category"] == "Joga"
+
+
+@pytest.mark.parametrize("raw", ["null", "None", "UNKNOWN", "N/A", "n/a.", "not applicable"])
+def test_no_category_is_called_nothing(raw):
+    assert video_categories.ai_name(raw) is None and video_categories.ai_name("Unknown waters") == "Unknown waters"

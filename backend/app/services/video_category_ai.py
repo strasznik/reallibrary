@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
@@ -245,16 +246,25 @@ def ask(settings: dict, data: dict) -> dict:
     return _ask(settings, prompt, None, system, SCHEMA)
 
 
+def _share(value) -> float:
+    """A confidence of 0..1 whatever a model writes: 85 and "85%" are 0.85; no number, or one over 100, is 0."""
+    text = str(value).strip()
+    try:
+        number = float(text.rstrip("%"))
+    except ValueError:
+        return 0.0
+    if not math.isfinite(number) or not 0 <= number <= 100:
+        return 0.0
+    return round(number / 100 if number > 1 or text.endswith("%") else number, 2)
+
+
 def judge(answer, names: list[str]) -> dict:
     """The stored outcome of one answer: "proposed" with a name of the list, else "none" (outside the list, null,
     unsure). The raw values are kept for the record either way."""
     data = answer if isinstance(answer, dict) else {}
-    try:
-        confidence = round(float(data.get("confidence") or 0), 2)
-    except (TypeError, ValueError):
-        confidence = 0.0
+    confidence = _share(data.get("confidence"))
     raw = data.get("category")
-    name = pick(names, raw) if isinstance(raw, str) else None
+    name = pick(names, raw) or pick(names, raw.strip(" .,;:!?\"'“”„«»")) if isinstance(raw, str) else None
     reason = data.get("reason")
     reason = " ".join(reason.split())[:REASON_CHARS] if isinstance(reason, str) else ""
     out = {"category": name or (raw if isinstance(raw, str) else None), "confidence": confidence, "reason": reason,

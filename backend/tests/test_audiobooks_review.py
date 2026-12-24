@@ -485,6 +485,17 @@ def test_volumes_of_one_series_never_suggest_each_other():
     assert title_keys("Diuna: Mesjasz Diuny")[1] == "diuna"  # a subtitle without a number still matches the main title
 
 
+def test_small_words_make_no_candidate():
+    from app.services.audiobook_links import _score
+
+    assert _score({"the", "sea", "wolf"}, {"the", "blue", "lamp"}, False) == 0
+    assert _score({"w", "cieniu", "gory"}, {"w", "pustyni", "i"}, False) == 0
+    assert _score({"the", "sea", "wolf"}, {"sea", "wolf"}, False) == 1
+    assert _score({"the", "sea"}, {"the", "lamp"}, True) == 0.5  # the same author still counts
+    assert _score({"do"}, {"do"}, False) == 1  # a title of small words only
+    assert _score({"it", "security"}, {"it", "basics"}, False) > 0  # "IT" is a subject
+
+
 # --- "Title ({Author}) [Year]", release-group tags, the folder's spelling ------------------------------
 
 def test_folder_name_with_author_in_braces_and_year_in_brackets_beats_a_release_tag(libs):  # noqa: F811
