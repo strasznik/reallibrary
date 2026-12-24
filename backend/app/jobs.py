@@ -1562,37 +1562,45 @@ _last_daily: dict[str, float] = {}  # 0.51: the scheduler's once-a-day passes (m
 
 def _queue_background_passes() -> None:
     """The scheduler's background passes (0.51: one function, skipped while the user paused background work; their
-    due marks are not moved meanwhile, so each one runs at the first tick after the pause: deferred, never skipped)."""
-    queue_dump_analysis()  # 0.32: Dump files without a proposal (a queued or running analysis: nothing)
-    with session_scope() as db:
-        full_due = _full_analysis_due(db)
-    if full_due:  # 0.46: once a day every proposal again (accepts refresh only their neighbours)
-        with session_scope() as db:
-            settings_store.set_setting(db, DUMP_FULL_AT, datetime.now().isoformat())
-        enqueue("dump_analyze")
-    queue_cover_sizes()  # 0.36: cover sizes the duplicates and Dump pages showed as unknown
-    _queue_fill_after_ban()  # 0.46: the web check after a ComicVine key block, waiting for the next day
-    _queue_run_checks()  # 0.50: the AI run checks after a budget wait, the library series pass
-    _queue_cv_pending()  # 0.46: comics the AI fill left open for ComicVine, one small run an hour
-    _queue_book_classify()  # 0.53: books without a type / AI tags, at most one run an hour
-    _queue_isbn_lookup()  # 0.56: books with an ISBN not looked up online yet, at most one run an hour
-    _queue_dump_kind_check()  # 1.4: ComicVine / the AI on Dump files whose kind is open, at most one run an hour
-    _queue_audiobook_covers()  # audiobooks without a cover, at most every 10 minutes
-    _queue_series_describe()  # 0.53: the bulk series descriptions the user started, day by day
-    _queue_author_bio()  # 0.56: author notes for book authors, within the daily cap
-    _held_follow_up_at_night()  # 0.70: accepts made with "run follow-up jobs" off
+    due marks are not moved meanwhile, so each one runs at the first tick after the pause: deferred, never skipped).
+    Each on its own (``_step``)."""
+    _step(queue_dump_analysis)  # 0.32: Dump files without a proposal (a queued or running analysis: nothing)
+    _step(_queue_full_analysis)  # 0.46: once a day every proposal again (accepts refresh only their neighbours)
+    _step(queue_cover_sizes)  # 0.36: cover sizes the duplicates and Dump pages showed as unknown
+    _step(_queue_fill_after_ban)  # 0.46: the web check after a ComicVine key block, waiting for the next day
+    _step(_queue_run_checks)  # 0.50: the AI run checks after a budget wait, the library series pass
+    _step(_queue_cv_pending)  # 0.46: comics the AI fill left open for ComicVine, one small run an hour
+    _step(_queue_book_classify)  # 0.53: books without a type / AI tags, at most one run an hour
+    _step(_queue_isbn_lookup)  # 0.56: books with an ISBN not looked up online yet, at most one run an hour
+    _step(_queue_dump_kind_check)  # 1.4: ComicVine / the AI on Dump files whose kind is open, at most one run an hour
+    _step(_queue_audiobook_covers)  # audiobooks without a cover, at most every 10 minutes
+    _step(_queue_series_describe)  # 0.53: the bulk series descriptions the user started, day by day
+    _step(_queue_author_bio)  # 0.56: author notes for book authors, within the daily cap
+    _step(_held_follow_up_at_night)  # 0.70: accepts made with "run follow-up jobs" off
     if time.time() - _last_daily.get("fulltext", 0.0) > FULLTEXT_EVERY:  # 0.56: books new or changed since
         _last_daily["fulltext"] = time.time()
-        _queue_fulltext()
-        _queue_book_quality()  # 0.59: quality versions not measured on their file as it is now (database only)
+        _step(_queue_fulltext)
+        _step(_queue_book_quality)  # 0.59: quality versions not measured on their file as it is now (database only)
     if time.time() - _last_daily.get("volumes", 0.0) > 86400:  # once a day: series not checked for a week
         _last_daily["volumes"] = time.time()
-        if new_volumes_due():
-            enqueue("check_new_volumes")
-    _queue_in_place_checks()  # in-place libraries without change events: the stat-only check when due
+        _step(_queue_new_volumes)
+    _step(_queue_in_place_checks)  # in-place libraries without change events: the stat-only check when due
     if time.time() - _last_daily.get("disk_cleanup", 0.0) > 86400:  # once a day: junk, leftovers, empty folders
         _last_daily["disk_cleanup"] = time.time()
-        _auto_disk_cleanup()
+        _step(_auto_disk_cleanup)
+
+
+def _queue_full_analysis() -> None:
+    with session_scope() as db:
+        if not _full_analysis_due(db):
+            return
+        settings_store.set_setting(db, DUMP_FULL_AT, datetime.now().isoformat())
+    enqueue("dump_analyze")
+
+
+def _queue_new_volumes() -> None:
+    if new_volumes_due():
+        enqueue("check_new_volumes")
 
 
 def _queue_in_place_checks() -> None:
@@ -1626,9 +1634,39 @@ def _background_tick() -> bool:
     return True
 
 
+def _step(action) -> None:
+    """One step of a scheduler tick, on its own: when it fails, the others still run. (One bad row or setting ended
+    every tick at the same place: the steps after it, the clean-up of old jobs included, never ran again.)"""
+    try:
+        action()
+    except Exception:  # noqa: BLE001
+        log.exception("Scheduler step %s failed", getattr(action, "__name__", action))
+
+
 def _scheduler() -> None:
     last_cache_expiry = last_chatgpt_check = 0.0
     from . import setup_state
+    from .services import update_check
+
+    def expire_caches() -> None:
+        """Once a day: cache folders unused for N days."""
+        nonlocal last_cache_expiry
+        if time.time() - last_cache_expiry <= 86400:
+            return
+        from .services.pages import expire_unused
+
+        last_cache_expiry = time.time()
+        _step(_prune_cv_cache)  # database bookkeeping, also while background work is paused
+        removed = expire_unused(int(settings_store.read("cache_expire_days") or 0))
+        if removed:
+            log.info("Cache: removed %s folder(s) unused for a while", removed)
+
+    def check_chatgpt() -> None:
+        """Keeps the ChatGPT session alive, notices a revoked one."""
+        nonlocal last_chatgpt_check
+        if time.time() - last_chatgpt_check > 6 * 3600:
+            last_chatgpt_check = time.time()
+            chatgpt_keep_alive()
 
     while not _stop.wait(60):
         if setup_state.pending():  # nothing until the setup wizard ends (no network, no library)
@@ -1636,58 +1674,62 @@ def _scheduler() -> None:
         if not maintenance_mode.enter("scheduler"):
             continue
         try:
-            _scan_tonight()  # the wizard's "scan tonight"
-            if time.time() - last_cache_expiry > 86400:  # once a day: drop cache folders unused for N days
-                from .services.pages import expire_unused
-
-                last_cache_expiry = time.time()
-                removed = expire_unused(int(settings_store.read("cache_expire_days") or 0))
-                if removed:
-                    log.info("Cache: removed %s folder(s) unused for a while", removed)
-                _prune_cv_cache()  # database bookkeeping, also while background work is paused
-            with session_scope() as db:
-                days = int(settings_store.get_setting(db, "auto_backup_days") or 0)
-                last = settings_store.get_setting(db, "last_backup_at")
-            if days > 0:
-                due = last is None or datetime.fromisoformat(last) < datetime.now() - timedelta(days=days)
-                if due:
-                    _schedule("backup", {"label": "auto"})
-            with session_scope() as db:
-                from .services.trash import has_expired
-
-                expired = has_expired(db)
-            if expired:
-                _schedule("trash_purge")
-            with session_scope() as db:
-                from .services.maintenance import has_expired_missing
-
-                stale = has_expired_missing(db, int(settings_store.get_setting(db, "forget_missing_after_days") or 0))
-            if stale:
-                _schedule("forget_missing")
-            resume_deferred()
-            _read_finished_copies()
-            release_items(RELEASED_STOPPED)  # safety net: an accepted file is never hidden without a job
-            _queue_dump_actions()  # the same for the user's stored Dump edits (a queued job is not added twice)
-            _queue_unzip()  # 0.31: Dump ZIPs holding comics or books
-            link_book_authors()  # 0.56: author links of books changed since the last tick
-            _background_tick()  # 0.51: deferred while the user paused background work
-            from .services import update_check
-
-            update_check.run_if_due()  # 1.3: once a day, the latest release of the app (setting update_check)
-            if time.time() - last_chatgpt_check > 6 * 3600:  # keep the ChatGPT session alive, notice a revoked one
-                last_chatgpt_check = time.time()
-                chatgpt_keep_alive()
-            # forget old finished jobs and expired sign-in sessions
-            with session_scope() as db:
-                cutoff = utcnow() - timedelta(days=14)
-                for job in db.scalars(select(Job).where(Job.finished_at < cutoff)):
-                    db.delete(job)
-                for sess in db.scalars(select(AuthSession).where(AuthSession.expires_at < utcnow())):
-                    db.delete(sess)
-        except Exception:  # noqa: BLE001
-            log.exception("Scheduler tick failed")
+            for step in (
+                _scan_tonight,  # the wizard's "scan tonight"
+                expire_caches, _backup_when_due, _purge_when_due, _forget_when_due, resume_deferred,
+                _read_finished_copies,
+                _release_left_items,
+                _queue_dump_actions,  # the same for the user's stored Dump edits (a queued job is not added twice)
+                _queue_unzip,  # 0.31: Dump ZIPs holding comics or books
+                link_book_authors,  # 0.56: author links of books changed since the last tick
+                _background_tick,  # 0.51: deferred while the user paused background work
+                update_check.run_if_due,  # 1.3: once a day, the latest release of the app (setting update_check)
+                check_chatgpt, _forget_old_rows,
+            ):
+                _step(step)
         finally:
             maintenance_mode.leave("scheduler")
+
+
+def _backup_when_due() -> None:
+    with session_scope() as db:
+        days = int(settings_store.get_setting(db, "auto_backup_days") or 0)
+        last = settings_store.get_setting(db, "last_backup_at")
+    if days > 0 and (last is None or datetime.fromisoformat(last) < datetime.now() - timedelta(days=days)):
+        _schedule("backup", {"label": "auto"})
+
+
+def _purge_when_due() -> None:
+    from .services.trash import has_expired
+
+    with session_scope() as db:
+        expired = has_expired(db)
+    if expired:
+        _schedule("trash_purge")
+
+
+def _forget_when_due() -> None:
+    from .services.maintenance import has_expired_missing
+
+    with session_scope() as db:
+        stale = has_expired_missing(db, int(settings_store.get_setting(db, "forget_missing_after_days") or 0))
+    if stale:
+        _schedule("forget_missing")
+
+
+def _release_left_items() -> None:
+    """Safety net: an accepted file is never hidden without a job."""
+    release_items(RELEASED_STOPPED)
+
+
+def _forget_old_rows() -> None:
+    """Old finished jobs and expired sign-in sessions."""
+    with session_scope() as db:
+        cutoff = utcnow() - timedelta(days=14)
+        for job in db.scalars(select(Job).where(Job.finished_at < cutoff)):
+            db.delete(job)
+        for sess in db.scalars(select(AuthSession).where(AuthSession.expires_at < utcnow())):
+            db.delete(sess)
 
 
 SCAN_TONIGHT = "_setup_scan_tonight"  # setting: the time the wizard ended with "scan tonight" (local ISO time)

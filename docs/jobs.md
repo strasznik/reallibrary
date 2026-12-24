@@ -67,6 +67,8 @@ while the handler's session holds a write transaction.
 - **Stop.** On shutdown every job steps aside at its next yield point and the lanes are joined for 15 s. The user's
   Stop on a media job gives status `stopped` (never auto-resumed); also on a library move and an EPUB copy of a PDF
   (`jobs.STOPPABLE`).
+- **Scheduler.** A tick a minute (`_scheduler`): each step runs on its own (`jobs._step`), one that fails is logged and
+  the others go on. A new step or background pass (`_queue_background_passes`) is started the same way.
 - **ETA** (`services/job_eta.py`): progress samples in memory, history medians per type, `starts_in` per lane.
 
 ### Moving a library
