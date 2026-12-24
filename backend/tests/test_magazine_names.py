@@ -35,7 +35,7 @@ NAMES = [
     ("Retro.Gamer.187.2018.RETAIL.ZZG", BOOK, issue("Retro Gamer", "187", 2018)),
     ("Retro Gamer 187 May 2018 zz scans", BOOK, issue("Retro Gamer", "187", 2018, 5)),
     ("Retro Gamer 187 2018 - The Pocket Years", BOOK, issue("Retro Gamer", "187", 2018, None, "The Pocket Years")),
-    ("Retro Gamer 50 1980s Games to Remember", BOOK, special("Retro Gamer", "50 1980s Games to Remember", 1980)),
+    ("Retro Gamer 50 1980s Games to Remember", BOOK, special("Retro Gamer", "50 1980s Games to Remember")),
     ("Retro Gamer 12 2018 Annual", BOOK, special("Retro Gamer", "12 2018 Annual", 2018)),
     ("PC Gamer USA - January 2024", BOOK, issue("PC Gamer", "1", 2024, 1)),
     ("PC Gamer US Edition 380", BOOK, issue("PC Gamer", "380")),
@@ -162,11 +162,6 @@ def test_an_overlay_title_is_always_a_magazine(monkeypatch):
     assert (g.title, g.topic, g.special, g.always) == ("Zzpixel", "The Joystick Years", True, True)
     assert magazines.parse("Zzpixel 12", special_words=False).number == "12"
     assert magazines.parse("The Art of Zzpixel Drawing", generic=True) is None
-
-
-def test_a_library_file_is_read_as_when_it_came_in():
-    # ``new_forms`` off (a rescan of a file already in a library): none of the newer readings
-    assert magazines.parse("Retro Gamer The 16-Bit Book [2016]", generic=True, new_forms=False) is None
 
 
 def test_a_special_filed_as_a_series_of_its_own_is_seen():

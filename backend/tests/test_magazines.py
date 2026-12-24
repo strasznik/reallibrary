@@ -531,10 +531,10 @@ def test_a_dated_book_in_dump_books_stays_a_book(libs):
             assert magazines.HINT not in _edited(item)
 
 
-def test_the_layout_read_back_keeps_a_year_month_name_as_before(libs):
+def test_a_year_and_a_month_after_the_folders_title_are_the_cover_date(libs):
     lib = Library(name="Zz", path=str(libs / "ZzMags"), kind=KIND_MAGAZINE)
     g = magazines._layout_guess(lib, libs / "ZzMags" / "Zz" / "Zz 2024-05.pdf")
-    assert g.number == "2024"  # never a double issue "2024-5"
+    assert (g.number, g.year, g.month) == ("5", 2024, 5)  # never number 2024 nor a double issue "2024-5"
 
 
 @pytest.mark.parametrize("name, known, year, month", [

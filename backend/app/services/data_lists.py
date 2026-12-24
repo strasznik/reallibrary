@@ -187,7 +187,7 @@ def _magazines(spec: Spec, data: dict) -> MagazineTable:
                          _strings(spec, data.get("publishers"), "publishers"))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class MagazineWords:
     """The words of every language together, as written in the file (``magazines`` folds them)."""
     months: dict[str, int]  # a form of a month's name -> 1 to 12
@@ -196,7 +196,8 @@ class MagazineWords:
     weekdays: tuple[str, ...]
     specials: tuple[str, ...]  # phrases that make a special anywhere in a name
     extras: tuple[str, ...]  # phrases that do so straight after the title or as the last words
-    periodical: tuple[str, ...]
+    magazine: tuple[str, ...]  # what a magazine calls itself, also after a title known without it
+    periodical: tuple[str, ...]  # the other last words of a periodical's title
 
 
 def _magazine_words(spec: Spec, data: dict) -> MagazineWords:
@@ -206,7 +207,7 @@ def _magazine_words(spec: Spec, data: dict) -> MagazineWords:
     if not isinstance(languages, dict) or not languages:
         raise _problem(spec, "'languages' must be an object (language code: its words)")
     months: dict[str, int] = {}
-    words: dict[str, dict[str, None]] = {k: {} for k in ("seasons", "numbers", "weekdays", "periodical")}
+    words: dict[str, dict[str, None]] = {k: {} for k in ("seasons", "numbers", "weekdays", "magazine", "periodical")}
     phrases: dict[str, dict[str, None]] = {k: {} for k in ("specials", "extras")}
     for code, block in languages.items():
         if not re.fullmatch(r"[a-z]{2}", code) or not isinstance(block, dict) \
