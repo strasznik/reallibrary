@@ -511,7 +511,7 @@ def get_page(comic_id: PathId, index: int, w: int = 1800, db: Session = Depends(
     except IndexError:
         raise HTTPException(404, "Page not found")
     except (ArchiveError, OSError) as exc:
-        raise HTTPException(500, f"Cannot read page: {exc}")
+        raise HTTPException(500, f"Cannot read page: {pages.shown_error(comic, exc)}")
     return _image_response(data, ext, DAY)
 
 
@@ -561,7 +561,7 @@ def get_thumb(comic_id: PathId, index: int, w: int = 300, db: Session = Depends(
     try:
         data = pages.page_thumbnail(comic, index, max(100, min(w, 600)))
     except (ArchiveError, OSError) as exc:
-        raise HTTPException(500, f"Cannot read page: {exc}")
+        raise HTTPException(500, f"Cannot read page: {pages.shown_error(comic, exc)}")
     return Response(content=data, media_type="image/webp", headers=DAY)
 
 

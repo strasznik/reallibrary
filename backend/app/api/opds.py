@@ -630,7 +630,7 @@ def page(request: Request, comic_id: PathId, index: int, width: int | None = Non
     except IndexError:
         raise HTTPException(404, "Page not found")
     except (ArchiveError, OSError) as exc:
-        raise HTTPException(500, f"Cannot read page: {exc}")
+        raise HTTPException(500, f"Cannot read page: {pages.shown_error(comic, exc)}")
     if ext not in (".jpg", ".jpeg") or (width and width > 0):
         data = _jpeg(data, width if width and width > 0 else None)
     progress = db.get(ReadProgress, (user.id, comic.id))
