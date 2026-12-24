@@ -10,6 +10,7 @@ from ..config import APP_VERSION
 from ..db import get_db
 from ..models import User
 from ..services import crosspoint as cp
+from ..services.kosync import find_comics
 from .kosync import KoError, _json, check_document, sync_user
 
 router = APIRouter(prefix="/kosync", tags=["crosspoint"])
@@ -47,7 +48,8 @@ def put_progress_batch(body: dict = Body(...), db: Session = Depends(get_db), us
         if not isinstance(items, list) or not 1 <= len(items) <= cp.MAX_PROGRESS_BATCH:
             raise cp.Invalid("items: 1 to 20")
         cleaned = [cp.clean_progress(it, with_timestamp=False) for it in items]  # all checked before any write
-        out = [cp.store_progress(db, user, it) for it in cleaned]
+        books = find_comics(db, [it["document"] for it in cleaned])
+        out = [cp.store_progress(db, user, it, books) for it in cleaned]
         return {"accepted": len(out), "items": out}
 
     return _run(db, work)

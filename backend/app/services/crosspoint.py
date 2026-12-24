@@ -4,7 +4,7 @@ reader uses: per-device progress with CrossPoint's CompactPosition, the progress
 clippings (delta sync with tombstones), reading stats (snapshots per device, summed on read), document metadata.
 Connectors, profile, sleep images and imports are not offered (404, like servers without them).
 
-Documents are KOReader's MD5 ids, matched to a library book as the stock KOSync does (``services/kosync.find_comic``).
+Documents are KOReader's MD5 ids, matched to a library book as the stock KOSync does (``services/kosync.find_comics``).
 The newest progress of a matched book also becomes RealLibrary's reading progress (``api.kosync._to_reading``); live
 clippings are mirrored into the user's highlights (source "crosspoint"). Validation follows the contract's limits;
 an invalid body is ``api.kosync.KoError`` 403/2003 (a batch: all or nothing)."""
@@ -153,14 +153,17 @@ def device_rows(db: Session, user_id: int, document: str) -> list[SyncDeviceProg
                                                             SyncDeviceProgress.document == document)))
 
 
-def store_progress(db: Session, user: User, item: dict) -> dict:
+def store_progress(db: Session, user: User, item: dict, books: dict | None = None) -> dict:
     """Stores one cleaned progress (``clean_progress``): the device's row (a missing position keeps the stored one),
     the stock newest row and, when it is the newest of the book, RealLibrary's reading progress. The caller
-    commits. {"document", "timestamp"}."""
+    commits. ``books`` = ``kosync.find_comics`` of the documents, looked up before the first write (None: here).
+    {"document", "timestamp"}."""
     from ..api.kosync import _epoch, _to_reading
-    from .kosync import find_comic
+    from .kosync import find_comics
 
     document, ts = item["document"], item["timestamp"]
+    if books is None:
+        books = find_comics(db, [document])
     key = (item["device_id"] or item["device"] or "")[:100]
     row = db.get(SyncDeviceProgress, (user.id, document, key))
     if row is None:
@@ -173,7 +176,7 @@ def store_progress(db: Session, user: User, item: dict) -> dict:
     row.seq = _next_seq(db)
     db.flush()
     if item["metadata"]:
-        store_document(db, user, document, item["metadata"])
+        store_document(db, user, document, item["metadata"], books)
     newest = _newest(device_rows(db, user.id, document))
     if newest is row:
         when = datetime.fromtimestamp(ts, UTC).replace(tzinfo=None)
@@ -181,7 +184,7 @@ def store_progress(db: Session, user: User, item: dict) -> dict:
         if rec is None:
             rec = KoSyncProgress(user_id=user.id, document=document)
             db.add(rec)
-        comic = find_comic(db, document)
+        comic = books.get(document)
         rec.comic_id = comic.id if comic else None
         rec.progress, rec.percentage = item["progress"][:2000], item["percentage"]
         rec.device, rec.device_id, rec.updated_at = row.device, row.device_id, when
@@ -311,11 +314,9 @@ def _link_document(db: Session, user: User, document: str, comic_id: int) -> Non
     row.comic_id = comic_id
 
 
-def store_document(db: Session, user: User, document: str, meta: dict) -> SyncDocument:
+def store_document(db: Session, user: User, document: str, meta: dict, books: dict) -> SyncDocument:
     """Metadata for a document: fields the client omits never overwrite stored values; ``language`` only fills a
-    blank. The library book it names is matched once (``kosync.find_comic``)."""
-    from .kosync import find_comic
-
+    blank. The library book it names is matched once (``books`` = ``kosync.find_comics``)."""
     row = db.get(SyncDocument, (user.id, document))
     if row is None:
         row = SyncDocument(user_id=user.id, document=document)
@@ -325,13 +326,21 @@ def store_document(db: Session, user: User, document: str, meta: dict) -> SyncDo
             setattr(row, key, meta[key])
     if meta.get("language") and not row.language:
         row.language = meta["language"]
-    if row.comic_id is None and (comic := find_comic(db, document)) is not None:
+    if row.comic_id is None and (comic := books.get(document)) is not None:
         row.comic_id = comic.id
     row.updated_at = now_s()
     return row
 
 
+def _linked(db: Session, user: User, document: str) -> int | None:
+    """The library book this user's document is matched to already."""
+    row = db.get(SyncDocument, (user.id, document))
+    return row.comic_id if row is not None else None
+
+
 def documents_put(db: Session, user: User, body) -> dict:
+    from .kosync import find_comics
+
     items = body.get("items") if isinstance(body, dict) else None
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_BATCH:
         raise Invalid("items: 1 to 50 documents")
@@ -340,8 +349,9 @@ def documents_put(db: Session, user: User, body) -> dict:
         if not isinstance(it, dict):
             raise Invalid()
         cleaned.append((document_id(it.get("document")), clean_metadata(it)))
+    books = find_comics(db, {document for document, _ in cleaned if _linked(db, user, document) is None})
     for document, meta in cleaned:
-        store_document(db, user, document, meta)
+        store_document(db, user, document, meta, books)
     return {"accepted": len(cleaned)}
 
 
@@ -419,6 +429,8 @@ def _clean_clipping(it: dict) -> dict:
 def items_put(db: Session, user: User, kind: str, document: str, body) -> dict:
     """A batch upsert (max 50): ``{"id", ...}`` or ``{"id", "deleted": 1}``; server-clock ``updated_at``. A
     clipping keeps ``note`` / ``color`` when an update omits them; a deleted clipping is never brought back."""
+    from .kosync import find_comic
+
     document = document_id(document)
     items = body.get("items") if isinstance(body, dict) else None
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_BATCH:
@@ -430,6 +442,9 @@ def items_put(db: Session, user: User, kind: str, document: str, body) -> dict:
         deleted = it.get("deleted") in (1, True)
         data = {} if deleted else (_clean_bookmark(it) if kind == BOOKMARK else _clean_clipping(it))
         cleaned.append((it["id"], deleted, data))
+    comic_id = None
+    if kind == CLIPPING:  # looked up before the first write (kosync.find_comics)
+        comic_id = _linked(db, user, document) or getattr(find_comic(db, document), "id", None)
     now = now_s()
     revision = _next_revision(db)
     for item_id, deleted, data in cleaned:
@@ -449,7 +464,7 @@ def items_put(db: Session, user: User, kind: str, document: str, body) -> dict:
         row.updated_at, row.revision = now, revision
         revision += 1
         if kind == CLIPPING:
-            _mirror_highlight(db, user, document, row)
+            _mirror_highlight(db, user, document, row, comic_id)
     db.flush()
     return {"until": now, "accepted": len(cleaned)}
 
@@ -503,8 +518,9 @@ def _fingerprint(document: str, item_id: str) -> str:
     return hashlib.sha1(f"crosspoint:{document}:{item_id}".encode()).hexdigest()
 
 
-def _mirror_highlight(db: Session, user: User, document: str, row: SyncItem) -> None:
-    """A live clipping is the user's highlight of the matched book (source "crosspoint"); a deleted one goes."""
+def _mirror_highlight(db: Session, user: User, document: str, row: SyncItem, comic_id: int | None) -> None:
+    """A live clipping is the user's highlight of the matched book ``comic_id`` (source "crosspoint"); a deleted one
+    goes."""
     fp = _fingerprint(document, row.item_id)
     hl = db.scalar(select(Highlight).where(Highlight.user_id == user.id, Highlight.fingerprint == fp))
     data = json.loads(row.data_json or "{}")
@@ -513,12 +529,6 @@ def _mirror_highlight(db: Session, user: User, document: str, row: SyncItem) -> 
             db.delete(hl)
         return
     doc = db.get(SyncDocument, (user.id, document))
-    comic_id = doc.comic_id if doc is not None else None
-    if comic_id is None:
-        from .kosync import find_comic
-
-        comic = find_comic(db, document)
-        comic_id = comic.id if comic is not None else None
     from ..models import Comic
 
     comic = db.get(Comic, comic_id) if comic_id else None

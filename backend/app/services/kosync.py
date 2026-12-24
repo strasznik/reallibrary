@@ -11,6 +11,7 @@ it is; the browser's reader uses the percentage.
 
 import hashlib
 import logging
+from collections.abc import Iterable
 from pathlib import Path
 
 from sqlalchemy import select
@@ -60,30 +61,40 @@ def usable(db: Session, comic_id: int | None) -> Comic | None:
     return db.scalar(_candidates(db).where(Comic.id == comic_id))
 
 
-def find_comic(db: Session, document: str) -> Comic | None:
-    """The library file a sync client means. Hashes not known yet are taken now (12 reads of 1 KB per e-book,
-    once; the scanner stores them for new files)."""
-    document = (document or "").strip().lower()
-    if not document:
-        return None
+def find_comics(db: Session, documents: Iterable[str]) -> dict[str, Comic]:
+    """The library files a sync client's document ids mean (those the library has). Hashes not known yet are taken
+    now (12 reads of 1 KB per e-book, once; the scanner stores them for new files).
+
+    Call it before the first write of a transaction: a document the library does not have costs a look at the name
+    of every e-book, and nobody else could save anything meanwhile."""
+    wanted = {d for d in ((document or "").strip().lower() for document in documents) if d}
+    found: dict[str, int] = {}
+    if not wanted:
+        return {}
+
+    def look(rows) -> None:
+        for hashed, comic_id in rows:
+            if hashed in wanted:
+                found.setdefault(hashed, comic_id)
+
     # 0.45: candidates only (a trashed copy with the same bytes is not the book), the oldest row first
-    hit = db.scalar(_candidates(db).where(Comic.ko_hash == document).order_by(Comic.id).limit(1))
-    if hit is not None:
-        return hit
-    found = None
-    for comic in db.scalars(_candidates(db).where(Comic.ko_hash.is_(None)).order_by(Comic.id)):
-        comic.ko_hash = partial_md5(comic.path)
-        if comic.ko_hash == document and found is None:
-            found = comic
-    db.flush()
-    if found is not None:
-        return found
-    for comic in db.scalars(_candidates(db).order_by(Comic.id)):  # "Filename" matching on the device
-        if name_md5(comic.file_name) == document:
-            return comic
-    # a file the app renamed (Tidy up folders names book files after the book) is still found by the
-    # name it arrived with, which a device that downloaded it earlier keeps
-    for comic in db.scalars(_candidates(db).where(Comic.original_name.is_not(None)).order_by(Comic.id)):
-        if name_md5(Path(comic.original_name).name) == document:
-            return comic
-    return None
+    candidates = _candidates(db).order_by(Comic.id)
+    look(db.execute(candidates.with_only_columns(Comic.ko_hash, Comic.id).where(Comic.ko_hash.in_(wanted))))
+    if len(found) < len(wanted):
+        fresh = list(db.scalars(candidates.where(Comic.ko_hash.is_(None))))
+        for comic in fresh:
+            comic.ko_hash = partial_md5(comic.path)
+        look((comic.ko_hash, comic.id) for comic in fresh)
+        db.flush()
+    if len(found) < len(wanted):  # "Filename" matching on the device: names only, not whole rows
+        names = db.execute(candidates.with_only_columns(Comic.id, Comic.file_name, Comic.original_name)).all()
+        look((name_md5(name), comic_id) for comic_id, name, _ in names)
+        # a file the app renamed (Tidy up folders names book files after the book) is still found by the
+        # name it arrived with, which a device that downloaded it earlier keeps
+        look((name_md5(Path(original).name), comic_id) for comic_id, _, original in names if original is not None)
+    return {document: db.get(Comic, comic_id) for document, comic_id in found.items()}
+
+
+def find_comic(db: Session, document: str) -> Comic | None:
+    """The library file a sync client means (``find_comics`` for one document)."""
+    return next(iter(find_comics(db, [document]).values()), None)
