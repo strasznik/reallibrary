@@ -16,6 +16,7 @@ import {
   type ImportResult,
 } from "../sendToReader";
 import { dateTime } from "../util";
+import { LoadError } from "./LoadError";
 import { useRun, useToast } from "./Toast";
 
 export default function HighlightsPanel({ comicId, title }: { comicId?: number; title?: string }) {
@@ -30,7 +31,7 @@ export default function HighlightsPanel({ comicId, title }: { comicId?: number; 
   const params = new URLSearchParams();
   if (comicId) params.set("comic_id", String(comicId));
   if (query) params.set("q", query);
-  const { data } = useQuery({
+  const { data, error, refetch, isFetching } = useQuery({
     queryKey: ["highlights", comicId ?? 0, query],
     queryFn: () => api.get<HighlightList>(`/highlights?${params}`),
     placeholderData: keepPreviousData,
@@ -103,7 +104,8 @@ export default function HighlightsPanel({ comicId, title }: { comicId?: number; 
           aria-label={t("Search highlights and notes")}
         />
       )}
-      {query && items.length === 0 && <div className="small muted">{t("Nothing found")}</div>}
+      {error && !data && <LoadError error={error} onRetry={refetch} busy={isFetching} />}
+      {query && data && items.length === 0 && <div className="small muted">{t("Nothing found")}</div>}
       <ul className="highlight-list">
         {items.map((h) => (
           <li key={h.id} className="highlight">

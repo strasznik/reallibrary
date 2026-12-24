@@ -6,6 +6,7 @@ import { Link, useSearchParams } from "react-router";
 import { api, type ListItem } from "../api";
 import { Empty } from "../components/Cards";
 import { continueLabel, ListRow, useListRefresh } from "../components/Lists";
+import { LoadError } from "../components/LoadError";
 import { continueLink, GROUP_LABELS, groupOf, LIST_GROUPS, type ListGroup } from "../lists";
 import { useRun } from "../components/Toast";
 import { t } from "../i18n";
@@ -57,7 +58,8 @@ function ContinueButton({ item }: { item: ListItem }) {
 function QueueList() {
   const run = useRun();
   const refresh = useListRefresh();
-  const { data, isLoading } = useQuery({ queryKey: ["lists", "queue"], queryFn: () => api.get<{ total: number; items: ListItem[] }>("/queue"), staleTime: 0 });
+  const { data, isLoading, error, refetch, isFetching } = useQuery({ queryKey: ["lists", "queue"], queryFn: () => api.get<{ total: number; items: ListItem[] }>("/queue"), staleTime: 0 });
+  if (error && !data) return <LoadError error={error} onRetry={refetch} busy={isFetching} />;
   if (isLoading || !data) return <div className="page-loading" />;
   const items = data.items;
   if (!items.length) {
@@ -103,7 +105,8 @@ function QueueList() {
 function FavoriteList({ group, onGroup }: { group: ListGroup | null; onGroup: (g: ListGroup | null) => void }) {
   const run = useRun();
   const refresh = useListRefresh();
-  const { data, isLoading } = useQuery({ queryKey: ["lists", "favorites"], queryFn: () => api.get<{ total: number; items: ListItem[] }>("/favorites"), staleTime: 0 });
+  const { data, isLoading, error, refetch, isFetching } = useQuery({ queryKey: ["lists", "favorites"], queryFn: () => api.get<{ total: number; items: ListItem[] }>("/favorites"), staleTime: 0 });
+  if (error && !data) return <LoadError error={error} onRetry={refetch} busy={isFetching} />;
   if (isLoading || !data) return <div className="page-loading" />;
   const counts = new Map<ListGroup, number>();
   for (const item of data.items) counts.set(groupOf(item), (counts.get(groupOf(item)) ?? 0) + 1);

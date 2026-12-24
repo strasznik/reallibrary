@@ -13,12 +13,14 @@ import { PodcastCard } from "../components/Podcasts";
 import { ComicCard, Empty, Grid, hideBrokenImage, SeriesCard, Shelf, SimilarNote } from "../components/Cards";
 import { authorPath } from "../components/AuthorLinks";
 import { QuickSearch } from "../components/ExternalSearch";
+import { LoadError } from "../components/LoadError";
 import { SearchComicHits, useComicHits } from "../components/SearchComicHits";
 import { comicTitle, positionLabel } from "../util";
 import { t } from "../i18n";
 
 export default function HomePage() {
-  const { data, isLoading } = useQuery({ queryKey: ["home"], queryFn: () => api.get<HomeData>("/home") });
+  const home = useQuery({ queryKey: ["home"], queryFn: () => api.get<HomeData>("/home") });
+  const { data, isLoading } = home;
   const { data: libraries } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
@@ -102,6 +104,11 @@ export default function HomePage() {
     enabled: !!q && hasArticles,
   });
 
+  // a search that failed is said, with "Try again": it is not "Nothing found"
+  const searches = [comicBlock.series, comicBlock.counted, comicBlock.volumes, seriesHits, comicHits, authorHits, audioHits, videoHits, podcastHits, articleHits];
+  const failed = q ? searches.filter((s) => s.error && !s.data) : [];
+
+  if (home.error && !data) return <div className="page"><LoadError error={home.error} onRetry={home.refetch} busy={home.isFetching} /></div>;
   if (isLoading || !data) return <div className="page-loading" />;
   const hero = data.continue[0];
   const finish = data.finish ?? [];
@@ -223,7 +230,10 @@ export default function HomePage() {
               </div>
             </div>
           )}
-          {(!otherOn || (seriesHits.data && comicHits.data)) && comicBlock.settled && !comicBlock.shown
+          {failed.length > 0 && (
+            <LoadError error={failed[0].error} onRetry={() => Promise.all(failed.map((s) => s.refetch()))} busy={failed.some((s) => s.isFetching)} />
+          )}
+          {!failed.length && (!otherOn || (seriesHits.data && comicHits.data)) && comicBlock.settled && !comicBlock.shown
             && !seriesHits.data?.length && !comicHits.data?.items.length && !authorHits.data?.length
             && !audioHits.data?.items.length && !videoHits.data?.items.length && !podcastHits.data?.items.length
             && !articleHits.data?.items.length

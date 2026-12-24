@@ -3,14 +3,15 @@ import { BookOpen, CircleCheck, ListChecks, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { api, ApiError, type ArcDetail, type ArcMissing, type ArcSummary } from "../api";
-import { ComicCard, Cover, Empty, Grid } from "../components/Cards";
+import { ComicCard, Cover, Empty, Grid, LoadFailed } from "../components/Cards";
+import { LoadError } from "../components/LoadError";
 import { cx, dateTime, seriesLabel } from "../util";
 import { t, tn } from "../i18n";
 import { useCapability } from "../components/useCapability";
 
 /** Reading lists = story arcs collected from ComicVine matches. */
 export default function ArcsPage() {
-  const { data, isLoading } = useQuery({ queryKey: ["arcs"], queryFn: () => api.get<ArcSummary[]>("/arcs") });
+  const { data, isLoading, error, refetch, isFetching } = useQuery({ queryKey: ["arcs"], queryFn: () => api.get<ArcSummary[]>("/arcs") });
 
   return (
     <div className="page">
@@ -22,6 +23,8 @@ export default function ArcsPage() {
       </div>
       {isLoading ? (
         <div className="page-loading" />
+      ) : error && !data ? (
+        <LoadError error={error} onRetry={refetch} busy={isFetching} />
       ) : !data?.length ? (
         <Empty>{t("Story arcs come from ComicVine matching. Match some comics first.")}</Empty>
       ) : (
@@ -73,11 +76,12 @@ function ArcCard({ arc }: { arc: ArcSummary }) {
 
 export function ArcPage() {
   const { id } = useParams();
-  const { data: arc, isLoading } = useQuery({
+  const { data: arc, isLoading, error } = useQuery({
     queryKey: ["arc", id],
     queryFn: () => api.get<ArcDetail>(`/arcs/${id}`),
   });
 
+  if (!arc && !isLoading && error) return <div className="page"><LoadFailed error={error} /></div>; // e.g. 404: an old link
   if (isLoading || !arc) return <div className="page-loading" />;
 
   const next = arc.comics.find((c) => c.id === arc.next_comic_id);

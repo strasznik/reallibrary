@@ -128,8 +128,9 @@ function FilterChip({ label, value, numeric, onChange }: { label: string; value:
 export default function LibraryPage() {
   const { id } = useParams();
   const user = useUser();
-  const { data: libraries } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
+  const { data: libraries, error, refetch, isFetching } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
   const library = libraries?.find((l) => l.id === Number(id));
+  if (error && !libraries) return <div className="page"><LoadError error={error} onRetry={refetch} busy={isFetching} /></div>;
   if (!libraries) return <div className="page-loading" />;
   if (library?.kind === "audiobook") return <AudiobookLibrary key={library.id} library={library} isAdmin={user.is_admin} />;
   if (library?.kind === "video") return <VideoLibrary key={library.id} library={library} isAdmin={user.is_admin} />;

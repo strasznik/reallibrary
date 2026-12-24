@@ -601,7 +601,7 @@ export function TagPage() {
         <Link to="/tags">{t("Tags")}</Link> / {name}
       </div>
       <h1>{name}</h1>
-      <div className="muted mb">{tn(query.data?.pages[0]?.total ?? 0, "{n} comic in all libraries", "{n} comics in all libraries")}</div>
+      <div className="muted mb">{query.data ? tn(query.data.pages[0]?.total ?? 0, "{n} comic in all libraries", "{n} comics in all libraries") : "\u00a0"}</div>
       <label className="check mb" title={t("Characters, teams, places, story arcs and genres from ComicVine and ComicInfo.xml")}>
         <input type="checkbox" checked={details} onChange={() => setDetails(!details)} />
         {t("Show details too")}
@@ -629,6 +629,8 @@ export function TagPage() {
       )}
       {query.isLoading ? (
         <div className="page-loading" />
+      ) : query.error && !query.data ? (
+        <LoadError error={query.error} onRetry={query.refetch} busy={query.isFetching} />
       ) : comics.length ? (
         <Grid>
           {comics.map((c) => (

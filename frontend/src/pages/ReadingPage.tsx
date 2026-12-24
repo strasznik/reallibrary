@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, type Library } from "../api";
 import { Cover } from "../components/Cards";
+import { LoadError } from "../components/LoadError";
 import { Confirm } from "../components/Modal";
 import { SavedViewsList } from "../components/SavedViews";
 import { useShelfRefresh, useShelves } from "../components/Shelves";
@@ -233,7 +234,7 @@ export default function ReadingPage() {
   const thisYear = new Date().getFullYear();
   const year = Number(params.get("year")) || thisYear;
   const kind = params.get("kind") || "book";
-  const { data: stats } = useQuery({
+  const { data: stats, error, refetch, isFetching } = useQuery({
     queryKey: ["reading-stats", year, kind],
     queryFn: () => api.get<ReadingStats>(`/reading/stats?year=${year}&kind=${kind}`),
   });
@@ -275,7 +276,9 @@ export default function ReadingPage() {
           ))}
         </div>
       </div>
-      {!stats ? (
+      {error && !stats ? (
+        <LoadError error={error} onRetry={refetch} busy={isFetching} />
+      ) : !stats ? (
         <div className="page-loading" />
       ) : (
         <div className="reading-grid">

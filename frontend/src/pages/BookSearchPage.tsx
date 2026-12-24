@@ -6,6 +6,7 @@ import { Link, useSearchParams } from "react-router";
 import { api } from "../api";
 import { useUser } from "../App";
 import { Cover, Empty } from "../components/Cards";
+import { LoadError } from "../components/LoadError";
 import SearchBox from "../components/SearchBox";
 import { useRun } from "../components/Toast";
 import { t } from "../i18n";
@@ -22,7 +23,7 @@ export default function BookSearchPage() {
     queryKey: ["fulltext-status"],
     queryFn: () => api.get<IndexStatus>("/fulltext/status"),
   });
-  const { data: found, isFetching } = useQuery({
+  const { data: found, isFetching, error, refetch: searchAgain } = useQuery({
     queryKey: ["fulltext", q],
     queryFn: () => api.get<SearchAnswer>(`/fulltext?q=${encodeURIComponent(q)}`),
     enabled: !!q,
@@ -73,7 +74,9 @@ export default function BookSearchPage() {
       <p className="muted small">
         {t("EPUB and PDF books. Diacritics do not matter (“zolw” finds “żółw”), a word also finds its longer forms (“kot” finds “kota”); put words in quotes for an exact phrase.")}
       </p>
-      {!q ? null : !found ? (
+      {!q ? null : error && !found ? (
+        <LoadError error={error} onRetry={searchAgain} busy={isFetching} />
+      ) : !found ? (
         <div className="page-loading" />
       ) : found.books.length === 0 ? (
         <Empty>{isFetching ? t("Searching…") : t("Nothing found.")}</Empty>
