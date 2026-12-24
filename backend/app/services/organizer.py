@@ -1812,6 +1812,16 @@ def accept_target(db: Session, item: OrganizeItem, comic: Comic) -> tuple[str, i
     return label_target(run_label(groups.get(comic.id)))
 
 
+def restore_marks(item: OrganizeItem, changes: dict, before: list[str]) -> None:
+    """An undo of the AI's edit: the marks ("the user typed this") of the fields it put back are again those from
+    ``before``; the marks of everything else, what the user typed since included, stay."""
+    own = set()
+    for key in changes:
+        own |= {"publisher": {"publisher", AI_PUBLISHER, "publisher_web"}, "year": {"year", YEAR_AI},
+                "run_year": {"run_year", RUN_OWN}, BOOK_TYPE_AI: {"book_type", BOOK_TYPE_AI}}.get(key, {key})
+    item.edited_json = json.dumps(sorted((edited_now(item) - own) | (set(before) & own)))
+
+
 def _forget_reason(item: OrganizeItem) -> None:
     """The user changed the proposal: why its accept failed before is history."""
     if item.status == "error":

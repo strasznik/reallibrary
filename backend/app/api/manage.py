@@ -821,6 +821,7 @@ def frame_ai_split(suggestion_id: PathId, db: Session = Depends(get_db), user: U
     by_id = {it.id: it for it, _ in members}
     errors: list[str] = []
     actions = []
+    wrote: dict[int, dict] = {}
     for item_id, change in planned.items():
         item = by_id[item_id]
         try:
@@ -829,13 +830,14 @@ def frame_ai_split(suggestion_id: PathId, db: Session = Depends(get_db), user: U
         except HTTPException as exc:
             errors.append(f"{item.comic.file_name}: {exc.detail}")
             continue
+        wrote[item_id] = change
         actions.append(dump_actions.record(db, dump_actions.EDIT, item.comic_id, item.id,
                                            {"changes": change, "alone": True}))
-    before = ai_frames.before_split(members, planned)
+    before = ai_frames.before_split(members, wrote)
     row = db.get(AiFrameSuggestion, suggestion_id)
     row.status, row.decided_at = "split", utcnow()
     payload = json.loads(row.payload_json or "{}")
-    payload["_split"] = {"before": before, "by": user.username, "series": members[0][0].series if members else None}
+    payload["_split"] = {"before": before, "planned": wrote, "by": user.username, "series": members[0][0].series if members else None}
     row.payload_json = json.dumps(payload, ensure_ascii=False)
     db.commit()
     applied, failures = dump_actions.run_many_now_or_queue(db, actions) if actions else (True, {})
@@ -860,7 +862,7 @@ def frame_ai_undo_split(suggestion_id: PathId, db: Session = Depends(get_db), us
     payload = json.loads(row.payload_json or "{}")
     before = (payload.get("_split") or {}).get("before") or {}
     # 0.45: the user's own edit marks as they were before the split travel with each stored edit, so they come
-    # back also when the edit waits for the Dump lock (the dump_actions job)
+    # back also when the edit waits for the Dump lock (the dump_actions job; ``organizer.restore_marks``)
     action_of = {i: dump_actions.record(db, dump_actions.EDIT, db.get(OrganizeItem, i).comic_id, i,
                                         {"changes": change, "alone": True}
                                         | ({"edited": sorted((before.get(str(i)) or {}).get("edited") or [])}

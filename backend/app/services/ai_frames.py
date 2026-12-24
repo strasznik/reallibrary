@@ -1157,8 +1157,8 @@ def before_split(members: list[tuple[OrganizeItem, Comic]], planned: dict[int, d
 
 
 def undo_changes(db: Session, row: AiFrameSuggestion) -> dict[int, dict]:
-    """The edits that put the files of an applied split back (only files still waiting in the Dump, whose series
-    and start year are still the split's)."""
+    """The edits that put the files of an applied split back: only files still waiting in the Dump, and only what is
+    still the split's (a series or a start year the user typed since stays)."""
     from .run_info import dumps
 
     payload = json.loads(row.payload_json or "{}")
@@ -1170,13 +1170,18 @@ def undo_changes(db: Session, row: AiFrameSuggestion) -> dict[int, dict]:
         item = db.get(OrganizeItem, int(sid))
         if item is None or item.status in ("queued", "applied", "trashed"):
             continue
+        # (a split applied by an older version did not keep what it wrote: put back whole)
+        wrote = (split.get("planned") or {}).get(sid, {}) if "planned" in split else None
         change = {}
-        if item.series != old.get("series"):
+        if item.series != old.get("series") and (wrote is None or item.series == wrote.get("series")):
             change["series"] = old.get("series")
-        if item.run_year != old.get("run_year"):
-            change["run_year"] = old.get("run_year")
-        if item.run_info_json != dumps(old.get("run_info")):
-            change[RUN_INFO] = old.get("run_info")
+        if wrote is None or item.run_year == wrote.get("run_year", old.get("run_year")):
+            if item.run_year != old.get("run_year"):
+                change["run_year"] = old.get("run_year")
+            elif wrote and RUN_OWN in wrote:
+                change[RUN_OWN] = RUN_OWN in (old.get("edited") or [])
+            if item.run_info_json != dumps(old.get("run_info")):
+                change[RUN_INFO] = old.get("run_info")
         if change:
             out[item.id] = change
     return out
