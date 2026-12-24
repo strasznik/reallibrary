@@ -17,6 +17,7 @@
  "front_cover": ["front", "cover", "folder", "poster", "artwork", "okładka", "przód", "vorderseite", "couverture", "portada", "copertina", "capa", "albumart", "albumartlarge", "large"],
  "back_cover": ["back", "rear", "inlay", "inside", "booklet", "spine", "label", "tył", "tylna", "rückseite", "dos", "traseira", "contraportada", "logo", "banner", "fanart", "tracklist", "spectrogram", "thumb", "small"],
  "episode": ["episode", "episodes", "ep", "epizod", "odcinek", "odc", "folge", "épisode", "episodio", "episódio", "puntata", "avsnitt", "aflevering", "afl", "minisode", "выпуск", "эпизод"],
+ "bonus_episode": ["bonus", "bonusowy", "bonusfolge"],
  "season": ["season", "sezon", "staffel", "saison", "temporada", "stagione", "säsong", "seizoen", "сезон"],
  "first_episode": ["trailer", "teaser", "zwiastun", "zapowiedź", "pilot", "intro"]
 }

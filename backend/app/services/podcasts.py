@@ -9,9 +9,10 @@ podcast per subfolder); files lying loose at the top of the library or of ``Dump
 are left alone. The app downloads nothing: the user puts the files in (a folder, the Dump, an upload on the podcast's
 page).
 
-Episode order (``order_episodes``, the same idea as the video lessons' automatic order): by the date in the names or
-tags when every episode has one, else by the episode number when every episode has one, else by name when the names
-carry numbers, else by the files' dates. ``idx`` 0 is the oldest; each user picks newest or oldest first per podcast.
+Episode dates, numbers and order come from the names and tags (services/podcast_names.py): by date, else by episode
+number, else by name, else by the files' dates; an episode without a date or number (a trailer, a bonus) finds its
+place among the others. ``idx`` 0 is the oldest; each user picks newest or oldest first per podcast. A season or year
+folder inside a show ("Season 1", "2023") is a podcast of its own, named after the show too (``folder_title``).
 
 "Extract the audio" (``run_extract``, the media lane, the user's request only): ffmpeg writes the video's first audio
 stream into a hidden temp file next to the video - copied as it is when the codec lives in a plain audio file
@@ -38,7 +39,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -56,7 +57,8 @@ from ..models import (
     TrashItem,
     utcnow,
 )
-from . import audiobooks, videos
+from . import audio_names, audiobooks, code_pages, podcast_names, videos
+from .podcast_names import date_in, number_in, order_episodes, title_from_name
 
 log = logging.getLogger(__name__)
 
@@ -275,11 +277,7 @@ def _cover_image(unit: Unit) -> Stat | None:
     pictures = [i for i in unit.images if i[0].stem.casefold() not in keys]  # an episode's own picture is no cover
     if not pictures:
         return None
-    for stem in COVER_STEMS:
-        for p, st in pictures:
-            if p.stem.lower() == stem or p.stem.lower().startswith(stem + " "):
-                return p, st
-    return max(pictures, key=lambda i: i[1].st_size)
+    return min(pictures, key=lambda i: audio_names.cover_rank(i, COVER_STEMS, unit.path.name))
 
 
 def unit_stamp(unit: Unit) -> str:
@@ -294,57 +292,7 @@ def unit_stamp(unit: Unit) -> str:
     return h.hexdigest()[:40]
 
 
-# --- names: episode numbers, dates, titles ----------------------------------------------------------------------
-
-_YMD = re.compile(r"(?<!\d)((?:19|20)\d\d)([-._ ]?)(0[1-9]|1[0-2])\2(0[1-9]|[12]\d|3[01])(?!\d)")
-_DMY = re.compile(r"(?<!\d)(0[1-9]|[12]\d|3[01])([-._])(0[1-9]|1[0-2])\2((?:19|20)\d\d)(?!\d)")
-_SXE = re.compile(r"(?i)(?<![a-z])s(\d{1,2})\s*[._-]?\s*e(\d{1,4})(?!\d)")
-_EPISODE = re.compile(r"(?i)(?:^|[\s_\[(.-])(?:episode|ep|odcinek|odc|folge|epizod|no|nr)\.?\s*#?\s*(\d{1,5})(?!\d)")
-_HASH = re.compile(r"#\s*(\d{1,5})(?!\d)")
-_LEADING = re.compile(r"^\s*(\d{1,5})(?=\s*[-–._)\]:]|\s+\D)")
-
-
-def _valid_date(y: str, m: str, d: str) -> str | None:
-    try:
-        return date(int(y), int(m), int(d)).isoformat()
-    except ValueError:
-        return None
-
-
-def date_in(name: str) -> tuple[str | None, str]:
-    """(YYYY-MM-DD, the name without it) from "2024-05-01 Title", "Title 20240501", "01.05.2024 Title"."""
-    for rx, order in ((_YMD, (1, 3, 4)), (_DMY, (4, 3, 1))):
-        m = rx.search(name)
-        if m:
-            found = _valid_date(*(m.group(i) for i in order))
-            if found:
-                rest = (name[:m.start()] + " " + name[m.end():]).strip(" -–_.")
-                return found, re.sub(r"\s+", " ", rest)
-    return None, name
-
-
-def number_in(name: str) -> int | None:
-    """The episode number of a name: "S02E05" (as 2005), "Episode 12", "Ep. 12", "Odcinek 12", "#12", "012 - Title".
-    A date in the name is never read as a number."""
-    _d, name = date_in(name)
-    if m := _SXE.search(name):
-        return int(m.group(1)) * 1000 + int(m.group(2))
-    for rx in (_EPISODE, _HASH, _LEADING):
-        if m := rx.search(name):
-            value = int(m.group(1))
-            if rx is _LEADING and len(m.group(1)) == 4 and 1900 <= value <= 2099:
-                return None  # a year at the start ("2024-13-45 ..." is no date, and no episode 2024 either)
-            return value
-    return None
-
-
-def title_from_name(stem: str) -> str:
-    """A file name as an episode title: underscores as spaces, a date (shown on its own) taken out."""
-    raw = re.sub(r"\s+", " ", stem.replace("_", " ")).strip()
-    _d, rest = date_in(raw)
-    rest = rest.strip(" -–.")
-    return rest or raw
-
+# --- reading the episodes ------------------------------------------------------------------------------------------
 
 def _tag_number(value: str) -> int | None:
     m = re.match(r"\s*(\d{1,5})", value or "")
@@ -353,7 +301,7 @@ def _tag_number(value: str) -> int | None:
 
 def _tag_date(value: str) -> str | None:
     m = re.match(r"\s*((?:19|20)\d\d)-(\d\d)-(\d\d)", value or "")
-    return _valid_date(*m.groups()) if m else None
+    return podcast_names.valid_date(*m.groups()) if m else None
 
 
 @dataclass
@@ -390,12 +338,12 @@ def _easy_tags(path: Path) -> tuple[str | None, int | None]:
     return _tag_date(first("date")), _tag_number(first("tracknumber"))
 
 
-def read_episode(e: EpisodeFiles, *, want_picture: bool = False) -> Read:
+def read_episode(e: EpisodeFiles, style: podcast_names.Style = podcast_names.PLAIN, *,
+                 want_picture: bool = False) -> Read:
     out = Read()
-    name_date, _rest = date_in(e.key)
-    out.date = name_date
-    out.number = number_in(e.key)
-    out.title = title_from_name(Path(e.key).stem if is_episode(e.key) else e.key)
+    out.date = date_in(e.key, style)[0]
+    out.number = number_in(e.key, style)
+    out.title = title_from_name(Path(e.key).stem if is_episode(e.key) else e.key, style)
     if e.audio is not None:
         info = audiobooks.read_track(e.audio[0], want_picture=want_picture)
         out.audio_duration = info.duration
@@ -412,41 +360,35 @@ def read_episode(e: EpisodeFiles, *, want_picture: bool = False) -> Read:
     return out
 
 
-ORDER_RULES = ("date", "number", "name", "file_date")
-
-
-def order_rule(rows: list[dict]) -> str:
-    """How a podcast's episodes go in time order (see the module text): "date", "number", "name" or "file_date"."""
-    if not rows:
-        return "name"
-    if all(r.get("date") for r in rows):
-        return "date"
-    if all(r.get("number") is not None for r in rows):
-        return "number"
-    if any(videos.has_lesson_number(r["key"]) for r in rows):
-        return "name"
-    return "file_date"
-
-
-def order_episodes(rows: list[dict]) -> tuple[list[dict], str]:
-    """``rows`` ({"key", "date", "number", "mtime"}) oldest first, and the rule used."""
-    from .filename_parser import natural_key
-
-    rule = order_rule(rows)
-    name = lambda r: natural_key(r["key"])
-    if rule == "date":
-        key = lambda r: (r["date"], name(r))
-    elif rule == "number":
-        key = lambda r: (r["number"], name(r))
-    elif rule == "file_date":
-        key = lambda r: (r.get("mtime") or 0, name(r))
-    else:
-        key = name
-    return sorted(rows, key=key), rule
+def _as_read_before(e: EpisodeFiles, prev: PodcastEpisode, style: podcast_names.Style) -> Read:
+    """An unchanged episode without opening its files: its date and number from the name by today's rules, else as
+    stored (from its tags). A stored number that stands in the name was read from there by an earlier rule."""
+    number = number_in(e.key, style)
+    if number is None and prev.number is not None and str(prev.number) not in re.findall(r"[1-9]\d*", e.key):
+        number = prev.number
+    return Read(prev.title, number, date_in(e.key, style)[0] or prev.date, prev.audio_duration, prev.video_duration)
 
 
 def clean_title(text: str) -> str:
     return videos.clean_name(text)
+
+
+def folder_title(p: Podcast, folder: Path) -> str:
+    """The title a podcast gets from its folder: a season or year folder inside a show carries the show's name
+    ("The Ferry Show - 2023", "The Ferry Show - Season 1")."""
+    plain = audiobooks.one_line(clean_title(folder.name)) or folder.name
+    if p.title == plain or p.library is None:
+        return plain  # a podcast the library knows by that name keeps it
+    try:
+        above = len(folder.relative_to(p.library.path).parts) - (2 if p.library.is_dump else 1)
+    except ValueError:
+        return plain
+    seasons: list[str] = []
+    while above > 0 and podcast_names.is_season(folder.name):
+        seasons.insert(0, audiobooks.one_line(folder.name.replace("_", " ")))
+        folder, above = folder.parent, above - 1
+    show = audiobooks.one_line(clean_title(folder.name)) or folder.name
+    return " - ".join([show, *seasons]) if seasons else plain
 
 
 # --- reading a podcast into its row ------------------------------------------------------------------------------
@@ -472,7 +414,10 @@ def read_unit(unit: Unit, old: dict[str, PodcastEpisode]) -> tuple[list[dict], d
     folder has none."""
     want_picture = _cover_image(unit) is None
     picture, artist = None, ""
+    style = podcast_names.style_of([e.key for e in unit.episodes])
     rows: list[dict] = []
+    fresh: list[dict] = []  # the rows of files opened now
+    stored: list[str] = []
     for e in unit.episodes:
         prev = old.get(e.key)
         same = prev is not None and all(
@@ -481,9 +426,10 @@ def read_unit(unit: Unit, old: dict[str, PodcastEpisode]) -> tuple[list[dict], d
             for f, rel, size, mtime in ((e.audio, prev.audio_rel, prev.audio_size, prev.audio_mtime),
                                         (e.video, prev.video_rel, prev.video_size, prev.video_mtime)))
         if same and not (want_picture and picture is None and e.audio is not None):
-            r = Read(prev.title, prev.number, prev.date, prev.audio_duration, prev.video_duration)
+            r = _as_read_before(e, prev, style)
+            stored.append(prev.title)
         else:
-            r = read_episode(e, want_picture=want_picture and picture is None)
+            r, same = read_episode(e, style, want_picture=want_picture and picture is None), False
             if r.picture and picture is None:
                 picture = r.picture
             if r.artist and not artist:
@@ -498,6 +444,12 @@ def read_unit(unit: Unit, old: dict[str, PodcastEpisode]) -> tuple[list[dict], d
             "video_rel": e.video[0].name if e.video else None, "video_size": e.video[1].st_size if e.video else 0,
             "video_mtime": e.video[1].st_mtime if e.video else 0.0, "video_duration": r.video_duration,
         })
+        if not same:
+            fresh.append(rows[-1])
+    # one tagger wrote them all: the stored titles are evidence for the new ones, and stay as they are
+    artist, *good = code_pages.repair([artist, *(r["title"] for r in fresh), *stored])
+    for r, title in zip(fresh, good):
+        r["title"] = title
     rows, rule = order_episodes(rows)
     return rows, {"artist": artist, "picture": picture, "rule": rule}
 
@@ -505,7 +457,7 @@ def read_unit(unit: Unit, old: dict[str, PodcastEpisode]) -> tuple[list[dict], d
 def apply_read(p: Podcast, unit: Unit, rows: list[dict], extra: dict) -> None:
     keep = locked(p)
     if "title" not in keep:
-        p.title = audiobooks.one_line(clean_title(unit.path.name)) or unit.path.name
+        p.title = folder_title(p, unit.path)
     if "author" not in keep and extra.get("artist"):
         p.author = audiobooks.one_line(extra["artist"]) or None
     p.episodes[:] = []
