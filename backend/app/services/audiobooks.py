@@ -1525,6 +1525,10 @@ class Move:
     files: list[str] = field(default_factory=list)  # what was moved, relative to ``target`` (a folder target)
     journal: Path | None = None
     kind: str = "audiobook"  # whose move: the journal folder "<kind>-moves" and the id key "<kind>_id"
+    # the app's own files that make one audiobook of several (``PARTS_FILE``): there only with the rows that say so.
+    # ``made`` goes again on an undo, ``drop`` goes on ``finish`` (both also after a crash)
+    made: list[Path] = field(default_factory=list)
+    drop: list[Path] = field(default_factory=list)
 
     def write_journal(self, audiobook_id: int | None) -> None:
         from . import atomic
@@ -1534,16 +1538,17 @@ class Move:
         self.journal = folder / f"{int(time.time() * 1000)}-{secrets.token_hex(4)}.json"
         atomic.write_bytes(self.journal, json.dumps({
             f"{self.kind}_id": audiobook_id, "target": str(self.target), "claimed": [str(c) for c in self.claimed],
+            "made": [str(p) for p in self.made], "drop": [str(p) for p in self.drop],
             "plan": [[str(a), str(b)] for a, b in self.plan]}, ensure_ascii=False).encode("utf-8"), fsync=True)
 
-    def _keep_journal(self, stuck: list[tuple[Path, Path]]) -> None:
-        """An undo that could not put every file back: the journal stays (a move of one file gets one now), so a later
-        scan or start puts them back."""
+    def _keep_journal(self, stuck: list[tuple[Path, Path]], forward: bool = False) -> None:
+        """An undo that could not put every file back (``forward``: a finished move whose ``drop`` would not go): the
+        journal stays (a move of one file gets one now), so a later scan or start does it."""
         try:
             if self.journal is None:
                 self.plan = stuck
                 self.write_journal(None)
-            _write_journal(self.journal, json.loads(self.journal.read_text(encoding="utf-8")) | {"forward": False})
+            _write_journal(self.journal, json.loads(self.journal.read_text(encoding="utf-8")) | {"forward": forward})
         except (OSError, ValueError) as exc:
             log.error("Audiobook move: no record of the files that could not go back: %s", exc)
         if self.journal is not None:
@@ -1568,17 +1573,36 @@ class Move:
                 log.error("Audiobook move: %s could not go back to %s: %s", dest, src, exc)
                 stuck.append((src, dest))
         self.done = []
+        stuck += _unlink_all(self.made)
         for folder in sorted(self.claimed, key=lambda p: -len(str(p))):
             _prune(folder)
         if stuck:
             self._keep_journal(stuck)
         else:
-            self.finish()
+            self._forget_journal()
 
     def finish(self) -> None:
+        if stuck := _unlink_all(self.drop):
+            self._keep_journal(stuck, forward=True)
+        else:
+            self._forget_journal()
+
+    def _forget_journal(self) -> None:
         if self.journal is not None:
             self.journal.unlink(missing_ok=True)
             self.journal = None
+
+
+def _unlink_all(paths: Iterable[Path]) -> list[tuple[Path, Path]]:
+    """Deletes these files of the app; those that would not go, as steps that are left."""
+    left = []
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            log.error("Audiobook move: %s would not go: %s", path, exc)
+            left.append((path, path))
+    return left
 
 
 def _make_parents(folder: Path) -> list[Path]:
@@ -1760,6 +1784,8 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
                 log.log(logging.ERROR if start else logging.DEBUG, "Audiobook move recovery: %s -> %s failed: %s",
                         src, dest, exc)
         left.append((src, dest))
+    own = [Path(p) for p in data.get("drop" if forward else "made") or []]
+    left += [(p, p) for p in own if not there(p) and _away(db, p)] + _unlink_all(own)
     if not forward:
         for folder in sorted((Path(c) for c in data.get("claimed") or []), key=lambda p: -len(str(p))):
             _prune(folder)

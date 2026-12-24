@@ -12,8 +12,10 @@ How a merge works:
   title/author) and becomes ONE folder audiobook; its tracks are the parts' tracks ("1/01.mp3", ...), part by part.
 * MOVED: any other choice (unrelated folders, loose files, a few of a folder's audiobooks). A new folder named after
   the result is claimed in the intake folder (" (n)" when taken), each part moves into it as a subfolder (a folder
-  whole, a loose file into a subfolder of its stem): one ``audiobooks.Move`` with a journal, never over anything,
-  undone on any failure; then the same marker.
+  whole, a loose file into a subfolder of its stem), never over anything; then the same marker.
+
+Both are one ``audiobooks.Move`` with a journal, undone on any failure. The marker belongs to it: after a crash it is
+there only when the merge reached the database (and gone only when a split did).
 
 The first part's row is kept (its id, listening positions and links); the other parts' rows go, their positions and
 links carried over (``_carry_progress``, ``_carry_links``). Tracks already read are not opened again (only the first
@@ -345,27 +347,24 @@ def merge(db: Session, ids: list[int], *, title: str, author: str | None = None,
     old = _old_tracks(p)
     data = _marker_data(p, from_place=p.mode == "moved")
     db.commit()  # nothing open while files move
-    move = None
-    if p.mode == "in_place":
-        folder = p.folder
-    else:
+    folder, steps = p.folder, []
+    if p.mode == "moved":
         folder = ab._claim(p.folder, db)
-        steps = []
         for x in p.parts:
             if x.unit.is_folder:
                 steps.append((x.src, folder / x.name))
             else:  # a loose file into a subfolder of its own, with whatever belongs to it (``own_files``)
                 steps += [(f, folder / x.name / f.name) for f in ab.own_files(x.unit)]
-        move = ab.Move(folder, steps, claimed=[folder], kind="audiobook")
-        try:
-            move.write_journal(kept.id)
-        except BaseException:
-            move.undo()  # nothing moved yet: only the claimed folder goes
-            raise
-        move.run()  # a failure moves back what moved and removes the claimed folder
-    marker = None
+    # nothing moves in place, but a parts file without the merged row would make a new audiobook of the folder
+    move = ab.Move(folder, steps, claimed=[folder] if p.mode == "moved" else [], made=[folder / ab.PARTS_FILE])
     try:
-        marker = _write_marker(folder, data)
+        move.write_journal(kept.id)
+    except BaseException:
+        move.undo()  # nothing moved yet: only the claimed folder goes
+        raise
+    move.run()  # a failure moves back what moved and removes the claimed folder
+    try:
+        _write_marker(folder, data)
         unit = ab.unit_at(folder, True, Known(db))
         if unit is None or [d.name for d in unit.parts] != [x.name for x in p.parts]:
             raise MergeError("The parts are not where the merge put them: nothing was changed")
@@ -385,13 +384,9 @@ def merge(db: Session, ids: list[int], *, title: str, author: str | None = None,
         db.commit()
     except BaseException:
         db.rollback()
-        if marker is not None:
-            marker.unlink(missing_ok=True)
-        if move is not None:
-            move.undo()
+        move.undo()
         raise
-    if move is not None:
-        move.finish()
+    move.finish()
     for x in p.parts:
         dest = folder / x.name if x.unit.is_folder else folder / x.name / x.src.name
         audit.record("audiobook merge", None, x.src.name, x.src, dest, audiobook=kept.id)  # one line per part
@@ -459,25 +454,20 @@ def split(db: Session, a: Audiobook) -> list[Audiobook]:
                   p.completed, p.updated_at, p.completed_at) for p in progress]
     added_at = a.added_at
     db.commit()
-    move = None
-    marker = folder / ab.PARTS_FILE
-    marker_bytes = marker.read_bytes()
-    if steps:
-        made = []
-        for _src, dest in steps:
-            made += ab._make_parents(dest.parent)
-        # the journal names the first part's place: the row points there once the split is committed
-        move = ab.Move(places[0][1], steps, claimed=made, kind="audiobook")
-        try:
-            move.write_journal(a.id)
-        except BaseException:
-            move.undo()
-            raise
-        move.run()
+    claimed = []
+    for _src, dest in steps:
+        claimed += ab._make_parents(dest.parent)
+    # the journal names the first part's place: the row points there once the split is committed, then the parts file goes
+    move = ab.Move(places[0][1], steps, claimed=claimed, drop=[folder / ab.PARTS_FILE])
+    try:
+        move.write_journal(a.id)
+    except BaseException:
+        move.undo()
+        raise
+    move.run()
     rows: list[Audiobook] = []
     covers: list[bytes | None] = []
     try:
-        marker.unlink()
         known = Known(db)
         for i, (name, place, is_folder) in enumerate(places):
             old = {rel.split("/", 1)[1]: t for rel, t in merged_tracks if rel.split("/", 1)[0] == name}
@@ -522,18 +512,10 @@ def split(db: Session, a: Audiobook) -> list[Audiobook]:
         db.commit()
     except BaseException:
         db.rollback()
-        if move is not None:
-            move.undo()  # the parts back into the merged folder
-        if not marker.exists():
-            from . import atomic
-
-            try:
-                atomic.write_bytes(marker, marker_bytes, fsync=True)
-            except OSError as exc:
-                log.error("Audiobook split: the parts file of %s could not be put back: %s", folder, exc)
+        move.undo()  # the parts back into the merged folder
         raise
-    if move is not None:
-        move.finish()
+    move.finish()
+    if steps:
         ab._prune(folder)  # the merged folder, when nothing else is left in it
     for (name, place, _f), row in zip(places, rows):
         audit.record("audiobook split", None, name, folder / name, place, audiobook=row.id)
