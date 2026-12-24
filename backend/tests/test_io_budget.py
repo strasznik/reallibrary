@@ -39,9 +39,9 @@ def test_solid_archive_is_decompressed_once_for_many_pages(tmp_path, monkeypatch
     calls = []
     original = archive.SevenZipContainer.extract_pages
 
-    def counted(self, dest, names, on_progress=None):
+    def counted(self, dest, names, on_progress=None, damaged=None):
         calls.append(list(names))
-        return original(self, dest, names, on_progress)
+        return original(self, dest, names, on_progress, damaged)
 
     monkeypatch.setattr(archive.SevenZipContainer, "extract_pages", counted)
     with archive.open_container(path) as container:

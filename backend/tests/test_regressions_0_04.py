@@ -421,7 +421,7 @@ def test_a_new_rar_gives_its_comicinfo_and_cover_in_one_pass(libs, monkeypatch):
             passes.append([name])
             return super().read(name)
 
-        def read_many(self, names):
+        def read_many(self, names, damaged=None):
             passes.append(list(names))
             return {n: archive.ZipContainer.read(self, n) for n in names}
 

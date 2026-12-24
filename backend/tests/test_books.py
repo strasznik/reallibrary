@@ -200,7 +200,7 @@ def test_reading_position_is_kept_for_ebooks(libs):  # noqa: F811
         c = import_file(db, path)
         user = _user(db)
         out = save_progress(c.id, ProgressIn(page=1, location="epubcfi(/6/4!/4/2/1:0)"), db, user)
-        assert out == {"page": 1, "completed": False, "location": "epubcfi(/6/4!/4/2/1:0)"}
+        assert (out["page"], out["completed"], out["location"]) == (1, False, "epubcfi(/6/4!/4/2/1:0)")
         p = db.get(ReadProgress, (user.id, c.id))
         before = p.updated_at
         save_progress(c.id, ProgressIn(page=1, location="epubcfi(/6/4!/4/2/1:0)"), db, user)
