@@ -14,7 +14,6 @@ import logging
 import re
 import shutil
 import tempfile
-from dataclasses import asdict
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageOps
@@ -45,13 +44,13 @@ def parse_collected(text: str, own: str = "") -> tuple[list[IssueRange], str | N
 
 
 def own_name(comic) -> str:
-    """The names a comic goes by: its real list usually repeats one of them."""
-    return " ".join(x for x in (comic.series_name, comic.edition_line, comic.title, comic.file_name,
+    """The names a comic goes by, a line each: its real list usually repeats one of them."""
+    return "\n".join(x for x in (comic.series_name, comic.edition_line, comic.title, comic.file_name,
                                 comic.original_name) if x)
 
 
 def ranges_to_json(ranges: list[IssueRange]) -> list[dict]:
-    return [asdict(r) | {"label": r.label()} for r in ranges]
+    return [{"title": r.title, "start": r.start, "end": r.end, "year": r.year, "label": r.label()} for r in ranges]
 
 
 # --- OCR ---------------------------------------------------------------------
@@ -116,7 +115,7 @@ def _read_closely(data: bytes, langs: str, own: str, seen: list[str] | None) -> 
         if seen is not None:
             seen.append(text)
         got = collected_text.read(text, own)
-        if got.score > best.score:
+        if got.rank > best.rank:
             best = got
         if best.score >= collected_text.CERTAIN:
             break
@@ -160,7 +159,7 @@ def find_in_file(path: Path, page_names: list[str], page_count: int, langs: str,
             texts = [pdf.page_text(i) for i in pages]
         if seen is not None:
             seen.extend(texts)
-        got = max((collected_text.read(t, own) for t in texts), key=lambda r: r.score, default=Reading())
+        got = max((collected_text.read(t, own) for t in texts), key=lambda r: r.rank, default=Reading())
         if not got.ranges:
             got = collected_text.read("\n".join(texts), own)
         if got.ranges:
@@ -195,7 +194,7 @@ def find_in_file(path: Path, page_names: list[str], page_count: int, langs: str,
             if seen is not None:
                 seen.append(texts[i])
             got = collected_text.read(texts[i], own)
-            if got.score > best.score:
+            if got.rank > best.rank:
                 best = got
             if best.score >= collected_text.CERTAIN:
                 break
@@ -209,7 +208,7 @@ def find_in_file(path: Path, page_names: list[str], page_count: int, langs: str,
                 except Exception as exc:  # noqa: BLE001 - a corrupt page, as above
                     log.debug("Close OCR failed for %s page %s: %s", path, i, exc)
                     continue
-                if got.score > best.score:
+                if got.rank > best.rank:
                     best = got
                 if best.score >= collected_text.CERTAIN:
                     break

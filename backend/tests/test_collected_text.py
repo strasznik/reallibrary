@@ -6,7 +6,14 @@ import pytest
 from PIL import Image
 
 from app.services import collected
-from app.services.collected_text import ACCEPT, CERTAIN, IssueRange, ranges_in, read
+from app.services.collected_text import (
+    ACCEPT,
+    CERTAIN,
+    IssueRange,
+    Reading,
+    ranges_in,
+    read,
+)
 
 
 def got(text, own=""):
@@ -112,6 +119,149 @@ def test_two_columns_read_as_one_are_no_certain_list():
     text = "COLLECTING GRAND a surprising horror film featuring several mutant girls from space, __ HERO (2024) #17-21"
     best = read(text, "Grand Hero v03")
     assert [r.title for r in best.ranges] == ["Hero"] and ACCEPT <= best.score < CERTAIN
+
+
+@pytest.mark.parametrize("text, expected", [
+    # titles that follow each other without a comma, on one line or one a line
+    ("Collects Example Prime #1-16 Villain Troopers #1-6", [("Example Prime", "1", "16", None), ("Villain Troopers", "1", "6", None)]),
+    ("Collecting Example Hero (2021) #1-5 Hero: Before the Fall (2022) #1 Sidekick (2023) #1-3",
+     [("Example Hero", "1", "5", 2021), ("Hero: Before the Fall", "1", None, 2022), ("Sidekick", "1", "3", 2023)]),
+    ("Collecting Legacy of Hero #1 Villain and Team Sample #1 Hero Annual #5",
+     [("Legacy of Hero", "1", None, None), ("Villain and Team Sample", "1", None, None), ("Hero Annual", "5", None, None)]),
+    ("Collects\n\nExample Comics #1\n\nHero #0-11, 13-17, 51\n\nHero Annual #3 a\n\nHero & Friend #15-16 va\n\nVillain #2 | ",
+     [("Example Comics", "1", None, None), ("Hero", "0", "11", None), ("Hero", "13", "17", None), ("Hero", "51", None, None),
+      ("Hero Annual", "3", None, None), ("Hero & Friend", "15", "16", None), ("Villain", "2", None, None)]),
+    ("COLLECTING THE EXAMPLE HERO Nos. 11-19 ANNUAL No. 1",
+     [("The Example Hero", "11", "19", None), ("The Example Hero Annual", "1", None, None)]),
+    # numbers without a mark in a list of them
+    ("Originally published in single magazine form in Example Pride 20221, Hero: City Tales 4-6 & 10, Villain 1025 and Hero 1960",
+     [("Example Pride 2022", "1", None, None), ("Hero: City Tales", "4", "6", None), ("Hero: City Tales", "10", None, None),
+      ("Villain", "1025", None, None)]),
+    ("Originally published in single magazine form in Example: Guidebook |, Example: Crisis \\, Example: Origin 1",
+     [("Example: Guidebook", "1", None, None), ("Example: Crisis", "1", None, None), ("Example: Origin", "1", None, None)]),
+    ("Collecting Example Hero (1963) #4, #363 and 4415", [("Example Hero", "4", None, 1963), ("Example Hero", "363", None, 1963),
+                                                         ("Example Hero", "415", None, 1963)]),
+    # a year after "Annual" is no issue
+    ("Collecting Example Hero #1-5, Hero & Friend Annual '98, Hero Annual 99", [("Example Hero", "1", "5", None)]),
+    # damaged numbers
+    ("Originally published as EXAMPLE PALACE issues #-3.", [("Example Palace", "1", "3", None)]),
+    ("COLLECTING EXAMPLE TEAM (1991) #62-64 AND #-7", [("Example Team", "62", "64", 1991), ("Example Team", "-1", None, 1991)]),
+    ("COLLECTING EXAMPLE TEAM (1991) 341-350 AND 4-1, HERO #2",
+     [("Example Team", "341", "350", 1991), ("Example Team", "-1", None, 1991), ("Hero", "2", None, None)]),
+    ("Collecting Example Hero (2003) +56 and #62-65", [("Example Hero", "56", None, 2003), ("Example Hero", "62", "65", 2003)]),
+    ("collects issues #1] through #4 of the Some Press Comics series Example 2077: Blackout.", [("Example 2077: Blackout", "1", "4", None)]),
+    ("collects issues #1—-#9 of the Some Press comic-book series Example Gods: Shadows, and #1-#8 of Example Gods: The Storm.",
+     [("Example Gods: Shadows", "1", "9", None), ("Example Gods: The Storm", "1", "8", None)]),
+    # the owners named inside a list, a scrap before a title in capitals, the numbers on the next line
+    (("Originally published in single magazine form as\ns\n\nEXAMPLE No. 1-3.™ & © 2014 Ann Writer & Bob Painter; VILLAIN No. 1-3.™ & © 2015\n"
+      "xy Ann Writer; and HERO No, 1-4. ™ & © 2017 Ann Writer. All rights reserved."),
+     [("Example", "1", "3", None), ("Villain", "1", "3", None), ("Hero", "1", "4", None)]),
+    ("Originally published in single magazine form as EXAMPLE ACADEMY No.\n\n9-12.™ & © 2024 Owner", [("Example Academy", "9", "12", None)]),
+    # numbers in words
+    (("This volume collects issues twenty through twenty-two of the Some Press comic book series Example (published by Some Press); issues\n"
+      "zero through ten of the Some Press comic book series Example: God and the Devil; and issues forty-nine and fifty of Hero Extra."),
+     [("Example", "20", "22", None), ("Example: God and the Devil", "0", "10", None), ("Hero Extra", "49", "50", None)]),
+    ("collects issue one hundred fifty-three of Example Presents", [("Example Presents", "153", None, None)]),
+    ("collects issues one through four of Example: Black, White, & Red; issues 2 and 3 of Hero",
+     [("Example: Black, White, & Red", "1", "4", None), ("Hero", "2", "3", None)]),
+    # a blank line before the number, a full stop after the opening words
+    ("Originally published in single magazine form in EXAMPLE ORIGINS\n\n36, HERO SPECIAL 1, VILLAIN 1-12",
+     [("Example Origins", "36", None, None), ("Hero Special", "1", None, None), ("Villain", "1", "12", None)]),
+    ("Originally published in single magazine form in. Example Hero 795-800. Copyright", [("Example Hero", "795", "800", None)]),
+    # words that lead to a title
+    ("this collection presenting the Some Award-nominated Hero & Friend #1°8.", [("Hero & Friend", "1", "8", None)]),
+    ("Collects the complete Hero: House of Example story from Sample Comics #1047-1058.", [("Sample Comics", "1047", "1058", None)]),
+    ("Collecting stories that originally debuted in Hero: City Tales #7-18.", [("Hero: City Tales", "7", "18", None)]),
+    ("Collects the Some Press Comics series Example: Fading #1-4, the heart-wrenching Hero #96-98 and Tomorrow s Heroes #1",
+     [("Example: Fading", "1", "4", None), ("Hero", "96", "98", None), ("Tomorrow's Heroes", "1", None, None)]),
+    ("Collecting Example Mice from Mars #1-3", [("Example Mice from Mars", "1", "3", None)]),
+    ("Collecting Hero: On Trial #1-3 — by Ann Writer and Bob Painter — plus the classic Villain (1968) #182",
+     [("Hero: On Trial", "1", "3", None), ("Villain", "182", None, 1968)]),
+    ("Collects Hero: Night #0 and Hero: Example parts 1-5 from Sample Presents #28-32",
+     [("Hero: Night", "0", None, None), ("Sample Presents", "28", "32", None)]),
+    ("Collects chapters 12-23 of the digital series.", []),
+    ("COLLECTED HERO (1963) #109 AND VILLAIN #75. ITS COVER USED A MODIFIED VERSION OF VILLAIN #79'S COVER",
+     [("Hero", "109", None, 1963), ("Villain", "75", None, None)]),
+])
+def test_lists_with_more_than_one_title(text, expected):
+    assert got(text) == expected
+
+
+@pytest.mark.parametrize("text, own, expected", [
+    # "and" and a blank line inside the title of the book
+    ("Originally published in single magazine form in Example: Rise and Fall 1-3", "Example - Rise and Fall (2021)",
+     [("Example: Rise and Fall", "1", "3")]),
+    ("Originally published in single magazine form in Example Hero: The Series: Legion\n\nof Cats! 1-6. Copyright",
+     "Example Hero: The Series: Legion of Cats!", [("Example Hero: The Series: Legion of Cats!", "1", "6")]),
+    # letters misread and words lost
+    ("Collecting American Comft #28-34", "American Comet", [("American Comet", "28", "34")]),
+    ("Collecting Gothman Underground #1-9", "Hero: Gotham Underground", [("Gotham Underground", "1", "9")]),
+    ("Collecting Marve/ Example Kids #1-4", "Marvel Example Kids", [("Marvel Example Kids", "1", "4")]),
+    ("Collecting Example-Gir! (1998) #16-32", "Example-Girl", [("Example-Girl", "16", "32")]),
+    ("Collecting Legends the Dark Example #11-13", "Hero - Legends of the Dark Example", [("Legends of the Dark Example", "11", "13")]),
+    ("Collecting W.E.B. of Example (2021) #1-5", "W.E.B. of Example", [("W.E.B. of Example", "1", "5")]),
+    ("of the American dream. Collects 7\n\nCountry - The Glass House #1-6 and The", "Example Tales - A Far Country - The Glass House",
+     [("Example Tales: A Far Country: The Glass House", "1", "6")]),
+    ("this collection includes stories from\n\nape p Pionped Laughing #1-6.", "The Example Who Kept Laughing",
+     [("The Example Who Kept Laughing", "1", "6")]),
+    ("Originally published in single magazine form as EXAMPLE:\n\nHM HOUSE FALLING No. 1:3. All rights", "Example - House Falling",
+     [("Example: House Falling", "1", "3")]),
+    ("Collecting artists, Somebody in Example/Hero: Bad Sanity 1-8", "Example - Hero - Bad Sanity", [("Example/Hero: Bad Sanity", "1", "8")]),
+    # ... but another title stays another title
+    ("Collecting Example Men #1-4", "Example Man", [("Example Men", "1", "4")]),
+    ("Collecting Hero Girls #1-4", "Hero Girl", [("Hero Girls", "1", "4")]),
+    ("Collecting Catwatch: Haunted #1-4", "Batwatch - Haunted", [("Catwatch: Haunted", "1", "4")]),
+    ("Collecting Spider-Example #1-4", "Ultimate Spider-Example", [("Spider-Example", "1", "4")]),
+    ("Collecting The Glass House #1-6", "Example Tales - The Glass House", [("The Glass House", "1", "6")]),
+    ("Collecting Phases of Example #1-4", "Phases Of The Example", [("Phases of Example", "1", "4")]),
+])
+def test_the_books_name_mends_a_title(text, own, expected):
+    assert [(r.title, r.start, r.end) for r in read(text, own).ranges] == expected
+
+
+@pytest.mark.parametrize("text, own, title", [
+    ("Collects issues 13-26 of Ann Writer and Bob Painter's award-winning SAMPLE series", "Example Hero - Book 02 (2010)", "Example Hero"),
+    ("HERO: EXAMPLE\nUNLIMITED (collecting issues #26-38).", "Example Hero v04 - Unlimited", "Example Hero"),
+    ("COLLECTS #1-37, SIDEKICK KILLS EVERYBODY, SIDEKICK: ZONE #1-6", "Example Hero by Ann Writer Omnibus", "Example Hero"),
+])
+def test_a_list_without_a_title_is_of_the_books_own(text, own, title):
+    first = read(text, own).ranges[0]
+    assert (first.title, first.guessed) == (title, True)
+    assert got(text) == [] or not got(text)[0][0].startswith("Example")  # without a name there is none to give
+
+
+def test_all_issues_of_the_books_own_series():
+    ranges = read("collects the original four-issue Prestige series and includes a new afterword", "Hero - The Night (2026)").ranges
+    assert [(r.title, r.start, r.end, r.guessed) for r in ranges] == [("Hero: The Night", "1", "4", True)]
+
+
+def test_the_books_own_words_before_a_library_record():
+    text = ("This volume collects issues #20-22 of Example Tales.\n\nLCCN 2020 | Description: Second edition. | Series: Example ; 1 | "
+            "This volume collects issues #1-4 of Example Tales: Red; issues #1-4 of Example Tales: Blue.")
+    assert [(r.title, r.start) for r in read(text, "Example Tales v03").ranges] == [("Example Tales", "20")]
+
+
+def test_of_two_readings_as_good_the_longer_one():
+    one, two = IssueRange("Example", "4"), IssueRange("Example", "1", "4")
+    assert Reading([two, one], None, 4.5).rank > Reading([one], None, 4.5).rank > Reading([two, one], None, 4.0).rank
+
+
+def test_a_series_named_beside_its_numbers():
+    assert [r.title for r in read("Collects Example Saga II, issues #1-#6, featuring art", "Example Saga").ranges] == ["Example Saga II"]
+    assert [r.title for r in read("collects issues 1-4 of the Some Press series, The Example.", "The Example").ranges] == ["The Example"]
+
+
+def test_a_list_guessed_from_the_name_is_not_certain():
+    assert ACCEPT <= read("collecting issues #26-38", "Example Hero").score < CERTAIN
+
+
+def test_the_book_of_another_title_with_a_word_in_common():
+    page = ("DISCOVER MORE\nCollects Example: The Waters #1-#4\nISBN 978-0-00-000001-9 | $24.99 US\n\n"
+            "Collects Example: Blood #1\nISBN 978-0-00-000002-6 | $24.99 US\n\nISBN 978-0-00-000003-3 | $24.99 US")
+    own = "Example - House Falling"
+    assert read(page, own).ranges == []  # a page of other books
+    alone = read("Collects Example: The Waters #1-#4", own)
+    assert ACCEPT <= alone.score < CERTAIN < read("Collects Example: House Falling #1-4", own).score
 
 
 def test_a_typed_list_may_use_any_word():

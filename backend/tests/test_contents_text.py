@@ -150,6 +150,39 @@ def test_what_was_no_list_goes_and_a_doubtful_one_is_compared_with_the_file(shel
     assert comic(kept) == ("found", [("Villain", "4", None)])
 
 
+def test_the_end_of_a_cut_passage_is_looked_up_in_the_file(shelf):
+    """A version kept 400 characters of a passage: read from it alone, a long list would lose its last titles."""
+    titles = [f"Example Hero Part{i:02d} (2011) #1-{i}" for i in range(2, 22)]
+    whole = f"Collecting {', '.join(titles)}. Copyright 2012"
+    cid = found(shelf, shelf["add"]("Example Hero v12.cbz", **old_list(whole[:400])))
+    shelf["pages"] = {"Example Hero v12.cbz": whole}
+    run()
+    assert shelf["asked"] == ["Example Hero v12.cbz"] and len(comic(cid)[1]) == len(titles)
+    shelf["asked"].clear()  # the pages are kept whole now: a later reader needs neither the file nor the passage
+    with session_scope() as db:
+        assert db.get(ContentsText, cid).whole and len(db.get(Comic, cid).collected_raw) == collected_text.SENTENCE
+
+
+def test_a_cut_passage_stays_when_the_file_says_less(shelf):
+    titles = [f"Example Hero Part{i:02d} (2011) #1-{i}" for i in range(2, 22)]
+    cid = found(shelf, shelf["add"]("Example Hero v13.cbz", **old_list(f"Collecting {', '.join(titles)}"[:400])))
+    shelf["pages"] = {"Example Hero v13.cbz": "Collecting Villain #4"}
+    run()
+    assert len(comic(cid)[1]) > 5
+
+
+def test_kept_pages_of_the_file_outweigh_the_passage_an_older_reader_chose(shelf, monkeypatch):
+    shelf["pages"] = {"Example House v01.cbz": "Collects Example: The Waters #1-4\n\nOriginally published as EXAMPLE HOUSE #1-3."}
+    cid = shelf["add"]("Example House v01.cbz")
+    run()
+    with session_scope() as db:
+        c = db.get(Comic, cid)
+        c.collected_raw, c.collected_json = "Collecting Example House Waters (2011) #7-9, #11-12", json.dumps(MISREAD)
+    monkeypatch.setattr(collected_text, "VERSION", collected_text.VERSION + 1)
+    run()
+    assert comic(cid)[1] == [("Example House", "1", "3")]
+
+
 def test_a_users_list_and_other_sources_stay(shelf):
     locked = found(shelf, shelf["add"]("Example Hero v08.cbz", locked_fields_json='["collected"]', **old_list(PRINTED)))
     asked = found(shelf, shelf["add"]("Example Hero v09.cbz", **old_list(PRINTED, source="ai")))

@@ -7,6 +7,11 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Fixes
+- Listy zebranych zeszytów częściej podają właściwe tytuły. Tytuły wydrukowane jeden po drugim bez przecinka zachowują swoje zeszyty, tytuł ucięty na końcu wiersza lub z błędem przejmuje pisownię z nazwy książki, a słowa wokół tytułu („award-winning”, „story from”) nie są już jego częścią.
+- Więcej list jest kompletnych: zeszyty wydrukowane bez „#”, numery zapisane słowami („issues one through four”), dodatkowe zeszyty wymienione za autorami oraz listy, które podają tylko numery własnej serii książki. Strona z reklamą innych książek nie jest już brana za listę tej książki.
+- „Zebrane zeszyty: przeczytaj ponownie” mogło zgubić ostatnie tytuły bardzo długiej listy, bo zachowany był tylko jej początek. Takie książki są czytane jeszcze raz z pliku. Panel administratora → Aktualizacje proponuje to zadanie ponownie: poprawia listy z zachowanych już tekstów, a tylko kilka książek wymaga otwarcia pliku.
+
 ## 1.13 (2026-12-23)
 
 ### Fixes

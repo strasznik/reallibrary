@@ -522,9 +522,12 @@ How a comic gets its run (comic libraries only):
 - **Where the lists come from.** `services/collected_text.py` reads a list from a page's text and scores it; the best
   page of the file wins (`collected.find_in_file`: the PDF text, else OCR of the first and last pages, else the names of
   the pages, else a closer look at three pages in enlarged parts). `services/page_contents.py` reads the names of the
-  pages: "Example Hero 012-003.jpg" is a page of #12. The page texts are kept (`contents_texts`,
-  `services/contents_text.py`): after a change of the reader raise `collected_text.VERSION`, and Admin -> Updates offers
-  the job `contents_reread`, which opens a file only when its texts are not kept yet. OCR takes nearly all of its time:
+  pages: "Example Hero 012-003.jpg" is a page of #12. `services/collected_names.py` compares the titles of a list with
+  the names the book has in the library (`own`): it mends a cut or misspelt title and tells a list of this book from an
+  advert for another. The page texts are kept (`contents_texts`, `services/contents_text.py`): after a change of the
+  reader raise `collected_text.VERSION`, and Admin -> Updates offers the job `contents_reread`, which opens a file only
+  when its texts are not kept yet, or when only a passage is kept and it was cut short (`_is_cut`) or its list is no
+  longer certain. OCR takes nearly all of its time:
   `services/ocr.py` starts tesseract on one thread with a low priority, and an English book is read with English alone.
 - **Fan-made collections** (`services/fan_made.py`, known by a word in the name, nothing stored) are filed in the run they
   reprint like a published book, but their year is no printing's (`Rec.year` is empty), they are numbered apart from the
