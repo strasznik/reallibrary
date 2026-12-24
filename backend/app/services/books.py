@@ -35,7 +35,7 @@ from xml.etree import ElementTree as ET
 from PIL import Image, ImageDraw, ImageFont
 
 from .. import iostats
-from . import images, person_names
+from . import book_xml, images, person_names
 from .archive import MAX_PAGE_BYTES, ArchiveError, check_member_size, zip_read_capped
 
 if TYPE_CHECKING:
@@ -1304,7 +1304,7 @@ def read_epub(path: Path) -> BookInfo:
     with zf:
         names = set(zf.namelist())
         try:
-            container = ET.fromstring(zip_read_capped(zf, "META-INF/container.xml"))  # 0.74: size first
+            container = book_xml.parse(zip_read_capped(zf, "META-INF/container.xml"))  # 0.74: size first
         except (KeyError, ET.ParseError, ArchiveError) as exc:
             raise BookError(f"EPUB without a readable container.xml: {exc}") from exc
         rootfile = container.find(".//c:rootfile", _NS)
@@ -1312,7 +1312,7 @@ def read_epub(path: Path) -> BookInfo:
         if not opf_path or opf_path not in names:
             raise BookError("EPUB without a package document (OPF)")
         try:
-            opf = ET.fromstring(zip_read_capped(zf, opf_path))
+            opf = book_xml.parse(zip_read_capped(zf, opf_path))
         except (ET.ParseError, ArchiveError) as exc:
             raise BookError(f"EPUB package document is broken: {exc}") from exc
         base = PurePosixPath(opf_path).parent

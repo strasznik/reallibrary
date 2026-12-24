@@ -41,6 +41,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
+from . import book_xml
 from .archive import ArchiveError, zip_read_capped
 
 log = logging.getLogger(__name__)
@@ -213,11 +214,11 @@ def measure_epub(path: Path) -> tuple[str | None, dict]:
         names = zf.namelist()
         name_set = set(names)
         try:
-            container = ET.fromstring(zip_read_capped(zf, "META-INF/container.xml"))
+            container = book_xml.parse(zip_read_capped(zf, "META-INF/container.xml"))
             rootfile = container.find(".//c:rootfile", _NS)
             opf_path = rootfile.get("full-path") if rootfile is not None else None
             raw_opf = zip_read_capped(zf, opf_path) if opf_path in name_set else b""
-            opf = ET.fromstring(raw_opf) if raw_opf else None
+            opf = book_xml.parse(raw_opf) if raw_opf else None
         except (KeyError, ET.ParseError, ArchiveError) as exc:
             raise OSError(f"EPUB without a readable package document: {exc}") from exc
         if opf is None:
@@ -267,7 +268,8 @@ def measure_epub(path: Path) -> tuple[str | None, dict]:
             info = zf.getinfo(name)
             if info.file_size > MAX_MEMBER:
                 continue
-            raw = zf.read(info)
+            text = book_xml.decode(zf.read(info))
+            raw = text.encode("utf-8", "replace")
             if not calibre_classes and _CALIBRE_CLASS.search(raw):
                 calibre_classes = True
             if not ocr_marker and _OCR_MARK.search(raw[:4000]):
@@ -278,7 +280,7 @@ def measure_epub(path: Path) -> tuple[str | None, dict]:
                     if text:
                         paragraphs.append(text)
                         total += len(text)
-            text_chars += len(_TAGS.sub("", raw.decode("utf-8", "replace")).strip())
+            text_chars += len(_TAGS.sub("", text).strip())
         if calibre_classes:
             markers.append("calibre_classes")
         sizes = []

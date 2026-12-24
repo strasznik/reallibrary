@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_config
 from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library
+from . import book_xml
 from .archive import ArchiveError, zip_read_capped
 
 log = logging.getLogger(__name__)
@@ -290,12 +291,12 @@ def tidy(text: str) -> str:
 
 
 def xhtml_text(raw: bytes) -> tuple[str, str | None]:
-    parser = _Text()
+    parser, markup = _Text(), book_xml.decode(raw)
     try:
-        parser.feed(raw.decode("utf-8", "replace"))
+        parser.feed(markup)
         parser.close()
     except Exception:  # noqa: BLE001 - html.parser is lenient; a document it still cannot take is plain text
-        return tidy(html.unescape(re.sub(r"<[^<>]+>", " ", raw.decode("utf-8", "replace")))), None
+        return tidy(html.unescape(re.sub(r"<[^<>]+>", " ", markup))), None
     return tidy("".join(parser.parts)), parser.first_heading
 
 
@@ -371,7 +372,7 @@ def _toc_labels(zf: zipfile.ZipFile, opf, base: PurePosixPath, manifest: dict, n
     if nav is not None and full(nav.get("href", ""), base) in names:
         nav_path = full(nav.get("href", ""), base)
         try:
-            raw = zip_read_capped(zf, nav_path).decode("utf-8", "replace")
+            raw = book_xml.decode(zip_read_capped(zf, nav_path))
         except (KeyError, OSError, zipfile.BadZipFile, ArchiveError):
             raw = ""
         for href, text in _nav_links(raw):
@@ -384,7 +385,7 @@ def _toc_labels(zf: zipfile.ZipFile, opf, base: PurePosixPath, manifest: dict, n
         return labels
     ncx_path = full(ncx_item.get("href", ""), base)
     try:
-        ncx = ET.fromstring(zip_read_capped(zf, ncx_path))
+        ncx = book_xml.parse(zip_read_capped(zf, ncx_path))
     except (KeyError, ET.ParseError, OSError, zipfile.BadZipFile, ArchiveError):
         return labels
     for point in ncx.iter(f"{{{_NS['ncx']}}}navPoint"):
@@ -410,10 +411,10 @@ def read_epub(path: Path) -> list[tuple[int, str | None, str]]:
     with zf:
         names = set(zf.namelist())
         try:
-            container = ET.fromstring(zip_read_capped(zf, "META-INF/container.xml"))
+            container = book_xml.parse(zip_read_capped(zf, "META-INF/container.xml"))
             rootfile = container.find(".//c:rootfile", _NS)
             opf_path = rootfile.get("full-path") if rootfile is not None else None
-            opf = ET.fromstring(zip_read_capped(zf, opf_path)) if opf_path in names else None
+            opf = book_xml.parse(zip_read_capped(zf, opf_path)) if opf_path in names else None
         except (KeyError, ET.ParseError, ArchiveError) as exc:
             raise BookError(f"EPUB without a readable package document: {exc}") from exc
         if opf is None:
