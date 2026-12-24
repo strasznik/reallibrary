@@ -76,10 +76,10 @@ def test_a_new_spelling_that_fails_halfway_leaves_the_old_one(tmp_path, monkeypa
     src.write_bytes(b"x")
     real = audiobooks._put
 
-    def fails(a, b):
+    def fails(a, b, along=None):
         if b.name == "Tide Harbor 001.cbz":
             raise OSError(5, "Input/output error")
-        real(a, b)
+        real(a, b, along)
 
     monkeypatch.setattr(audiobooks, "_put", fails)
     with pytest.raises(OSError):
@@ -99,10 +99,10 @@ def test_a_start_after_a_stop_between_two_spellings_gives_the_name_back(tmp_path
     class Killed(BaseException):
         pass
 
-    def killed(a, b):
+    def killed(a, b, along=None):
         if a.name.startswith(safe_move.RESPELL_TEMP):
             raise Killed
-        real(a, b)
+        real(a, b, along)
 
     with monkeypatch.context() as mp:
         mp.setattr(audiobooks, "_put", killed)

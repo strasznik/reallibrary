@@ -13,7 +13,8 @@ the move itself:
 * another file system: a copy into a hidden temp file in the target folder, flushed to disk, then put at the
   final name the same way; the source goes only once the copy is in place and only while it is still the file that
   was copied (``unchanged``, also asked by a library move): a file somebody wrote to meanwhile stays, its copy goes.
-  A disk that refuses the date or the permissions (``keep_stat``) gets the file all the same.
+  A disk that refuses the date or the permissions (``keep_stat``) gets the file all the same;
+* a symlink: a link at the new place that leads to the same file (``_move_link``), never the file itself.
 
 A taken name moves on to "<stem> (n)<ext>" (``unique=True``) or raises FileExistsError (``unique=False``). A name is
 not taken by the file itself: on a disk that ignores upper and lower case (or the Unicode form of a name) "Dc" and "DC"
@@ -344,11 +345,46 @@ def _drop_source(src: Path, before: os.stat_result, copy: Path) -> None:
         raise
 
 
-def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True) -> Path:
+def _link_text(src: Path, dest: Path, along: tuple[Path, Path] | None) -> str:
+    """What the link ``src`` has to say at ``dest`` to lead to the same file."""
+    text = os.readlink(src)
+    if os.path.isabs(text):
+        return text
+    head, name = os.path.split(text)
+    at = Path(os.path.realpath(src.parent / head), name) if name not in ("", ".", "..") \
+        else Path(os.path.realpath(src.parent / text))
+    if along is not None and Path(os.path.realpath(along[0])) in at.parents:
+        return text  # the file it leads to moves with it
+    return os.path.relpath(at, os.path.realpath(dest.parent))
+
+
+def _move_link(src: Path, dest: Path, db, unique: bool, along: tuple[Path, Path] | None) -> Path:
+    """A symlink moves as a link: a new one at ``dest``, then the old one goes. The file it leads to is never touched
+    (nor copied to another disk); a disk that cannot hold links refuses (OSError), the link stays."""
+    text = _link_text(src, dest, along)
+    for candidate in candidates(dest, db, unique=unique):
+        try:
+            os.symlink(text, candidate)
+        except FileExistsError:
+            if not unique:
+                raise
+            continue
+        try:
+            os.unlink(src)
+        except OSError:
+            os.unlink(candidate)
+            raise
+        return candidate
+    raise OSError(f"Cannot find a free file name for {dest}")
+
+
+def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True,
+              along: tuple[Path, Path] | None = None) -> Path:
     """Moves src to dest (creating its folder) without replacing any file; returns where the file went.
     unique: a taken name moves on to "<stem> (n)<ext>"; else FileExistsError. db: names the database gives
     another comic or trash item count as taken too. SourceChanged when the file was written to while it was copied to
-    another disk."""
+    another disk. A symlink still leads to the same file afterwards; ``along``: the folder (from, to) that moves with it,
+    file by file, so a link inside it goes on leading inside it."""
     from .write_guard import guard_write
 
     src, dest = Path(src), Path(dest)
@@ -362,6 +398,8 @@ def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True
         respell(src, dest)
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_symlink():
+        return _move_link(src, dest, db, unique, along)
     temp: Path | None = None
     before: os.stat_result | None = None  # what the source was when it was copied
     source = src

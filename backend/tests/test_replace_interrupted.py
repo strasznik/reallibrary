@@ -128,10 +128,10 @@ def test_a_dump_that_is_not_there_yet_waits(libs, monkeypatch):  # noqa: F811
     _killed_at(monkeypatch, 3, lambda: _replace(shelf, dump))
     real = audiobooks._put
 
-    def put(src, dest):
+    def put(src, dest, along=None):
         if dest == new:
             raise OSError(30, "Read-only file system")
-        real(src, dest)
+        real(src, dest, along)
 
     with monkeypatch.context() as mp:
         mp.setattr(audiobooks, "_put", put)

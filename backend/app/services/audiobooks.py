@@ -1476,8 +1476,9 @@ def _rename_dir(src: Path, dest: Path) -> None:
     os.rename(src, dest)
 
 
-def _put(src: Path, dest: Path) -> None:
-    """One step of a move or of its undo: a file (``safe_move.move_file``, never over anything) or a folder."""
+def _put(src: Path, dest: Path, along: tuple[Path, Path] | None = None) -> None:
+    """One step of a move or of its undo: a file (``safe_move.move_file``, never over anything) or a folder. ``along``:
+    the folders the file moves with (``_folders_of``)."""
     from . import safe_move
     from .write_guard import guard_tree
 
@@ -1490,7 +1491,19 @@ def _put(src: Path, dest: Path) -> None:
         else:
             _rename_dir(src, dest)
     else:
-        safe_move.move_file(src, dest, unique=False)
+        safe_move.move_file(src, dest, unique=False, along=along)
+
+
+def _folders_of(src: Path, dest: Path, target: Path) -> tuple[Path, Path] | None:
+    """The folders (from, to) of a step of the move of a folder to ``target``: ("/a/Old", "/b/New") for
+    "/a/Old/CD 1/01.mp3" on its way to "/b/New/CD 1/01.mp3", or back. None for any other step."""
+    for there, other in ((dest, src), (src, dest)):
+        if target in there.parents:
+            rel = there.relative_to(target).parts
+            if other.parts[-len(rel):] == rel:
+                home = other.parents[len(rel) - 1]
+                return (home, target) if there is dest else (target, home)
+    return None
 
 
 def _prune(folder: Path, stop: Path | None = None) -> None:
@@ -1549,7 +1562,7 @@ class Move:
     def run(self) -> None:
         try:
             for src, dest in self.plan:
-                _put(src, dest)
+                _put(src, dest, _folders_of(src, dest, self.target))
                 self.done.append((src, dest))
         except BaseException:
             self.undo()
@@ -1559,7 +1572,7 @@ class Move:
         stuck = []
         for src, dest in reversed(self.done):
             try:
-                _put(dest, src)
+                _put(dest, src, _folders_of(dest, src, self.target))
             except OSError as exc:
                 log.error("Audiobook move: %s could not go back to %s: %s", dest, src, exc)
                 stuck.append((src, dest))
@@ -1763,7 +1776,7 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
             continue
         if there(src) and not there(dest):
             try:
-                _put(src, dest)
+                _put(src, dest, _folders_of(src, dest, Path(data.get("target") or "/")))
                 continue
             except OSError as exc:
                 log.log(logging.ERROR if start else logging.DEBUG, "Audiobook move recovery: %s -> %s failed: %s",
