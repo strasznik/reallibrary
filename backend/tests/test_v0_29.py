@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app.db import session_scope
 from app.models import Comic, Library, Series, TrashItem, VariantCover
@@ -537,7 +537,15 @@ def test_books_filed_earlier_are_an_update_task(libs, monkeypatch):  # noqa: F81
         old_id = old.id
         assert old_id in upgrades.books_without_ai(db)
     monkeypatch.setattr(jobs, "enqueue", lambda *a, **kw: 1)  # the follow-up only queues (not for later tests)
-    jobs.HANDLERS["books_ai"](Ctx(), {})
+    monkeypatch.setattr(jobs, "_follow_up", lambda *a, **kw: None)
+    loaded: list[int] = []
+    note = lambda comic, _context: loaded.append(comic.id)  # noqa: E731
+    event.listen(Comic, "load", note)
+    try:
+        jobs.HANDLERS["books_ai"](Ctx(), {})
+    finally:
+        event.remove(Comic, "load", note)
+    assert loaded == []  # one mark for every book: no row is read whole, a large library has thousands
     with session_scope() as db:
         assert db.get(Comic, old_id).meta_status == "ai_wait"
         assert old_id not in upgrades.books_without_ai(db)

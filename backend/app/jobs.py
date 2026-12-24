@@ -3698,8 +3698,7 @@ def _books_ai(ctx: JobContext, params: dict) -> str:
 
     with session_scope() as db:
         ids = upgrades.books_without_ai(db)
-        for comic in db.scalars(select(Comic).where(Comic.id.in_(ids))):
-            comic.meta_status = BOOK_AI_WAIT
+        db.execute(update(Comic).where(Comic.id.in_(ids)).values(meta_status=BOOK_AI_WAIT))
         upgrades.mark_checked(db, "books_ai", ids)
         db.commit()
         _follow_up(db, changed=False)
