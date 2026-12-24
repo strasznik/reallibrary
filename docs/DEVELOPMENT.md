@@ -73,7 +73,7 @@ See [Test guide](testing.md).
 
 - Every user-visible change gets a line in `HISTORY.md` under **Unreleased** in the same commit, in `### Features` (new
   or changed behaviour) or `### Fixes` (something that did not work as it should). A version heading keeps both
-  subsections (an empty one is left out). `services/history.py` parses the file for Admin → Updates → Version
+  subsections (an empty one is left out). `services/history.py` parses the file for Admin → Gaps after updates → Version
   history, so keep the format: `## Unreleased`, `## 1.N (YYYY-MM-DD)`, `### Features`, `### Fixes`, `- ` bullets.
 - Every `HISTORY.md` line gets its Polish twin in `HISTORY.pl.md` in the same change: the same headings (`## Unreleased`,
   `## 1.N (YYYY-MM-DD)`, `### Features`, `### Fixes`, left in English), the same bullets in the same order, translated
@@ -276,7 +276,7 @@ How the app uses it (`publishers.canonical`, for new items and proposals: scans,
 the ISBN catalogues, the AI):
 
 1. The user's decisions first: a publisher the user locked on an item is never changed by the list; a merge the user
-   made (Admin -> Publishers -> Merge), a spelling merge and a book publisher name picked in Admin -> Tools ->
+   made (Merge on the Publishers page), a spelling merge and a book publisher name picked in Admin -> Tools ->
    Publisher names win over the list, also for the list's other spellings of that publisher.
 2. A value of `non_publishers.json` ("Unknown", "[s.n.]", "Independently published", "CreateSpace", a shop) means
    no publisher. Self-publishing and print-on-demand services count as none on purpose: as a publisher they would put
@@ -442,9 +442,14 @@ These are the rules the app is built around. A change that breaks one needs a ve
   comic can become a Dump comic: a job that reads a library comic and writes later must not assume it stays one.
 - **Proposals, not automation.** Descriptions from ComicVine or AI, single fields from ComicVine and AI metadata are
   shown for approval and saved only by the user. Bulk fills (`fill_creators`, `fill_descriptions`) write pending rows to
-  the `proposals` table; Admin → Updates lists them and only "Apply" writes them. AI endpoints only return suggestions;
-  the UI applies ticked fields. One deliberate exception, the maintainer's decision of 1.7: an AI client connected through MCP
-  (below, "AI never applies anything by itself") applies its changes directly.
+  the `proposals` table; Admin → Gaps after updates lists them and only "Apply" writes them. AI endpoints only return suggestions;
+  the UI applies ticked fields. Two deliberate exceptions. **Filling new items:** what Admin → Metadata and AI →
+  "Automatic filling of new items" switches on (the AI, ComicVine, the ISBN lookup) writes into the empty, unlocked
+  fields of NEW library items without a question; for a book the AI also replaces a title, an author or a series that is
+  only a guess from the file name. It never changes what a user typed, nor items that were filled before. The setup
+  wizard asks about the AI's part (`auto_ai_fill`, preselected), and the texts there and in the README say that it
+  writes by itself and that every new file is a request. **MCP**, the maintainer's decision of 1.7: an AI client
+  connected through it (below, "AI never applies anything by itself") applies its changes directly.
 - **Files first, ComicVine second.** Metadata priority, low to high: folders → file name → ComicInfo.xml (a book: its
   own metadata, then the `metadata.opf` beside it) → sidecar →
   ComicVine → manual edits. Fields edited by hand are locked (`locked_fields_json`) and never overwritten. Automatic
@@ -473,7 +478,7 @@ These are the rules the app is built around. A change that breaks one needs a ve
   Call `iostats.record(kind)` wherever the library disk is touched (never for the SSD cache).
 - **New data needs an update task.** When a version starts using data that items imported earlier do not have, add a
   task to `services/upgrades.py` (why, how many items, the job that fills it, each item tried once) instead of
-  silently re-scanning or re-matching. Admins see it in Admin → Updates; nothing runs until they press "Fill in". A
+  silently re-scanning or re-matching. Admins see it in Admin → Gaps after updates; nothing runs until they press "Fill in". A
   task that takes hours goes into `jobs.LONG_JOBS` (tier 4): at tier 3 it would hold the scans and lookups.
 - **A better rule offers its corrections.** When a rule reads names, numbers, titles or people better, items filed
   before keep what the old rule stored. The rule's module registers a kind of correction next to it instead of rewriting
@@ -481,7 +486,7 @@ These are the rules the app is built around. A change that breaks one needs a ve
   words for the label, the hint and the reasons in `pl.ts`. `propose(db)` reads the database only (no file, no
   network, no AI) and yields a `Fix` per item: the stored value, the value of today's rule, a short reason, `sure=False`
   when a person should look first. Linear time: it goes through the whole library. The administrator sees them in Admin →
-  Tools → "Corrections" (after an update also in Admin → Updates); nothing is written until they apply it, a field they
+  Tools → "Corrections" (after an update also in Admin → Gaps after updates); nothing is written until they apply it, a field they
   set by hand is never ticked, every run can be undone, what they leave alone is not offered again. Plain columns need
   nothing more (`services/correction_writes.py` writes them as the editors do); links and other tables need the kind's
   own `current`, `apply` and `undo`.
@@ -501,7 +506,8 @@ These are the rules the app is built around. A change that breaks one needs a ve
   quality versions per format (`services/book_versions.py`). Duplicate detection must never trash an alternate format,
   a version or an attachment.
 - **AI never applies anything by itself** (except where the user's own click asks for it, such as "AI Assist" on a
-  Dump frame, which then shows an Undo). Keys never leave the server (`has_key`/`key_hint`). One deliberate exception,
+  Dump frame, which then shows an Undo, and except the automatic filling of new items described under "Proposals, not
+  automation"). Keys never leave the server (`has_key`/`key_hint`). One deliberate exception,
   the maintainer's decision of 1.7, taken knowingly (an AI can be wrong, and text in the library's items and articles
   can carry instructions meant for it): **AI clients through MCP** (`api/mcp.py`, [mcp.md](mcp.md)). An AI app the
   user runs and talks to (Claude Code, Codex CLI, LM Studio) may change the library directly with a key the user made
@@ -625,7 +631,7 @@ How a comic gets its run (comic libraries only):
   pages: "Example Hero 012-003.jpg" is a page of #12. `services/collected_names.py` compares the titles of a list with
   the names the book has in the library (`own`): it mends a cut or misspelt title and tells a list of this book from an
   advert for another. The page texts are kept (`contents_texts`, `services/contents_text.py`): after a change of the
-  reader raise `collected_text.VERSION`, and Admin -> Updates offers the job `contents_reread`, which opens a file only
+  reader raise `collected_text.VERSION`, and Admin -> Gaps after updates offers the job `contents_reread`, which opens a file only
   when its texts are not kept yet, or when only a passage is kept and it was cut short (`_is_cut`) or its list is no
   longer certain. OCR takes nearly all of its time:
   `services/ocr.py` starts tesseract on one thread with a low priority, and an English book is read with English alone.
@@ -927,8 +933,8 @@ See [Frontend map](architecture.md#frontend-map).
 - **Image and unrar:** the Dockerfile installs `unrar` unless built with `--build-arg WITH_UNRAR=0` (it is freeware,
   not free software; its licence allows distribution inside other packages and stays in the image under
   `/usr/share/doc/unrar/`). `.github/workflows/image.yml` builds amd64 + arm64 on a
-  `v<VERSION>` tag and pushes to ghcr.io; kepubify is pinned per architecture (`TARGETARCH`). Its actions are pinned
-  by major tag (`@v4`); pinning them by commit SHA (with Dependabot updates) is a planned hardening step.
+  `v<VERSION>` tag and pushes to ghcr.io; kepubify is pinned per architecture (`TARGETARCH`). The actions of
+  every workflow are pinned by commit SHA; Dependabot proposes the updates.
 - **RAR:** `bsdtar` (libarchive-tools) is the first choice and extracts pages in one pass; RARLAB `unrar` is the
   FALLBACK only, after bsdtar fails (solid RAR4, old compression); rarfile's tool is pinned to bsdtar
   (`tests/test_rar_unrar.py` checks the order). `unar` returned short pages for some RAR5 archives: never install or use

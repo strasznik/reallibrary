@@ -76,7 +76,7 @@ player and an honest picture of what you own, *without ever taking anything away
 | | |
 |---|---|
 | **Your files stay yours** | Nothing is deleted, converted, renamed or overwritten for good without your consent. Removed files wait in the trash, renames can be undone, conversions and ComicVine overwrites are opt-in. |
-| **You decide, the app proposes** | New files land in the Dump inbox. The app suggests where they belong; nothing moves until you accept. AI suggestions are only suggestions. |
+| **You decide, the app proposes** | New files land in the Dump inbox. The app suggests where they belong; nothing moves until you accept. What the AI says about a file in the Dump is a suggestion too; in the library it may fill the empty fields of new items by itself, if you leave that on. |
 | **Files first, ComicVine second** | ComicInfo.xml, file and folder names and the sidecar next to each comic are the source of truth. ComicVine adds descriptions, creators, tags and links. |
 | **Disk access is a budget** | No periodic full scans, contents read only for new or changed files, reading served from an SSD cache. |
 | **The library describes itself** | A small `.comicvine.json` sidecar next to every comic keeps its metadata, so a lost database is rebuilt from the files without a single API call. |
@@ -97,11 +97,11 @@ player and an honest picture of what you own, *without ever taking anything away
 - **Publisher names made one.** A shared list of several hundred publishers of comics, manga, books, magazines,
   audiobooks and courses turns their spellings into one name ("Marvel Comics", "Marvel Worldwide" → "Marvel") and keeps
   imprints apart; placeholders such as "Unknown" mean no publisher. Existing names change only when you approve it.
-- **Libraries** of seven kinds, plus an optional eighth: *comics*, *manga* (right to left), *artbooks* (PDFs, no
+- **Libraries** of seven kinds, plus three optional ones: *comics*, *manga* (right to left), *artbooks* (PDFs, no
   ComicVine), *books* (EPUB, KEPUB, PDF, MOBI/AZW, FB2, DJVU, documents: metadata and cover from the file, an EPUB
   reader in the browser; one book can be several formats plus attachments such as an extras ZIP or an audiobook,
-  shown as one book), *audiobooks*, *videos* (training courses), *magazines* and, if you add it, *podcasts*. Each
-  library can be
+  shown as one book), *audiobooks*, *videos* (training courses), *magazines* and, if you add them, *podcasts*,
+  *articles* (web pages saved to read later) and *YouTube* (experimental). Each library can be
   switched off (hidden, not scanned) and the sidebar order is yours to set.
 - **Series grouping** by normalized name ("Night-Watch Vol1" and "Night watch Vol2" are one series), with
   *next to read*, renaming and publisher edits that stick.
@@ -124,7 +124,8 @@ player and an honest picture of what you own, *without ever taking anything away
 - **Language detection** from metadata, names, publisher and, if needed, OCR of two pages.
 - **Manual matching** with large cover previews next to your own cover, to check the small print.
 - **AI assist** (optional): a local model (Ollama, LM Studio), Anthropic, OpenAI, Azure AI Foundry or OpenRouter
-  suggests missing fields; you confirm each one. Several providers can be set up side by side (Admin → Metadata and AI), with your own keys.
+  suggests missing fields, which you confirm one by one. It can also fill the empty fields of new items by itself: the
+  setup wizard asks, and Admin → Metadata and AI → *Automatic filling of new items* switches it. Several providers can be set up side by side (Admin → Metadata and AI), with your own keys.
 - **ComicInfo.xml writing** into CBZ on request; CBR/CB7 → CBZ conversion only with your consent.
 
 **Read**
@@ -286,21 +287,28 @@ services:
     image: ghcr.io/strasznik/reallibrary:latest
     container_name: reallibrary
     user: "1000:1000"            # the user that owns your library folder (see `id`)
+    environment:
+      TZ: Etc/UTC                # your time zone, e.g. Europe/Berlin: the log, and what runs at night
     ports:
       - "8080:8080"
+      - "8443:8443"              # HTTPS, once you switch it on
     volumes:
       - ./library:/library       # your files: Comics/, Books/, Dump/ ... are created inside
-      - ./data:/data             # database, covers, reader cache: an SSD if you can
+      - ./data:/data             # database, covers, reader cache: a disk of this computer (an SSD if you can)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # an AI of your own on this computer (Ollama, LM Studio)
+    stop_grace_period: 30s       # time to finish a write when the container stops
     restart: unless-stopped
 ```
 
-Create the two folders first (`mkdir library data`), so they belong to you and not to root. The image is published
+Create the two folders first (`mkdir library data`), so they belong to you and not to root. Keep `data` off network
+shares (NFS, SMB): the SQLite database can break there. The library may be on one. The image is published
 for `linux/amd64` and `linux/arm64`; `latest` is the newest release, and every release also has its own tag
 (`ghcr.io/strasznik/reallibrary:<version>`, the versions are in [HISTORY.md](HISTORY.md)). Update with
 `docker compose pull && docker compose up -d`.
 
-Or build it yourself from a clone of this repository (the `docker-compose.yml` here does that, with more options:
-HTTPS port, `.env`, a local AI server on the host):
+Or build it yourself from a clone of this repository (the `docker-compose.yml` here does that, and takes ports, folders
+and the user from a `.env`):
 
 ```bash
 docker compose up -d --build
@@ -376,9 +384,9 @@ Each library has a mode, chosen in the setup wizard for the libraries it makes a
 
 ## NAS and hard drives
 
-- **No periodic full scans.** With *watching* on, the kernel (inotify) reports changes, and they are processed
-  after the folder has been quiet for 30 s. With watching off, use **Scan for changes**. Network shares (SMB/NFS)
-  do not deliver events, so enable *force polling* for them. The one exception: an in-place library on a network
+- **No periodic full scans.** *Admin → Files and disks → Noticing new files*: with *At once* the kernel (inotify)
+  reports changes, and they are processed after the folder has been quiet for 30 s; with *Only when I scan* use
+  **Scan for changes**. Network shares (SMB/NFS) do not deliver events: choose *By checking the folders*. The one exception: an in-place library on a network
   share or a FUSE mount is checked with a stat-only listing every few hours and at night (*Admin → Libraries*).
 - **Scans only `stat` files.** File contents are read only for new or changed files, and then only the archive
   listing, `ComicInfo.xml`, the cover and 2 MiB for a quick hash. Full hashes are computed only for
@@ -403,13 +411,13 @@ following the terms of each service you switch on. What each feature sends:
 
 | Feature | Service | What is sent | When, and how to switch it off |
 |---|---|---|---|
-| New version notice (**on by default**) | GitHub's public API (`api.github.com`), for this repository | One anonymous request a day for the list of version tags, with a fixed User-Agent ("RealLibrary update check"): no version, no install id, no data of yours; GitHub sees your server's IP address | Admin → Settings → "Tell me when a new version is out" (`update_check`); off: never asked. Offline it stays quiet |
+| New version notice (**on by default**) | GitHub's public API (`api.github.com`), for this repository | One anonymous request a day for the list of version tags, with a fixed User-Agent ("RealLibrary update check"): no version, no install id, no data of yours; GitHub sees your server's IP address | Admin → System → New versions → "Tell me when a new version is out" (`update_check`); off: never asked. Offline it stays quiet |
 | Comic metadata, story arcs, new manga volumes | [ComicVine](https://comicvine.gamespot.com/api/) API (your API key) | Series and issue searches, ids, your key. Requests are throttled well below ComicVine's limits. A Dump file that looks like a book is searched by its name too, to check it is no comic | Only with a key. Automatic use (scans, Dump proposals, background checks) has one switch, "Use ComicVine automatically" (`comicvine_auto`); with it off only your own clicks ask |
 | ComicVine match dialog | ComicVine's image server | Your **browser** loads the cover thumbnails of the candidates | Only while you open the dialog |
 | Books and comics by ISBN, magazines by ISSN | [Open Library](https://openlibrary.org) (+ `covers.openlibrary.org`), the Polish National Library (`data.bn.org.pl`), Google Books (only with your API key) | ISBNs (ISSNs for magazines); every Dump file with an ISBN, whose catalogue category tells a book from a comic | Automatic lookup off by default ("Look up books by ISBN online", `isbn_lookup_auto`); with it off only "Fetch by ISBN" ("Fetch by ISSN") on an item's page asks; Google Books only with a key |
 | Covers found by the ISBN lookup | The image host a catalogue answer names (e.g. Open Library covers, Google's book images) | A plain image download, nothing of yours | Only when a lookup above finds a cover for an item without one |
 | Audiobook covers | iTunes Search (`itunes.apple.com`) and the Apple image host its answer names, Open Library, Google Books (with your key) | Audiobook title and author | Automatic search off by default ("Find covers of audiobooks online", `audiobook_web_covers`); with it off only "Find a cover online" asks |
-| AI assist | The providers you add: OpenAI, Anthropic, Azure AI Foundry, OpenRouter, or a local Ollama / LM Studio | File names, metadata and text read from the files where a feature needs it, and the cover image if "Send the cover image" is on for that provider | Only with a provider set up. Whether the AI is asked what a Dump file is: "AI checks what a Dump file is" (`ai_kind_vote`) |
+| AI assist | The providers you add: OpenAI, Anthropic, Azure AI Foundry, OpenRouter, or a local Ollama / LM Studio | File names, metadata and text read from the files where a feature needs it, and the cover image if "Send the cover image" is on for that provider | Only with a provider set up. With "Automatic filling of new items" on (the setup wizard asks; it is on unless you say no) every new comic, manga and book is sent by itself, one or more requests each, which a paid service charges for: switch it off in Admin → Metadata and AI. Whether the AI is asked what a Dump file is: "AI checks what a Dump file is" (`ai_kind_vote`) |
 | EPUB copy: "Improve the structure with AI" | The AI providers you add (as above) | Short excerpts of the book's text (the start and the end of each paragraph and heading), to mark headings and paragraphs | Only when you tick it for one EPUB copy |
 | ChatGPT plan sign-in (**experimental**) | OpenAI (`auth.openai.com`, `api.openai.com`), with your own ChatGPT account | As for AI assist. Never verified against a real account: it may not work, and whether it is allowed is between you and OpenAI | Only after you sign in; sign out to stop |
 | Local AI models | Your own Ollama server; when you press "Download" in the setup wizard, that server fetches the model from Ollama's registry | The model name | Only on that click |
@@ -535,25 +543,25 @@ docker exec reallibrary python -m app.manage https status          # or: https o
 ## Development
 
 ```bash
-# backend (Python 3.13)
+# backend (Python 3.13), from the root of the repository
 cd backend
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements.txt pytest
-python ../scripts/make_sample_library.py /tmp/rc/library          # fake library for testing
+.venv/bin/python ../scripts/make_sample_library.py /tmp/rc/library   # fake library for testing
 RC_DATA_DIR=/tmp/rc/data RC_LIBRARY_DIR=/tmp/rc/library .venv/bin/uvicorn app.main:app --port 8765 --reload
 .venv/bin/python -m pytest
 
-# frontend (Node 22+)
+# frontend (Node 22.18 or later), from the root of the repository, in a second terminal
 cd frontend
 npm install
 npm run dev            # http://localhost:5173, proxies /api to :8765
 npm run build          # type-check + production build
-npm run i18n:check     # every t("...") string has a Polish translation
+npm run i18n:check     # every text of the interface has a Polish translation
 ```
 
 An empty `RC_DATA_DIR` starts the setup wizard (nothing is created or scanned before its Finish). For the dev
 instance above, open it in the browser (`http://localhost:5173` or `:8765`), create the administrator you will pass
 as `RC_USER` / `RC_PASS`, keep the folders it proposes under `/tmp/rc/library` (at least Comics and Manga ticked, the
-Dump at `/tmp/rc/library/Dump`) and choose "Scan now". The checks below expect that set-up instance (they sign in
+Dump at `/tmp/rc/library/Dump`) and answer "Yes, start now" when asked about the files already there. The checks below expect that set-up instance (they sign in
 with that account, and look for the Comics, Manga and Dump libraries).
 
 End-to-end checks against a running dev instance with the sample library (never against a real library —

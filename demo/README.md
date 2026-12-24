@@ -4,8 +4,9 @@ A small library of old comics, e-books, magazines, audiobooks and films for tryi
 screenshots in the main [README](../README.md). Nothing of it is stored in this repository: `manifest.json` lists
 where every file comes from, and `fetch_demo.py` downloads it for you (about 950 MB of downloads, 1 GB on disk).
 
-The script is a developer tool. The application itself downloads no content, except the YouTube videos an
-administrator saves in the experimental YouTube section, which is off unless turned on.
+The script is a developer tool. The application itself downloads no content, except the web pages somebody saves
+as articles (with their pictures) and the YouTube videos an administrator saves in the experimental YouTube section;
+both sections are off unless turned on.
 
 ## The rule
 
