@@ -1,0 +1,146 @@
+{
+  "_about": "Words the app tells a file's language by (services/language.py). 'names': for each language (ISO 639-1) the codes and names that label a file with it ('[ENG]', 'Example 012 GERMAN', 'English edition'); a name inside a title ('Learn Japanese') is no label. 'in_brackets': the ones that count only in brackets, because they are words or parts of names too. 'own_words': words of a language that name languages: outside a label they show that the title itself is in that language ('Kurs angielski' is a Polish title). 'in_titles': small words that show a title is in that language though a foreign name with other letters stands in it. 'before' and 'after': what may stand right before or after a name that is a label. 'media': what a folder may say besides its language ('English Comics'). 'characters': characters of a script several languages share that only one of them uses. 'common': the most common small words of a text, with and without diacritics, none in two lists; not those a neighbouring language shares (Czech, Slovak and Croatian have 'na' and 'po' too). 'publishers': publishers whose files are in one language, for Polish evidence, for English only a guess when nothing else is known; 'publisher_words': a word of a publisher's name that says the same; 'countries': countries (ISO 3166) whose publishers in publisher_aliases.json print in one language. 'isbn_groups': ISBN groups (the digits after 978) that say the language, 'isbn_guess': the ones that are only a guess, because translations often carry the ISBN of the original. Lower case, one word each (publishers: the name), no diacritics except in 'common'. To propose an addition, open a pull request that changes only this file and show a made-up name or sentence it helps with (see docs/DEVELOPMENT.md, Contributing data).",
+  "names": {
+    "en": [
+      "en", "eng", "english", "ang", "angielski", "angielska", "angielskie", "angielsku"
+    ],
+    "pl": [
+      "pl", "pol", "plk", "polish", "polski", "polska", "polskie", "polsku"
+    ],
+    "ja": [
+      "ja", "jp", "jpn", "jap", "japanese", "raw", "japonski", "japonska", "japonskie", "japonsku"
+    ],
+    "de": [
+      "de", "ger", "deu", "german", "deutsch", "niemiecki", "niemiecka", "niemieckie", "niemiecku"
+    ],
+    "fr": [
+      "fr", "fre", "fra", "french", "francais", "francuski", "francuska", "francuskie", "francusku"
+    ],
+    "es": [
+      "es", "spa", "spanish", "espanol", "castellano", "hiszpanski", "hiszpanska", "hiszpanskie", "hiszpansku"
+    ],
+    "it": [
+      "it", "ita", "italian", "italiano", "wloski", "wloska", "wloskie", "wlosku"
+    ],
+    "pt": [
+      "pt", "por", "portuguese", "portugues", "portugalski", "portugalska", "portugalskie"
+    ],
+    "nl": [
+      "nl", "nld", "dut", "dutch", "nederlands", "niderlandzki", "niderlandzka", "niderlandzkie"
+    ],
+    "cs": [
+      "cs", "cze", "ces", "czech", "czeski", "czeska", "czeskie", "czesku"
+    ],
+    "sk": [
+      "sk", "slk", "slo", "slovak", "slovensky", "slowacki", "slowacka", "slowackie"
+    ],
+    "ru": [
+      "ru", "rus", "russian", "rosyjski", "rosyjska", "rosyjskie", "rosyjsku"
+    ],
+    "uk": [
+      "uk", "ukr", "ukrainian", "ukrainski", "ukrainska", "ukrainskie", "ukrainsku"
+    ],
+    "zh": [
+      "zh", "chi", "zho", "chs", "cht", "chinese", "chinski", "chinska", "chinskie", "chinsku"
+    ],
+    "ko": [
+      "ko", "kor", "korean", "koreanski", "koreanska", "koreanskie", "koreansku"
+    ]
+  },
+  "in_brackets": [
+    "en", "ja", "de", "fr", "es", "it", "pt", "nl", "cs", "sk", "ru", "uk", "zh", "ko", "jap", "raw", "fra", "por",
+    "ces", "slo", "chi", "kor", "deutsch", "francais", "espanol", "castellano", "italiano", "portugues",
+    "nederlands", "slovensky"
+  ],
+  "own_words": {
+    "pl": [
+      "angielski", "angielska", "angielskie", "angielsku", "polski", "polska", "polskie", "polsku", "japonski",
+      "japonska", "japonskie", "japonsku", "niemiecki", "niemiecka", "niemieckie", "niemiecku", "francuski",
+      "francuska", "francuskie", "francusku", "hiszpanski", "hiszpanska", "hiszpanskie", "hiszpansku", "wloski",
+      "wloska", "wloskie", "wlosku", "portugalski", "portugalska", "portugalskie", "czeski", "czeska", "czeskie",
+      "czesku", "slowacki", "slowacka", "slowackie", "rosyjski", "rosyjska", "rosyjskie", "rosyjsku", "ukrainski",
+      "ukrainska", "ukrainskie", "ukrainsku", "chinski", "chinska", "chinskie", "chinsku", "koreanski", "koreanska",
+      "koreanskie", "koreansku"
+    ]
+  },
+  "in_titles": {
+    "en": [
+      "the", "of", "with", "from", "by"
+    ]
+  },
+  "before": [
+    "transl", "lang", "version", "wydanie", "edycja", "wersja", "przeklad"
+  ],
+  "after": [
+    "edition", "version", "ebook", "ebooks", "digital", "scan", "scans", "scanlation", "scanlations", "edycja",
+    "wydanie", "wersja", "ausgabe", "cbz", "cbr", "cb7", "epub", "mobi", "azw3", "pdf"
+  ],
+  "media": [
+    "comic", "comics", "komiks", "komiksy", "manga", "mangi", "book", "books", "ksiazka", "ksiazki", "magazine",
+    "magazines", "magazyny", "czasopisma", "library", "biblioteka", "translation", "translations", "translated",
+    "editions", "wydania", "versions", "wersje", "po"
+  ],
+  "characters": {
+    "ja": [
+      "々", "巻", "戦", "図", "広", "円", "桜", "沢", "竜", "気", "駅", "読", "売", "黒", "県", "浜", "伝", "総", "絵", "続", "剣", "撃",
+      "鉄", "獣", "悪", "価", "仮", "亜", "圧", "囲", "駆", "渋", "暁"
+    ],
+    "zh": [
+      "们", "这", "说", "译", "语", "汉", "话", "册", "卷", "传", "侠", "龙", "剑", "战", "东", "车", "马", "鸟", "鱼", "门", "见", "贝",
+      "长", "乐", "书", "买", "卖", "岁", "开", "关", "发", "头", "实", "对", "时", "为", "从", "让", "还", "进", "远", "连", "过", "达",
+      "运", "动", "电", "线", "级", "红", "绿", "蓝", "银", "铁", "钟", "钢", "飞", "饭", "馆", "們", "這", "說", "譯", "擊", "劍", "傳",
+      "戰"
+    ]
+  },
+  "common": {
+    "pl": [
+      "się", "nie", "jest", "że", "jak", "ale", "już", "mnie", "tak", "czy", "dla", "jestem", "tego", "może",
+      "tylko", "teraz", "gdzie", "kiedy", "przez", "bardzo", "wszystko", "jeszcze", "ciebie", "mam", "co", "sie",
+      "oraz", "przy", "ich", "jej", "który", "która", "które", "ktory", "ktora", "ktore", "którzy", "być", "byc",
+      "także", "takze", "więc", "wiec", "można", "mozna", "aby", "jako", "między", "miedzy", "będzie", "bedzie",
+      "są", "przed", "wszystkie", "właśnie", "wlasnie", "juz", "moze", "wydanie", "jednak", "czyli", "dzięki",
+      "dzieki", "jeśli", "jesli", "książka", "ksiazka", "czasie", "życia", "zycia", "wszystkich", "swoje", "swój",
+      "ze"
+    ],
+    "en": [
+      "the", "you", "and", "is", "that", "what", "it's", "i'm", "don't", "this", "are", "your", "with", "for",
+      "have", "not", "can", "they", "just", "there", "know", "here", "of"
+    ]
+  },
+  "publishers": {
+    "pl": [
+      "egmont", "egmont manga", "story house egmont", "mucha comics", "non stop comics", "kultura gniewu",
+      "taurus media", "scream comics", "planeta komiksów", "timof", "timof comics", "waneko", "jpf",
+      "japonica polonica fantastica", "studio jg", "hanami", "kotori", "dango", "lost in time", "ongrys", "kboom",
+      "elemental", "wydawnictwo komiksowe"
+    ],
+    "en": [
+      "marvel", "dc", "dc comics", "image", "image comics", "dark horse", "dark horse comics", "idw",
+      "idw publishing", "boom studios", "boom", "dynamite", "dynamite entertainment", "valiant", "oni press",
+      "titan", "titan comics", "viz", "viz media", "yen press", "seven seas", "seven seas entertainment",
+      "kodansha usa", "kodansha comics", "vertical", "tokyopop", "archie", "aftershock", "vault comics", "mad cave",
+      "ahoy comics", "awa", "humanoids", "fantagraphics", "drawn and quarterly", "top shelf", "first second",
+      "abrams comicarts"
+    ]
+  },
+  "publisher_words": {
+    "pl": [
+      "polska"
+    ]
+  },
+  "countries": {
+    "pl": [
+      "pl"
+    ]
+  },
+  "isbn_groups": {
+    "pl": [
+      "83"
+    ]
+  },
+  "isbn_guess": {
+    "en": [
+      "0", "1"
+    ]
+  }
+}

@@ -147,6 +147,46 @@ def test_imprints_stay_apart_from_their_parent():
         assert publisher_list.resolve(parent).name == parent
 
 
+@pytest.mark.parametrize("text, one", [
+    # a listed company and one of its imprints: the imprint (a publisher of its own), whichever is written first
+    ("Scholastic - Graphix", "Graphix"),
+    ("Helion (Sensus)", "Sensus"),
+    ("Top Cow - Image", "Top Cow"),
+    # a second name the list does not know, or knows as no imprint of the first: the company named first
+    ("Image - Zqexample Studio", "Image"),
+    ("Egmont Polska (Zqtop Komiks)", "Egmont Polska"),
+    ("Marvel – Penguin", "Marvel"),
+    # the first name is unknown, no spaced dash, a listed name of its own: as written
+    ("Zqunknown House - Marvel", "Zqunknown House - Marvel"),
+    ("Image-Zqexample", "Image-Zqexample"),
+    ("Wiley-Blackwell", "Wiley-Blackwell"),
+    ("Zqsmith & Sons", "Zqsmith & Sons"),
+])
+def test_company_and_imprint_in_one_text(text, one):
+    assert publisher_list.split(text) == one
+
+
+@pytest.mark.parametrize("name, none", [
+    ("Lightning Source Inc. (Tier 3)", True), ("reader0427", True), ("Organization", True), ("Publisher", True),
+    ("University of", True),
+    ("QW2010", False), ("press1999", False), ("Studio 404", False), ("Zqhouse (Tier 3)", False),
+    ("University of Zqexample", False), ("Wydawnictwo Zqexample", False), ("zqrozpisani.pl", False),
+])
+def test_more_values_that_name_no_publisher(name, none):
+    assert publisher_list.is_non_publisher(name) is none
+
+
+def test_a_very_long_text_costs_no_time():
+    import time
+
+    start = time.monotonic()
+    for text in ("Zq" + "," * 50_000 + "x", "Zq" + " " * 50_000 + "x", "Zq, x " * 10_000, "Ltd " * 10_000,
+                 "(" * 50_000, " - " * 20_000):
+        for read in (clean_name, publisher_list.publisher_key, publisher_list.split, publisher_list.is_non_publisher):
+            read(text)
+    assert time.monotonic() - start < 3
+
+
 def test_publisher_key_ignores_case_diacritics_punctuation_article_and_legal_form():
     key = publisher_list.publisher_key
     assert key("Marvel Comics, Inc.") == key("marvel comics") == "marvelcomics"

@@ -49,6 +49,42 @@ def test_no_publisher_from_markers(inner):
     assert parse_filename(f"Zz Hero 001 ({inner}).cbz").publisher is None
 
 
+@pytest.mark.parametrize("inner, year, month, publisher", [
+    ("November, 1951", 1951, 11, None),
+    ("Nov., 1951", 1951, 11, None),
+    ("listopad, 1990", 1990, 11, None),
+    ("Summer, 1990", 1990, None, None),
+    # an edition or a place is no publisher, its year stays the year
+    ("Second Edition, 2010", 2010, None, None),
+    ("Part One, 2010", 2010, None, None),
+    ("Paris, 1968", 1968, None, None),
+    # names stay publishers, on the shared list or not
+    ("Fiction House, 1944", 1944, None, "Fiction House"),
+    ("Zz Summer Press, 1944", 1944, None, "Zz Summer Press"),
+    ("Zz Edition Comics, 1944", 1944, None, "Zz Edition Comics"),
+])
+def test_what_stands_before_the_year_in_brackets(inner, year, month, publisher):
+    p = parse_filename(f"Zz Hero 001 ({inner}).cbz")
+    assert (p.series, p.number, p.year, p.month, p.publisher) == ("Zz Hero", "1", year, month, publisher)
+
+
+@pytest.mark.parametrize("name, publisher, tags", [
+    ("Zz Hero 001 (Image) (2012) (Digital).cbz", "Image", []),
+    ("[Viz] Zz Hero v01 (2012).cbz", "Viz", []),
+    ("Zz Hero 001 (Dark Horse) (Marvel).cbz", "Dark Horse", ["Marvel"]),  # the first one named
+    ("Zz Hero 001 (Mandragora) (2003) (PL).cbz", "Mandragora", []),
+    # only a comics publisher of the shared list: other words, groups and book publishers in brackets are none
+    ("Zz Hero 001 (Zz Studio) (2012).cbz", None, ["Zz Studio"]),
+    ("Zz Hero 001 (Amber) (2012).cbz", None, ["Amber"]),
+    ("Zz Hero 001 (2012) (Digital) (Zone-Empire).cbz", None, []),
+    ("[Zz Image Group] Zz Hero 001 (2012).cbz", None, []),
+])
+def test_a_listed_publisher_in_brackets(name, publisher, tags):
+    p = parse_filename(name)
+    assert (p.series, p.number, p.publisher, p.tags) == ("Zz Hero", "1", publisher, tags)
+    assert parse_filename(name, new_forms=False).publisher is None  # a file already read keeps its reading
+
+
 def test_year_then_source_tags():
     p = parse_filename("Zz_Funny_Comics_035_1947_c2c_Zqscanner.cbz")
     assert (p.series, p.number, p.year, p.tags) == ("Zz Funny Comics", "35", 1947, [])

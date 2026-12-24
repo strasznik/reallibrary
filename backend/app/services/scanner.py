@@ -823,9 +823,6 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
     if new_forms and "number" not in locked:  # a rescan keeps the range the file came in with
         comic.number_last = _range_end(comic.number, parsed, side) if kind != KIND_BOOK else None
 
-    if "language" not in locked:
-        _detect_language(comic, library, path, side, info, pdf_text)
-
     comic.file_direction = reading_direction.of_file(info, file_stem(path.name), parsed.series,
                                                      comic.page_width, comic.page_height)
     if "reading_direction" not in locked:
@@ -871,6 +868,8 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
     isbn_svc.apply(comic, [(i, "comicinfo") for i in isbn_svc.comicinfo(info)] + [(i, "pdf") for i in printed.isbns],
                    others=printed.others)
     comic.isbn_checked = True
+    if "language" not in locked:
+        _detect_language(comic, library, path, side, comicinfo=info.language if info else None, pdf_text=pdf_text)
 
     if side:
         _apply_sidecar(db, comic, side)
@@ -1073,19 +1072,9 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
     comic.number_kind = "issue" if comic.number else "none"
 
     if "language" not in locked:  # a user's language ("manual") is locked: never read again
-        from .language import declared_choice, normalize
-
-        side_lang = normalize((side or {}).get("language")) if side else None
         # 0.79: several declared languages, or one the body text clearly contradicts: the text decides
-        chosen, by_text = declared_choice(info.languages or [info.language or ""], info.text_language)
-        if side_lang:
-            comic.language, comic.language_source = side_lang, (side or {}).get("language_source") or "sidecar"
-        elif chosen:
-            comic.language, comic.language_source = chosen, f"{info.source}_text" if by_text else info.source
-        else:
-            _detect_language(comic, library, path, side, None, "")
-            if not comic.language and info.text_language:  # nothing declared, nothing cheap: the body text
-                comic.language, comic.language_source = info.text_language, f"{info.source}_text"
+        _detect_language(comic, library, path, side, declared=info.languages or [info.language],
+                         kind=info.source, text=info.text_language, title=info.title)
     if "reading_direction" not in locked:
         comic.reading_direction = "ltr"
         if side and side.get("reading_direction") in ("ltr", "rtl") and "reading_direction" in (side.get("locked_fields") or []):
@@ -1112,28 +1101,22 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
         comic.collected_status = "na"
 
 
-def _detect_language(comic: Comic, library: Library, path: Path, side: dict | None, info, pdf_text: str) -> None:
-    """Cheap evidence only (no extra disk reads); OCR is a separate job for the rest."""
-    from .language import from_name, from_publisher, from_text, normalize
+def _detect_language(comic: Comic, library: Library, path: Path, side: dict | None, **found) -> None:
+    """The language by what this read found (``language.decide``: no extra disk reads); OCR is a separate job for the
+    rest. The sidecar's and the row's own value count as earlier evidence, one the user locked in the sidecar as his."""
+    from .language import MANUAL, decide
 
     try:
         folders = list(path.relative_to(library.path).parts[:-1])
     except ValueError:
         folders = []
-    candidates = [
-        ((side or {}).get("language"), (side or {}).get("language_source") or "sidecar"),
-        (info.language if info else None, "comicinfo"),
-        (from_name(path.stem), "filename"),
-        (from_name(*folders, library.name), "folder"),
-        (from_text(pdf_text), "pdf_text"),
-        (from_publisher(comic.publisher_name), "publisher"),
-    ]
-    for value, source in candidates:
-        lang = normalize(value)
-        if lang:
-            comic.language, comic.language_source = lang, source
-            return
-    # nothing cheap found: keep an earlier OCR/AI/manual result
+    side = side or {}
+    source = MANUAL if "language" in (side.get("locked_fields") or []) else side.get("language_source") or "sidecar"
+    language = decide(name=path.stem, folders=folders, library=library.name, isbn=comic.isbn,
+                      publisher=comic.publisher_name,
+                      earlier=[(side.get("language"), source), (comic.language, comic.language_source)], **found)
+    if language:
+        comic.language, comic.language_source = language
 
 
 _JUNK_TITLE = re.compile(r"^(untitled|microsoft word|document|\d+|[\w-]+\.(indd|docx?|pdf))", re.I)

@@ -387,6 +387,8 @@ def isbn_evidence(comic: Comic) -> list[str]:
 
 
 def _context(comic: Comic) -> str:
+    from .language import known as known_language
+
     try:
         rel = Path(comic.path).relative_to(comic.library.path)
         folder = str(rel.parent)
@@ -395,7 +397,7 @@ def _context(comic: Comic) -> str:
     known = {
         "series": comic.series_name, "number": comic.number, "volume": comic.volume, "year": comic.year,
         "title": comic.title, "publisher": comic.publisher_name, "format": comic.format,
-        "language": comic.language, "isbn": getattr(comic, "isbn", None),
+        "language": comic.language if known_language(comic) else None, "isbn": getattr(comic, "isbn", None),
         # 0.31: every ISBN the app read from the file (metadata, copyright or indicia page): the AI may only pick
         # among them (services/isbn.accept_ai drops anything else)
         "isbn_candidates": isbn_evidence(comic),

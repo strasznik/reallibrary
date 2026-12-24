@@ -39,7 +39,8 @@ its other ISBNs are asked, the print edition's first, each once ever; ``record_i
 of. When the item gets another ISBN, what the old one's records filled is emptied (``isbn_changed``, ``filled_by_record``).
 
 What is filled (``apply``; never a field the user edited, never over a value that is there): description, year,
-publisher, language, subjects as tags (``subject_tags``: only names of existing tags or of ``subjects_table``, through
+publisher, language (also over one that is only a guess: ``language.replaceable``), subjects as tags
+(``subject_tags``: only names of existing tags or of ``subjects_table``, through
 ``book_types.add_ai_tags``: never an ignored tag, at most 5, none after the user's tag edit), authors and the cycle
 with its volume (0.56 part 1's ``book_authors.set_book_authors`` and ``book_cycles.set_from_source``; a series named without a
 volume is mostly a publisher's line: ``cycle_of``), the printed page count (``print_pages``, one that can be the item's:
@@ -706,10 +707,12 @@ def sources_for(comic: Comic) -> tuple[str, ...]:
 
 
 def wanted(db: Session, comic: Comic) -> list[str]:
-    """The fields a lookup could still fill: empty (authors: or a guess) and not locked by the user."""
+    """The fields a lookup could still fill: empty (authors: or a guess) and not locked by the user; a language also
+    when it is only a guess (``language.replaceable``)."""
     from .book_authors import book_names
     from .book_cycles import has_cycle
     from .book_types import has_themes
+    from .language import replaceable
     from .library import locked_fields, unsure_fields
 
     locked = locked_fields(comic)
@@ -722,7 +725,7 @@ def wanted(db: Session, comic: Comic) -> list[str]:
     if not (comic.summary or "").strip() and "summary" not in locked:
         out.append("summary")
     for field in ("year", "publisher_name", "language"):
-        if not getattr(comic, field) and field not in locked:
+        if (replaceable(comic) if field == "language" else not getattr(comic, field)) and field not in locked:
             out.append(field)
     if "genres" not in locked and not has_themes(comic):  # 1.3: subjects are genres
         out.append("tags")
@@ -758,8 +761,10 @@ def _wanted_comic(db: Session, comic: Comic, locked: set[str]) -> list[str]:
 
 def _wanted_magazine(comic: Comic, locked: set[str]) -> list[str]:
     from .book_types import has_themes
+    from .language import replaceable
 
-    out = [f for f in ("publisher_name", "language") if not getattr(comic, f) and f not in locked]
+    out = [f for f, open_ in (("publisher_name", not comic.publisher_name), ("language", replaceable(comic)))
+           if open_ and f not in locked]
     if "genres" not in locked and not has_themes(comic):  # 1.3: subjects are genres
         out.append("tags")
     if comic.series is not None and not (comic.series.description or "").strip():
@@ -1277,7 +1282,7 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
     from .book_cycles import set_from_source
     from .book_types import add_ai_tags
     from .language import normalize
-    from .library import locked_fields, settle, unsure_fields
+    from .library import fill_series_publisher, locked_fields, settle, unsure_fields
     from .publishers import canonical
 
     kind = item_kind(comic)
@@ -1299,6 +1304,7 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
     if "publisher_name" in want and "publisher_name" in values:
         comic.publisher_name = canonical(db, str(values["publisher_name"][0])[:255], book=True)
         filled["publisher_name"] = values["publisher_name"][1]
+        fill_series_publisher(db, comic)
     if "language" in want and "language" in values and (lang := normalize(str(values["language"][0]))):
         comic.language, comic.language_source, filled["language"] = lang, "isbn", values["language"][1]
     if "print_pages" in want and "print_pages" in values and (pages := page_count(comic, values["print_pages"][0])):
@@ -1382,6 +1388,7 @@ def _apply_comic(db: Session, comic: Comic, answer: dict) -> list[str]:
     count; the description becomes a pending proposal (never written into the comic here). ComicVine's values are
     never touched: only an empty field is filled (``wanted``), and nothing runs before ComicVine's turn."""
     from . import proposals
+    from .library import fill_series_publisher
     from .publishers import canonical
 
     want = set(wanted(db, comic))
@@ -1395,6 +1402,7 @@ def _apply_comic(db: Session, comic: Comic, answer: dict) -> list[str]:
         name = canonical(db, str(values["publisher_name"][0])[:255], book=True)
         if name:
             comic.publisher_name, filled["publisher_name"] = name, values["publisher_name"][1]
+            fill_series_publisher(db, comic)
     if "print_pages" in want and "print_pages" in values and (pages := page_count(comic, values["print_pages"][0])):
         comic.print_pages, filled["print_pages"] = pages, values["print_pages"][1]
     if "summary" in want and "summary" in values and not _proposed_before(db, comic.id, str(values["summary"][0])):

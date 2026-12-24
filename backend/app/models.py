@@ -1242,7 +1242,7 @@ class RunCheck(Base):
 
 class DumpPublisherAnswer(Base):
     """0.43: who publishes a Dump frame that had no publisher (services/dump_publishers.py), per target library,
-    series key and language. Found by a free source (a library series of the same key, the ComicVine cache) or
+    series key, language and run. Found by a free source (a library series of the same key, the ComicVine cache) or
     asked of the AI in the background (job ``dump_publishers``). ``publisher`` None: the AI was not sure; the
     frame is not asked again until its series (the key) changes. New files of the frame take the answer when
     they are proposed (organizer.propose); the user's own publisher always wins."""
@@ -1254,6 +1254,7 @@ class DumpPublisherAnswer(Base):
     library_id: Mapped[int | None] = mapped_column(Integer)
     series_key: Mapped[str] = mapped_column(String(255), default="")
     language: Mapped[str] = mapped_column(String(16), default="")
+    run_year: Mapped[int | None] = mapped_column(Integer)  # the run's start year; None: one numbering, or not known
     series: Mapped[str | None] = mapped_column(String(255))  # the name asked about (for reading the table)
     publisher: Mapped[str | None] = mapped_column(String(255))
     source: Mapped[str] = mapped_column(String(64))  # "ai:<provider id>" | "library" | "comicvine"

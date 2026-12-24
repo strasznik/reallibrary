@@ -214,6 +214,8 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("users", "limited_libraries", "BOOLEAN NOT NULL DEFAULT 0"),
     # a book's title and authors that only a guess of its file name gave (services/book_readings.py)
     ("comics", "unsure_fields_json", "TEXT"),
+    # the run a kept Dump publisher answer is for (services/dump_publishers.py); null: one numbering, or not known
+    ("dump_publisher_answers", "run_year", "INTEGER"),
 ]
 
 

@@ -18,7 +18,7 @@ from ..models import Comic, Library, OrganizeItem
 from . import isbn as isbn_svc
 from .book_authors import book_names, set_book_authors
 from .books import _annas_archive, file_stem, fix_mojibake, parse_book_filename
-from .library import locked_fields
+from .library import fill_series_publisher, locked_fields
 from .publishers import canonical
 
 log = logging.getLogger(__name__)
@@ -54,6 +54,7 @@ def refill(db: Session, comic: Comic, edited: set[str], in_dump: bool) -> list[s
     if named["publisher"] and not comic.publisher_name and "publisher_name" not in locked \
             and "publisher" not in edited:
         comic.publisher_name = canonical(db, named["publisher"][:255], book=True)
+        fill_series_publisher(db, comic)
         done.append("publisher_name")
     if named["authors"] and "author" not in edited and not book_names(comic) \
             and set_book_authors(db, comic, named["authors"], "filename"):

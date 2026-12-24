@@ -42,11 +42,11 @@ from ..models import (
     ComicHash,
     Library,
     OrganizeItem,
-    Publisher,
     Series,
 )
 from . import hashes, images, number_range, safe_move
 from .filename_parser import bare_line, number_value, parse_filename, series_key, split_collection_line, split_omnibus
+from .publisher_list import is_non_publisher
 from .series_names import NAMED_KINDS
 from .formats import (OMNIBUS_MIN_PAGES, collection_line, evident_class, format_class, is_story_arc_name, manga_format,
                       name_format, own_format)
@@ -64,7 +64,7 @@ RUN_INFO = "run_info"  # 0.66: an AI split's information about the run (``Organi
 # a series lead, so a new file of another run never takes it
 # Volumes of one series settle together ("Dragon Ball Super v01" ... "v20" waiting in Dump): these fields follow
 # the volume the user edited, else the series already in a library, else any volume that looks like manga.
-# Number, year and title stay per volume.
+# Number, year and title stay per volume; a publisher only fills an empty one, unless the user typed it.
 SHARED = ("library_id", "format", "publisher", "series", "universe")  # 0.79: "universe" (books)
 FORMAT_LABEL = {"tpb": "TPB", "omnibus": "Omnibus", "story_arc": "Story Arc", "one_shot": "One-Shot", "issue": "", "unknown": "", "manga": "",
                 "annual": "",  # 1.7: "Annual" is part of an annual's series name already
@@ -459,9 +459,9 @@ def reproposal_ids(db: Session, comic_ids, *, changed: bool = False) -> list[int
       of an accepted comic: its full/content hash and ``comic_hashes``), and "a file with this name already exists"
       (a Dump file whose destination is an accepted comic's new path);
     * files without a proposal yet.
-    Not affected: ``dump_publishers.remembered`` (keyed by library + series key + language, answers are not
-    changed by an accept), publisher aliases, and frames that only share a publisher (``_share_publisher`` shares
-    within a frame, never across series)."""
+    Not affected: ``dump_publishers.remembered`` (keyed by library + series key + language + the run's start year,
+    answers are not changed by an accept), publisher aliases, and frames that only share a publisher
+    (``_share_publisher`` shares within a frame, never across series)."""
     from .filename_parser import series_key as key_of
 
     ids = sorted({int(i) for i in comic_ids})
@@ -615,10 +615,24 @@ def keeps_own_format(comic: Comic, fmt: str | None, *, chosen: bool = False) -> 
     return own is not None and format_class(fmt) is not None and format_class(fmt) != own
 
 
+def _lead_kinds(db: Session, item: OrganizeItem) -> tuple[str, ...]:
+    """The kinds of library whose series may lead this file: the kind it is recognised for (its proposed library's, or
+    the one the user picked). Comics and manga are one family, books and artbooks another; magazines are only led by
+    magazines and lead nothing else: a comic and a magazine, or a book, often share a name."""
+    library = _library(db, item.library_id)
+    kind = library.kind if library is not None else KIND_COMIC
+    if kind == KIND_MAGAZINE:
+        return (KIND_MAGAZINE,)
+    if kind in (KIND_BOOK, KIND_ARTBOOK):
+        return (KIND_BOOK, KIND_ARTBOOK)
+    return (KIND_COMIC, KIND_MANGA)
+
+
 def series_lead(db: Session, item: OrganizeItem, comic: Comic) -> dict | None:
     """What the other volumes of this series decided (``SHARED`` fields), or None when it is on its own:
     1. a sibling in Dump the user edited (the latest edit wins);
-    2. the series already in a comics/manga library: its library, name, publisher and most common format;
+    2. the series already in a library of the file's own kind (``_lead_kinds``): its library, name and most common
+       format; its publisher is asked of the run the file joins (``run_publisher``);
     3. a sibling in Dump that looks like manga: the whole series is manga (one volume's ComicInfo or
        ComicVine match is evidence for all of them)."""
     key = _key_of(item, comic)
@@ -638,22 +652,24 @@ def series_lead(db: Session, item: OrganizeItem, comic: Comic) -> dict | None:
                     lead[k] = getattr(it, k)
                     break
         lead["format_chosen"] = any("format" in own for _, own in edited)
+        lead["publisher_chosen"] = any("publisher" in own for _, own in edited)
         lead["source"] = "edit" if any("series" in own for _, own in edited) else "sibling"
         return lead
+    kinds = _lead_kinds(db, item)
     row = db.execute(
         select(Series, Comic.format, func.count(Comic.id).label("n"))
         .join(Comic, Comic.series_id == Series.id).join(Library, Library.id == Series.library_id)
         .where(or_(Series.key == key, Series.key.like(key + "@%")), Library.is_dump.is_(False),
-               Library.enabled.is_(True), Library.mode != LIBRARY_IN_PLACE, Comic.missing.is_(False))
+               Library.enabled.is_(True), Library.mode != LIBRARY_IN_PLACE, Library.kind.in_(kinds),
+               Comic.missing.is_(False))
         .group_by(Series.id, Comic.format).order_by(func.count(Comic.id).desc(), Series.id)
     ).first()
     if row is not None:
         series, fmt, _ = row
-        publisher = db.get(Publisher, series.publisher_id).name if series.publisher_id else item.publisher
-        return {"library_id": series.library_id, "format": fmt, "publisher": publisher or "", "series": series.name,
+        return {"library_id": series.library_id, "format": fmt, "publisher": None, "series": series.name,
                 "source": "library"}
-    manga = [it for it, c in siblings if it.library_id and (lib := db.get(Library, it.library_id))
-             and lib.kind == KIND_MANGA]
+    manga = [it for it, c in siblings if KIND_MANGA in kinds and it.library_id
+             and (lib := db.get(Library, it.library_id)) and lib.kind == KIND_MANGA]
     if manga:
         it = manga[0]
         return {"library_id": it.library_id, "format": it.format, "publisher": it.publisher, "series": it.series,
@@ -672,6 +688,48 @@ def _manga_edition(db: Session, item: OrganizeItem, comic: Comic) -> str | None:
     if not comic.number_last and name_format(comic.original_name or comic.file_name) != FMT_TPB:
         return None
     return comic_format(comic, library)
+
+
+def run_publisher(db: Session, item: OrganizeItem, comic: Comic) -> str | None:
+    """The publisher the library knows for this file's edition: that of the series (run) of its name the file joins,
+    from the comics in the file's language; its own library first, then the others of that kind. Never one of another
+    run, language or kind of library: "Example Hero" of 1984 and of 2019, a book and a comic of one name, or a
+    translation usually have different publishers. None when the library has no such series or it has none."""
+    library = _library(db, item.library_id)
+    key = _key_of(item, comic)
+    if library is None or library.is_dump or not key:
+        return None
+    if library.kind == KIND_BOOK and not (item.number or "").strip():
+        return None  # books of one title are not one edition; the volumes of a cycle are
+    target = accept_target(db, item, comic)
+    others = [lib for lib in regular_libraries(db) if lib.kind == library.kind and lib.id != library.id]
+    for lib in (library, *others):
+        if target is not None and lib is library:
+            series = run_target_series(db, lib.id, key, target, issues=item.format not in VOLUME_FORMATS,
+                                       comic=_stand_in(db, item, comic))
+        elif target is not None and target[0] != "series":
+            series = run_target_series(db, lib.id, key, ("year", target[1]))
+        else:
+            series = _accept_run(db, _as_library(item, lib.id), comic, key)
+        if series is not None and (name := _publisher_in(db, series, comic.language)):
+            return name
+    return None
+
+
+def _publisher_in(db: Session, series: Series, language: str | None) -> str | None:
+    """The publisher of a series' comics in one language: the series' own when it holds no other language, else the
+    most common name of those comics. A file whose language is not known yet follows a series in one language."""
+    rows = db.execute(select(func.lower(func.coalesce(Comic.language, "")), Comic.publisher_name, func.count(Comic.id))
+                      .where(Comic.series_id == series.id, Comic.missing.is_(False), Comic.trashed.is_(False))
+                      .group_by(Comic.language, Comic.publisher_name)
+                      .order_by(func.count(Comic.id).desc(), Comic.publisher_name)).all()
+    languages = {lang for lang, _name, _n in rows if lang}
+    mine = (language or "").lower()
+    if (len(languages) > 1 and not mine) or (mine and languages and mine not in languages):
+        return None
+    names = [series.publisher.name] if len(languages) <= 1 and series.publisher is not None else []
+    names += [name for lang, name, _n in rows if not mine or lang == mine]
+    return next((n for n in names if n and n.strip() and not is_non_publisher(n)), None)
 
 
 def _follow_manga(db: Session, item: OrganizeItem, comic: Comic, edited: set[str]) -> None:
@@ -969,6 +1027,8 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     if lead:
         for key in SHARED:
             if key not in edited and lead.get(key) not in (None, ""):
+                if key == "publisher" and item.publisher and not lead.get("publisher_chosen"):
+                    continue  # what the file itself says is never replaced by a sibling's
                 if key == "format" and keeps_own_format(comic, lead[key], chosen=bool(lead.get("format_chosen"))):
                     continue
                 setattr(item, key, lead[key])
@@ -988,6 +1048,17 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
             and getattr(_library(db, item.library_id), "kind", KIND_COMIC) in NAMED_KINDS:
         item.series = stripped[0]  # 0.67: a name the lead or the names gave ("X Omnibus") without "Omnibus"
     _follow_manga(db, item, comic, edited)
+    _adopt_library_book(db, item, comic, edited)
+    from .dump_books import share_format_name
+
+    share_format_name(db, item, comic, edited)  # 0.79: the formats of one Dump book share one name and author
+    from . import run_match
+
+    # a series is a run: the matcher's answer for this proposal (database only), from what the file itself says:
+    # before the publisher, which is the run's when the file has none
+    run_match.refresh(db, item, comic)
+    if not item.publisher and "publisher" not in edited:
+        item.publisher = run_publisher(db, item, comic) or ""
     # 0.43: a frame whose publisher no file, library series or sibling gives takes the one found for it in the
     # background (services/dump_publishers.py: the ComicVine cache or the AI); the AI's carries a hint
     ai_publisher = web_publisher = False
@@ -1001,13 +1072,6 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
             web_publisher = answer.sources_json is not None  # 0.43: found by the AI's web search
     _mark_ai_publisher(item, ai_publisher and "publisher" not in edited, web_publisher)
     _share_publisher(db, item, comic, edited)
-    _adopt_library_book(db, item, comic, edited)
-    from .dump_books import share_format_name
-
-    share_format_name(db, item, comic, edited)  # 0.79: the formats of one Dump book share one name and author
-    from . import run_match
-
-    run_match.refresh(db, item, comic)  # a series is a run: the matcher's answer for this proposal (database only)
     refresh_destination(db, item)
     return item
 

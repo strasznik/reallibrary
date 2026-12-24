@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from .. import audit
 from ..models import KIND_BOOK, Comic, OrganizeItem, Publisher, Series
 from .filename_parser import ascii_key, series_key
-from .publisher_list import strip_legal
+from .publisher_list import MAX_NAME, strip_legal
 from .publisher_places import tidy
 
 log = logging.getLogger(__name__)
@@ -74,6 +74,7 @@ def canonical(db: Session, name: str | None, *, book: bool = False, listed: bool
         return name
     from ..settings_store import get_setting
 
+    name = name[:MAX_NAME]
     original = name
     if book:
         cleaned = clean_name(name)
@@ -97,7 +98,7 @@ def canonical(db: Session, name: str | None, *, book: bool = False, listed: bool
         if publisher_list.is_non_publisher(original) or publisher_list.is_non_publisher(name):
             return None
         first = publisher_list.split(name)
-        if first != name:  # "Marvel Comics / Dynamite Entertainment": the first company, through the same steps
+        if first != name:  # two names in one ("Marvel Comics / Dynamite Entertainment"): one, through the same steps
             return canonical(db, first, book=book, listed=listed)
         name = publisher_list.strip_legal(name) or name
         entry = publisher_list.resolve(name)
@@ -172,6 +173,20 @@ _CONTACT = re.compile(
     r"(?:^|(?<=[\s,;:(]))(?:(?:ul|al)\.(?=\s|\w)|\d{2}-\d{3}\b|(?:tel|fax)\.?\s*:?\s*\+?\(?\d|e-?mail\b|www\.|https?://"
     r"|[\w.+-]+@[\w-]+\.\w)", re.I)
 _EDGE = " ,;:-–—/|"
+# a copyright notice instead of a name ("Copyright © Example Press 2010", "(c) 2015 by Example Press"): the years and
+# the sign go; "Copyright Clearance Center" is a name
+_NOTICE = re.compile(r"^\s*(?:copyright\s*(?:©|\(c\)|(?=(?:19|20)\d\d\b))|©|\(c\)\s)\s*", re.I)
+_NOTICE_YEARS = r"(?:19|20)\d\d(?:\s?[-–,]\s?(?:19|20)\d\d)*"
+_NOTICE_HEAD = re.compile(rf"^{_NOTICE_YEARS}[\s,]+(?:by\s+)?|^by\s+", re.I)
+_NOTICE_TAIL = re.compile(rf"[\s,]+{_NOTICE_YEARS}\.?\s*$")
+
+
+def _no_notice(text: str) -> str:
+    m = _NOTICE.match(text)
+    if not m:
+        return text
+    rest = _NOTICE_TAIL.sub("", _NOTICE_HEAD.sub("", text[m.end():]))
+    return rest if re.search(r"[^\W\d_]", rest) else text
 
 
 def _brackets(text: str) -> str:
@@ -206,7 +221,7 @@ def clean_name(name: str | None) -> str | None:
         if plain == name:
             break
         name = plain
-    text = " ".join(_brackets(_QUOTES.sub(" ", name)).split())
+    text = " ".join(_brackets(_QUOTES.sub(" ", _no_notice(name[:4 * MAX_NAME]))).split())[:MAX_NAME]
     contact = _CONTACT.search(text)
     if contact:
         text = text[:contact.start()]

@@ -191,6 +191,7 @@ def tidy(text: str) -> str:
     a place alone: such a value comes back as it was."""
     if not text or not text.strip():
         return text
+    text = " ".join(text.split())  # runs of spaces cost the patterns quadratic time
     out = _IMPRINT.sub("", text).strip(EDGE)
     rest, _ = _leading(out)
     if rest is not None:

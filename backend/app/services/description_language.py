@@ -5,8 +5,10 @@ Setting ``description_language_mode``:
 - ``"app"`` (default): the app's language, as before: automatic work (the AI fill, the bulk descriptions, series
   descriptions) writes in ``auto_ai_language``, the user's own buttons in the language of the page they use.
 - ``"publication"``: every description of a comic, manga or book is written in that publication's language
-  (``Comic.language``); a series' description in the language most of its items have. When that language is unknown,
-  or not one of ``LANGUAGES`` (the languages the app knows and a model writes reliably), the app's language as above.
+  (``Comic.language``); a series' description in the language most of its items have. When an item's language is not
+  known (none, or only the assumed default: ``language.known``), the model is asked for the publication's own language,
+  which it tells in the same answer; a series without one, and a language not in ``LANGUAGES`` (the languages the app
+  knows and a model writes reliably), get the app's language as above.
 
 Only descriptions follow it: author notes stay in the app's language (an author is not one publication), descriptions
 already written are never rewritten, ComicVine's texts are what ComicVine has. The language reaches the prompts as
@@ -24,6 +26,8 @@ MODES = ("app", "publication")
 # code -> the language's name in a prompt; the languages the app detects and offers (frontend util.LANGUAGES)
 LANGUAGES = {"en": "English", "pl": "Polish", "ja": "Japanese", "de": "German", "fr": "French", "es": "Spanish",
              "it": "Italian"}
+# in the place of a language's name in a prompt ("Write the summary in ..."): the language is not known yet; {}: the app's
+OWN_LANGUAGE = "the language the publication itself is written in ({} when you cannot tell)"
 _ALIASES = {"eng": "en", "pol": "pl", "jpn": "ja", "jap": "ja", "ger": "de", "deu": "de", "fre": "fr", "fra": "fr",
             "spa": "es", "esp": "es", "ita": "it"}
 
@@ -48,11 +52,15 @@ def _with(settings: dict, code: str | None) -> dict:
 
 
 def for_comic(db: Session, settings: dict, comic) -> dict:
-    """The provider settings for a description of ``comic``: its own language in "publication" mode (when known),
-    else ``settings`` unchanged (the app's language they already carry)."""
+    """The provider settings for a description of ``comic``: its own language in "publication" mode (when it is not
+    known, the one the model sees it is in), else ``settings`` unchanged (the app's language they already carry)."""
+    from .language import known
+
     if comic is None or not publication_mode(db):
         return settings
-    return _with(settings, normalize(getattr(comic, "language", None)))
+    if not known(comic):
+        return settings | {"_language": OWN_LANGUAGE.format(settings.get("_language", "English"))}
+    return _with(settings, normalize(comic.language))
 
 
 def series_language(db: Session, series_id: int) -> str | None:

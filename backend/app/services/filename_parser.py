@@ -35,7 +35,7 @@ class ParsedName:
     format_hint: str | None = None  # one_shot | annual | tpb | omnibus
     tags: list[str] = field(default_factory=list)
     month: int | None = None  # a cover date written as yyyymm after the number ("Title_001_195211")
-    publisher: str | None = None  # "(Publisher, 1951)"
+    publisher: str | None = None  # "(Publisher, 1951)", or "(Image)" / "[Viz]": a comics publisher of the shared list
     last: str | None = None  # the end of a range in one file: "c001-010" is chapter 1, last 10
 
 
@@ -76,6 +76,12 @@ _BARE_RANGE = re.compile(r"\s(0\d{1,3})-(\d{2,4})$")  # "Title 001-010"
 _BETWEEN_DASHES = re.compile(r"(\d{2,4}(?:\.\d)?)(?=\s+[-–—]\s|$)")
 # "(Publisher, 1951)": a name and a year in one bracket
 _PUBLISHER_YEAR = re.compile(r"^(?P<p>[^\d,()]*[A-Za-zÀ-ž][^,()]*?)\s*,\s*(?P<y>\d{4})$")
+# ... and what else stands there: a season or a cover month ("(November, 1951)"), an edition ("(Second Edition, 2010)")
+_SEASONS = frozenset("spring summer autumn fall winter wiosna lato jesień zima frühling sommer herbst printemps été "
+                     "automne hiver primavera verano otoño invierno".split())
+_SHORT_MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)} | {"sept": 9}
+_NO_PUBLISHER = re.compile(r"^(?:part|book|chapter|volume|issue|story|cz[eę][sś][cć])\b"
+                           r"|\b(?:edition|printing|reprint|wydanie|auflage|ausgabe)$", re.I)
 
 
 def _plausible_year(value: str | int, oldest: int = 1930) -> int | None:
@@ -116,6 +122,33 @@ def _trailing_date(series_part: str, sources) -> tuple[str, int, int | None] | N
     if rest is None and month is None:
         return None  # "X 001 1989": as before (the trailing-number rules below)
     return m.group("head"), int(m.group("y")), month
+
+
+def _cover_month(text: str) -> tuple[bool, int | None]:
+    """(is a month or a season, the month) of a word before a year: "November" -> (True, 11), "Fall" -> (True, None)."""
+    from .highlight_parsers import MONTHS
+
+    word = text.strip(" .").casefold()
+    month = MONTHS.get(word) or _SHORT_MONTHS.get(word)
+    return month is not None or word in _SEASONS, month
+
+
+def _listed_comics_publisher(text: str) -> bool:
+    """A bracket that names a comics or manga publisher of the shared list ("(Image)", "[Viz]"): only that list says
+    so, any other word in brackets is a tag."""
+    from .publisher_list import resolve
+
+    entry = resolve(text)
+    return entry is not None and bool({"comics", "manga"} & set(entry.kinds))
+
+
+def _names_publisher(text: str) -> bool:
+    """The words before the year of "(..., 1951)" may be a publisher: one the shared list knows, else no edition
+    ("Second Edition", "Part One") and no place ("Paris")."""
+    from .publisher_list import resolve
+    from .publisher_places import all_places
+
+    return resolve(text) is not None or not (_NO_PUBLISHER.search(text) or all_places(text))
 
 
 def clean_spaces(text: str) -> str:
@@ -205,11 +238,18 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
     if new_forms:
         text, brackets = volume_words.read_brackets(text, out)
 
-    # [Group] and {tags}: drop
-    text = re.sub(r"\[[^\]]*\]|\{[^}]*\}", " ", text)
+    sources = source_tags()  # app/data/source_tags.json + the install's extra_source_tags
+
+    def square(m: re.Match) -> str:
+        """[Group] and {tags}: dropped, but "[Viz]" names the publisher."""
+        inner = m.group(0)[1:-1].strip()
+        if new_forms and out.publisher is None and not sources.is_source(inner) and _listed_comics_publisher(inner):
+            out.publisher = inner
+        return " "
+
+    text = re.sub(r"\[[^\]]*\]|\{[^}]*\}", square, text)
     # a download site's name outside brackets ("... (1991) GetComics.INFO"): not part of the series
     text = _SITE_TAG.sub(" ", text)
-    sources = source_tags()  # app/data/source_tags.json + the install's extra_source_tags
     if sources.sites:
         text = _site_words(sources.sites).sub(" ", text)
 
@@ -230,16 +270,25 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
             return " "
         if new_forms and (pub := _PUBLISHER_YEAR.match(inner)) and out.year is None and (y := _plausible_year(pub.group("y"), oldest)):
             name = pub.group("p").strip()
+            dated, month = _cover_month(name)
+            if dated:  # "(November, 1951)", "(Summer, 1990)": a cover date
+                out.year, out.month = y, month
+                return " "
             if not (_NOISE_PAREN.search(name) or sources.is_source(name) or _OF_RE.search(name)
                     or re.match(r"(?:of|z)\s*\d", name, re.I) or any(rx.search(name) for rx, _f in _FORMAT_RE)):
-                out.year, out.publisher = y, name  # "(Avon, 1951)"
+                out.year = y
+                if out.publisher is None and _names_publisher(name):
+                    out.publisher = name  # "(Avon, 1951)"
                 return " "
         for rx, fmt in _FORMAT_RE:
             if rx.search(inner):
                 out.format_hint = out.format_hint or fmt
                 return " "
         if not _NOISE_PAREN.search(inner) and not sources.is_source(inner):
-            out.tags.append(inner)
+            if new_forms and out.publisher is None and _listed_comics_publisher(inner):
+                out.publisher = inner  # "(Image)", "(Dark Horse)"
+            else:
+                out.tags.append(inner)
         return " "
 
     text = re.sub(r"\(([^)]*)\)", paren, text)
