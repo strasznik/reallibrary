@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_config
 from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library
+from . import book_xml
 from .archive import ArchiveError, zip_read_capped
 
 log = logging.getLogger(__name__)
@@ -294,12 +295,12 @@ def tidy(text: str) -> str:
 
 
 def xhtml_text(raw: bytes) -> tuple[str, str | None]:
-    parser = _Text()
+    parser, markup = _Text(), book_xml.decode(raw)
     try:
-        parser.feed(raw.decode("utf-8", "replace"))
+        parser.feed(markup)
         parser.close()
     except Exception:  # noqa: BLE001 - html.parser is lenient; a document it still cannot take is plain text
-        return tidy(html.unescape(re.sub(r"<[^>]+>", " ", raw.decode("utf-8", "replace")))), None
+        return tidy(html.unescape(re.sub(r"<[^<>]+>", " ", markup))), None
     return tidy("".join(parser.parts)), parser.first_heading
 
 
@@ -323,6 +324,47 @@ _NS = {"c": "urn:oasis:names:tc:opendocument:xmlns:container", "opf": "http://ww
        "ncx": "http://www.daisy.org/z3986/2005/ncx/"}
 
 
+class _Links(HTMLParser):
+    """The links of an EPUB's nav document with their texts, in order. A link that is never closed ends at the next."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.found: list[tuple[str, str]] = []
+        self.href: str | None = None
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.split(":")[-1] == "a":
+            self.close_link()
+            self.href = dict(attrs).get("href")
+        elif self.href:
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag.split(":")[-1] == "a":
+            self.close_link()
+
+    def handle_data(self, data):
+        if self.href:
+            self.parts.append(data)
+
+    def close_link(self) -> None:
+        if self.href and (text := " ".join("".join(self.parts).split())):
+            self.found.append((self.href, text))
+        self.href, self.parts = None, []
+
+
+def _nav_links(raw: str) -> list[tuple[str, str]]:
+    parser = _Links()
+    try:
+        parser.feed(raw)
+        parser.close()
+    except Exception:  # noqa: BLE001 - what was read before the broken place counts
+        pass
+    parser.close_link()
+    return parser.found
+
+
 def _toc_labels(zf: zipfile.ZipFile, opf, base: PurePosixPath, manifest: dict, names: set[str]) -> dict[str, str]:
     """Chapter names from the EPUB 3 nav document or the EPUB 2 NCX, by content document (fragment dropped)."""
     def full(href: str, rel: PurePosixPath) -> str:
@@ -334,14 +376,11 @@ def _toc_labels(zf: zipfile.ZipFile, opf, base: PurePosixPath, manifest: dict, n
     if nav is not None and full(nav.get("href", ""), base) in names:
         nav_path = full(nav.get("href", ""), base)
         try:
-            raw = zip_read_capped(zf, nav_path).decode("utf-8", "replace")
+            raw = book_xml.decode(zip_read_capped(zf, nav_path))
         except (KeyError, OSError, zipfile.BadZipFile, ArchiveError):
             raw = ""
-        for href, inner in re.findall(r'<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', raw, re.S | re.I):
-            text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", inner)).split())
-            key = full(href, PurePosixPath(nav_path).parent)
-            if text and key not in labels:
-                labels[key] = text[:200]
+        for href, text in _nav_links(raw):
+            labels.setdefault(full(href, PurePosixPath(nav_path).parent), text[:200])
     if labels:
         return labels
     spine = opf.find("opf:spine", _NS)
@@ -350,7 +389,7 @@ def _toc_labels(zf: zipfile.ZipFile, opf, base: PurePosixPath, manifest: dict, n
         return labels
     ncx_path = full(ncx_item.get("href", ""), base)
     try:
-        ncx = ET.fromstring(zip_read_capped(zf, ncx_path))
+        ncx = book_xml.parse(zip_read_capped(zf, ncx_path))
     except (KeyError, ET.ParseError, OSError, zipfile.BadZipFile, ArchiveError):
         return labels
     for point in ncx.iter(f"{{{_NS['ncx']}}}navPoint"):
@@ -376,10 +415,10 @@ def read_epub(path: Path) -> list[tuple[int, str | None, str]]:
     with zf:
         names = set(zf.namelist())
         try:
-            container = ET.fromstring(zip_read_capped(zf, "META-INF/container.xml"))
+            container = book_xml.parse(zip_read_capped(zf, "META-INF/container.xml"))
             rootfile = container.find(".//c:rootfile", _NS)
             opf_path = rootfile.get("full-path") if rootfile is not None else None
-            opf = ET.fromstring(zip_read_capped(zf, opf_path)) if opf_path in names else None
+            opf = book_xml.parse(zip_read_capped(zf, opf_path)) if opf_path in names else None
         except (KeyError, ET.ParseError, ArchiveError) as exc:
             raise BookError(f"EPUB without a readable package document: {exc}") from exc
         if opf is None:

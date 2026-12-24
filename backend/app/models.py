@@ -441,6 +441,9 @@ class Comic(Base):
     # the book's file name from this file's sidecar, kept until that file is scanned (a rescan after a database
     # loss meets the files in any order)
     book_ref: Mapped[str | None] = mapped_column(String(512))
+    # what a link of this file changed on its book, or the book it was while it is away, to take that back when the file
+    # is unlinked or returns (services/book_files.py)
+    book_undo_json: Mapped[str | None] = mapped_column(Text)
     # 0.30: the book's ISBN (digits, check digit verified) from its metadata or its file name
     isbn: Mapped[str | None] = mapped_column(String(13))
     # 0.31: ISBNs read from the file (services/isbn.py): always the ISBN-13; where the primary one came from
@@ -1185,6 +1188,22 @@ class ReadingDay(Base):
     hours: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class ReadingPast(Base):
+    """What is left of the reading of comics and books whose rows are gone for good (services/reading_stats.keep): the sums
+    of a user's (local) day per kind of library, so the year's goal and numbers stay. Never what was read."""
+
+    __tablename__ = "reading_past"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # as in ReadingDay
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # Library.kind
+    finished: Mapped[int] = mapped_column(Integer, default=0)
+    pages: Mapped[int] = mapped_column(Integer, default=0)
+    estimated: Mapped[float] = mapped_column(Float, default=0)  # standard pages of e-books whose length was known
+    share: Mapped[float] = mapped_column(Float, default=0)  # of e-books of unknown length
+    hours: Mapped[int] = mapped_column(Integer, default=0)  # as in ReadingDay
+
+
 class AiUsage(Base):
     """One AI call (services/ai_usage.py): who answered, the tokens the provider reported and what it cost at
     the price known then. Tokens are null when the response carried no usage (never estimated); the price
@@ -1599,7 +1618,8 @@ class AuthorMerge(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     target_id: Mapped[int] = mapped_column(Integer, index=True)
     source_id: Mapped[int] = mapped_column(Integer)
-    # the source as it was: {name, name_locked, bio, bio_source, aliases: [{key, spelling, source}]}
+    # the source as it was: {name, name_locked, bio, bio_source, aliases: [{key, spelling, source}]}; "bio_given": the
+    # target had no biography and got this one, "target_bio_source": what it had instead
     source_json: Mapped[str] = mapped_column(Text)
     by: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

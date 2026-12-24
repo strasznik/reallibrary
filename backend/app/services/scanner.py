@@ -425,6 +425,8 @@ def _process_file(db: Session, library: Library, path: Path, st: os.stat_result,
         ) or _vanished_row(db, qhash, st.st_size)
         if comic is not None:
             log.info("Re-attached moved file %s -> %s", comic.path, path)
+            if comic.book_id is not None and comic.library_id != library.id:
+                book_files.detach(comic)  # its book stayed in the other library
             comic.path = str(path)
             if library.in_place and comic.file_size == st.st_size and not comic.read_pending:
                 # an in-place library has no sidecar to carry the metadata along: the same bytes under a new name

@@ -17,11 +17,21 @@ export interface OwnShelf {
   id: number;
   name: string;
   count: number;
+  /** library id -> its books on the shelf */
+  libraries?: Record<string, number>;
 }
 
 export interface ShelfCounts {
-  statuses: { key: ShelfStatus; count: number }[];
+  statuses: { key: ShelfStatus; count: number; libraries?: Record<string, number> }[];
   shelves: OwnShelf[];
+}
+
+/** The lists that show a shelf's books: a list shows one library, so one per library, the fullest first. */
+export function shelfPlaces(libraries: Record<string, number> | undefined, all: { id: number; name: string }[]): { id: number; name: string; count: number }[] {
+  return all
+    .map((l) => ({ id: l.id, name: l.name, count: libraries?.[l.id] ?? 0 }))
+    .filter((l) => l.count > 0)
+    .sort((a, b) => b.count - a.count);
 }
 
 export interface BookShelves {
@@ -37,6 +47,7 @@ export interface ReadingStats {
   kind: string;
   goal: number | null;
   finished: number;
+  /** those that are in the library; ``finished`` counts the deleted ones too */
   finished_books: (ComicSummary & { finished_on: string })[];
   per_month: number[];
   pages: number;

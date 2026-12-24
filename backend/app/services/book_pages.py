@@ -37,6 +37,8 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .archive import ArchiveError, zip_read_capped
+
 log = logging.getLogger(__name__)
 
 PAGES, CHAPTERS, NONE = "pages", "chapters", "none"
@@ -138,7 +140,7 @@ def epub_chars(zf: zipfile.ZipFile, spine: list[str], sample: list[str] | None =
 
     try:
         if "META-INF/encryption.xml" in zf.namelist():
-            protected = zf.read("META-INF/encryption.xml").decode("utf-8", "replace")
+            protected = zip_read_capped(zf, "META-INF/encryption.xml").decode("utf-8", "replace")
             if any(Path(name).name in protected for name in spine):
                 return 0  # the text itself is encrypted (fonts alone are not: they are no spine documents)
         total = 0
@@ -171,7 +173,7 @@ def epub_chars(zf: zipfile.ZipFile, spine: list[str], sample: list[str] | None =
             # the first two documents too short for a verdict (``language.BOOK_MIN_WORDS``): they count after all
             if sample is not None and front and len(book_words(" ".join(sample))) < BOOK_MIN_WORDS:
                 sample[:0] = front
-    except (OSError, zipfile.BadZipFile, RuntimeError, ValueError, NotImplementedError):
+    except (OSError, zipfile.BadZipFile, RuntimeError, ValueError, NotImplementedError, ArchiveError):
         return 0
 
 
@@ -292,16 +294,36 @@ def mobi_text(record, rec0: bytes, count: int) -> MobiText:
     return MobiText(round(text_length * sum(map(len, texts)) / raw_bytes), " ".join(t[:share] for t in texts), ends)
 
 
-_FB2_TAGS = re.compile(r"\s+")
+class TextLength:
+    """The length of a text that comes in pieces (``.chars``): runs of white space count as one character, none at the
+    ends; a new element (``split``) parts two words."""
 
+    def __init__(self) -> None:
+        self.chars = 0
+        self.node: list[str] = []
+        self.held = 0
+        self.open = False  # the last word may go on
 
-def fb2_chars(root) -> int:
-    """Characters of text in the ``<body>`` elements of a parsed FictionBook."""
-    total = 0
-    for el in root:
-        if el.tag.rsplit("}", 1)[-1] == "body":
-            total += len(_FB2_TAGS.sub(" ", html.unescape(" ".join(el.itertext()))).strip())
-    return total
+    def add(self, text: str) -> None:
+        self.node.append(text)
+        self.held += len(text)
+        if self.held > 65_536:
+            self._take()
+
+    def split(self) -> None:
+        self._take()
+        self.open = False
+
+    def _take(self) -> None:
+        if not self.held:
+            return
+        text = html.unescape("".join(self.node))
+        self.node, self.held = [], 0
+        words = text.split()
+        if words:
+            joined = self.open and not text[0].isspace()
+            self.chars += sum(map(len, words)) + len(words) - (joined or not self.chars)
+        self.open = bool(text) and not text[-1].isspace()
 
 
 def count(path: Path | str, ext: str | None = None) -> int | None:

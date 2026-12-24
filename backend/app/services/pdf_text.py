@@ -144,7 +144,7 @@ def _lines(raw, tp, index: int, height: float) -> tuple[list[Line], int]:
             else:
                 spans.append(Span(ch, bold, italic, sup))
         if spans and "".join(s.text for s in spans).strip():
-            sizes = Counter(round(s * 2) / 2 for s in cur["sizes"]) or Counter([cur["size"]])
+            sizes = cur["sizes"] or Counter([cur["size"]])
             lines.append(Line(page=index, x0=round(cur["x0"], 2), x1=round(cur["x1"], 2),
                               top=round(height - cur["top"], 2), bottom=round(height - cur["bottom"], 2),
                               size=sizes.most_common(1)[0][0], spans=spans, hyphen=cur["hyphen"]))
@@ -155,6 +155,11 @@ def _lines(raw, tp, index: int, height: float) -> tuple[list[Line], int]:
         if code in (0x0D, 0x0A):
             broke = True  # PDFium also breaks at a raised note reference: the next character decides
             continue
+        if 0xD800 <= code < 0xE000:  # half of a character above U+FFFF (a formula's letters): PDFium gives them apart
+            low = raw.FPDFText_GetUnicode(tp, i + 1) if code < 0xDC00 and i + 1 < count else 0
+            if not 0xDC00 <= low < 0xE000:
+                continue  # the second half, read with the first, or a lone one
+            code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
         # PDFium's own line-end hyphen (0x02), or a soft hyphen the typesetter left in the text
         hyphen = code in (0x02, 0xAD) or bool(raw.FPDFText_IsHyphen(tp, i))
         ch = "-" if hyphen else _clean(chr(code)) if code else ""
@@ -204,11 +209,11 @@ def _lines(raw, tp, index: int, height: float) -> tuple[list[Line], int]:
         if cur is None:
             if ch == " ":
                 continue
-            cur = {"chars": [], "sizes": [], "x0": left.value, "x1": right.value, "top": top.value,
+            cur = {"chars": [], "sizes": Counter(), "x0": left.value, "x1": right.value, "top": top.value,
                    "bottom": bottom.value, "base": base, "size": size, "hyphen": False}
         if ch != " ":
-            cur["sizes"].append(size)
-            cur["size"] = Counter(round(s * 2) / 2 for s in cur["sizes"]).most_common(1)[0][0]
+            cur["sizes"][round(size * 2) / 2] += 1
+            cur["size"] = max(cur["sizes"], key=cur["sizes"].get)  # the size of most of the line
             cur["x0"] = min(cur["x0"], left.value)
             cur["x1"] = max(cur["x1"], right.value)
             cur["top"] = max(cur["top"], top.value)

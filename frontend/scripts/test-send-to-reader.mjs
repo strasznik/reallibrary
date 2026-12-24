@@ -10,9 +10,9 @@ const t = (text, params) => (params ? text.replace(/\{(\w+)\}/g, (m, k) => (para
 assert.deepEqual(kindleState(undefined, t), { enabled: false, hint: "" });
 assert.equal(kindleState({ ok: false, setup: "smtp", reason: "x" }, t).hint.startsWith("E-mail is not set up yet"), true);
 assert.equal(kindleState({ ok: false, setup: "address", reason: "x" }, t).hint, "Add your Kindle address in My account first");
-const big = kindleState({ ok: false, too_big: true, size: 3.5 * 1024 * 1024, max_mb: 25, reason: "Too big for e-mail delivery: ..." }, t);
+const big = kindleState({ ok: false, too_big: true, size: 19 * 1024 * 1024, mailed: 26 * 1024 * 1024, max_mb: 25, reason: "Too big for e-mail delivery: ..." }, t);
 assert.equal(big.enabled, false);
-assert.match(big.hint, /3\.5 MB; e-mail delivery takes at most 25 MB/);
+assert.match(big.hint, /19\.0 MB, 26\.0 MB in an e-mail; an e-mail may have at most 25 MB/);
 assert.deepEqual(kindleState({ ok: true, ext: ".epub", size: 1, convert: null }, t), {
   enabled: true,
   hint: "Sent as EPUB by e-mail to your Kindle address",

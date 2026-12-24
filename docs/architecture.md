@@ -218,7 +218,10 @@ Books:
   people written as one, degrees (text and `app/data` only). `book_opf.py` - the `metadata.opf` a library manager keeps
   beside a book, read once with a new or changed book file; the best source after the sidecar and the user's locks.
 - `services/book_files.py` (one book, several files: other formats and attachments point at the book's row via
-  `Comic.book_id`), `book_versions.py` + `book_quality.py` (quality versions per format family; the served version
+  `Comic.book_id`), `book_marks.py` (what is the book's and what one file's: the one function for every way the main
+  file changes, and what it takes to change it back when a trashed file is restored), `book_side_corrections.py` (the
+  review list of what the user once set on a file that is not the main one any more), `book_xml.py` (an EPUB's XML as
+  books hold it: other encodings, small mistakes), `book_versions.py` + `book_quality.py` (quality versions per format family; the served version
   is the user's pick, else the best score), `book_identity.py` (what keeps two book files apart: another edition or
   volume; an ISBN or author in common), `book_link_corrections.py` (the lists of the corrections review about a wrong
   link, one book kept as two, one cycle in two series), `known_cycles.py` (a Dump book whose title or name says a cycle
@@ -230,7 +233,8 @@ Books:
   files, logged with undo), `book_authors.py` +
   `book_author_names.py` (authors as entities, aliases, merge proposals, undo), `book_cycles.py` (a cycle IS the Books
   series; totals and gaps), `book_universes.py`, `book_types.py` (one type per book from the admin's list, the AI
-  picks only from it), `shelves.py` + `reading_log.py` + `reading_stats.py` (statuses, shelves, reading days, goals),
+  picks only from it), `shelves.py` + `reading_log.py` + `reading_stats.py` (statuses, shelves, reading days, goals;
+  before a row goes for good `reading_stats.keep` adds its days and finished date to `reading_past`, sums without a title),
   `queue.py` (favourites and the read-later queue; the queue IS "Want to read").
 - `services/browse_sort.py` - the orders of `GET /comics` (the Covers layout, Home's search results) and `GET /series`:
   best match (the search's own order), run start (each run kept together in number order), the item's own release year,
@@ -265,8 +269,8 @@ Books:
   the PDF) and `pdf_epub_ai` (AI lane, only with "Improve the structure with AI"; it gets the rebuilt text as JSON in
   `<data>/pdf-epub/job-<id>/`, never reads the library), the filing under `FILES_LOCK` + `DUMP_LOCK` through
   `safe_move.move_file` + `scanner.process_file` + `book_files.link`; when the PDF was the book's main file by default
-  (not locked "book" by the user's "make main") the EPUB becomes the main file (`take_over` moves the book's metadata,
-  locks and tags, then `book_files.make_main`), else the book row is locked so the name rules keep it the book; a
+  (not locked "book" by the user's "make main") the EPUB becomes the main file (`book_files.make_main` with `whole`: the
+  book's metadata, locks, tags and marks go along), else the book row is locked so the name rules keep it the book; a
   failure after the move removes the new file again), `services/pdf_text.py` (PDFium per character: lines with
   their place, size, bold/italic from the font, raised note markers, PDFium's line-end hyphens; pictures; `PDF_LOCK`
   per page), `services/pdf_reflow.py` (pure: body size and leading, running headers/footers/page numbers/dotted

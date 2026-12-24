@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats
 from ..models import Comic
+from . import book_xml
 from .books import BookInfo, _epub_metadata, clean_info, file_stem, fold_words
 
 log = logging.getLogger(__name__)
@@ -42,7 +43,7 @@ def _read(path: Path) -> BookInfo | None:
     if len(data) > MAX_BYTES or b"<!ENTITY" in data:
         return None
     try:
-        meta = ET.fromstring(data).find("{*}metadata")
+        meta = book_xml.parse(data).find("{*}metadata")
     except ET.ParseError:
         log.info("Unreadable %s in %s", FILE, path.parent.name)
         return None

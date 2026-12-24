@@ -61,6 +61,7 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("comics", "attachment_label", "VARCHAR(120)"),
     ("comics", "suggested_book_id", "INTEGER"),
     ("comics", "book_ref", "VARCHAR(512)"),
+    ("comics", "book_undo_json", "TEXT"),
     ("comics", "content_hash", "VARCHAR(64)"),
     ("comics", "content_extras_json", "TEXT"),
     ("comics", "original_mtime", "FLOAT"),
@@ -325,6 +326,7 @@ def run(engine: Engine) -> None:
         _doctor_keys(conn)
         _link_book_authors(conn)  # 0.56
         _author_keys(conn)
+        _authors_taken_apart(conn)
         _masterworks_keys(conn)
         _letter_keys(conn)
         _ai_years(conn)  # 0.64
@@ -729,6 +731,7 @@ def _doctor_keys(conn) -> None:
 
 AUTHORS_MIGRATION = "_book_authors_linked_0_56"
 AUTHOR_NAMES_PASS = "_author_names_pass_done"
+AUTHORS_APART_PASS = "_authors_apart_pass_done"
 
 
 def _link_book_authors(conn) -> None:
@@ -767,6 +770,20 @@ def _author_keys(conn) -> None:
         "UPDATE comics SET authors_dirty = 1 WHERE id IN (SELECT comic_id FROM book_authors WHERE author_id IN"
         " (SELECT author_id FROM author_aliases GROUP BY author_id HAVING COUNT(*) > 1))"))
     conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, 'true')"), {"k": AUTHOR_NAMES_PASS})
+
+
+def _authors_taken_apart(conn) -> None:
+    """Once: in older versions an undone merge and "Separate this spelling" left the books of a name whose words all have
+    accents with the other author. Where the user did either, the books' links are made again from their names."""
+    tables = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))}
+    if not {"settings", "comics", "author_aliases", "author_merges", "book_authors"} <= tables or \
+            conn.execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": AUTHORS_APART_PASS}).first():
+        return
+    conn.execute(text(
+        "UPDATE comics SET authors_dirty = 1 WHERE id IN (SELECT comic_id FROM book_authors) AND"
+        " (EXISTS (SELECT 1 FROM author_merges WHERE undone_at IS NOT NULL)"
+        " OR EXISTS (SELECT 1 FROM author_aliases WHERE source = 'owner'))"))
+    conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, 'true')"), {"k": AUTHORS_APART_PASS})
 
 
 def _masterworks_keys(conn) -> None:

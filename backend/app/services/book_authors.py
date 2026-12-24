@@ -457,13 +457,12 @@ def mark_books(db: Session, author_ids) -> None:
         comic.authors_dirty = True
 
 
-def relink_spellings(db: Session, keys: set[str]) -> None:
-    """Books naming one of these keys are linked again (their alias moved to another author)."""
+def relink_spellings(db: Session, author_id: int, keys: set[str]) -> None:
+    """This author's books that name one of these keys are linked again (the alias moved to another author)."""
     if not keys:
         return
-    words = {w for k in keys for w in k.split() if len(w) >= 3} or {w for k in keys for w in k.split()}
-    conds = [Comic.creators_json.like(f"%{w}%") for w in words]
-    for comic in db.scalars(select(Comic).where(Comic.format == "book", or_(*conds))):
+    for comic in db.scalars(select(Comic).join(BookAuthor, BookAuthor.comic_id == Comic.id)
+                            .where(BookAuthor.author_id == author_id)).all():
         if any(author_key(n) in keys for n in book_names(comic)):
             comic.authors_dirty = True
     db.flush()
@@ -586,7 +585,8 @@ def merge(db: Session, target: Author, source: Author, by: str | None = None) ->
         raise ValueError("An author cannot be merged into itself")
     aliases = list(db.scalars(select(AuthorAlias).where(AuthorAlias.author_id == source.id)))
     snapshot = {"name": source.name, "name_locked": bool(source.name_locked), "bio": source.bio,
-                "bio_source": source.bio_source,
+                "bio_source": source.bio_source, "bio_given": not target.bio and bool(source.bio),
+                "target_bio_source": target.bio_source,
                 "aliases": [{"key": a.key, "spelling": a.spelling, "source": a.source} for a in aliases]}
     row = AuthorMerge(target_id=target.id, source_id=source.id, source_json=json.dumps(snapshot, ensure_ascii=False),
                       by=by)
@@ -608,7 +608,8 @@ def merge(db: Session, target: Author, source: Author, by: str | None = None) ->
 
 
 def undo_merge(db: Session, row: AuthorMerge) -> Author:
-    """Brings the source back with its spellings (those still on the target) and relinks their books."""
+    """Brings the source back with its spellings (those still on the target) and relinks their books. The biography the
+    target got from it goes with it, unless somebody wrote another one since."""
     if row.undone_at is not None:
         raise ValueError("This merge was undone already")
     snap = json.loads(row.source_json or "{}")
@@ -624,9 +625,13 @@ def undo_merge(db: Session, row: AuthorMerge) -> Author:
         if alias is not None and alias.author_id == row.target_id:
             alias.author_id, alias.source = author.id, a.get("source") or AUTO
             keys.add(alias.key)
+    target = db.get(Author, row.target_id)
+    given = snap.get("bio") if snap.get("bio_given", True) else None  # a merge of an older version does not say
+    if target is not None and given and (target.bio, target.bio_source) == (given, snap.get("bio_source")):
+        target.bio, target.bio_source, target.bio_at = None, snap.get("target_bio_source"), None
     row.undone_at = _now()
     db.flush()
-    relink_spellings(db, keys)
+    relink_spellings(db, row.target_id, keys)
     return author
 
 
@@ -647,7 +652,7 @@ def separate(db: Session, author: Author, key: str) -> Author:
     for other in others:
         keep_apart(db, key, other)
     db.flush()
-    relink_spellings(db, {key})
+    relink_spellings(db, author.id, {key})
     return new
 
 

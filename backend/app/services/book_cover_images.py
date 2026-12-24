@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
+from . import book_xml
 from .archive import MAX_PAGE_BYTES, ArchiveError, zip_read_capped
 
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp")
@@ -29,12 +30,12 @@ def is_epub(comic) -> bool:
 def _package(zf: zipfile.ZipFile, names: set[str]):
     """(the OPF root, its folder) or (None, None) when the package cannot be read."""
     try:
-        container = ET.fromstring(zip_read_capped(zf, "META-INF/container.xml"))
+        container = book_xml.parse(zip_read_capped(zf, "META-INF/container.xml"))
         rootfile = container.find(".//c:rootfile", _NS)
         opf_path = rootfile.get("full-path") if rootfile is not None else None
         if not opf_path or opf_path not in names:
             return None, None
-        return ET.fromstring(zip_read_capped(zf, opf_path)), PurePosixPath(opf_path).parent
+        return book_xml.parse(zip_read_capped(zf, opf_path)), PurePosixPath(opf_path).parent
     except (KeyError, ET.ParseError, ArchiveError):
         return None, None
 

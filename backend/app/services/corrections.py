@@ -47,7 +47,7 @@ ENTITIES = ("comic", "series", "audiobook", "course")
 
 # The modules of ``app.services`` that register a kind (tests/test_corrections.py finds one missing here)
 PROVIDERS: tuple[str, ...] = ("audiobook_corrections", "book_corrections", "book_link_corrections",
-                              "creator_corrections", "isbn_corrections", "language_corrections",
+                              "book_side_corrections", "creator_corrections", "isbn_corrections", "language_corrections",
                               "magazine_corrections", "name_corrections", "publisher_corrections", "tag_corrections",
                               "video_corrections")
 

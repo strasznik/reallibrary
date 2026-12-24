@@ -27,6 +27,7 @@ the queue (``queue.on_status``).
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -246,23 +247,24 @@ def put_on(db: Session, user_id: int, comics: list[Comic], add: list[int], take_
 
 
 def counts(db: Session, user_id: int, visible) -> dict:
-    """The user's shelves with how many books each holds; ``visible(ids)`` keeps the books the lists show (not
-    missing, not trashed, a switched-on library)."""
-    statuses = status_map(db, user_id)
-    seen = visible(sorted(statuses))
-    by_status = {s: 0 for s in SHELF_STATUSES}
-    for key, s in statuses.items():
-        if key in seen:
-            by_status[s] += 1
+    """The user's shelves with how many books each holds, in all and per library (``libraries``: a list shows one library);
+    ``visible(ids)`` keeps the books the lists show (not missing, not trashed, a switched-on library) and names the
+    library of each."""
+    def counted(ids) -> dict:
+        found = Counter(homes[i] for i in ids if i in homes)
+        return {"count": found.total(), "libraries": {str(library_id): n for library_id, n in found.most_common()}}
+
+    by_status: dict[str, list[int]] = {}
+    for key, s in status_map(db, user_id).items():
+        by_status.setdefault(s, []).append(key)
     shelves = list(db.scalars(select(Shelf).where(Shelf.user_id == user_id).order_by(func.lower(Shelf.name))))
     items: dict[int, list[int]] = {}
     if shelves:
         for sid, cid in db.execute(select(ShelfItem.shelf_id, ShelfItem.comic_id)
                                    .where(ShelfItem.shelf_id.in_([s.id for s in shelves]))):
             items.setdefault(sid, []).append(cid)
-    on_shelves = visible(sorted({c for ids in items.values() for c in ids}))
+    homes = visible(sorted({c for ids in (*items.values(), *by_status.values()) for c in ids}))
     return {
-        "statuses": [{"key": s, "count": by_status[s]} for s in SHELF_STATUSES],
-        "shelves": [{"id": s.id, "name": s.name, "count": sum(1 for c in items.get(s.id, []) if c in on_shelves)}
-                    for s in shelves],
+        "statuses": [{"key": s, **counted(by_status.get(s, []))} for s in SHELF_STATUSES],
+        "shelves": [{"id": s.id, "name": s.name, **counted(items.get(s.id, []))} for s in shelves],
     }

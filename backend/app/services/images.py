@@ -37,6 +37,15 @@ def open_image(data: bytes) -> Image.Image:
     return img
 
 
+def whole(data: bytes) -> bool:
+    """The picture can be read to its end."""
+    try:
+        open_image(data).load()
+    except Exception:  # noqa: BLE001 - Pillow raises many kinds (OSError, SyntaxError, ValueError, struct.error)
+        return False
+    return True
+
+
 WEBP_MAX = 16383  # WebP's limit per side (libwebp: "Image size exceeds WebP limit of 16383 pixels")
 
 

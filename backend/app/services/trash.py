@@ -617,6 +617,10 @@ def _delete_item(db: Session, item: TrashItem, action: str) -> int:
 
         forget(db, item)
     if comic is not None and comic.trashed:
+        from . import book_files, reading_stats
+
+        book_files.before_purge(db, comic)
+        reading_stats.keep(db, [comic.id])
         db.delete(comic)  # now the comic is really gone (progress goes with it)
     hand_over_series_row(db, item)  # 0.46: another comic of the emptied series still in the trash keeps it
     db.delete(item)
@@ -882,6 +886,7 @@ def _unhide(db: Session, item: TrashItem, commit: bool) -> Comic | None:
 
 
 def _revive(db: Session, item: TrashItem, library: Library, dest: Path, src: Path) -> Comic:
+    from . import book_files
     from .library import assign_series, note_rename
     from .organizer import propose
     from .scanner import process_file
@@ -896,6 +901,7 @@ def _revive(db: Session, item: TrashItem, library: Library, dest: Path, src: Pat
             comic.missing = False
             comic.path, comic.file_name = str(dest), dest.name
             comic.library_id, comic.library = library.id, library
+            book_files.returning(db, comic)
             kept_cover = cover_file(item.id)
             if kept_cover.exists():  # the cover thumbnail was kept for the trash page: reuse it
                 target = pages.cover_path(comic)
@@ -915,9 +921,7 @@ def _revive(db: Session, item: TrashItem, library: Library, dest: Path, src: Pat
 
             give_places(db, {home.id: places})
         assign_series(db, comic, library, back=home is not None and comic.series_id == home.id)
-        from .book_files import regroup
-
-        regroup(db, library, dest.parent)  # back next to its book's other files: linked again by name
+        book_files.regroup(db, library, dest.parent)  # back next to its book's other files: linked again by name
     else:
         comic = process_file(db, library, dest, dest.stat())
     note_rename(comic, item.file_name, dest.name)

@@ -5865,6 +5865,11 @@ tr.clickable {
 .shelf-list li > a:first-child {
   flex: 1 1 auto;
 }
+.shelf-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.6rem;
+}
 .finished-covers {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(4.2rem, 1fr));

@@ -342,6 +342,7 @@ def _relink(db: Session, fix: corrections.Fix) -> dict:
 
 def _relink_back(db: Session, fix: corrections.Fix) -> None:
     comic, kept = db.get(Comic, fix.entity_id), fix.kept
+    book_files.give_up(db, comic)  # its marks come back with it
     joined = db.get(Comic, comic.book_id) if comic.book_id is not None else None
     if joined is None:  # what was linked to it since goes along, as with every link
         home = _takes(db, kept["file"]["book_id"], files_of(db, comic)).id
@@ -357,6 +358,8 @@ def _relink_back(db: Session, fix: corrections.Fix) -> None:
     for child in db.scalars(since):
         child.book_id = home
     _write(comic, kept["file"] | {"series_id": _series_back(db, kept["series"])})
+    if comic.book_id is not None and comic.file_role == ROLE_FORMAT:
+        book_files.bring(db, comic, db.get(Comic, comic.book_id))
     db.flush()
     cleanup_empty_series(db)
 

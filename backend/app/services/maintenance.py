@@ -20,14 +20,19 @@ log = logging.getLogger(__name__)
 
 
 def forget_missing(db, comic_ids: list[int] | None = None, older_than_days: int | None = None) -> int:
-    """Removes comics whose files are gone (with their reading progress)."""
+    """Removes comics whose files are gone (with their reading progress; the sums stay: ``reading_stats.keep``)."""
     q = select(Comic).where(Comic.missing.is_(True), Comic.trashed.is_(False))  # trashed rows belong to the trash
     if comic_ids is not None:
         q = q.where(Comic.id.in_(comic_ids))
     if older_than_days:
         q = q.where(Comic.updated_at <= utcnow() - timedelta(days=older_than_days))
+    from .book_files import before_purge
+    from .reading_stats import keep
+
     removed = 0
     for comic in db.scalars(q):
+        before_purge(db, comic)
+        keep(db, [comic.id])
         db.delete(comic)
         removed += 1
     db.flush()

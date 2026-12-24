@@ -13,10 +13,17 @@ Who decides:
   name starts with ("Title.zip" next to "Title-ebookpoint.pdf", ``attachment_key``), or an
   attachment-only file in a folder with a single book. The Dump uses the same rule (services/dump_attachments.py).
 
+Whichever file is the main one, the book stays the book: every change of the main file goes through ``_succeed``, which
+takes along what the user and the lookups gave the book (services/book_marks.py says what that is). ``book_undo_json``
+of a file holds what is needed to take a change back: of a format what it brought into the book when it was linked
+(``unlink`` gives it back), of a file that is away (in the trash, missing) that it was the book, and which file stands
+in for it (``take_back``: when it returns it is the book again, with everything that changed since).
+
 The link is also written to the file's sidecar ("book": the book's file name), so a rescan after a database
 loss brings links made by hand back.
 """
 
+import json
 import logging
 from pathlib import Path
 
@@ -24,8 +31,17 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, aliased
 
 from ..models import FMT_ATTACHMENT, KIND_BOOK, ROLE_ATTACHMENT, ROLE_FORMAT, Comic, Library
+from . import book_marks
 from .books import ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, file_ext, file_stem
-from .library import assign_series, cleanup_empty_series, lock, locked_fields, save_sidecar
+from .library import (
+    BOOK_AI_WAIT,
+    assign_series,
+    cleanup_empty_series,
+    lock,
+    locked_fields,
+    save_sidecar,
+    settle_book_meta,
+)
 
 log = logging.getLogger(__name__)
 
@@ -196,8 +212,15 @@ def _set_link(db: Session, comic: Comic, book: Comic, role: str, label: str | No
     """Points ``comic`` (and anything that pointed at it) at ``book``. True when something changed."""
     changed = False
     for child in db.scalars(select(Comic).where(Comic.book_id == comic.id)):
-        child.book_id = book.id
+        if _stood_in(child) is not None:  # the book itself, away: ``comic`` stood in for it, now it is another book
+            detach(child)
+            child.book_undo_json = None
+        else:
+            child.book_id = book.id
         changed = True
+    if role == ROLE_FORMAT and comic.book_id != book.id:
+        give_up(db, comic)
+        bring(db, comic, book)
     if (comic.book_id, comic.file_role) != (book.id, role):
         comic.book_id, comic.file_role = book.id, role
         changed = True
@@ -214,10 +237,24 @@ def _set_link(db: Session, comic: Comic, book: Comic, role: str, label: str | No
         comic.series_id = None  # a format or an attachment is not a book of the series
         changed = True
     _carry_type(comic, book)
-    if comic.meta_status in ("ai_wait", "pending", "error"):
+    if comic.meta_status in WAITING:
         comic.meta_status = "skipped"  # 0.29: never asked on its own; it shares the book's AI result
         changed = True
     return changed
+
+
+def bring(db: Session, comic: Comic, book: Comic) -> None:
+    """A book becomes another format of ``book``: its marks (reading status, shelves, highlights, ...) are that book's."""
+    brought = book_marks.move(db, comic, book)
+    comic.book_undo_json = json.dumps({BROUGHT: brought}, ensure_ascii=False) if brought else None
+
+
+def give_up(db: Session, comic: Comic) -> None:
+    """Before a format leaves its book: what it brought there goes with it, but for what changed since."""
+    kept = json.loads(comic.book_undo_json or "{}").get(BROUGHT)
+    comic.book_undo_json = None
+    if kept and (book := book_of(db, comic)) is not None:
+        book_marks.put_back(db, kept, comic, book)
 
 
 def _carry_type(comic: Comic, book: Comic) -> bool:
@@ -233,16 +270,12 @@ def _carry_type(comic: Comic, book: Comic) -> bool:
     return True
 
 
-def _set_loose(db: Session, comic: Comic, *, waits_for: Comic | None = None) -> None:
-    """The file is a book (or a loose attachment) of its own. ``waits_for``: until that book is back from the trash:
-    ``regroup`` links them again then (``book_ref``), and the file is what it was in it (attachment, label, default)."""
+def _set_loose(db: Session, comic: Comic) -> None:
     comic.book_id = None
-    comic.book_ref = waits_for.file_name[:512] if waits_for is not None else None
-    if comic.book_ref is None:
-        comic.version_default = False  # 0.59: the default version of a book it no longer belongs to
-        comic.attachment_label = None
-    if comic.book_ref is None or comic.file_role != ROLE_ATTACHMENT:
-        comic.file_role = loose_role(comic)
+    comic.version_default = False  # 0.59: the default version of a book it no longer belongs to
+    comic.file_role = loose_role(comic)
+    comic.attachment_label = None
+    comic.book_ref = None
     if comic.library is not None:
         assign_series(db, comic, comic.library)  # back in the lists as a book (or a loose attachment) of its own
 
@@ -282,6 +315,7 @@ def unlink(db: Session, comic: Comic, *, sidecar: bool = True) -> None:
     """By hand: the file stands on its own again (a book, or a loose attachment)."""
     if not comic.book_id:
         return
+    give_up(db, comic)
     _set_loose(db, comic)
     lock(comic, LOCK)
     db.flush()
@@ -297,24 +331,18 @@ def set_label(db: Session, comic: Comic, label: str | None) -> None:
         save_sidecar(db, comic)
 
 
-def make_main(db: Session, comic: Comic) -> Comic:
+def make_main(db: Session, comic: Comic, *, whole: bool = False) -> Comic:
     """Another format becomes the book's own row (shown in the lists, carries the series); the old one becomes
-    one of its formats. Returns the previous book."""
+    one of its formats. Returns the previous book. ``whole``: the new file is a copy of the old one, everything known
+    about the book stays (``book_marks.hand_over``)."""
     old = book_of(db, comic)
     if old is None or comic.file_role != ROLE_FORMAT:
         raise ValueError("Only another format of a book can become its main file")
-    series_id = old.series_id
-    comic.book_id, comic.file_role, comic.attachment_label = None, "", None
-    for child in db.scalars(select(Comic).where(Comic.book_id == old.id, Comic.id != comic.id)):
-        child.book_id = comic.id
-    for waiting in db.scalars(select(Comic).where(Comic.suggested_book_id == old.id)):
-        waiting.suggested_book_id = comic.id  # suggestions follow the book, not the file it used to be
-    old.book_id, old.file_role, old.series_id = comic.id, ROLE_FORMAT, None
-    comic.series_id = series_id
-    _carry_type(old, comic)  # 0.55: the book keeps its type
+    _succeed(db, old, comic, whole=whole)
     lock(comic, LOCK)
     lock(old, LOCK)
     db.flush()
+    cleanup_empty_series(db)
     for c in (comic, *children(db, comic)):
         save_sidecar(db, c)
     return old
@@ -334,27 +362,170 @@ def dismiss_suggestion(db: Session, comic: Comic) -> None:
     save_sidecar(db, comic)
 
 
+# --- another main file --------------------------------------------------------------------------------------------
+
+BROUGHT, HEIR, NOW, LOOSED = "brought", "heir", "now", "loosed"  # in ``Comic.book_undo_json``
+WAITING = (BOOK_AI_WAIT, "pending", "error")
+
+
+def _swap(db: Session, old: Comic, new: Comic) -> None:
+    """``new`` is the book's own row, ``old`` one of its formats, and what pointed at ``old`` (files in the trash too,
+    suggestions) points at ``new``. The rows only: see ``_succeed``."""
+    db.flush()
+    new.book_id, new.file_role, new.attachment_label = None, "", None
+    new.suggested_book_id = new.book_undo_json = None
+    for child in db.scalars(select(Comic).where(Comic.book_id == old.id, Comic.id != new.id)):
+        child.book_id = new.id
+    for waiting in db.scalars(select(Comic).where(Comic.suggested_book_id == old.id, Comic.id != new.id)):
+        waiting.suggested_book_id = new.id  # suggestions follow the book, not the file it used to be
+    old.book_id, old.file_role, old.series_id, old.suggested_book_id = new.id, ROLE_FORMAT, None, None
+
+
+def _succeed(db: Session, old: Comic, new: Comic, *, whole: bool = False, away: bool = False) -> dict:
+    """``new``, another file of the book ``old``, becomes its main file. What is the book's goes along: marks, facts, the
+    place in its series. ``whole``: all it says; ``away``: ``old`` is going away and may return. Otherwise this is how it
+    is from now on: no file that is away takes the place back when it returns. Returns what ``take_back`` needs."""
+    series_id, waits = old.series_id, old.meta_status in WAITING
+    _swap(db, old, new)
+    kept = {HEIR: new.id, "marks": book_marks.move(db, old, new),
+            "facts": book_marks.hand_over(db, old, new, whole=whole or away)}
+    if waits:
+        old.meta_status = "skipped"  # the AI is asked about a book once, by its main file
+        if new.meta_status == "skipped" and new.library is not None and new.library.kind == KIND_BOOK:
+            new.meta_status = "pending"
+            settle_book_meta(db, new, new.library)
+    if not away:
+        book_marks.let_go(old)
+        for child in db.scalars(select(Comic).where(Comic.book_id == new.id)):
+            if _stood_in(child) is not None:
+                child.book_undo_json = None
+    if kept["facts"]["cycle"] and series_id is not None:
+        new.series_id = series_id
+    elif new.library is not None and not new.trashed:
+        assign_series(db, new, new.library)
+        if series_id is not None:
+            _leave_series(db, series_id, new.series_id)
+    db.flush()
+    return kept
+
+
+def _leave_series(db: Session, series_id: int, now: int | None) -> None:
+    """The book went to another series with its new main file. A series that held only it is gone: its notes and its
+    place in the users' lists go along."""
+    from .own_files import KIND_SERIES, rehome
+    from .queue import rehome_series
+
+    db.flush()
+    if now is not None and now != series_id \
+            and db.scalar(select(Comic.id).where(Comic.series_id == series_id).limit(1)) is None:
+        rehome(db, KIND_SERIES, series_id, now)
+        rehome_series(db, series_id, now)
+
+
+def _stood_in(comic: Comic) -> dict | None:
+    """What is kept of a book that is away while another file, or none, stands in for it."""
+    kept = json.loads(comic.book_undo_json or "{}")
+    return kept if HEIR in kept or LOOSED in kept else None
+
+
 def release(db: Session, book: Comic) -> None:
-    """``book`` is going away (trash, missing on disk): its first other format takes its place; with no other
-    format left the attachments stand on their own (nothing is hidden behind a book that is gone)."""
+    """``book`` is going away (trash, missing on disk) or is away: its first other format takes its place; with no other
+    format left the attachments stand on their own (nothing is hidden behind a book that is gone). Both until it returns
+    (``take_back``)."""
     rest = children(db, book)
     if not rest:
         return
     formats = [c for c in rest if c.file_role == ROLE_FORMAT]
+    kept = _stood_in(book) or {}
     if formats:
-        heir = formats[0]
-        heir.book_id, heir.file_role = None, ""
-        for c in rest:
-            if c is not heir:
-                c.book_id = heir.id
-        if heir.library is not None:
-            assign_series(db, heir, heir.library)
+        kept |= _succeed(db, book, formats[0], away=True)
     else:
+        kept[LOOSED] = kept.get(LOOSED, []) + [[c.id, c.attachment_label] for c in rest]
         for c in rest:
             _set_loose(db, c)
+    book.book_undo_json = json.dumps(kept, ensure_ascii=False)
     db.flush()
     for c in rest:
         save_sidecar(db, c)
+
+
+def detach(comic: Comic) -> None:
+    """A file that comes back from the trash or from another library is no part of a book until ``regroup`` finds its
+    place: the book it was itself (``take_back``), or the one its name says."""
+    kept = _stood_in(comic)
+    comic.book_undo_json = json.dumps(kept | {NOW: comic.book_id}, ensure_ascii=False) if kept is not None else None
+    comic.book_id, comic.file_role = None, loose_role(comic)
+
+
+def returning(db: Session, comic: Comic) -> None:
+    """A file comes back from the trash into ``comic.library_id``: another file of a book there stays one. Writes nothing
+    to the database yet."""
+    if comic.book_id is None:
+        return
+    book = db.get(Comic, comic.book_id)
+    if _stood_in(comic) is not None or book is not None and book.library_id != comic.library_id:
+        detach(comic)
+
+
+def take_back(db: Session, comic: Comic) -> list[Comic]:
+    """``comic`` was the book until it went away (``release``): it is the book again, with what was changed since on the
+    file that stood in for it; that one is its other format again and says what it said before. Returns the files that
+    changed."""
+    kept = _stood_in(comic)
+    if kept is None:
+        return []
+    now = db.get(Comic, comic.book_id or kept.get(NOW) or 0)
+    heir = db.get(Comic, kept.get(HEIR) or 0)
+    if now is not None and heir is not None and heir is not now and _stands_for(db, now, heir):
+        series_id = now.series_id  # its stand-in went away too: one step after the other
+        take_back(db, heir)
+        heir.series_id, now = series_id, heir
+    comic.book_id, comic.file_role, comic.book_undo_json = None, "", None
+    db.flush()
+    if now is not None and now.library_id == comic.library_id and now.book_id is None and now is not comic:
+        if now.id == kept.get(HEIR):
+            series_id = now.series_id
+            since = book_marks.give_back(db, now, kept["facts"])
+            book_marks.put_back_places(db, kept["marks"], now)
+            _swap(db, now, comic)
+            book_marks.move(db, now, comic)
+            book_marks.receive(db, comic, since)
+            if not comic.trashed:
+                comic.series_id = series_id or comic.series_id
+        else:
+            _succeed(db, now, comic)
+    if comic.series_id is None and not comic.trashed and comic.library is not None:
+        assign_series(db, comic, comic.library)
+    for file_id, label in kept.get(LOOSED, []):
+        file = db.get(Comic, file_id)
+        if file is not None and file.book_id is None and file.library_id == comic.library_id:
+            _set_link(db, file, comic, ROLE_ATTACHMENT, label)
+    db.flush()
+    return [comic, *children(db, comic)]
+
+
+def _stands_for(db: Session, now: Comic, away: Comic) -> bool:
+    """``now`` stands in for ``away``, or for the file that did until it went away as well."""
+    seen: set[int] = set()
+    while away is not None and away.id not in seen and (kept := _stood_in(away)) is not None:
+        seen.add(away.id)
+        if kept.get(HEIR) == now.id:
+            return True
+        away = db.get(Comic, kept.get(HEIR) or 0)
+    return False
+
+
+def before_purge(db: Session, comic: Comic) -> None:
+    """The row of a file in the trash is about to go for good. Other files of its book in the trash may still be
+    restored: one of them keeps what is the book's, and none points at an id that another item gets."""
+    rest = db.scalars(select(Comic).where(Comic.book_id == comic.id).order_by(Comic.id)).all()
+    if itself := [c for c in rest if _stood_in(c) is not None]:
+        take_back(db, itself[0])
+    elif formats := [c for c in rest if c.file_role == ROLE_FORMAT]:
+        _succeed(db, comic, formats[0], whole=True)
+    else:
+        for c in rest:
+            detach(c)
 
 
 def repair(db: Session, library: Library) -> int:
@@ -448,12 +619,19 @@ def regroup(db: Session, library: Library, folder: Path) -> list[Comic]:
         return []
     changed: dict[int, Comic] = {}
     by_name = {c.file_name: c for c in members}
-    by_id = {c.id for c in members}
+    by_id = {c.id: c for c in members}
 
-    # 0. a file restored from the trash may still point at a book that is gone meanwhile, or still in the trash
+    # 0. files that came back. The book itself is the book again; one of its other files may point at a book that is
+    # gone meanwhile, or still away: then it stands in for it
+    for c in members:
+        if c.book_undo_json and _stood_in(c) is not None:
+            changed |= {file.id: file for file in take_back(db, c)}
     for c in members:
         if c.book_id and not _alive(book := db.get(Comic, c.book_id)):
-            _set_loose(db, c, waits_for=book if book is not None and book.trashed else None)
+            if book is not None and book.library_id == library.id:
+                release(db, book)
+            else:
+                _set_loose(db, c)
             changed[c.id] = c
 
     # 1. links restored from sidecars ("book": the book's file name), waiting for the book to be scanned
@@ -484,9 +662,12 @@ def regroup(db: Session, library: Library, folder: Path) -> list[Comic]:
             continue
         picked = [c for c in books if c.book_id is None and c.id in holding and LOCK in locked_fields(c)]
         main = picked[0] if picked else min(books, key=lambda c: (_rank(c), c.id not in holding, c.id))
-        if main.book_id is not None:  # a better format than the current book arrived: it takes the book's place
-            main.book_id, main.file_role = None, ""
-            changed[main.id] = main
+        so_far = by_id[main.book_id] if main.book_id is not None else min(
+            (c for c in books if c.book_id is None),
+            key=lambda c: (c.id not in holding, c.id in holding and c is not main, c.added_at, c.id))
+        if so_far is not main:  # a better format than the current book arrived: it takes the book's place
+            _succeed(db, so_far, main)
+            changed |= {c.id: c for c in (main, *children(db, main))}
         type_before = main.book_type
         for c in files:
             if c is main or c.book_id == main.id:

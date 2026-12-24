@@ -1,7 +1,7 @@
 // 0.56: checks src/reading.ts (shelves picker, goal bar, search hit links, chart bars).
 // Run: node scripts/test-reading.mjs (Node 24 runs the TypeScript module directly: its types are stripped.)
 import assert from "node:assert/strict";
-import { barHeights, goalProgress, hitLink, shelfParam, statusClick } from "../src/reading.ts";
+import { barHeights, goalProgress, hitLink, shelfParam, shelfPlaces, statusClick } from "../src/reading.ts";
 
 // clicking a status: picks it; clicking the picked one again takes it away; a status from progress stays
 assert.deepEqual(statusClick(undefined, "want"), { status: "want" });
@@ -33,3 +33,9 @@ assert.equal(shelfParam("want", []), "want");
 assert.equal(shelfParam("12", [{ id: 12, name: "Lato", count: 1 }]), "12");
 assert.equal(shelfParam("13", [{ id: 12, name: "Lato", count: 1 }]), ""); // a shelf that is gone
 console.log("reading.ts: all checks passed");
+
+// a shelf with books of two libraries leads to both lists, the fuller one first; a library this user has not is left out
+const mine = [{ id: 3, name: "Books" }, { id: 9, name: "Children" }, { id: 12, name: "Empty" }];
+assert.deepEqual(shelfPlaces({ 3: 1, 9: 4, 40: 2 }, mine), [{ id: 9, name: "Children", count: 4 }, { id: 3, name: "Books", count: 1 }]);
+assert.deepEqual(shelfPlaces({}, mine), []);
+assert.deepEqual(shelfPlaces(undefined, mine), []);
