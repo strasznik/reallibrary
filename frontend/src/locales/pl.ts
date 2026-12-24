@@ -6943,4 +6943,10 @@ export const pl: Record<string, string> = {
   "ComicVine has another publisher for this run": "ComicVine podaje innego wydawcę tej serii",
   "Nearly all other issues of the run have another publisher": "Prawie wszystkie inne zeszyty tej serii mają innego wydawcę",
   "The items of the series have this publisher": "Tego wydawcę mają pozycje tej serii",
+
+  // saving over an older state: another window, a list or an object that is saved whole (settingsSave.ts, api/admin.py)
+  "This was changed in another window in the meantime, so nothing was saved. The current state is loaded: make your change again.": "W międzyczasie zmieniono to w innym oknie, więc nic nie zapisano. Wczytano aktualny stan: wprowadź zmianę jeszcze raz.",
+  "The links were changed in another window while you were writing. Copy what you need from your text, then show the current links.": "Linki zmieniono w innym oknie, gdy trwało pisanie. Skopiuj potrzebny tekst, a potem pokaż aktualne linki.",
+  "Show the current links": "Pokaż aktualne linki",
+  "Save first: the test uses the saved settings.": "Najpierw zapisz: test używa zapisanych ustawień.",
 };

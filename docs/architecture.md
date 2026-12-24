@@ -521,7 +521,9 @@ Reading and devices:
   section in `pages/admin/` (a new section = a module whose default export is the route element).
 - Admin navigation: `adminMenu.ts` (sections in groups, old addresses redirected, `TOOL_GROUPS` for one-off actions);
   Settings: `settingsRegistry.ts`, `settingsPresets.ts`, `settingsSummary.ts`, `components/SettingControls.tsx`
-  (`useSettings`, `Toggle`, `NumberSetting`, `reg(key, section)`).
+  (`useSettings`, `Toggle`, `NumberSetting`, `reg(key, section)`). What a tab may save over a newer state:
+  `settingsSave.ts` (a change to one entry of a list is a function of the settings, made again on the current ones after
+  a 409), `savedText.ts` (a field nobody typed in saves nothing), `formDraft.ts` (a form sends only its changed fields).
 - Shared components: `Modal` (+ async `Confirm`), `Toast` (`useRun()` wraps API calls and shows errors), `Cards`,
   `BulkSelect` + `BulkEditDialog`, `ComicDialogs`, `CoverZoom`, `JobsDock`, `JobTiming`, `DescriptionPanel`,
   `TagGroups`, `OfflineButton`, `ComboInput`, `AuthorLinks`, `SeriesRef`, `ServiceAlerts`, `WebSources`, `FoldedList`.

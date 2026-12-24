@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { Settings } from "../../api";
-import { Hint, InactiveReason, NumberSetting, reg, SelectSetting, Toggle, useSettings, type SaveSettings, type SettingsPatch } from "../../components/SettingControls";
+import { Hint, InactiveReason, NumberSetting, reg, SavedInput, SelectSetting, Toggle, useSettings, type SaveSettings, type SettingsPatch } from "../../components/SettingControls";
 import { t } from "../../i18n";
 import { presetKeysInUse } from "../../settingsPresets";
 import { changedTechnical, TECHNICAL_GROUPS, technicalOf, type SettingEntry } from "../../settingsRegistry";
@@ -143,7 +143,7 @@ function Row({ e, s, save, changed }: { e: SettingEntry; s: Settings; save: Save
           <Hint text={r.hint} />
           <InactiveReason why={inactive} />
         </div>
-        <input key={String(value ?? "")} className="num-input wide" defaultValue={String(value ?? "")} onBlur={(ev) => ev.target.value !== String(value ?? "") && void store(ev.target.value)} />
+        <SavedInput className="num-input wide" value={String(value ?? "")} onSave={store} />
       </label>
     );
   return (

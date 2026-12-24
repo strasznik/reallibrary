@@ -4,13 +4,15 @@
 // same texts).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Info } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { api, ApiError, type AiKind, type AiProviderEntry, type Settings } from "../api";
 import { t } from "../i18n";
 import { splitHint } from "../hintText";
+import { textToSave } from "../savedText";
 import { currentChoice, shownChoices, type ChoiceKey } from "../settingsChoices";
 import { anchorTarget, entry, SETTINGS } from "../settingsRegistry";
+import { saveEdit, type Edit } from "../settingsSave";
 import { cx } from "../util";
 import { useToast } from "./Toast";
 
@@ -18,8 +20,9 @@ import { useToast } from "./Toast";
 // clear_key: true makes the server forget the stored key ("Remove key"); without api_key it keeps it
 export type AiProviderInput = Partial<Omit<AiProviderEntry, "kind">> & { kind: AiKind; api_key?: string; clear_key?: boolean };
 export type SettingsPatch = Partial<Omit<Settings, "ai_providers">> & { comicvine_api_key?: string; google_books_api_key?: string; ai_providers?: AiProviderInput[] };
-/** resolves true when the server stored the patch, false when it refused it (the error is shown as a toast) */
-export type SaveSettings = (patch: SettingsPatch) => Promise<boolean>;
+/** The values to store, or, for a change to one entry of a list or an object, how to make them from the current settings
+ *  (settingsSave.ts). Resolves true when the server stored them, false when it refused (the error is shown as a toast). */
+export type SaveSettings = (patch: Edit<Settings, SettingsPatch>) => Promise<boolean>;
 
 export function useSettings() {
   const qc = useQueryClient();
@@ -27,7 +30,13 @@ export function useSettings() {
   const query = useQuery({ queryKey: ["settings"], queryFn: () => api.get<Settings>("/admin/settings") });
   const save: SaveSettings = async (patch) => {
     try {
-      const s = await api.put<Settings>("/admin/settings", patch);
+      const s = await saveEdit(patch, {
+        shown: query.data,
+        latest: () => qc.getQueryData<Settings>(["settings"]),
+        load: () => api.get<Settings>("/admin/settings"),
+        put: (body) => api.put<Settings>("/admin/settings", body),
+        changedElsewhere: (err) => err instanceof ApiError && err.status === 409,
+      });
       qc.setQueryData(["settings"], s);
       if ("max_upload_gb" in patch) qc.invalidateQueries({ queryKey: ["auth"] }); // the browser checks uploads against it
       if ("series_descriptions_daily" in patch) qc.invalidateQueries({ queryKey: ["series-descriptions"] });
@@ -199,6 +208,32 @@ export function ChoiceSetting({ setting, s, save, ...rest }: { setting: ChoiceKe
   );
 }
 
+/** The field of a number: saved when it loses focus (or on Enter), and only when it is another number. */
+export function NumberInput({ value, onSave }: { value: number; onSave: (v: number) => unknown }) {
+  const [v, setV] = useState(String(value));
+  // 0.74: after every save the field shows the stored value again (the server clamps a number to its range, or
+  // refuses it), also when that value is the one shown before the edit
+  const [saved, setSaved] = useState(0);
+  useEffect(() => setV(String(value)), [value, saved]);
+  return (
+    <input
+      className="num-input"
+      inputMode="numeric"
+      value={v}
+      onChange={(e) => setV(e.target.value)}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      onBlur={() => {
+        // empty or not a number: revert instead of saving 0 / NaN
+        const n = v.trim() === "" ? NaN : Number(v);
+        if (!Number.isFinite(n)) return setV(String(value));
+        const parsed = Math.trunc(n);
+        setV(String(parsed));
+        if (parsed !== value) Promise.resolve(onSave(parsed)).finally(() => setSaved((n) => n + 1));
+      }}
+    />
+  );
+}
+
 export function NumberSetting({
   id,
   label,
@@ -217,11 +252,6 @@ export function NumberSetting({
   /** 0.46: why the value cannot matter now ("" or undefined = it does) */
   inactive?: string;
 }) {
-  const [v, setV] = useState(String(value));
-  // 0.74: after every save the field shows the stored value again (the server clamps a number to its range, or
-  // refuses it), also when that value is the one shown before the edit
-  const [saved, setSaved] = useState(0);
-  useEffect(() => setV(String(value)), [value, saved]);
   return (
     <label id={id} className={cx("toggle-row", inactive && "inactive")}>
       <div>
@@ -230,23 +260,40 @@ export function NumberSetting({
         <InactiveReason why={inactive} />
       </div>
       <div className="row gap-s center-v">
-        <input
-          className="num-input"
-          inputMode="numeric"
-          value={v}
-          onChange={(e) => setV(e.target.value)}
-          onBlur={() => {
-            // empty or not a number: revert instead of saving 0 / NaN
-            const n = v.trim() === "" ? NaN : Number(v);
-            if (!Number.isFinite(n)) return setV(String(value));
-            const parsed = Math.trunc(n);
-            setV(String(parsed));
-            if (parsed !== value) Promise.resolve(onSave(parsed)).finally(() => setSaved((n) => n + 1));
-          }}
-        />
+        <NumberInput value={value} onSave={onSave} />
         {suffix && <span className="muted small">{suffix}</span>}
       </div>
     </label>
+  );
+}
+
+/** A one-line text, saved when the field loses focus, and only when somebody typed in it (savedText.ts). What the server
+ *  refused stays in the field, to be corrected. */
+export function SavedInput({ value, onSave, ...input }: { value: string; onSave: (v: string) => unknown } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "onBlur">) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const leave = async () => {
+    const next = textToSave(draft, value);
+    if (next !== null && (await onSave(next)) === false) return;
+    setDraft((now) => (now === draft ? null : now)); // typed on while it was being saved: that stays
+  };
+  return <input {...input} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={() => void leave()} />;
+}
+
+/** A list as text, one entry per line, saved when the field loses focus and the list is another one. A list changed
+ *  elsewhere is shown at once: what was typed over the older one would take that change back. */
+export function ListText({ label, value, rows, onSave }: { label: string; value: string[]; rows: number; onSave: (v: string[]) => unknown }) {
+  const text = value.join("\n");
+  return (
+    <textarea
+      key={text}
+      rows={rows}
+      defaultValue={text}
+      aria-label={label}
+      onBlur={(e) => {
+        const next = e.target.value.split("\n").map((x) => x.trim()).filter(Boolean);
+        if (next.join("\n") !== text) void onSave(next);
+      }}
+    />
   );
 }
 
@@ -267,21 +314,11 @@ export function ListSetting({
   builtIn?: string[];
   onSave: (v: string[]) => unknown;
 }) {
-  const text = (value ?? []).join("\n");
   return (
     <div id={id} className="list-setting">
       <div className="strong">{label}</div>
       <Hint text={hint} />
-      <textarea
-        key={text}
-        rows={Math.min(8, Math.max(3, (value?.length ?? 0) + 1))}
-        defaultValue={text}
-        aria-label={label}
-        onBlur={(e) => {
-          const next = e.target.value.split("\n").map((x) => x.trim()).filter(Boolean);
-          if (next.join("\n") !== text) void onSave(next);
-        }}
-      />
+      <ListText label={label} value={value ?? []} rows={Math.min(8, Math.max(3, (value?.length ?? 0) + 1))} onSave={onSave} />
       {builtIn && builtIn.length > 0 && (
         <details className="small muted">
           <summary>{t("Built in ({n})", { n: builtIn.length })}</summary>

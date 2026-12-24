@@ -1484,6 +1484,8 @@ export interface Settings {
   comicvine_state?: { paused_until: number | null; reason: string; key_rejected: boolean };
   /** 0.74, read only: every setting's default (no secrets), for the "changed: n" marks and counts of the technical settings */
   defaults?: Record<string, unknown>;
+  /** the state of every setting that is a list or an object, sent back with it (settingsSave.ts) */
+  stamps?: Record<string, string>;
   /** 0.53 / 0.56: daily caps set next to their tools (Series descriptions, Authors to merge) */
   series_descriptions_daily?: number;
   author_bios_daily?: number;

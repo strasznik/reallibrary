@@ -101,17 +101,17 @@ function PresetSection({ s, save }: { s: Settings; save: SaveSettings }) {
 }
 
 /** The AI providers' list and what changes it (the order is the priority: 1 = used first). 0.74: every change
- *  waits for the one before it and is built from the list the server sent last (not from this render's copy), so a
- *  name saved on blur and a click right after it never undo each other. Each resolves true when it was stored. */
+ *  waits for the one before it and is built from the list the server has (not from this render's copy, nor from the one
+ *  this tab loaded), so a name saved on blur and a click right after it, or another tab, never undo each other. Each
+ *  resolves true when it was stored. */
 function useAiProviders(s: Settings, save: SaveSettings) {
   const qc = useQueryClient();
   const serial = useRef(createSerial()).current;
   const providers = s.ai_providers;
-  const latest = () => qc.getQueryData<Settings>(["settings"])?.ai_providers ?? providers;
   // the cards go back without keys: the server keeps a stored key unless a new one is sent
   const change = (edit: (list: AiProviderEntry[]) => AiProviderInput[]): Promise<boolean> =>
     serial(async () => {
-      const ok = await save({ ai_providers: edit(latest()) });
+      const ok = await save((now) => ({ ai_providers: edit(now.ai_providers) }));
       qc.invalidateQueries({ queryKey: ["auth"] }); // the chooser and the ChatGPT notice bar
       return ok;
     });

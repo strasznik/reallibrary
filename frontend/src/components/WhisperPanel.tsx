@@ -3,34 +3,33 @@
 // service). The API key is never sent back (``api_key_set`` + its last 4 characters): an empty field keeps it.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Captions, PlugZap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, type WhisperSettings } from "../api";
+import { changedFields } from "../formDraft";
 import { t } from "../i18n";
 import { LANGUAGES } from "../util";
 import { useRun } from "./Toast";
 
-type Draft = Pick<WhisperSettings, "url" | "model" | "language">;
+type Fields = Pick<WhisperSettings, "url" | "model" | "language">;
 
 export default function WhisperPanel() {
   const qc = useQueryClient();
   const run = useRun();
   const { data } = useQuery({ queryKey: ["whisper"], queryFn: () => api.get<WhisperSettings>("/admin/whisper") });
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<Partial<Fields>>({});
   const [key, setKey] = useState("");
   const [clear, setClear] = useState(false);
   const [testing, setTesting] = useState(false);
   const [health, setHealth] = useState<{ ok: boolean; model: string; loaded: boolean } | null>(null);
-  useEffect(() => {
-    if (data && !draft) setDraft({ url: data.url, model: data.model, language: data.language });
-  }, [data, draft]);
-  if (!data || !draft) return null;
-  const set = <K extends keyof Draft>(k: K, value: Draft[K]) => setDraft({ ...draft, [k]: value });
+  if (!data) return null;
+  const form: Fields = { ...data, ...draft };
+  const set = <K extends keyof Fields>(k: K, value: Fields[K]) => setDraft({ ...draft, [k]: value });
   const save = () =>
     run(async () => {
-      const res = await api.put<WhisperSettings>("/admin/whisper", { ...draft, api_key: key, clear_api_key: clear });
+      const res = await api.put<WhisperSettings>("/admin/whisper", { ...changedFields(draft, data), api_key: key, clear_api_key: clear });
       qc.setQueryData(["whisper"], res);
       qc.invalidateQueries({ queryKey: ["video"] });
-      setDraft({ url: res.url, model: res.model, language: res.language });
+      setDraft({});
       setKey("");
       setClear(false);
     }, t("Saved"));
@@ -39,7 +38,7 @@ export default function WhisperPanel() {
     setHealth(null);
     await run(async () => {
       setHealth(await api.post<{ ok: boolean; model: string; loaded: boolean }>("/admin/whisper/test", {
-        url: draft.url, api_key: key || null,
+        url: form.url, api_key: key || null,
       }));
     });
     setTesting(false);
@@ -57,16 +56,16 @@ export default function WhisperPanel() {
       <div className="form-grid">
         <label className="field">
           <span>{t("Whisper server")}</span>
-          <input value={draft.url} onChange={(e) => set("url", e.target.value)} placeholder="http://192.168.1.20:8000" autoComplete="off"
+          <input value={form.url} onChange={(e) => set("url", e.target.value)} placeholder="http://192.168.1.20:8000" autoComplete="off"
                  data-testid="whisper-url" />
         </label>
         <label className="field">
           <span>{t("Model")}</span>
-          <input value={draft.model} onChange={(e) => set("model", e.target.value)} placeholder="small" autoComplete="off" data-testid="whisper-model" />
+          <input value={form.model} onChange={(e) => set("model", e.target.value)} placeholder="small" autoComplete="off" data-testid="whisper-model" />
         </label>
         <label className="field">
           <span>{t("Default language")}</span>
-          <select value={draft.language} onChange={(e) => set("language", e.target.value)} data-testid="whisper-language">
+          <select value={form.language} onChange={(e) => set("language", e.target.value)} data-testid="whisper-language">
             <option value="">{t("Detect automatically")}</option>
             {LANGUAGES.map(([code, name]) => <option key={code} value={code}>{t(name)}</option>)}
           </select>
@@ -85,7 +84,7 @@ export default function WhisperPanel() {
       )}
       <div className="row gap-s wrap center-v mt">
         <button className="btn btn-primary" onClick={save} data-testid="whisper-save">{t("Save")}</button>
-        <button className="btn" onClick={test} disabled={testing || !draft.url.trim()} data-testid="whisper-test">
+        <button className="btn" onClick={test} disabled={testing || !form.url.trim()} data-testid="whisper-test">
           <PlugZap size={14} /> {testing ? t("Testing…") : t("Test connection")}
         </button>
         {health && (

@@ -55,12 +55,11 @@ function LibraryAccess({ user, close }: { user: Account; close: () => void }) {
   const { data, isError } = useQuery({ queryKey: ["admin-libraries"], queryFn: () => api.get<AdminLibrary[]>("/admin/libraries") });
   const save = async () => {
     setBusy(true);
-    const ok = await run(() => api.patch("/admin/users/" + user.id, { library_ids: all ? null : selected }), t("Saved"));
+    // library_ids_before: access changed in another window since this dialog opened is not taken back
+    const ok = await run(() => api.patch("/admin/users/" + user.id, { library_ids: all ? null : selected, library_ids_before: user.library_ids }), t("Saved"));
     setBusy(false);
-    if (ok) {
-      qc.invalidateQueries({ queryKey: ["users"] });
-      close();
-    }
+    qc.invalidateQueries({ queryKey: ["users"] }); // also after a refusal: the dialog then shows what is stored
+    if (ok) close();
   };
   return <Modal title={t("Library access for {name}", { name: user.username })} onClose={close}
     footer={<><button className="btn" onClick={close}>{t("Cancel")}</button>
@@ -87,7 +86,8 @@ function Users() {
   const qc = useQueryClient();
   const runRequest = useRun();
   const { data: users } = useQuery({ queryKey: ["users"], queryFn: () => api.get<Account[]>("/admin/users") });
-  const [access, setAccess] = useState<Account | null>(null);
+  const [accessOf, setAccessOf] = useState<number | null>(null);
+  const access = users?.find((u) => u.id === accessOf);
   const [removing, setRemoving] = useState<User | null>(null);
   const [resetting, setResetting] = useState<Account | null>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -134,7 +134,7 @@ function Users() {
                   />
                 </td>
                 <td className="row gap-s wrap">
-                  {!u.is_admin && <button className="btn btn-small" onClick={() => setAccess(u)}>
+                  {!u.is_admin && <button className="btn btn-small" onClick={() => setAccessOf(u.id)}>
                     {t("Libraries")} · {u.library_ids === null ? t("All") : u.library_ids.length}
                   </button>}
                   <button className="btn btn-small" onClick={() => setResetting(u)}>
@@ -151,7 +151,7 @@ function Users() {
           </tbody>
         </table>
       </div>
-      {access && <LibraryAccess user={access} close={() => setAccess(null)} />}
+      {access && <LibraryAccess key={String(access.library_ids)} user={access} close={() => setAccessOf(null)} />}
       {resetting && (
         <Modal
           title={t("New password for {name}", { name: resetting.username })}

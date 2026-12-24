@@ -126,6 +126,7 @@ def get_settings(db: Session = Depends(get_db), user: User = Depends(require_adm
 
     out["install_language"] = install_language.current()
     out["shipped_lists"] = shipped_lists()
+    out["stamps"] = settings_store.stamps(db)  # sent back with a list or an object that is saved whole
     return out
 
 
@@ -189,6 +190,23 @@ def check_cookie_secure_switch(db: Session, value, request: Request | None) -> N
         raise HTTPException(400, COOKIE_SECURE_NEEDS_HTTPS)
 
 
+# a list or an object is saved whole: from a tab that loaded an older one it would drop what was added since. The
+# frontend translates this text
+CHANGED_ELSEWHERE = ("This was changed in another window in the meantime, so nothing was saved. The current state is "
+                     "loaded: make your change again.")
+
+
+def check_stamps(db: Session, body: dict) -> None:
+    """``body["stamps"]``: {setting: the stamp the panel loaded with its value} (``settings_store.stamps``). 409 when
+    a setting of ``body`` has another value by now. A caller without stamps (the setup wizard, a script) is not checked."""
+    sent = body.get("stamps")
+    if not isinstance(sent, dict):
+        return
+    now = settings_store.stamps(db)
+    if any(key in body and key in now and stamp != now[key] for key, stamp in sent.items()):
+        raise HTTPException(409, CHANGED_ELSEWHERE)
+
+
 @router.put("/settings")
 def put_settings(body: dict, db: Session = Depends(get_db), user: User = Depends(require_admin),
                  request: Request = None):
@@ -208,6 +226,7 @@ def save_settings(body: dict, db: Session, request: Request | None = None) -> di
               "google_key": settings_store.get_setting(db, "google_books_api_key") or "",
               "spoilers": bool(settings_store.get_setting(db, "allow_spoilers")),
               "tracking": bool(settings_store.get_setting(db, "track_new_volumes"))}
+    check_stamps(db, body)
     if "cookie_secure" in body:
         check_cookie_secure_switch(db, body["cookie_secure"], request)
     defaults = settings_store._defaults()
@@ -1373,6 +1392,7 @@ def purge_missing(body: ForgetIn | None = None, db: Session = Depends(get_db), u
 
 class UserEdit(BaseModel):
     library_ids: IdList | None = None  # omitted = keep, null = all, [] = none
+    library_ids_before: IdList | None = None  # what the dialog was opened with: 409 when it is another by now
     is_admin: bool | None = None
     password: str | None = None
     remove_keys: bool = False  # with ``password``: the keys of their reading apps and AI clients go too
@@ -1403,6 +1423,11 @@ def edit_user(user_id: PathId, body: UserEdit, request: Request, db: Session = D
     if changed:
         if target.is_admin:
             raise HTTPException(400, "Administrators have access to all libraries")
+        if "library_ids_before" in body.model_fields_set:
+            granted = db.scalars(select(LibraryGrant.library_id).where(LibraryGrant.user_id == target.id))
+            now = set(granted) if target.limited_libraries else None
+            if now != (None if body.library_ids_before is None else set(body.library_ids_before)):
+                raise HTTPException(409, CHANGED_ELSEWHERE)
         ids = set(body.library_ids or [])
         available = set(db.scalars(select(Library.id).where(Library.is_dump.is_(False))))
         if not ids <= available:
