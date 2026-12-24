@@ -911,7 +911,7 @@ def test_subtitles_are_never_queued_by_a_scan_an_accept_or_the_start(libs, whisp
     callers = {}
     for f in root.rglob("*.py"):
         text = f.read_text(encoding="utf-8")
-        if re.search(r"enqueue\(\s*(svc\.JOB|vs\.JOB|yt\.JOB|video_subtitles\.JOB|video_youtube\.JOB|"
+        if re.search(r"enqueue\(\s*((svc|vs|yt|video_subtitles|video_youtube)\.JOB\b|"
                      r"[\"']video_subtitles[\"']|[\"']video_youtube_subs[\"'])", text):
             svc_module = re.search(r"from \.\.services import (\w+) as svc", text)
             callers[f.relative_to(root).as_posix()] = svc_module.group(1) if svc_module else None
