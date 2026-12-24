@@ -22,6 +22,8 @@ were written on (the same book, the highlight's location range holds the note's 
 
 from __future__ import annotations
 
+import bisect
+import heapq
 import json
 import re
 from dataclasses import dataclass, field
@@ -167,14 +169,24 @@ def _name_of(path) -> str | None:
 class _Lua:
     """Reads the Lua value KOReader's ``metadata.*.lua`` returns: tables, strings, numbers, booleans, nil. Tables
     with only 1..n keys become lists, others dicts (number keys stay numbers). Anything else (a function call, an
-    operator) is a ParseError: the file is data, never code."""
+    operator) is a ParseError: the file is data, never code. The patterns match at a place in the text (a slice would
+    copy the rest of the file for every value)."""
 
+    MAX_DEPTH = 50  # tables inside tables; a sidecar has a handful
+    NUMBER = re.compile(r"-?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
+    PLAIN = {'"': re.compile(r'[^"\\\n]+'), "'": re.compile(r"[^'\\\n]+")}
+    BYTE = re.compile(r"\d{1,3}")
+    HEX_BYTE = re.compile(r"[0-9a-fA-F]{2}")
+    CODE_POINT = re.compile(r"u\{([0-9a-fA-F]+)\}")
+    LONG_OPEN = re.compile(r"\[(=*)\[")
+    NAME = re.compile(r"([A-Za-z_]\w*)\s*=(?!=)")
     ESCAPES = {"n": b"\n", "t": b"\t", "r": b"\r", "a": b"\a", "b": b"\b", "f": b"\f", "v": b"\v", "\\": b"\\",
                '"': b'"', "'": b"'", "\n": b"\n"}
 
     def __init__(self, src: str):
         self.s = src
         self.i = 0
+        self.depth = 0
 
     def fail(self, what: str):
         raise ParseError(f"Not a KOReader sidecar: {what} at character {self.i}")
@@ -208,9 +220,9 @@ class _Lua:
             return self.string()
         if c == "[" and re.match(r"\[=*\[", s[i:i + 40]):
             return self.long_string()
-        m = re.match(r"-?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)", s[i:])
+        m = self.NUMBER.match(s, i)
         if m:
-            self.i += m.end()
+            self.i = m.end()
             text = m.group(0)
             if "x" in text.lower():
                 return int(text, 16)
@@ -226,8 +238,12 @@ class _Lua:
         s = self.s
         quote = s[self.i]
         self.i += 1
+        plain = self.PLAIN[quote]
         out = bytearray()
         while True:
+            if run := plain.match(s, self.i):
+                out += run[0].encode("utf-8", "replace")
+                self.i = run.end()
             if self.i >= len(s):
                 self.fail("unfinished text")
             c = s[self.i]
@@ -236,42 +252,46 @@ class _Lua:
                 return out.decode("utf-8", "replace")
             if c == "\\":
                 nxt = s[self.i + 1:self.i + 2]
-                if nxt.isdigit():
-                    m = re.match(r"\d{1,3}", s[self.i + 1:])
+                if nxt.isdecimal():
+                    m = self.BYTE.match(s, self.i + 1)
                     out.append(int(m.group(0)) & 0xFF)
-                    self.i += 1 + m.end()
+                    self.i = m.end()
                     continue
                 if nxt == "\r":  # "\" + CRLF
                     out += b"\n"
                     self.i += 3 if s[self.i + 2:self.i + 3] == "\n" else 2
                     continue
                 if nxt == "x":
-                    out.append(int(s[self.i + 2:self.i + 4], 16))
-                    self.i += 4
+                    m = self.HEX_BYTE.match(s, self.i + 2)
+                    if not m:
+                        self.fail("a bad escape")
+                    out.append(int(m.group(0), 16))
+                    self.i = m.end()
                     continue
                 if nxt == "u":
-                    m = re.match(r"u\{([0-9a-fA-F]+)\}", s[self.i + 1:])
+                    m = self.CODE_POINT.match(s, self.i + 1)
                     if m:
-                        out += chr(int(m.group(1), 16)).encode()
-                        self.i += 1 + m.end()
+                        if int(m.group(1), 16) > 0x10FFFF:
+                            self.fail("a bad escape")
+                        out += chr(int(m.group(1), 16)).encode("utf-8", "replace")
+                        self.i = m.end()
                         continue
                 if nxt == "z":
                     self.i += 2
                     while self.i < len(s) and s[self.i] in " \t\r\n":
                         self.i += 1
                     continue
-                out += self.ESCAPES.get(nxt, nxt.encode())
+                out += self.ESCAPES.get(nxt, nxt.encode("utf-8", "replace"))
                 self.i += 2
                 continue
-            if c == "\n":
-                self.fail("line break in text")
-            out += c.encode()
-            self.i += 1
+            self.fail("line break in text")  # the only character left that is not plain
 
     def long_string(self) -> str:
-        m = re.match(r"\[(=*)\[", self.s[self.i:])
+        m = self.LONG_OPEN.match(self.s, self.i)
+        if not m:
+            self.fail("unexpected text")
         close = "]" + m.group(1) + "]"
-        start = self.i + m.end()
+        start = m.end()
         end = self.s.find(close, start)
         if end < 0:
             self.fail("unfinished long text")
@@ -281,6 +301,9 @@ class _Lua:
 
     def table(self):
         self.i += 1  # "{"
+        self.depth += 1
+        if self.depth > self.MAX_DEPTH:
+            self.fail("too many tables inside tables")
         items: list = []
         keyed: dict = {}
         n = 0
@@ -291,10 +314,13 @@ class _Lua:
             c = self.s[self.i]
             if c == "}":
                 self.i += 1
+                self.depth -= 1
                 break
             if c == "[" and not re.match(r"\[=*\[", self.s[self.i:self.i + 40]):
                 self.i += 1
                 key = self.value()
+                if isinstance(key, (dict, list)):
+                    self.fail("a table as a key")
                 self.skip()
                 if self.s[self.i:self.i + 1] != "]":
                     self.fail("']' expected")
@@ -302,9 +328,9 @@ class _Lua:
                 self.expect("=")
                 keyed[key] = self.value()
             else:
-                m = re.match(r"([A-Za-z_]\w*)\s*=(?!=)", self.s[self.i:])
+                m = self.NAME.match(self.s, self.i)
                 if m:
-                    self.i += m.end()
+                    self.i = m.end()
                     keyed[m.group(1)] = self.value()
                 else:
                     n += 1
@@ -343,8 +369,10 @@ def _lua_list(value) -> list:
     if isinstance(value, list):
         return value
     if isinstance(value, dict):  # a list with holes ({[1] = .., [3] = ..}): numbered entries in order, then the rest
-        numbered = sorted(k for k in value if isinstance(k, (int, float)) and not isinstance(k, bool))
-        return [value[k] for k in numbered] + [v for k, v in value.items() if k not in numbered]
+        def number(k) -> bool:
+            return isinstance(k, (int, float)) and not isinstance(k, bool)
+
+        return [value[k] for k in sorted(filter(number, value))] + [v for k, v in value.items() if not number(k)]
     return []
 
 
@@ -437,7 +465,8 @@ def parse_koreader_json(text: str) -> list[Book]:
 
 _MD_EMPHASIS = (("***", "***"), ("**", "**"), ("*", "*"), ("__", "__"), ("_", "_"), ("~~", "~~"), ("==", "=="),
                 ("<u>", "</u>"), ("<mark>", "</mark>"), ("<b>", "</b>"), ("<i>", "</i>"), ("<s>", "</s>"))
-_MD_PAGE = re.compile(r"^###\s+(?:Page|Strona|Str\.)\s+(.+?)(?:\s+@\s+(.*))?$", re.I)
+_MD_PAGE = re.compile(r"###\s+(?:Page|Strona|Str\.)\s+(\S.*)", re.I)
+_MD_AT = re.compile(r"\s@\s")  # "12 @ 05 November 2026 03:04:05 PM"
 _MD_LINK = re.compile(r"^\[[^\]]*\]\(<?(file://[^>)]*)>?\)\s*$")
 
 
@@ -482,7 +511,9 @@ def parse_koreader_markdown(text: str) -> list[Book]:
         m = _MD_PAGE.match(line)
         if m:
             close()
-            current = {"lines": [], "note": None, "page": m.group(1), "date": m.group(2)}
+            at = _MD_AT.search(m[1])
+            page, date = (m[1][:at.start()].rstrip(), m[1][at.end():].lstrip()) if at else (m[1], None)
+            current = {"lines": [], "note": None, "page": page, "date": date}
             continue
         if line.startswith("## ") or line.strip() == "##":
             close()
@@ -577,7 +608,7 @@ def _header_parts(header: str) -> dict:
 
 
 def _range(value: str | None) -> tuple[int, int] | None:
-    if not value:
+    if not value or len(value) > 40:  # no location has twenty digits
         return None
     m = _NUMBER.fullmatch(value.strip())
     if not m:
@@ -586,15 +617,41 @@ def _range(value: str | None) -> tuple[int, int] | None:
     return start, int(m.group(2) or start)
 
 
+class _Places:
+    """Which highlight of a book a note was written on: the last one that holds its location, or without a location
+    the last one on its page. Prepared once per book: going over all highlights for every note takes minutes in a
+    file with many of both."""
+
+    def __init__(self, entries: list[Entry]):
+        self.by_page = {entry.page: entry for entry in entries if entry.page}
+        spans = sorted((*span, n) for n, entry in enumerate(entries) if (span := _range(entry.location)))
+        # the places where a range begins or has ended, each with the last highlight that holds it (None: no one)
+        self.borders = sorted({at for start, end, _ in spans for at in (start, end + 1)})
+        self.holders: list[Entry | None] = []
+        begun: list[tuple[int, int]] = []  # a heap of (-number, end), the last highlight first
+        spans.reverse()
+        for border in self.borders:
+            while spans and spans[-1][0] <= border:
+                _, end, n = spans.pop()
+                heapq.heappush(begun, (-n, end))
+            while begun and begun[0][1] < border:
+                heapq.heappop(begun)
+            self.holders.append(entries[-begun[0][0]] if begun else None)
+
+    def find(self, loc: tuple[int, int] | None, page: str | None) -> Entry | None:
+        if not loc:
+            return self.by_page.get(page)
+        at = bisect.bisect_right(self.borders, loc[0]) - 1
+        return self.holders[at] if at >= 0 else None
+
+
 def parse_kindle(text: str) -> list[Book]:
     chunks = SEPARATOR.split(text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n"))
     books: dict[tuple[str, str | None], Book] = {}
     pending_notes: list[tuple[Book, dict, str]] = []
     seen = 0
     for chunk in chunks:
-        lines = chunk.strip("\n").split("\n")
-        while lines and not lines[0].strip():
-            lines.pop(0)
+        lines = chunk.strip().split("\n")
         if len(lines) < 2 or not lines[1].lstrip().startswith(("-", "–", "—")):
             continue
         seen += 1
@@ -614,14 +671,10 @@ def parse_kindle(text: str) -> list[Book]:
             continue
         book.entries.append(Entry(text=body, page=_short(head["page"], 32), location=_short(head["location"], 64),
                                   created_at=head["date"]))
+    places = {id(book): _Places(book.entries) for book in books.values()}
     for book, head, body in pending_notes:
         loc, page = _range(head["location"]), head["page"]
-        target = None
-        for entry in reversed(book.entries):
-            span = _range(entry.location)
-            if loc and span and span[0] <= loc[0] <= span[1] or (not loc and page and entry.page == page):
-                target = entry
-                break
+        target = places[id(book)].find(loc, page)
         if target is not None and not target.note:
             target.note = body
         else:  # a note on its own (no highlight under it)
@@ -636,7 +689,16 @@ def parse_kindle(text: str) -> list[Book]:
 
 def parse(file_name: str, text: str) -> list[Book]:
     """Books with their highlights from an uploaded export, by its name and content. ParseError when it is none of
-    the known formats."""
+    the known formats, or a damaged one."""
+    try:
+        return _parse(file_name, text)
+    except ParseError:
+        raise
+    except (ValueError, TypeError, OverflowError, RecursionError) as exc:  # a number or a nesting nobody writes
+        raise ParseError(f"The file is damaged: {str(exc)[:200]}") from None
+
+
+def _parse(file_name: str, text: str) -> list[Book]:
     name = (file_name or "").lower()
     body = text.lstrip("﻿")
     head = body.lstrip()[:200]

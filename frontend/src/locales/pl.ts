@@ -3287,6 +3287,7 @@ export const pl: Record<string, string> = {
   "The mail server cannot be reached (check the server name and port)": "Nie można połączyć się z serwerem poczty (sprawdź nazwę serwera i port)",
   "Sending failed:": "Wysyłanie nie powiodło się:",
   "Not a KOReader sidecar:": "To nie jest plik metadanych KOReadera:",
+  "The file is damaged:": "Plik jest uszkodzony:",
   "Not a KOReader JSON export:": "To nie jest eksport JSON z KOReadera:",
   "Not a KOReader Markdown export (no '# Title' with '### Page' entries)": "To nie jest eksport Markdown z KOReadera (brak „# Tytuł” z wpisami „### Page”)",
   "Not a Kindle 'My Clippings.txt' (no '==========' entries)": "To nie jest plik „My Clippings.txt” z Kindle (brak wpisów „==========”)",
