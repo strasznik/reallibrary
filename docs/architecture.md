@@ -167,12 +167,16 @@ Metadata sources:
   prices manual or from the public Azure Retail Prices API), `fill_after_ban.py` + `cv_pending.py` (AI-filled items
   that still want ComicVine, asked later when ComicVine can be asked), `series_describe.py`, `author_bio.py`,
   `book_classify.py`, `reading_plans.py` (AI reading plans per universe, character or event).
-- `services/isbn.py` (ISBNs read from the files, check digit verified, ISBN-13), `isbn_names.py`, `issn.py` (a
+- `services/isbn.py` (ISBNs read from the files, check digit verified, ISBN-13), `isbn_pages.py` (which of the ISBNs a
+  file prints are its own: the imprint page's, never an advert's; words in `app/data/isbn_words.json`), `isbn_match.py`
+  (whether a catalogue's record is of this item: title, authors, volume), `isbn_corrections.py` (corrections of stored
+  ISBNs that are another book's and of what they filled in), `isbn_names.py`, `issn.py` (a
   magazine's ISSN from its file), `isbn_lookup.py` (online lookups - Open Library, Google Books with the user's key,
   the Polish National Library - one request at a time per source, a pause on 403/429/5xx, cache `isbn_cache`; fills
-  empty unlocked fields only; covers kept in `<data>/isbn_covers/`; off by default; 1.4: every Dump file with an ISBN
+  empty unlocked fields only, from a record of the item itself; other ISBNs of the item are asked when no source knows
+  its own; covers kept in `<data>/isbn_covers/`; off by default; 1.4: every Dump file with an ISBN
   is asked too, a file not proposed as a book only for its records, the kind vote: `kind_only`, `kind_waiting`).
-- `services/language.py` + `detect_language` job - language from metadata, names, publisher, EPUB text and OCR.
+- `services/language.py` + `detect_language` job - language from metadata, names, publisher, the text of an EPUB or MOBI and OCR.
 - `services/releases.py` - new manga volumes from ComicVine, stored on the series; pages read the DB only.
 
 Books:
@@ -363,7 +367,7 @@ Audiobooks, videos, magazines, notes:
   editable.
 - `services/data_lists.py` + `app/data/*.json` - the shipped name-recognition lists (shop suffixes of book file names,
   tag stop-words, tool markers, scan words, source tags of file names, starter book tags per language, the
-  publisher list and the values that are no publisher, the lines of thick paperbacks; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
+  publisher list and the values that are no publisher, the lines of thick paperbacks, the words around an ISBN; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
   call `merged(name)` / `merged_set(name)` (shipped + overlay); `load_all()` checks every file at start. See
   *Contributing data*.
 

@@ -2268,6 +2268,20 @@ export const pl: Record<string, string> = {
   "Saved as {issn}": "Zapisany jako {issn}",
   "Cleared: the file's ISSN is not read again": "Wyczyszczony: ISSN z pliku nie będzie odczytany ponownie",
   "Not a valid ISBN (ISBN-10 or ISBN-13 with a correct check digit)": "Nieprawidłowy ISBN (ISBN-10 lub ISBN-13 z poprawną cyfrą kontrolną)",
+  // corrections of stored ISBNs (backend services/isbn_corrections.py)
+  "Wrong ISBNs and what they filled in": "Błędne numery ISBN i to, co uzupełniły",
+  "ISBNs that belong to another book (an advert in the file, a damaged number, another book in the catalogue), and the page count, year, publisher or description its record filled in. An ISBN you typed is never listed. The item is looked up again when the online catalogues are on.":
+    "Numery ISBN należące do innej książki (z reklamy w pliku, z uszkodzonego numeru albo opisane w katalogu jako inna książka) oraz liczba stron, rok, wydawca lub opis, które stamtąd pochodzą. Wpisany przez Ciebie ISBN nigdy tu nie trafia. Gdy katalogi online są włączone, pozycja jest wyszukiwana od nowa.",
+  "This ISBN stands in an advert for another book in the file": "Ten ISBN pochodzi z reklamy innej książki w pliku",
+  "The imprint page has another ISBN": "Na stronie redakcyjnej jest inny ISBN",
+  "This ISBN was read from a damaged number": "Ten ISBN odczytano z uszkodzonego numeru",
+  "One of the other ISBNs is an advertised book's or was read from a damaged number": "Jeden z pozostałych numerów ISBN należy do reklamowanej książki albo pochodzi z uszkodzonego numeru",
+  "Filled in from the catalogue record of another book": "Uzupełnione z opisu innej książki w katalogu",
+  "The item cannot have this many printed pages": "Ta pozycja nie może mieć tylu stron drukowanych",
+  "Publishers' lines taken for a series": "Serie wydawnicze wzięte za serię książek",
+  "Books whose series is only the line of a publisher, as an online catalogue named it without a volume. The book gets a series of its own title again.":
+    "Książki, których seria to tylko seria wydawnicza (linia wydawcy), podana przez katalog online bez numeru tomu. Książka znów dostaje serię od własnego tytułu.",
+  "A catalogue named this series without a volume": "Katalog podał tę serię bez numeru tomu",
   "Reading ISBNs from the files": "Odczytywanie numerów ISBN z plików",
   "ISBN: read from files": "ISBN: odczytaj z plików",
   "The ISBN of a book or a collected edition is read from the file itself: its metadata, its copyright page, ComicInfo.xml and the page texts the collected-issues detection kept (no OCR, nothing asked online, no file is changed). This version finds the copyright page in more EPUB and PDF files and in MOBI files, and leaves out the ISBNs of advertised books. Listed are items never read for it, and books without an ISBN or with one the online catalogues do not know. The one you typed stays.":
