@@ -125,7 +125,8 @@ player and an honest picture of what you own, *without ever taking anything away
 - **Manual matching** with large cover previews next to your own cover, to check the small print.
 - **AI assist** (optional): a local model (Ollama, LM Studio), Anthropic, OpenAI, Azure AI Foundry or OpenRouter
   suggests missing fields, which you confirm one by one. It can also fill the empty fields of new items by itself: the
-  setup wizard asks, and Admin → Metadata and AI → *Automatic filling of new items* switches it. Several providers can be set up side by side (Admin → Metadata and AI), with your own keys.
+  setup wizard asks, and Admin → Metadata and AI → *Automatic filling of new items* switches it.
+  Several providers can be set up side by side (Admin → Metadata and AI), with your own keys.
 - **ComicInfo.xml writing** into CBZ on request; CBR/CB7 → CBZ conversion only with your consent.
 
 **Read**
@@ -386,7 +387,8 @@ Each library has a mode, chosen in the setup wizard for the libraries it makes a
 
 - **No periodic full scans.** *Admin → Files and disks → Noticing new files*: with *At once* the kernel (inotify)
   reports changes, and they are processed after the folder has been quiet for 30 s; with *Only when I scan* use
-  **Scan for changes**. Network shares (SMB/NFS) do not deliver events: choose *By checking the folders*. The one exception: an in-place library on a network
+  **Scan for changes**. Network shares (SMB/NFS) do not deliver events: choose *By checking the folders*.
+  The one exception: an in-place library on a network
   share or a FUSE mount is checked with a stat-only listing every few hours and at night (*Admin → Libraries*).
 - **Scans only `stat` files.** File contents are read only for new or changed files, and then only the archive
   listing, `ComicInfo.xml`, the cover and 2 MiB for a quick hash. Full hashes are computed only for
