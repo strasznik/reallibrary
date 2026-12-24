@@ -25,6 +25,7 @@ import SearchBox from "../components/SearchBox";
 import { useShelves } from "../components/Shelves";
 import { useRun, useToast } from "../components/Toast";
 import { SHELF_STATUSES, STATUS_LABELS } from "../reading";
+import { createLatest } from "../latest";
 import { cx, KIND_LABELS, LANGUAGES } from "../util";
 import { getLang, t, tn } from "../i18n";
 import { useCapability } from "../components/useCapability";
@@ -171,6 +172,10 @@ function ComicLibraryPage() {
   const pickAi = useAiProvider();
   const [asking, setAsking] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const typed = useRef(q); // what stands in the search field now
+  const [path] = useState(() => window.location.pathname);
+  const [questions] = useState(createLatest);
+  useEffect(() => questions.forget, [questions]); // the page is left: no answer may bring it back
   const select = useBulkSelection();
   const [merging, setMerging] = useState(false);
   /** 0.49: "Merge (N)" on the series grid: the dialog limited to the selected series */
@@ -292,13 +297,18 @@ function ComicLibraryPage() {
     if (!text || asking) return;
     const provider = await pickAi();
     if (!provider) return;
+    const asked = questions.ask();
+    // the answer counts only for the page and the text it was asked for: the user may have moved on
+    const wanted = () => asked() && window.location.pathname === path && typed.current.trim() === text;
     setAsking(true);
     setAiNotice(null);
     set({ q: text }); // the plain search shows meanwhile (and stays when the AI cannot help)
     try {
       const res = await api.post<AiSearchAnswer>("/search/ai", { text, provider, lang: getLang() });
       const f = res.filters;
-      if (!f) {
+      if (!wanted()) {
+        // the user searches for something else by now: nothing changes
+      } else if (!f) {
         setAiNotice(res.notice ?? t("The AI found no filters in this search: showing the plain search"));
       } else {
         const str = (v: string | number | undefined) => (v === undefined || v === null ? null : String(v));
@@ -318,7 +328,7 @@ function ComicLibraryPage() {
         });
       }
     } catch (err) {
-      setAiNotice(err instanceof ApiError ? err.message : t("The AI did not answer in time or is unavailable: showing the plain search"));
+      if (wanted()) setAiNotice(err instanceof ApiError ? err.message : t("The AI did not answer in time or is unavailable: showing the plain search"));
     }
     setAsking(false);
   };
@@ -412,7 +422,7 @@ function ComicLibraryPage() {
             </button>
           ))}
         </div>
-        <SearchBox value={q} onSearch={(text) => set({ q: text })} placeholder={t("Search…")}>
+        <SearchBox value={q} onSearch={(text) => set({ q: text })} placeholder={t("Search…")} textRef={typed}>
           {(text) =>
             aiOn && (
               <button
