@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBookTypes } from "../bookTypes";
-import { Circle, CircleCheck, Combine, Globe, Pencil, RefreshCw, Search, Sparkles, SquareCheck, TextSearch, X } from "lucide-react";
+import { Circle, CircleCheck, Combine, Globe, Pencil, RefreshCw, Sparkles, SquareCheck, TextSearch, X } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { api, ApiError, type BookUniverse, type ComicSummary, type Library, type PublisherSummary, type SeriesSummary, type TitleSummary } from "../api";
@@ -21,6 +21,7 @@ import { WatchLaterLibrary } from "../components/WatchLater";
 import { ComicCard, Empty, Grid, PublisherCard, SeriesCard, SimilarNote, TitleCard } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
 import MagazinesToJoin from "../components/MagazinesToJoin";
+import SearchBox from "../components/SearchBox";
 import { useShelves } from "../components/Shelves";
 import { useRun, useToast } from "../components/Toast";
 import { SHELF_STATUSES, STATUS_LABELS } from "../reading";
@@ -134,7 +135,7 @@ export default function LibraryPage() {
   if (library?.kind === "podcast") return <PodcastLibrary key={library.id} library={library} />;
   if (library?.kind === "article") return <ArticleLibrary key={library.id} library={library} />;
   if (library?.kind === "watch_later") return <WatchLaterLibrary key={library.id} library={library} />;
-  return <ComicLibraryPage />;
+  return <ComicLibraryPage key={id} />;
 }
 
 function ComicLibraryPage() {
@@ -164,7 +165,6 @@ function ComicLibraryPage() {
   const shelf = params.get("shelf") || ""; // 0.56: a reading status or an own shelf (Books libraries)
   const universe = params.get("universe") || ""; // 0.79: books of one universe, every cycle and author
   const publisherId = params.get("publisher");
-  const [search, setSearch] = useState(q);
   const aiFilters = Object.fromEntries(AI_FILTERS.map(([k]) => [k, params.get(k) || ""])) as Record<AiFilterKey, string>;
   const aiCap = useCapability("ai");
   const aiOn = user.is_admin && aiCap.show;
@@ -178,7 +178,7 @@ function ComicLibraryPage() {
   const afterMerge = useAfterMerge();
 
   const set = (patch: Record<string, string | null>) => {
-    const next = new URLSearchParams(params);
+    const next = new URLSearchParams(window.location.search); // now, not when the page was drawn last
     for (const [k, v] of Object.entries(patch)) {
       if (v === null || v === "") next.delete(k);
       else next.set(k, v);
@@ -186,16 +186,10 @@ function ComicLibraryPage() {
     setParams(next, { replace: true });
   };
 
-  useEffect(() => setSearch(q), [q]);
   // leaving the files view or changing the filters drops the selection
   const { stop: stopSelecting } = select;
   const aiKey = AI_FILTERS.map(([k]) => aiFilters[k]).join("|");
   useEffect(() => stopSelecting(), [view, libraryId, q, status, format, tag, language, bookType, authorId, shelf, universe, title, publisherId, sort, aiKey, stopSelecting]);
-  useEffect(() => {
-    const t = setTimeout(() => search !== q && set({ q: search }), 350);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search]);
 
   const { data: bookTypes } = useBookTypes(library?.kind === "book");
   const isBooks = library?.kind === "book";
@@ -294,8 +288,7 @@ function ComicLibraryPage() {
   };
 
   // "Ask AI": the sentence in the search field becomes filters; a slow or busy AI leaves the plain search on screen
-  const askAi = async () => {
-    const text = search.trim();
+  const askAi = async (text: string) => {
     if (!text || asking) return;
     const provider = await pickAi();
     if (!provider) return;
@@ -419,25 +412,20 @@ function ComicLibraryPage() {
             </button>
           ))}
         </div>
-        <div className="search">
-          <Search size={16} />
-          <input placeholder={t("Search…")} value={search} onChange={(e) => setSearch(e.target.value)} />
-          {search && (
-            <button className="icon-btn small" onClick={() => setSearch("")} aria-label={t("Clear")}>
-              <X size={14} />
-            </button>
-          )}
-        </div>
-        {aiOn && (
-          <button
-            className="btn"
-            disabled={aiCap.disabled || !search.trim() || asking}
-            onClick={askAi}
-            title={aiCap.hint || t("Turn what you typed into filters, e.g. “unread Batman by Snyder after 2011”. The plain search stays as it is.")}
-          >
-            <Sparkles size={16} /> {asking ? t("Asking the AI…") : t("Ask AI")}
-          </button>
-        )}
+        <SearchBox value={q} onSearch={(text) => set({ q: text })} placeholder={t("Search…")}>
+          {(text) =>
+            aiOn && (
+              <button
+                className="btn"
+                disabled={aiCap.disabled || !text.trim() || asking}
+                onClick={() => askAi(text.trim())}
+                title={aiCap.hint || t("Turn what you typed into filters, e.g. “unread Batman by Snyder after 2011”. The plain search stays as it is.")}
+              >
+                <Sparkles size={16} /> {asking ? t("Asking the AI…") : t("Ask AI")}
+              </button>
+            )
+          }
+        </SearchBox>
         {view !== "publishers" && (
           <>
             <select value={sort} onChange={(e) => set({ sort: e.target.value })} aria-label={t("Sort")}>
