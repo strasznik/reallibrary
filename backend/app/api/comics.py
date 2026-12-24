@@ -1778,6 +1778,8 @@ def match(comic_id: PathId, body: MatchIn, db: Session = Depends(get_db), user: 
         meta = fetch()
     except ComicVineError as exc:
         raise HTTPException(400, str(exc))
+    if not jobs._fresh(db, comic) or comic.trashed:  # ComicVine takes a while: what was saved meanwhile counts
+        raise HTTPException(404, "Comic not found")
     # A manual match is the user's choice: it applies in full (no "cv_overwrite" consent needed)
     # and wins over earlier manual edits of the matched fields.
     comic.locked_fields_json = json.dumps(

@@ -208,7 +208,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
         def apply() -> None:
             done.clear()
             s = db.get(Series, sid)
-            if s is None or (s.description or "").strip() or s.description_source:
+            if s is None or not jobs._fresh(db, s) or (s.description or "").strip() or s.description_source:
                 return  # written meanwhile (the user, another run): never over a text
             if text:
                 s.description = text

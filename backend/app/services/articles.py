@@ -1147,7 +1147,9 @@ def save_page(db: Session, library: Library, url: str, *, html: str | None = Non
 
 def store_pictures(db: Session, a: Article, *, fetcher=None) -> tuple[int, int]:
     """"Store the pictures": the pictures the text still links by a web address are fetched now and stored in the
-    article (the text then points at them). Returns (stored, left as links). Raises ValueError when fetching is off."""
+    article (the text then points at them). Returns (stored, left as links). Raises ValueError when fetching is off,
+    FileNotFoundError when the article is gone, also when it went to the trash while the pictures were fetched."""
+    from .. import jobs
     from . import net_fetch
     from .atomic import write_bytes
 
@@ -1173,6 +1175,9 @@ def store_pictures(db: Session, a: Article, *, fetcher=None) -> tuple[int, int]:
     finally:
         if own:
             fetcher.close()
+    # a name the user gave it meanwhile goes into article.json below, not the one read before the pictures came
+    if not jobs._fresh(db, a) or a.trashed or a.missing or Path(a.path) != folder:
+        raise FileNotFoundError(GONE)
     stored = len(pictures.names) - before
     if stored:
         write_bytes(folder / MD_NAME, (head + ah.to_markdown(ah.sanitize(html))).encode("utf-8"))

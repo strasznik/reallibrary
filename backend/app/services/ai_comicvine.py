@@ -115,7 +115,9 @@ def match(db: Session, cv, settings: dict, comic: Comic, still=None, overwrite: 
     ``still`` (0.46): asked right before ComicVine's facts are written and committed (the AI's pick and the
     ComicVine calls take a while): False = the comic moved, went to the trash or is missing meanwhile, nothing is
     written (the caller's ``jobs._still_at``). ``overwrite`` (0.46): "ComicVine first" with the setting
-    ``cv_overwrite``: ComicVine's facts may replace those read from the file (never a locked field); else fill-only."""
+    ``cv_overwrite``: ComicVine's facts may replace those read from the file (never a locked field); else fill-only.
+    The row is read again after each wait (``jobs._fresh``): what the user saved or locked meanwhile stays."""
+    from .. import jobs
     from .comicvine import metadata_from_issue, metadata_from_volume
     from .library import apply_cv, comicvine_applies, locked_fields
 
@@ -128,8 +130,9 @@ def match(db: Session, cv, settings: dict, comic: Comic, still=None, overwrite: 
     volume = cv.volume(cand["volume_id"])
     meta = (metadata_from_issue(cv.issue(cand["issue"]["id"]), volume) if use_issue
             else metadata_from_volume(volume))
-    if still is not None and not still():
-        log.info("ComicVine match: %s moved meanwhile; nothing written", comic.file_name)
+    name = comic.file_name
+    if (still is not None and not still()) or not jobs._fresh(db, comic):
+        log.info("ComicVine match: %s moved or gone meanwhile; nothing written", name)
         return False
     had_summary = bool((comic.summary or "").strip())
     apply_cv(db, comic, meta, comic.library, overwrite=overwrite)  # default: only empty fields
@@ -139,6 +142,7 @@ def match(db: Session, cv, settings: dict, comic: Comic, still=None, overwrite: 
     # proposals) failed with "database is locked" while it was writing.
     db.commit()
     if not had_summary and "summary" not in locked_fields(comic):
+        from_cv = comic.summary  # ComicVine's text (or none), which the AI's replaces
         context = json.loads(_context(comic))
         series_texts = list(getattr(meta, "series_texts", None) or [])
         context["comicvine_facts"] = {"summary": meta.summary, "series_text": series_texts[0] if series_texts else None}
@@ -146,8 +150,8 @@ def match(db: Session, cv, settings: dict, comic: Comic, still=None, overwrite: 
             text = describe(settings, context, "this comic (one issue or one collected edition), from the "
                                                "ComicVine facts given; do not copy them word for word")
         except AIError as exc:  # the ComicVine facts are in already: the comic stays matched, without a text
-            log.warning("AI description failed for %s: %s", comic.file_name, exc)
+            log.warning("AI description failed for %s: %s", name, exc)
             text = None
-        if text:
+        if text and jobs._fresh(db, comic) and comic.summary == from_cv and "summary" not in locked_fields(comic):
             comic.summary = text
     return True

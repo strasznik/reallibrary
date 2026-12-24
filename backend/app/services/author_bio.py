@@ -223,7 +223,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
         def write(aid=aid, text=text, source=f"ai:{settings.get('_provider_id')}"[:32]) -> None:
             outcome.clear()
             row = db.get(Author, aid)
-            if row is None or row.bio_source == "owner" or (not owner and row.bio_source):
+            if row is None or not jobs._fresh(db, row) or row.bio_source == "owner" or (not owner and row.bio_source):
                 return  # the user wrote one meanwhile: never over it
             if text:
                 row.bio, row.bio_source = text, source
