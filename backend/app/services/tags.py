@@ -259,6 +259,7 @@ def add_to(db: Session, name: str, comic_ids, *, applied: list | None = None) ->
 # --- 0.62: several tags deleted at once (job ``tag_cleanup_apply``: the Tags page's bulk delete) ---------------------
 
 MAX_DELETE = 20000
+PORTION = 100  # sidecars per hold of the Dump lock
 
 
 def delete_names(names) -> list[str]:
@@ -268,17 +269,20 @@ def delete_names(names) -> list[str]:
 
 def run_delete_many(db: Session, ctx, params: dict) -> str:
     """The job: each name deleted like the single delete (``delete_tag``: kind "tag" only, remembered as ignored),
-    under the Dump lock one at a time, the sidecars after each commit, ComicInfo.xml through the usual queue. Older
-    queued jobs of this type carry ``items`` ({"name", "action": "delete"}); only deletes are done."""
+    under the Dump lock one at a time, the sidecars after each commit (``PORTION`` per hold of the lock, so an accept
+    does not wait for those of a tag thousands of comics carry), ComicInfo.xml through the usual queue. A stop of the
+    app comes between two names. Older queued jobs of this type carry ``items`` ({"name", "action": "delete"}); only
+    deletes are done."""
     from .. import jobs, locks
 
     raw = params.get("names")
     if raw is None:
         raw = [i.get("name") for i in params.get("items") or [] if isinstance(i, dict) and i.get("action") == "delete"]
-    names = delete_names(raw)[:MAX_DELETE]
+    names = jobs.rest_only(params, delete_names(raw)[:MAX_DELETE])
     ctx.update(total=len(names), progress=0)
     deleted = comics = 0
     for i, name in enumerate(names):
+        jobs.yield_point(ctx, names[i:], db, done={"deleted": deleted, "comics": comics})
         ctx.update(progress=i, message=name)
         db.commit()
         with locks.background_hold():  # like DELETE /tags: a scan or an accept may write the same sidecars
@@ -288,10 +292,14 @@ def run_delete_many(db: Session, ctx, params: dict) -> str:
                 ctx.fail_item(name, "This tag is gone")
                 continue
             db.commit()
-            ids = out.pop("comic_ids", [])
-            write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(ids)))))
+        ids = out.pop("comic_ids", [])
+        for start in range(0, len(ids), PORTION):
+            db.commit()
+            with locks.background_hold():
+                write_sidecars(db, list(db.scalars(select(Comic).where(Comic.id.in_(ids[start:start + PORTION])))))
         jobs.queue_comicinfo(ids)
         comics += len(ids)
         deleted += 1
     ctx.update(progress=len(names))
-    return f"Tags deleted: {deleted} ({comics} comics changed)"
+    n = jobs.tally(ctx, deleted=deleted, comics=comics)
+    return f"Tags deleted: {n['deleted']} ({n['comics']} comics changed)"
