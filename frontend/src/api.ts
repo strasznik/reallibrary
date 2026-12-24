@@ -460,6 +460,8 @@ export interface ComicDetail extends ComicSummary {
   collected: { status: string; issues: CollectedIssue[]; raw: string | null; source: string | null };
   cover_page: number;
   locked_fields: string[];
+  /** a book's names only guessed from the file name ("title", "creators") */
+  unsure_fields?: string[];
   library_name: string | null;
   is_dump: boolean;
   /** what may change the file (an in-place library hides those actions; libraryMode.ts) */

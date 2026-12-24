@@ -376,6 +376,9 @@ class Comic(Base):
     language_source: Mapped[str | None] = mapped_column(String(16))
     # Fields the user edited by hand — never overwritten by scans or ComicVine.
     locked_fields_json: Mapped[str] = mapped_column(Text, default="[]")
+    # a book's names that only a guess of its file name gave ("title", "creators"; services/book_readings.py): the AI, a
+    # catalogue or better metadata may replace them (``library.unsure_fields``). None: none
+    unsure_fields_json: Mapped[str | None] = mapped_column(Text)
     # the name of the edition line this file belongs to when it differs from its series ("Example Hero by Ann
     # Writer" filed in the run "Example Hero (2011)"): shown on its card; the comic stays in that run's series
     # whatever a later scan reads as its series name (library._assign_series)
@@ -1554,6 +1557,21 @@ def _authors_dirty(target, value, old, _initiator):
 for _attr in (Comic.creators_json, Comic.library_id, Comic.book_id, Comic.file_role, Comic.missing, Comic.trashed,
               Comic.format):
     event.listen(_attr, "set", _authors_dirty)
+
+
+def _guess_replaced(field: str):
+    def replaced(target, value, old, _initiator):
+        """Whoever writes another title or other authors knew more than the guess of the file name: the mark goes (the
+        scan sets it after its own values)."""
+        if target.unsure_fields_json and value != old:
+            from .services.library import settle
+
+            settle(target, field)
+    return replaced
+
+
+for _attr, _field in ((Comic.title, "title"), (Comic.creators_json, "creators")):
+    event.listen(_attr, "set", _guess_replaced(_field))
 
 
 class ReaderPrefs(Base):

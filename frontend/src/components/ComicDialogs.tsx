@@ -156,6 +156,14 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
     }
   };
   /** "AI" next to a field label: copies the AI's value into the form (nothing is saved yet). */
+  /** A book's name only guessed from the file name: a later source may still replace it. */
+  const guessed = (field: "title" | "creators") =>
+    comic.unsure_fields?.includes(field) && (
+      <span className="muted small" title={t("The file name does not say which part is the title and which the author. A catalogue or the AI may correct this; what you type here stays.")}>
+        {t("(a guess)")}
+      </span>
+    );
+
   const fromAi = (k: string) => {
     const v = ai?.[k];
     if (!v) return null;
@@ -279,7 +287,7 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
         </label>
         <label className="field span-2">
           <span className="field-label">
-            {isEbook ? t("Title") : t("Issue title")} {fromCv("title")} {fromAi("title")}
+            {isEbook ? t("Title") : t("Issue title")} {guessed("title")} {fromCv("title")} {fromAi("title")}
           </span>
           <input value={form.title} onChange={set("title")} />
         </label>
@@ -417,7 +425,7 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
         {shownRoles.map((role) => (
           <label key={role} className="field span-2">
             <span className="field-label">
-              {t(roleLabels[role] ?? CREATOR_LABELS[role] ?? role)} {fromAi(`creator:${role}`)}
+              {t(roleLabels[role] ?? CREATOR_LABELS[role] ?? role)} {role === "author" && guessed("creators")} {fromAi(`creator:${role}`)}
             </span>
             <input
               value={creators[role] ?? ""}

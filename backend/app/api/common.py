@@ -16,6 +16,7 @@ from ..models import KIND_MANGA, VOLUME_FORMATS, Comic, ReadProgress
 from ..services import book_pages, previews
 from ..services.fan_made import fan_made
 from ..services.filename_parser import natural_key
+from ..services.library import unsure_fields
 
 # 0.46: what a request may name. A database id is 1..2**62 (SQLite holds 63 bits; a bigger number answered
 # 500 from the driver), a list of ids at most MAX_IDS long (300 000 ids answered 500 "too many SQL variables"; a
@@ -257,6 +258,7 @@ def comic_detail(c: Comic, progress: ReadProgress | None, prev_id: int | None, n
         },
         "cover_page": c.cover_page,
         "locked_fields": json.loads(c.locked_fields_json or "[]"),
+        "unsure_fields": sorted(unsure_fields(c)),  # a book's names only a guess of the file name gave
         "library_name": c.library.name if c.library else None,
         "is_dump": bool(c.library and c.library.is_dump),
         # what may change the file (services/library_caps.py): an in-place library hides those actions

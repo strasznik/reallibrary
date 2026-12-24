@@ -427,7 +427,8 @@ def place(db: Session, pdf_id: int, epub: Path, *, as_version: bool, stamp: list
 # there); file facts (pages, size, quality, hashes) stay each file's own
 TAKEN_OVER = ("title", "series_name", "number", "number_value", "volume", "year", "month", "publisher_name", "summary",
               "language", "language_source", "isbn", "isbn_source", "isbn_alternates", "isbn_meta_json",
-              "creators_json", "edition", "book_type", "book_classified", "meta_status", "meta_source", "format")
+              "creators_json", "edition", "book_type", "book_classified", "meta_status", "meta_source", "format",
+              "unsure_fields_json")
 
 
 def take_over(db: Session, new: Comic, old: Comic) -> None:

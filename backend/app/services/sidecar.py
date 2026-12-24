@@ -101,6 +101,8 @@ def build(comic: Comic, library_kind: str) -> dict:
     # 0.59: the user's quality label and default version (only when set: other sidecars stay as they were)
     if getattr(comic, "quality_owner", None) or getattr(comic, "version_default", False):
         data["quality"] = {"label": comic.quality_owner, "default": bool(comic.version_default)}
+    if comic.unsure_fields_json:  # names only a guess gave (only then, so other sidecars stay as they were)
+        data["unsure_fields"] = json.loads(comic.unsure_fields_json)
     if comic.original_name:  # only when the app renamed the file, so untouched sidecars are not rewritten
         data["original_name"] = comic.original_name
     session = object_session(comic)
