@@ -276,7 +276,7 @@ def write_into_cbz(comic: Comic) -> str:
     comic.file_size = st.st_size
     comic.file_mtime = st.st_mtime
     comic.quick_hash = images.quick_hash(path)
-    comic.full_hash = None
+    comic.full_hash = comic.ko_hash = None
     try:  # the pages were copied 1:1, but the listing of metadata members changed: the new directory (just written)
         hashes.compute_content(comic)
     except Exception:  # noqa: BLE001 - computed again by the content_hashes job

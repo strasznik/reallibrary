@@ -246,6 +246,7 @@ const IO_SOURCE_LABELS: Record<string, string> = {
   isbn_read: "Reading ISBNs",
   contents_reread: "Collected issues again",
   issn_read: "Reading magazine ISSNs",
+  reader_ids: "E-book ids for e-readers",
   dump_unzip: "Unpacking ZIPs",
   cover_sizes: "Cover sizes",
   read_retry: "Unreadable files again",

@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from ..models import (COLLECTED_FORMATS, FMT_BOOK, FMT_STORY_ARC, FMT_TPB, FMT_UNKNOWN, FORMATS, KIND_AUDIOBOOK,
                      KIND_ARTICLE, KIND_BOOK, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Comic, Library, OrganizeItem, utcnow)
-from . import (audiobooks, book_files, hashes, images, isbn_lookup, magazines, pages, podcasts, sidecar, story_arc,
+from . import (audiobooks, book_files, hashes, images, isbn_lookup, kosync, magazines, pages, podcasts, sidecar, story_arc,
                unreadable, videos)
 from . import isbn as isbn_svc
 from . import issn as issn_svc
@@ -422,8 +422,9 @@ def _process_file(db: Session, library: Library, path: Path, st: os.stat_result,
     previous = (comic.full_hash, comic.content_hash) if changed else None
     if comic.quick_hash != qhash:
         comic.full_hash = None
-        comic.ko_hash = None  # KOReader's id of the old bytes (services/kosync.py): taken again when asked
+        comic.ko_hash = None  # KOReader's id of the old bytes
     comic.quick_hash = qhash
+    comic.ko_hash = comic.ko_hash or kosync.id_for(library, path)
     comic.error = None
     comic.read_pending = False
     if comic.preview_json:  # new or changed file: page previews are built again by the page_previews job

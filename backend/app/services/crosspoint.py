@@ -159,12 +159,11 @@ def store_progress(db: Session, user: User, item: dict, books: dict | None = Non
     the stock newest row and, when it is the newest of the book, RealLibrary's reading progress. The caller
     commits. ``books`` = ``kosync.find_comics`` of the documents, looked up before the first write (None: here).
     {"document", "timestamp"}."""
-    from ..api.kosync import _epoch, _to_reading
     from .kosync import find_comics
 
     document, ts = item["document"], item["timestamp"]
     if books is None:
-        books = find_comics(db, [document])
+        books = find_comics(db, [document], user.id)
     key = (item["device_id"] or item["device"] or "")[:100]
     row = db.get(SyncDeviceProgress, (user.id, document, key))
     if row is None:
@@ -186,21 +185,43 @@ def store_progress(db: Session, user: User, item: dict, books: dict | None = Non
             rec = KoSyncProgress(user_id=user.id, document=document)
             db.add(rec)
         comic = books.get(document)
-        rec.comic_id = comic.id if comic else None
         rec.progress, rec.percentage = item["progress"][:2000], item["percentage"]
         rec.device, rec.device_id, rec.updated_at = row.device, row.device_id, when
         if comic is not None:
-            _link_document(db, user, document, comic.id)
-            p = db.get(ReadProgress, (user.id, comic.id))
-            if ts < now_s() - 2 and p is not None and p.updated_at and _epoch(p.updated_at) > ts + 2:
-                pass  # read earlier and synced later: the place read in the app since then stays
-            else:
-                _to_reading(db, user, comic, item["percentage"], when)
+            _meets(db, user, rec, comic)
         else:  # a saved article's EPUB (services/articles.py): the reading state of the article
             from .articles import sync_progress
 
             sync_progress(db, user, document, item["percentage"])
     return {"document": document, "timestamp": ts}
+
+
+def _meets(db: Session, user: User, rec: KoSyncProgress, comic) -> None:
+    """The document is this book: linked, and its newest progress is the book's reading progress."""
+    from ..api.kosync import _epoch, _to_reading
+
+    rec.comic_id = comic.id
+    _link_document(db, user, rec.document, comic.id)
+    ts, p = _epoch(rec.updated_at), db.get(ReadProgress, (user.id, comic.id))
+    if ts < now_s() - 2 and p is not None and p.updated_at and _epoch(p.updated_at) > ts + 2:
+        return  # read earlier and synced later: the place read in the app since then stays
+    _to_reading(db, user, comic, rec.percentage, rec.updated_at)
+
+
+def link_found(db: Session, hashes: dict[int, str]) -> None:
+    """The ids of these library files (``Comic.id`` -> id) are known now (services/kosync.run): what the users' devices
+    sent for them before goes to the books."""
+    from ..models import Comic
+
+    comics = {hashed: comic_id for comic_id, hashed in sorted(hashes.items(), reverse=True)}  # of two copies the older
+    for rec in db.scalars(select(KoSyncProgress).where(KoSyncProgress.document.in_(comics),
+                                                       KoSyncProgress.comic_id.is_(None))).all():
+        _meets(db, db.get(User, rec.user_id), rec, db.get(Comic, comics[rec.document]))
+    for doc in db.scalars(select(SyncDocument).where(SyncDocument.document.in_(comics),
+                                                     SyncDocument.comic_id.is_(None))).all():
+        doc.comic_id = comics[doc.document]
+    for row in db.scalars(select(SyncItem).where(SyncItem.kind == CLIPPING, SyncItem.document.in_(comics))).all():
+        _mirror_highlight(db, db.get(User, row.user_id), row.document, row, comics[row.document])
 
 
 def newest_progress(db: Session, user_id: int, document: str) -> dict | None:
@@ -350,7 +371,7 @@ def documents_put(db: Session, user: User, body) -> dict:
         if not isinstance(it, dict):
             raise Invalid()
         cleaned.append((document_id(it.get("document")), clean_metadata(it)))
-    books = find_comics(db, {document for document, _ in cleaned if _linked(db, user, document) is None})
+    books = find_comics(db, {document for document, _ in cleaned if _linked(db, user, document) is None}, user.id)
     for document, meta in cleaned:
         store_document(db, user, document, meta, books)
     return {"accepted": len(cleaned)}
@@ -445,7 +466,7 @@ def items_put(db: Session, user: User, kind: str, document: str, body) -> dict:
         cleaned.append((it["id"], deleted, data))
     comic_id = None
     if kind == CLIPPING:  # looked up before the first write (kosync.find_comics)
-        comic_id = _linked(db, user, document) or getattr(find_comic(db, document), "id", None)
+        comic_id = _linked(db, user, document) or getattr(find_comic(db, document, user.id), "id", None)
     now = now_s()
     revision = _next_revision(db)
     for item_id, deleted, data in cleaned:

@@ -99,6 +99,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "Read {a} collected editions: {b} new lists, {c} corrected, {d} removed", // contents_reread
   "ISSN found for {a} of {b}", // issn_read
   "{a} books wait for the AI", // books_ai
+  "E-books e-readers can sync: {a}", // reader_ids
   "Books indexed: {a}", // fulltext_index
   "without a text layer: {a}", // fulltext_index
   "removed: {a}", // fulltext_index
