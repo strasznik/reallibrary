@@ -307,6 +307,7 @@ def run(engine: Engine) -> None:
         _tidy_series_names(conn)
         _doctor_keys(conn)
         _link_book_authors(conn)  # 0.56
+        _author_keys(conn)
         _masterworks_keys(conn)
         _ai_years(conn)  # 0.64
         _want_to_queue(conn)
@@ -680,6 +681,7 @@ def _doctor_keys(conn) -> None:
 
 
 AUTHORS_MIGRATION = "_book_authors_linked_0_56"
+AUTHOR_NAMES_PASS = "_author_names_pass_done"
 
 
 def _link_book_authors(conn) -> None:
@@ -700,6 +702,24 @@ def _link_book_authors(conn) -> None:
     conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, 'true')"), {"k": AUTHORS_MIGRATION})
     if marked:
         log.info("Migration: %d books wait to be linked to their authors (services/book_authors.py)", marked)
+
+
+def _author_keys(conn) -> None:
+    """The keys of the authors' spellings follow ``authors.author_key`` (``book_authors.rekey``; a no-op once done).
+    Once: the books of authors with several spellings are linked again, so the names shown follow today's rule."""
+    tables = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))}
+    if not {"settings", "comics", "authors", "author_aliases", "author_pairs", "author_merges", "book_authors"} <= tables:
+        return
+    from .services.book_authors import rekey
+
+    if changed := rekey(conn):
+        log.info("Migration: %d stored keys of author names", changed)
+    if conn.execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": AUTHOR_NAMES_PASS}).first():
+        return
+    conn.execute(text(
+        "UPDATE comics SET authors_dirty = 1 WHERE id IN (SELECT comic_id FROM book_authors WHERE author_id IN"
+        " (SELECT author_id FROM author_aliases GROUP BY author_id HAVING COUNT(*) > 1))"))
+    conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, 'true')"), {"k": AUTHOR_NAMES_PASS})
 
 
 def _masterworks_keys(conn) -> None:

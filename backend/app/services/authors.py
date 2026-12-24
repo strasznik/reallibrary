@@ -1,9 +1,10 @@
 """Authors across the libraries (0.35): who made what, for the author page ("other works in the library").
 
 Creators live per comic in ``Comic.creators_json`` ({role: [names]}). A person is matched by ``author_key``: the
-words of the name folded (case, diacritics, dots and commas) and sorted, so "Adam Zorn", "Zorn Adam",
-"DRAGAN, Andrzej" and "Andrzej Dragán" are one person, and so are "Brian K. Vaughan" and "Brian Vaughan" across comics, manga and books (books may write the
-surname first, ``books.given_name_first``). Database only, no file access."""
+words of the name folded (case, diacritics, dots, commas, hyphens, apostrophes) and sorted, so "Adam Zorn", "Zorn Adam",
+"DRAGAN, Andrzej" and "Andrzej Dragán" are one person, and so are "Brian K. Vaughan" and "Brian Vaughan" across comics,
+manga and books (books may write the surname first, ``books.given_name_first``). ``one_each``: the people of one role
+as they are stored. Database only, no file access."""
 
 import json
 import re
@@ -18,22 +19,61 @@ from .library import hidden_library_ids
 
 # letters NFKD does not take apart
 _FOLD = str.maketrans({"ł": "l", "ø": "o", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe", "ı": "i"})
-_SPLIT = re.compile(r"[\s.,;:_/]+")
+_SPLIT = re.compile(r"[\s.,;:_/\-\u2010-\u2015\u2212]+")  # a hyphen or a dash is a space: "Jean-Claude" = "Jean Claude"
+_APOSTROPHES = str.maketrans(dict.fromkeys("’‘ʼʹ`´′", "'"))
+CV_ID = re.compile(r"\[\d+\]\s*$")  # the ComicVine id other tools write behind a name in ComicInfo.xml
+SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv"})  # "John Romita Jr.": no surname
+_GLUED = re.compile(r"[^\W\d_]{2,3}")
+# two or three letters without a vowel that are a word also when written in capitals: titles and family names
+_NO_INITIALS = SUFFIXES | {"dr", "mr", "mrs", "ms", "st", "ng", "srb", "vlk"}
 # the order roles are listed in (the editor's own list); unknown roles come last
 ROLE_ORDER = ("author", "writer", "penciller", "artist", "inker", "colorist", "letterer", "cover", "editor")
 
 
 def _fold(word: str) -> str:
     word = unicodedata.normalize("NFKD", word.casefold().translate(_FOLD))
-    return "".join(ch for ch in word if not unicodedata.combining(ch)).strip("'\"()[]-")
+    return "".join(ch for ch in word if not unicodedata.combining(ch)).strip("'\"()[]-").replace("'", "")
+
+
+def glued_initials(parts: list[str]) -> set[str]:
+    """The words of a name that are initials written together: two or three capitals without a vowel next to a word in
+    small letters ("JRR Tolkien", "CJ Zorn"), but no title or family name ("Ng", "Dr") and nothing in a name written all
+    in capitals."""
+    if any(len(p) > 3 and p.isupper() for p in parts) or not any(len(p) > 2 and not p.isupper() for p in parts):
+        return set()
+    return {p for p in parts if p.isupper() and _GLUED.fullmatch(p)
+            and not set(folded := _fold(p)) & set("aeiouy") and folded not in _NO_INITIALS}
+
+
+def _pieces(name: str) -> list[str]:
+    """The words of a name as written, without the id of ``CV_ID``; initials written together one by one."""
+    parts = [p for p in _SPLIT.split(CV_ID.sub("", name or "").translate(_APOSTROPHES)) if p]
+    glued = glued_initials(parts)
+    return [q for p in parts for q in (p if p in glued else (p,))] if glued else parts
 
 
 def name_words(name: str) -> list[str]:
-    return [w for w in (_fold(p) for p in _SPLIT.split(name or "")) if w]
+    return [w for w in (_fold(p) for p in _pieces(name)) if w]
+
+
+def one_each(names) -> list[str]:
+    """The people of one role: without the ComicVine id ("Ann Example [12345]"), each person (``author_key``) once, in
+    the spelling that keeps the most letters with accents ("Ana Ibáñez" over "Ana Ibanez"), else the first one."""
+    people: dict[str, str] = {}
+    for name in names:
+        name = CV_ID.sub("", name).strip()
+        key = author_key(name) or name
+        if name and (key not in people or _accents(name) > _accents(people[key])):
+            people[key] = name
+    return list(people.values())
+
+
+def _accents(name: str) -> int:
+    return sum(ch.isalpha() and not ch.isascii() for ch in unicodedata.normalize("NFC", name))
 
 
 def author_key(name: str) -> str:
-    """One key per person: folded words in sorted order ("Zorn, Adam" == "adam zorn"). Single-letter
+    """One key per person: folded words in sorted order ("Zorn, Adam" == "adam zorn"; "O’Zorn" == "O'Zorn"). Single-letter
     initials are dropped when at least two full words (2+ letters) remain: "Brian K. Vaughan"
     == "Brian Vaughan" == "Vaughan, Brian K."; "J.R.R. Tolkien" and "J. Tolkien" keep their initials (a surname
     alone would merge too much), so they stay two people."""
@@ -42,10 +82,15 @@ def author_key(name: str) -> str:
     return " ".join(sorted(full if len(full) >= 2 else words))
 
 
+def _terms(name: str) -> list[str]:
+    """The words of a name for LIKE: as written, cut at apostrophes too (they are stored in several ways)."""
+    return [w for p in _pieces(name) for w in (part.strip("\"()[]-") for part in p.split("'")) if w]
+
+
 def _prefilter(name: str):
     """SQL LIKE terms that every matching creators_json must hit at least once: each longer word of the name as
     written and folded (LIKE folds ASCII case only, so both spellings are tried); the key decides in Python."""
-    raw = [w.strip("'\"()[]-") for w in _SPLIT.split(name or "") if w.strip("'\"()[]-")]
+    raw = _terms(name)
     long = [w for w in raw if len(w) >= 3] or raw
     terms = set()
     for w in long:
@@ -76,7 +121,7 @@ def comic_ids_by_person(db: Session, query: str, roles: tuple[str, ...]) -> list
     """Comics listing a matching person in one of ``roles``: an SQL LIKE prefilter per word, the match in Python."""
     from sqlalchemy import and_
 
-    raw = [w.strip("'\"()[]-") for w in _SPLIT.split(query or "") if w.strip("'\"()[]-")]
+    raw = _terms(query)
     if not raw:
         return []
     terms = [or_(*(Comic.creators_json.like(f"%{t.replace('%', '').replace('_', '')}%") for t in {w, _fold(w)} if t))

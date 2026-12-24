@@ -1477,15 +1477,17 @@ def apply_cv(db: Session, comic: Comic, meta: CvMetadata, library: Library, *, o
     if comic.summary and comic.summary in meta.series_texts and "summary" not in locked_fields(comic):
         comic.summary = None  # the series text copied by older versions: not this comic's description
     set_if_unlocked(comic, "summary", meta.summary, only_if_empty=fill)
+    from .authors import one_each
+
     if meta.creators and "creators" not in locked_fields(comic):
         creators = json.loads(comic.creators_json or "{}")
         for role, names in meta.creators.items():
-            creators[role] = list(dict.fromkeys((creators.get(role) or []) + names))
+            creators[role] = one_each((creators.get(role) or []) + names)
         comic.creators_json = json.dumps(creators, ensure_ascii=False)
     if meta.volume_authors and manga_like(comic, library) and "creators" not in locked_fields(comic):
         # ComicVine lists a volume's people without roles; for a manga the busiest ones are the author
         creators = json.loads(comic.creators_json or "{}")
-        creators["author"] = list(dict.fromkeys((creators.get("author") or []) + meta.volume_authors))
+        creators["author"] = one_each((creators.get("author") or []) + meta.volume_authors)
         comic.creators_json = json.dumps(creators, ensure_ascii=False)
     set_tags(db, comic, meta.tags, ids=meta.tag_ids)
     if (

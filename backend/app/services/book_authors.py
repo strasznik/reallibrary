@@ -6,11 +6,12 @@ at once. Every spelling seen is an ``AuthorAlias`` (key -> author). A book's own
 its authors (``BookAuthor``) from ``Comic.creators_json`` (roles "author", else "writer").
 
 Matching a spelling whose key is new (``resolve``): deterministic only.
-* An initials spelling ("A. Sapkowski", "Sapkowski A.") joins the ONE author it can be: the same full words, and each
-  initial matches a given name ("Andrzej"). Two possible people ("Andrzej Sapkowski" and "Anna Sapkowski"), or a
-  surname alone ("Sapkowski"): never joined automatically; the spelling is an author of its own and the pair goes to
-  the user's list "Authors to merge" (``merge_proposals``: one click per row, Undo; the same pattern as 0.52's
-  "Tidy series names"). The user's "Different people" (``AuthorPair``) keeps two spellings apart for good.
+* An initials spelling ("A. Sapkowski", "Sapkowski A.") joins the ONE author it can be: the same full words, each
+  initial matches a given name ("Andrzej"), and the family name (the last word) is the same. Another family name ("S.
+  Andrzej"), two possible people ("Andrzej Sapkowski" and "Anna Sapkowski"), or a surname alone ("Sapkowski"): never
+  joined automatically; the spelling is an author of its own and the pair goes to the user's list "Authors to merge"
+  (``merge_proposals``: one click per row, Undo; the same pattern as 0.52's "Tidy series names"). The user's
+  "Different people" (``AuthorPair``) keeps two spellings apart for good.
 * Merges are the user's and permanent: only the user's Undo or "Separate this spelling" takes
   them apart; no automatic path moves an alias that a merge or the user set.
 
@@ -29,7 +30,7 @@ import logging
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -43,7 +44,7 @@ from ..models import (
     Library,
     Publisher,
 )
-from .authors import author_key, name_words
+from .authors import SUFFIXES, author_key, name_words
 
 log = logging.getLogger(__name__)
 
@@ -190,6 +191,11 @@ def compat(a: str, b: str) -> str | None:
     return INITIALS
 
 
+def _family_name(spelling: str) -> str:
+    """The last word of a name as it is shown, folded, without "Jr." and the like."""
+    return next((w for w in reversed(name_words(display_form(spelling))) if w not in SUFFIXES), "")
+
+
 def display_form(spelling: str) -> str:
     """How a spelling reads as a display name: "Sapkowski, Andrzej" -> "Andrzej Sapkowski", "Sapkowski A." -> "A.
     Sapkowski". Words without a comma are never turned round (browser tests "Piers Anthony" filed under
@@ -218,8 +224,9 @@ def _rule_form(spelling: str) -> str:
 
 
 def _proper_case(spelling: str) -> bool:
-    """No word written all in capitals ("SAPKOWSKI Andrzej" is a catalogue's spelling, not a display name)."""
-    return not any(len(w) > 2 and w.isupper() for w in spelling.replace(",", " ").split())
+    """No word written all in capitals ("SAPKOWSKI Andrzej" is a catalogue's spelling, not a display name); initials
+    are no word ("J.R.R.")."""
+    return not any(len(w) > 2 and w.isupper() and "." not in w for w in spelling.replace(",", " ").split())
 
 
 def _rank(spelling: str, count: int) -> tuple:
@@ -305,8 +312,8 @@ def _aliases_with_words(db: Session, words: set[str]) -> list[AuthorAlias]:
 
 
 def resolve(db: Session, spelling: str) -> Author | None:
-    """The author of a spelling: its alias; else the one author an initials spelling can be (alias "auto"); else a
-    new author. None for a name without words."""
+    """The author of a spelling: its alias; else the one author an initials spelling can be, with the same family name
+    (alias "auto"); else a new author. None for a name without words."""
     key = author_key(spelling)
     if not key:
         return None
@@ -315,6 +322,9 @@ def resolve(db: Session, spelling: str) -> Author | None:
         return db.get(Author, alias.author_id)
     found = [(a, k) for a, k in candidates(db, spelling) if k in (SAME, INITIALS)]
     author = found[0][0] if len(found) == 1 else None
+    if author is not None and _family_name(spelling) not in {_family_name(s) for s in db.scalars(
+            select(AuthorAlias.spelling).where(AuthorAlias.author_id == author.id))}:
+        author = None
     if author is None:  # nobody, or two possible people: an author of its own (the merge list shows the pair)
         author = Author(name=display_form(spelling)[:255])
         db.add(author)
@@ -394,7 +404,10 @@ def prune(db: Session) -> int:
 
 def refresh_names(db: Session, author_ids) -> None:
     """The display name of authors the user did not name: the fullest spelling ("Andrzej Sapkowski" over "A.
-    Sapkowski"), then the one most books use, read given name first."""
+    Sapkowski"), then the one most books use, read given name first. A spelling that names several people is no
+    author's name while there is another one."""
+    from .books import people
+
     for author_id in author_ids:
         author = db.get(Author, author_id)
         if author is None or author.name_locked:
@@ -405,6 +418,7 @@ def refresh_names(db: Session, author_ids) -> None:
             counts.setdefault(spelling, 0)
         if not counts:
             continue
+        counts = Counter({s: n for s, n in counts.items() if len(people([s])) < 2}) or counts
         forms: Counter = Counter()  # "Sapkowski, Andrzej" and "Andrzej Sapkowski" count as one display form
         for spelling, n in counts.items():
             forms[display_form(_rule_form(spelling))] += n
@@ -433,6 +447,97 @@ def relink_spellings(db: Session, keys: set[str]) -> None:
         if any(author_key(n) in keys for n in book_names(comic)):
             comic.authors_dirty = True
     db.flush()
+
+
+def rekey(conn) -> int:
+    """The stored keys (``AuthorAlias``, ``AuthorPair``) as ``author_key`` makes them now; a no-op when they are.
+    Migration, on a connection. Two spellings that share a key now ("J.R.R. Zorn", "JRR Zorn") are one author: the one
+    the user decided about, then the one with more books, then the older one stays; an author left without a spelling
+    goes with its biography, the user's name and the merges into it handed over. The books of authors joined so are
+    linked again (``Comic.authors_dirty``). Returns how many keys changed."""
+    aliases, books = AuthorAlias.__table__, dict(conn.execute(
+        select(BookAuthor.author_id, func.count()).group_by(BookAuthor.author_id)).all())
+    rows = conn.execute(select(aliases.c.id, aliases.c.author_id, aliases.c.key, aliases.c.spelling, aliases.c.source)
+                        .order_by(aliases.c.id)).all()
+    now = {r.key: author_key(r.spelling) or r.key for r in rows}
+    moved = _rekey_pairs(conn, now)
+    if all(old == new for old, new in now.items()):
+        return moved
+    by_key: dict[str, list] = defaultdict(list)
+    for r in rows:
+        by_key[now[r.key]].append(r)
+    left, touched = Counter(r.author_id for r in rows), set()
+    into: dict[int, int] = {}  # an author without a spelling -> the one that has it now
+    changed = []
+    for key, same in by_key.items():
+        keep = max(same, key=lambda r: (r.source != AUTO, books.get(r.author_id, 0), -r.id))
+        if len(same) == 1 and keep.key == key:
+            continue
+        if len(same) > 1:
+            touched |= {r.author_id for r in same}
+        for r in same:
+            if r is not keep:
+                conn.execute(delete(aliases).where(aliases.c.id == r.id))
+                left[r.author_id] -= 1
+                if not left[r.author_id]:
+                    into[r.author_id] = keep.author_id
+        if keep.key != key:
+            conn.execute(update(aliases).where(aliases.c.id == keep.id).values(key=f"\x00{keep.id}"))
+            changed.append((keep.id, key))
+    for alias_id, key in changed:  # after every old key is gone: one row's new key may be another one's old key
+        conn.execute(update(aliases).where(aliases.c.id == alias_id).values(key=key))
+    linked = select(BookAuthor.comic_id).where(BookAuthor.author_id.in_(touched))
+    conn.execute(update(Comic.__table__).where(Comic.__table__.c.id.in_(linked)).values(authors_dirty=True))
+    for source in into:
+        _hand_over(conn, source, _last(into, source))
+    return moved + sum(r.key != now[r.key] for r in rows)
+
+
+def _last(into: dict[int, int], author_id: int) -> int:
+    """Where an author ends up when the one it went into went into a third one."""
+    seen = set()
+    while author_id in into and author_id not in seen:
+        seen.add(author_id)
+        author_id = into[author_id]
+    return author_id
+
+
+def _hand_over(conn, source_id: int, target_id: int) -> None:
+    """What the user or the AI wrote about an author whose last spelling another one has now."""
+    authors, merges = Author.__table__, AuthorMerge.__table__
+    if source_id == target_id:
+        return
+    rows = {r.id: r for r in conn.execute(select(authors).where(authors.c.id.in_((source_id, target_id))))}
+    source, target = rows.get(source_id), rows.get(target_id)
+    if source is None or target is None:
+        return
+    values = {}
+    if source.bio and not target.bio:
+        values |= {"bio": source.bio, "bio_source": source.bio_source, "bio_at": source.bio_at}
+    if source.name_locked and not target.name_locked:
+        values |= {"name": source.name, "name_locked": True}
+    if values:
+        conn.execute(update(authors).where(authors.c.id == target_id).values(**values))
+    conn.execute(update(merges).where(merges.c.target_id == source_id).values(target_id=target_id))
+    conn.execute(delete(BookAuthor.__table__).where(BookAuthor.__table__.c.author_id == source_id))
+    conn.execute(delete(authors).where(authors.c.id == source_id))
+
+
+def _rekey_pairs(conn, now: dict[str, str]) -> int:
+    """The user's "Different people" under the keys of today (``now``: old key -> new key of the spellings there are;
+    a pair of spellings no book has any more is read from its keys). Two spellings of one key cannot be kept apart."""
+    pairs, moved = AuthorPair.__table__, 0
+    stored = {(a, b) for a, b in conn.execute(select(pairs.c.key_a, pairs.c.key_b))}
+    for a, b in sorted(stored):
+        new = tuple(sorted(now.get(k) or author_key(k) or k for k in (a, b)))
+        if new == (a, b):
+            continue
+        conn.execute(delete(pairs).where(pairs.c.key_a == a, pairs.c.key_b == b))
+        if new[0] != new[1] and new not in stored:
+            conn.execute(insert(pairs).values(key_a=new[0], key_b=new[1], created_at=_now()))
+            stored.add(new)
+        moved += 1
+    return moved
 
 
 # --- user actions -------------------------------------------------------------------------------------------------
@@ -494,7 +599,8 @@ def undo_merge(db: Session, row: AuthorMerge) -> Author:
     db.flush()
     keys = set()
     for a in snap.get("aliases") or []:
-        alias = db.scalar(select(AuthorAlias).where(AuthorAlias.key == a["key"]))
+        # the key as it is made today, not the one of the version that merged
+        alias = db.scalar(select(AuthorAlias).where(AuthorAlias.key == (author_key(a["spelling"]) or a["key"])))
         if alias is not None and alias.author_id == row.target_id:
             alias.author_id, alias.source = author.id, a.get("source") or AUTO
             keys.add(alias.key)
@@ -550,6 +656,31 @@ def _author_compat(a_spellings: list[str], b_spellings: list[str]) -> str | None
     return SAME if SAME in kinds else INITIALS if INITIALS in kinds else SURNAME
 
 
+MAX_NAME_WORDS = 8  # full words of a name whose combinations are looked up; a longer one (a list of people) is compared
+
+
+def _possible_pairs(spellings: dict[int, list[str]]) -> list[tuple[int, int]]:
+    """The pairs of authors (``spellings`` by author id) ``compat`` can call one person: all full words of a spelling of
+    one are words of a spelling of the other. Found by looking up every combination of a name's words, so the time grows
+    with the number of names, not with its square (only the few names of many words are compared with all others)."""
+    from itertools import combinations
+
+    words = {i: {frozenset(_parts(s)[0]) for s in names} for i, names in spellings.items()}
+    exact: dict[frozenset[str], set[int]] = defaultdict(set)
+    for i, sets in words.items():
+        for full in sets:
+            exact[full].add(i)
+    out: set[tuple[int, int]] = set()
+    for i, sets in words.items():
+        for full in sets:
+            if len(full) > MAX_NAME_WORDS:
+                parts = [other for other in exact if other and other <= full]
+            else:
+                parts = [frozenset(c) for n in range(1, len(full) + 1) for c in combinations(full, n)]
+            out |= {(min(i, j), max(i, j)) for part in parts for j in exact.get(part, ()) if j != i}
+    return sorted(out)
+
+
 def merge_proposals(db: Session) -> list[dict]:
     """"Authors to merge": pairs of authors that can be one person (every spelling of one fits every spelling of the
     other, ``compat``), not kept apart by the user. ``ambiguous``: one of them could also be another author ("A.
@@ -559,24 +690,13 @@ def merge_proposals(db: Session) -> list[dict]:
         aliases[a.author_id].append(a)
     authors = {a.id: a for a in db.scalars(select(Author))}
     books = dict(db.execute(select(BookAuthor.author_id, func.count()).group_by(BookAuthor.author_id)).all())
-    by_word: dict[str, set[int]] = defaultdict(set)
-    for author_id, rows in aliases.items():
-        for r in rows:
-            for w in _parts(r.spelling)[0]:
-                by_word[w].add(author_id)
     apart = {(a, b) for a, b in db.execute(select(AuthorPair.key_a, AuthorPair.key_b)).all()}
     pairs: dict[tuple[int, int], str] = {}
-    for ids in by_word.values():
-        for x in ids:
-            for y in ids:
-                if x >= y or (x, y) in pairs or x not in authors or y not in authors:
-                    continue
-                kind = _author_compat([r.spelling for r in aliases[x]], [r.spelling for r in aliases[y]])
-                if kind is None:
-                    continue
-                if any(tuple(sorted((r.key, s.key))) in apart for r in aliases[x] for s in aliases[y]):
-                    continue
-                pairs[(x, y)] = kind
+    for x, y in _possible_pairs({i: [r.spelling for r in rows] for i, rows in aliases.items() if i in authors}):
+        kind = _author_compat([r.spelling for r in aliases[x]], [r.spelling for r in aliases[y]])
+        if kind is not None and not any(tuple(sorted((r.key, s.key))) in apart
+                                        for r in aliases[x] for s in aliases[y]):
+            pairs[(x, y)] = kind
     partners: Counter = Counter()
     for x, y in pairs:
         partners[x] += 1
