@@ -10,7 +10,7 @@ import OpenRouterModels from "../components/OpenRouterModels";
 import { PaletteTiles, ThemeSwitch } from "../components/PalettePicker";
 import { Snippet } from "../components/Snippet";
 import Splash, { askAgain } from "../components/Splash";
-import { useRun } from "../components/Toast";
+import { useRun, useToast } from "../components/Toast";
 import { LANGS, setLang, t, tn, useLang } from "../i18n";
 import { ChatGPTConnect, useChatGPTCallbackLink } from "./admin/AiProviders";
 import {
@@ -306,6 +306,7 @@ function PathNotes({ check, mounts, kind, readOnly }: { check: PathCheck; mounts
 export default function SetupWizard() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const toast = useToast();
   const [lang] = useLang();
   useChatGPTCallbackLink(); // the ChatGPT sign-in helper sends the browser back to /admin?chatgpt_callback=…
   const { data: status, errorUpdateCount, refetch: refetchStatus } = useQuery({ queryKey: ["setup-status"], queryFn: () => api.get<SetupStatus>("/setup/status"), refetchInterval: askAgain });
@@ -427,6 +428,7 @@ export default function SetupWizard() {
         setBusy(false);
         return;
       }
+      toast(t("The setup was already finished, with the answers another window sent first. Check them in Admin."), "error");
     }
     writeDraft(null);
     if (sampleErrors.length) setSamplesNote(sampleErrors);
