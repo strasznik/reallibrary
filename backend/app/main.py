@@ -150,6 +150,8 @@ def bootstrap() -> None:
         from .services.library_move import drop_stale_markers
 
         drop_stale_markers(db)  # a library move cut off right after its switch left its marker in the new folder
+        from .services import book_marks
+
         # one-time passes over data imported by older builds (each remembered in _startup_passes_done); not before
         # the wizard ends (the library passes would add libraries): its Finish marks them done (FRESH_INSTALL_PASSES)
         for key, step in () if pending else (("placeholder_numbers", clear_placeholder_numbers),
@@ -161,7 +163,8 @@ def bootstrap() -> None:
                           ("audiobooks_library", lambda db: add_audiobooks_library(db, cfg.library_dir / "Audiobooks")),
                           ("videos_library", lambda db: add_videos_library(db, cfg.library_dir / "Videos")),
                           ("magazines_library", lambda db: _add_magazines_library(db, cfg.library_dir / "Magazines")),
-                          ("dump_cover_origin", _mark_dump_covers)):
+                          ("dump_cover_origin", _mark_dump_covers),
+                          ("book_marks", book_marks.gather)):
             done = settings_store.get_setting(db, "_startup_passes_done") or []
             if key not in done:
                 step(db)

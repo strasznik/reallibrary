@@ -268,6 +268,52 @@ def test_two_books_become_one_and_two_again(shelf):
     assert shelf.rows() == before
 
 
+def _mark(shelf, *books) -> None:
+    """The reading status of a user on each of these books, the first of them on a shelf too."""
+    from app.models import ReadingStatus, Shelf as OwnShelf, ShelfItem, User
+
+    user = User(username="reader", password_hash="x")
+    shelf.db.add(user)
+    shelf.db.flush()
+    own = OwnShelf(name="Lent", user_id=user.id)
+    shelf.db.add(own)
+    shelf.db.flush()
+    shelf.db.add_all([ReadingStatus(user_id=user.id, comic_id=c.id, status="paused") for c in books])
+    shelf.db.add(ShelfItem(shelf_id=own.id, comic_id=books[0].id))
+    shelf.db.flush()
+
+
+def _marked(shelf) -> tuple[set[int], set[int]]:
+    """The items with a reading status, and those on a shelf."""
+    from app.models import ReadingStatus, ShelfItem
+
+    shelf.db.expire_all()
+    return set(shelf.db.scalars(select(ReadingStatus.comic_id))), set(shelf.db.scalars(select(ShelfItem.comic_id)))
+
+
+def test_the_marks_of_a_book_follow_it_into_the_other_and_back(shelf):
+    main, other = shelf.put("Night Lamp.epub", "Night Lamp"), shelf.put("Night Lamp.pdf", "Night Lamp")
+    _mark(shelf, other, main)
+    (fix,) = shelf.found("book_together")
+    done = shelf.apply("book_together", fix)
+    assert other.book_id == main.id and _marked(shelf) == ({main.id}, {main.id})
+    shelf.undo("book_together", done)
+    assert _marked(shelf) == ({main.id, other.id}, {other.id})
+
+
+def test_what_a_file_brought_leaves_the_wrong_book_with_it(shelf):
+    main = shelf.put(f"{LAMP}.epub", "Night Lamp", cycle="Zorvo Saga", number="1")
+    file = shelf.put("Winter Gardens.epub", "Winter Gardens")
+    _mark(shelf, file)
+    links.book_files.link(shelf.db, file, main, "format", sidecar=False)
+    assert _marked(shelf) == ({main.id}, {main.id})
+    (fix,) = shelf.found("book_apart")
+    done = shelf.apply("book_apart", fix)
+    assert file.book_id is None and _marked(shelf) == ({file.id}, {file.id})
+    shelf.undo("book_apart", done)
+    assert file.book_id == main.id and _marked(shelf) == ({main.id}, {main.id})
+
+
 def test_a_book_that_changed_since_takes_nothing(shelf):
     main = shelf.put("Night Lamp.epub", "Night Lamp")
     shelf.put("Night Lamp.pdf", "Night Lamp")

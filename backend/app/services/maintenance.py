@@ -26,8 +26,11 @@ def forget_missing(db, comic_ids: list[int] | None = None, older_than_days: int 
         q = q.where(Comic.id.in_(comic_ids))
     if older_than_days:
         q = q.where(Comic.updated_at <= utcnow() - timedelta(days=older_than_days))
+    from .book_files import before_purge
+
     removed = 0
     for comic in db.scalars(q):
+        before_purge(db, comic)
         db.delete(comic)
         removed += 1
     db.flush()

@@ -60,6 +60,7 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("comics", "attachment_label", "VARCHAR(120)"),
     ("comics", "suggested_book_id", "INTEGER"),
     ("comics", "book_ref", "VARCHAR(512)"),
+    ("comics", "book_undo_json", "TEXT"),
     ("comics", "content_hash", "VARCHAR(64)"),
     ("comics", "content_extras_json", "TEXT"),
     ("comics", "original_mtime", "FLOAT"),

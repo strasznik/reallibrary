@@ -4484,6 +4484,10 @@ export const pl: Record<string, string> = {
   "One book kept as two": "Jedna książka zapisana jako dwie",
   "Books in one language that share an ISBN, the title and author, the file name, or the volume of a cycle. One becomes another format or a quality version of the other; both files stay, each with its own reading position. The files stay where they are; “Tidy up folders” later puts them together under the book's name.":
     "Książki w jednym języku, które mają ten sam ISBN, tytuł i autora, nazwę pliku albo tom cyklu. Jedna staje się innym formatem albo wersją jakości drugiej; oba pliki zostają, każdy ze swoim miejscem w czytaniu. Pliki zostają tam, gdzie są; „Uporządkuj foldery” ułoży je później razem pod nazwą książki.",
+  "Your corrections left on another file of a book": "Twoje poprawki pozostawione na innym pliku książki",
+  "A book with several files says what its main file says. In older versions a correction stayed on the file that was the main one then. Applying gives it to the book and locks it, as you had it.":
+    "Książka z kilkoma plikami pokazuje to, co mówi jej główny plik. W starszych wersjach poprawka zostawała na pliku, który był wtedy główny. Zastosowanie przenosi ją do książki i blokuje, tak jak było u Ciebie.",
+  "You corrected this on another file of the book": "Ta poprawka jest na innym pliku książki",
   "One cycle in two series": "Jeden cykl w dwóch seriach",
   "Two series with the same name and an author in common. The smaller one is merged into the other, as on the series page. The files stay where they are; “Tidy up folders” later puts the books into one folder.":
     "Dwie serie o tej samej nazwie i ze wspólnym autorem. Mniejsza zostaje scalona z większą, tak jak na stronie serii. Pliki zostają na miejscu; „Uporządkuj foldery” ułoży później książki w jednym folderze.",

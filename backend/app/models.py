@@ -439,6 +439,9 @@ class Comic(Base):
     # the book's file name from this file's sidecar, kept until that file is scanned (a rescan after a database
     # loss meets the files in any order)
     book_ref: Mapped[str | None] = mapped_column(String(512))
+    # what a link of this file changed on its book, or the book it was while it is away, to take that back when the file
+    # is unlinked or returns (services/book_files.py)
+    book_undo_json: Mapped[str | None] = mapped_column(Text)
     # 0.30: the book's ISBN (digits, check digit verified) from its metadata or its file name
     isbn: Mapped[str | None] = mapped_column(String(13))
     # 0.31: ISBNs read from the file (services/isbn.py): always the ISBN-13; where the primary one came from

@@ -64,7 +64,7 @@ def _kind_folders() -> dict[str, tuple[str, ...]]:
 # list against main.bootstrap.
 FRESH_INSTALL_PASSES = ("placeholder_numbers", "dump_manga_direction", "volume_authors_rollback",
                         "cached_volume_authors", "books_library", "artbooks_book_format", "audiobooks_library",
-                        "videos_library", "magazines_library", "dump_cover_origin",
+                        "videos_library", "magazines_library", "dump_cover_origin", "book_marks",
                         settings_store.OLD_DEFAULTS_PASS, settings_store.BOOK_TYPES_PASS,
                         install_language.PASS)
 

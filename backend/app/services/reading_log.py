@@ -54,6 +54,23 @@ def share_of(comic: Comic, p: ReadProgress, page: int, completed: bool) -> float
     return (page + 1) / comic.page_count if page_based(comic) and comic.page_count else None
 
 
+def part_read(comic: Comic, p: ReadProgress) -> float | None:
+    """How far a stored place is through its file (0..1), as far as it says; None: not started, or nothing to tell."""
+    if p.completed:
+        return 1.0
+    if p.percentage is not None:
+        return p.percentage or None
+    if not p.page or not comic.page_count:
+        return None
+    return min(1.0, (p.page + 1 if page_based(comic) else p.page) / comic.page_count)
+
+
+def place_at(comic: Comic, share: float) -> int:
+    """The page (an e-book's chapter) that far through a file, for a place known only as a percentage."""
+    count = max(comic.page_count or 0, 1)
+    return min(count - 1, int(share * count))
+
+
 def note(db: Session, user_id: int, comic: Comic, *, before_page: int | None, before_share: float | None,
          page: int | None, share: float | None, at: datetime | None = None) -> ReadingDay | None:
     """Add one saved position to the day's row. ``before_*``: the position before this save (None = none yet; a page
