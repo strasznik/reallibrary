@@ -76,9 +76,10 @@ def test_ranking_is_transitive_and_ignores_the_input_order(libs):  # noqa: F811
         g1, (small1, mid1, big1) = _copies(db, libs, "Keeptoad", specs)
         g2, (big2, mid2, small2) = _copies(db, libs, "Keepnewt", list(reversed(specs)))
         p1, p2 = _plan(db, g1), _plan(db, g2)
-    # 102 and 104 share the top layer: the larger file of the two wins; 100 pages never stays, despite 9000 bytes
-    assert p1["best_id"] == mid1 and sorted(_going(p1)) == sorted([small1, big1])
-    assert p2["best_id"] == mid2 and sorted(_going(p2)) == sorted([small2, big2])
+    # 102 and 104 share the top layer, where the exact count comes before the size; 100 pages never stays, despite
+    # 9000 bytes
+    assert p1["best_id"] == big1 and sorted(_going(p1)) == sorted([small1, mid1])
+    assert p2["best_id"] == big2 and sorted(_going(p2)) == sorted([small2, mid2])
 
 
 def test_a_full_tie_keeps_the_library_copy_then_the_oldest(libs):  # noqa: F811

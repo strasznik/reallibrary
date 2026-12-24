@@ -19,7 +19,7 @@ from ..db import get_db
 from ..models import (COLLECTED_FORMATS, EDITABLE_FORMATS, ROLE_ATTACHMENT, VOLUME_FORMATS, Comic, Library, ReadProgress,
                       Series, User, utcnow)
 from ..security import current_user, require_admin
-from ..services import book_files, images, magazines, number_range, pages, reading_log, series_cover, variants
+from ..services import book_files, images, item_search, magazines, number_range, pages, reading_log, series_cover, variants
 from ..services.archive import MIME, ArchiveError
 from ..services.books import BookError, is_page_archive, read_book
 from ..services.collected import ranges_to_json
@@ -193,8 +193,7 @@ def book_candidates(comic_id: PathId, want: str = "files", q: str = "", db: Sess
     else:
         query = query.where(Comic.id.not_in(has_children))
     if q.strip():
-        like = f"%{q.strip()}%"
-        query = query.where(Comic.file_name.ilike(like) | Comic.title.ilike(like) | Comic.series_name.ilike(like))
+        query = query.where(item_search.id_in(Comic.id, item_search.find(db, q, {comic.library_id}).items))
     # the same folder first, with its own limit: in a large library the siblings must not be cut off
     folder = Path(comic.path).parent
     prefix = str(folder).rstrip("/") + "/"

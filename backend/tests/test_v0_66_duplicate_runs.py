@@ -128,6 +128,67 @@ def test_real_copies_stay_duplicates(libs):  # noqa: F811
         assert ("same_issue", set(tpbs)) in groups
 
 
+def test_a_file_of_covers_is_no_copy_of_the_issue(libs):  # noqa: F811
+    with session_scope() as db:
+        # the issue twice, three of its variant covers as files of one page, a preview; a cut-off file stays a copy
+        _s1, ids = _series(db, libs, "Lanternz", 2015, [
+            ("Lanternz 001 (2015) (scan a)", "issue", "1", 2015, None, 23, COVER_A),
+            ("Lanternz 001 (2015) (scan b)", "issue", "1", 2015, None, 24, COVER_A2),
+            ("Lanternz 001 (2015) (variant cover 1)", "issue", "1", 2015, None, 1, COVER_A),
+            ("Lanternz 001 (2015) (variant cover 2)", "issue", "1", 2015, None, 1, COVER_B),
+            ("Lanternz 001 (2015) (variant cover 3)", "issue", "1", 2015, None, 2, "ffffffffffffffff"),
+            ("Lanternz 001 (2015) (preview)", "issue", "1", 2015, None, 7, "00000000ffffffff"),
+            ("Lanternz 001 (2015) (torn)", "issue", "1", 2015, None, 12, COVER_A2)])
+        old = DuplicateGroup(reason="same_issue", signature="same_issue:" + ",".join(map(str, ids)))
+        old.members = [DuplicateMember(comic_id=i) for i in ids]
+        db.add(old)
+        db.flush()
+        groups = _groups(db, ids)
+        assert ("same_issue", {ids[0], ids[1], ids[6]}) in groups
+        assert all(not {ids[3], ids[4], ids[5]} & members for _reason, members in groups)
+        assert old.status == "resolved"  # what an older rule made gives way
+        # short strips are whole issues: two scans of one of them stay copies
+        _s2, strips = _series(db, libs, "Stripz", 2016, [
+            ("Stripz 001 (2016)", "issue", "1", 2016, None, 8, COVER_A),
+            ("Stripz 001 (2016) (2)", "issue", "1", 2016, None, 6, COVER_A2)])
+        assert ("same_issue", set(strips)) in _groups(db, strips)
+
+
+def test_a_copy_that_comes_back_under_the_old_id_is_reported_again(libs):  # noqa: F811
+    """SQLite gives the id of a deleted last row to the next new one: the decided group of the deleted file must not
+    answer for the new one. A decision about files that are still there stays."""
+    with session_scope() as db:
+        rows = [(f"Lanternq 003 (2017) ({n})", "issue", "3", 2017, None, 24, COVER_A) for n in "abc"]
+        _s, ids = _series(db, libs, "Lanternq", 2017, rows)
+        assert ("same_issue", set(ids)) in _groups(db, ids)
+        group = db.scalar(select(DuplicateGroup).where(
+            DuplicateGroup.signature == "same_issue:" + ",".join(map(str, sorted(ids)))))
+        group.status = "ignored"  # "not duplicates": also for the two that stay when the third goes
+        db.commit()
+        gone = db.get(Comic, ids[2])
+        columns = {c.key: getattr(gone, c.key) for c in Comic.__table__.columns}
+        db.delete(gone)
+        db.commit()
+        db.expire_all()
+        assert _groups(db, ids[:2]) == [] and group.signature == "same_issue:" + ",".join(map(str, sorted(ids[:2])))
+        db.add(Comic(**columns))  # the same id again, a new file
+        db.commit()
+        assert _groups(db, ids) == [("same_issue", set(ids))]
+        # and a pair whose copy goes for good and arrives again
+        _s2, pair = _series(db, libs, "Lanternw", 2018, [
+            (f"Lanternw 001 (2018) ({n})", "issue", "1", 2018, None, 24, COVER_B) for n in "ab"])
+        assert _groups(db, pair) == [("same_issue", set(pair))]
+        copy = db.get(Comic, pair[1])
+        columns = {c.key: getattr(copy, c.key) for c in Comic.__table__.columns}
+        db.delete(copy)
+        db.commit()
+        db.expire_all()
+        assert _groups(db, pair) == []
+        db.add(Comic(**columns))
+        db.commit()
+        assert _groups(db, pair) == [("same_issue", set(pair))]
+
+
 def test_other_books_by_cover_and_pages_or_title(libs):  # noqa: F811
     with session_scope() as db:
         # no titles: other artwork AND far other page counts = two TPBs that share a number

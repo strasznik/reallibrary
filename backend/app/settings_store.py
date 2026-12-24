@@ -259,6 +259,8 @@ def _defaults() -> dict[str, Any]:
         "_thumbs_left_in": "",  # a previous thumbnails folder still holding files a move could not copy
         # comic and series pages show three random inside pages as a small gallery (services/previews.py)
         "allow_spoilers": False,
+        # "The Boys" stands under B in lists by name (services/sort_names.py)
+        "sort_ignore_articles": False,
         # 0.56: the text of EPUB/PDF books in the Books libraries is indexed for "Search inside books" (job
         # fulltext_index, <data>/fulltext.db, services/fulltext.py); off: no automatic indexing, the index stays
         "fulltext_index": True,

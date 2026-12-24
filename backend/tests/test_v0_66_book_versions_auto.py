@@ -158,10 +158,14 @@ def test_unknown_bytes_other_edition_or_language_are_not_linked(shelf):
         # no hash yet: not known to be other files
         n1 = shelf(db, "Zz066 Nohash A", title="Zz066 Nohash", isbn=ISBN, quick_hash=None, full_hash=None)
         n2 = shelf(db, "Zz066 Nohash B", title="Zz066 Nohash", isbn=ISBN)
-        # 0.56 unchanged: another primary ISBN is another edition, even when it names the first as an alternate
+        # another primary ISBN is another edition, even when it names the first as an alternate: years apart it is no
+        # copy at all, in the same year the two are offered for a look
         e1 = shelf(db, "Zz066 Ed A", title="Zz066 Edition", isbn="9780000000033", year=2018)
         e2 = shelf(db, "Zz066 Ed B", title="Zz066 Edition 2.0", isbn="9780000000040", year=2021,
                    isbn_alternates=json.dumps(["9780000000033"]))
+        s1 = shelf(db, "Zz066 Same A", title="Zz066 Same Year", isbn="9780000000057", year=2018)
+        s2 = shelf(db, "Zz066 Same B", title="Zz066 Same Year 2.0", isbn="9780000000064", year=2018,
+                   isbn_alternates=json.dumps(["9780000000057"]))
         # one file = one language
         l1 = shelf(db, "Zz066 Lang A", title="Zz066 Lang", language="pl")
         l2 = shelf(db, "Zz066 Lang B", title="Zz066 Lang", language="en")
@@ -170,12 +174,13 @@ def test_unknown_bytes_other_edition_or_language_are_not_linked(shelf):
         p2 = shelf(db, "Zz066 Pages B", title="Zz066 Pages", print_pages=420)
         db.commit()
         duplicates.detect(db)
-        rows = [n1, n2, e1, e2, l1, l2, p1, p2]
+        rows = [n1, n2, e1, e2, s1, s2, l1, l2, p1, p2]
         for c in rows:
             db.refresh(c)
         assert all(c.book_id is None for c in rows)
         assert ("book_isbn", sorted([n1.id, n2.id])) in _open_groups(db, n1.id)
-        assert ("book_isbn", sorted([e1.id, e2.id])) in _open_groups(db, e1.id)
+        assert not any(reason == "book_isbn" for reason, _ids in _open_groups(db, e1.id))
+        assert ("book_isbn", sorted([s1.id, s2.id])) in _open_groups(db, s1.id)
         assert ("book_edition", sorted([p1.id, p2.id])) in _open_groups(db, p1.id)
 
 

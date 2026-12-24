@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import delete, func, select, update
 
 from app.db import session_scope
-from app.models import Comic, DuplicateGroup, DuplicateMember, Library
+from app.models import Comic, DuplicateGroup, DuplicateMember, Library, Series
 from app.services import book_duplicates, duplicates
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 
@@ -72,6 +72,23 @@ def test_same_isbn_primary_or_alternate_but_never_two_alternates(shelf):
         assert _groups(db, [a.id, b.id, c.id, d.id]) == {"book_isbn": [sorted([a.id, b.id])]}
 
 
+def test_a_new_edition_that_names_the_old_one_is_no_copy(shelf):
+    """The copyright page of the second edition lists the ISBN of the first: two books, whatever joined them before.
+    Two files of the second edition (print and e-book ISBN, one year apart) are copies."""
+    with session_scope() as db:
+        first = shelf(db, "Zz Ropes 1", title="Zz Ropes", isbn="9780000000019", year=2018)
+        second = shelf(db, "Zz Ropes 2", title="Zz Ropes, Second Edition", isbn="9780000000026", year=2021,
+                       isbn_alternates=json.dumps(["9780000000019", "9780000000033"]))
+        twin = shelf(db, "Zz Ropes 2 b", title="Zz Ropes Second Edition", isbn="9780000000033", year=2020)
+        groups = _groups(db, [first.id, second.id, twin.id])
+        assert groups["book_isbn"] == [sorted([second.id, twin.id])]
+        assert not book_duplicates.joined_by_isbn([first, second, twin])  # a group an older rule made closes
+        assert book_duplicates.joined_by_isbn([second, twin])
+        undated = shelf(db, "Zz Ropes 3", title="Zz Ropes", isbn="9780000000019")
+        assert book_duplicates.isbn_copies(second, undated)  # no year: nothing says they are two editions
+        assert book_duplicates.same_isbn(first, second)  # (the Dump still knows them as one book by ISBN)
+
+
 def test_title_and_author_duplicate_editions_and_formats(shelf):
     with session_scope() as db:
         one = shelf(db, "Zz Harbour 1", title="Zz Glass Harbour: Tides", author="Zzyx Zorn", year=2010, file_size=1000)
@@ -108,6 +125,31 @@ def test_detect_creates_the_groups_and_formats_of_a_book_stay_out(shelf):
                                                          DuplicateGroup.status == "pending")).all()
         mine = [sorted(m.comic_id for m in g.members) for g in groups if a.id in {m.comic_id for m in g.members}]
         assert mine == [sorted([a.id, b.id])]
+
+
+def test_another_file_type_of_a_book_is_no_same_issue(shelf):
+    """Number 7 of a cycle as EPUB, MOBI, AZW3 and PDF: formats of one book, whatever their ISBNs and sizes say. Two
+    EPUBs of it are copies, and a pending group an older rule made of all of them gives way to theirs."""
+    with session_scope() as db:
+        series = Series(library_id=db.scalar(select(Library.id).where(Library.kind == "book",
+                                                                      Library.is_dump.is_(False))),
+                        key=f"zzformats@{uuid.uuid4().hex}", name="Zz Formats")
+        db.add(series)
+        db.flush()
+        made = {ext: shelf(db, f"Zz Formats 7 {n}", ext=ext, title="Zz Seventh", number="7", number_value=7.0,
+                           series_id=series.id, language="en", file_size=1000 + 900 * n,
+                           isbn=f"97800000{n}0019", page_count=1)
+                for n, ext in enumerate((".epub", ".mobi", ".azw3", ".pdf"))}
+        ids = sorted(c.id for c in made.values())
+        assert [len(s) for s in duplicates.same_book_sets(list(made.values()))] == [1, 1, 1, 1]
+        second = shelf(db, "Zz Formats 7 b", title="Zz Seventh", number="7", number_value=7.0, series_id=series.id,
+                       language="en", isbn="9780000040019", page_count=12)
+        pending = _group(db, "same_issue", [*made.values(), second])
+        duplicates.detect(db)
+        assert db.get(DuplicateGroup, pending.id).status == "resolved"
+        groups = [sorted(m.comic_id for m in g.members) for g in db.scalars(
+            select(DuplicateGroup).where(DuplicateGroup.status == "pending", DuplicateGroup.reason == "same_issue"))]
+        assert [g for g in groups if set(g) & {*ids, second.id}] == [[made[".epub"].id, second.id]]
 
 
 def _group(db, reason, comics) -> DuplicateGroup:

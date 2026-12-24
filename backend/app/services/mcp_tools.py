@@ -271,8 +271,9 @@ def _locked(c: Comic) -> list[str]:
 
 @tool("search_items", "Search the library",
       "Find comics, manga, books and magazines by words in the title, series, file name, publisher or people, and/or "
-      "filters. Returns short entries with ids for get_item.",
-      {"query": {"type": "string", "maxLength": 200, "description": "words to look for"},
+      "filters. Returns short entries with ids for get_item, the best match first. \"similar\": true means that nothing "
+      "matches the words and these only resemble them.",
+      {"query": {"type": "string", "maxLength": 200, "description": "words to look for, a number or year too"},
        "kind": {"type": "string", "enum": KINDS, "description": "only libraries of this kind"},
        "series": {"type": "string", "maxLength": 200, "description": "part of the series name"},
        "person": {"type": "string", "maxLength": 100, "description": "a writer or author"},
@@ -282,22 +283,17 @@ def _locked(c: Comic) -> list[str]:
        "status": {"type": "string", "enum": ["unread", "reading", "read"], "description": "the user's reading state"},
        "limit": LIMIT, "offset": OFFSET})
 def search_items(ctx: Context, args: dict) -> dict:
-    from .browse_sort import comic_order
+    from . import item_search
+    from .browse_sort import comic_order, ignores_articles
     from .filename_parser import series_key
 
     q = visible(select(Comic))
     if args.get("kind"):
         q = q.where(Comic.library_id.in_(select(Library.id).where(Library.kind == args["kind"])))
     text = (args.get("query") or "").strip()
-    if text:
-        from .isbn import search_clause
-
-        like = f"%{text}%"
-        terms = [Comic.series_name.ilike(like), Comic.title.ilike(like), Comic.file_name.ilike(like),
-                 Comic.publisher_name.ilike(like), Comic.creators_json.ilike(like)]
-        if (by_isbn := search_clause(text)) is not None:
-            terms.append(by_isbn)
-        q = q.where(or_(*terms))
+    found = item_search.find(ctx.db, text, similar=True) if text else None
+    if found is not None:
+        q = q.where(item_search.id_in(Comic.id, found.items))
     if (args.get("series") or "").strip():
         q = q.where(Comic.series_name.icontains(args["series"].strip(), autoescape=True))
     if (args.get("person") or "").strip():
@@ -324,10 +320,12 @@ def search_items(ctx: Context, args: dict) -> dict:
         q = q.where(select(ReadProgress.comic_id).where(rp, ReadProgress.completed.is_(True)).exists())
     total = ctx.db.scalar(select(func.count()).select_from(q.subquery())) or 0
     offset = int(args.get("offset") or 0)
-    rows = list(ctx.db.scalars(q.order_by(*comic_order("relevance" if text else "series", text or None))
-                               .offset(offset).limit(_limit(args))))
+    rows = item_search.best_first(ctx.db, q, Comic.id, found.items, offset, _limit(args)) if found is not None \
+        else list(ctx.db.scalars(q.order_by(*comic_order("series", ignores_articles(ctx.db)))
+                                 .offset(offset).limit(_limit(args))))
     progress = _progress(ctx, rows)
-    return {"total": total, "offset": offset, "items": [brief(c, progress.get(c.id)) for c in rows]}
+    out = {"total": total, "offset": offset, "items": [brief(c, progress.get(c.id)) for c in rows]}
+    return out | {"similar": True} if found is not None and found.similar and total else out
 
 
 @tool("get_item", "Item details",
@@ -372,21 +370,27 @@ def _series_brief(s: Series, count: int, read: int) -> dict:
 
 
 @tool("list_series", "List series",
-      "Series whose name contains the words (or all), with how many items the user has and has read.",
+      "Series the words find by their name, a title or a person of theirs, the best match first (or all, by name), with "
+      "how many items the user has and has read.",
       {"query": {"type": "string", "maxLength": 200}, "kind": {"type": "string", "enum": KINDS},
        "limit": LIMIT, "offset": OFFSET})
 def list_series(ctx: Context, args: dict) -> dict:
+    from . import item_search
+    from .browse_sort import by_name, ignores_articles
+
     q = select(Series).join(Library, Library.id == Series.library_id).where(
         Library.is_dump.is_(False), Library.enabled.is_(True),
         Series.id.in_(visible(select(Comic.series_id)).where(Comic.series_id.is_not(None))))
     if args.get("kind"):
         q = q.where(Library.kind == args["kind"])
-    if (args.get("query") or "").strip():
-        q = q.where(Series.name.icontains(args["query"].strip(), autoescape=True))
+    found = item_search.find(ctx.db, args["query"]).series if (args.get("query") or "").strip() else None
+    if found is not None:
+        q = q.where(item_search.id_in(Series.id, found))
     total = ctx.db.scalar(select(func.count()).select_from(q.subquery())) or 0
     offset = int(args.get("offset") or 0)
-    rows = list(ctx.db.scalars(q.order_by(func.lower(Series.name), Series.year, Series.id)
-                               .offset(offset).limit(_limit(args))))
+    rows = item_search.best_first(ctx.db, q, Series.id, found, offset, _limit(args)) if found is not None \
+        else list(ctx.db.scalars(q.order_by(by_name(Series.name, ignores_articles(ctx.db)), Series.year, Series.id)
+                                 .offset(offset).limit(_limit(args))))
     ids = [s.id for s in rows]
     counts = dict(ctx.db.execute(visible(select(Comic.series_id, func.count()))
                                  .where(Comic.series_id.in_(ids)).group_by(Comic.series_id)).all()) if ids else {}
@@ -533,6 +537,7 @@ def list_lists(ctx: Context, args: dict) -> dict:
 def get_list(ctx: Context, args: dict) -> dict:
     from . import queue as lists
     from . import shelves
+    from .browse_sort import by_name, ignores_articles
 
     which = args["list"]
     offset = int(args.get("offset") or 0)
@@ -554,7 +559,8 @@ def get_list(ctx: Context, args: dict) -> dict:
                 raise ToolError(f"No shelf with id {args['shelf_id']}")
             ids = set(ctx.db.scalars(select(ShelfItem.comic_id).where(ShelfItem.shelf_id == shelf.id)))
         comics = list(ctx.db.scalars(visible(select(Comic)).where(Comic.id.in_(sorted(ids)))
-                                     .order_by(func.lower(Comic.series_name), Comic.number_value, Comic.id)))
+                                     .order_by(by_name(Comic.series_name, ignores_articles(ctx.db)), Comic.number_value,
+                                               Comic.id)))
         progress = _progress(ctx, comics)
         entries = [{"kind": LIST_COMIC} | brief(c, progress.get(c.id)) for c in comics]
     return {"total": len(entries), "offset": offset, "entries": entries[offset:offset + _limit(args)]}

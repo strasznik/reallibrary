@@ -5,12 +5,15 @@
 * same_pages     — the same page images, other metadata (``Comic.content_hash``,
                    services/hashes.py: one copy got a ComicInfo.xml written into it,
                    was converted to CBZ, or was retagged by another tool); database only
-* same_issue     — same series + format + number (+ ComicVine issue / year)
+* same_issue     — same series + format + number (+ ComicVine issue / year), one file type (an EPUB and a MOBI of one
+                   title are two formats of a book; a file of covers is no copy of the issue: ``copies``)
 * similar_cover  — near-identical cover (dHash) and page count in one series
+* other_series   — the same between two series (services/series_copies.py; shown, never ticked)
 * book_isbn / book_title / book_edition — 0.56: books (services/book_duplicates.py): the same ISBN, the same title
                    and author, or other editions of one title (shown, never ticked)
 
-Groups wait for the user's decision; ignored groups are never re-created.
+Groups wait for the user's decision; a decided group is never made again for the same files. A file deleted for good
+takes its place in the groups with it (``_follow_deleted``: its id can come back for another file).
 """
 
 import logging
@@ -24,7 +27,8 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import FMT_ATTACHMENT, VOLUME_FORMATS, Comic, DuplicateGroup, DuplicateMember, utcnow
+from ..models import FMT_ATTACHMENT, KIND_MAGAZINE, VOLUME_FORMATS, Comic, DuplicateGroup, DuplicateMember, utcnow
+from . import series_copies
 from .fan_made import fan_made
 from .images import full_hash, hamming
 from .number_range import last_value
@@ -32,8 +36,33 @@ from .number_range import last_value
 log = logging.getLogger(__name__)
 
 
+COVER_NEAR = 5  # bits (of 64) two scans of one cover may differ by
+PAGES_NEAR, PAGES_NEAR_MIN = 0.02, 2  # real pages: two scans of one book differ by a few covers and scanner's pages
+
+
+def pages_allowed(pages: int) -> float:
+    """How many pages a file about as long as one of ``pages`` pages may differ by."""
+    return max(PAGES_NEAR_MIN, PAGES_NEAR * pages)
+
+
+def look_alike(a: Comic, b: Comic) -> bool:
+    """Two files whose covers are nearly the same can be one comic: about as long, one format, and nothing says they
+    are two. Another number (issues of one series often share a cover template), a special next to a numbered issue, a
+    fan-made collection (it often borrows a printed one's cover), another language (one volume in two languages has
+    the same art)."""
+    if a.number_value is not None and b.number_value is not None and a.number_value != b.number_value:
+        return False
+    if last_value(a) != last_value(b):
+        return False  # chapters 1-10 in one file next to chapter 1: the same first page, another content
+    if bool(a.special) != bool(b.special) or fan_made(a) != fan_made(b) or a.format != b.format:
+        return False
+    if a.language and b.language and a.language != b.language:
+        return False
+    return _pages_alike(a, b)
+
+
 def _pages_alike(a: Comic, b: Comic) -> bool:
-    """"Similar cover" needs the two files to be about as long. Real pages: within 2, as always. E-books
+    """"Similar cover" needs the two files to be about as long. Real pages: ``pages_allowed``. E-books
     (``book_pages``): an EPUB's ``page_count`` is its chapters and a MOBI's is 1, so they compare by their estimated
     pages (within ``EST_PAGES_CLOSE``, at least 2), never chapters or estimates against real pages. Without an
     estimate on both sides: two EPUBs by their chapters (as before), two MOBI / FB2 files have nothing to compare
@@ -41,15 +70,14 @@ def _pages_alike(a: Comic, b: Comic) -> bool:
     (``book_duplicates.family``): another format of the book is no copy of it."""
     from . import book_pages
 
-    from .book_duplicates import family
-
     ka, kb = book_pages.comparable_pages(a), book_pages.comparable_pages(b)
-    if (book_pages.is_reflowable(a) or book_pages.is_reflowable(b)) and family(a) != family(b):
+    if _other_format(a, b):
         return False  # an EPUB next to a MOBI or a PDF: two formats of a book, never two copies
     if ka and kb:
         if ka[0] != kb[0]:
             return False
-        close = 2 if ka[0] == book_pages.PAGES else max(2, EST_PAGES_CLOSE * max(ka[1], kb[1]))
+        longer = max(ka[1], kb[1])
+        close = pages_allowed(longer) if ka[0] == book_pages.PAGES else max(2, EST_PAGES_CLOSE * longer)
         return abs(ka[1] - kb[1]) <= close
     if book_pages.kind_of(a) != book_pages.kind_of(b):
         return False
@@ -60,6 +88,22 @@ def _pages_alike(a: Comic, b: Comic) -> bool:
 
 def _signature(reason: str, ids: list[int]) -> str:
     return reason + ":" + ",".join(str(i) for i in sorted(ids))
+
+
+def _follow_deleted(db: Session) -> None:
+    """A deleted row leaves its groups, but its id stays in their signatures, and the next new file can get that very
+    id: the group would then answer for a file it never saw. A group that lost a member is signed for the files it
+    still has (a decision on them stays), or, with fewer than two, for none."""
+    groups = list(db.scalars(select(DuplicateGroup)))
+    taken = {g.signature for g in groups}
+    for group in groups:
+        ids = [m.comic_id for m in group.members]
+        if len(ids) >= group.signature.count(",") + 1:
+            continue  # every file it was made of is still a row
+        signature = _signature(group.reason, ids)
+        group.signature = signature if len(ids) > 1 and signature not in taken else f"{group.reason}:gone:{group.id}"
+        taken.add(group.signature)
+    db.flush()
 
 
 def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
@@ -105,6 +149,7 @@ def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
             grouped_pairs.update(frozenset((a, b)) for a in ids for b in ids if a != b)
 
     # 3. same issue in the same series
+    magazine_issue = _magazine_issues(comics)
     by_issue: dict[tuple, list[Comic]] = defaultdict(list)
     for c in comics:
         if c.series_id is None or c.number_value is None:
@@ -113,8 +158,8 @@ def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
         # the same volume in two languages is two books (a series keeps every language the user has)
         # a special (Annual #1, #0) is no copy of the numbered issue of the same number (0.29)
         # a file with a range of chapters or volumes is a copy only of a file with the same range
-        by_issue[(c.series_id, c.format, c.number_value, last_value(c), discriminator, c.language,
-                  bool(c.special))].append(c)
+        by_issue[(c.series_id, c.format, magazine_issue.get(c.id) or (c.number_value, last_value(c)), discriminator,
+                  c.language, bool(c.special))].append(c)
     one_book = None
     for bucket in by_issue.values():
         # 0.66: one number of one series can still be two books (two runs mixed in one series: "v02 - Cold Orbit"
@@ -139,18 +184,11 @@ def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
             for b in members[i + 1:]:
                 if frozenset((a.id, b.id)) in grouped_pairs:
                     continue
-                if a.number_value is not None and b.number_value is not None and a.number_value != b.number_value:
-                    continue  # different issues of one series often share cover templates
-                if last_value(a) != last_value(b):
-                    continue  # chapters 1-10 in one file next to chapter 1: the same first page, another content
-                if bool(a.special) != bool(b.special):
-                    continue  # a special next to a numbered issue: another book (0.29)
-                if fan_made(a) != fan_made(b):
-                    continue  # a fan-made collection often borrows the cover of a printed one
-                if a.language and b.language and a.language != b.language:
-                    continue  # one volume in two languages: the same art on the cover, another book
-                if _pages_alike(a, b) and a.format == b.format \
-                        and hamming(a.cover_hash, b.cover_hash) <= 3:
+                distance = hamming(a.cover_hash, b.cover_hash)
+                if distance <= COVER_NEAR and look_alike(a, b):
+                    issues = magazine_issue.get(a.id), magazine_issue.get(b.id)
+                    if all(issues) and issues[0] != issues[1] and (distance or a.page_count != b.page_count):
+                        continue  # two issues of a magazine with one layout; one picture is one issue with a wrong year
                     one_book = one_book or _one_book(db, comics)
                     if one_book(a, b):
                         continue  # 0.66: formats / versions of one book: the book reasons decide
@@ -161,12 +199,15 @@ def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
     from .book_duplicates import find as find_books
 
     groups.extend(find_books(comics, grouped_pairs))
+    # 6. nearly the same cover in two series (what is left)
+    groups.extend(series_copies.find(comics, grouped_pairs))
     # 0.66: the same book in the same format with other bytes: linked as quality versions, not a duplicate
     from .book_versions import link_same_books
 
     groups, _joined = link_same_books(db, groups)
 
     created = 0
+    _follow_deleted(db)
     existing = set(db.scalars(select(DuplicateGroup.signature)))
     pending = {
         g: {m.comic_id for m in g.members}
@@ -191,19 +232,48 @@ def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
     return created
 
 
+def _magazine_issues(comics: list[Comic]) -> dict[int, tuple]:
+    """comic id -> which issue of its magazine a file is (``magazine_order``: numbers may start again every year, "7-8"
+    is no copy of "7"); only files of magazines whose name says it."""
+    from . import magazine_order
+
+    of_series: dict[int, list[Comic]] = defaultdict(list)
+    for c in comics:
+        if c.series_id is not None and c.library.kind == KIND_MAGAZINE:
+            of_series[c.series_id].append(c)
+    out = {}
+    for issues in of_series.values():
+        by = magazine_order.numbering(issues)
+        out.update({c.id: book for c in issues if (book := magazine_order.book_of(c, by))})
+    return out
+
+
 def _one_book(db: Session, comics: list[Comic]):
     from .book_versions import one_book_checker
 
     return one_book_checker(db, comics)
 
 
+def _still_copies(reason: str, comics: list[Comic]) -> bool:
+    """Whether the rule that made a pending group still joins all its files. When it joins only some of them, this
+    detection has made the smaller group already."""
+    if reason == "same_issue":
+        return len(same_book_sets(comics)) == 1
+    if reason == "book_isbn":
+        from .book_duplicates import joined_by_isbn
+
+        return joined_by_isbn(comics)
+    if reason == series_copies.REASON:
+        return series_copies.still_two_series(comics)
+    return True
+
+
 def _auto_close(db: Session) -> None:
-    """Pending groups that no longer have 2+ files are closed automatically; 0.66: so is a pending "same issue"
-    group whose files are all different books (``same_book``: made before 0.66, or the titles were fixed since)."""
+    """Pending groups that no longer have 2+ files are closed automatically; so is a group whose files are no copies
+    of each other any more (``_still_copies``: made by an older rule, or the titles were fixed since)."""
     for group in db.scalars(select(DuplicateGroup).where(DuplicateGroup.status == "pending")):
         alive = [m for m in group.members if m.comic is not None and not m.comic.missing]
-        if len(alive) < 2 or (group.reason == "same_issue"
-                              and all(len(s) < 2 for s in same_book_sets([m.comic for m in alive]))):
+        if len(alive) < 2 or not _still_copies(group.reason, [m.comic for m in alive]):
             group.status = "resolved"
             group.resolved_at = utcnow()
 
@@ -216,6 +286,8 @@ _TITLE_NUMBER = re.compile(r"^\s*(?:(?:v|vol|volume|tpb|book|#)\.?\s*)?\d+(?:\.\
 EST_PAGES_CLOSE = 0.05  # two e-books are about as long: estimated pages within 5% (``_pages_alike``)
 PAGES_FAR = 0.2  # a collected edition with a fifth more (or fewer) pages ...
 PAGES_FAR_MIN = 16  # ... and at least this many: another book, when its cover is another artwork too
+FEW_PAGES = 8  # a file of so few pages next to an issue at least FEW_PAGES_FACTOR times as long is no copy of it
+FEW_PAGES_FACTOR = 3
 
 
 def book_title(comic: Comic) -> str:
@@ -258,10 +330,45 @@ def same_book(a: Comic, b: Comic) -> bool:
     return True
 
 
+def _other_format(a: Comic, b: Comic) -> bool:
+    """An e-book next to another file type of the same title (an EPUB beside the MOBI or the PDF): two formats of one
+    book, which belong together (``book_files``) and never replace each other."""
+    from . import book_pages
+    from .book_duplicates import family
+
+    return (book_pages.is_reflowable(a) or book_pages.is_reflowable(b)) and family(a) != family(b)
+
+
+def _covers_only(a: Comic, b: Comic) -> bool:
+    """A file of a few pages (variant covers, a preview: up to ``FEW_PAGES``) that cannot stand for the other one:
+    the other is at least ``FEW_PAGES_FACTOR`` times as long, or is as small and shows another cover."""
+    from . import book_pages
+    from .replace import COVER_SIMILAR
+
+    ka, kb = book_pages.comparable_pages(a), book_pages.comparable_pages(b)
+    if not ka or not kb or ka[0] != book_pages.PAGES or kb[0] != book_pages.PAGES:
+        return False
+    fewer, more = sorted((ka[1], kb[1]))
+    if fewer > FEW_PAGES:
+        return False
+    ca, cb = getattr(a, "cover_hash", None), getattr(b, "cover_hash", None)
+    return more >= FEW_PAGES_FACTOR * fewer or bool(
+        more <= FEW_PAGES and ca and cb and hamming(ca, cb) > COVER_SIMILAR)
+
+
+def copies(a: Comic, b: Comic) -> bool:
+    """One file of the two is enough: the same book (``same_book``) in the same format, both of them whole."""
+    return not _other_format(a, b) and not _covers_only(a, b) and same_book(a, b)
+
+
 def same_book_sets(members: list[Comic]) -> list[list[Comic]]:
     """``members`` (one series, format, number, ...) split into the sets of copies of one book: files linked by
-    ``same_book``, directly or through another copy."""
+    ``copies``, directly or through another copy. A file of a few pages next to a whole one (``_covers_only``) is not
+    linked to it through a third of a length between the two."""
     parent = list(range(len(members)))
+    pages = [getattr(m, "page_count", None) or 0 for m in members]
+    few = [any(p > pages[i] and _covers_only(c, o) and same_book(c, o) for o, p in zip(members, pages))
+           for i, c in enumerate(members)]
 
     def root(i: int) -> int:
         while parent[i] != i:
@@ -271,7 +378,7 @@ def same_book_sets(members: list[Comic]) -> list[list[Comic]]:
 
     for i, a in enumerate(members):
         for j in range(i + 1, len(members)):
-            if same_book(a, members[j]):
+            if few[i] == few[j] and copies(a, members[j]):
                 parent[root(j)] = root(i)
     sets: dict[int, list[Comic]] = defaultdict(list)
     for i, c in enumerate(members):
@@ -338,12 +445,14 @@ def is_book_group(group: DuplicateGroup, members: list[Comic] | None = None) -> 
 
 
 def guard_reason(comic: Comic, others: list[Comic], group: DuplicateGroup) -> str | None:
-    """What the default pick and "Keep the best" leave alone: ``protected_reason``, and (0.56) every copy of a group
-    of other editions (shown, never ticked; the user may still tick one by hand)."""
+    """What the default pick and "Keep the best" leave alone: ``protected_reason``, and every copy of a group of
+    other editions (0.56) or of two series (shown, never ticked; the user may still tick one by hand)."""
     from .book_duplicates import EDITION
 
     if group.reason == "book_edition":
         return EDITION
+    if group.reason == series_copies.REASON:
+        return series_copies.REASON_TEXT
     return protected_reason(comic, others, group.reason)
 
 

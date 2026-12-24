@@ -686,12 +686,12 @@ function AddComicsDialog({ tag, onClose, onDone }: { tag: string; onClose: () =>
   const enabled = q.length >= 2;
   const seriesHits = useQuery({
     queryKey: ["series", "search", q],
-    queryFn: () => api.get<SeriesSummary[]>(`/series?q=${encodeURIComponent(q)}`),
+    queryFn: () => api.get<SeriesSummary[]>(`/series?q=${encodeURIComponent(q)}&sort=relevance`),
     enabled,
   });
   const comicHits = useQuery({
     queryKey: ["comics", "search", q],
-    queryFn: () => api.get<{ total: number; items: ComicSummary[] }>(`/comics?q=${encodeURIComponent(q)}&limit=48`),
+    queryFn: () => api.get<{ total: number; items: ComicSummary[] }>(`/comics?q=${encodeURIComponent(q)}&sort=relevance&limit=48`),
     enabled,
   });
   const chosen = new Set<number>([...comicIds, ...Object.values(seriesIds).flat()]);

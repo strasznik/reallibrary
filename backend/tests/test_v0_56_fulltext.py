@@ -97,7 +97,7 @@ def test_pdf_pages_and_scans(libs):  # noqa: F811
     with session_scope() as db:
         lib = _lib(db, libs)
         text_pdf = bookfiles.make_text_pdf(Path(lib.path) / "Search Author" / "Pdf Book" / "Pdf Book.pdf",
-                                           ["First page about rivers", "Second page about the mountain kingdom"])
+                                           ["First page about ri-\nvers", "Second page about the mountain kingdom"])
         scan = Path(lib.path) / "Search Author" / "Scan Book" / "Scan Book.pdf"
         scan.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (400, 600), (200, 200, 200)).save(scan, "PDF")
@@ -105,6 +105,7 @@ def test_pdf_pages_and_scans(libs):  # noqa: F811
         scan_id = import_file(db, scan).id
         db.commit()
     _run()
+    assert pdf_id in _ids(_hits("rivers"))  # a word broken at the end of a line
     hit = next(b for b in _hits("mountain kingdom")["books"] if b["comic_id"] == pdf_id)
     assert hit["kind"] == "pdf" and hit["hits"][0]["unit"] == 1  # the page (0-based; the reader opens page 2)
     conn = fulltext.connect()

@@ -1,0 +1,28 @@
+{
+  "_about": "Grammatical endings of three letters that make another form of a short word: the search finds 'Kroniki wypraw różanych' by 'różane' because 'ych' is such an ending, and does not find 'Death ...' by 'Deathlok', because 'lok' is none (services/word_forms.py). Only for words that share a beginning of four or five letters: endings of one or two letters, and any ending of up to three letters after a longer beginning, need no entry. Written without diacritics, lower case. To propose an addition, open a pull request that changes only this file and name the language and two forms of one word (see docs/DEVELOPMENT.md, Contributing data).",
+  "items": [
+    "ach",
+    "ami",
+    "ego",
+    "emu",
+    "ich",
+    "iej",
+    "iem",
+    "imi",
+    "iom",
+    "owi",
+    "ych",
+    "ymi",
+    "ern",
+    "ого",
+    "его",
+    "ому",
+    "ему",
+    "ыми",
+    "ими",
+    "ами",
+    "ями",
+    "иям",
+    "иях"
+  ]
+}

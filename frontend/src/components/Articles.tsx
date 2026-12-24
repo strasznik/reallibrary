@@ -8,7 +8,7 @@ import { ApiError, articleApi, type ArticleFilter, type ArticleItem, type Articl
 import { rowDate, siteOf } from "../articleBookmarklet";
 import { t, tn } from "../i18n";
 import { cx, fileDate } from "../util";
-import { Empty } from "./Cards";
+import { Empty, SimilarNote } from "./Cards";
 import { InactiveReason } from "./SettingControls";
 import { useToast } from "./Toast";
 
@@ -126,7 +126,7 @@ export function ArticleLibrary({ library }: { library: Library }) {
   }, [draft]);
   const query = useInfiniteQuery({
     queryKey: ["articles", q, filter, sort],
-    queryFn: ({ pageParam }) => articleApi.list({ q, filter, sort, offset: pageParam, limit: PAGE }),
+    queryFn: ({ pageParam }) => articleApi.list({ q, similar: true, filter, sort, offset: pageParam, limit: PAGE }),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => {
       const loaded = pages.reduce((n, p) => n + p.items.length, 0);
@@ -196,6 +196,7 @@ export function ArticleLibrary({ library }: { library: Library }) {
         </Empty>
       ) : (
         <>
+          <SimilarNote on={first?.similar} />
           <div className="article-list" data-testid="article-list">
             {items.map((a) => <ArticleRow key={a.id} item={a} sort={sort} />)}
           </div>

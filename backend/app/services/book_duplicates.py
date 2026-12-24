@@ -4,7 +4,8 @@ Copies of the same bytes are found already by the comic detection ("identical").
 
 * ``book_isbn`` (same ISBN): one book's primary ISBN is the other's primary ISBN or one of its alternates (a print and
   an e-book ISBN of one edition). Two alternates alone never join two books: copyright pages list ISBNs of other
-  books too (a series set, "by the same author").
+  books too (a series set, "by the same author"). Neither does an alternate between two books with primary ISBNs of
+  their own and years more than ``YEARS_APART`` apart: a new edition names the one before it.
 * ``book_title`` (same title and author): the same folded title (case, diacritics, punctuation) and the same first
   author (0.56 part 1's author entity when the spelling is linked: initials and the user's merges count; else
   ``authors.author_key``: name order ignored), and nothing says they are other editions: no two
@@ -73,10 +74,26 @@ def _isbns(comic: Comic) -> tuple[str | None, set[str]]:
     return comic.isbn, set(alternates(comic))
 
 
+def _years_apart(a: Comic, b: Comic) -> bool:
+    return bool(a.year and b.year and abs(a.year - b.year) > YEARS_APART)
+
+
 def same_isbn(a: Comic, b: Comic) -> bool:
     pa, aa = _isbns(a)
     pb, ab = _isbns(b)
     return bool((pa and (pa == pb or pa in ab)) or (pb and pb in aa))
+
+
+def isbn_copies(a: Comic, b: Comic) -> bool:
+    """Two files of one type and one ISBN: the same edition."""
+    return same_isbn(a, b) and not (a.isbn and b.isbn and a.isbn != b.isbn and _years_apart(a, b))
+
+
+def joined_by_isbn(comics: list[Comic]) -> bool:
+    """Whether ``isbn_copies`` links all of them, directly or through another one."""
+    by_id = {c.id: c for c in comics}
+    groups = _components(sorted(by_id), lambda a, b: isbn_copies(by_id[a], by_id[b]))
+    return len(groups) == 1 and len(groups[0]) == len(by_id)
 
 
 def author_ids(db: Session | None, comics: list[Comic]) -> dict[str, int]:
@@ -120,7 +137,7 @@ def other_edition(a: Comic, b: Comic) -> bool:
         return True
     if a.isbn and b.isbn and not same_isbn(a, b):
         return True
-    return bool(a.year and b.year and abs(a.year - b.year) > YEARS_APART)
+    return _years_apart(a, b)
 
 
 def similar_size(a: Comic, b: Comic) -> bool:
@@ -178,7 +195,7 @@ def find(comics: list[Comic], grouped_pairs: set[frozenset[int]]) -> list[tuple[
             for value in ({primary} | alts) - {None}:
                 by_isbn[value].add(c.id)
         near = sorted({i for ids in by_isbn.values() if len(ids) > 1 for i in ids})
-        for ids in _components(near, lambda a, b: same_isbn(by_id[a], by_id[b])):
+        for ids in _components(near, lambda a, b: isbn_copies(by_id[a], by_id[b])):
             add("book_isbn", ids)
         # 2. same title and author: duplicates when nothing tells them apart, other editions otherwise
         by_identity: dict[tuple, list[int]] = defaultdict(list)

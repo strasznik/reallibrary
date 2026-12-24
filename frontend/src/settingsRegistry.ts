@@ -162,6 +162,7 @@ const ROWS: Row[] = [
   ["ocr_langs", "OCR languages", "Tesseract codes for reading the indicia page, e.g. eng+pol.", "technical"],
   ["default_language", "When OCR is not sure", "Language assumed when the pages do not tell clearly (only while OCR reads the language). Marked as assumed; you can change it per comic.", "technical"],
   ["confirm_tag_delete", "Ask before deleting a tag", "Off (default): a tag is deleted at once, on the Tags page and with the × on a comic or series. On: the app asks first.", "technical"],
+  ["sort_ignore_articles", "Ignore “The”, “A” and “An” when sorting", "“The Boys” stands under B in lists by name. The names shown do not change.", "technical"],
   ["watch_later_max_mb", "Size cap of one video (MB)", "A bigger video is refused before the download (when YouTube says its size) or stopped while it downloads. 0 = no cap. The free space of the library's disk is checked anyway.", "technical"],
   ["watch_later_style", "List style", "How the YouTube list looks unless a user picks another on the page (remembered in their browser).", "technical"],
   ["watch_later_prompt", "Default prompt of the AI summary", "What “Summarise with AI” asks for, before anyone edits it in the dialog. Empty = the built-in prompt (the most important points of the whole video, conclusions, numbers and steps).", "technical"],
@@ -190,6 +191,7 @@ export const KEYWORDS: Record<string, string> = {
   dump_accept_follow_up: "import inbox intake accept approve night hdd disks przyjmowanie akceptacja zatwierdzanie noc nocą dyski",
   cover_scale: "thumbnails grid tiles zoom miniatury okładki rozmiar wielkość siatka kafelki powiększenie",
   default_palette: "theme colour color scheme dark light appearance motyw kolory kolorystyka ciemny jasny paleta wygląd",
+  sort_ignore_articles: "alphabetical order article name title kolejność alfabetyczna sortowanie rodzajnik przedimek",
   allow_spoilers: "previews inside pages gallery art style podglądy strony w środku galeria styl rysunku",
   trash_retention_days: "trash bin recycle deleted removed retention cleanup kosz usunięte usuwanie opróżnianie przechowywanie",
   extract_cache_mb: "cache buffer temporary ssd size limit space pamięć podręczna bufor tymczasowe rozmiar miejsce",
@@ -352,7 +354,7 @@ export const TECHNICAL_GROUPS: { id: string; label: string; items: string[] }[] 
   },
   { id: "tech-language", label: "Language and OCR", items: ["ocr_langs", "default_language", "install-language"] },
   { id: "tech-youtube", label: "YouTube", items: ["watch_later_max_mb", "watch_later_style", "watch_later_prompt"] },
-  { id: "tech-other", label: "Other", items: ["confirm_tag_delete"] },
+  { id: "tech-other", label: "Other", items: ["confirm_tag_delete", "sort_ignore_articles"] },
 ];
 
 /** The technical settings of a group that say something now. The language for an unknown publication is the language of

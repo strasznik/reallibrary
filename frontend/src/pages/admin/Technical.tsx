@@ -75,6 +75,7 @@ function whyNot(key: string, s: Settings): string {
 const AFTER: Record<string, string[]> = {
   track_new_volumes: ["home", "series-detail"],
   confirm_tag_delete: ["auth"],
+  sort_ignore_articles: ["series", "comics"],
   watch_later_max_mb: ["watch-later", "watch-later-admin"],
   watch_later_style: ["watch-later", "watch-later-admin"],
   watch_later_prompt: ["watch-later", "watch-later-admin"],

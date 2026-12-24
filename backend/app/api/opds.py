@@ -30,6 +30,7 @@ from ..security import current_user, current_user_optional
 from ..services import images, pages
 from ..services.archive import ArchiveError
 from ..services.books import is_page_archive
+from ..services.browse_sort import by_name, ignores_articles
 from .common import PathId, progress_map, series_order
 
 router = APIRouter(tags=["opds"])
@@ -408,7 +409,8 @@ def library_feed(request: Request, library_id: PathId, key: str | None = None, p
     q = select(Series).where(Series.library_id == lib.id)
     if exts:  # only series with a book this reader opens
         q = q.where(Series.id.in_(_visible(select(Comic.series_id), exts).where(Comic.series_id.is_not(None))))
-    series = list(db.scalars(q.order_by(func.lower(Series.name)).offset(page * PAGE_SIZE).limit(PAGE_SIZE + 1)))
+    series = list(db.scalars(q.order_by(by_name(Series.name, ignores_articles(db)), Series.id)
+                             .offset(page * PAGE_SIZE).limit(PAGE_SIZE + 1)))
     entries = []
     for s in series[:PAGE_SIZE]:
         first = db.scalar(_visible(select(Comic), exts).where(Comic.series_id == s.id).order_by(Comic.number_value).limit(1))
@@ -445,16 +447,14 @@ def series_feed(request: Request, series_id: PathId, key: str | None = None, db:
 def search(request: Request, q: str = "", key: str | None = None, db: Session = Depends(get_db),
            user: User = Depends(opds_user)):
     exts = _exts(request)
-    from ..services.isbn import search_clause
+    from ..services import item_search
 
-    like = f"%{q.strip()}%"
-    terms = [Comic.series_name.ilike(like), Comic.title.ilike(like), Comic.file_name.ilike(like)]
-    if (by_isbn := search_clause(q)) is not None:  # 0.31: an ISBN, with or without hyphens
-        terms.append(by_isbn)
-    comics = list(db.scalars(_visible(select(Comic), exts).where(or_(*terms)).order_by(func.lower(Comic.series_name), Comic.number_value).limit(100)))
+    found = item_search.find(db, q, similar=True)
+    comics = item_search.best_first(db, _visible(select(Comic), exts).where(item_search.id_in(Comic.id, found.items)),
+                                    Comic.id, found.items, 0, 100)
     b = base(key)
-    return _acq_feed(db, user, b, f"urn:reallibrary:search:{q}", f"Search: {q}", f"{b}/search?q={q}", comics,
-                     exts=exts)
+    title = f"Search: {q}" + (" (nothing matches exactly: similar items)" if found.similar and comics else "")
+    return _acq_feed(db, user, b, f"urn:reallibrary:search:{q}", title, f"{b}/search?q={q}", comics, exts=exts)
 
 
 # --- files & pages --------------------------------------------------------------------------------

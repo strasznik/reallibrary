@@ -1,0 +1,13 @@
+{
+  "_about": "Little words the search box does not look for: 'the witcher' finds 'Witcher', 'cloak and dagger' finds 'Cloak & Dagger' and 'solaris by lem' finds the book by its title and author (services/search_index.py). A search made only of such words does look for them. Articles, 'and', 'by' and their like in other languages; not words that names turn on ('of', 'no'). Written lower case; case and diacritics do not matter. To propose an addition, open a pull request that changes only this file and name the language (see docs/DEVELOPMENT.md, Contributing data).",
+  "items": [
+    "the",
+    "a",
+    "an",
+    "and",
+    "by",
+    "oraz",
+    "und",
+    "et"
+  ]
+}

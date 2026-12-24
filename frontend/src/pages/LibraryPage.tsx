@@ -18,7 +18,7 @@ import { VideoLibrary } from "../components/Videos";
 import { PodcastLibrary } from "../components/Podcasts";
 import { ArticleLibrary } from "../components/Articles";
 import { WatchLaterLibrary } from "../components/WatchLater";
-import { ComicCard, Empty, Grid, PublisherCard, SeriesCard, TitleCard } from "../components/Cards";
+import { ComicCard, Empty, Grid, PublisherCard, SeriesCard, SimilarNote, TitleCard } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
 import MagazinesToJoin from "../components/MagazinesToJoin";
 import { useShelves } from "../components/Shelves";
@@ -217,7 +217,10 @@ function ComicLibraryPage() {
   });
 
   const filterQs = new URLSearchParams({ library_id: String(libraryId), sort });
-  if (q) filterQs.set("q", q);
+  if (q) {
+    filterQs.set("q", q);
+    filterQs.set("similar", "true"); // nothing matches: what resembles it, under a note
+  }
   if (status) filterQs.set("status", status);
   if (publisherId) filterQs.set("publisher_id", publisherId);
   if (bookType) filterQs.set("book_type", bookType);
@@ -263,7 +266,7 @@ function ComicLibraryPage() {
   const comicsQuery = useInfiniteQuery({
     queryKey: ["comics", comicQs.toString()],
     queryFn: ({ pageParam }) =>
-      api.get<{ total: number; items: ComicSummary[] }>(`/comics?${comicQs}&offset=${pageParam}&limit=${PAGE}`),
+      api.get<{ total: number; items: ComicSummary[]; similar?: boolean }>(`/comics?${comicQs}&offset=${pageParam}&limit=${PAGE}`),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => {
       const loaded = pages.reduce((n, p) => n + p.items.length, 0);
@@ -645,6 +648,9 @@ function ComicLibraryPage() {
         </Grid>
       )}
 
+      <SimilarNote on={view === "titles" ? titlesQuery.data?.[0]?.similar
+        : view === "series" ? seriesQuery.data?.[0]?.similar
+        : view === "comics" ? comicsQuery.data?.pages[0]?.similar : false} />
       {view === "titles" &&
         (titlesQuery.isLoading ? (
           <div className="page-loading" />

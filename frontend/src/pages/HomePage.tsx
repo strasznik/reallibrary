@@ -4,12 +4,13 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useUser } from "../App";
 import { readSearchSort, SEARCH_SORTS, searchKinds, searchSortKey, searchSorts, writeSearchSort, type SearchSort } from "../libraryViews";
-import { api, type AudiobookSummary, type AuthorHit, type ComicSummary, type FinishSeries, type HomeData, type Library, type ListsHome, type PodcastSummary, type SeriesSummary, type VideoSummary } from "../api";
+import { api, articleApi, type AudiobookSummary, type AuthorHit, type ComicSummary, type FinishSeries, type HomeData, type Library, type ListsHome, type PodcastSummary, type SeriesSummary, type VideoSummary } from "../api";
 import { ListItemCard, QueueNext } from "../components/Lists";
+import { ArticleRow } from "../components/Articles";
 import { AudiobookCard } from "../components/Audiobooks";
 import { VideoCard } from "../components/Videos";
 import { PodcastCard } from "../components/Podcasts";
-import { ComicCard, Empty, Grid, hideBrokenImage, SeriesCard, Shelf } from "../components/Cards";
+import { ComicCard, Empty, Grid, hideBrokenImage, SeriesCard, Shelf, SimilarNote } from "../components/Cards";
 import { authorPath } from "../components/AuthorLinks";
 import { QuickSearch } from "../components/ExternalSearch";
 import { SearchComicHits, useComicHits } from "../components/SearchComicHits";
@@ -38,7 +39,7 @@ export default function HomePage() {
   const otherKind = kinds.comic.length ? `&kind=${kinds.other.join(",")}` : "";
   const seriesHits = useQuery({
     queryKey: ["series", "search", q, sorts.series, otherKind],
-    queryFn: () => api.get<SeriesSummary[]>(`/series?q=${encodeURIComponent(q)}&sort=${sorts.series}${otherKind}`),
+    queryFn: () => api.get<SeriesSummary[]>(`/series?q=${encodeURIComponent(q)}&similar=true&sort=${sorts.series}${otherKind}`),
     enabled: otherOn,
   });
   // 0.35: people whose name matches: a chip opens the author page
@@ -87,8 +88,18 @@ export default function HomePage() {
   const lists = useQuery({ queryKey: ["lists", "home"], queryFn: () => api.get<ListsHome>("/lists/home"), staleTime: 0 });
   const comicHits = useQuery({
     queryKey: ["comics", "search", q, sorts.comics, otherKind],
-    queryFn: () => api.get<{ total: number; items: ComicSummary[] }>(`/comics?q=${encodeURIComponent(q)}&sort=${sorts.comics}&limit=48${otherKind}`),
+    queryFn: () =>
+      api.get<{ total: number; items: ComicSummary[]; similar?: boolean }>(
+        `/comics?q=${encodeURIComponent(q)}&similar=true&sort=${sorts.comics}&limit=48${otherKind}`,
+      ),
     enabled: otherOn,
+  });
+  // saved articles, by title, author or site
+  const hasArticles = !!libraries?.some((l) => l.kind === "article" && l.comic_count > 0);
+  const articleHits = useQuery({
+    queryKey: ["articles", "search", q],
+    queryFn: () => articleApi.list({ q, limit: 20 }),
+    enabled: !!q && hasArticles,
   });
 
   if (isLoading || !data) return <div className="page-loading" />;
@@ -145,6 +156,7 @@ export default function HomePage() {
           {seriesHits.data && seriesHits.data.length > 0 && (
             <div className="group">
               <h3 className="group-title">{t("Series")}</h3>
+              <SimilarNote on={seriesHits.data[0].similar} />
               <Grid>
                 {seriesHits.data.map((s) => (
                   <SeriesCard key={s.id} series={s} />
@@ -157,6 +169,7 @@ export default function HomePage() {
               <h3 className="group-title">
                 {t("Files")} <span className="muted">{comicHits.data.total}</span>
               </h3>
+              <SimilarNote on={comicHits.data.similar} />
               <Grid>
                 {comicHits.data.items.map((c) => (
                   <ComicCard key={c.id} comic={c} />
@@ -200,9 +213,20 @@ export default function HomePage() {
               </Grid>
             </div>
           )}
+          {articleHits.data && articleHits.data.items.length > 0 && (
+            <div className="group">
+              <h3 className="group-title">
+                {t("Articles")} <span className="muted">{articleHits.data.total}</span>
+              </h3>
+              <div className="article-list">
+                {articleHits.data.items.map((a) => <ArticleRow key={a.id} item={a} sort="saved" />)}
+              </div>
+            </div>
+          )}
           {(!otherOn || (seriesHits.data && comicHits.data)) && comicBlock.settled && !comicBlock.shown
             && !seriesHits.data?.length && !comicHits.data?.items.length && !authorHits.data?.length
             && !audioHits.data?.items.length && !videoHits.data?.items.length && !podcastHits.data?.items.length
+            && !articleHits.data?.items.length
             && !!libraries && <Empty>{t("Nothing found in your library.")}</Empty>}
         </section>
       )}

@@ -36,7 +36,7 @@ from ..services.coverage import edition_label, issue_notes, series_coverage
 from ..services.filename_parser import natural_key, normalize_number, number_value, series_key
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
 from ..settings_store import get_setting, provider_chain, set_setting
-from ..services import book_pages, browse_sort, run_info, word_forms
+from ..services import book_pages, browse_sort, item_search, run_info
 from ..services import magazine_order, magazines, series_cover, title_groups, variants
 from ..services.missing import missing_numbers
 from .common import (
@@ -326,12 +326,13 @@ def list_series(
     universe: str | None = None,  # 0.79: series of that universe (books; services/book_universes.py)
     kind: KindList = None,  # series of libraries of these kinds ("comic,manga")
     title: str | None = None,  # the series of one character or title (``GET /titles``, services/title_groups.py)
+    similar: bool = False,  # nothing matches ``q``: the series that resemble it, each with ``"similar": true``
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
     items = _list_series(db, user, library_id=library_id, publisher_id=publisher_id, q=q, sort=sort, status=status,
                          book_type=book_type, author_id=author_id, shelf=shelf, format=format, universe=universe,
-                         kind=kind)
+                         kind=kind, similar=similar)
     return title_groups.members(db, items, title) if title else items
 
 
@@ -344,24 +345,27 @@ def list_titles(
     status: str | None = None,
     format: str | None = None,
     kind: KindList = None,
+    similar: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
     """The library by character and title: the series of ``GET /series`` with the same filters, grouped."""
     items = _list_series(db, user, library_id=library_id, publisher_id=publisher_id, q=q, sort=sort, status=status,
-                         format=format, kind=kind)
-    return title_groups.cards(db, items, sort)
+                         format=format, kind=kind, similar=similar)
+    return title_groups.cards(db, items, sort, browse_sort.ignores_articles(db))
 
 
 def _list_series(db: Session, user: User, *, library_id: int | None = None, publisher_id: int | None = None,
                  q: str | None = None, sort: str = "name", status: str | None = None, book_type: str | None = None,
                  author_id: int | None = None, shelf: str | None = None, format: str | None = None,
-                 light: bool = True, universe: str | None = None, kind: str | None = None) -> list[dict]:
+                 light: bool = True, universe: str | None = None, kind: str | None = None,
+                 similar: bool = False) -> list[dict]:
     """``GET /series``. ``light``: the series and their comics with the card's columns only; False: whole
     ORM rows, as before (kept for the test that compares the two)."""
     query = select(Series)
     if light:
-        query = query.options(load_only(Series.id, Series.name, Series.library_id, Series.publisher_id, Series.year))
+        query = query.options(load_only(Series.id, Series.name, Series.library_id, Series.publisher_id, Series.year,
+                                        Series.cover_comic_id))
     if format:
         query = query.where(Series.id.in_(select(Comic.series_id).where(
             Comic.format.in_(format.split(",")), Comic.trashed.is_(False), Comic.series_id.is_not(None))))
@@ -379,16 +383,9 @@ def _list_series(db: Session, user: User, *, library_id: int | None = None, publ
         query = query.where(Series.library_id.in_(_kind_ids(kind)))
     if publisher_id is not None:
         query = query.where(Series.publisher_id.is_(None) if publisher_id == 0 else Series.publisher_id == publisher_id)
-    if q:
-        # 0.46: "%"/"_" are plain; 1.8: or another form of its words ("Wyprawy różane" -> "... wypraw różanych"), or a
-        # title of one of its books in any form (the series of the book "Wyprawa różana"), services/word_forms.py
-        terms = [Series.name.icontains(q.strip(), autoescape=True)]
-        if (qwords := word_forms.query_words(q)):
-            terms.append(func.rl_forms(qwords, Series.name) == 1)
-            terms.append(Series.id.in_(select(Comic.series_id).where(
-                Comic.series_id.is_not(None), Comic.trashed.is_(False),
-                or_(Comic.title.icontains(q.strip(), autoescape=True), func.rl_forms(qwords, Comic.title) == 1))))
-        query = query.where(or_(*terms))
+    found = item_search.find(db, q, _searched(library_id), similar=similar) if q and q.strip() else None
+    if found is not None:
+        query = query.where(item_search.id_in(Series.id, found.series))
     series_list = list(db.scalars(query))
     comics = _series_card_comics(db, [s.id for s in series_list]) if light else None
     items = _series_payload(db, user, series_list, comics)
@@ -400,9 +397,18 @@ def _list_series(db: Session, user: User, *, library_id: int | None = None, publ
         items = [s for s in items if 0 < s["read_count"] < s["count"] or s["in_progress"]]
     elif status == "read":
         items = [s for s in items if s["read_count"] == s["count"]]
+    if found is not None and found.similar:
+        for item in items:
+            item["similar"] = True
     # 0.54: by the year the series began, then by name; relevance and the release orders: services/browse_sort.py
-    browse_sort.sort_series(items, sort, q)
-    return items
+    return browse_sort.sort_series(items, sort, found.series if found is not None else None,
+                                   browse_sort.ignores_articles(db))
+
+
+def _searched(library_id: int | None) -> set[int] | None:
+    """The libraries a search looks in: the one asked for, else every one the user sees. A list limited in another way
+    (kind, format, status, ...) shows what of these hits it has: "similar" items only when nothing matches anywhere."""
+    return {library_id} if library_id else None
 
 
 def _status_of_format(db: Session, user: User, items: list[dict], formats: list[str], status: str) -> list[dict]:
@@ -692,6 +698,7 @@ def list_comics(
     kind: KindList = None,  # items of libraries of these kinds ("comic,manga")
     # the answer also counts the matching items per library ("libraries": Home's "Open in" buttons)
     per_library: bool = False,
+    similar: bool = False,  # nothing matches ``q``: the items that resemble it, the answer says ``"similar": true``
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
@@ -730,17 +737,9 @@ def list_comics(
     if publisher_id is not None:
         sub = select(Series.id).where(Series.publisher_id.is_(None) if publisher_id == 0 else Series.publisher_id == publisher_id)
         query = query.where(Comic.series_id.in_(sub))
-    if q:
-        from ..services.isbn import search_clause
-
-        like = f"%{q.strip()}%"
-        terms = [Comic.series_name.ilike(like), Comic.title.ilike(like), Comic.file_name.ilike(like),
-                 Comic.publisher_name.ilike(like), Comic.creators_json.ilike(like)]  # writer, artist, ...
-        if (qwords := word_forms.query_words(q)):  # 1.8: another form of the words ("Wyprawy różane" -> "Wyprawa różana")
-            terms += [func.rl_forms(qwords, Comic.title) == 1, func.rl_forms(qwords, Comic.series_name) == 1]
-        if (by_isbn := search_clause(q)) is not None:  # 0.31: an ISBN with or without hyphens
-            terms.append(by_isbn)
-        query = query.where(or_(*terms))
+    found = item_search.find(db, q, _searched(library_id), similar=similar) if q and q.strip() else None
+    if found is not None:
+        query = query.where(item_search.id_in(Comic.id, found.items))
     if format:
         query = query.where(Comic.format.in_(format.split(",")))
     if tag:
@@ -764,23 +763,27 @@ def list_comics(
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     by_library = None
     if per_library:
-        found = query.subquery()
+        matching = query.subquery()
         by_library = [{"library_id": lib, "count": n} for lib, n in db.execute(
-            select(found.c.library_id, func.count()).group_by(found.c.library_id)
-            .order_by(func.count().desc(), found.c.library_id))]
+            select(matching.c.library_id, func.count()).group_by(matching.c.library_id)
+            .order_by(func.count().desc(), matching.c.library_id))]
+    best_first = sort == "relevance" and found is not None  # the search's own order
     if sort == "read_desc":
         query = query.outerjoin(ReadProgress, rp).order_by(ReadProgress.updated_at.desc().nulls_last(), Comic.id)
     elif sort == "pages_desc":  # an e-book by its estimated pages, not its chapters
         query = query.order_by(book_pages.sort_expr().desc(), Comic.id)
-    else:  # services/browse_sort.py: relevance, run start, release year, added, title, series and number
-        query = query.order_by(*browse_sort.comic_order(sort, q))
-    comics = list(db.scalars(query.offset(offset).limit(limit)))
+    elif not best_first:  # services/browse_sort.py: run start, release year, added, title, series and number
+        query = query.order_by(*browse_sort.comic_order(sort, browse_sort.ignores_articles(db)))
+    comics = item_search.best_first(db, query, Comic.id, found.items, offset, limit) if best_first \
+        else list(db.scalars(query.offset(offset).limit(limit)))
     progress = progress_map(db, user.id, [c.id for c in comics])
     noted = _noted(db, user, "comic", [c.id for c in comics])  # 0.90: the user's notes (database only)
     out = {"total": total, "items": [comic_summary(c, progress.get(c.id)) | {"has_notes": c.id in noted}
                                      for c in comics]}
     if by_library is not None:
         out["libraries"] = by_library
+    if found is not None and found.similar and total:
+        out["similar"] = True
     return out
 
 

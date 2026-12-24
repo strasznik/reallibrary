@@ -70,6 +70,14 @@ SPECS: dict[str, Spec] = {
     "collection_lines": Spec("collection_lines.json", None, "lower"),
     # "volume" and "chapter" in other languages and scripts (services/volume_words.py)
     "volume_words": Spec("volume_words.json", None, "lower", "numbering"),
+    # endings that make another form of a short word (services/word_forms.py)
+    "word_endings": Spec("word_endings.json", None, "lower"),
+    # the search box: words that only introduce a number, little words not looked for (services/search_index.py)
+    "search_number_words": Spec("search_number_words.json", None, "lower"),
+    "search_skip_words": Spec("search_skip_words.json", None, "lower"),
+    # blocks of a saved page that are no text: cookie banners, share bars and the like (services/article_shape.py)
+    "article_banner_words": Spec("article_banner_words.json", None, "lower"),
+    "article_extra_words": Spec("article_extra_words.json", None, "lower"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
     # course platforms, chapter words, folder names and languages of video courses (services/video_names.py)

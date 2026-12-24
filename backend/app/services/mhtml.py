@@ -41,12 +41,9 @@ class Archive:
 
 
 def _text(part: Message) -> str:
-    payload = part.get_payload(decode=True) or b""
-    charset = part.get_content_charset() or "utf-8"
-    try:
-        return payload.decode(charset, errors="replace")
-    except LookupError:
-        return payload.decode("utf-8", errors="replace")
+    from .article_html import decode_html
+
+    return decode_html(part.get_payload(decode=True) or b"", part.get_content_charset())
 
 
 def parse(data: bytes) -> Archive:

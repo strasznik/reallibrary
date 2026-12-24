@@ -497,12 +497,14 @@ def from_page(page_html: str, url: str | None, pictures: ah.Pictures | None, res
     found = ah.extract(prepared, url, info)
     content, remote = ah.localize(found.content_html, pictures, resolve)
     markdown = ah.to_markdown(ah.sanitize(content))
-    title = found.title or (title_hint or "").strip() or ah.site_of(url) or "Untitled"
-    head = ah.first_heading(markdown)
-    if head and _fold(head) and _fold(head) in _fold(title) and len(head) < len(title):
-        title = head  # "<title>" often carries the site's name ("Title | Site"): the page's own heading is cleaner
+    title = " ".join((found.title or (title_hint or "").strip() or ah.site_of(url) or "Untitled").split())
+    opening = ah.heading(markdown.partition("\n")[0])
+    if opening:  # "<title>" often carries the site's name ("Title | Site"): the page's own heading is cleaner
+        title = ah.page_title(title, opening[1])
     markdown = _without_title_heading(markdown, title)
-    return New(title=" ".join(title.split())[:512], markdown=markdown, source=source, url=url, byline=found.byline,
+    if not ah.words(markdown) and "![" not in markdown:  # nested too deep to be read
+        raise ValueError("No readable text found on the page")
+    return New(title=title[:512], markdown=markdown, source=source, url=url, byline=found.byline,
                site_name=found.site_name, excerpt=(found.excerpt or "")[:1000] or None, language=found.language,
                published_at=found.published_at, remote_images=remote), prepared
 
@@ -510,10 +512,9 @@ def from_page(page_html: str, url: str | None, pictures: ah.Pictures | None, res
 def _without_title_heading(markdown: str, title: str) -> str:
     """The reader shows the title above the text: a first heading that repeats it goes."""
     lines = markdown.lstrip("\n").split("\n")
-    if lines and lines[0].startswith("#"):
-        head = lines[0].lstrip("#").strip()
-        if _fold(head) == _fold(title):
-            return "\n".join(lines[1:]).lstrip("\n")
+    head = ah.heading(lines[0])
+    if head and _fold(head[1]) == _fold(title):
+        return "\n".join(lines[1:]).lstrip("\n")
     return markdown
 
 
@@ -543,6 +544,13 @@ def _local_resolver(base: Path, root: Path, used: list[Path]) -> ah.Resolver:
     return resolve
 
 
+_WIKI_LINK = re.compile(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]")  # "[[Jane Doe]]", "[[people/jane|Jane Doe]]"
+
+
+def _flat(items: list) -> list:
+    return [x for item in items for x in (_flat(item) if isinstance(item, list) else [item])]
+
+
 def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
     """A dropped Markdown file: its front matter (title, source / url, author, created / saved, published / date,
     language), its text, the pictures next to it that it links (copied into the article; the files move with it).
@@ -558,7 +566,7 @@ def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
         for n in names:
             v = fm.get(n)
             if isinstance(v, list):
-                v = ", ".join(str(x) for x in v if x)
+                v = ", ".join(str(x) for x in _flat(v) if x)
             if v not in (None, ""):
                 return v
         return None
@@ -571,6 +579,7 @@ def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
     if saved is None:
         saved = datetime.fromtimestamp(path.stat().st_mtime, UTC).replace(tzinfo=None)
     byline = field("author", "authors", "byline")
+    byline = _WIKI_LINK.sub(r"\1", str(byline)) if byline else None
     lang = field("lang", "language")
     return New(title=" ".join(title.split())[:512], markdown=_without_title_heading(markdown, title), source="file-md",
                url=url, byline=str(byline)[:512] if byline else None, site_name=field("site", "site_name"),

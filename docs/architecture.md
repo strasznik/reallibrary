@@ -57,7 +57,8 @@ Files, scanning and caches:
   previews) is built once and moved, never rebuilt from the library during a fallback.
 - `services/previews.py` - page previews ("Allow spoilers"): three stable inside pages per comic, built once by a job.
 - `services/hashes.py` - content hash, hash history, quick/full hashes. `services/duplicates.py` - duplicate groups,
-  "Keep the best"; `services/quality.py` - the best version (`version_key`, page resolution, sources, size).
+  "Keep the best"; `services/series_copies.py` - one comic filed under two series (a kind of group in which nothing is
+  picked); `services/quality.py` - the best version (`version_key`, page resolution, sources, size).
 - `services/unreadable.py` - read failures per file (only real archive/decoder errors, never ENOSPC/EMFILE or our own
   bugs); Diagnostics "Unreadable files" and the `read_retry` job. A new reader of files records its failures there.
 - `services/unzip.py` - Dump ZIPs holding comics/books are unpacked by a job with zip-slip, symlink, password, size,
@@ -221,13 +222,25 @@ Books:
   picks only from it), `shelves.py` + `reading_log.py` + `reading_stats.py` (statuses, shelves, reading days, goals),
   `queue.py` (favourites and the read-later queue; the queue IS "Want to read").
 - `services/browse_sort.py` - the orders of `GET /comics` (the Covers layout, Home's search results) and `GET /series`:
-  best match, run start (each run kept together in number order), the item's own release year, added, title; items
-  without a year last, every order ends with the id (stable paging). `services/saved_views.py` + `api/saved_views.py`:
+  best match (the search's own order), run start (each run kept together in number order), the item's own release year,
+  added, title; items without a year last, every order ends with the id (stable paging). `services/saved_views.py` + `api/saved_views.py`:
   saved views of a library page (`saved_views`: user, library, name, position, the page's checked URL parameters):
   a query, not a list of items, so a table of its own and no kind of shelf; per user, only libraries the user may
   open, removed with the library or the user (`ON DELETE CASCADE`).
+- `services/item_search.py` + `services/search_index.py` - the one search behind every search box: `GET /comics`,
+  `/series`, `/titles`, OPDS, MCP and the dialogs that pick an item or a series ask `item_search.find(db, text)`; the
+  article list and any other short list use `search_index.among`. The words of the items (columns only) are kept in
+  memory, follow every commit through session events and are compared with the rows again after five minutes. Every
+  word must match somewhere in the item, in any field and order; `similar=true` on those endpoints also answers, when
+  nothing matches, with items one slip of the keys away, and the answer then says `"similar": true` (the page shows
+  "Nothing matches exactly"). `services/word_forms.py`: other endings of a word; lists of little words and of words
+  that introduce a number in `app/data/`. `services/sort_names.py`: the place of a name in an alphabetical list, also
+  as the SQL function `rl_sort` (`browse_sort.by_name`); use it instead of `lower(name)` for a list a person reads.
 - `services/fulltext.py` - "Search inside books": its own SQLite FTS5 file `<data>/fulltext.db` (a rebuildable cache,
-  not in backups), text folded so snippets highlight the original. Never "rebuild" it from its content table.
+  not in backups), text folded so snippets highlight the original. Never "rebuild" it from its content table. Words a
+  PDF breaks at the end of a line are joined; Japanese and Chinese text gets an invisible break around every character.
+  A change of the stored text raises `TEXT_VERSION` (the index renews its rows itself), a change of the tables
+  `SCHEMA_VERSION` (every book is read again).
 - `services/send_reader.py` - "Send to Kindle" through the admin's SMTP server; "Download for Kobo" via kepubify;
   calibre's `ebook-convert` only when it is on PATH. `services/highlights.py` + `highlight_parsers.py` - highlights
   from KOReader and Kindle "My Clippings" (a data-only Lua reader, nothing executed).
@@ -314,9 +327,13 @@ Audiobooks, videos, magazines, notes:
   staging folder and renamed into place (`file_article`; a failure moves a dropped file back). The inbox (`Inbox` /
   `Do zapisania`) is watched: `scan_library` hands ready files to `article_import` (main lane, `FILE_CHANGING`, a
   retry preflight); a file still being copied waits (`scanner.note_copying`). `services/article_html.py`: `prepare`
-  (lazy pictures, absolute addresses, no scripts), `page_info` + `extract` (JSON-LD / meta, readability), `localize`
+  (lazy pictures, absolute addresses, no scripts), `page_info` (JSON-LD, meta tags, then `article_facts.py`: the author
+  line and the date a person sees on the page), `extract` (readability, with `article_shape.py` before, in and after it:
+  consent banners and share boxes go, headings, tables, lists, code and notes stay; words of box names in
+  `app/data/article_*_words.json`), `localize`
   (`Pictures`: checked by Pillow or as an SVG document, one copy per content, `MAX_IMAGES` / `MAX_IMAGE_BYTES` /
-  `MAX_IMAGES_TOTAL`), `sanitize` (nh3 allow-list), `to_markdown` (markdownify), `render` (markdown-it, sanitized
+  `MAX_IMAGES_TOTAL`), `sanitize` (nh3 allow-list: the security boundary, whatever the steps before it let through),
+  `to_markdown` (markdownify), `render` (markdown-it, sanitized
   again; a picture with a web address becomes a link: the reader never loads anything from another site).
   `services/mhtml.py` reads and writes MHTML with the standard library. Saving a page (`POST /api/articles`, the
   bookmarklet's `POST /api/articles/capture` with the page the browser shows, a `BIG_BODIES` entry of 9 MB, the page
@@ -419,7 +436,7 @@ Audiobooks, videos, magazines, notes:
   tag stop-words, tool markers, scan words, source tags of file names, starter book tags per language, the
   publisher list and the values that are no publisher, the lines of thick paperbacks, the words
   around an ISBN, of volumes and chapters, of audio file names, video courses and magazine issues,
-  the words that tell a language; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
+  the words that tell a language, the search's little words; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
   call `merged(name)` / `merged_set(name)` (shipped + overlay); `load_all()` checks every file at start. See
   *Contributing data*.
 

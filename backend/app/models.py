@@ -664,7 +664,7 @@ class DuplicateGroup(Base):
     __tablename__ = "duplicate_groups"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    # identical | same_pages | same_issue | similar_cover
+    # identical | same_pages | same_issue | similar_cover | other_series | book_isbn | book_title | book_edition
     reason: Mapped[str] = mapped_column(String(16))
     # pending | resolved | ignored
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)

@@ -203,7 +203,7 @@ export function NewScopedPlan() {
   const search = async () => {
     if (!query.trim()) return;
     await run(async () => {
-      const res = await api.get<{ items: ComicSummary[] }>(`/comics?${new URLSearchParams({ q: query.trim(), limit: "20" })}`);
+      const res = await api.get<{ items: ComicSummary[] }>(`/comics?${new URLSearchParams({ q: query.trim(), sort: "relevance", limit: "20" })}`);
       setHits(res.items);
     });
   };

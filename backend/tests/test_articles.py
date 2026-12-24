@@ -213,6 +213,49 @@ def test_a_title_with_the_sites_name_takes_the_pages_heading(tmp_path):
     assert new.title == "How Lighthouses Work" and "# How Lighthouses Work" not in new.markdown
 
 
+def _story(title: str, body: str, head: str = "") -> str:
+    text = ("<p>This paragraph is long enough to be the text of the page, it has commas, several clauses, and it goes "
+            "on for a while, so that the readable part is found.</p>")
+    return (f"<html><head><title>{title}</title>{head}</head><body>{body.replace('TEXT', text * 2)}</body></html>")
+
+
+@pytest.mark.parametrize("title, heading", [
+    ("Python lists and tuples", "Lists"), ("The art of rope", "Art"), ("Ownership explained", "Ownership"),
+    ("Overview of tides", "Overview"), ("Ferries - a history", "History"),
+])
+def test_a_section_heading_is_never_the_title(title, heading):
+    page = _story(title, f"<header><h1>{title}</h1></header><article>TEXT<h2>{heading}</h2>TEXT</article>")
+    new, _ = articles.from_page(page, "https://x.example/a", None, None)
+    assert new.title == title and f"## {heading}" in new.markdown
+    # not when the text opens with it either: it is a word of the title, nothing sets it off
+    page = _story(title, f"<article><h2>{heading}</h2>TEXT</article>")
+    assert articles.from_page(page, "https://x.example/a", None, None)[0].title == title
+
+
+@pytest.mark.parametrize("title, h1, url, expected", [
+    ("Lantern care | Harbour Post", "Lantern care", "https://x.example/a", "Lantern care"),
+    ("Harbour Post | Lantern care", "Lantern care", "https://x.example/a", "Lantern care"),
+    ("The Harbour Post - The real headline", "The Harbour Post", "https://www.harbourpost.example/a", "The real headline"),
+    ("The real headline - The Harbour Post", "Harbour Post", "https://www.harbourpost.example/a", "The real headline"),
+    ("Harbour Post", "The Harbour Post", "https://harbourpost.example/", "Harbour Post"),  # nothing else to show
+    ("Harbour | A quiet place", "A quiet place", "https://harbour.example/a", "A quiet place"),
+])
+def test_a_sites_name_is_no_title(title, h1, url, expected):
+    page = _story(title, f"<h1 class='logo'>{h1}</h1><article>TEXT TEXT</article>")
+    assert articles.from_page(page, url, None, None)[0].title == expected
+
+
+def test_a_heading_is_read_as_plain_text():
+    assert ah.heading("## About *old* `Vec\\<T>` and [ropes](https://x.example/a_b) \\_here\\_ ##") == (
+        2, "About old Vec\\<T> and ropes _here_")
+    assert ah.heading("# Vec\\<T> \\&amp; <script>alert(1)</script>") == (1, "Vec<T> &amp;")
+    assert ah.heading("#no heading") is None and ah.heading("text") is None
+    assert ah.first_heading("text\n### small\n## The [first](x) one\n# later") == "The first one"
+    page = _story("Vec&lt;T&gt; and _names_ | Example", "<article><h2>Vec&lt;T&gt; and _names_</h2>TEXT</article>")
+    new, _ = articles.from_page(page, "https://x.example/a", None, None)
+    assert new.title == "Vec<T> and _names_" and "Vec" not in new.markdown
+
+
 # --- files dropped into the inbox -----------------------------------------------------------------------------------
 
 def test_dropped_markdown_becomes_an_article_folder(lib, monkeypatch):
