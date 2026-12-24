@@ -6,6 +6,7 @@ columns on existing tables are added here. Each step must be idempotent.
 
 import json
 import logging
+import re
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -301,6 +302,7 @@ def run(engine: Engine) -> None:
         _doctor_keys(conn)
         _link_book_authors(conn)  # 0.56
         _masterworks_keys(conn)
+        _letter_keys(conn)
         _ai_years(conn)  # 0.64
         _want_to_queue(conn)
         _youtube_name(conn)  # 1.5
@@ -724,6 +726,155 @@ def _masterworks_keys(conn) -> None:
                 moved += 1
     if moved:
         log.info("Migration: %d series keys of Masterworks names", moved)
+
+
+_NOT_ASCII = "GLOB '*[^ -~]*'"  # SQL: the text holds a character outside printable ASCII
+
+
+def _letter_keys(conn) -> None:
+    """``series_key`` keeps every letter: "Słowa" is "slowa" (was "sowa"), "21世紀の少年" is its own letters (was "21").
+    Stored keys made before are brought over; a no-op once done. Nothing is merged and no name changes.
+
+    * ``series.key`` where it is still the old key of the series' own name, or of the one name all its comics carry
+      (a renamed series: new files of the old name find it by that key). When another series of the library has the
+      new key already, the two stay two series: this one gets the key of a second run ("slowa@2004"), so no scan
+      moves its comics into the other one, it is logged, and Admin -> Libraries -> Tidy series names proposes the
+      merge. The undo rows of renames follow the key.
+    * ``organize_items.series_key``, ``tag_suggestions.tag_key`` and the remembered publishers of Dump series.
+    * the book publishers' own spellings and dismissed proposals (settings; ``_publisher_letter_keys``)."""
+    from .services.filename_parser import ascii_key, series_key
+
+    tables = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))}
+    moved = 0
+    if "series" in tables:
+        moved += _series_letter_keys(conn, tables)
+    if {"organize_items", "comics"} <= tables:
+        named = "COALESCE(NULLIF(i.series, ''), c.series_name)"
+        for item_id, name, key in conn.execute(text(
+                f"SELECT i.id, {named}, i.series_key FROM organize_items i JOIN comics c ON c.id = i.comic_id"
+                f" WHERE {named} {_NOT_ASCII}")).all():
+            if key == ascii_key(name) and key != (new := series_key(name)):
+                conn.execute(text("UPDATE organize_items SET series_key = :k WHERE id = :id"), {"k": new, "id": item_id})
+                moved += 1
+    if "tag_suggestions" in tables:
+        for row_id, name, key in conn.execute(text(
+                f"SELECT id, tag_name, tag_key FROM tag_suggestions WHERE tag_name {_NOT_ASCII}")).all():
+            if key == ascii_key(name) and key != (new := series_key(name)):
+                moved += conn.execute(text(  # one suggestion of a tag per comic: a second one keeps its key
+                    "UPDATE OR IGNORE tag_suggestions SET tag_key = :k WHERE id = :id"), {"k": new, "id": row_id}).rowcount
+    if "dump_publisher_answers" in tables:
+        from .services.dump_publishers import fingerprint
+
+        for row_id, library_id, name, key, language in conn.execute(text(
+                "SELECT id, library_id, series, series_key, language FROM dump_publisher_answers"
+                f" WHERE series {_NOT_ASCII}")).all():
+            if key == ascii_key(name) and key != (new := series_key(name)):
+                moved += conn.execute(text(
+                    "UPDATE OR IGNORE dump_publisher_answers SET series_key = :k, fingerprint = :f WHERE id = :id"),
+                    {"k": new, "f": fingerprint(library_id, new, language), "id": row_id}).rowcount
+    if {"settings", "publishers"} <= tables:
+        moved += _publisher_letter_keys(conn, tables)
+    if moved:
+        log.info("Migration: %d stored keys of names with letters outside ASCII", moved)
+
+
+def _series_letter_keys(conn, tables: set[str]) -> int:
+    from .services.filename_parser import ascii_key, series_key
+
+    rows = conn.execute(text("SELECT id, library_id, key, name, year FROM series ORDER BY id")).all()
+    taken = {(library_id, key) for _id, library_id, key, _name, _year in rows}
+    moved = 0
+    for series_id, library_id, key, name, year in rows:
+        base, at, suffix = (key or "").partition("@")
+        if not base or base == series_key(name or ""):
+            continue
+        if base != ascii_key(name or ""):  # renamed: the key is of the name its comics came with
+            names = [r[0] for r in conn.execute(text(
+                "SELECT DISTINCT series_name FROM comics WHERE series_id = :id AND series_name IS NOT NULL"),
+                {"id": series_id})] if "comics" in tables else []
+            if len({series_key(n) for n in names}) != 1 or base not in map(ascii_key, names) \
+                    or base == series_key(names[0]):
+                continue
+            name = names[0]
+        new = series_key(name)
+        new_key, n = new + at + suffix, 2
+        if (library_id, new_key) in taken:
+            run = suffix.split("-")[0] or str(year or "x")
+            new_key = f"{new}@{run}"
+            while (library_id, new_key) in taken:
+                new_key, n = f"{new}@{run}-{n}", n + 1
+            log.info("Migration: series #%s (%s) has the name of another series of its library (key %s); the two stay "
+                     "apart (key %s)", series_id, name, new, new_key)
+        taken.discard((library_id, key))
+        taken.add((library_id, new_key))
+        conn.execute(text("UPDATE series SET key = :k WHERE id = :id"), {"k": new_key, "id": series_id})
+        for table, column in (("series_renames", "new_key"), ("book_renames", "new_series_key")):
+            if table in tables:
+                conn.execute(text(f"UPDATE {table} SET {column} = :new WHERE series_id = :id AND {column} = :old"),
+                             {"new": new_key, "old": key, "id": series_id})
+        moved += 1
+    return moved
+
+
+def _publisher_letter_keys(conn, tables: set[str]) -> int:
+    """The keys ``publisher_names`` stores: the book publishers' spellings (``BOOK_ALIASES``: a group's own key leads
+    to its spelling), the proposals dismissed or undone (``DECLINED``) and the keys of its undo rows. A merged name
+    that is gone from the library keeps its old key: ``publishers.canonical`` finds it there."""
+    from .services.filename_parser import ascii_key, series_key
+    from .services.publisher_names import DECLINED
+    from .services.publishers import BOOK_ALIASES, clean_name
+
+    stored = {}
+    for key in (BOOK_ALIASES, DECLINED):
+        raw = conn.execute(text("SELECT value FROM settings WHERE key = :k"), {"k": key}).scalar()
+        try:
+            stored[key] = json.loads(raw) if raw else None
+        except ValueError:
+            stored[key] = None
+    aliases = stored[BOOK_ALIASES] if isinstance(stored[BOOK_ALIASES], dict) else {}
+    declined = stored[DECLINED] if isinstance(stored[DECLINED], list) else []
+    if not aliases and not declined:
+        return 0
+    names = [r[0] for r in conn.execute(text("SELECT name FROM publishers"))]
+    names = [clean_name(n) or "" for n in [*names, *(v for v in aliases.values() if isinstance(v, str))]]
+    now = {series_key(n) for n in names}
+    # the old key of a name -> its new one; an old key that is another publisher's key today stays
+    to = {old: series_key(n) for n in names if (old := ascii_key(n)) not in now}
+    if not to:
+        return 0
+    own = {k: to[k] for k in aliases if k in to and to[k] not in aliases}
+    if own:
+        conn.execute(text("UPDATE settings SET value = :v WHERE key = :k"), {
+            "k": BOOK_ALIASES, "v": json.dumps({own.get(k, k): v for k, v in aliases.items()}, ensure_ascii=False)})
+
+    def renamed(token: str) -> str:
+        """"merge:<key>><key>", "similar:<key>|<key>", "auto:<key>"; "comics:<name>" holds no key."""
+        rule, sep, keys = token.partition(":")
+        if rule == "comics" or not sep:
+            return token
+        return rule + sep + re.sub(r"[^>|]+", lambda m: to.get(m.group(0), m.group(0)), keys)
+
+    changed = 0
+    kept = [renamed(t) if isinstance(t, str) else t for t in declined]
+    if kept != declined:
+        conn.execute(text("UPDATE settings SET value = :v WHERE key = :k"),
+                     {"k": DECLINED, "v": json.dumps(kept, ensure_ascii=False)})
+        changed += 1
+    if "publisher_fixes" in tables:
+        for row_id, key, raw in conn.execute(text(
+                "SELECT id, key, changes_json FROM publisher_fixes WHERE undone_at IS NULL")).all():
+            try:
+                changes = json.loads(raw or "{}")
+            except ValueError:
+                continue
+            old = changes.get("aliases") or {}
+            new = {own.get(k, k): v for k, v in old.items()}
+            if new != old or renamed(key) != key:
+                conn.execute(text("UPDATE publisher_fixes SET key = :k, changes_json = :c WHERE id = :id"), {
+                    "k": renamed(key), "id": row_id,
+                    "c": json.dumps(changes | {"aliases": new}, ensure_ascii=False) if new != old else raw})
+                changed += 1
+    return len(own) + changed
 
 
 def _ai_years(conn) -> None:
