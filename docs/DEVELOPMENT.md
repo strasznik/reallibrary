@@ -759,6 +759,9 @@ name follows a series of any of the first two; Artbooks never lead a numbered is
 tell the two kinds apart says otherwise (`kind_evidence.denies`), unless its ComicVine volume or publisher is the file's
 too. A sibling in the Dump leads to Manga only by its own evidence. The user's edit of a sibling wins over all of it.
 
+**Audio and video outside their folders.** Only `Dump/Audiobooks`, `Dump/Videos` and `Dump/Podcasts` are read for them. A
+Dump scan counts such files elsewhere while it walks the folder (`services/dump_strays.py`), and the Dump page says how
+many there are and where they belong; nothing is moved.
 
 **Omnibus or TPB.** From `OMNIBUS_MIN_PAGES` pages a file without a format word is an omnibus, except in the lines of
 thick paperbacks (`collection_lines.json`, `formats.collection_line`): a TPB. The library series' most common format

@@ -90,6 +90,7 @@ The Dump (inbox):
   `services/dump_kind_check.py` (1.4: the job `dump_kind_check`: a ComicVine search of book-looking Dump files and the
   AI's kind question, setting `ai_kind_vote`),
   `services/release_tags.py` (which release tags of file names stand on manga in the user's own library),
+  `services/dump_strays.py` (audio and video files outside the Dump folders for them, counted by the scan),
   `services/dump_book_folders.py` (a book's folder name as its cycle when it reads like one), `services/dump_books.py`
   (formats of one book share a name; a Dump book that IS a library book joins it), `services/dump_publishers.py` (AI
   publisher lookup for frames without one).

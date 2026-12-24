@@ -505,6 +505,14 @@ def dump_count(db: Session = Depends(get_db), user: User = Depends(current_user)
     return {"count": len(dump_cache.snapshot_info(db, allow_stale=True)[0].ids)}
 
 
+@router.get("/dump/strays")
+def dump_strays(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """Audio and video files in the Dump outside the folders for them, as the last scan counted them."""
+    from ..services import dump_strays as svc
+
+    return svc.summary(db)
+
+
 RUN_FILES_LIMIT = 300
 
 

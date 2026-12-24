@@ -1,9 +1,10 @@
 // a Dump series folder's "Covers" (alternate covers) and "Attachments" (extras) for comics and
 // manga (backend services/dump_extras.py). The covers become the series' variant covers on accept, linked to their
 // volume when the file name says it; an attachment joins the series as a special, outside the numbering.
-import { BadgeCheck, Images, Paperclip, Sparkles, TriangleAlert } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { BadgeCheck, FolderSearch, Images, Paperclip, Sparkles, TriangleAlert } from "lucide-react";
 import { Link } from "react-router";
-import type { DumpItem } from "../api";
+import { api, type DumpItem } from "../api";
 import { t, tn } from "../i18n";
 import { certainty, conflictTargets, mangaSuggestion, showsEvidence, tentative, visibleVotes, type KindVote } from "../kindEvidence";
 import { cx } from "../util";
@@ -198,6 +199,31 @@ export function BookAttachmentNote({ item }: { item: Pick<DumpItem, "book_attach
           )}
         </span>
       </div>
+    </div>
+  );
+}
+
+/** One line about audio and video files outside the folders for them (backend services/dump_strays.py): they get no
+ * card there. Counted by the last scan of the Dump; nothing when there are none. */
+export function DumpStrays() {
+  const { data } = useQuery({
+    queryKey: ["dump-strays"],
+    queryFn: () => api.get<{ audio: number; video: number; folders: string[] }>("/dump/strays"),
+  });
+  if (!data || !(data.audio || data.video)) return null;
+  const files = [
+    data.audio > 0 && tn(data.audio, "{n} audio file", "{n} audio files"),
+    data.video > 0 && tn(data.video, "{n} video file", "{n} video files"),
+  ].filter(Boolean).join(", ");
+  return (
+    <div className="alert alert-info notice-bar small" data-testid="dump-strays">
+      <FolderSearch size={16} aria-hidden />
+      <span>
+        {t("Outside their folders at the last scan: {files}.", { files })}{" "}
+        {data.folders.length > 2
+          ? t("Audiobooks belong in Dump/Audiobooks, video courses in Dump/Videos, podcasts in Dump/Podcasts; only there do they get a card. The app moves nothing.")
+          : t("Audiobooks belong in Dump/Audiobooks, video courses in Dump/Videos; only there do they get a card. The app moves nothing.")}
+      </span>
     </div>
   );
 }
