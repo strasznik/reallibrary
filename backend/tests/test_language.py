@@ -214,7 +214,10 @@ PL_ISBN, EN_ISBN = "9788300000000", "9780000000000"
     ({"declared": ["pl-PL"], "kind": "epub", "text": "pl"}, ("pl", "epub")),
     ({"declared": [None], "kind": "mobi", "text": "pl", "name": "Example 01 ENG"}, ("pl", "mobi_text")),
     ({"declared": ["en"], "kind": "mobi", "isbn": PL_ISBN}, ("pl", "isbn_group")),  # nobody chose that "en"
-    ({"declared": ["en"], "kind": "epub", "text": "en", "isbn": PL_ISBN}, ("en", "epub")),
+    ({"declared": ["en"], "kind": "mobi", "title": "Żółte noce"}, ("pl", "title")),
+    ({"declared": ["en"], "kind": "mobi", "title": "Example", "publisher": "Egmont Polska"}, ("pl", "publisher")),
+    ({"declared": ["en"], "kind": "mobi", "title": "The Art of Jan Żółciński"}, ("en", "mobi")),
+    ({"declared": ["en"], "kind": "epub", "text": "en", "isbn": PL_ISBN, "title": "Żółte noce"}, ("en", "epub")),
     ({"declared": ["de"], "kind": "mobi", "isbn": PL_ISBN}, ("de", "mobi")),
     # what the file says before what was stored
     ({"comicinfo": "pl", "name": "Example 01 ENG"}, ("pl", "comicinfo")),
@@ -234,6 +237,7 @@ PL_ISBN, EN_ISBN = "9788300000000", "9780000000000"
     # an assumed or guessed language gives way to a Polish ISBN or publisher, and is kept when there is nothing better
     ({"earlier": [("en", "default")], "isbn": PL_ISBN}, ("pl", "isbn_group")),
     ({"earlier": [("en", "default")], "publisher": "Egmont Polska"}, ("pl", "publisher")),
+    ({"earlier": [("en", "ocr")], "title": "Żółte noce"}, ("en", "ocr")),
     ({"earlier": [("en", "default")], "publisher": "Marvel", "isbn": EN_ISBN}, ("en", "default")),
     ({"publisher": "Marvel", "isbn": EN_ISBN}, None),  # OCR reads it first
 ])

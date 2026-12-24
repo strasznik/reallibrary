@@ -1033,7 +1033,7 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
     if "language" not in locked:  # a user's language ("manual") is locked: never read again
         # 0.79: several declared languages, or one the body text clearly contradicts: the text decides
         _detect_language(comic, library, path, side, declared=info.languages or [info.language],
-                         kind=info.source, text=info.text_language)
+                         kind=info.source, text=info.text_language, title=info.title)
     if "reading_direction" not in locked:
         comic.reading_direction = "ltr"
         if side and side.get("reading_direction") in ("ltr", "rtl") and "reading_direction" in (side.get("locked_fields") or []):

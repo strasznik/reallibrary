@@ -4,10 +4,10 @@
 ``decide`` is the one order of the evidence, for the scan and for the review of stored values: the user's own choice,
 the language an e-book declares (checked against its text), the verdict of the text, ComicInfo <LanguageISO>, a label
 in the file's name or on its folders, a PDF's text layer, what an earlier reading found that cannot be read again (OCR,
-the AI, a catalogue: from the sidecar or the row), and only then the folders' own names, a Polish ISBN or publisher. What is still unknown is read
-by OCR of two inner pages (``detect_language`` job); when that gives nothing ``guess`` looks at the book's other
-formats, an English publisher and the ISBN, and last comes the default language, which counts as unknown everywhere
-(``known``): anything better replaces it.
+the AI, a catalogue: from the sidecar or the row), and only then the folders' own names, the title, a Polish ISBN or
+publisher. What is still unknown is read by OCR of two inner pages (``detect_language`` job); when that gives nothing
+``guess`` looks at the book's other formats, an English publisher and the ISBN, and last comes the default language,
+which counts as unknown everywhere (``known``): anything better replaces it.
 """
 
 import re
@@ -318,22 +318,22 @@ Found = tuple[str, str | None]  # language, ``language_source`` (None: a row tha
 
 def decide(*, declared: Iterable[str | None] = (), kind: str = "file", text: str | None = None,
            comicinfo: str | None = None, name: str = "", folders: Iterable[str] = (), library: str = "",
-           pdf_text: str = "", isbn: str | None = None, publisher: str | None = None,
+           pdf_text: str = "", title: str | None = None, isbn: str | None = None, publisher: str | None = None,
            earlier: Iterable[tuple[str | None, str | None]] = ()) -> Found | None:
     """The language of a file by everything known about it (the order: see the module's text), None when nothing says.
 
     ``declared`` and ``text``: an e-book's metadata and the verdict of its body, ``kind`` what they were read from
-    ("epub"); ``earlier``: (language, source) of the sidecar and of the row, the better one first. An earlier value is
-    never lost for want of better evidence, but a guess ("default", "publisher") is no evidence, and one read from the
-    name is dropped when the name is read differently today."""
+    ("epub"), ``title`` the title found in it; ``earlier``: (language, source) of the sidecar and of the row, the
+    better one first. An earlier value is never lost for want of better evidence, but a guess ("default", "publisher")
+    is no evidence, and one read from the name is dropped when the name is read differently today."""
     before = [(lang, source) for code, source in earlier if (lang := normalize(code))]
     folders = [f for f in folders if fold(f) != fold(name)]  # named after the file: a title, no label
     if by_hand := next((e for e in before if e[1] == MANUAL), None):
         return by_hand
     chosen, by_text = declared_choice([d for d in declared if d], text)
-    # "en" is what tools write when nobody chose a language: a Polish ISBN corrects it where no text was read
-    if chosen == "en" and not text and (lang := from_isbn(isbn)):
-        return lang, ISBN_GROUP
+    drawn = _drawn(title, isbn, publisher)
+    if chosen == "en" and not text and drawn:  # what tools write when nobody chose a language, and no text to check it
+        return drawn
     if chosen or text:
         return (chosen, kind) if chosen and not by_text else (text, f"{kind}_text")
     for value, source in ((normalize(comicinfo), "comicinfo"), (from_name(name), "filename"),
@@ -346,11 +346,16 @@ def decide(*, declared: Iterable[str | None] = (), kind: str = "file", text: str
         return fresh[0]
     if lang := from_folder_titles(folders):
         return lang, "folder"
-    if lang := from_isbn(isbn):
-        return lang, ISBN_GROUP
-    if lang := from_publisher(publisher):
-        return lang, PUBLISHER
-    return next((e for e in before if e[1] in WEAK), None)
+    return drawn or next((e for e in before if e[1] in WEAK), None)
+
+
+def _drawn(title: str | None, isbn: str | None, publisher: str | None) -> Found | None:
+    """Evidence for a language other than English: a title in Polish letters, a Polish ISBN, a Polish publisher."""
+    for lang, source in ((_letters((title or "")[:_MAX_NAME]), "title"), (from_isbn(isbn), ISBN_GROUP),
+                         (from_publisher(publisher), PUBLISHER)):
+        if lang:
+            return lang, source
+    return None
 
 
 def guess(db: Session, comic: Comic) -> Found | None:
