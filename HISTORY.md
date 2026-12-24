@@ -9,6 +9,21 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.16 (2026-12-24)
+
+### Fixes
+- Security: home-network passwords (My account → Reading apps) are checked more strictly. If your app can be reached from the internet, remove the ones made so far and add new ones.
+- Signing in is steadier when many wrong passwords arrive at once: they are checked two at a time and all of them count for the pause after too many attempts, for reading apps too.
+- Users without administrator rights no longer see names from switched-off libraries and from the Dump (series, publishers, authors, universes, story arcs) in lists and suggestions, and such items no longer show in reading plans, in the catalog of the reading apps or as the item read now.
+- When a password is changed, the app says how many keys of reading apps and AI clients keep working, and "Remove them too" removes them. This is in My account and in Admin → Users → "Set password".
+- A password has at most 256 characters, as many as the sign-in form takes. A longer one could be set before, and then nobody could sign in with it.
+- User names: "Żaneta" and "żaneta" are the same name now, as "Anna" and "anna" always were, in reading apps too. A name made of spaces is refused.
+- Importing highlights: a very large file no longer holds up the app, and a damaged one gets a message instead of an error. A note from a Kindle is joined to the right highlight when several notes stand together.
+- Saved articles: a page with very long or damaged code no longer holds up the app, and a site that answers extremely slowly is given up when its time is over.
+- Saved articles: at most 20 of one user's pages wait to be saved, and none is taken when the data disk has less than 1 GB free. At most 20 of one user's books wait to be sent to a Kindle.
+- KOReader sync: a device that asks about a book your library does not have no longer makes other saving wait.
+- When a file cannot be read, the reader shows the reason without the server's folders. The full message is in the log.
+
 ## 1.15 (2026-12-24)
 
 ### Fixes
