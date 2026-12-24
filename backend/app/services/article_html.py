@@ -161,6 +161,8 @@ def decode_html(data: bytes, charset: str | None = None) -> str:
     none of them fits every byte: the first of them, bytes that do not decode become U+FFFD)."""
     if data.startswith(b"\xef\xbb\xbf"):
         return data[3:].decode("utf-8", errors="replace")
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", errors="replace")
     candidates = [charset] if charset else []
     m = re.search(rb"""<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_.:-]{2,40})""", data[:4096], re.I)
     if m:

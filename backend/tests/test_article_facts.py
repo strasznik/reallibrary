@@ -196,7 +196,7 @@ def test_long_addresses_and_lists_take_no_long_time():
     ("髙橋".encode("cp932"), "Shift_JIS", "髙橋"),
     (b"caf\xe9 \x81", "windows-1250", "café �"),  # one bad byte: the rest is still read
     (b"caf\xe9", "hex", "caf\ufffd"), (b"caf\xe9", "idna", "caf\ufffd"), (b"caf\xe9", "a\0b", "caf\ufffd"),  # no charsets of a text
-    (b"\xef\xbb\xbfplain", "iso-8859-1", "plain"),
+    (b"\xef\xbb\xbfplain", "iso-8859-1", "plain"), ("Żuraw".encode("utf-16"), "utf-8", "Żuraw"),
 ])
 def test_bytes_of_a_page(data, charset, text):
     assert ah.decode_html(data, charset) == text
