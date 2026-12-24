@@ -3,6 +3,7 @@ incremental, never the Dump or a trashed book, scanned PDFs left out."""
 
 import os
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -279,3 +280,68 @@ def test_an_oversized_package_member_is_not_read(tmp_path, monkeypatch, member):
         with pytest.raises(BookError):
             fulltext.read_epub(packed)
     assert member not in seen
+
+
+def test_a_book_whose_disk_is_away_is_read_when_it_is_back(libs):  # noqa: F811
+    with session_scope() as db:
+        epub = _epub(db, libs, "Away Epub", ["Rozdział o niebieskim termosie."])
+        pdf = import_file(db, bookfiles.make_text_pdf(Path(_lib(db, libs).path) / "Search Author" / "Away Pdf"
+                                                      / "Away Pdf.pdf", ["A chapter about the crimson teapot"]))
+        db.commit()
+        ids, paths, root = {epub.id, pdf.id}, {epub.path, pdf.path}, Path(epub.path).parents[2]
+    unplugged = root.rename(root.with_name("Books unplugged"))
+    ctx = Ctx()
+    try:
+        message = fulltext.run(ctx, {})
+    finally:
+        unplugged.rename(root)
+    assert "not on the disk now, tried again later: " in message and "failed" not in message
+    assert not ids & {f["id"] for f in getattr(ctx, "failed", [])}
+    with session_scope() as db:
+        for cid in ids:
+            assert db.get(Comic, cid).read_stamp is None, "a file nobody read is not on Unreadable files"
+        assert ids <= {t.comic_id for t in fulltext.pending(db)[0]}
+    assert all(fulltext._away[p] for p in paths)
+    _run()
+    assert not paths & set(fulltext._away)
+    assert epub.id in _ids(_hits("termosie")) and pdf.id in _ids(_hits("teapot"))
+
+
+def test_a_disk_that_stays_away_is_not_a_job_every_few_minutes(libs, monkeypatch):  # noqa: F811
+    queued = []
+    monkeypatch.setattr(jobs, "enqueue", lambda job_type, *a, **kw: queued.append(job_type))
+    waiting = fulltext.Target(1, 1, "/shelf/Away Again.epub", ".epub", "1:1:/shelf/Away Again.epub")
+    monkeypatch.setattr(fulltext, "pending", lambda db: ([waiting], []))
+    monkeypatch.setattr(fulltext, "_old_rows", lambda: False)
+    monkeypatch.setitem(fulltext._away, waiting.path, time.monotonic())
+    fulltext.queue_if_due()
+    assert queued == []
+    monkeypatch.setitem(fulltext._away, waiting.path, time.monotonic() - fulltext.AWAY_PAUSE - 1)
+    fulltext.queue_if_due()
+    assert queued == ["fulltext_index"]
+
+
+def test_books_noted_as_failed_while_their_disk_was_away_are_read_again(libs):  # noqa: F811
+    from app import migrations
+    from app.db import get_engine
+
+    with session_scope() as db:
+        away = _epub(db, libs, "Once Away", ["Opowieść o srebrnym kompasie."])
+        broken = _epub(db, libs, "Really Broken", ["Nic."])
+        noted = _epub(db, libs, "Once Noted", ["Opowieść o miedzianym czajniku."])
+        for book, why in ((away, f"Cannot open EPUB: [Errno 2] No such file or directory: '{away.path}'"),
+                          (broken, "Cannot open EPUB: File is not a zip file")):
+            book.read_stamp, book.read_where, book.read_message = "1:1", "fulltext", why
+        db.commit()
+        away_id, broken_id, noted_id = away.id, broken.id, noted.id
+        target = fulltext.candidates(db)[noted_id]
+    fulltext.record_failure(target, FileNotFoundError(2, "No such file or directory", target.path))
+    fulltext.reset_for_tests()  # the next start of the app
+    with get_engine().begin() as conn:
+        migrations._never_unreadable(conn)
+    with session_scope() as db:
+        assert db.get(Comic, away_id).read_message is None and db.get(Comic, away_id).read_where is None
+        assert db.get(Comic, broken_id).read_stamp == "1:1"
+        assert {away_id, noted_id} <= {t.comic_id for t in fulltext.pending(db)[0]}
+        db.get(Comic, broken_id).trashed = True
+        db.commit()

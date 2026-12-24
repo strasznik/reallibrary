@@ -126,6 +126,13 @@ def preflight(db: Session, job: Job, only_failed: bool = False) -> dict:
                 out["skipped"].append({"id": p, "reason": "No longer in the inbox (saved or taken away)"})
         out["params"]["paths"] = ok
         out["items"] = len(ok)
+    elif job.type == "article_fetch" and params.get("incoming"):
+        # the page the browser sent is kept after a save that failed; the address alone gives another page
+        from .articles import PAGE_NOT_KEPT, incoming_page
+
+        if (page := incoming_page(params["incoming"])) is None or not page.is_file():
+            out["skipped"].append({"id": 0, "reason": PAGE_NOT_KEPT})
+            out["items"] = 0
     elif job.type == "trash_comics":
         # 0.45: never trash again what is in the trash or what changed since the job started (a comic restored
         # from the trash meanwhile is "changed": the user brought it back)

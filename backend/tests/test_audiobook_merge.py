@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select
 
 from app.db import session_scope
-from app.models import Audiobook, AudioProgress
+from app.models import Audiobook, AudioProgress, User
 from app.services import audiobook_merge, audiobooks
 from tests.test_audiobooks import _admin, _audio_lib, _dump, _row, _scan
 from tests.test_file_safety_0_26 import H
@@ -396,6 +396,68 @@ def test_split_back_after_a_move_puts_every_part_where_it_was(libs):  # noqa: F8
         assert [r.path for r in rows] == [str(p[k]) for k in ("a", "b", "loose")]
         assert rows[2].is_folder is False and rows[2].track_count == 1
     assert not list(audiobooks.pending_moves())
+
+
+class Died(BaseException):
+    """The process is gone: nothing after this line runs."""
+
+
+def _die(patch, when: str) -> None:
+    """The app dies while the files are read, or right after the commit: no undo, no clean-up."""
+    from app.services import atomic
+
+    def die(*_args, **_kwargs):
+        patch.setattr(audiobooks.Move, "undo", lambda self: None)
+        patch.setattr(Path, "unlink", lambda self, missing_ok=False: None)
+        patch.setattr(atomic, "write_bytes", lambda *a, **k: None)
+        raise Died
+    patch.setattr(*((audiobooks, "apply_read") if when == "before the commit" else (audiobooks.Move, "finish")), die)
+
+
+@pytest.mark.parametrize("place", ["in place", "moved"])
+@pytest.mark.parametrize("when", ["before the commit", "after the commit"])
+@pytest.mark.parametrize("step", ["merge", "split"])
+def test_an_app_that_dies_leaves_one_or_all_parts_never_both(libs, monkeypatch, step, when, place):  # noqa: F811
+    series = f"Zdied {step} {when} {place}"
+    with session_scope() as db:
+        dump = _dump(db)
+        parent = _saga(Path(dump.path), counts=(1, 2), series=series)
+        parts = [parent / "1", parent / "2"]
+        if place == "moved":
+            parts[1] = Path(dump.path) / "Audiobooks" / f"{series} - Tom II"
+            (parent / "2").rename(parts[1])
+        _scan(db, dump)
+        ids = [_row(db, p).id for p in parts]
+        user = db.scalar(select(User).order_by(User.id))
+        db.add(AudioProgress(user_id=user.id, audiobook_id=ids[1], track=1, position=0.2))
+        db.commit()
+        if step == "split":
+            audiobook_merge.merge(db, ids, title=f"{series} whole")
+        with monkeypatch.context() as patch, pytest.raises(Died):
+            _die(patch, when)
+            if step == "merge":
+                audiobook_merge.merge(db, ids, title=f"{series} whole")
+            else:
+                audiobook_merge.split(db, db.get(Audiobook, ids[0]))
+        db.rollback()
+        db.expire_all()
+        audiobooks.recover_moves(db)  # the next start
+        _scan(db, dump)
+        mine = [a for a in db.scalars(select(Audiobook)) if series in a.path]
+        assert not any(a.missing for a in mine)
+        at = {p.user_id: (p.audiobook_id, db.get(Audiobook, p.audiobook_id).tracks[p.track].rel_path, p.position)
+              for p in db.scalars(select(AudioProgress).where(AudioProgress.audiobook_id.in_([a.id for a in mine])))}
+        if (step == "merge") == (when == "after the commit"):
+            assert [a.id for a in mine] == [ids[0]] and mine[0].parts_json
+            assert at == {user.id: (ids[0], f"{parts[1].name}/02.mp3", 0.2)}
+        else:
+            assert {a.path for a in mine} == {str(p) for p in parts} and not any(a.parts_json for a in mine)
+            second = next(a for a in mine if a.path == str(parts[1]))
+            assert at == {user.id: (second.id, "02.mp3", 0.2)}
+        assert not audiobooks.pending_moves()
+        for a in mine:
+            db.delete(a)
+        db.commit()
 
 
 def test_split_is_refused_outside_the_dump_and_for_a_plain_audiobook(libs):  # noqa: F811

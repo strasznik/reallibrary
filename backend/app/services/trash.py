@@ -22,7 +22,8 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, locks, settings_store
 from ..config import get_config
-from ..models import Comic, Library, OrganizeItem, ReadProgress, TrashItem, User, utcnow
+from ..models import (KIND_ARTICLE, KIND_AUDIOBOOK, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Article, Audiobook, Comic, Library,
+                      OrganizeItem, Podcast, ReadProgress, TrashItem, User, VideoCourse, WatchVideo, utcnow)
 from . import dump_cache, pages, safe_move, sidecar
 from .library import cleanup_empty_series
 
@@ -730,6 +731,88 @@ def _restore_item(db: Session, item: TrashItem, commit: bool) -> Comic | None:
                  item=item_id)
     _remove_empty_dirs(src.parent, settings_store.trash_dir(db))
     return comic
+
+
+NO_LIBRARY_FOR_IT = ("The library it was in is no longer in the app, or its folder is not there: "
+                     "add it again in Admin → Libraries, then restore this")
+
+
+def media_row(db: Session, item: TrashItem):
+    """The row of the audiobook, course, podcast, article or saved video in the trash; None when it is gone (its
+    library was removed from the app). Ids come back: a row that does not say it lies in this trash place is another
+    one's."""
+    model, _kind, row_id = _media_of(item)
+    row = db.get(model, row_id)
+    if row is None or not row.trashed:
+        return None
+    at_home = row.path == item.trash_path or (item.video_id is not None and Path(row.path).parent == Path(item.trash_path))
+    return row if at_home else None
+
+
+def owner_gone(db: Session, item: TrashItem) -> bool:
+    """The audiobook, course, ... the item names (or is a part of) is no longer in the app: nothing under that id, or
+    one added after the item went to the trash."""
+    if (of := _media_of(item)) is None:
+        return False
+    row = db.get(of[0], of[2])
+    return row is None or bool(item.trashed_at and row.added_at > item.trashed_at)
+
+
+def _media_of(item: TrashItem) -> tuple | None:
+    """(model, kind of its library, row id) of an item that is an audiobook, a course, a podcast, ..."""
+    for model, kind, row_id in ((Audiobook, KIND_AUDIOBOOK, item.audiobook_id), (VideoCourse, KIND_VIDEO, item.video_id),
+                                (Podcast, KIND_PODCAST, item.podcast_id), (Article, KIND_ARTICLE, item.article_id),
+                                (WatchVideo, KIND_WATCH, item.watch_id)):
+        if row_id:
+            return model, kind, row_id
+    return None
+
+
+def put_files_back(db: Session, item: TrashItem) -> None:
+    """A trashed audiobook, course, podcast, article or saved video whose row is gone (``media_row``): its files go
+    back where they were and a scan makes a new row of them. Only into a library of its kind that is there: anywhere
+    else nobody would find them again. Commits."""
+    from . import audiobooks
+    from .scanner import library_for_path
+
+    model, kind, _row_id = _media_of(item)
+    src, dest = Path(item.trash_path), Path(item.original_path)
+    if not src.exists():
+        raise FileNotFoundError(f"No longer in the trash: {src}")
+    library = library_for_path(list(db.scalars(select(Library))), dest)
+    if library is None or not (library.is_dump or library.kind == kind) or not Path(library.path).is_dir():
+        raise ValueError(NO_LIBRARY_FOR_IT)
+
+    def taken(path: Path) -> bool:
+        return db.scalar(select(model.id).where(model.path == str(path)).limit(1)) is not None
+
+    whole = json.loads(item.snapshot_json or "{}").get("whole", True)
+    others = [p for p in map(Path, db.scalars(select(TrashItem.trash_path).where(TrashItem.id != item.id)))
+              if audiobooks._inside(p, src)]
+    if src.is_file():
+        move = audiobooks.move_single(src, dest, db=db)
+    elif whole and not others:
+        move = audiobooks.move_folder(src, dest, db=db, kind=kind, taken=taken)
+    else:
+        files = [f for f in audiobooks._listed_files(db, item)
+                 if not any(f == o or audiobooks._inside(f, o) for o in others)]
+        move = audiobooks.move_folder(src, dest, db=db, files=files, merge=True, kind=kind, taken=taken)
+    iostats.record("file_move")
+    move.finish()  # before the commit: no row will tell a start after a crash that this move was meant to stay
+    try:
+        cover_file(item.id).unlink(missing_ok=True)
+        db.delete(item)
+        db.commit()
+    except BaseException:
+        db.rollback()
+        move.undo()
+        raise
+    if src.is_dir():
+        audiobooks._prune(src)
+    audit.record("restore", None, src.name, src, move.target)
+    from ..jobs import enqueue
+
+    enqueue("scan_paths", {"paths": [str(move.target)]})
 
 
 HIDDEN_GONE = "The file is no longer in its folder (moved or deleted outside the app): nothing to show again"

@@ -157,15 +157,17 @@ export default function WatchLaterPage() {
       {deleting && (
         <Confirm
           title={t("Delete the video")}
-          confirmLabel={v.path || v.status === "ready" ? "Move to trash" : "Remove"}
+          confirmLabel={!v.missing && (v.path || v.status === "ready") ? "Move to trash" : "Remove"}
           danger
           onClose={() => setDeleting(false)}
-          text={v.status === "ready"
+          text={v.missing
+            ? <p>{t("“{title}” is no longer on disk: it is removed from the list.", { title: v.title })}</p>
+            : v.status === "ready"
             ? <><p>{t("“{title}” goes to the trash with its subtitles, its summary and its notes.", { title: v.title })}</p><TrashNote /></>
             : <p>{t("“{title}” was not downloaded: it is removed from the list.", { title: v.title })}</p>}
           onConfirm={async () => {
-            await watchApi.remove(v.id);
-            toast(v.status === "ready" ? t("Moved to the trash") : t("Removed"), "success");
+            const { trash_id } = await watchApi.remove(v.id);
+            toast(trash_id ? t("Moved to the trash") : t("Removed"), "success");
             void qc.invalidateQueries({ queryKey: ["watch-later"] });
             void qc.invalidateQueries({ queryKey: ["libraries"] });
             navigate(`/library/${v.library_id}`, { replace: true });

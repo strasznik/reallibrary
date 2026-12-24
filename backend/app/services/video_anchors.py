@@ -1,15 +1,20 @@
 """Which folders of a video library are courses already, so that a scan never takes one apart (services/videos.py
 ``_walk`` guesses courses from folder names only where nobody decided yet).
 
-* An anchor (``prepare``) is the path of a course with something of a user's on it: a typed or accepted field (any
-  lock), watching progress, a place in the queue or the favourites, a decided book link. Such a folder is exactly one
-  course at every scan, and a folder around it never is one. A course that is missing (a disk that was away) keeps its
+* An anchor (``prepare``) is the path of a course with something of a user's on it. Such a folder is exactly one course
+  at every scan, and a folder around it never is one: another cut would leave all of it on a row nobody sees. What
+  counts, in the row (``_edited``): a typed or accepted field, a lesson's own title, a chosen order, cover or subtitle
+  language (any lock), a category, a description. In other tables (``_used``): watching progress, a place in the queue
+  or the favourites, a decided book link, own notes, confirmed YouTube videos, subtitles the app made or is making, a
+  lesson or attachment in the trash or hidden, an applied correction. What does not, because the app makes it again by
+  itself and nobody decided it: the lessons read from the disk, frame thumbnails, a book link or a category that is only
+  suggested, finished jobs, a correction that was refused. A course that is missing (a disk that was away) keeps its
   place too, unless other courses were made from its files meanwhile.
 * A course an earlier scan took apart is put together again (``_reunite``): the accepted course is missing and the
   courses below its folder hold exactly its files. It lives again with its category, locks, order and progress, and
   takes over what the parts got since: progress, subtitles the app made, lengths. Only on exact evidence: the same
-  files with the same sizes, still on disk; no part was edited, linked, queued or matched, has something in the trash
-  or a subtitle job at work, or newer progress on a lesson the course has progress on. Else everything stays as it is
+  files with the same sizes, still on disk; no part was edited, linked, queued or matched, has notes, something in the
+  trash or a subtitle job at work, or newer progress on a lesson the course has progress on. Else everything stays as it is
   (the parts count as anchors) and the log says why, once. Files on disk are never touched."""
 
 from __future__ import annotations
@@ -25,8 +30,8 @@ from sqlalchemy.orm import Session
 
 from .. import audit
 from ..config import get_config
-from ..models import (Favorite, Library, QueueItem, TrashItem, VideoCourse, VideoLink, VideoProgress,
-                      VideoSubtitleFile, VideoYoutubeMatch, utcnow)
+from ..models import (Correction, Favorite, Job, Library, OwnPlace, QueueItem, TrashItem, VideoCourse, VideoLink,
+                      VideoProgress, VideoSubtitleFile, VideoYoutubeMatch, utcnow)
 
 log = logging.getLogger(__name__)
 
@@ -36,15 +41,13 @@ _told: set[tuple[int, str]] = set()  # (course, reason) logged already
 def prepare(db: Session, library: Library) -> set[str]:
     """The paths of the library that stay one course each. Puts courses together that an earlier scan took apart;
     commits."""
-    from .videos import locked
-
     rows = list(db.scalars(select(VideoCourse).where(VideoCourse.library_id == library.id,
                                                      VideoCourse.trashed.is_(False)).order_by(VideoCourse.path)))
     used = _used(db)
     live = {c.path: c for c in rows if not c.missing}
-    anchors = {path for path, c in live.items() if locked(c) or c.id in used}
+    anchors = {path for path, c in live.items() if _edited(c) or c.id in used}
     for c in rows:
-        accepted = bool(locked(c))
+        accepted = _edited(c)
         if not c.missing or not (accepted or c.id in used):
             continue
         parts = [p for path, p in live.items() if path.startswith(c.path + "/")]
@@ -73,15 +76,46 @@ def prepare(db: Session, library: Library) -> set[str]:
     return anchors
 
 
+def _edited(c: VideoCourse) -> bool:
+    """The row itself holds something of a user's. Older versions wrote a category and a description without a lock."""
+    from .videos import locked
+
+    return bool(locked(c) or c.category or c.description)
+
+
 def _used(db: Session) -> set[int]:
-    """The courses with progress, a place on a list, or a decided book link."""
+    """The courses other tables hold something of a user's for."""
+    out = _decided(db) | _trashed_parts(db) | _at_work(db)
+    for column in (VideoProgress.course_id, VideoSubtitleFile.course_id):  # what ``_reunite`` can carry over
+        out.update(db.scalars(select(column).distinct()))
+    return out
+
+
+def _decided(db: Session) -> set[int]:
+    """The courses with a place on a list, a decided book link, notes, YouTube videos, an applied correction."""
+    from .own_files import KIND_VIDEO
     from .video_links import SUGGESTED
 
     out: set[int] = set()
-    for q in (select(VideoProgress.course_id), select(QueueItem.course_id), select(Favorite.course_id),
-              select(VideoLink.course_id).where(VideoLink.status != SUGGESTED)):
+    for q in (select(QueueItem.course_id), select(Favorite.course_id), select(VideoYoutubeMatch.course_id),
+              select(VideoLink.course_id).where(VideoLink.status != SUGGESTED),
+              select(OwnPlace.entity_id).where(OwnPlace.kind == KIND_VIDEO),
+              select(Correction.entity_id).where(Correction.entity == "course", Correction.status == "applied")):
         out.update(i for i in db.scalars(q.distinct()) if i is not None)
     return out
+
+
+def _trashed_parts(db: Session) -> set[int]:
+    """The courses with a lesson or an attachment in the trash, or hidden."""
+    return set(db.scalars(select(TrashItem.video_id).where(TrashItem.video_id.is_not(None)).distinct()))
+
+
+def _at_work(db: Session) -> set[int]:
+    """The courses a subtitle job is queued or running for."""
+    from .video_subtitles import JOBS
+
+    waiting = db.scalars(select(Job.params_json).where(Job.type.in_(JOBS), Job.status.in_(("queued", "running"))))
+    return {i for params in waiting if isinstance(i := _json(params).get("course_id"), int)}
 
 
 def _prefix(whole: VideoCourse, part: VideoCourse) -> str:
@@ -163,10 +197,6 @@ def _json(text: str | None) -> dict:
 def _not_exact(db: Session, whole: VideoCourse, parts: list[VideoCourse], before: dict[int, str],
                progress: dict[tuple[int, str], VideoProgress], moved: list[VideoProgress]) -> str | None:
     """Why ``parts`` are not surely the parts of ``whole`` with nothing of a user's own on them."""
-    from .video_links import SUGGESTED
-    from .video_subtitles import active_job
-    from .videos import locked
-
     files = {x.rel_path: x.size for x in whole.lessons}
     found = [(before[p.id] + x.rel_path, x.size) for p in parts for x in p.lessons]
     if not whole.is_folder or not files or dict(found) != files or len(found) != len(files):
@@ -176,15 +206,12 @@ def _not_exact(db: Session, whole: VideoCourse, parts: list[VideoCourse], before
             return "the files changed on disk"
     except OSError:
         return "files are missing on disk"
-    ids = [p.id for p in parts]
-    decided = select(VideoLink.id).where(VideoLink.course_id.in_(ids), VideoLink.status != SUGGESTED)
-    if any(locked(p) or p.category or p.description for p in parts) or db.scalar(decided.limit(1)) is not None or any(
-            db.scalar(select(model.id).where(model.course_id.in_(ids)).limit(1)) is not None
-            for model in (QueueItem, Favorite, VideoYoutubeMatch)):
-        return "one of them was edited, linked, queued or matched"
-    if db.scalar(select(TrashItem.id).where(TrashItem.video_id.in_(ids)).limit(1)) is not None:
+    ids = {p.id for p in parts}
+    if any(_edited(p) for p in parts) or ids & _decided(db):
+        return "one of them was edited, linked, queued or matched, or has notes"
+    if ids & _trashed_parts(db):
         return "something of them is in the trash"
-    if any(active_job(db, i) is not None for i in ids):
+    if ids & _at_work(db):
         return "a subtitle job is at work on one of them"
     for x in moved:
         old = progress.get((x.user_id, before[x.course_id] + x.rel_path))

@@ -248,7 +248,8 @@ Books:
   not in backups), text folded so snippets highlight the original. Never "rebuild" it from its content table. Words a
   PDF breaks at the end of a line are joined; Japanese and Chinese text gets an invisible break around every character.
   A change of the stored text raises `TEXT_VERSION` (the index renews its rows itself), a change of the tables
-  `SCHEMA_VERSION` (every book is read again).
+  `SCHEMA_VERSION` (every book is read again). A book that is not on the disk now is no failure and no unreadable file:
+  nothing is stored about it and it is asked again after `AWAY_PAUSE`.
 - `services/send_reader.py` - "Send to Kindle" through the admin's SMTP server; "Download for Kobo" via kepubify;
   calibre's `ebook-convert` only when it is on PATH. `services/highlights.py` + `highlight_parsers.py` - highlights
   from KOReader and Kindle "My Clippings" (a data-only Lua reader, nothing executed).
@@ -274,7 +275,9 @@ Audiobooks, videos, magazines, notes:
   `AudioProgress`. A unit owns only its own files; moves are journaled in `<data>/audiobook-moves` until the commit
   and finished or undone at start (`recover_moves`). A journal goes only when every file is at its end: while the
   library is not mounted it waits (the next scan tries again, `retry_moves`), and after `KEPT_STARTS` starts that could
-  not settle it, it goes to `<data>/moves-set-aside` and the files are listed in Diagnostics. A move is refused while files are still being copied. Streams via
+  not settle it, it goes to `<data>/moves-set-aside` and the files are listed in Diagnostics. A move is refused while
+  files are still being copied. The parts file of a merge is in the journal of its move too (`Move.made` / `drop`): it
+  is on the disk only when the database holds the merged audiobook. Streams via
   the session or signed URLs (`_audio_url_secret`, "Open in player" M3U). `audiobook_covers.py` (a picture file next
   to the audiobook from a linked book or online catalogues, only on a title + author match; off by default),
   `audiobook_merge.py` (parts of one audiobook via a `.audiobook-parts.json` marker), `audiobook_series.py`,
@@ -289,7 +292,7 @@ Audiobooks, videos, magazines, notes:
   lesson; "watched" only on the user's answer; signed URLs for players and the attachment folder (HTML/SVG
   attachments served sandboxed). `video_names.py` (chapters, lesson titles, their order, author and title of a Dump
   course, all from names; words in `app/data/video_words.json`), `video_sub_files.py` (which subtitle file belongs to
-  which lesson), `video_anchors.py` (a course the user accepted, edited, watched or listed is one course at every scan;
+  which lesson), `video_anchors.py` (a course with anything of a user's on it is one course at every scan;
   one an older version took apart is put together again only on exact evidence). A change of these rules raises
   `videos.READ_RULES`: the next scan reads every course once more; stored titles and authors stay and are proposed in
   the corrections review (`video_corrections.py`). A lesson's own title (`lesson_titles_json`, lock `lesson_titles`)
@@ -301,6 +304,13 @@ Audiobooks, videos, magazines, notes:
   captions above machine translations), `video_thumbs.py` (frame covers and lesson thumbnails by ffmpeg on the media
   lane, never inside a scan), `video_categories.py` + `video_category_ai.py` (categories from the admin's list; the AI
   only proposes).
+- Shared by the scans of these kinds: `out_of_sight.py` (what a scan could not look at - no permission, an I/O error -
+  is unknown, not gone: a row with a file there stays as it is, nothing new is made beside it) and `moved_rows.py` (a
+  course or podcast moved or renamed outside the app keeps its row on the evidence of its files; the Dump takes a row
+  out of a library only when the library is there and the files are gone from it) and `scan_area.py` (the watcher's
+  changes: only the top folders they lie in are looked at, and only rows there can go missing; the scheduled scan looks
+  at everything). "Still being copied" is one question for all kinds: `scanner.changed_lately` /
+  `still_being_written`.
 - `services/podcasts.py` + `api/podcasts.py` - library kind `podcast` (optional), intake `Dump/Podcasts`, rows
   `Podcast`/`PodcastEpisode`/`PodcastProgress`/`PodcastView`/`PodcastExtract`. ONE FOLDER = ONE PODCAST: the audio
   files (the audiobooks' `AUDIO_EXTS`) and video files (the video courses' `VIDEO_EXTS`) directly in a folder are its
@@ -345,7 +355,8 @@ Audiobooks, videos, magazines, notes:
   again; a picture with a web address becomes a link: the reader never loads anything from another site).
   `services/mhtml.py` reads and writes MHTML with the standard library. Saving a page (`POST /api/articles`, the
   bookmarklet's `POST /api/articles/capture` with the page the browser shows, a `BIG_BODIES` entry of 9 MB, the page
-  kept in `<data>/articles/incoming/` for the job) runs the job `article_fetch` (media lane, the user's tier, never
+  kept in `<data>/articles/incoming/` until it is saved: a retry reads it again and never fetches the address instead,
+  which may show a sign-in page) runs the job `article_fetch` (media lane, the user's tier, never
   resumed by itself, not `FILE_CHANGING`: it only adds a folder): `save_page` fetches through
   `services/net_fetch.py` (the SSRF guard: http/https, every DNS answer public, the connection to the checked IP with
   the name in `Host` and as the TLS server name, redirects (and a `<meta>` refresh of at most 10 s) followed by hand
@@ -369,7 +380,9 @@ Audiobooks, videos, magazines, notes:
   pictures and style sheets from its own parts; or downloaded. The list and the detail read the database only
   (`test_v0_70_browse_no_disk.py`); the text is read when an article is opened. Delete = the trash (the folder moves
   through `audiobooks.move_folder` with the journal kind `article`); only an admin or the person who saved it renames
-  or deletes; notes are the admins' like every own file.
+  or deletes; notes are the admins' like every own file. An article whose folder is gone from the disk leaves the
+  lists at the next scan and comes back with its read states when the folder does; Delete then removes the row
+  (`forget`, only while the library itself is there). Saved videos the same.
 - `services/watch_later.py` + `api/watch_later.py` - EXPERIMENTAL library kind `watch_later` (optional, one per
   install, always managed; the setup wizard asks an experimental yes/no question with a warning, Admin → Libraries can
   add it and that switches `watch_later_download` on), rows `WatchVideo` / `WatchState` (position and watched per

@@ -677,12 +677,20 @@ def _orphan(row: OwnPlace) -> None:
 
 
 def orphan_entities(session: Session, objs) -> None:
-    """``before_flush`` (models): Comic / Series / VideoCourse / Article rows being deleted orphan their places."""
-    from ..models import Article, WatchVideo
+    """``before_flush`` (models): Comic / Series / VideoCourse / Article rows being deleted orphan their places, and so
+    does a library for the rows that go with it."""
+    from ..models import Article, Library, WatchVideo
 
     keys = []
     for obj in objs:
-        if isinstance(obj, VideoCourse):
+        if isinstance(obj, Library):
+            with session.no_autoflush:
+                for kind, model in ((KIND_VIDEO, VideoCourse), (KIND_ITEM, Comic), (KIND_ARTICLE, Article),
+                                    (KIND_WATCH, WatchVideo)):
+                    keys += [(kind, eid) for eid in session.scalars(
+                        select(OwnPlace.entity_id).join(model, model.id == OwnPlace.entity_id)
+                        .where(OwnPlace.kind == kind, model.library_id == obj.id))]
+        elif isinstance(obj, VideoCourse):
             keys.append((KIND_VIDEO, obj.id))
         elif isinstance(obj, Series):
             keys.append((KIND_SERIES, obj.id))

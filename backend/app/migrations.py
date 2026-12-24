@@ -308,6 +308,7 @@ def run(engine: Engine) -> None:
         _dump_indexes(conn)
         _original_mtime(conn)
         _unreadable(conn)
+        _never_unreadable(conn)
         _metadata_order(conn)
         _fill_after_ban(conn)
         _drop_cv_pending_pass(conn)
@@ -378,6 +379,19 @@ def _unreadable(conn) -> None:
 
 
 UNREADABLE_BACKFILL = "_unreadable_backfill_done"
+
+
+def _never_unreadable(conn) -> None:
+    """Books the text index put on "Unreadable files" only because their disk was away leave the list: nobody read
+    them. Finds nothing any more once done (the partial index above holds only the listed rows)."""
+    if "read_where" not in {row[1] for row in conn.execute(text("PRAGMA table_info(comics)"))}:
+        return
+    freed = conn.execute(text(
+        "UPDATE comics SET read_reason = NULL, read_failed_at = NULL, read_tried_at = NULL, read_stamp = NULL,"
+        " read_where = NULL, read_message = NULL WHERE read_stamp IS NOT NULL AND read_where = 'fulltext'"
+        " AND read_message LIKE 'Cannot open EPUB: [Errno 2]%'")).rowcount
+    if freed:
+        log.info("Migration: %d books that were only out of reach are no longer listed as unreadable", freed)
 
 
 def _original_mtime(conn) -> None:

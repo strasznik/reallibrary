@@ -21,6 +21,7 @@ An Articles library is always managed (the app writes every article into it): th
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import io
 import json
@@ -34,7 +35,7 @@ import urllib.parse
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -43,6 +44,8 @@ from sqlalchemy.orm import Session
 from .. import audit, iostats, settings_store
 from ..models import KIND_ARTICLE, LIBRARY_IN_PLACE, Article, ArticleState, Library, TrashItem, User, utcnow
 from . import article_html as ah
+from . import out_of_sight
+from .atomic import temp_name
 
 log = logging.getLogger(__name__)
 
@@ -107,6 +110,7 @@ NO_LIBRARY = "There is no Articles library: an administrator adds one in Admin �
 FETCH_OFF = "Fetching pages is switched off (Admin → Libraries → Articles and YouTube)"
 NOT_YOURS = "Only an administrator or the person who saved it can do this"
 GONE = "The article is not on disk now (missing or in the trash)"
+PAGE_NOT_KEPT = "The page your browser sent is no longer kept here: open it in the browser and save it again"
 
 
 def fetch_allowed(db: Session) -> bool:
@@ -265,6 +269,7 @@ class New:
     mhtml: bytes | None = None  # the MHTML copy of a saved page (written as original.mhtml)
     original: Path | None = None  # a dropped file, moved in under original/<its name>
     assets: tuple[Path, ...] = ()  # pictures next to the dropped file it links: moved with it
+    shared: frozenset[Path] = frozenset()  # those of ``assets`` another waiting note links too: copied, not moved
     asset_root: Path | None = None  # the folder those paths are relative to
     remote_images: int = 0
 
@@ -301,6 +306,9 @@ def _give_back(db: Session, folder: Path, base: Path) -> bool:
 
     try:
         for f in _users_files(folder):
+            there = base / f.relative_to(folder / ORIGINAL_DIR)
+            if there.is_file() and filecmp.cmp(f, there, shallow=False):
+                continue  # only a copy (``New.shared``): the file itself never left
             got = safe_move.move_file(f, base / f.relative_to(folder / ORIGINAL_DIR), db=db)
             log.warning("Article: %s of an unfinished article is back as %s", f.name, got)
     except OSError as exc:
@@ -342,6 +350,9 @@ def file_article(db: Session, library: Library, new: New, stage: Path, pictures:
                 rel = Path(src).relative_to(base)
                 dest = stage / ORIGINAL_DIR / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
+                if src in new.shared:
+                    shutil.copy2(src, dest)
+                    continue
                 before = safe_move.stamp(src)
                 _expect(src)
                 got = safe_move.move_file(src, dest, db=db)
@@ -522,19 +533,27 @@ def _fold(text: str) -> str:
     return " ".join("".join(ch for ch in (text or "").casefold() if ch.isalnum() or ch.isspace()).split())
 
 
+def _local_picture(src: str, base: Path, root: Path) -> Path | None:
+    """The file below ``root`` (the inbox) that a note in ``base`` links as a picture by a relative address."""
+    rel = urllib.parse.unquote(src.split("#", 1)[0].split("?", 1)[0])
+    try:
+        path = (base / rel).resolve()
+        path.relative_to(root.resolve())
+        good = path.suffix.lower() in MOVE_ON_DROP_IMAGE_EXTS and path.is_file()
+    except (ValueError, OSError):
+        return None
+    return path if good else None
+
+
 def _local_resolver(base: Path, root: Path, used: list[Path]) -> ah.Resolver:
-    """Pictures a dropped Markdown file links by a relative address: files below ``root`` (the inbox) only."""
+    """Pictures a dropped Markdown file links by a relative address (``_local_picture``); one that is not there is
+    refused, so the article says how many are missing."""
     def resolve(src: str) -> bytes | None:
-        if ah.is_web(src) or src.lower().startswith(("data:", "mailto:", "//")):
+        if ah.is_web(src):
             return None
-        rel = urllib.parse.unquote(src.split("#", 1)[0].split("?", 1)[0])
-        try:
-            path = (base / rel).resolve()
-            path.relative_to(root.resolve())
-        except (ValueError, OSError):
-            return None
-        if path.suffix.lower() not in MOVE_ON_DROP_IMAGE_EXTS or not path.is_file() or path.is_symlink():
-            return None
+        path = _local_picture(src, base, root)
+        if path is None:
+            raise ah.Refused("no such picture in the inbox")
         if path.stat().st_size > ah.MAX_IMAGE_BYTES:
             raise ah.Refused("too big")
         data = path.read_bytes()
@@ -544,16 +563,70 @@ def _local_resolver(base: Path, root: Path, used: list[Path]) -> ah.Resolver:
     return resolve
 
 
+def _waiting(inbox: Path) -> Iterable[Path]:
+    """The files in the inbox that can become an article."""
+    for dirpath, dirs, names in os.walk(inbox):
+        depth = len(Path(dirpath).relative_to(inbox).parts)
+        dirs[:] = [d for d in dirs if not d.startswith(".") and depth < INBOX_DEPTH]
+        for name in names:
+            p = Path(dirpath) / name
+            if not name.startswith(".") and p.suffix.lower() in DROP_TYPES and not p.is_symlink():
+                yield p
+
+
+# the pictures each waiting note links, with the note's size and date then: read once, not again for every other note
+_LINKS: dict[str, tuple[tuple[int, int], frozenset[Path]]] = {}
+
+
+def _linked_elsewhere(note: Path, inbox: Path) -> set[Path]:
+    """The pictures that another Markdown file waiting in the inbox links."""
+    out: set[Path] = set()
+    seen: dict[str, tuple[tuple[int, int], frozenset[Path]]] = {}
+    for other in _waiting(inbox):
+        if DROP_TYPES[other.suffix.lower()] != "file-md" or other.resolve() == note.resolve():
+            continue
+        try:
+            st = other.stat()
+            stamp, known = (st.st_size, st.st_mtime_ns), _LINKS.get(str(other))
+            if known is None or known[0] != stamp:
+                text = other.read_bytes()[: ah.MAX_MARKDOWN_BYTES].decode("utf-8-sig", errors="replace")
+                known = (stamp, frozenset(p for src in ah.picture_addresses(ah.split_front_matter(text)[1])
+                                          if (p := _local_picture(src, other.parent, inbox)) is not None))
+        except Exception as exc:  # noqa: BLE001 - its own import says what is wrong with it
+            log.debug("Pictures of the waiting note %s not known: %s", other, exc)
+            continue
+        seen[str(other)] = known
+        out |= known[1]
+    _LINKS.clear()
+    _LINKS.update(seen)
+    return out
+
+
 _WIKI_LINK = re.compile(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]")  # "[[Jane Doe]]", "[[people/jane|Jane Doe]]"
 
 
-def _flat(items: list) -> list:
-    return [x for item in items for x in (_flat(item) if isinstance(item, list) else [item])]
+HEADER_VALUES = 200  # how much of a list in a note's header is looked at
+
+
+def _plain(value) -> list:
+    """The texts, numbers and dates of a header field, the lists in it opened. A few lines of YAML can say "ten of
+    those" of a list that says the same of the next one, or name the list itself: never more than ``HEADER_VALUES``."""
+    out, waiting = [], [value]
+    for _ in range(HEADER_VALUES):
+        if not waiting:
+            break
+        item = waiting.pop()
+        if isinstance(item, list):
+            waiting += reversed(item[:HEADER_VALUES])
+        elif isinstance(item, (str, int, float, date)):
+            out.append(item)
+    return out
 
 
 def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
     """A dropped Markdown file: its front matter (title, source / url, author, created / saved, published / date,
-    language), its text, the pictures next to it that it links (copied into the article; the files move with it).
+    language), its text, the pictures next to it that it links (copied into the article; the files move with it, those
+    another waiting note links too with the last of them).
     Pictures with web addresses stay links: a dropped file never makes the server fetch anything."""
     data = path.read_bytes()[: ah.MAX_MARKDOWN_BYTES]
     text = data.decode("utf-8-sig", errors="replace")
@@ -565,13 +638,14 @@ def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
     def field(*names):
         for n in names:
             v = fm.get(n)
-            if isinstance(v, list):
-                v = ", ".join(str(x) for x in _flat(v) if x)
+            values = _plain(v)
+            v = ", ".join(str(x) for x in values if x) if isinstance(v, list) else values[0] if values else None
             if v not in (None, ""):
                 return v
         return None
 
     root = inbox.resolve()
+    assets = tuple(p for p in used if p != path.resolve())
     title = str(field("title") or ah.first_heading(body) or path.stem)
     url = field("source", "url", "link", "original_url", "canonical")
     url = str(url) if url and ah.is_web(str(url)) else None
@@ -586,8 +660,8 @@ def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
                excerpt=str(field("description", "excerpt", "summary") or "")[:1000] or None,
                language=str(lang)[:16] if lang else None, saved_at=min(saved, utcnow()),
                published_at=ah.parse_date(field("published", "date", "pubdate", "published_at")),
-               original=path.resolve(), assets=tuple(p for p in used if p != path.resolve()), asset_root=root,
-               remote_images=remote)
+               original=path.resolve(), assets=assets, asset_root=root, remote_images=remote,
+               shared=frozenset(assets) & _linked_elsewhere(path, inbox) if assets else frozenset())
 
 
 def from_mhtml(path: Path, pictures: ah.Pictures) -> New:
@@ -629,32 +703,6 @@ def import_file(db: Session, library: Library, path: Path, *, user_id: int | Non
 
 # --- scans (listings + stat; a folder's files are read only when they changed) --------------------------------------
 
-def _article_folders(root: Path) -> list[Path]:
-    """The article folders of the library: ``<year>/<article>/`` (and, moved by hand, ``<article>/`` at the top)
-    holding ``article.json``."""
-    from .scanner import SKIP_DIRS
-
-    out: list[Path] = []
-
-    def listing(folder: Path) -> list[os.DirEntry]:
-        try:
-            return [e for e in os.scandir(folder) if e.is_dir(follow_symlinks=False)
-                    and not e.name.startswith(".") and e.name not in SKIP_DIRS]
-        except OSError:
-            return []
-
-    for top in listing(root):
-        if top.name.lower() in INBOX_FOLDERS:
-            continue
-        if os.path.isfile(os.path.join(top.path, JSON_NAME)):
-            out.append(Path(top.path))
-            continue
-        for sub in listing(Path(top.path)):
-            if os.path.isfile(os.path.join(sub.path, JSON_NAME)):
-                out.append(Path(sub.path))
-    return sorted(out)
-
-
 # inbox files whose import failed, with what they were then (size, mtime): asked again only once they change (or after
 # a restart), not at every scan
 _FAILED: dict[str, tuple[int, int]] = {}
@@ -671,20 +719,14 @@ def inbox_files(library: Library) -> tuple[list[Path], list[tuple[Path, os.stat_
     if not inbox.is_dir():
         return ready, busy
     now = time.time()
-    for dirpath, dirs, names in os.walk(inbox):
-        depth = len(Path(dirpath).relative_to(inbox).parts)
-        dirs[:] = [d for d in dirs if not d.startswith(".") and depth < INBOX_DEPTH]
-        for name in names:
-            p = Path(dirpath) / name
-            if name.startswith(".") or p.suffix.lower() not in DROP_TYPES or p.is_symlink():
-                continue
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            if _FAILED.get(str(p)) == (st.st_size, st.st_mtime_ns):
-                continue
-            (busy.append((p, st)) if still_being_written(st, now) else ready.append(p))
+    for p in _waiting(inbox):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if _FAILED.get(str(p)) == (st.st_size, st.st_mtime_ns):
+            continue
+        (busy.append((p, st)) if still_being_written(st, now) else ready.append(p))
     return sorted(ready), busy
 
 
@@ -699,15 +741,20 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
         return stats
     known = {a.path: a for a in db.scalars(select(Article).where(Article.library_id == library.id,
                                                                   Article.trashed.is_(False)))}
-    folders = _article_folders(root)
+    unlisted: set[str] = set()
+    folders = out_of_sight.record_folders(root, JSON_NAME, unlisted, leave=INBOX_FOLDERS)
     live = [a for a in known.values() if not a.missing]
     if not folders and len(live) > 3:  # an empty mount point must not mark every article missing
         log.warning("Articles in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats
+    if unlisted:
+        stats["errors"] += len(unlisted)
+        log.warning("Articles in %s: %d folder(s) could not be read, the articles there stay as they are: %s", root,
+                    len(unlisted), ", ".join(sorted(unlisted)[:5]))
     found = {str(f) for f in folders}
     for path, a in known.items():
-        if path not in found and not a.missing:
+        if path not in found and not a.missing and not out_of_sight.hides(unlisted, path, ()):
             a.missing = True
             stats["missing"] += 1
     db.commit()
@@ -822,6 +869,17 @@ def _files_of(folder: Path) -> list[str]:
     return sorted(Path(d, n).relative_to(folder).as_posix() for d, _ds, ns in os.walk(folder) for n in ns)
 
 
+def forget(db: Session, a: Article) -> None:
+    """An article whose folder is no longer on disk (deleted outside the app) is simply removed. Refused while its
+    library is not there either: then the disk is away, and the article with its read states comes back with it.
+    Commits."""
+    if not out_of_sight.really_gone(Path(a.path), Path(a.library.path)):
+        raise FileNotFoundError(GONE)
+    audit.record("forget", None, a.title, a.path, None, article=a.id)
+    db.delete(a)
+    db.commit()
+
+
 def trash(db: Session, a: Article, reason: str = "manual") -> TrashItem:
     """The article's folder into the trash (its notes inside go with it); the row stays hidden (id and read states
     kept) for a restore. Commits; a failed commit moves the folder back."""
@@ -878,13 +936,15 @@ def _listed_files(item: TrashItem) -> list[Path]:
     return [root / r for r in rels if isinstance(r, str) and ".." not in Path(r).parts and not r.startswith("/")]
 
 
-def restore(db: Session, item: TrashItem) -> Article:
-    """An article back where it was (the row comes back with its id and read states). Commits."""
+def restore(db: Session, item: TrashItem) -> Article | None:
+    """An article back where it was (the row comes back with its id and read states; when the row is gone only the files,
+    and a scan makes a new one). Commits."""
     from .audiobooks import _prune, move_folder
+    from .trash import media_row, put_files_back
 
-    a = db.get(Article, item.article_id) if item.article_id else None
-    if a is None or not a.trashed or a.path != item.trash_path:
-        raise ValueError("The article's record is gone")
+    a = media_row(db, item)
+    if a is None:
+        return put_files_back(db, item)
     src = Path(item.trash_path)
     if not src.is_dir():
         raise FileNotFoundError(f"No longer in the trash: {src}")
@@ -1055,7 +1115,7 @@ SAVE_SECONDS = 180  # one saving, the page and every picture
 PICTURE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
                  ".avif": "image/avif", ".svg": "image/svg+xml"}
 INCOMING = "incoming"  # <data>/articles/incoming: the page a bookmarklet sent, until its job has saved it
-INCOMING_DAYS = 2
+INCOMING_DAYS = 2  # after a save that failed the page waits this long for "Retry"
 
 
 def incoming_dir() -> Path:
@@ -1071,7 +1131,7 @@ def keep_incoming(html: str) -> str:
     folder = incoming_dir()
     folder.mkdir(parents=True, exist_ok=True)
     now = time.time()
-    for old in folder.glob("*.html"):  # left by a job that never ran
+    for old in folder.glob("*.html"):  # left by a job that never ran or failed
         try:
             if now - old.stat().st_mtime > INCOMING_DAYS * 86400:
                 old.unlink()
@@ -1082,7 +1142,7 @@ def keep_incoming(html: str) -> str:
     return name
 
 
-def _incoming(name: str | None) -> Path | None:
+def incoming_page(name: str | None) -> Path | None:
     if not name or "/" in name or "\\" in name or not name.endswith(".html"):
         return None
     return incoming_dir() / name
@@ -1169,7 +1229,7 @@ def store_pictures(db: Session, a: Article, *, fetcher=None) -> tuple[int, int]:
         fetcher = net_fetch.Fetcher(deadline=time.monotonic() + SAVE_SECONDS)
     try:
         _expect(folder / IMAGES, folder / MD_NAME, folder / JSON_NAME)
-        html, remote = ah.localize(ah.markdown_html(body), pictures, _web_resolver(fetcher, {}, a.url))
+        html, remote = ah.localize(ah.markdown_html(body), pictures, _web_resolver(fetcher, {}, a.url), stored=True)
     finally:
         if own:
             fetcher.close()
@@ -1207,13 +1267,13 @@ def run_fetch(db: Session, ctx, params: dict) -> str:
     if library is None:
         raise ValueError(NO_LIBRARY)
     url = str(params.get("url") or "")
-    incoming = _incoming(params.get("incoming"))
+    incoming = incoming_page(params.get("incoming"))
     html = None
     if incoming is not None:
         try:
             html = incoming.read_text(encoding="utf-8")
-        except OSError:
-            html = None  # gone (a retry after a success): the address alone
+        except FileNotFoundError:  # saved already, or too old. Never the address instead: the server gets another
+            raise ValueError(PAGE_NOT_KEPT) from None  # page than the browser showed (a login page, a paywall)
     ctx.update(total=1, progress=0, message=ah.site_of(url) or url[:80])
     try:
         a = save_page(db, library, url, html=html, title=params.get("title"),
@@ -1221,9 +1281,8 @@ def run_fetch(db: Session, ctx, params: dict) -> str:
     except (net_fetch.Refused, net_fetch.FetchError, ValueError, OSError) as exc:
         log.warning("Article from %s not saved: %s", ah.site_of(url) or "an address", exc)
         raise
-    finally:
-        if incoming is not None:
-            incoming.unlink(missing_ok=True)
+    if incoming is not None:
+        incoming.unlink(missing_ok=True)
     ctx.update(progress=1)
     log.info("Article saved: %s (id %s, %s, %d pictures)", a.title, a.id, a.site or "-", a.image_count)
     return f"Saved: {a.title}"
@@ -1320,10 +1379,14 @@ def epub_for(db: Session, a: Article) -> Path:
                 year=a.published_at.year if a.published_at else None, description=a.excerpt,
                 identifier=f"urn:uuid:{a.uid}")
     folder.mkdir(parents=True, exist_ok=True)
-    tmp = folder / f".{a.id}-{stamp}.epub"
-    write_epub(tmp, Document(blocks=blocks, notes=[], stats={}), meta, extra_pictures=pictures,
-               generator=EPUB_GENERATOR, modified=a.saved_at)
-    os.replace(tmp, path)
+    tmp = temp_name(path)  # its own: a reader and a sync can ask for the same article at the same time
+    try:
+        write_epub(tmp, Document(blocks=blocks, notes=[], stats={}), meta, extra_pictures=pictures,
+                   generator=EPUB_GENERATOR, modified=a.saved_at)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     for old in folder.glob(f"{a.id}-*.epub"):
         if old != path:
             old.unlink(missing_ok=True)

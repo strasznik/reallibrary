@@ -37,7 +37,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,7 +57,7 @@ from ..models import (
     TrashItem,
     utcnow,
 )
-from . import audio_names, audiobooks, code_pages, podcast_names, videos
+from . import audio_names, audiobooks, code_pages, moved_rows, out_of_sight, podcast_names, scan_area, videos
 from .podcast_names import date_in, number_in, order_episodes, title_from_name
 
 log = logging.getLogger(__name__)
@@ -179,7 +179,9 @@ class Unit:
     exclusive: bool = True
 
 
-def _list(folder: Path) -> tuple[list[Stat], list[Stat], list[Path]]:
+def _list(folder: Path, unlisted: set[str] | None = None) -> tuple[list[Stat], list[Stat], list[Path]]:
+    """Episode files, pictures and subfolders of one folder; ``unlisted`` gets what could not be looked at
+    (``out_of_sight``)."""
     files, images, dirs = [], [], []
     try:
         with os.scandir(folder) as it:
@@ -195,10 +197,11 @@ def _list(folder: Path) -> tuple[list[Stat], list[Stat], list[Path]]:
                             files.append((Path(entry.path), entry.stat()))
                         elif ext in IMAGE_EXTS:
                             images.append((Path(entry.path), entry.stat()))
-                except OSError:
-                    continue
+                except OSError as exc:
+                    out_of_sight.note(exc, entry.path, unlisted)
     except OSError as exc:
         log.warning("Cannot list %s: %s", folder, exc)
+        out_of_sight.note(exc, str(folder), unlisted)
     return files, images, sorted(dirs)
 
 
@@ -223,23 +226,27 @@ def pair_files(files: list[Stat]) -> list[EpisodeFiles]:
     return out
 
 
-def _walk(folder: Path, depth: int, top: bool, out: list[Unit]) -> bool:
-    files, images, dirs = _list(folder)
+def _walk(folder: Path, depth: int, top: bool, out: list[Unit], unlisted: set[str] | None = None,
+          only: set[str] | None = None) -> bool:
+    files, images, dirs = _list(folder, unlisted)
+    if only is not None:
+        dirs = [d for d in dirs if d.name in only]
     below = False
     if depth < MAX_DEPTH:
         for d in dirs:
-            below = _walk(d, depth + 1, False, out) or below
+            below = _walk(d, depth + 1, False, out, unlisted) or below
     if files and not top:  # loose files at a root belong to no podcast
         out.append(Unit(folder, pair_files(files), images, exclusive=not below))
         return True
     return below
 
 
-def discover(root: Path) -> list[Unit]:
-    """Every podcast under ``root`` (a podcast library, or Dump/Podcasts), path order."""
+def discover(root: Path, unlisted: set[str] | None = None, only: set[str] | None = None) -> list[Unit]:
+    """Every podcast under ``root`` (a podcast library, or Dump/Podcasts), path order. ``unlisted``: see ``_list``;
+    ``only``: the top folders to look at (``scan_area``)."""
     units: list[Unit] = []
     if root.is_dir():
-        _walk(root, 0, True, units)
+        _walk(root, 0, True, units, unlisted, only)
     units.sort(key=lambda u: str(u.path))
     return units
 
@@ -525,15 +532,6 @@ def _rows_of(db: Session, library: Library) -> dict[str, Podcast]:
     return {p.path: p for p in rows}
 
 
-def _busy(st: os.stat_result, now: float) -> bool:
-    from . import scanner
-
-    quiet = scanner.COPY_QUIET_SECONDS
-    if now - st.st_mtime < quiet:
-        return True
-    return st.st_size == 0 and now - max(st.st_mtime, st.st_ctime) < quiet
-
-
 def extras_dir(p: Podcast, reading: bool = False) -> Path | None:
     """Where the audio the app extracts from an in-place podcast's videos is kept (the data folder); None for a
     managed library (the audio is written next to its video). ``reading``: also that folder of a library switched
@@ -600,11 +598,29 @@ def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
     with walk_rules(library):
         return _scan_root(db, library, *args, **kwargs)
 
+
+def _stamp_and_files(unit: Unit) -> tuple[str, set[moved_rows.File]]:
+    return unit_stamp(unit), {(p.name, st.st_size, int(st.st_mtime)) for e in unit.episodes for p, st in e.files
+                              if st.st_size}
+
+
+def _files_of_rows(db: Session, podcast_ids: Collection[int]) -> dict[int, set[moved_rows.File]]:
+    out: dict[int, set[moved_rows.File]] = {}
+    for e in db.scalars(select(PodcastEpisode).join(Podcast, Podcast.id == PodcastEpisode.podcast_id)
+                        .where(Podcast.missing.is_(True))):
+        if e.podcast_id in podcast_ids:
+            out.setdefault(e.podcast_id, set()).update(
+                (rel, size, int(mtime)) for rel, size, mtime in ((e.audio_rel, e.audio_size, e.audio_mtime),
+                                                                 (e.video_rel, e.video_size, e.video_mtime)) if size)
+    return out
+
+
 def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Callable[[str], None] | None = None,
-              force: bool = False) -> dict:
-    """New, changed and gone podcasts under ``roots`` (a podcast library, or every podcast folder of the Dump). One
-    commit per podcast; files still being copied wait for ``scanner.copies_done``."""
-    from .scanner import note_copying
+              force: bool = False, only: set[str] | None = None) -> dict:
+    """New, changed and gone podcasts under ``roots`` (a podcast library, or every podcast folder of the Dump;
+    ``only``: just these top folders of a library, ``scan_area``). One commit per podcast; files still being copied wait
+    for ``scanner.copies_done``."""
+    from .scanner import note_copying, still_being_written
 
     stats = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
     if not any(r.is_dir() for r in roots):
@@ -614,30 +630,53 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
     from .hidden_media import hidden_paths
 
     hidden = hidden_paths(db, Podcast, library.id)  # in-place libraries: hidden podcasts stay hidden
-    units = sorted((u for r in roots if r.is_dir() for u in discover(r) if str(u.path) not in hidden),
-                   key=lambda u: str(u.path))
+    unlisted: set[str] = set()
+    units = sorted((u for r in roots if r.is_dir() for u in discover(r, unlisted, only)
+                    if str(u.path) not in hidden), key=lambda u: str(u.path))
     live = [p for p in known.values() if not p.missing]
     if not units and len(live) > 3:  # an empty mount point must not mark every podcast missing
+        if only is not None:
+            return _scan_root(db, library, roots, progress=progress, force=force)
         log.warning("Podcasts in %s look unmounted (nothing found, %d known): skipped", roots[0], len(live))
         stats["skipped"] = True
         return stats
+    known = scan_area.rows_in(known, roots[0], only, {str(u.path) for u in units})
+    unseen = {path for path, p in known.items()
+              if out_of_sight.hides(unlisted, path, (f for e in p.episodes for f in (e.audio_rel, e.video_rel) if f))} \
+        if unlisted else set()
+    if unlisted:
+        stats["errors"] += len(unlisted)
+        log.warning("Podcasts in %s: %d folder(s) or file(s) could not be read, the podcasts there stay as they are: "
+                    "%s", roots[0], len(unlisted), ", ".join(sorted(unlisted)[:5]))
     found = {str(u.path) for u in units}
     for path, p in known.items():
-        if path not in found and not p.missing:
+        if path not in found and not p.missing and path not in unseen:
             p.missing = True
             stats["missing"] += 1
     db.commit()
     changed: list[int] = []
     now = time.time()
+    # moved or renamed outside the app: the row goes along
+    again = moved_rows.rows_at(db, Podcast, library, (
+        u for u in units if str(u.path) not in known and not out_of_sight.beside(str(u.path), unseen)
+        and not any(still_being_written(f[1], now, empty=False) for e in u.episodes for f in e.files)),
+        _stamp_and_files, _files_of_rows)
     for i, unit in enumerate(units, 1):
         stats["seen"] += 1
-        busy = [f for e in unit.episodes for f in e.files if _busy(f[1], now)]
+        busy = [f for e in unit.episodes for f in e.files if still_being_written(f[1], now, empty=False)]
         if busy:
             for path, st in busy:
                 note_copying(path, st)
             stats["copying_units"] = stats.get("copying_units", 0) + 1  # named in the scan's result
             continue
         row = known.get(str(unit.path))
+        if row is not None and str(unit.path) in unseen:
+            if row.missing:  # back, but for the part that cannot be read
+                row.missing = False
+                db.commit()
+            continue
+        if row is None and out_of_sight.beside(str(unit.path), unseen):
+            continue
         try:
             stamp = unit_stamp(unit)
         except Exception as exc:  # noqa: BLE001 - one name that cannot be ordered never stops the scan
@@ -646,14 +685,13 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
             continue
         if row is not None and row.stamp == stamp and not row.missing and not force:
             continue
-        if row is None:  # moved or renamed outside the app: the same files under a missing row keep its id
-            row = db.scalar(select(Podcast).where(Podcast.missing.is_(True), Podcast.trashed.is_(False),
-                                                  Podcast.stamp == stamp).limit(1))
+        if row is None:
+            row = again.get(str(unit.path))
             if row is not None:
                 log.info("Podcast re-attached: %s -> %s", row.path, unit.path)
                 row.path, row.library_id, row.missing = str(unit.path), library.id, False
                 db.commit()
-                if not force:
+                if row.stamp == stamp and not force:
                     changed.append(row.id)
                     continue
         if progress:
@@ -676,8 +714,9 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
     return stats
 
 
-def scan_library(db: Session, library: Library, *, progress=None, force: bool = False) -> dict:
-    return scan_root(db, library, [Path(library.path)], progress=progress, force=force)
+def scan_library(db: Session, library: Library, *, progress=None, force: bool = False,
+                 only: set[str] | None = None) -> dict:
+    return scan_root(db, library, [Path(library.path)], progress=progress, force=force, only=only)
 
 
 def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
@@ -691,22 +730,9 @@ def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
 
 
 def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path]) -> dict:
-    """The watcher's paths inside podcast areas: each area touched is scanned once (only changed podcasts read)."""
-    from .scanner import library_for_path
-
-    roots: dict[int, Library] = {}
-    for path in paths:
-        library = library_for_path(libraries, Path(path))
-        if library is None or not in_area(library, Path(path)) or not library.enabled:
-            continue
-        roots[library.id] = library
-    total = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
-    for library in roots.values():
-        stats = scan_dump(db, library) if library.is_dump else scan_library(db, library)
-        for k in total:
-            total[k] += stats.get(k, 0)
-    return total
-
+    """The watcher's paths inside podcast areas."""
+    return scan_area.scan_changed(db, libraries, paths, Podcast, in_area=in_area, scan_dump=scan_dump,
+                                  scan_library=scan_library)
 
 
 def refresh(db: Session, p: Podcast) -> Podcast:
@@ -755,18 +781,17 @@ def check_ready(db: Session, p: Podcast, unit: Unit, *, stamp: bool) -> None:
     """Before a move: no extract job of the podcast waits or runs, nothing of it changed within the copy quiet
     period (mtime and ctime: an upload's or an extract's hidden file counts), and (``stamp``) the files are what the
     last scan read."""
-    from . import scanner
+    from .scanner import changed_lately
 
     if active_extract(db, p.id) is not None:
         raise Busy(BUSY_EXTRACTING)
-    quiet = scanner.COPY_QUIET_SECONDS
     now = time.time()
     for f in own_files(unit):
         try:
             st = f.stat()
         except OSError:
             continue
-        if now - max(st.st_mtime, st.st_ctime) < quiet:
+        if changed_lately(st, now, touched=True):
             raise Busy("Files of this podcast are still being copied: try again in a minute")
     if stamp and unit_stamp(unit) != p.stamp:
         raise Busy("The files of this podcast changed since the last scan: wait for the scan and try again")
@@ -957,13 +982,15 @@ def _listed_files(db: Session, item: TrashItem) -> list[Path]:
 
 
 def restore(db: Session, item: TrashItem) -> Podcast | None:
-    """A podcast back where it was (the row comes back with its id and progress), or one episode file back into its
-    podcast folder. Commits."""
+    """A podcast back where it was (the row comes back with its id and progress; when the row is gone only the files,
+    and a scan makes a new one), or one episode file back into its podcast folder. Commits."""
+    from .trash import media_row, put_files_back
+
     if is_file_item(item):
         return restore_file(db, item)
-    p = db.get(Podcast, item.podcast_id) if item.podcast_id else None
-    if p is None or not p.trashed or p.path != item.trash_path:
-        raise ValueError("The podcast's record is gone")
+    p = media_row(db, item)
+    if p is None:
+        return put_files_back(db, item)
     src = Path(item.trash_path)
     if not src.exists():
         raise FileNotFoundError(f"No longer in the trash: {src}")
@@ -1083,9 +1110,9 @@ def trash_video(db: Session, p: Podcast, e: PodcastEpisode) -> TrashItem:
         st = video.stat()
     except OSError:
         raise FileNotFoundError("The video file is missing from disk (reload the page)") from None
-    from . import scanner
+    from .scanner import changed_lately
 
-    if time.time() - max(st.st_mtime, st.st_ctime) < scanner.COPY_QUIET_SECONDS:
+    if changed_lately(st, touched=True):
         raise Busy("This video is still being copied: try again in a minute")
     library = p.library
     move = audiobooks.move_folder(folder, _trash_dest(db, library, folder / video.stem), files=[video],
@@ -1115,6 +1142,8 @@ def trash_video(db: Session, p: Podcast, e: PodcastEpisode) -> TrashItem:
 def restore_file(db: Session, item: TrashItem) -> Podcast | None:
     """An episode's video back into its podcast folder (the podcast must be out of the trash). Commits."""
     p = db.get(Podcast, item.podcast_id) if item.podcast_id else None
+    if p is not None and item.trashed_at and p.added_at > item.trashed_at:
+        p = None  # ids come back: a podcast added after the file went to the trash is another one
     if p is not None and p.trashed:
         raise ValueError("Its podcast is in the trash: restore the podcast first")
     snap = _snapshot(item)

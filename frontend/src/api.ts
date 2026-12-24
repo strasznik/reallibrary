@@ -2662,7 +2662,7 @@ export const articleApi = {
   content: (id: number) => api.get<{ html: string; stamp: string }>(`/articles/${id}/content`),
   setState: (id: number, body: { read?: boolean; percentage?: number }) => api.put<ArticleItem>(`/articles/${id}/state`, body),
   rename: (id: number, title: string) => api.patch<{ ok: boolean; title: string }>(`/articles/${id}`, { title }),
-  remove: (id: number) => api.del<{ ok: boolean; trash_id: number }>(`/articles/${id}`),
+  remove: (id: number) => api.del<{ ok: boolean; trash_id: number | null }>(`/articles/${id}`),
   save: (url: string, again = false) => api.post<ArticleSaved>("/articles", { url, again }),
   capture: (body: { url: string; title?: string; html?: string; again?: boolean }) =>
     api.post<ArticleSaved>("/articles/capture", body),

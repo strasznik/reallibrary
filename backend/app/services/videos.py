@@ -13,7 +13,7 @@ A COURSE is one row of ``video_courses`` (never ``comics``):
   picture called cover/poster/folder in the course folder is its cover;
 * ONE loose video at the top of the library or of Dump/Videos (or next to course folders): a one-lesson course.
 
-Which folder is the course (``_walk``): the folder of a course the user accepted, edited, watched or listed is always
+Which folder is the course (``_walk``): the folder of a course with anything of a user's on it is always
 exactly that one course, and a folder around it never is one (``video_anchors``); else a folder with videos of its own
 is a course, its video subfolders its chapters; a folder whose video subfolders all hold videos directly (no deeper
 course structure), or are named like chapters ("01 - ...", "Section 2", "Moduł 3": ``video_names.are_chapters``), is a
@@ -67,7 +67,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_VIDEO, Library, TrashItem, VideoCourse, VideoLesson, VideoProgress, utcnow, LIBRARY_IN_PLACE
-from . import audiobooks, video_names, video_sub_files
+from . import audiobooks, moved_rows, out_of_sight, scan_area, video_names, video_sub_files
 from .video_names import clean_name, dump_name_hints  # noqa: F401 - clean_name: the podcasts read their names with it
 
 log = logging.getLogger(__name__)
@@ -216,14 +216,18 @@ class Node:
     attach: list[Node] = field(default_factory=list)  # attachments folders
 
 
-def _node(folder: Path, depth: int = 0, *, attach: bool = False, top: bool = False) -> Node:
-    """``folder`` and all below it; ``top``: the library's own folder, where "Resources" is no attachments folder."""
+def _node(folder: Path, depth: int = 0, *, attach: bool = False, top: bool = False,
+          unlisted: set[str] | None = None, only: set[str] | None = None) -> Node:
+    """``folder`` and all below it; ``top``: the library's own folder, where "Resources" is no attachments folder.
+    ``unlisted`` gets what could not be looked at (``out_of_sight``); ``only``: the subfolders to look at, by name
+    (``scan_area``)."""
     node = Node(folder)
     try:
         with os.scandir(folder) as it:
             entries = sorted(it, key=lambda e: e.name)
     except OSError as exc:
         log.warning("Cannot list %s: %s", folder, exc)
+        out_of_sight.note(exc, str(folder), unlisted)
         return node
     for entry in entries:
         if _skip(entry.name):
@@ -232,15 +236,16 @@ def _node(folder: Path, depth: int = 0, *, attach: bool = False, top: bool = Fal
             continue
         try:
             if entry.is_dir(follow_symlinks=False):
-                if depth >= MAX_DEPTH:
+                if depth >= MAX_DEPTH or (only is not None and entry.name not in only):
                     continue
                 extras = attach or (not top and is_extras_dir(entry.name))
-                (node.attach if extras else node.dirs).append(_node(Path(entry.path), depth + 1, attach=extras))
+                (node.attach if extras else node.dirs).append(_node(Path(entry.path), depth + 1, attach=extras,
+                                                                    unlisted=unlisted))
             elif entry.is_file(follow_symlinks=False):
                 item = (Path(entry.path), entry.stat())
                 (node.videos if (not attach and ext_of(entry.name) in LESSON_EXTS) else node.files).append(item)
-        except OSError:
-            continue
+        except OSError as exc:
+            out_of_sight.note(exc, entry.path, unlisted)
     return node
 
 
@@ -474,13 +479,14 @@ def _walk(node: Node, depth: int, out: list[Course], known: _Known) -> None:
 
 
 def discover(root: Path, *, dump: bool = False, known: Collection[str] = (),
-             failed: list[Path] | None = None) -> list[Course]:
+             unlisted: set[str] | None = None, only: set[str] | None = None) -> list[Course]:
     """Every course under ``root`` (a video library or, ``dump``, a Dump/Videos folder: each top-level folder one
     course, its video subfolders its chapters), path order. ``known``: paths that are courses already, each stays
-    exactly one. A top-level folder that raises is left out and named in ``failed``."""
+    exactly one. ``unlisted`` gets what could not be looked at (``out_of_sight``) and a top-level folder that raises.
+    ``only``: the top-level folders to look at (``scan_area``)."""
     out: list[Course] = []
     if root.is_dir():
-        node = _node(root, top=True)
+        node = _node(root, top=True, unlisted=unlisted, only=only)
         anchors = _known_below(node, known)
         out += [_single(v, node.videos, node.files) for v in node.videos]
         for d in node.dirs:
@@ -493,8 +499,8 @@ def discover(root: Path, *, dump: bool = False, known: Collection[str] = (),
                     found += [_folder_course(d)] if _any_video(d) else []
             except Exception as exc:  # noqa: BLE001 - one odd folder never stops the scan of the others
                 log.warning("Video folder %s skipped: %s", d.path, exc)
-                if failed is not None:
-                    failed.append(d.path)
+                if unlisted is not None:
+                    unlisted.add(str(d.path))
                 continue
             out += found
     out.sort(key=lambda c: str(c.path))
@@ -1102,13 +1108,6 @@ def _rows_of(db: Session, library: Library) -> dict[str, VideoCourse]:
     return {c.path: c for c in rows}
 
 
-def _busy(st: os.stat_result, now: float) -> bool:
-    from . import scanner
-
-    quiet = scanner.COPY_QUIET_SECONDS
-    return now - st.st_mtime < quiet or (st.st_size == 0 and now - max(st.st_mtime, st.st_ctime) < quiet)
-
-
 def read_into(db: Session, row: VideoCourse, course: Course, root: Path, *, dump: bool = False,
               known: video_names.Known = video_names.NOBODY) -> bool:
     """Reads ``course`` into ``row`` (lengths of new or changed lessons only) and stores its cover. No commit.
@@ -1150,11 +1149,27 @@ def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
         return _scan_root(db, library, *args, **kwargs)
 
 
+def _stamp_and_files(course: Course) -> tuple[str, set[moved_rows.File]]:
+    return course_stamp(course), {(course.rel(x.path), x.stat.st_size, int(x.stat.st_mtime)) for x in course.lessons
+                                  if x.stat.st_size}
+
+
+def _files_of_rows(db: Session, course_ids: Collection[int]) -> dict[int, set[moved_rows.File]]:
+    out: dict[int, set[moved_rows.File]] = {}
+    for course_id, rel, size, mtime in db.execute(
+            select(VideoLesson.course_id, VideoLesson.rel_path, VideoLesson.size, VideoLesson.mtime)
+            .join(VideoCourse, VideoCourse.id == VideoLesson.course_id).where(VideoCourse.missing.is_(True))):
+        if size and course_id in course_ids:
+            out.setdefault(course_id, set()).add((rel, size, int(mtime)))
+    return out
+
+
 def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
-              force: bool = False, roots: list[Path] | None = None) -> dict:
+              force: bool = False, roots: list[Path] | None = None, only: set[str] | None = None) -> dict:
     """New, changed and gone courses under ``root`` (a video library, or Dump/Videos; ``roots``: every video folder
-    of the Dump). One commit per course; files still being copied wait for ``scanner.copies_done``."""
-    from .scanner import note_copying
+    of the Dump; ``only``: just these top folders of a library, ``scan_area``). One commit per course; files still being
+    copied wait for ``scanner.copies_done``."""
+    from .scanner import note_copying, still_being_written
 
     roots = list(roots or [root])
     stats = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
@@ -1167,45 +1182,62 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     hidden = hidden_paths(db, VideoCourse, library.id)  # in-place libraries: hidden courses stay hidden
     anchors = set() if library.is_dump else hidden | video_anchors.prepare(db, library)
     known = _rows_of(db, library)
-    failed: list[Path] = []
+    unlisted: set[str] = set()
     found_courses = sorted((c for r in roots if r.is_dir()
-                            for c in discover(r, dump=library.is_dump, known=anchors, failed=failed)
+                            for c in discover(r, dump=library.is_dump, known=anchors, unlisted=unlisted, only=only)
                             if str(c.path) not in hidden), key=lambda c: str(c.path))
-    stats["errors"] += len(failed)
     root_of = {str(c.path): r for r in roots for c in found_courses if audiobooks._inside(c.path, r) or c.path == r}
     live = [c for c in known.values() if not c.missing]
     if not found_courses and len(live) > 3:  # an empty mount point must not mark every course missing
+        if only is not None:
+            return _scan_root(db, library, root, progress=progress, force=force)
         log.warning("Video courses in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats
+    known = scan_area.rows_in(known, root, only, {str(c.path) for c in found_courses})
+    unseen = {path for path, c in known.items()
+              if out_of_sight.hides(unlisted, path, (x.rel_path for x in c.lessons))} if unlisted else set()
+    if unlisted:
+        stats["errors"] += len(unlisted)
+        log.warning("Videos in %s: %d folder(s) or file(s) could not be read, the courses there stay as they are: %s",
+                    root, len(unlisted), ", ".join(sorted(unlisted)[:5]))
     found = {str(c.path) for c in found_courses}
     for path, row in known.items():
-        unread = any(f == Path(path) or f in Path(path).parents for f in failed)
-        if path not in found and not row.missing and not unread:
+        if path not in found and not row.missing and path not in unseen:
             row.missing = True
             stats["missing"] += 1
     db.commit()
+    now = time.time()
+    # moved or renamed outside the app: the row goes along
+    again = moved_rows.rows_at(db, VideoCourse, library, (
+        c for c in found_courses if str(c.path) not in known and not out_of_sight.beside(str(c.path), unseen)
+        and not any(still_being_written(x.stat, now, empty=False) for x in c.lessons)), _stamp_and_files, _files_of_rows)
     changed: list[int] = []
     thumbs = False  # frame thumbnails missing somewhere: one background job after the scan
-    now = time.time()
     # read once, for the first new or changed Dump course
     authors = functools.lru_cache(lambda: known_authors(db) if library.is_dump else video_names.NOBODY)
     for i, course in enumerate(found_courses, 1):
         stats["seen"] += 1
         try:
-            busy = [(x.path, x.stat) for x in course.lessons if _busy(x.stat, now)]
+            busy = [(x.path, x.stat) for x in course.lessons if still_being_written(x.stat, now, empty=False)]
             if busy:
                 for p, st in busy:
                     note_copying(p, st)
                 stats["copying_units"] = stats.get("copying_units", 0) + 1  # named in the scan's result
                 continue
-            stamp = course_stamp(course)
             row = known.get(str(course.path))
+            if row is not None and str(course.path) in unseen:
+                if row.missing:  # back, but for the part that cannot be read
+                    row.missing = False
+                    db.commit()
+                continue
+            if row is None and out_of_sight.beside(str(course.path), unseen):
+                continue
+            stamp = course_stamp(course)
             if row is not None and row.stamp == stamp and not row.missing and not force and row.read_rules >= READ_RULES:
                 continue
-            if row is None:  # moved or renamed outside the app: the same files under a missing row keep its id
-                row = db.scalar(select(VideoCourse).where(VideoCourse.missing.is_(True), VideoCourse.trashed.is_(False),
-                                                          VideoCourse.stamp == stamp).limit(1))
+            if row is None:
+                row = again.get(str(course.path))
                 if row is not None:
                     log.info("Video course re-attached: %s -> %s", row.path, course.path)
                     row.path, row.library_id, row.missing = str(course.path), library.id, False
@@ -1216,7 +1248,7 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
                         store_cover(row, None)  # the placeholder is drawn from the title and author
                     row.updated_at = utcnow()
                     db.commit()
-                    if not force and row.read_rules >= READ_RULES:
+                    if row.stamp == stamp and not force and row.read_rules >= READ_RULES:
                         changed.append(row.id)
                         continue
             if progress:
@@ -1256,8 +1288,9 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     return stats
 
 
-def scan_library(db: Session, library: Library, *, progress=None, force: bool = False) -> dict:
-    return scan_root(db, library, Path(library.path), progress=progress, force=force)
+def scan_library(db: Session, library: Library, *, progress=None, force: bool = False,
+                 only: set[str] | None = None) -> dict:
+    return scan_root(db, library, Path(library.path), progress=progress, force=force, only=only)
 
 
 def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
@@ -1271,20 +1304,9 @@ def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
 
 
 def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path]) -> dict:
-    from .scanner import library_for_path
-
-    roots: dict[int, Library] = {}
-    for path in paths:
-        library = library_for_path(libraries, Path(path))
-        if library is None or not in_area(library, Path(path)) or not library.enabled:
-            continue
-        roots[library.id] = library
-    total = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
-    for library in roots.values():
-        stats = scan_dump(db, library) if library.is_dump else scan_library(db, library)
-        for k in total:
-            total[k] += stats.get(k, 0)
-    return total
+    """The watcher's paths inside video areas."""
+    return scan_area.scan_changed(db, libraries, paths, VideoCourse, in_area=in_area, scan_dump=scan_dump,
+                                  scan_library=scan_library)
 
 
 def _root_for(db: Session, c: VideoCourse) -> Path:
@@ -1352,16 +1374,15 @@ def _busy_why(c: VideoCourse, copying: str = "Files of this course are still bei
 def check_ready(c: VideoCourse, course: Course, *, stamp: bool) -> None:
     """Before a move: nothing of the course changed within the copy quiet period (mtime and ctime; an upload's hidden
     part file counts), and (``stamp``) the files are what the last scan read."""
-    from . import scanner
+    from .scanner import changed_lately
 
-    quiet = scanner.COPY_QUIET_SECONDS
     now = time.time()
     for f in own_files(course):
         try:
             st = f.stat()
         except OSError:
             continue
-        if now - max(st.st_mtime, st.st_ctime) < quiet:
+        if changed_lately(st, now, touched=True):
             raise Busy(_busy_why(c))
     if stamp and course_stamp(course) != c.stamp:
         raise Busy("The files of this course changed since the last scan: wait for the scan and try again")
@@ -1556,16 +1577,19 @@ def _listed_files(db: Session, item: TrashItem) -> list[Path]:
 
 
 def restore(db: Session, item: TrashItem) -> VideoCourse | None:
-    """A course back where it was (the row comes back with its id, progress and links), or one attachment back into
-    its course folder (" (n)" when the name was taken meanwhile)."""
+    """A course back where it was (the row comes back with its id, progress and links; when the row is gone only the
+    files, and a scan makes a new one), or one attachment back into its course folder (" (n)" when the name was taken
+    meanwhile)."""
+    from .trash import media_row, put_files_back
+
     if is_lesson_item(item):
         return restore_lesson(db, item)
     if is_attachment_item(item):
         return restore_attachment(db, item)
-    c = db.get(VideoCourse, item.video_id) if item.video_id else None
+    c = media_row(db, item)
+    if c is None:
+        return put_files_back(db, item)
     src = Path(item.trash_path)
-    if c is None or not c.trashed or not (c.path == item.trash_path or Path(c.path).parent == src):
-        raise ValueError("The course's record is gone")
     if not src.exists():
         raise FileNotFoundError(f"No longer in the trash: {src}")
     dest = Path(item.original_path)
@@ -1735,14 +1759,32 @@ def trash_attachment(db: Session, c: VideoCourse, rel: str) -> TrashItem:
     return item
 
 
-def restore_attachment(db: Session, item: TrashItem) -> VideoCourse | None:
+def _place_now(c: VideoCourse | None, item: TrashItem, then: Path) -> Path:
+    """Where a lesson or an attachment in the trash belongs now: its place inside the course's folder, wherever that
+    is today (accepted from the Dump, renamed or moved since); ``then``, the place it was taken from, when the course's
+    row is gone."""
+    rel = _safe_rel(str(_snapshot(item).get("rel_path") or ""))
+    if c is None or not c.is_folder or rel is None:
+        return then
+    return Path(c.path) / rel
+
+
+def _course_of(db: Session, item: TrashItem) -> VideoCourse | None:
+    """The course a lesson or an attachment in the trash was taken from; None when its row is gone (ids come back: a
+    course added after the item went to the trash is another one)."""
     c = db.get(VideoCourse, item.video_id) if item.video_id else None
+    return None if c is None or (item.trashed_at and c.added_at > item.trashed_at) else c
+
+
+def restore_attachment(db: Session, item: TrashItem) -> VideoCourse | None:
+    """A trashed attachment back into its course (" (n)" when the name was taken meanwhile). Commits."""
+    c = _course_of(db, item)
     if c is not None and c.trashed:
         raise ValueError("Its course is in the trash: restore the course first")
     src = Path(item.trash_path)
     if not src.is_file():
         raise FileNotFoundError(f"No longer in the trash: {src}")
-    dest = Path(item.original_path)
+    dest = _place_now(c, item, Path(item.original_path))
     move = audiobooks.move_single(src, dest, db=None)
     try:
         from .trash import cover_file as trash_cover
@@ -1764,11 +1806,11 @@ def restore_attachment(db: Session, item: TrashItem) -> VideoCourse | None:
 # "From the course page an admin can move a SINGLE file of the course to the trash - never delete it": the lesson's
 # video with its own subtitle files go into a folder of their own in the trash (the attachments' item shape: snapshot
 # "attachment" + "lesson", so the course-trash guards and Diagnostics treat it as a part of the course, never as the
-# course). Restore puts the files back into the folder they came from (made again when the trash emptied it); a name
-# taken there meanwhile refuses the restore (two lessons of one name would be ambiguous). The user's progress rows
-# (by the lesson's path) stay, so a restore brings them back; a delete for good drops them. The course's last lesson
-# is refused: that is the course itself ("Move to trash" on the course). Moves are journalled ("video-lesson" and
-# "video-lesson-restore" journals, ``recover_moves``).
+# course). Restore puts the files back into the folder of the course they came from, where the course is now (made again
+# when the trash emptied it); a name taken there meanwhile refuses the restore (two lessons of one name would be
+# ambiguous). The user's progress rows (by the lesson's path) stay, so a restore brings them back; a delete for good
+# drops them. The course's last lesson is refused: that is the course itself ("Move to trash" on the course). Moves are
+# journalled ("video-lesson" and "video-lesson-restore" journals, ``recover_moves``).
 
 LESSON_KIND = "video-lesson"
 LESSON_RESTORE_KIND = "video-lesson-restore"
@@ -1810,14 +1852,14 @@ def trash_lesson(db: Session, c: VideoCourse, lesson: VideoLesson) -> TrashItem:
     video = files[0]
     folder = video.parent
     now = time.time()
-    from . import scanner
+    from .scanner import changed_lately
 
     for f in files:
         try:
             st = f.stat()
         except OSError:
             continue
-        if now - max(st.st_mtime, st.st_ctime) < scanner.COPY_QUIET_SECONDS:
+        if changed_lately(st, now, touched=True):
             raise Busy(_busy_why(c, "This lesson's file is still being copied: try again in a minute"))
     library = c.library
     move = audiobooks.move_folder(folder, _trash_dest(db, library, folder / video.stem), files=files,
@@ -1851,8 +1893,8 @@ def trash_lesson(db: Session, c: VideoCourse, lesson: VideoLesson) -> TrashItem:
 
 
 def restore_lesson(db: Session, item: TrashItem) -> VideoCourse | None:
-    """A trashed lesson back into the folder it came from (its course must be out of the trash). Commits."""
-    c = db.get(VideoCourse, item.video_id) if item.video_id else None
+    """A trashed lesson back into the folder of its course it came from (the course must be out of the trash). Commits."""
+    c = _course_of(db, item)
     if c is not None and c.trashed:
         raise ValueError("Its course is in the trash: restore the course first")
     snap = _snapshot(item)
@@ -1860,7 +1902,8 @@ def restore_lesson(db: Session, item: TrashItem) -> VideoCourse | None:
     files = _listed_files(db, item)
     if not files:
         raise FileNotFoundError(f"No longer in the trash: {src}")
-    dest = Path(snap.get("folder") or Path(item.original_path).parent)
+    then = Path(snap.get("folder") or Path(item.original_path).parent)
+    dest = _place_now(c, item, then / src.name).parent
     taken = [f.name for f in files if (dest / f.relative_to(src)).exists()]
     if taken:
         raise ValueError(f"A file of this name is in the course folder already: {taken[0]}")

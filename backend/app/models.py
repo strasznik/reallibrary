@@ -763,10 +763,12 @@ event.listen(Session, "before_flush", _keep_series_keys)
 
 
 def _own_places_orphan(session, _context, _instances) -> None:
-    """0.90: a comic / series / video course / article / Watch later row deleted orphans its own-notes place (services/own_files.py): ids
-    come back, a new row must not find the old notes."""
+    """0.90: a comic / series / video course / article / Watch later row deleted (or the library whose rows the
+    database deletes with it) orphans its own-notes place (services/own_files.py): ids come back, a new row must not
+    find the old notes."""
     if session.deleted:
-        gone = [o for o in session.deleted if isinstance(o, (Comic, Series, VideoCourse, Article, WatchVideo))]
+        gone = [o for o in session.deleted
+                if isinstance(o, (Comic, Series, VideoCourse, Article, WatchVideo, Library))]
         if gone:
             from .services.own_files import orphan_entities
 
@@ -2138,7 +2140,7 @@ class Article(Base):
     has_mhtml: Mapped[bool] = mapped_column(Boolean, default=False)
     word_count: Mapped[int] = mapped_column(Integer, default=0)
     image_count: Mapped[int] = mapped_column(Integer, default=0)
-    images_skipped: Mapped[int] = mapped_column(Integer, default=0)  # pictures left out (refused, too big)
+    images_skipped: Mapped[int] = mapped_column(Integer, default=0)  # pictures left out (refused, too big, not found)
     remote_images: Mapped[int] = mapped_column(Integer, default=0)  # pictures the text links by a web address
     total_size: Mapped[int] = mapped_column(BigInteger, default=0)
     # what the folder's files were at the last read (names, sizes, dates): a scan reads only a changed folder

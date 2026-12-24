@@ -1,5 +1,6 @@
 """A folder the scan cannot read (no permission, a share answering with I/O errors) holds unknown files, not missing
-ones: the rows keep their state, the scan reports an error, and a book's files linked by hand stay linked.
+ones: the rows keep their state, the scan reports an error, and a book's files linked by hand stay linked. The same for
+audiobooks, video courses and podcasts (services/out_of_sight.py).
 Made-up names only."""
 
 import errno
@@ -11,8 +12,8 @@ import pytest
 from sqlalchemy import delete, select, update
 
 from app.db import session_scope
-from app.models import ROLE_ATTACHMENT, Comic, Library
-from app.services import book_files, scanner
+from app.models import ROLE_ATTACHMENT, Audiobook, Comic, Library, Podcast, VideoCourse
+from app.services import book_files, out_of_sight, scanner
 from tests.test_file_safety_0_26 import _pdf
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
 
@@ -123,3 +124,93 @@ def test_an_unreadable_path_neither_goes_missing_nor_stops_a_watcher_batch(libs)
     path.unlink()
     with session_scope() as db:
         assert scanner.scan_paths(db, list(db.scalars(select(Library))), [path])["missing"] == 1
+
+
+# --- audiobooks, video courses, podcasts -----------------------------------------------------------------------------
+
+MEDIA = {"audiobook": (Audiobook, "mp3", lambda row: [t.rel_path for t in row.tracks]),
+         "video": (VideoCourse, "mp4", lambda row: [x.rel_path for x in row.lessons]),
+         "podcast": (Podcast, "mp3", lambda row: [e.audio_rel for e in row.episodes])}
+
+
+def _files(root: Path, *rels: str) -> None:
+    for n, rel in enumerate(rels):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(bytes([n + 1]) * (500 + n))
+
+
+@pytest.fixture
+def media(own_library):
+    made = []
+
+    def make(kind: str):
+        lib_id, root = own_library(kind)
+        made.append(MEDIA[kind][0])
+
+        def rows() -> dict[str, tuple[int, bool, list[str]]]:
+            model, _ext, files = MEDIA[kind]
+            with session_scope() as db:
+                return {row.path[len(str(root)) + 1:]: (row.id, row.missing, files(row))
+                        for row in db.scalars(select(model).where(model.library_id == lib_id))}
+        return lib_id, root, rows
+
+    yield make
+    with session_scope() as db:
+        for model in made:
+            for row in db.scalars(select(model).join(Library).where(Library.name.startswith("Shield "))):
+                db.delete(row)
+
+
+@pytest.mark.parametrize("blind", ["North", "North/Harbour 1", ""])
+@pytest.mark.parametrize("kind", MEDIA)
+def test_media_in_an_unreadable_folder_are_not_marked_missing(media, monkeypatch, kind, blind):
+    lib_id, root, rows = media(kind)
+    ext = MEDIA[kind][1]
+    _files(root, *(f"{area}/Harbour {n}/0{t} part.{ext}" for area in ("North", "South") for n in (1, 2) for t in (1, 2)))
+    _scan(lib_id)
+    before = rows()
+    assert set(before) == {"North/Harbour 1", "North/Harbour 2", "South/Harbour 1", "South/Harbour 2"}
+    shutil.rmtree(root / "South/Harbour 2")
+    with monkeypatch.context() as patch:
+        _unreadable(patch, root / blind if blind else root)
+        stats = _scan(lib_id)
+    assert stats["errors"] == 1 if blind else stats["skipped"]
+    during = rows()
+    if blind:  # what is really gone where the scan could look is still found out
+        assert stats["missing"] == 1 and during.pop("South/Harbour 2")[1] is True
+        del before["South/Harbour 2"]
+    assert during == before
+    _scan(lib_id)
+    assert {k: v for k, v in rows().items() if k in before and k != "South/Harbour 2"} \
+        == {k: v for k, v in before.items() if k != "South/Harbour 2"}
+
+
+@pytest.mark.parametrize("kind", ["audiobook", "video"])
+def test_one_unreadable_chapter_neither_empties_nor_splits_what_it_belongs_to(media, monkeypatch, kind):
+    lib_id, root, rows = media(kind)
+    ext = MEDIA[kind][1]
+    _files(root, *(f"Ferry/CD{d}/0{t} part.{ext}" for d in (1, 2) for t in (1, 2)))
+    _scan(lib_id)
+    before = rows()
+    assert set(before) == {"Ferry"} and len(before["Ferry"][2]) == 4
+    _files(root, f"Ferry/CD2/03 part.{ext}")
+    with monkeypatch.context() as patch:
+        _unreadable(patch, root / "Ferry/CD1")
+        assert _scan(lib_id)["errors"] == 1
+        assert rows() == before
+    _scan(lib_id)
+    assert len(rows()["Ferry"][2]) == 5
+
+
+def test_what_is_gone_is_not_out_of_sight():
+    unlisted: set[str] = set()
+    for number in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+        out_of_sight.note(OSError(number, "x"), "/shelf/Gone", unlisted)
+    out_of_sight.note(PermissionError(errno.EACCES, "x"), "/shelf/Ferry/CD1", unlisted)
+    assert unlisted == {"/shelf/Ferry/CD1"}
+    assert out_of_sight.hides(unlisted, "/shelf/Ferry", ["CD1/01.mp3", "CD2/01.mp3"])
+    assert out_of_sight.hides(unlisted, "/shelf/Ferry/CD1/Inner", [])
+    assert not out_of_sight.hides(unlisted, "/shelf/Ferry", ["CD2/01.mp3", "CD10/01.mp3"])
+    assert not out_of_sight.hides(unlisted, "/shelf/Ferry 2", ["CD1/01.mp3"])
+    assert out_of_sight.beside("/shelf", {"/shelf/Ferry"}) and out_of_sight.beside("/shelf/Ferry/CD2", {"/shelf/Ferry"})
+    assert not out_of_sight.beside("/shelf/Ferry", {"/shelf/Ferry 2"})

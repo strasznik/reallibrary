@@ -1391,6 +1391,7 @@ def restore_trash(item_id: PathId, db: Session = Depends(get_db), user: User = D
     podcast_id = item.podcast_id  # a podcast (or one episode's video): the podcast page
     article_id = item.article_id  # a saved article: its page
     watch_id = item.watch_id  # a Watch later video: its page
+    gone = trash_service.owner_gone(db, item)
     try:
         with audit.actor(user.username):
             comic = trash_service.restore_item(db, item, commit=True)
@@ -1401,6 +1402,8 @@ def restore_trash(item_id: PathId, db: Session = Depends(get_db), user: User = D
         db.rollback()
         raise HTTPException(400, str(exc))
     if comic is None:  # a variant cover (0.29): back in its series' folder; an audiobook: its own page
+        if gone:  # only the files went back: a scan makes the new entry in a moment, no page to open yet
+            audiobook_id = video_id = podcast_id = article_id = watch_id = None
         return {"ok": True, "comic_id": None, "path": None, "audiobook_id": audiobook_id, "video_id": video_id,
                 "podcast_id": podcast_id, "article_id": article_id, "watch_id": watch_id}
     return {"ok": True, "comic_id": comic.id, "path": comic.path}

@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import shutil
 from datetime import datetime, timedelta
+from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -91,7 +92,7 @@ def list_videos(q: str = Query("", max_length=300), filter: str = "all", offset:
     """The saved videos, newest first; database only (the thumbnails come from the thumbnails cache)."""
     if filter not in FILTERS:
         raise HTTPException(400, "filter: all, unwatched or watched")
-    base = _visible(select(WatchVideo), user).where(WatchVideo.trashed.is_(False))
+    base = _visible(select(WatchVideo), user).where(WatchVideo.trashed.is_(False), WatchVideo.missing.is_(False))
     if not user.is_admin:  # a download in progress or one that failed is the administrators' business
         base = base.where(WatchVideo.status == "ready")
     st = WatchState
@@ -315,18 +316,18 @@ def put_state(watch_id: PathId, body: StateIn, db: Session = Depends(get_db), us
 
 @router.delete("/watch-later/{watch_id}")
 def delete_video(watch_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """A downloaded video into the trash (its folder with its notes); one never downloaded is simply removed."""
+    """A downloaded video into the trash (its folder with its notes); one never downloaded, or whose folder is gone from
+    the disk, is simply removed."""
     from .audiobooks import _locked_files
 
     v = _get(db, watch_id, user)
     if v.status in ("queued", "downloading") and v.job_id:
         raise HTTPException(409, "The video is being downloaded: stop the download first")
-    if not v.path:
-        with audit.actor(user.username):
-            svc.forget(db, v)
-        return {"ok": True, "trash_id": None}
     try:
         with audit.actor(user.username):
+            if not v.path or not Path(v.path).is_dir():
+                svc.forget(db, v)
+                return {"ok": True, "trash_id": None}
             item = _locked_files(lambda: svc.trash(db, v))
     except (DumpBusy, FilesBusy) as exc:
         db.rollback()

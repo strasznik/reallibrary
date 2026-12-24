@@ -687,23 +687,26 @@ class Pictures:
 Resolver = Callable[[str], bytes | None]
 
 
-def localize(fragment: str, pictures: Pictures | None, resolve: Resolver | None) -> tuple[str, int]:
+def localize(fragment: str, pictures: Pictures | None, resolve: Resolver | None, *,
+             stored: bool = False) -> tuple[str, int]:
     """Every picture of ``fragment`` stored through ``pictures``: ``resolve(src)`` gives its bytes (None: cannot be
     had without a request the caller does not make; may raise). A stored picture points at "images/NNN.ext"; one
     that is not stored keeps its web address (shown as a link) or goes (a ``data:`` / local address that did not
-    work). Returns (the fragment, pictures left as remote addresses)."""
+    work). ``stored``: the text is an article's own, its "images/..." are the pictures it has already; in a page or a
+    dropped note such an address is a picture like any other. Returns (the fragment, pictures left as remote
+    addresses)."""
     root = lhtml.fragment_fromstring(fragment or "<div></div>", create_parent="div")
     remote = 0
     for img in list(root.iter("img")):
         src = (img.get("src") or "").strip()
-        if LOCAL_IMAGE.match(src):
+        if stored and LOCAL_IMAGE.match(src):
             continue
-        stored = None
+        name = None
         if pictures is not None and src:
             try:
                 data = decode_data_url(src) if src.lower().startswith("data:") else (resolve(src) if resolve else None)
                 if data is not None:
-                    stored = pictures.add(data, "data:" if src.lower().startswith("data:") else src)
+                    name = pictures.add(data, "data:" if src.lower().startswith("data:") else src)
             except Refused as exc:
                 if not is_web(src):  # a web picture stays a link (counted below); anything else is left out
                     pictures.skipped += 1
@@ -712,13 +715,19 @@ def localize(fragment: str, pictures: Pictures | None, resolve: Resolver | None)
                 if not is_web(src):
                     pictures.skipped += 1
                 log.warning("Article picture %s not stored: %s", src[:120], exc)
-        if stored:
-            img.set("src", stored)
+        if name:
+            img.set("src", name)
         elif is_web(src):
             remote += 1
         else:
             img.drop_tree()
     return _inner(root), remote
+
+
+def picture_addresses(markdown: str) -> list[str]:
+    """The addresses of the pictures a Markdown text shows."""
+    root = lhtml.fragment_fromstring(markdown_html(markdown) or "<div></div>", create_parent="div")
+    return [src for img in root.iter("img") if (src := (img.get("src") or "").strip())]
 
 
 def _inner(root) -> str:
@@ -802,8 +811,14 @@ def split_front_matter(text: str) -> tuple[dict, str]:
     m = re.match(r"^---[ \t]*\r?\n(.*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)", text, re.S)
     if not m:
         return {}, text
+
+    class Loader(yaml.SafeLoader):
+        def flatten_mapping(self, node):
+            """No "<<" key (it takes over the fields of other mappings): nested, a few lines fill the memory. A header
+            with one is read as text."""
+
     try:
-        data = yaml.safe_load(m[1])
+        data = yaml.load(m[1], Loader)  # noqa: S506 - a SafeLoader
     except yaml.YAMLError:
         return {}, text
     if not isinstance(data, dict):

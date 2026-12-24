@@ -34,6 +34,7 @@ a user who could open the audiobook in the app, and only until it expires (``LIN
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import hmac
 import json
@@ -54,8 +55,8 @@ from sqlalchemy.orm import Session, object_session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_AUDIOBOOK, Audiobook, AudioTrack, Library, TrashItem, User, utcnow, LIBRARY_IN_PLACE
-from . import audio_names, code_pages
-from .audiobook_known import Known, moved
+from . import audio_names, code_pages, out_of_sight, scan_area
+from .audiobook_known import Known, moved, rel_of
 
 log = logging.getLogger(__name__)
 
@@ -166,13 +167,15 @@ class Unit:
     cue: tuple[Path, os.stat_result] | None = None  # the cue sheet of a book in one file
 
     def rel(self, track: Path) -> str:
-        return track.name if not self.is_folder else track.relative_to(self.path).as_posix()
+        return track.name if not self.is_folder else rel_of(self.path, track)
 
 
-def _list(folder: Path, marker: list[Path] | None = None, cues: list[tuple[Path, os.stat_result]] | None = None) \
+def _list(folder: Path, marker: list[Path] | None = None, cues: list[tuple[Path, os.stat_result]] | None = None,
+          unlisted: set[str] | None = None) \
         -> tuple[list[tuple[Path, os.stat_result]], list[tuple[Path, os.stat_result]], list[Path], list[Path]]:
     """Tracks, pictures, playlists and subfolders of one folder (one listing). ``marker``: gets the folder's
-    ``PARTS_FILE`` when there is one, ``cues`` its cue sheets (seen in the same listing, never a second look)."""
+    ``PARTS_FILE`` when there is one, ``cues`` its cue sheets (seen in the same listing, never a second look),
+    ``unlisted`` the folder or the files that could not be looked at (``out_of_sight``)."""
     audio, images, playlists, dirs = [], [], [], []
     try:
         with os.scandir(folder) as it:
@@ -195,10 +198,12 @@ def _list(folder: Path, marker: list[Path] | None = None, cues: list[tuple[Path,
                             playlists.append(Path(entry.path))
                         elif cues is not None and ext in CUE_EXTS:
                             cues.append((Path(entry.path), entry.stat()))
-                except OSError:
+                except OSError as exc:
+                    out_of_sight.note(exc, entry.path, unlisted)
                     continue
     except OSError as exc:
         log.warning("Cannot list %s: %s", folder, exc)
+        out_of_sight.note(exc, str(folder), unlisted)
     return audio, images, playlists, sorted(dirs)
 
 
@@ -286,7 +291,8 @@ def _left_out(audio: list[tuple[Path, os.stat_result]], played: list[tuple[Path,
     return [f for f in audio if f[0] not in paths]
 
 
-def _walk(folder: Path, top: bool, units: list[Unit], known: Known | None = None) -> bool:
+def _walk(folder: Path, top: bool, units: list[Unit], known: Known | None = None,
+          unlisted: set[str] | None = None, only: set[str] | None = None) -> bool:
     """Adds the audiobooks in and below ``folder`` to ``units``; True when there is at least one. Every audio file
     ends up in exactly one unit:
 
@@ -303,10 +309,13 @@ def _walk(folder: Path, top: bool, units: list[Unit], known: Known | None = None
     names (``_disc_folders``), M4B files that are the chapters or parts of one book and an author's folder of whole
     books (``_book_each``), one format of tracks kept in two (``_one_format``: the rest are ``Unit.others``). An
     audiobook with a row is never taken apart or joined by those. Without ``known`` only the rules above apply.
+    ``unlisted``: see ``_list``; ``only``: the subfolders of ``folder`` to look at, by name (``scan_area``).
     """
     marker: list[Path] = []
     cues: list[tuple[Path, os.stat_result]] = []
-    audio, images, playlists, dirs = _list(folder, marker, cues)
+    audio, images, playlists, dirs = _list(folder, marker, cues, unlisted)
+    if only is not None:
+        dirs = [d for d in dirs if d.name in only]
     spec = read_parts(marker[0]) if marker and not top else None
     order = {p["dir"]: i for i, p in enumerate(spec["parts"])} if spec else {}
     part_discs = {p["dir"]: p["discs"] for p in spec["parts"]} if spec else {}
@@ -316,11 +325,11 @@ def _walk(folder: Path, top: bool, units: list[Unit], known: Known | None = None
     visit: list[Path] = []
     for d in dirs:
         if d.name in order:
-            sub_audio, sub_images, _pl, sub_dirs = _list(d)
+            sub_audio, sub_images, _pl, sub_dirs = _list(d, unlisted=unlisted)
             inner: list[Path] = []
             for sd in sub_dirs:  # a part's own disc folders belong to it ("CD1", or named by the merge)
                 if DISC_DIR.match(sd.name) or sd.name in part_discs[d.name]:
-                    s_audio, s_images, _spl, s_dirs = _list(sd)
+                    s_audio, s_images, _spl, s_dirs = _list(sd, unlisted=unlisted)
                     if s_audio:
                         inner.append(sd)
                         sub_audio, sub_images = sub_audio + s_audio, sub_images + s_images
@@ -331,7 +340,7 @@ def _walk(folder: Path, top: bool, units: list[Unit], known: Known | None = None
                 parts.append((d, sub_audio, sub_images, inner))
             continue
         if d.name in numbers:
-            sub_audio, sub_images, _pl, sub_dirs = _list(d)
+            sub_audio, sub_images, _pl, sub_dirs = _list(d, unlisted=unlisted)
             if sub_audio:
                 discs.append((d, sub_audio, sub_images))
                 visit += sub_dirs  # a subfolder of a disc folder is never left out
@@ -339,7 +348,7 @@ def _walk(folder: Path, top: bool, units: list[Unit], known: Known | None = None
         visit.append(d)
     below = False
     for d in visit:
-        below = _walk(d, False, units, known) or below
+        below = _walk(d, False, units, known, unlisted) or below
     if not audio and not discs and not parts:
         return below
     played = audio if top or parts else _one_format(folder, audio, known)
@@ -386,11 +395,13 @@ def _cue_of(track: Path, cues: list[tuple[Path, os.stat_result]]) -> tuple[Path,
     return next((c for c in cues if c[0].stem.casefold() in names), None)
 
 
-def discover(root: Path, known: Known | None = None) -> list[Unit]:
-    """Every audiobook under ``root``, path order. Loose audio files at the top are one book each."""
+def discover(root: Path, known: Known | None = None, unlisted: set[str] | None = None,
+             only: set[str] | None = None) -> list[Unit]:
+    """Every audiobook under ``root``, path order. Loose audio files at the top are one book each. ``unlisted``: see
+    ``_list``; ``only``: the top folders to look at (``scan_area``)."""
     units: list[Unit] = []
     if root.is_dir():
-        _walk(root, True, units, known)
+        _walk(root, True, units, known, unlisted, only)
     units.sort(key=lambda u: str(u.path))
     return units
 
@@ -1202,15 +1213,11 @@ def _rows_of(db: Session, library: Library) -> dict[str, Audiobook]:
     return {a.path: a for a in rows}
 
 
-def _busy(st: os.stat_result, now: float) -> bool:
-    """Still being copied: changed within the quiet period; an EMPTY file only while it is new (a copy that just
-    began). An empty file older than that is a copy that never came: skipped, never hiding the book."""
-    from . import scanner
+def _copying(unit: Unit, now: float) -> list[tuple[Path, os.stat_result]]:
+    """The files of an audiobook that are still being copied."""
+    from .scanner import still_being_written
 
-    quiet = scanner.COPY_QUIET_SECONDS
-    if now - st.st_mtime < quiet:
-        return True
-    return st.st_size == 0 and now - max(st.st_mtime, st.st_ctime) < quiet
+    return [(p, st) for p, st in unit.tracks + unit.others if still_being_written(st, now, empty=False)]
 
 
 def _remap_progress(db: Session, a: Audiobook, old_order: list[str]) -> None:
@@ -1234,7 +1241,6 @@ def _remap_progress(db: Session, a: Audiobook, old_order: list[str]) -> None:
             p.track, p.position = (after[0] if after else before[-1]), 0.0
 
 
-
 def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
     """``_scan_root`` under the folder rules of the library (an in-place library's own "My notes" folders are
     content: ``scanner.walk_rules``)."""
@@ -1244,10 +1250,10 @@ def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
         return _scan_root(db, library, *args, **kwargs)
 
 def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
-              force: bool = False, roots: list[Path] | None = None) -> dict:
+              force: bool = False, roots: list[Path] | None = None, only: set[str] | None = None) -> dict:
     """New, changed and gone audiobooks under ``root`` (an audiobook library, or Dump/Audiobooks; ``roots``: every
-    audiobook folder of the Dump). One commit per audiobook; files still being copied wait for
-    ``scanner.copies_done``."""
+    audiobook folder of the Dump; ``only``: just these top folders of a library, ``scan_area``). One commit per
+    audiobook; files still being copied wait for ``scanner.copies_done``."""
     from .scanner import note_copying
 
     roots = list(roots or [root])
@@ -1261,27 +1267,37 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
 
     hidden = hidden_paths(db, Audiobook, library.id)  # in-place libraries: hidden audiobooks stay hidden
     rows = Known(db)
+    unlisted: set[str] = set()  # folders and files that could not be looked at: unknown is not gone
 
     def find_units() -> list[Unit]:
-        return sorted((u for r in roots if r.is_dir() for u in discover(r, rows) if str(u.path) not in hidden),
-                      key=lambda u: str(u.path))
+        return sorted((u for r in roots if r.is_dir() for u in discover(r, rows, unlisted, only)
+                       if str(u.path) not in hidden), key=lambda u: str(u.path))
 
     units = find_units()
     live = [a for a in known.values() if not a.missing]
     if not units and len(live) > 3:  # an empty mount point must not mark every audiobook missing
+        if only is not None:
+            return _scan_root(db, library, root, progress=progress, force=force)
         log.warning("Audiobooks in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats
+    known = scan_area.rows_in(known, root, only, {str(u.path) for u in units})
+    unseen = {path for path, a in known.items()
+              if out_of_sight.hides(unlisted, path, (t.rel_path for t in a.tracks))} if unlisted else set()
+    if unlisted:
+        stats["errors"] += len(unlisted)
+        log.warning("Audiobooks in %s: %d folder(s) or file(s) could not be read, the audiobooks there stay as they "
+                    "are: %s", root, len(unlisted), ", ".join(sorted(unlisted)[:5]))
     found = {str(u.path) for u in units}
-    gone = [a for path, a in known.items() if path not in found and not a.missing]
+    gone = [a for path, a in known.items() if path not in found and not a.missing and path not in unseen]
     for a in gone:
         a.missing = True
         stats["missing"] += 1
     db.commit()
     changed: list[int] = []
     now = time.time()
-    ready = [u for u in units if not any(_busy(st, now) for _p, st in u.tracks + u.others)]
-    moves = moved(db, ready, rows, roots, {a.id for a in gone})
+    ready = [u for u in units if not _copying(u, now)]
+    moves = moved(db, library, ready, rows, roots, {a.id for a in gone})
     if moves:
         at = {str(u.path): u for u in units}
         if not all(m.grouped(at.get(str(m.path))) for m in moves):  # its files are grouped as the row holds them
@@ -1301,13 +1317,20 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     people: Collection[str] | None = None  # the authors the library knows, read once when something is new
     for i, unit in enumerate(units, 1):
         stats["seen"] += 1
-        busy = [(p, st) for p, st in unit.tracks + unit.others if _busy(st, now)]
+        busy = _copying(unit, now)
         if busy:
             for p, st in busy:
                 note_copying(p, st)
             stats["copying_units"] = stats.get("copying_units", 0) + 1  # named in the scan's result
             continue
         row = known.get(str(unit.path))
+        if row is not None and str(unit.path) in unseen:
+            if row.missing:  # back, but for the part that cannot be read
+                row.missing = False
+                db.commit()
+            continue
+        if row is None and out_of_sight.beside(str(unit.path), unseen):
+            continue
         try:
             stamp = unit_stamp(unit)
         except Exception as exc:  # noqa: BLE001 - one name that cannot be ordered never stops the scan
@@ -1368,8 +1391,9 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     return stats
 
 
-def scan_library(db: Session, library: Library, *, progress=None, force: bool = False) -> dict:
-    return scan_root(db, library, Path(library.path), progress=progress, force=force)
+def scan_library(db: Session, library: Library, *, progress=None, force: bool = False,
+                 only: set[str] | None = None) -> dict:
+    return scan_root(db, library, Path(library.path), progress=progress, force=force, only=only)
 
 
 def dump_folders(dump: Library) -> list[Path]:
@@ -1393,22 +1417,9 @@ def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
 
 
 def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path]) -> dict:
-    """The watcher's paths inside audiobook areas: each area touched is scanned once (listings + stat; only the
-    changed audiobooks are read)."""
-    roots: dict[int, Library] = {}
-    from .scanner import library_for_path
-
-    for path in paths:
-        library = library_for_path(libraries, Path(path))
-        if library is None or not in_area(library, Path(path)) or not library.enabled:
-            continue
-        roots[library.id] = library
-    total = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
-    for library in roots.values():
-        stats = scan_dump(db, library) if library.is_dump else scan_library(db, library)
-        for k in total:
-            total[k] += stats.get(k, 0)
-    return total
+    """The watcher's paths inside audiobook areas."""
+    return scan_area.scan_changed(db, libraries, paths, Audiobook, in_area=in_area, scan_dump=scan_dump,
+                                  scan_library=scan_library)
 
 
 # --- moving an audiobook without ever replacing anything ------------------------------------------------------
@@ -1457,7 +1468,6 @@ def _journal_dir(kind: str = "audiobook") -> Path:
 def _rename_dir(src: Path, dest: Path) -> None:
     """A folder to a free name on the same file system (renameat2 NOREPLACE; without it: only when free)."""
     import ctypes
-    import errno
 
     from . import safe_move
 
@@ -1515,6 +1525,10 @@ class Move:
     files: list[str] = field(default_factory=list)  # what was moved, relative to ``target`` (a folder target)
     journal: Path | None = None
     kind: str = "audiobook"  # whose move: the journal folder "<kind>-moves" and the id key "<kind>_id"
+    # the app's own files that make one audiobook of several (``PARTS_FILE``): there only with the rows that say so.
+    # ``made`` goes again on an undo, ``drop`` goes on ``finish`` (both also after a crash)
+    made: list[Path] = field(default_factory=list)
+    drop: list[Path] = field(default_factory=list)
 
     def write_journal(self, audiobook_id: int | None) -> None:
         from . import atomic
@@ -1524,16 +1538,17 @@ class Move:
         self.journal = folder / f"{int(time.time() * 1000)}-{secrets.token_hex(4)}.json"
         atomic.write_bytes(self.journal, json.dumps({
             f"{self.kind}_id": audiobook_id, "target": str(self.target), "claimed": [str(c) for c in self.claimed],
+            "made": [str(p) for p in self.made], "drop": [str(p) for p in self.drop],
             "plan": [[str(a), str(b)] for a, b in self.plan]}, ensure_ascii=False).encode("utf-8"), fsync=True)
 
-    def _keep_journal(self, stuck: list[tuple[Path, Path]]) -> None:
-        """An undo that could not put every file back: the journal stays (a move of one file gets one now), so a later
-        scan or start puts them back."""
+    def _keep_journal(self, stuck: list[tuple[Path, Path]], forward: bool = False) -> None:
+        """An undo that could not put every file back (``forward``: a finished move whose ``drop`` would not go): the
+        journal stays (a move of one file gets one now), so a later scan or start does it."""
         try:
             if self.journal is None:
                 self.plan = stuck
                 self.write_journal(None)
-            _write_journal(self.journal, json.loads(self.journal.read_text(encoding="utf-8")) | {"forward": False})
+            _write_journal(self.journal, json.loads(self.journal.read_text(encoding="utf-8")) | {"forward": forward})
         except (OSError, ValueError) as exc:
             log.error("Audiobook move: no record of the files that could not go back: %s", exc)
         if self.journal is not None:
@@ -1558,17 +1573,36 @@ class Move:
                 log.error("Audiobook move: %s could not go back to %s: %s", dest, src, exc)
                 stuck.append((src, dest))
         self.done = []
+        stuck += _unlink_all(self.made)
         for folder in sorted(self.claimed, key=lambda p: -len(str(p))):
             _prune(folder)
         if stuck:
             self._keep_journal(stuck)
         else:
-            self.finish()
+            self._forget_journal()
 
     def finish(self) -> None:
+        if stuck := _unlink_all(self.drop):
+            self._keep_journal(stuck, forward=True)
+        else:
+            self._forget_journal()
+
+    def _forget_journal(self) -> None:
         if self.journal is not None:
             self.journal.unlink(missing_ok=True)
             self.journal = None
+
+
+def _unlink_all(paths: Iterable[Path]) -> list[tuple[Path, Path]]:
+    """Deletes these files of the app; those that would not go, as steps that are left."""
+    left = []
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            log.error("Audiobook move: %s would not go: %s", path, exc)
+            left.append((path, path))
+    return left
 
 
 def _make_parents(folder: Path) -> list[Path]:
@@ -1609,8 +1643,6 @@ def move_folder(src: Path, dest: Path, *, db: Session | None = None, files: list
 
     guard_tree(src, "move a folder")
     guard_tree(dest, "move a folder")
-    import errno
-
     from . import safe_move
 
     src, dest = Path(src), Path(dest)
@@ -1752,6 +1784,8 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
                 log.log(logging.ERROR if start else logging.DEBUG, "Audiobook move recovery: %s -> %s failed: %s",
                         src, dest, exc)
         left.append((src, dest))
+    own = [Path(p) for p in data.get("drop" if forward else "made") or []]
+    left += [(p, p) for p in own if not there(p) and _away(db, p)] + _unlink_all(own)
     if not forward:
         for folder in sorted((Path(c) for c in data.get("claimed") or []), key=lambda p: -len(str(p))):
             _prune(folder)
@@ -1821,9 +1855,8 @@ def split_empty(unit: Unit) -> list[str]:
 def check_ready(a: Audiobook, unit: Unit, *, stamp: bool) -> None:
     """Before a move: no file of the audiobook changed within the copy quiet period (mtime AND ctime: copy tools keep
     the source's mtime), and (``stamp``) the files are what the last scan read. Raises ``Busy``."""
-    from . import scanner
+    from .scanner import changed_lately
 
-    quiet = scanner.COPY_QUIET_SECONDS
     now = time.time()
     if unit.is_folder and unit.exclusive:
         files = [Path(d, n) for d, _dirs, names in os.walk(unit.path) for n in names]
@@ -1836,7 +1869,7 @@ def check_ready(a: Audiobook, unit: Unit, *, stamp: bool) -> None:
             st = f.stat()
         except OSError:
             continue
-        if now - max(st.st_mtime, st.st_ctime) < quiet:
+        if changed_lately(st, now, touched=True):
             raise Busy("Files of this audiobook are still being copied: try again in a minute")
     if stamp:
         if unit_stamp(unit) != a.stamp:  # the stamp counts empty tracks too (scan_root takes it before skipping them)
@@ -2023,11 +2056,14 @@ def _listed_files(db: Session, item: TrashItem) -> list[Path]:
     return [f for f in files if (f.is_file() or f.is_symlink()) and not any(f == o or _inside(f, o) for o in others)]
 
 
-def restore(db: Session, item: TrashItem) -> Audiobook:
-    a = db.get(Audiobook, item.audiobook_id) if item.audiobook_id else None
-    if a is None or not a.trashed or a.path != item.trash_path:
-        # ids come back; a row that is not this item's trashed audiobook is never pointed at its files
-        raise ValueError("The audiobook's record is gone")
+def restore(db: Session, item: TrashItem) -> Audiobook | None:
+    """An audiobook back where it was (the row comes back with its id and progress; when the row is gone only the
+    files, and a scan makes a new one). Commits."""
+    from .trash import media_row, put_files_back
+
+    a = media_row(db, item)
+    if a is None:
+        return put_files_back(db, item)
     src = Path(item.trash_path)
     if not src.exists():
         raise FileNotFoundError(f"No longer in the trash: {src}")
