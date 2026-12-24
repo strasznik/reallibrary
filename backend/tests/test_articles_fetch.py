@@ -7,6 +7,7 @@ a real connection attempt fails the test."""
 
 import gzip
 import socket
+import threading
 import time
 from pathlib import Path
 
@@ -65,6 +66,7 @@ class Site:
 
 HTML = {"content-type": "text/html; charset=utf-8"}
 REAL_FETCHER = net_fetch.Fetcher
+REAL_NETWORK = socket.socket.connect, socket.getaddrinfo
 
 
 # --- the guard ------------------------------------------------------------------------------------------------------
@@ -165,6 +167,40 @@ def test_size_is_capped_after_decompression_and_types_are_checked():
         with pytest.raises(net_fetch.FetchError, match="404"):
             f.get("https://example.com/missing", max_bytes=1000)
     assert len(bomb) < 1024 * 1024  # the cap counts the bytes after decompression
+
+
+def _dripping_site(first: bytes):
+    """A server that sends ``first`` and then a byte every tenth of a second, for four seconds."""
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(4096)
+            try:
+                conn.sendall(first)
+                for _ in range(40):
+                    time.sleep(0.1)
+                    conn.sendall(b"a")
+            except OSError:
+                pass  # the app hung up
+
+    threading.Thread(target=serve, daemon=True).start()
+    return server
+
+
+@pytest.mark.parametrize("first", [b"", b"HTTP/1.1 200 OK\r\nX-Long: ",
+                                   b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 5000\r\n\r\n"])
+def test_a_site_that_sends_a_byte_at_a_time_is_left_when_the_time_is_up(first, monkeypatch):
+    monkeypatch.setattr(net_fetch, "REQUEST_SECONDS", 0.6)
+    monkeypatch.setattr(net_fetch, "check_ip", lambda ip: None)  # the test's server is this machine
+    monkeypatch.setattr(socket.socket, "connect", REAL_NETWORK[0])
+    monkeypatch.setattr(socket, "getaddrinfo", REAL_NETWORK[1])
+    with _dripping_site(first) as server, REAL_FETCHER() as f:
+        started = time.monotonic()
+        with pytest.raises(net_fetch.FetchError, match="did not answer in time"):
+            f.get(f"http://127.0.0.1:{server.getsockname()[1]}/", max_bytes=100_000)
+        assert time.monotonic() - started < 2.5
 
 
 @pytest.mark.parametrize("encoding", ["br", "zstd", "gzip, gzip", "gzip, br", "deflate, gzip"])
