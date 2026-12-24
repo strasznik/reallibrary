@@ -10,6 +10,8 @@
  */
 import { api, type AudiobookDetail } from "./api";
 import * as local from "./audioLocal";
+import { BrowserStore, CHUNK, done, pieces } from "./browserStore";
+import { t } from "./i18n";
 import type { KeeperOptions, Known } from "./placeKeeper";
 
 export interface StoredTrack {
@@ -28,37 +30,10 @@ export interface StoredAudiobook {
 }
 export type AudioDownloadProgress = { done: number; total: number; track: number; tracks: number };
 
-const DB_NAME = "rl-audiobooks";
-const CHUNK = 8 * 1024 * 1024;
 export const supported = typeof indexedDB !== "undefined" && typeof ReadableStream !== "undefined";
 
-let dbPromise: Promise<IDBDatabase> | null = null;
-function db(): Promise<IDBDatabase> {
-  dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const d = req.result;
-      if (!d.objectStoreNames.contains("books")) d.createObjectStore("books", { keyPath: "id" });
-      if (!d.objectStoreNames.contains("chunks")) d.createObjectStore("chunks");
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  return dbPromise;
-}
-function done<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-async function store(name: "books" | "chunks", mode: IDBTransactionMode = "readonly"): Promise<IDBObjectStore> {
-  return (await db()).transaction(name, mode).objectStore(name);
-}
-const range = (id: number, track?: number) =>
-  track === undefined
-    ? IDBKeyRange.bound([id, 0, 0], [id, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER])
-    : IDBKeyRange.bound([id, track, 0], [id, track, Number.MAX_SAFE_INTEGER]);
+const browser = new BrowserStore("rl-audiobooks", "books");
+const store = (name: "books" | "chunks", mode?: IDBTransactionMode) => browser.store(name, mode);
 
 export async function list(): Promise<StoredAudiobook[]> {
   if (!supported) return [];
@@ -70,13 +45,18 @@ export async function get(id: number): Promise<StoredAudiobook | undefined> {
 }
 export async function remove(id: number): Promise<void> {
   await done((await store("books", "readwrite")).delete(id));
-  await done((await store("chunks", "readwrite")).delete(range(id)));
+  await done((await store("chunks", "readwrite")).delete(pieces(id)));
   for (const [key, url] of urls) {
     if (key.startsWith(`${id}:`)) {
       URL.revokeObjectURL(url);
       urls.delete(key);
     }
   }
+}
+
+/** Frees what a download left behind that was cut off. */
+export async function dropCutOff(): Promise<void> {
+  if (supported) await browser.dropCutOff();
 }
 
 /** Space used by stored audiobooks (their own count) and what the browser lets this site use. */
@@ -91,13 +71,18 @@ export async function download(detail: AudiobookDetail, onProgress: (p: AudioDow
                                signal?: AbortSignal): Promise<void> {
   if (!supported) throw new Error("This browser cannot store downloads");
   void navigator.storage?.persist?.();
+  await browser.downloading(detail.id, (alive) => fetchInto(detail, onProgress, alive, signal));
+}
+
+async function fetchInto(detail: AudiobookDetail, onProgress: (p: AudioDownloadProgress) => void, alive: () => void,
+                         signal?: AbortSignal): Promise<void> {
   await remove(detail.id).catch(() => undefined);
   const total = detail.tracks.reduce((n, t) => n + t.size, 0);
   let received = 0;
   const stored: StoredTrack[] = [];
   for (const track of detail.tracks) {
     const res = await fetch(track.url, { credentials: "same-origin", signal });
-    if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
+    if (!res.ok || !res.body) throw new Error(t("Download failed ({status})", { status: res.status }));
     const reader = res.body.getReader();
     let index = 0;
     let got = 0;
@@ -117,12 +102,16 @@ export async function download(detail: AudiobookDetail, onProgress: (p: AudioDow
       partSize += value.byteLength;
       got += value.byteLength;
       received += value.byteLength;
+      alive();
       onProgress({ done: received, total, track: track.idx + 1, tracks: detail.tracks.length });
       if (partSize >= CHUNK) await flush();
     }
     await flush();
     if (got !== track.size) throw new Error("The download was incomplete — try again");
     stored.push({ idx: track.idx, size: got, chunks: index, mime: track.mime });
+  }
+  if (!(await browser.complete(detail.id, stored.reduce((n, s) => n + s.chunks, 0)))) {
+    throw new Error("The download was incomplete — try again");
   }
   let cover: Blob | null = null;
   try {
@@ -146,7 +135,7 @@ export async function trackUrl(id: number, idx: number): Promise<string | null> 
   const rec = await get(id);
   const track = rec?.tracks.find((t) => t.idx === idx);
   if (!rec || !track) return null;
-  const blobs = await done((await store("chunks")).getAll(range(id, idx)) as IDBRequest<Blob[]>);
+  const blobs = await done((await store("chunks")).getAll(pieces(id, idx)) as IDBRequest<Blob[]>);
   if (blobs.length !== track.chunks) return null;
   const url = URL.createObjectURL(new Blob(blobs, { type: track.mime }));
   urls.set(key, url);

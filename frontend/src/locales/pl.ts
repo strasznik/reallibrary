@@ -1711,6 +1711,7 @@ export const pl: Record<string, string> = {
   "Try again": "Spróbuj ponownie",
   "Prepare the download first": "Najpierw przygotuj pobieranie",
   "The download was incomplete — try again": "Pobieranie było niepełne — spróbuj ponownie",
+  "Download failed ({status})": "Pobieranie nie powiodło się ({status})",
   "Damaged download — download it again": "Uszkodzone pobranie — pobierz ponownie",
   "This browser cannot store downloads": "Ta przeglądarka nie może przechowywać pobranych plików",
   "This format cannot be read in the browser": "Tego formatu nie da się czytać w przeglądarce",

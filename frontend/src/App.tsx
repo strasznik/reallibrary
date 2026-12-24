@@ -95,6 +95,12 @@ export async function preloadOfflineChunks(): Promise<void> {
   await Promise.allSettled(loads); // no server: whatever this tab already has
 }
 
+/** Pieces of downloads cut off by closing the tab are in no list, so nobody could remove them. */
+function dropCutOffDownloads(): void {
+  void offline.dropCutOff().catch(() => undefined);
+  void audioOffline.dropCutOff().catch(() => undefined);
+}
+
 /** Shown while a page's chunk loads (a moment, once per release). */
 export function PageLoading() {
   return <div className="page-loading" aria-busy="true" />;
@@ -122,6 +128,7 @@ export default function App() {
     idle(() => {
       preloadReader();
       void preloadOfflineChunks();
+      dropCutOffDownloads();
     });
   }, []);
 

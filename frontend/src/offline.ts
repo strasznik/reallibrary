@@ -9,7 +9,9 @@
  */
 import { api, type ComicDetail, type Progress } from "./api";
 import { browserUser } from "./audioLocal";
+import { BrowserStore, CHUNK, done, pieces } from "./browserStore";
 import { PAGE_DAMAGED } from "./damagedPages";
+import { t } from "./i18n";
 import { newestPlace, type Known } from "./placeKeeper";
 import { answerWithin } from "./patience";
 import * as queue from "./progressQueue";
@@ -40,33 +42,10 @@ type Manifest =
   | { state: "preparing"; done: number; total: number }
   | { state: "error"; error: string };
 
-const DB_NAME = "realcomics-offline"; // legacy name, kept so existing downloads survive
-const CHUNK = 8 * 1024 * 1024;
 export const supported = typeof indexedDB !== "undefined" && typeof ReadableStream !== "undefined";
 
-let dbPromise: Promise<IDBDatabase> | null = null;
-function db(): Promise<IDBDatabase> {
-  dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const d = req.result;
-      if (!d.objectStoreNames.contains("comics")) d.createObjectStore("comics", { keyPath: "id" });
-      if (!d.objectStoreNames.contains("chunks")) d.createObjectStore("chunks");
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  return dbPromise;
-}
-function done<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-async function store(name: "comics" | "chunks", mode: IDBTransactionMode = "readonly"): Promise<IDBObjectStore> {
-  return (await db()).transaction(name, mode).objectStore(name);
-}
+const browser = new BrowserStore("realcomics-offline", "comics"); // legacy name, kept so existing downloads survive
+const store = (name: "comics" | "chunks", mode?: IDBTransactionMode) => browser.store(name, mode);
 
 export async function list(): Promise<OfflineComic[]> {
   if (!supported) return [];
@@ -78,8 +57,13 @@ export async function get(id: number): Promise<OfflineComic | undefined> {
 }
 export async function remove(id: number): Promise<void> {
   await done((await store("comics", "readwrite")).delete(id));
-  await done((await store("chunks", "readwrite")).delete(IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER])));
+  await done((await store("chunks", "readwrite")).delete(pieces(id)));
   openFiles.delete(id);
+}
+
+/** Frees what a download left behind that was cut off. */
+export async function dropCutOff(): Promise<void> {
+  if (supported) await browser.dropCutOff();
 }
 
 /** Space the browser lets this site use, when it tells. */
@@ -122,9 +106,15 @@ export async function download(detail: ComicDetail, onProgress: (p: DownloadProg
   if (manifest.state === "error") throw new Error(manifest.error);
   void navigator.storage?.persist?.(); // ask the browser not to evict downloads under storage pressure
 
+  await browser.downloading(detail.id, (alive) => fetchInto(detail, manifest, onProgress, alive, signal));
+}
+
+type Ready = Extract<Manifest, { state: "ready" }>;
+async function fetchInto(detail: ComicDetail, manifest: Ready, onProgress: (p: DownloadProgress) => void,
+                         alive: () => void, signal?: AbortSignal): Promise<void> {
   await remove(detail.id).catch(() => undefined); // a previous, maybe partial download
   const res = await fetch(`/api/comics/${detail.id}/offline/file?source=${manifest.source}&v=${detail.file_version}`, { credentials: "same-origin", signal });
-  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
+  if (!res.ok || !res.body) throw new Error(t("Download failed ({status})", { status: res.status }));
   const reader = res.body.getReader();
   let index = 0;
   let received = 0;
@@ -143,11 +133,12 @@ export async function download(detail: ComicDetail, onProgress: (p: DownloadProg
     parts.push(value);
     partSize += value.byteLength;
     received += value.byteLength;
+    alive();
     onProgress({ phase: "downloading", done: received, total: manifest.size });
     if (partSize >= CHUNK) await flush();
   }
   await flush();
-  if (received !== manifest.size) throw new Error("The download was incomplete — try again");
+  if (received !== manifest.size || !(await browser.complete(detail.id, index))) throw new Error("The download was incomplete — try again");
   let cover: Blob | null = null;
   try {
     cover = await (await fetch(detail.cover_url, { credentials: "same-origin" })).blob();
@@ -179,7 +170,7 @@ async function file(id: number) {
       const rec = await get(id);
       if (!rec) throw new Error("Not downloaded");
       const s = await store("chunks");
-      const blobs = await done(s.getAll(IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER])) as IDBRequest<Blob[]>);
+      const blobs = await done(s.getAll(pieces(id)) as IDBRequest<Blob[]>);
       return { file: new Blob(blobs), rec }; // a composite blob: no copy of the data
     })();
     openFiles.set(id, p);
