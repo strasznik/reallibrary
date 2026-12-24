@@ -4,7 +4,7 @@
 
 * **Another edition** (``other_edition``). Within one file type as ``book_duplicates`` says it: another edition label,
   two ISBNs, years more than one apart; only the very same ISBN beats a year (a file's year is often the day it was
-  made). Between two file types an ISBN of its own says nothing: publishers number the EPUB, the MOBI, the PDF and the
+  made). There a file that says it is a later edition is not the one that says nothing (``later_edition``). Between two file types an ISBN of its own says nothing: publishers number the EPUB, the MOBI, the PDF and the
   print of one book separately. There the label decides, then the year, unless the numbers are the same or
   ``neighbours``, or the files have the same name.
 * **Another volume** (``other_volume``): volume 2 is never volume 1, not even with the same ISBN (a set's number in
@@ -47,15 +47,32 @@ def other_edition(a: Comic, b: Comic) -> bool:
     if a.isbn and a.isbn == b.isbn:
         return False
     if family(a) == family(b):
-        return book_duplicates.other_edition(a, b)
+        return later_edition(a) != later_edition(b) or book_duplicates.other_edition(a, b)
     if not (a.year and b.year and abs(a.year - b.year) > YEARS_APART) or neighbours(a.isbn, b.isbn):
         return False
     return bool(a.isbn and b.isbn) or not _one_file_name(a, b)
 
 
+def _label(comic: Comic) -> tuple[str, tuple[int, ...]]:
+    """(its edition label, the numbers in it: "Wydanie II, poprawione" 2)."""
+    from .dump_book_frames import name_info
+
+    label = (getattr(comic, "edition", None) or "").casefold()
+    return label, name_info(label).numbers if label else ()
+
+
+def later_edition(comic: Comic) -> bool:
+    """Its label says an edition, and not the first."""
+    label, numbers = _label(comic)
+    return bool(label) and numbers != (1,)
+
+
 def _labels_differ(a: Comic, b: Comic) -> bool:
-    ea, eb = getattr(a, "edition", None), getattr(b, "edition", None)
-    return bool(ea and eb and ea.casefold() != eb.casefold())
+    """Two labels of two editions: by their numbers when both have one ("Wydanie II" is "2nd edition, revised")."""
+    (mine, my_numbers), (theirs, their_numbers) = _label(a), _label(b)
+    if not mine or not theirs or mine == theirs:
+        return False
+    return my_numbers != their_numbers if my_numbers and their_numbers else True
 
 
 def _one_file_name(a: Comic, b: Comic) -> bool:

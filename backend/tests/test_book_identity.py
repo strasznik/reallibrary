@@ -48,11 +48,27 @@ def book(name: str, title: str | None = None, author=ADAM, **cols) -> Comic:
     # a label always
     (("Lampa.epub", {"isbn": FAR, "edition": "Second edition"}), ("Lampa.pdf", {"isbn": FAR, "edition": "Third edition"}),
      True),
+    # its number counts, not how it is written
+    (("Lampa.epub", {"edition": "Wydanie II"}), ("Lampa.pdf", {"edition": "Wydanie 2 poprawione"}), False),
+    (("Lampa.epub", {"edition": "Wydanie II"}), ("Lampa.pdf", {"edition": "Wydanie III"}), True),
+    # only one says it: another type may just leave it out, a second file of one type is the older edition
     (("Lampa.epub", {"edition": "Second edition"}), ("Lampa.pdf", {}), False),
+    (("Lampa.epub", {"edition": "Second edition"}), ("Lampa (1).epub", {}), True),
+    (("Lampa.epub", {"edition": "Wydanie II"}), ("Lampa (1).epub", {"edition": "Wydanie 1"}), True),
+    (("Lampa.epub", {"edition": "Wydanie 1"}), ("Lampa (1).epub", {}), False),
+    (("Lampa.epub", {"edition": "Wydanie II", "isbn": FAR}), ("Lampa (1).epub", {"isbn": FAR}), False),
 ])
 def test_another_edition(a, b, other):
     x, y = book(a[0], "Lampa", **a[1]), book(b[0], "Lampa", **b[1])
     assert book_identity.other_edition(x, y) is other and book_identity.other_edition(y, x) is other
+
+
+def test_of_two_editions_the_one_that_says_the_same_is_the_book():
+    first, second = book("Lampa.epub", "Lampa", id=1, year=2014), book("Lampa (1).epub", "Lampa", id=2, year=2014,
+                                                                       edition="Wydanie II")
+    hits = [(first, first), (second, second)]
+    for edition, wanted in (("Wydanie II", second), (None, first), ("Wydanie 1", first)):
+        assert dump_books._nearest(book("Lampa.mobi", "Lampa", id=3, year=2014, edition=edition), hits) is wanted
 
 
 def test_neighbouring_isbns():

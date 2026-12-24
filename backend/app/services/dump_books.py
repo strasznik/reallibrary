@@ -49,6 +49,7 @@ from ..models import FMT_ATTACHMENT, KIND_BOOK, ROLE_ATTACHMENT, Comic, Library,
 from .book_identity import (
     arrived_as,
     authors_meet,
+    later_edition,
     meets_by_isbn,
     neighbours,
     other_edition,
@@ -312,11 +313,12 @@ def _fits(db: Session, item: OrganizeItem, comic: Comic, file: Comic, book: Comi
 
 
 def _nearest(comic: Comic, hits: list[tuple[Comic, Comic]]) -> Comic | None:
-    """Several books fit: the one whose file has a neighbouring ISBN, then the nearest year, then the oldest row."""
+    """Several books fit: the one whose file has a neighbouring ISBN, says a later edition when this one does, has the
+    nearest year; then the oldest row."""
     def key(hit: tuple[Comic, Comic]):
         file, book = hit
         years = abs(comic.year - file.year) if comic.year and file.year else 0
-        return not neighbours(comic.isbn, file.isbn), years, book.id
+        return not neighbours(comic.isbn, file.isbn), later_edition(comic) != later_edition(file), years, book.id
 
     return min(hits, key=key)[1] if hits else None
 
