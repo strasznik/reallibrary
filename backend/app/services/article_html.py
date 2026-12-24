@@ -384,12 +384,23 @@ def _brands(site_name: str | None, url: str | None) -> list[str]:
     return [x for x in out if len(x) >= 3]
 
 
+def is_site(text: str | None, brands: list[str]) -> bool:
+    """Whether ``text`` is the site's name and nothing else ("The Example" on example.org)."""
+    k = _key(text)
+    return bool(k) and any(k == b or (len(b) >= 5 and b in k and len(k) - len(b) <= 4) for b in brands)
+
+
 def strip_site(title: str | None, site_name: str | None, url: str | None, *others: str | None) -> str | None:
-    """A title without the site's name after a separator ("Foo - Example wiki" -> "Foo"): only when that last part
-    names the site (its name, its host) or the part before it is what the page shows elsewhere (``others``)."""
+    """A title without the site's name set off by a separator: after it ("Foo - Example wiki" -> "Foo"), only when
+    that last part names the site (its name, its host) or the part before it is what the page shows elsewhere
+    (``others``); or before it ("Example wiki - Foo"), only when that part is the site's name (``is_site``)."""
     if not title:
         return title
     brands = _brands(site_name, url)
+    for sep in TITLE_SEPARATORS:
+        head, _, tail = (x.strip() for x in title.partition(sep))
+        if tail and is_site(head, brands) and not is_site(tail, brands):
+            return tail
     for sep in TITLE_SEPARATORS:
         if sep not in title:
             continue
@@ -405,10 +416,13 @@ def strip_site(title: str | None, site_name: str | None, url: str | None, *other
 def choose_title(*, og: str | None, h1: str | None, page: str | None, headline: str | None,
                  site_name: str | None, url: str | None) -> str:
     """The title the page shows. The Open Graph title, the first <h1> and <title> (each without the site's name)
-    first; JSON-LD's ``headline`` only when none of them says anything, or when it agrees with one of them: on some
+    first, none that is only the site's name; JSON-LD's ``headline`` only when none of them says anything, or when it agrees with one of them: on some
     sites it is a description sentence, not the title."""
     og_t = strip_site(og, site_name, url, h1, page)
     page_t = strip_site(page, site_name, url, h1, og)
+    brands = _brands(site_name, url)
+    if any(t and not is_site(t, brands) for t in (og_t, h1, page_t)):  # a site's name (the logo is often an <h1>)
+        og_t, h1, page_t = (None if is_site(t, brands) else t for t in (og_t, h1, page_t))
     shown = [t for t in (og_t, h1, page_t) if t]
     if h1 and any(_key(h1) == _key(t) for t in (og_t, page_t) if t):
         return h1  # two of them agree: the heading on the page
@@ -732,12 +746,27 @@ def markdown_html(markdown: str) -> str:
     return _md().render(markdown or "")
 
 
+_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+
+
+def heading(line: str) -> tuple[int, str] | None:
+    """(level, plain text) of a Markdown heading line: no emphasis marks, link addresses or escapes."""
+    m = _HEADING.match(line)
+    return (len(m[1]), " ".join(text_of(sanitize(_md().renderInline(m[2]))).split())) if m else None
+
+
 def first_heading(markdown: str) -> str | None:
-    for line in (markdown or "").splitlines():
-        m = re.match(r"^#{1,2}\s+(.+?)\s*#*\s*$", line)
-        if m:
-            return m[1].strip()
-    return None
+    """The first heading of level 1 or 2 anywhere in the text."""
+    return next((h[1] for line in (markdown or "").splitlines() if (h := heading(line)) and h[0] <= 2 and h[1]), None)
+
+
+def page_title(title: str, heading_text: str) -> str:
+    """The heading a page's text opens with instead of ``title`` when the title says no more than that heading and,
+    set off by a separator, where the page is ("Foo | Example" -> "Foo"). A heading that is only a word of the title
+    changes nothing."""
+    set_off = any(title.startswith(heading_text + sep) or title.endswith(sep + heading_text)
+                  for sep in TITLE_SEPARATORS)
+    return heading_text if heading_text and set_off else title
 
 
 def render(markdown: str, image_url: Callable[[str], str], *, picture_label: str = "Picture") -> str:

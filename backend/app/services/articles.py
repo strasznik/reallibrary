@@ -497,12 +497,12 @@ def from_page(page_html: str, url: str | None, pictures: ah.Pictures | None, res
     found = ah.extract(prepared, url, info)
     content, remote = ah.localize(found.content_html, pictures, resolve)
     markdown = ah.to_markdown(ah.sanitize(content))
-    title = found.title or (title_hint or "").strip() or ah.site_of(url) or "Untitled"
-    head = ah.first_heading(markdown)
-    if head and _fold(head) and _fold(head) in _fold(title) and len(head) < len(title):
-        title = head  # "<title>" often carries the site's name ("Title | Site"): the page's own heading is cleaner
+    title = " ".join((found.title or (title_hint or "").strip() or ah.site_of(url) or "Untitled").split())
+    opening = ah.heading(markdown.partition("\n")[0])
+    if opening:  # "<title>" often carries the site's name ("Title | Site"): the page's own heading is cleaner
+        title = ah.page_title(title, opening[1])
     markdown = _without_title_heading(markdown, title)
-    return New(title=" ".join(title.split())[:512], markdown=markdown, source=source, url=url, byline=found.byline,
+    return New(title=title[:512], markdown=markdown, source=source, url=url, byline=found.byline,
                site_name=found.site_name, excerpt=(found.excerpt or "")[:1000] or None, language=found.language,
                published_at=found.published_at, remote_images=remote), prepared
 
@@ -510,10 +510,9 @@ def from_page(page_html: str, url: str | None, pictures: ah.Pictures | None, res
 def _without_title_heading(markdown: str, title: str) -> str:
     """The reader shows the title above the text: a first heading that repeats it goes."""
     lines = markdown.lstrip("\n").split("\n")
-    if lines and lines[0].startswith("#"):
-        head = lines[0].lstrip("#").strip()
-        if _fold(head) == _fold(title):
-            return "\n".join(lines[1:]).lstrip("\n")
+    head = ah.heading(lines[0])
+    if head and _fold(head[1]) == _fold(title):
+        return "\n".join(lines[1:]).lstrip("\n")
     return markdown
 
 
