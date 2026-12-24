@@ -228,7 +228,12 @@ Audiobooks, videos, magazines, notes:
   the session or signed URLs (`_audio_url_secret`, "Open in player" M3U). `audiobook_covers.py` (a picture file next
   to the audiobook from a linked book or online catalogues, only on a title + author match; off by default),
   `audiobook_merge.py` (parts of one audiobook via a `.audiobook-parts.json` marker), `audiobook_series.py`,
-  `audiobook_links.py` (links to books).
+  `audiobook_links.py` (links to books), `audiobook_corrections.py` (kinds of the corrections review). Which files
+  are one audiobook, their order and names come from the names on disk (`audio_names.py`: discs, parts, readers, notes,
+  covers; pure functions) and the tags, whose letters `code_pages.py` puts right when they were written in another code
+  page. An audiobook with a row is never regrouped by those rules (`audiobook_known.py`): a rescan, a moved or renamed
+  folder and an added disc keep its id, progress and links. A new grouping rule goes behind `Known` with a test in
+  `tests/test_audiobook_grouping.py`.
 - `services/videos.py` - library kind `video` (training courses): recognition of courses, chapters and attachments;
   lesson lengths read from container headers (MP4, Matroska, AVI, FLV, ASF; ffprobe for MPEG streams); progress per
   lesson; "watched" only on the user's answer; signed URLs for players and the attachment folder (HTML/SVG
@@ -246,9 +251,11 @@ Audiobooks, videos, magazines, notes:
   episodes; an audio and a video file of the same stem are one episode (`pair_files`); subfolders are visited on their
   own; loose files at a root belong to no podcast. An episode's identity is its `key` (the file stem): progress
   (per user, shared by its audio and video) and the extract record follow it; all paths below the podcast folder are
-  relative. Order (`order_episodes`, oldest = `idx` 0): the date in the names/tags when every episode has one, else the
-  number when every episode has one, else by name when the names carry numbers, else by file date (the video
-  courses' rule); each user picks newest or oldest first per podcast (`PodcastView`). Scans list + `stat`; tags
+  relative. `podcast_names.py` reads the dates, numbers and titles, all names of a podcast together (`style_of`: day or
+  month first, bare numbers that count). Order (`order_episodes`, oldest = `idx` 0): the date in the names/tags when at
+  least four of five episodes have one, else the number likewise, else by name when most names carry numbers, else by
+  file date; each user picks newest or oldest first per podcast (`PodcastView`). A season or year folder is titled
+  after its show too (`folder_title`). Scans list + `stat`; tags
   (mutagen) and lengths (`videos.media_duration`) only for new or changed files. Moves reuse
   `audiobooks.move_folder` and its journal (kinds `podcast`, `podcast-file`, `podcast-file-restore`); signed
   addresses `audiobooks.sign(scope="podcast")` (`/api/pcast/...`). The frontend reuses both players:
@@ -363,7 +370,8 @@ Audiobooks, videos, magazines, notes:
   editable.
 - `services/data_lists.py` + `app/data/*.json` - the shipped name-recognition lists (shop suffixes of book file names,
   tag stop-words, tool markers, scan words, source tags of file names, starter book tags per language, the
-  publisher list and the values that are no publisher, the lines of thick paperbacks; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
+  publisher list and the values that are no publisher, the lines of thick paperbacks, the words of audio file names in
+  many languages; plus the default book types per language, which have no overlay) and their per-install overlays (`extra_*` settings, Admin → Files and disks → Own words for file names and tags). Consumers
   call `merged(name)` / `merged_set(name)` (shipped + overlay); `load_all()` checks every file at start. See
   *Contributing data*.
 
