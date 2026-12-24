@@ -49,6 +49,7 @@ from .library import (
 )
 
 from .own_files import OWN_DIRS
+from .volume_words import repeats_number
 
 log = logging.getLogger(__name__)
 
@@ -792,6 +793,8 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         values["series_name"] = comic.series_name
     if library.is_dump or not comic.series_id:  # a library comic's series stays as it is filed (no move on a rescan)
         _drop_year_tail(values)
+    if kind in ("comic", "manga") and repeats_number(values["title"], values["number"], values["series_name"]):
+        values["title"] = comic.title  # "v01", "Volume 4": nothing the number does not say
     filed = (comic.number, comic.number_kind) if not new_forms else (None, None)
     for field, value in values.items():
         if field not in locked:

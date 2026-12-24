@@ -23,7 +23,6 @@ from .. import audit, iostats, settings_store
 from ..models import (
     LIBRARY_IN_PLACE,
     utcnow,
-    COLLECTED_FORMATS,
     VOLUME_FORMATS,
     KIND_MANGA,
     KIND_ARTBOOK,
@@ -51,7 +50,8 @@ from .filename_parser import bare_line, number_value, parse_filename, series_key
 from .series_names import NAMED_KINDS
 from .formats import (OMNIBUS_MIN_PAGES, collection_line, evident_class, format_class, is_story_arc_name, manga_format,
                       name_format, own_format)
-from .library import assign_series, cleanup_empty_series, default_direction, lock, locked_fields, looks_like_manga, note_rename, save_sidecar
+from .library import (assign_series, cleanup_empty_series, default_direction, lock, locked_fields, looks_like_manga,
+                      note_rename, save_sidecar, settle_collected)
 
 log = logging.getLogger(__name__)
 
@@ -1103,8 +1103,7 @@ def fit_comic_format(comic: Comic, library: Library | None) -> bool:
     locked = locked_fields(comic)
     if "format" in locked:
         comic.locked_fields_json = json.dumps(sorted(locked - {"format"}))
-    if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
-        comic.collected_status = "pending"
+    settle_collected(comic, library)
     return True
 
 
@@ -2004,8 +2003,7 @@ def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Libr
     lock(comic, *[field_map[f] for f in edited if f in field_map])
     if "reading_direction" not in locked_fields(comic):
         comic.reading_direction = default_direction(library, comic)
-    if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
-        comic.collected_status = "pending"
+    settle_collected(comic, library)
     from . import run_match
 
     run_match.name_for_run(db, item, comic, target)  # an edition filed into its run keeps its line name
@@ -2142,6 +2140,7 @@ def move_to_library(db: Session, comic: Comic, target: Library) -> Path:
     if "reading_direction" not in locked_fields(comic):
         comic.reading_direction = default_direction(target, comic)
     fit_comic_format(comic, target)  # a book moved to Comics/Manga/Artbooks is a comic now
+    settle_collected(comic, target)
     from .folders import prune_empty
 
     prune_empty(src.parent, src.parents[len(rel.parts) - 1] if len(rel.parts) > 1 else src.parent)

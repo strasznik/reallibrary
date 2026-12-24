@@ -35,6 +35,7 @@ from ..services.library import (
     lock,
     save_sidecar,
     set_tags,
+    settle_collected,
 )
 from ..services.organizer import propose, restore_original_name
 from ..services import safe_move
@@ -956,10 +957,7 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
         comic.collected_status = "manual" if labels else ("pending" if comic.format in COLLECTED_FORMATS else "na")
         comic.collected_source = "manual" if labels else None
         lock(comic, "collected")
-    if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
-        comic.collected_status = "pending"
-    if comic.format not in COLLECTED_FORMATS and comic.collected_status == "pending":
-        comic.collected_status = "na"
+    settle_collected(comic, comic.library)
     if data.get("library_id") and data["library_id"] != comic.library_id:
         from ..services.organizer import move_to_library
 
@@ -1179,10 +1177,7 @@ def _bulk_edit(body: BulkEdit, db: Session, user: User, moves: list):
                 comics.append(book)
         if comic not in to_books:  # those go to Books below, as books
             fit_comic_format(comic, comic.library)  # a format the library holds
-        if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
-            comic.collected_status = "pending"
-        if comic.format not in COLLECTED_FORMATS and comic.collected_status == "pending":
-            comic.collected_status = "na"
+        settle_collected(comic, comic.library)
         _assign_picked(db, comic, data)
     moved: set[int] = set()
     for comic in to_books:  # "book" in Comics/Manga: the whole book (formats, attachments) goes to Books

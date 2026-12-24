@@ -290,6 +290,7 @@ def run(engine: Engine) -> None:
         _series_rules(conn)
         _fix_manga_direction(conn)
         _manga_format(conn)
+        _manga_collects_nothing(conn)
         _book_indexes(conn)
         _dump_indexes(conn)
         _original_mtime(conn)
@@ -425,6 +426,20 @@ def _manga_format(conn) -> None:
     )).rowcount
     if fixed:
         log.info("Migration: %d manga volumes filed as TPB are the manga format now", fixed)
+
+
+def _manga_collects_nothing(conn) -> None:
+    """Manga volumes and artbooks filed after the Dump had looked for a list of collected issues in them: nothing was
+    to be found, so they neither failed nor wait (``library.settle_collected``)."""
+    if not {row[1] for row in conn.execute(text("PRAGMA table_info(comics)"))}:
+        return
+    fixed = conn.execute(text(
+        "UPDATE comics SET collected_status = 'na' WHERE collected_status IN ('failed', 'pending')"
+        " AND library_id IN (SELECT id FROM libraries WHERE kind IN ('manga', 'artbook') AND is_dump = 0)"
+        " AND COALESCE(locked_fields_json, '') NOT LIKE '%\"collected\"%'"
+    )).rowcount
+    if fixed:
+        log.info("Migration: %d manga volumes and artbooks no longer wait for a list of collected issues", fixed)
 
 
 def _fix_manga_direction(conn) -> None:

@@ -614,6 +614,10 @@ year shown is the run's first volume / ComicVine start year.
 
 - Books (format `book` in a Books library) never split into runs: the volumes of one cycle are one series whatever the
   years of their e-book editions, and the series starts with the earliest (`library._pick_run`, `organizer._dump_runs`).
+- A manga is one numbering whatever its years: in a manga library a file joins the one series of its name, a chapter
+  published after the last volume and a volume printed again years later (another version of that volume) too. Another
+  series starts only for another work of the same title: file and series matched to two ComicVine volumes, and the
+  number already there from the other one (`library._another_work`).
 - Only single issues split into runs: TPBs/omnibuses of one name stay one series (their ComicInfo `<Volume>` years
   differ per book), except when the series already holds that volume number from another year with another title
   (`library._other_book`): then `library.volume_runs` starts another run; a later volume joins the run whose nearest
@@ -750,6 +754,9 @@ owned (the volumes hold them), and ComicVine's list of volumes is compared with 
 **Reading direction.** `services/reading_direction.py`: the user's choice, then ComicInfo `<Manga>` ("YesAndRightToLeft"
 or "No"), then a webtoon (the word in the file name or the ComicInfo, or pages that are tall strips in most of the
 file), then the library's default. What the file says is kept in `Comic.file_direction`.
+
+**Titles.** A title that only repeats the number ("v01", "Volume 4") is not taken from a file or from ComicVine
+(`volume_words.repeats_number`).
 
 **Omnibus or TPB.** From `OMNIBUS_MIN_PAGES` pages a file without a format word is an omnibus, except in the lines of
 thick paperbacks (`collection_lines.json`, `formats.collection_line`): a TPB. The library series' most common format

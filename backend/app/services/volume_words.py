@@ -195,6 +195,28 @@ def canonical(text: str, out: "ParsedName") -> str:
     return text
 
 
+_ONLY_NUMBER = re.compile(rf"(?:(?:v|vol(?:ume)?|ch|chapter|issue|no)\b\.?|v(?=\d)|#)?\s*({_NUM})", re.I)
+
+
+def repeats_number(title: str | None, number: str | None, series: str | None = None) -> bool:
+    """Whether a title says nothing but the number the comic has anyway: "v01", "Volume 4", "#12", "第02巻",
+    "Example, Vol. 4" of the series "Example". Another number ("Volume 2" of issue 1), a range or any other word is a
+    title ("Book One", "Vol. 4: The Return")."""
+    from .filename_parser import ParsedName, number_value
+
+    text = unicodedata.normalize("NFC", title or "").strip()
+    if not text or not number:
+        return False
+    name = unicodedata.normalize("NFC", series or "").strip()
+    if name and text.casefold().startswith(name.casefold()):
+        text = text[len(name):]
+    text, out = text.strip(" ,:;-–—()"), ParsedName(series="")
+    if _ONLY_NUMBER.fullmatch(text) is None:
+        text = canonical(f"X {text.translate(_WIDE)}", out).strip()[1:].strip()
+    m = _ONLY_NUMBER.fullmatch(text) if out.last is None else None
+    return m is not None and number_value(m.group(1)) == number_value(number)
+
+
 def _first(m: re.Match, out: "ParsedName") -> str:
     """The number; the end of its range goes to ``out.last`` ("12-1" and "1-002" are no ranges)."""
     from .filename_parser import normalize_number

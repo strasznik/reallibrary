@@ -99,6 +99,9 @@ REASONS = ("order", "spread", "unnumbered", "titles", "writers", "ai_years")
 # the background check, written for collected editions, never asks about them, and an accept asks the user first
 # whether or not the background check can run
 OWNER_REASONS = ("ai_years",)
+# a manga has one numbering whatever the years of its volumes (docs/DEVELOPMENT.md, "Series runs"): twenty volumes
+# always span more than SPREAD_YEARS, so these two say something only next to another reason
+WEAK_FOR_MANGA = ("spread", "writers")
 WRITER_ROLES = ("writer", "author")
 
 
@@ -189,6 +192,13 @@ def need_info(entries: list[dict]) -> dict:
     return {"reasons": found, "writers": groups}
 
 
+def _weighed(info: dict, kind: str | None) -> dict:
+    """``need_info`` for a library of that kind: a manga is not asked about for ``WEAK_FOR_MANGA`` alone."""
+    if kind == KIND_MANGA and not set(info["reasons"]) - set(WEAK_FOR_MANGA):
+        info["reasons"] = []
+    return info
+
+
 def need_reason(entries: list[dict]) -> str | None:
     """The first reason of ``need_info``, or None."""
     reasons = need_info(entries)["reasons"]
@@ -206,7 +216,7 @@ def frame_info(members: list[tuple[OrganizeItem, Comic]], kinds: dict[int, str])
     members = [(it, c) for it, c in members if not c.special]
     if not members or kinds.get(members[0][0].library_id) not in KINDS or all(it.run_year for it, _ in members):
         return {"reasons": [], "writers": []}
-    info = need_info(_frame_entries(members))
+    info = _weighed(need_info(_frame_entries(members)), kinds.get(members[0][0].library_id))
     from .organizer import ai_years_unsure
 
     if ai_years_unsure(members):  # 0.64: years only the AI gave, no run evidence: the user picks the run
@@ -237,7 +247,7 @@ def series_info(series: Series, comics: list[Comic]) -> dict:
     info["reasons"] += [r for r in mixed["reasons"] if r not in info["reasons"]]
     info["strong"] = mixed["strong"]
     info["mixed"] = mixed
-    return info
+    return _weighed(info, series.library.kind)
 
 
 def series_reason(series: Series, comics: list[Comic]) -> str | None:
