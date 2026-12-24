@@ -15,7 +15,8 @@ ComicVine's candidates, as in ai_fill: ``ai_comicvine.match``). Per comic:
 * else ``ai_comicvine.match(..., overwrite=False)``: fill-only (``apply_cv`` writes empty fields, never a locked
   one), then the mark is cleared, also when nothing fits (asked once, not forever);
 * ComicVine refuses (``ComicVineLimit``/ban/rejected key/down) or the budgets run out: the run stops at once and the
-  comic keeps its mark for a later run. Every request goes through ``ComicVine._get``, so the hourly and 10-minute
+  comic keeps its mark for a later run; the AI refuses it twice: left alone for a month (services/ai_failures.py).
+  Every request goes through ``ComicVine._get``, so the hourly and 10-minute
   budgets and the pause apply.
 
 With the switch off, no key, a pause or no AI the job is never queued and sends nothing. Diagnostics shows the count
@@ -89,6 +90,7 @@ def queue_if_due(now: float | None = None) -> int | None:
     from .. import jobs
     from ..db import session_scope
     from ..settings_store import get_setting, set_setting
+    from .ai_failures import resting_ids
 
     now = time.time() if now is None else now
     with session_scope() as db:
@@ -96,7 +98,8 @@ def queue_if_due(now: float | None = None) -> int | None:
             last = float(get_setting(db, LAST) or 0)
         except (TypeError, ValueError):
             last = 0.0
-        if now - last < EVERY or _active(db) or why_not(db) is not None:
+        if now - last < EVERY or _active(db) or why_not(db) is not None \
+                or db.scalar(waiting_query().where(Comic.id.not_in(resting_ids(JOB))).limit(1)) is None:
             return None
         set_setting(db, LAST, now)
     return jobs.enqueue(JOB)
@@ -126,7 +129,7 @@ def run(db: Session, ctx) -> str:
 
 def _run(db: Session, ctx) -> str:
     from .. import jobs, settings_store
-    from . import ai_comicvine, ai_fill, comicvine
+    from . import ai_comicvine, ai_failures, ai_fill, comicvine
     from .ai import AIError, ProviderChain
     from .comicvine import ComicVine, ComicVineError
     from .library import save_sidecar
@@ -137,7 +140,11 @@ def _run(db: Session, ctx) -> str:
     chain = ProviderChain(ai_fill.providers_for(db))
     cv_key = settings_store.get_setting(db, "comicvine_api_key")
     cv = ComicVine(cv_key)  # automatic: refuses (ComicVineOff) when the switch went off meanwhile
-    ids = list(db.scalars(waiting_query().limit(BATCH)))
+    ids = list(db.scalars(waiting_query()))
+    if not ai_failures.user_started(ctx):
+        ids = ai_failures.ready(db, JOB, ids)  # refused twice: left alone for a month
+    ids = ids[:BATCH]
+    tries = ai_failures.Tries(db, JOB, chain)
     db.commit()
     ctx.update(total=len(ids), progress=0)
     matched = nothing = cleared = failed = 0
@@ -173,6 +180,7 @@ def _run(db: Session, ctx) -> str:
         if comicvine.key_rejected(cv_key) or comicvine.paused_until():
             return f"Stopped: {REASONS[PAUSED]}. {summary()}"
         asked_at = comic.path
+        chain.end_detour()  # a refusal's detour was for the comic before only
         db.commit()
         while True:
             try:
@@ -194,7 +202,8 @@ def _run(db: Session, ctx) -> str:
                 action = chain.failed(exc)
                 if action == "retry" and comic is not None:
                     continue
-                ctx.fail_item(cid, str(exc))
+                ctx.fail_item(cid, chain.item_error(exc))
+                tries.failed(db, cid, exc)
                 failed += 1
                 if action == "stop":
                     return f"{chain.stop_message(exc)}. {summary()}"
@@ -214,6 +223,7 @@ def _run(db: Session, ctx) -> str:
             continue  # moved or trashed meanwhile: nothing written, the mark stays
         try:
             clear(cid, sidecar=bool(found))
+            tries.answered(db, cid)
         except OperationalError as exc:
             log.warning("ComicVine for %s: mark not cleared: %s", cid, exc)
             continue

@@ -16,7 +16,8 @@ frame, canonicalised (``publishers.canonical``). It is remembered (``DumpPublish
 the frame later take it when they are proposed (``organizer.propose``), a re-analysis keeps it, and a frame the
 AI was not sure about is not asked again until its series name (the key) changes. A publisher from the AI carries
 ``AI_PUBLISHER`` in the proposal's ``edited_json`` (like ``organizer.KEEP_LIBRARY``): the Dump card shows a small
-"AI" hint; the user's own edit removes it. The job yields to the user's AI requests (``OWNER_AI_JOBS``) and does
+"AI" hint; the user's own edit removes it. A frame whose question fails twice (the second time it is asked alone) is
+left alone for a month (services/ai_failures.py). The job yields to the user's AI requests (``OWNER_AI_JOBS``) and does
 nothing when the automatic AI is off or no provider is switched on.
 """
 
@@ -42,10 +43,12 @@ from ..models import (
     Series,
     utcnow,
 )
+from . import ai_failures
 from .publisher_list import is_non_publisher
 
 log = logging.getLogger(__name__)
 
+JOB = "dump_publishers"
 AI_PUBLISHER = "publisher_ai"  # marker in OrganizeItem.edited_json: the publisher came from the AI
 WEB_PUBLISHER = "publisher_web"  # 0.43: ... found by the AI's web search (with AI_PUBLISHER; sources kept on the answer)
 BATCH = 30  # frames per AI call
@@ -214,9 +217,12 @@ def needs_work(db: Session) -> bool:
     if not found:
         return False
     kept = _answers(db, found)
-    if any(p not in kept or kept[p].publisher for p in found):
+    if any(p in kept and kept[p].publisher for p in found):
         return True
-    return any(kept[p].unsure_reason for p in found) and web_possible(db)
+    open_ = set(found) - set(db.scalars(ai_failures.resting(JOB)))
+    if any(p not in kept for p in open_):
+        return True
+    return any(p in kept and kept[p].unsure_reason for p in open_) and web_possible(db)
 
 
 NO_WEB, NO_BUDGET = "no_web", "budget"  # DumpPublisherAnswer.unsure_reason
@@ -482,11 +488,15 @@ def _find(db: Session, ctx, manga: list[int]) -> str:
             todo.append(print_)
     db.commit()
     chain = ProviderChain(providers_for(db))
+    todo = ai_failures.ready(db, JOB, todo)  # refused twice: left alone for a month
+    tries = ai_failures.Tries(db, JOB, chain)
     kinds = dict(db.execute(select(Library.id, Library.kind)).all())
     from .publishers import known_publishers
 
     known = known_publishers(db)  # 0.45: the names the library uses, for the question and the answers
-    parts = [todo[i:i + BATCH] for i in range(0, len(todo), BATCH)]
+    # a frame whose question failed before is asked alone: one refused name does not cost the others their answer
+    fresh = [p for p in todo if p not in tries.known]
+    parts = [fresh[i:i + BATCH] for i in range(0, len(fresh), BATCH)] + [[p] for p in todo if p in tries.known]
     ctx.update(total=len(todo), progress=0)
 
     def summary() -> str:
@@ -499,7 +509,7 @@ def _find(db: Session, ctx, manga: list[int]) -> str:
             db.commit()  # user paused background work); this job continues after it
             jobs.enqueue("dump_publishers")
             return f"{jobs.PAUSED_BACKGROUND if jobs.held_by_pause(ctx) else YIELDED}. {summary()}"
-        ctx.update(progress=n * BATCH, message=found[part[0]][0][0].series)
+        ctx.update(progress=sum(map(len, parts[:n])), message=found[part[0]][0][0].series)
         entries = [frame_context(i, found[p], kinds) for i, p in enumerate(part)]
         db.commit()  # reads only so far: nothing of this session stays open while the model thinks
         try:
@@ -514,7 +524,10 @@ def _find(db: Session, ctx, manga: list[int]) -> str:
                     if chain.failed(exc) != "retry":
                         raise
         except AIError as exc:
-            ctx.fail_item(n, str(exc))
+            ctx.fail_item(n, chain.item_error(exc))
+            for print_ in part:
+                tries.failed(db, print_, exc)
+            chain.end_detour()
             failed += 1
             if chain.stopped:
                 return f"{chain.stop_message(exc)} ({summary()})"
@@ -524,6 +537,7 @@ def _find(db: Session, ctx, manga: list[int]) -> str:
         web = data.get("_web") if isinstance(data, dict) and isinstance(data.get("_web"), dict) else {}
         from_web = set(web.get("fields") or [])
         for i, print_ in enumerate(part):
+            tries.answered(db, print_)
             asked += 1
             publisher = answers.get(i)
             unsure += publisher is None

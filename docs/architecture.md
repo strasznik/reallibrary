@@ -167,8 +167,11 @@ Metadata sources:
 - `services/ai.py` - providers (`anthropic`, `openai`, `local`, `chatgpt`, `foundry`, `openrouter`) in priority order
   (`settings_store.provider_chain`); `ai.with_fallback` (one request) and `ai.ProviderChain` (jobs) move to the next
   provider on `ProviderUnavailable` (connection, timeout, 401/403, 429, 404, 5xx, no model) or three plain errors in a
-  row; transient errors retry the same provider first; a failing provider is skipped for a while. A content-filter
-  refusal (`ai.ContentFiltered`) is asked once more without the cover, then detours to the next provider for that item.
+  row; transient errors retry the same provider first; a failing provider is skipped for a while. A refusal
+  (`ai.Refused`: the model declines, or a content filter, which is asked once more without the cover) belongs to the item:
+  it detours to the next provider for that item and never counts against the provider. `services/ai_failures.py` remembers
+  the items automatic jobs got no usable answer about: twice, then left alone for 30 days or until their data change. A
+  new automatic AI job over items uses it too (`ready`, `Tries`); what the user starts by hand always asks.
   `ai.CONTEXT` (one sentence of plain context: published comics, manga and books) goes first in every system text.
   "Send the cover image" is per provider and enforced in `ai._ask`, also down a fallback chain.
 - `services/chatgpt.py` - EXPERIMENTAL ChatGPT plan sign-in, never verified against a real account. It follows OpenAI's

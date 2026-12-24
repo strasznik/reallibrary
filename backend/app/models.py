@@ -1244,6 +1244,21 @@ class RunCheck(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
+class AiFailure(Base):
+    """A question of an automatic AI job that got no usable answer: refused, or nothing in it could be used
+    (services/ai_failures.py). ``until``: the job leaves the item alone until then."""
+
+    __tablename__ = "ai_failures"
+
+    job: Mapped[str] = mapped_column(String(32), primary_key=True)
+    item: Mapped[str] = mapped_column(String(64), primary_key=True)  # a row id or a frame's fingerprint
+    times: Mapped[int] = mapped_column(Integer, default=0)
+    mark: Mapped[str] = mapped_column(String(32), default="")  # the item's data and the providers then
+    error: Mapped[str | None] = mapped_column(String(300))
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    until: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class DumpPublisherAnswer(Base):
     """0.43: who publishes a Dump frame that had no publisher (services/dump_publishers.py), per target library,
     series key, language and run. Found by a free source (a library series of the same key, the ComicVine cache) or

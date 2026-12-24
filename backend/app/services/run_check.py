@@ -59,6 +59,7 @@ from ..models import (
     RunCheck,
     Series,
 )
+from . import ai_failures
 from .filename_parser import number_value, series_key
 
 log = logging.getLogger(__name__)
@@ -618,8 +619,10 @@ def other_ai_waiting(db: Session, me: str) -> bool:
                                           Job.status == "queued").limit(1)) is not None
 
 
-def _answer(db: Session, chain, context: dict, ctx, ref) -> tuple[dict | None, dict | None, str | None]:
-    """(answer, settings used, stop message) asking down the provider chain."""
+def _answer(db: Session, chain, context: dict, ctx, ref, tries, print_: str) -> tuple[dict | None, dict | None,
+                                                                                   str | None]:
+    """(answer, settings used, stop message) asking down the provider chain. ``tries``: what this job could not get an
+    answer about before, by fingerprint."""
     from .ai import AIError
 
     while True:
@@ -627,13 +630,16 @@ def _answer(db: Session, chain, context: dict, ctx, ref) -> tuple[dict | None, d
         try:
             data = ask(settings, context)
             chain.ok()
+            tries.answered(db, print_)
             return data, settings, None
         except AIError as exc:
             action = chain.failed(exc)
             if action == "retry":
                 continue
             if ctx is not None:
-                ctx.fail_item(ref, str(exc))
+                ctx.fail_item(ref, chain.item_error(exc))
+            tries.failed(db, print_, exc)
+            chain.end_detour()
             if action == "stop" or chain.stopped:
                 return None, None, chain.stop_message(exc)
             return None, None, ""
@@ -674,9 +680,11 @@ def _run_frames(db: Session, ctx) -> str:
     chain_settings = web_providers(db)
     if not chain_settings:
         return f"Not run: {NO_WEB}"
-    todo = frames_to_check(db)
+    # refused twice: left alone for a month
+    todo = ai_failures.ready(db, JOB_FRAMES, frames_to_check(db), key=lambda f: f[2])
     db.commit()
     chain = ProviderChain(chain_settings)
+    tries = ai_failures.Tries(db, JOB_FRAMES, chain)
     ctx.update(total=len(todo), progress=0)
     counts = {"one": 0, "several": 0, "unsure": 0, "changed": 0}
 
@@ -697,7 +705,7 @@ def _run_frames(db: Session, ctx) -> str:
         item_ids = [it.id for it, _ in members]
         context = frame_context(db, members)
         db.commit()
-        data, settings, stop = _answer(db, chain, context, ctx, n)
+        data, settings, stop = _answer(db, chain, context, ctx, n, tries, print_)
         if data is None:
             if stop:
                 return f"{stop}. {summary()}"
@@ -801,12 +809,13 @@ def _run_series(db: Session, ctx, params: dict, job: str) -> str:
         chain_settings = web_providers(db)
         if not chain_settings:
             return f"Not run: {NO_WEB}"
-        todo = series_to_check(db)
+        todo = ai_failures.ready(db, JOB_SERIES, series_to_check(db), key=lambda s: s[2])
         row = None
     frames_ready = list(db.scalars(select(RunCheck).where(RunCheck.kind == "frame", RunCheck.status == "ready",
                                                           RunCheck.verdict == "one")))
     db.commit()
     chain = ProviderChain(chain_settings)
+    tries = ai_failures.Tries(db, JOB_SERIES, chain)  # the user's own check of a series tells the background too
     ctx.update(total=len(todo), progress=0)
     counts = {"one": 0, "several": 0, "unsure": 0, "from_frame": 0, "changed": 0, "applied": 0, "not_applied": 0}
 
@@ -849,7 +858,7 @@ def _run_series(db: Session, ctx, params: dict, job: str) -> str:
         members = [(SimpleNamespace(id=c.id), c) for c in asked_comics(series, comics)]  # 0.64: issues too
         strong = series_info(series, comics).get("strong", False)
         db.commit()
-        data, settings, stop = _answer(db, chain, context, ctx, series_id)
+        data, settings, stop = _answer(db, chain, context, ctx, series_id, tries, print_)
         if data is None:
             if row is not None:
                 row = db.get(RunCheck, row.id)

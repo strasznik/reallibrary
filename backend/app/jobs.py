@@ -1498,6 +1498,9 @@ _last_daily: dict[str, float] = {}  # 0.51: the scheduler's once-a-day passes (m
 def _queue_background_passes() -> None:
     """The scheduler's background passes (0.51: one function, skipped while the user paused background work; their
     due marks are not moved meanwhile, so each one runs at the first tick after the pause: deferred, never skipped)."""
+    from .services import ai_failures
+
+    ai_failures.recheck()  # items the AI could not answer twice: their data changed, or their month is over
     queue_dump_analysis()  # 0.32: Dump files without a proposal (a queued or running analysis: nothing)
     with session_scope() as db:
         full_due = _full_analysis_due(db)
@@ -1978,6 +1981,7 @@ def _follow_up(db, changed: bool = True, accepted: list[int] | None = None,
     and the changed Dump files themselves (every batch queued a full pass before: dozens a day in a large library)."""
     db.commit()  # enqueue() uses its own connection; an open write transaction here would lock it out
     s = settings_store.all_settings(db)
+    from .services.ai_failures import resting_ids
     from .services.ai_fill import ai_first_formats, backing_off, candidates_query, providers_for
 
     from .services.comicvine import cv_match_on, series_descriptions_on
@@ -1995,7 +1999,8 @@ def _follow_up(db, changed: bool = True, accepted: list[int] | None = None,
         enqueue("metadata", {"series_only": True})
     if s.get("auto_ai_fill") and not backing_off():  # 0.45: not while the last run found no provider to answer
         # providers_for: [] when no provider is configured or every one is switched off
-        if providers_for(db) and db.scalar(candidates_query(auto_cv, ai_first).with_only_columns(Comic.id).limit(1)):
+        if providers_for(db) and db.scalar(candidates_query(auto_cv, ai_first).with_only_columns(Comic.id)
+                                           .where(Comic.id.not_in(resting_ids("ai_fill"))).limit(1)):
             enqueue("ai_fill")
     if collected_ready(db):  # 0.45: what the job would do
         enqueue("collected")
@@ -3976,7 +3981,7 @@ def _fill_creators_ai(ctx: JobContext, params: dict) -> str:
 @handler("ai_fill")
 def _ai_fill(ctx: JobContext, params: dict) -> str:
     """New library comics filled in by the AI, one call each, empty fields only (services/ai_fill.py)."""
-    from .services import ai_comicvine, ai_fill, ai_usage
+    from .services import ai_comicvine, ai_failures, ai_fill, ai_usage
     from .services.ai import AIError, ProviderChain, ProviderUnavailable, suggest
     from sqlalchemy import inspect
 
@@ -4004,6 +4009,9 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
         ai_order = ai_fill.metadata_order(db) == ai_fill.AI_FIRST
         # 0.52: a run that stepped aside for the user's AI request goes on with the comics it had left
         ids = rest_only(params, [c.id for c in db.scalars(ai_fill.candidates_query(auto_cv, ai_first))])
+        if not ai_failures.user_started(ctx):
+            ids = ai_failures.ready(db, "ai_fill", ids)  # refused twice: left alone for a month
+        tries = ai_failures.Tries(db, "ai_fill", chain)
         ctx.update(total=len(ids))
         filled = unsure = failed = from_cv = cv_asked = cv_after = 0
         cv_off_noted = False  # 0.45: one line per run when ComicVine cannot be asked (a block, a rejected key)
@@ -4180,7 +4188,8 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
                     if action == "retry":
                         ctx.update(message=f"{comic.file_name} ({chain.label()})")
                         continue
-                    ctx.fail_item(comic.id, chain.item_error(exc))  # 0.47: a refusal says so
+                    ctx.fail_item(cid, chain.item_error(exc))  # 0.47: a refusal says so
+                    tries.failed(db, cid, exc)
                     chain.end_detour()
                     failed += 1
                     if action == "stop":  # no provider left: the rest keep waiting for the next run
@@ -4209,6 +4218,7 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
                     ctx.fail_item(cid, str(exc))
                     failed += 1
                     continue
+                tries.answered(db, cid)
                 from_cv += 1
                 continue
             # the comic as it is now (an edit, a move, the trash since the question was asked): the answer fills
@@ -4276,6 +4286,7 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
                 ctx.fail_item(cid, str(exc))
                 failed += 1
                 continue
+            tries.answered(db, cid)
             if outcome.get("changed"):
                 log.info("AI fill: comic %s changed meanwhile; the answer is not written", cid)
                 continue
