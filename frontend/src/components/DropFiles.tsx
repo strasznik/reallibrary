@@ -513,7 +513,7 @@ export function BookDropDialog({
         </label>
       )}
       <p className="muted small">
-        {t("An attachment (extras ZIP, maps PDF, audio, images) goes with the book; another format (EPUB, MOBI, AZW3, PDF...) is the same book in another file type, named like the book. One book keeps at most 3 formats. Nothing is overwritten.")}
+        {t("An attachment (extras ZIP, maps PDF, audio, images) goes with the book; another format (EPUB, MOBI, AZW3, PDF...) is the same book in another file type, named like the book. One book keeps at most 4 formats. Nothing is overwritten.")}
       </p>
       <p className="muted small">{t("Another quality version is the same book in a format it already has (a retail and a scanned EPUB, a digital and a scanned PDF); it keeps its own name, at most 3 per format.")}</p>
       {book && <p className="small">{t("Formats now: {list}", { list: book.formats.join(", ") || "–" })}</p>}

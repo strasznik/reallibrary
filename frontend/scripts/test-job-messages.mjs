@@ -59,11 +59,11 @@ assert.equal(jobMessage("Files: 0, new/changed: 0, missing: 0, errors: 0. 2 vide
   "Pliki: 0, nowe lub zmienione: 0, brakujące: 0, błędy: 0. 2 kursy wideo jeszcze się kopiują. 5 podcastów jeszcze się kopiuje");
 assert.equal(jobMessage("Detected 0 of 0", tPl), "Wykryte: 0 z 0");
 assert.equal(jobMessage("Book names: 4 books asked, 2 got a name from the AI (1 in the Dump, 1 renamed in the library), 1 failed", tPl),
-  "Nazwy książek: zapytano o książki: 4, nazwa od AI: 2 (w Dump: 1, przemianowane w bibliotece: 1), nieudane: 1");
+  "Nazwy książek: zapytano o książki: 4, nazwa od AI: 2 (w Dumpie: 1, przemianowane w bibliotece: 1), nieudane: 1");
 assert.equal(jobMessage("Dump book types: 3 books asked, 2 got a type from the AI, 1 without a fitting type", tPl),
-  "Typy książek w Dump: zapytano o książki: 3, typ od AI: 2, bez pasującego typu: 1");
+  "Typy książek w Dumpie: zapytano o książki: 3, typ od AI: 2, bez pasującego typu: 1");
 assert.equal(jobMessage("Run check of Dump frames: 2 one run, 1 several runs, 0 unsure (of 3)", tPl),
-  "Sprawdzenie runów ramek w Dump: jeden run: 2, kilka runów: 1, niepewne: 0 (z 3)");
+  "Sprawdzenie runów ramek w Dumpie: jeden run: 2, kilka runów: 1, niepewne: 0 (z 3)");
 // a text part is translated when it is a known sentence; the ComicVine switch text has its own entry
 const off = "ComicVine is not used automatically (Admin → Technical settings: “Use ComicVine automatically”)";
 assert.equal(jobMessage(`Not run: ${off}`, tPl), `Nie uruchomiono: ${pl[off]}`);

@@ -337,7 +337,7 @@ export function MovePanel({ move }: { move: LibraryMove }) {
         )}
         {has("continue") && (
           <button className="btn btn-primary btn-small" onClick={() => post("continue", t("The copy continues"))}>
-            <Play size={14} /> {t("Continue")}
+            <Play size={14} /> {t("Continue the copy")}
           </button>
         )}
         {(has("measure") || has("check") || has("verify")) && (
