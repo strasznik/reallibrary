@@ -769,7 +769,7 @@ export default function SetupWizard() {
               <Toggle
                 className="mt"
                 label={t("Fill in what is missing in new items by itself")}
-                hint={t("The AI writes into new comics, manga and books without asking: title, date, publisher, description, writers and artists, for a book also its series and language, where they are missing or only guessed from the file name. It never changes a field you edited. Every new file is a request to the AI, which a paid service charges for. Off: the AI only proposes.")}
+                hint={t("The AI writes into new comics, manga and books without asking, and every new file is a request to it, which a paid service charges for. It fills in the title, date, publisher, description, writers and artists, for a book also its series and language, where they are missing or only guessed from the file name. It never changes a field you edited. Off: the AI only proposes.")}
                 checked={d.aiFill}
                 onChange={(v) => set({ aiFill: v })}
               />
