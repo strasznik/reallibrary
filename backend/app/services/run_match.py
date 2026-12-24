@@ -564,6 +564,15 @@ def set_choice(db: Session, item: OrganizeItem, value: str | None) -> None:
     _store(item, data)
 
 
+def forget_choice(item: OrganizeItem) -> None:
+    """The proposal is about another title now (the user typed another series name, picked another library, matched the
+    file by hand): a run picked among those of the old one says nothing about it. ``refresh`` answers anew."""
+    data = load(item)
+    if data.pop("choice", None) is not None:
+        data.pop("target", None)
+        _store(item, data)
+
+
 def new_series_name(item: OrganizeItem | None) -> str | None:
     """The name of the run series a decided "new run" starts: the head title of the edition's line."""
     target = stored_target(item)
@@ -575,9 +584,24 @@ def new_series_name(item: OrganizeItem | None) -> str | None:
 # ----------------------------------------------------------------------------------------------- the accept
 
 
-def before_accept(db: Session, item: OrganizeItem, comic: Comic, *, allow_mismatch: bool = False) -> None:
+def filing_order(item: OrganizeItem) -> tuple:
+    """Files accepted together are filed in the order they came out, so a new series starts with its first issue
+    and gets that issue's year. Files without runs keep their order (all equal)."""
+    decision = load(item).get("decision")
+    if not decision:
+        return 0, 0, 0
+    year = item.year or 9999
+    number = number_value(item.number)
+    return item.run_year or decision.get("run") or year, year, 9999 if number is None else number
+
+
+def before_accept(db: Session, item: OrganizeItem, comic: Comic, *, allow_mismatch: bool = False,
+                  filed: set[int] | frozenset[int] = frozenset()) -> None:
     """Asks again against the library as it is now. ValueError: the matcher is uncertain and the user has not
-    chosen, or the proposal's run changed; ``RunMismatch``: the file cannot belong to the target run."""
+    chosen, or the proposal's run changed; ``RunMismatch``: the file cannot belong to the target run.
+    ``filed``: the series the same accept already filed files into. What this accept made itself is no change of the
+    library: in a new monthly that began in autumn the issues dated next year are "a new run" of that year until
+    #1 is filed, and then they join it."""
     if not applies(db, item, comic):
         if item.match_json:
             _store(item, {})
@@ -592,7 +616,8 @@ def before_accept(db: Session, item: OrganizeItem, comic: Comic, *, allow_mismat
             raise ValueError(CHOOSE)
         strong = ("strong", "medium")
         if old.get("strength") in strong and new["strength"] in strong and old.get("run") and new.get("run") \
-                and (old["run"], old.get("title")) != (new["run"], new.get("title")):
+                and (old["run"], old.get("title")) != (new["run"], new.get("title")) \
+                and not (new["action"] == "join" and new.get("series_id") in filed):
             raise ValueError(CHANGED)
     check = data.get("check") or {}
     if check.get("level") == "impossible" and not allow_mismatch:

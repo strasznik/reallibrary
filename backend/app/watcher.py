@@ -90,10 +90,8 @@ def drop_expected(batch: list[str], now: float | None = None) -> list[str]:
 def _interesting(change, path: str, libraries: list | None = None) -> bool:
     """watchfiles filter: whatever the library the path is in could hold (a Books library takes pictures, audio
     and documents), plus anything that may be a folder. Paths outside every library: comic files and folders."""
-    from .services.scanner import SKIP_DIRS, is_comic_file, is_library_file, library_for_path
+    from .services.scanner import is_comic_file, is_library_file, library_for_path, passed_by
     from .services.sidecar import is_sidecar
-
-    from .services.scanner import skip_dirs_for
 
     p = Path(path)
     if any(part.startswith(".") for part in p.parts[1:]):
@@ -102,8 +100,7 @@ def _interesting(change, path: str, libraries: list | None = None) -> bool:
         return False
     libs = _libraries if libraries is None else libraries
     library = library_for_path(libs, p) if libs else None
-    skip = skip_dirs_for(library) if library is not None else SKIP_DIRS
-    if any(part in skip for part in p.parts[1:]):
+    if passed_by(library, p):
         return False
     if library is not None:
         if is_library_file(library, p):

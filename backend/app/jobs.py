@@ -711,8 +711,7 @@ def _merge_into_queued(db, job_type: str, params: dict) -> int | None:
 
 def _mark_queued(db, item_ids: list[int]) -> None:
     """Accepted Dump items leave the Dump list at once (in the transaction that queues their job): the list and
-    the count skip status "queued". Not an edit: the time of the user's last edit stays (series_lead orders by
-    it), so the column is set to itself and its onupdate default does not fire."""
+    the count skip status "queued"."""
     if item_ids:
         # never a file in the trash or gone (an accept would pull it out of the trash)
         live = select(Comic.id).where(Comic.trashed.is_(False), Comic.missing.is_(False))
@@ -723,7 +722,7 @@ def _mark_queued(db, item_ids: list[int]) -> None:
         db.execute(update(OrganizeItem).where(OrganizeItem.id.in_(item_ids),
                                               OrganizeItem.status.not_in(["applied", "trashed"]),
                                               OrganizeItem.comic_id.in_(live))
-                   .values(status="queued", message=None, updated_at=OrganizeItem.updated_at)
+                   .values(status="queued", message=None)
                    .execution_options(**dump_cache.described(ids=[r[0] for r in touched],
                                                              keys=[r[1] for r in touched if r[1]])))
 
@@ -1993,9 +1992,10 @@ SCAN_KILLS = ("The server ended twice while this scan was at the same place, so 
 def _recover() -> None:
     """Startup: jobs that were running are interrupted (side-effect-free ones start again), queued ones go back
     on their lane. Dump items accepted in a job that was interrupted come back to the Dump list with a note, like
-    every file-changing job waits for a manual, checked retry (the item may have moved already: the retry and
-    apply_item see that); items whose job had not started yet stay hidden, their job runs as queued. A burst of
-    accepts whose follow-up was still waiting for its quiet period gets it now."""
+    every file-changing job waits for a manual, checked retry; one whose file is in its library already is finished
+    here instead (``organizer.finish_left``), one caught between the move and the database went back to the Dump in
+    ``main.bootstrap``. Items whose job had not started yet stay hidden, their job runs as queued. A burst of accepts
+    whose follow-up was still waiting for its quiet period gets it now."""
     from .services import scan_place
 
     resume: list[tuple[str, dict, int, int, bool]] = []
@@ -2042,6 +2042,7 @@ def _recover() -> None:
         except Exception:  # noqa: BLE001 - housekeeping must never stop the start
             log.exception("Cleaning up after an interrupted rewrite failed")
     release_items(RELEASED_RESTART)
+    _finish_left_accepts()
     _queue_dump_actions()  # the user's Dump edits stored before the restart: applied, not lost
     for job_type, params, job_id, attempt, by_owner in resume:  # file-changing jobs wait for a manual, checked retry
         enqueue(job_type, params, retry_of=job_id, attempt=attempt, by_owner=by_owner)
@@ -2051,6 +2052,17 @@ def _recover() -> None:
             _follow_up(db, accepted=follow_up if isinstance(follow_up, list) else None)
             settings_store.set_setting(db, FOLLOW_UP_PENDING, False)
     queue_dump_analysis()  # 0.32: files a scan read before the restart and nothing proposed yet
+
+
+def _finish_left_accepts() -> None:
+    """Files an interrupted accept had already moved into their library: the rest of the accept is done now."""
+    from .services.organizer import finish_left
+
+    try:
+        with session_scope() as db:
+            finish_left(db)
+    except Exception:  # noqa: BLE001 - a repair must never stop the start
+        log.exception("Finishing the accepts a stop of the app cut off failed")
 
 
 def start(initial_scan: bool) -> None:
@@ -3133,7 +3145,7 @@ def _dump_apply(ctx: JobContext, params: dict) -> str:
     after a burst of accepts (request_follow_up); ComicInfo.xml writes go to the main worker, after the move."""
     from .services.organizer import apply_item
 
-    from .services import book_versions, dump_actions, dump_extras
+    from .services import book_versions, dump_actions, dump_extras, run_match
 
     ok, failed = 0, 0
     applied: list[tuple[int, int]] = []
@@ -3146,12 +3158,13 @@ def _dump_apply(ctx: JobContext, params: dict) -> str:
             dump_actions.apply_pending(db)
             follow_up = follow_up_on(db)  # 0.70: off = the accept only files the comic
             items = list(db.scalars(select(OrganizeItem).where(OrganizeItem.id.in_(item_ids))))
-            # specials (a folder's extras) after the other files: the volumes start the series
-            items.sort(key=lambda it: bool(it.comic is not None and it.comic.special))
+            # specials (a folder's extras) after the other files: the volumes start the series, the earliest first
+            items.sort(key=lambda it: (bool(it.comic is not None and it.comic.special), *run_match.filing_order(it)))
             # the files of one Dump book: its lead first, the others join it, attachments last
             from .services.dump_book_frames import accept_order
 
             items, leads = accept_order(db, items)
+            filed: set[int] = set()  # the series this accept filed files into
             ctx.update(total=len(items))
             for i, item in enumerate(items):
                 if not _fresh(db, item):
@@ -3163,7 +3176,7 @@ def _dump_apply(ctx: JobContext, params: dict) -> str:
                 try:
                     apply_item(db, item, allow_duplicate=item.id in set(params.get("allow_duplicates", [])),
                                with_book=leads.get(item.id),
-                               allow_mismatch=item.id in set(params.get("allow_runs", [])))
+                               allow_mismatch=item.id in set(params.get("allow_runs", [])), filed=filed)
                     db.commit()
                     # the alternate covers of its Dump series folder ("Covers") join its series
                     dump_extras.after_accept(db, item.comic_id, source)
@@ -3190,10 +3203,11 @@ def _dump_apply(ctx: JobContext, params: dict) -> str:
                         db.commit()
                     ctx.fail_item(item_id, str(exc))
                     failed += 1
+                if item is not None and item.status == "applied" \
+                        and (moved := db.get(Comic, item.comic_id)) is not None and moved.series_id:
+                    filed.add(moved.series_id)
             ctx.update(progress=len(items))
             if applied:  # the proposals still in the Dump for the same titles are asked again: the library changed
-                from .services import run_match
-
                 titles = {(c.library_id, run_match.M.line_of(c.series_name or "").head): c.series_name
                           for c in (db.get(Comic, comic_id) for _, comic_id in applied) if c is not None}
                 for (library_id, _), name in titles.items():

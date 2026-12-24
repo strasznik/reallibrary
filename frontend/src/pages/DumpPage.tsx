@@ -9,6 +9,7 @@ import { api, ApiError, sendOnLeave, serverText, tooBigToUpload, uploadFile, typ
 import { Cover, Empty } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
 import { pruneSelection } from "../dumpSelection";
+import { dumpEdited, shownOf } from "../dumpShown";
 import { useAiProvider } from "../components/AiProviderChooser";
 import AiSuggestDialog from "../components/AiSuggestDialog";
 import FrameAiPanel, { type FrameAiSuggestion } from "../components/FrameAiPanel";
@@ -119,6 +120,7 @@ type DumpEntry = { item: DumpItem } | { group: string; members: DumpItem[] };
 // a comic already in the library is never selected for "Accept selected": the user decides per file
 const isReady = (i: DumpItem) =>
   !!i.dest_path && !i.comic.error && !i.library_match && i.unpack?.status !== "pending" && i.unpack?.status !== "failed";
+const CHANGED_SINCE = "This card changed after you accepted the file: look at it, then accept it again";
 const isCbz = (i: DumpItem) => [".cbz", ".zip"].includes(fileExt(i.comic.file_name));
 
 /** Why a Dump file counts as the library comic (api/manage._match_dict). */
@@ -173,7 +175,7 @@ interface PendingAccept {
   ids: number[]; // proposal ids (given back to the selection on undo)
   hide: number[]; // comic ids hidden from the list
   url: string;
-  body: object;
+  body: { shown?: Record<number, string>; [field: string]: unknown }; // shown: what the accepted cards said (dumpShown.ts)
   until: number;
 }
 
@@ -502,7 +504,7 @@ export default function DumpPage() {
     }
     setUndoingSplit(null);
     qc.invalidateQueries({ queryKey: ["dump-ai-splits"] });
-    qc.invalidateQueries({ queryKey: ["dump"] });
+    edited();
   };
   const askFrameAi = async (members: DumpItem[]) => {
     const ids = members.filter((m) => !analysing(m)).map((m) => m.id);
@@ -516,7 +518,7 @@ export default function DumpPage() {
       const res = await api.post<FrameAiSuggestion>("/dump/frame/ai", { item_ids: ids, provider, lang: getLang() });
       if (res.status === "pending") toast(t("The AI is looking at this frame — progress in the jobs panel"));
       else if (res.payload?._auto) toast(t("AI proposal applied to the frame"), "success");  // 0.51: a stored answer
-      qc.invalidateQueries({ queryKey: ["dump"] });
+      edited();
     } catch (err) {
       toast(err instanceof ApiError ? serverText(err.message) : t("Error"), "error");
     }
@@ -536,8 +538,18 @@ export default function DumpPage() {
     embedOverride[item.id] ?? (!!adminSettings?.write_comicinfo && [".cbz", ".zip"].includes(fileExt(item.comic.file_name)));
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const refresh = () => {
+  const poll = () => {
     qc.invalidateQueries({ queryKey: ["dump"] });
+    qc.invalidateQueries({ queryKey: ["dump-count"] });
+  };
+  /** After something the user changed here: the marks of the old list count no more, nor those of an accept that waits
+   *  for its undo (a value typed right before "Accept" is saved after the click). */
+  const edited = () => {
+    dumpEdited(qc);
+    for (const p of pendingRef.current) if (p.body.shown) p.body = { ...p.body, shown: {} };
+  };
+  const refresh = () => {
+    edited();
     qc.invalidateQueries({ queryKey: ["dump-count"] });
   };
 
@@ -566,7 +578,7 @@ export default function DumpPage() {
       }
     }
     toast(t("Upload finished — proposals will appear in a moment"), "success");
-    setTimeout(refresh, 2500);
+    setTimeout(poll, 2500);
   };
 
   const onDrop = (e: DragEvent) => {
@@ -590,7 +602,7 @@ export default function DumpPage() {
     try {
       const updated = await api.patch<DumpItem>(`/dump/items/${item.id}${alone ? "?alone=true" : ""}`, changes);
       qc.setQueryData<DumpData>(listKey, (d) => d && { ...d, items: d.items.map((x) => (x.id === item.id ? updated : x)) });
-      qc.invalidateQueries({ queryKey: ["dump"] }); // the other volumes of the series follow the edit (server side)
+      edited(); // the other volumes of the series follow the edit (server side)
       return true;
     } catch (err) {
       if (err instanceof ApiError && err.status === 428) {
@@ -642,7 +654,7 @@ export default function DumpPage() {
       } else toast(err instanceof ApiError ? err.message : t("Save failed"), "error");
     }
     setSavingGroup(null);
-    qc.invalidateQueries({ queryKey: ["dump"] });
+    edited();
     return ok;
   };
 
@@ -674,6 +686,9 @@ export default function DumpPage() {
     if (sent.some((x) => dataUpdatedAt > x.at)) setSent((s) => s.filter((x) => dataUpdatedAt <= x.at));
   }, [dataUpdatedAt, sent]);
 
+  // files an accept left in the Dump because their card says something else now than when they were accepted
+  const [changedIds, setChangedIds] = useState<ReadonlySet<number>>(new Set());
+
   const send = async (p: PendingAccept) => {
     window.clearTimeout(timers.current.get(p.key));
     timers.current.delete(p.key);
@@ -684,7 +699,7 @@ export default function DumpPage() {
     const before = qc.getQueryData<DumpData>(listKey);
     const gone = new Set(p.hide);
     qc.setQueryData<DumpData>(listKey, (d) => d && { ...d, items: d.items.filter((i) => !gone.has(i.comic.id)) });
-    let res: { queued?: boolean; trashed?: number; skipped?: { comic_id: number; reason: string }[] } | undefined;
+    let res: { queued?: boolean; trashed?: number; skipped?: { comic_id: number; reason: string }[]; changed?: number[] } | undefined;
     const ok = await run(async () => {
       res = await api.post(p.url, p.body);
     });
@@ -692,7 +707,7 @@ export default function DumpPage() {
     setSending((s) => s.filter((id) => !gone.has(id)));
     if (!ok) {
       if (before) qc.setQueryData<DumpData>(listKey, before);
-      refresh();
+      poll();
       return;
     }
     if (p.kind === "trash") {
@@ -702,9 +717,15 @@ export default function DumpPage() {
       // 0.45: the sidebar badges and the trash size (Modal's trash summary) count these files too
       qc.invalidateQueries({ queryKey: ["badges"] });
       qc.invalidateQueries({ queryKey: ["trash-summary"] });
-    } else toast(t("Moving {n} file(s) to the library…", { n: p.ids.length }));
+    } else {
+      const changed = res?.changed ?? [];
+      const moving = p.ids.length - changed.length;
+      if (moving) toast(t("Moving {n} file(s) to the library…", { n: moving }));
+      if (changed.length) toast(t("{n} file(s) changed before they were moved and stay in the Dump: look at their cards, then accept them again", { n: changed.length }), "error");
+      setChangedIds((s) => new Set([...[...s].filter((id) => !p.ids.includes(id)), ...changed]));
+    }
     qc.invalidateQueries({ queryKey: ["dump-count"] });
-    setTimeout(refresh, 1500);
+    setTimeout(poll, 1500);
   };
 
   /** 0.50 item A: the frames of these files that need the AI's run check and have no answer yet */
@@ -755,7 +776,7 @@ export default function DumpPage() {
       ids,
       hide: ids.map((id) => data?.items.find((i) => i.id === id)?.comic.id).filter((c): c is number => c != null),
       url: "/dump/apply",
-      body: { item_ids: ids, write_comicinfo_items: embedIds, allow_duplicates: allowDuplicates, unchecked_ok: uncheckedOk, as_versions: asVersions, allow_runs: allowRuns },
+      body: { item_ids: ids, write_comicinfo_items: embedIds, allow_duplicates: allowDuplicates, unchecked_ok: uncheckedOk, as_versions: asVersions, allow_runs: allowRuns, shown: shownOf(data?.items, ids) },
       until: Date.now() + UNDO_SECONDS * 1000,
     };
     queue(p);
@@ -814,7 +835,7 @@ export default function DumpPage() {
   const rescan = async () => {
     if (!(await run(() => api.post("/dump/analyze")))) return;
     toast(t("Looking for new files in Dump…"));
-    setTimeout(refresh, 3000);
+    setTimeout(poll, 3000);
   };
 
   // loads the full comic for a dialog; a failure is shown as a toast
@@ -826,19 +847,20 @@ export default function DumpPage() {
     const res = await api.post<{ queued?: boolean }>(`/dump/items/${item.comic.id}/trash`);
     // queued: another job holds the Dump; the file leaves the list now and goes to the trash once it is free
     toast(res?.queued ? t("Will be moved to the trash in a moment") : t("Moved to trash"), "success");
-    refresh();
+    poll();
   };
 
   // called from Confirm, which reports a failure and keeps the dialog open
   const replaceExisting = async (item: DumpItem, targetId: number) => {
     const res = await api.post<{ comic_id: number }>(`/dump/items/${item.comic.id}/replace`, { target_id: targetId });
     toast(t("Replaced — progress and metadata kept, the old file is in the trash"), "success");
-    refresh();
+    poll();
     qc.invalidateQueries({ queryKey: ["comic", String(res.comic_id)] });
   };
 
   const waiting = new Set([...pending.flatMap((p) => p.hide), ...sending, ...sent.flatMap((x) => x.ids)]);
-  const items = (data?.items ?? []).filter((i) => !waiting.has(i.comic.id));
+  const items = (data?.items ?? []).filter((i) => !waiting.has(i.comic.id))
+    .map((i) => (changedIds.has(i.id) && !i.message ? { ...i, message: CHANGED_SINCE } : i));
   const ready = items.filter(isReady);
   // a ticked file that left the list (accepted elsewhere, moved by a job) must not be sent by "Accept selected"
   const pruned = data ? pruneSelection(selected, items.map((i) => i.id)) : null;
@@ -1251,7 +1273,7 @@ export default function DumpPage() {
             <UnpackNote item={item} onRetry={() => run(async () => {
               await api.post(`/dump/items/${item.comic.id}/unpack`);
               toast(t("Unpacking started"), "success");
-              qc.invalidateQueries({ queryKey: ["dump"] });
+              edited();
             })} />
           ) : item.unreadable ? (
             <UnreadableBadge reason={item.unreadable.reason} />
@@ -1577,7 +1599,7 @@ export default function DumpPage() {
                     <span className="small dump-member-warn">
                       <UnpackNote item={m} onRetry={() => run(async () => {
                         await api.post(`/dump/items/${m.comic.id}/unpack`);
-                        qc.invalidateQueries({ queryKey: ["dump"] });
+                        edited();
                       })} />
                     </span>
                   )}
@@ -1658,7 +1680,7 @@ export default function DumpPage() {
               <button
                 className="btn btn-small"
                 disabled={aiCap.disabled || frameAiFor(key)?.status === "pending"}
-                title={aiCap.hint || t("One AI call for all files of this frame: series, publisher, numbers, years and formats. You accept or reject the proposal.")}
+                title={aiCap.hint || t("One AI call for all files of this frame: series, publisher, numbers, years and formats. The answer is put into the proposals at once, with an Undo; what you typed yourself stays. No file moves until you accept it.")}
                 onClick={() => askFrameAi(members)}
               >
                 <Sparkles size={14} /> {t("AI for the whole frame")}

@@ -55,6 +55,7 @@ from .library import (
 
 from .book_opf import with_record
 from .book_readings import read_book_names
+from .own_files import NAMES as OWN_NAMES
 from .own_files import OWN_DIRS
 from .person_names import no_person
 from .volume_words import repeats_number
@@ -72,6 +73,11 @@ SKIP_DIRS = {"@eaDir", "#recycle", "#snapshot", ".@__thumb", "@Recycle", "$RECYC
 IN_PLACE_SKIP_DIRS = frozenset(SKIP_DIRS - OWN_DIRS - {"Variant covers"})
 
 
+# at the top of the Dump the app makes none of its folders either: one of these names there ("Moje" is Polish for
+# "mine") is the user's own, deeper it may have come along with a book or a series
+DUMP_TOP_DIRS = SKIP_DIRS - IN_PLACE_SKIP_DIRS
+
+
 def seen_folder(name: str) -> str:
     """The name for a folder the app makes for library files: never one the scans pass by, so a series called "My notes"
     or "Variant covers" does not vanish in a folder of that name."""
@@ -80,6 +86,28 @@ def seen_folder(name: str) -> str:
 
 def skip_dirs_for(library) -> frozenset[str] | set[str]:
     return IN_PLACE_SKIP_DIRS if getattr(library, "in_place", False) else SKIP_DIRS
+
+
+def passed_by(library, path: Path) -> bool:
+    """A scan of the library never sees this path: it is in (or is) one of the folders above."""
+    parts = path.parts[1:]
+    if library is not None and library.is_dump:
+        top = len(Path(library.path).parts) - 1
+        if parts[top:top + 1] and parts[top] in DUMP_TOP_DIRS:
+            parts = parts[:top] + parts[top + 1:]
+    skip = skip_dirs_for(library)
+    return any(part in skip for part in parts)
+
+
+def _in_own_notes(library: Library, path: Path) -> bool:
+    """A file in a folder at the top of the Dump that is named like the app's notes folder and holds notes of the app
+    (moved there by hand): the files next to a note are its attachments."""
+    top = Path(library.path)
+    parts = path.parts[len(top.parts):]
+    if len(parts) < 2 or parts[0] not in OWN_DIRS:
+        return False
+    folders = [top.joinpath(*parts[:i]) for i in range(1, len(parts))]
+    return any((folder / names.note).is_file() for folder in folders for names in OWN_NAMES.values())
 
 
 # the audiobook, video and podcast walks name folders without their library: the walk of an in-place library runs
@@ -172,6 +200,8 @@ def is_library_file(library: Library, path: Path) -> bool:
     if library.is_dump and (audiobooks.in_area(library, path) or videos.in_area(library, path)
                             or podcasts.in_area(library, path)):
         return False  # a PDF booklet or a ZIP inside Dump/Audiobooks (or Dump/Videos) belongs to it, never a comic
+    if library.is_dump and _in_own_notes(library, path):
+        return False
     if library.kind == KIND_BOOK and not library.is_dump and is_cover_image(path):
         return False
     if library.is_dump and file_ext(path.name) in DOC_EXTS:
@@ -187,8 +217,13 @@ def is_library_file(library: Library, path: Path) -> bool:
 
 def library_files(library: Library, root: Path, unlisted: set[str] | None = None,
                   others: Callable[[Path], None] | None = None) -> Iterable[tuple[Path, os.stat_result]]:
-    return ((p, st) for p, st in walk_comics(root, library_exts(library), skip=skip_dirs_for(library),
-                                             skip_paths=own_place_dirs(library), unlisted=unlisted, others=others)
+    roots = [root]
+    if library.is_dump and root == Path(library.path):
+        roots += [top for name in sorted(DUMP_TOP_DIRS) if (top := root / name).is_dir() and not top.is_symlink()]
+    skip, own = skip_dirs_for(library), own_place_dirs(library)
+    return ((p, st) for start in roots
+            for p, st in walk_comics(start, library_exts(library), skip=skip, skip_paths=own, unlisted=unlisted,
+                                     others=others)
             if is_library_file(library, p))
 
 

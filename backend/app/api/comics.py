@@ -1779,8 +1779,28 @@ def match(comic_id: PathId, body: MatchIn, db: Session = Depends(get_db), user: 
         meta = fetch()
     except ComicVineError as exc:
         raise HTTPException(400, str(exc))
-    # A manual match is the user's choice: it applies in full (no "cv_overwrite" consent needed)
-    # and wins over earlier manual edits of the matched fields.
+    db.commit()  # never wait for the lock with a write open (locks.py)
+    in_dump = comic.library.is_dump
+    if in_dump and not locks.acquire_for_owner(locks.DUMP_LOCK_WAIT):  # an accept may be moving it
+        raise HTTPException(409, locks.DUMP_BUSY)
+    try:
+        if not jobs._fresh(db, comic) or comic.trashed:  # ComicVine takes a while: what was saved meanwhile counts
+            raise HTTPException(404, "Comic not found")
+        _apply_match(db, comic, meta)
+    finally:
+        if in_dump:
+            locks.DUMP_LOCK.release()
+    if not comic.library.is_dump:
+        from ..services.variants import follow_all
+
+        follow_all(db)  # 0.29: variant covers follow their series when its folder changed (another library)
+    jobs.queue_comicinfo([comic.id])
+    return get_comic(comic.id, db, user)
+
+
+def _apply_match(db: Session, comic: Comic, meta) -> None:
+    """A manual match is the user's choice: it applies in full (no "cv_overwrite" consent needed) and wins over earlier
+    manual edits of the matched fields, those typed on its Dump card too."""
     comic.locked_fields_json = json.dumps(
         [f for f in json.loads(comic.locked_fields_json or "[]")
          if f not in ("series_name", "number", "title", "year", "month", "publisher_name", "summary")]
@@ -1791,11 +1811,8 @@ def match(comic_id: PathId, body: MatchIn, db: Session = Depends(get_db), user: 
     cleanup_empty_series(db)
     save_sidecar(db, comic)
     if comic.library.is_dump:
+        from ..services.organizer import follow_match
+
+        follow_match(db, comic, meta)
         propose(db, comic)
     db.commit()
-    if not comic.library.is_dump:
-        from ..services.variants import follow_all
-
-        follow_all(db)  # 0.29: variant covers follow their series when its folder changed (another library)
-    jobs.queue_comicinfo([comic.id])
-    return get_comic(comic.id, db, user)

@@ -78,7 +78,8 @@ Files, scanning and caches:
 The Dump (inbox):
 
 - `services/organizer.py` - proposals (`propose`), frames (`dump_group_keys`), destinations (`build_destination`),
-  accepts (`apply_item`), "Restore original name".
+  accepts (`apply_item`), "Restore original name". An edit that goes to the other files of its frame sets the values of
+  all of them first and then makes their destinations inside `one_grouping` (the frame is grouped once, not per file).
 - `services/dump_cache.py` - the Dump grouping kept between requests; session events note what a write touched and the
   next request regroups only those keys (`_patch`); an unknown write means a full pass. A write that bypasses the ORM
   must call `dump_cache.invalidate()` (or pass `described(...)` execution options on a bulk statement). `GET /dump`
@@ -95,10 +96,12 @@ The Dump (inbox):
   `services/release_tags.py` (which release tags of file names stand on manga in the user's own library),
   `services/dump_strays.py` (audio and video files outside the Dump folders for them, counted by the scan),
   `services/dump_book_folders.py` (a book's folder name as its cycle when it reads like one), `services/dump_books.py`
-  (formats of one book share a name; a Dump book that IS a library book joins it), `services/dump_publishers.py` (AI
-  publisher lookup for frames without one).
+  (formats of one book share a name; a Dump book that IS a library book joins it; its index of the library's books
+  follows the rows changed since, `library_at_rest` asks for changes once per proposal), `services/dump_publishers.py`
+  (AI publisher lookup for frames without one).
 - `services/ai_frames.py` - "AI Assist" for a whole Dump frame (one call per frame, larger frames in batches); the
-  user's click applies the answer and keeps an Undo; run proposals never become series names.
+  user's click applies the answer and keeps an Undo (typed values stay, `keep_typed`; the values the AI gave carry the mark
+  `organizer.AI_VALUE`); run proposals never become series names.
 - `services/run_check.py` - the AI run check: frames or library series whose collected editions may be several runs
   (volume order, year spread, unnumbered books, other titles, no writer in common) are asked to an AI with web search;
   "several" becomes a split proposal; the accept asks for an unchecked frame. `services/mixed_runs.py` gives
@@ -290,7 +293,8 @@ Audiobooks, videos, magazines, notes:
   library is not mounted it waits (the next scan tries again, `retry_moves`), and after `KEPT_STARTS` starts that could
   not settle it, it goes to `<data>/moves-set-aside` and the files are listed in Diagnostics. A move is refused while
   files are still being copied. The parts file of a merge is in the journal of its move too (`Move.made` / `drop`): it
-  is on the disk only when the database holds the merged audiobook. Streams via
+  is on the disk only when the database holds the merged audiobook. A Dump accept has such a journal too (kind
+  `accept`, `organizer._move_accepted`). Streams via
   the session or signed URLs (`_audio_url_secret`, "Open in player" M3U). `audiobook_covers.py` (a picture file next
   to the audiobook from a linked book or online catalogues, only on a title + author match; off by default),
   `audiobook_merge.py` (parts of one audiobook via a `.audiobook-parts.json` marker), `audiobook_series.py`,
@@ -461,7 +465,8 @@ Audiobooks, videos, magazines, notes:
   folder inside the collection: one Markdown note + a pictures folder + a files folder. The names follow the install
   language (`own_files.NAMES`, `own_names()`): `My notes/` with `Note.md`, `Images/`, `Files/` (English), `Moje/` with
   `Notatka.md`, `Obrazy/`, `Pliki/` (Polish); never both in one install. `scanner.SKIP_DIRS` holds the own folder of
-  every language (`OWN_DIRS`). The browser gets the names from the API (`names` in the level and in `/own-notes`) and
+  every language (`OWN_DIRS`), except at the top of the Dump, where a folder of that name is the user's
+  (`scanner.DUMP_TOP_DIRS`; "Variant covers" too). The browser gets the names from the API (`names` in the level and in `/own-notes`) and
   never hard-codes them. Places are remembered (`OwnPlace`) and follow tidy-ups and merges; note writes carry a base
   version (409 on conflict). Editor: TipTap (`components/NoteEditor.tsx`, lazy chunk).
 - `services/left_behind.py` - what is kept under the id of a row without a foreign key goes out of the way when the row

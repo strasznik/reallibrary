@@ -1001,6 +1001,36 @@ def changes_for(row: AiFrameSuggestion, members: list[tuple[OrganizeItem, Comic]
     return out
 
 
+def keep_typed(planned: dict[int, dict], members: list[tuple[OrganizeItem, Comic]]) -> list[dict]:
+    """An answer applied by itself never replaces what the user typed before the click: those fields are taken out of
+    ``planned``. A series or publisher typed on one file is kept for every file that shows it (they followed). Returns
+    what was kept, for the panel ("you typed this"; its "Apply" still takes the AI's value): per file its fields, and
+    one entry without a file for the names of the frame."""
+    from .organizer import typed_fields
+
+    names = ("series", "publisher")
+    typed = {it.id: typed_fields(it) for it, _ in members}
+    values = {k: {getattr(it, k) for it, _ in members if k in typed[it.id]} for k in names}
+    frame: set[str] = set()
+    out: list[dict] = []
+    for item, comic in members:
+        change = planned.get(item.id)
+        if change is None:
+            continue
+        shared = {k for k in names if k in change and (k in typed[item.id] or getattr(item, k) in values[k])}
+        own = [k for k in FIELDS_EDITABLE if k in change and k in typed[item.id]]
+        for key in (*shared, *own):
+            del change[key]
+        if not change:
+            del planned[item.id]
+        frame |= shared
+        if own:
+            out.append({"item_id": item.id, "file": comic.file_name, "fields": own})
+    if frame:
+        out.insert(0, {"item_id": None, "file": None, "fields": [k for k in names if k in frame]})
+    return out
+
+
 def owner_edited(row: AiFrameSuggestion, overrides: dict) -> list[str]:
     """Which accepted values the user typed themselves (kept with the decision, so AI answers and user edits can be
     told apart later): "series", "publisher", "<item id>.number", ..."""
@@ -1157,8 +1187,8 @@ def before_split(members: list[tuple[OrganizeItem, Comic]], planned: dict[int, d
 
 
 def undo_changes(db: Session, row: AiFrameSuggestion) -> dict[int, dict]:
-    """The edits that put the files of an applied split back (only files still waiting in the Dump, whose series
-    and start year are still the split's)."""
+    """The edits that put the files of an applied split back: only files still waiting in the Dump, and only what is
+    still the split's (a series or a start year the user typed since stays)."""
     from .run_info import dumps
 
     payload = json.loads(row.payload_json or "{}")
@@ -1170,13 +1200,18 @@ def undo_changes(db: Session, row: AiFrameSuggestion) -> dict[int, dict]:
         item = db.get(OrganizeItem, int(sid))
         if item is None or item.status in ("queued", "applied", "trashed"):
             continue
+        # (a split applied by an older version did not keep what it wrote: put back whole)
+        wrote = (split.get("planned") or {}).get(sid, {}) if "planned" in split else None
         change = {}
-        if item.series != old.get("series"):
+        if item.series != old.get("series") and (wrote is None or item.series == wrote.get("series")):
             change["series"] = old.get("series")
-        if item.run_year != old.get("run_year"):
-            change["run_year"] = old.get("run_year")
-        if item.run_info_json != dumps(old.get("run_info")):
-            change[RUN_INFO] = old.get("run_info")
+        if wrote is None or item.run_year == wrote.get("run_year", old.get("run_year")):
+            if item.run_year != old.get("run_year"):
+                change["run_year"] = old.get("run_year")
+            elif wrote and RUN_OWN in wrote:
+                change[RUN_OWN] = RUN_OWN in (old.get("edited") or [])
+            if item.run_info_json != dumps(old.get("run_info")):
+                change[RUN_INFO] = old.get("run_info")
         if change:
             out[item.id] = change
     return out
@@ -1221,15 +1256,15 @@ def wants_auto_apply(row: AiFrameSuggestion) -> bool:
 
 
 def auto_record(members: list[tuple[OrganizeItem, Comic]], planned: dict[int, dict], skipped: list[dict],
-                by: str | None) -> dict:
+                by: str | None, kept: list[dict] | None = None) -> dict:
     """What an answer applied by itself keeps (``payload["_auto"]``): the edits stored (``planned``), the files
-    skipped with the reason, the values before (for "Undo") and whether the answer still waits for its edits to be
+    skipped with the reason, the typed values left alone (``kept``, ``keep_typed``), the values before (for "Undo") and whether the answer still waits for its edits to be
     in (``pending``: ``settle_auto``)."""
     by_id = {it.id: it for it, _ in members}
     before = {str(i): {**{k: getattr(by_id[i], k) for k in AUTO_FIELDS},
                        "edited": json.loads(by_id[i].edited_json or "[]")} for i in planned}
     return {"at": utcnow().isoformat(), "by": by, "planned": {str(i): c for i, c in planned.items()},
-            "skipped": list(skipped), "before": before, "pending": True}
+            "skipped": list(skipped), "kept": kept or [], "before": before, "pending": True}
 
 
 def settle_auto(db: Session, row: AiFrameSuggestion) -> bool:

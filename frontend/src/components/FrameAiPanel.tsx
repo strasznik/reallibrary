@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, Pencil, Sparkles, TriangleAlert, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError, serverText, type DumpItem, type Format, type SeriesBrief, type WebSourcesInfo } from "../api";
+import { dumpEdited } from "../dumpShown";
 import { t } from "../i18n";
 import { formatLabel, formatsFor } from "../util";
 import { SeriesMeta } from "./SeriesRef";
@@ -34,6 +35,8 @@ export interface FrameAiSuggestion {
       by: string | null;
       planned: Record<string, Record<string, unknown>>;
       skipped: { item_id: number; file: string; reason: string }[];
+      /** typed values the answer left alone; no file: the names of the frame ("Apply" still takes the AI's) */
+      kept?: { item_id: number | null; file: string | null; fields: ("series" | "publisher" | FileField)[] }[];
       pending: boolean;
       undone?: boolean;
     };
@@ -120,6 +123,13 @@ function RunSplit({ s, members, busy, onSplit }: { s: FrameAiSuggestion; members
 
 type FileField = "number" | "year" | "format";
 const FILE_FIELDS: FileField[] = ["number", "year", "format"];
+const FIELD_LABEL: Record<"series" | "publisher" | FileField, () => string> = {
+  series: () => t("Series name"),
+  publisher: () => t("Publisher"),
+  number: () => t("Number / volume"),
+  year: () => t("Year"),
+  format: () => t("Format"),
+};
 
 /** What the AI proposes for one file that differs from its Dump proposal now. */
 function fileChanges(s: FrameAiSuggestion, m: DumpItem): FileField[] {
@@ -163,7 +173,7 @@ export default function FrameAiPanel({ suggestion: s, members, kind }: { suggest
   });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["dump-ai-frames"] });
-    qc.invalidateQueries({ queryKey: ["dump"] });
+    dumpEdited(qc);
   };
 
   const reject = async () => {
@@ -304,6 +314,16 @@ export default function FrameAiPanel({ suggestion: s, members, kind }: { suggest
               <Undo2 size={13} /> {t("Undo")}
             </button>
           </div>
+          {!!auto.kept?.length && (
+            <ul className="muted">
+              {auto.kept.map((x) => (
+                <li key={x.item_id ?? 0}>
+                  {t("Kept, you typed this")}: {x.file && <span className="break">{x.file} — </span>}
+                  {x.fields.map((k) => FIELD_LABEL[k]()).join(", ")}
+                </li>
+              ))}
+            </ul>
+          )}
           {auto.skipped.length > 0 && (
             <ul className="warn-text">
               {auto.skipped.map((x) => (
@@ -411,7 +431,7 @@ export default function FrameAiPanel({ suggestion: s, members, kind }: { suggest
                   <span className="small">
                     {fileChanges(s, m).map((k) => (
                       <span key={k} className="frame-ai-change">
-                        {k === "number" ? t("Number / volume") : k === "year" ? t("Year") : t("Format")}: <s className="muted">{show(k, m[k])}</s> →{" "}
+                        {FIELD_LABEL[k]()}: <s className="muted">{show(k, m[k])}</s> →{" "}
                         <span className="strong">{show(k, p.files[String(m.id)]?.[k])}</span>
                       </span>
                     ))}

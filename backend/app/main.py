@@ -140,6 +140,9 @@ def bootstrap() -> None:
         from .services.replace import recover as recover_replaces
 
         recover_replaces(db)  # a file on its way to replace another goes back, and so does the old one
+        from .services.organizer import recover_accepts
+
+        recover_accepts(db)  # a Dump file whose accept was cut off in the middle of its move is back in the Dump
         from .services.videos import recover_moves as recover_video_moves
 
         recover_video_moves(db)  # the same for a video course's move

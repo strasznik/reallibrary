@@ -508,7 +508,8 @@ These are the rules the app is built around. A change that breaks one needs a ve
   quality versions per format (`services/book_versions.py`). Duplicate detection must never trash an alternate format,
   a version or an attachment.
 - **AI never applies anything by itself** (except where the user's own click asks for it, such as "AI Assist" on a
-  Dump frame, which then shows an Undo, and except the automatic filling of new items described under "Proposals, not
+  Dump frame, which then shows an Undo - a value the user typed there before the click stays and is listed,
+  `ai_frames.keep_typed` -, and except the automatic filling of new items described under "Proposals, not
   automation"). Keys never leave the server (`has_key`/`key_hint`). One deliberate exception,
   the maintainer's decision of 1.7, taken knowingly (an AI can be wrong, and text in the library's items and articles
   can carry instructions meant for it): **AI clients through MCP** (`api/mcp.py`, [mcp.md](mcp.md)). An AI app the
@@ -592,15 +593,29 @@ How a comic gets its run (comic libraries only):
     for collected editions; `organizer.accept_target` returns that series (`("series", id)`) or the new run
     (`("year", start)`), and the destination folder is the run's.
   - *Uncertain* (`abstain`): no automatic proposal. The card lists the candidates in the matcher's order; the user
-    picks one (`run_choice`: `s:<series id>` / `y:<start year>`) or types a start year. `POST /dump/apply` leaves
+    picks one (`run_choice`: `s:<series id>` / `y:<start year>`) or types a start year. The last edit wins: another
+    series name or library typed later drops the pick (`run_match.forget_choice`). `POST /dump/apply` leaves
     such files out (`{"uncertain": n}`) and `apply_item` refuses them (`run_match.CHOOSE`). A collected list that has
     not been read yet is a reason to ask when several runs are candidates.
   - *Nothing to say* (one known run and nothing against it, the first files of a title, or a question with one
     answer, `run_match._nothing_to_choose`): the older rules below file it.
+  - *What the card showed* (`organizer.shown_stamp`): every card carries a mark of the values an accept files; the page
+    sends it back with the accept (`shown`), and a file whose proposal a background job changed since stays in the Dump
+    (`{"changed": [ids]}`) with a note on its card. The user's own edit drops the marks until the next list,
+    also those of an accept waiting for its undo (a value typed right before the click is saved after it;
+    `frontend/src/dumpShown.ts`); a file without a mark is not compared.
   - *The accept check* (`series_match.check`, `run_match.before_accept`): the answer is asked again against the
     library as it is now; a run the file cannot belong to raises `RunMismatch` unless the user confirmed "accept
     anyway" (`allow_runs`); what merely speaks against the run is a warning on the card. A decided run that changed
-    since the proposal is refused once (`run_match.CHANGED`).
+    since the proposal is refused once (`run_match.CHANGED`). What the same accept made itself is no such change:
+    the files of a new monthly dated next year follow its #1 into the series that accept started
+    (`before_accept(filed=...)`), and the earliest file of an accept is filed first (`run_match.filing_order`), so a new
+    series gets its first issue's year whatever order the list had.
+  - *A failed accept* (`OrganizeItem.status == "error"`) keeps its reason on the card through every re-proposal
+    (`organizer._keep_reason`) until the user changes the proposal or accepts again. Reasons that are asked anew each
+    time (a copy in the library, an unconfirmed book, a ZIP not unpacked) go as soon as they no longer hold.
+  - *A match on ComicVine* made by hand on a card replaces what was typed there before, for the fields ComicVine
+    gives (`organizer.follow_match`); written under `DUMP_LOCK` on the comic as it is after ComicVine answered.
 - **Membership is durable.** An edition filed into a run whose name is not its own takes the run's name as
   `Comic.series_name` and keeps its own as `Comic.edition_line` (shown on its card and page). A later scan, match
   or sidecar that reads the line name again does not take it out: `library._assign_series` keeps a comic with an
@@ -913,7 +928,9 @@ shorter volume or such a line: one thick book used to make its series omnibuses,
 A format the user picks for one file of a title still reaches the others. `models.KIND_FORMATS` lists the formats per kind; `COLLECTED_FORMATS` (tpb, omnibus: issues
 inside → OCR, coverage) vs `VOLUME_FORMATS` (+ manga). `NO_COMICVINE_KINDS` = artbook, book, audiobook, video,
 magazine. Libraries can be switched off (`Library.enabled`: hidden everywhere, not scanned, not watched, not a Dump
-target); the Dump cannot. A kind switch to or from `book` forces a rescan.
+target); the Dump cannot. Dump files proposed for a library that is switched off, made in-place or removed get a new
+proposal (`organizer.dump_files_for`), a library picked on a card by hand included, and an accept that still names one
+that is off is refused (`organizer.LIBRARY_OFF`). A kind switch to or from `book` forces a rescan.
 
 ### Duplicates and the Dump gate
 

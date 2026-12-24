@@ -1196,12 +1196,19 @@ def _trash_disk_warning(db: Session, trash: Path) -> list[str] | None:
     return other or None
 
 
+def _dump_files_for(db: Session, lib: Library) -> list[int]:
+    from ..services.organizer import dump_files_for
+
+    return dump_files_for(db, lib)
+
+
 @router.patch("/libraries/{library_id}")
 def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     lib = db.get(Library, library_id)
     if lib is None:
         raise HTTPException(404, "Library not found")
     rescan = False
+    took_files = lib.enabled and not lib.in_place
     mode = _mode_of(body, lib.mode)
     if mode != (lib.mode or LIBRARY_MANAGED):
         if lib.is_dump:
@@ -1288,7 +1295,10 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
         rescan = rescan or body.enabled  # back on: catch up with what changed on disk meanwhile
         if not body.enabled:
             watcher.restart()
+    homeless = _dump_files_for(db, lib) if took_files and not (lib.enabled and not lib.in_place) else []
     db.commit()
+    if homeless:  # Dump files proposed for a library that takes none any more get a new proposal
+        jobs.enqueue("dump_analyze", {"comic_ids": homeless})
     forget_dirs()  # 0.70: a new path or a library back on is checked again at the next list
     if rescan:
         watcher.restart()
@@ -1340,10 +1350,13 @@ def delete_library(library_id: PathId, db: Session = Depends(get_db), user: User
     from ..services.reading_stats import keep_library
 
     keep_library(db, lib.id)
+    homeless = _dump_files_for(db, lib)
     db.delete(lib)
     db.flush()
     cleanup_empty_series(db)
     db.commit()
+    if homeless:  # they get a new proposal
+        jobs.enqueue("dump_analyze", {"comic_ids": homeless})
     watcher.restart()
     return {"ok": True}
 

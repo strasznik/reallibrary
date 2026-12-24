@@ -8,6 +8,7 @@
 """
 
 import contextvars
+import hashlib
 import json
 import logging
 import re
@@ -16,8 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session, contains_eager
-from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.orm import Session, contains_eager, defer
 
 from .. import audit, iostats, settings_store
 from ..models import (
@@ -72,6 +72,9 @@ FORMAT_LABEL = {"tpb": "TPB", "omnibus": "Omnibus", "story_arc": "Story Arc", "o
 UNKNOWN_PUBLISHER = "Unknown Publisher"
 WRONG_LIBRARY_KIND = "This library cannot hold this file type"
 IN_TRASH = "This file is in the trash; restore it first"
+GONE = "File disappeared from Dump"
+CHOOSE_LIBRARY = "Choose a target library."
+LIBRARY_OFF = "The library this file was to go to is switched off: choose another one, or switch it on (Admin → Libraries)"
 # 0.28: every book lives in the Books library. A book goes elsewhere only when the user confirms it.
 BOOK_NEEDS_CONFIRM = "This file is a book: books go to the Books library. Put it in this library anyway?"
 BOOK_NOT_CONFIRMED = ("This file is a book and was set to go to a library that is not for books: choose the Books "
@@ -80,6 +83,8 @@ AI_PUBLISHER = "publisher_ai"  # 0.43: marker in OrganizeItem.edited_json (servi
 # 0.55: marker in ``edited_json``: the book type was proposed by the frame AI (``ai_frames``), not picked by the
 # user; the key of such a change is BOOK_TYPE_AI (never over the user's pick, "book_type" in ``edited_json``)
 BOOK_TYPE_AI = "book_type_ai"
+# marker "ai:<field>" in ``edited_json``: the edited value is the AI's (an applied frame answer or split), nobody typed it
+AI_VALUE = "ai:"
 KEEP_LIBRARY = "keep_library"  # marker in OrganizeItem.edited_json: the user confirmed a book's non-book library
 # 0.64 (two different runs of one name): marker in ``edited_json``: the proposal's year is the frame AI's
 # (an applied AI answer), not the user's nor the file's. The user's own year edit removes it (``update_item``).
@@ -95,6 +100,14 @@ def regular_libraries(db: Session) -> list[Library]:
                                                  Library.kind.not_in(("audiobook", "video", "podcast", "article",
                                                                                  "watch_later")))
                            .order_by(Library.sort_order, Library.id)))
+
+
+def dump_files_for(db: Session, library: Library) -> list[int]:
+    """Comic ids of the Dump files proposed for this library (those that wait for their accept job stay as they are)."""
+    return list(db.scalars(select(Comic.id).join(OrganizeItem, OrganizeItem.comic_id == Comic.id)
+                           .join(Library, Library.id == Comic.library_id)
+                           .where(OrganizeItem.library_id == library.id, OrganizeItem.status.in_(("proposed", "error")),
+                                  Library.is_dump.is_(True), Comic.trashed.is_(False)).order_by(Comic.id)))
 
 
 def dump_library(db: Session) -> Library | None:
@@ -428,8 +441,9 @@ def _dump_siblings(db: Session, comic: Comic, keys: set[str], *,
     with db.no_autoflush:
         # contains_eager: the item's comic comes from the explicit join (0.34: the joined load of OrganizeItem.comic
         # added a second copy of every comic column to the query)
+        # the list of its pages (most of a comic's row) says nothing here: read only for a file that is asked for it
         rows = db.execute(select(OrganizeItem, Comic).join(Comic, Comic.id == OrganizeItem.comic_id)
-                          .options(contains_eager(OrganizeItem.comic))
+                          .options(contains_eager(OrganizeItem.comic).defer(Comic.pages_json), defer(Comic.pages_json))
                           .where(or_(OrganizeItem.series_key.in_(sorted(keys)), OrganizeItem.series_key.is_(None)),
                                  *live)).all()
     found = {it.id: (it, c) for it, c in rows}
@@ -821,6 +835,40 @@ def grouping_pass(db: Session):
         _PASS.reset(token)
 
 
+# the groups of the frames an edit changed, while the destinations of all their files are made (``one_grouping``)
+_GROUPS: contextvars.ContextVar[dict | None] = contextvars.ContextVar("organizer_one_grouping", default=None)
+
+
+@contextmanager
+def one_grouping(db: Session):
+    """Around ``refresh_destination`` for many files of one frame, their values set before it: the group each is
+    accepted into (``accept_target``) comes from one grouping of the frame, not from one per file."""
+    # the libraries are held here: the session forgets a row nobody holds and reads it again for every file
+    token = _GROUPS.set({"db": db, "libraries": list(db.scalars(select(Library))), "groups": {}})
+    try:
+        yield
+    finally:
+        _GROUPS.reset(token)
+
+
+def _accept_group(db: Session, item: OrganizeItem, comic: Comic, key: str) -> str | None:
+    """The file's group (``dump_group_keys``) among all files of its series in the Dump, the accepted ones too."""
+    def grouped() -> tuple[dict[int, str], dict[int, tuple]]:
+        rows = [(item, comic), *_dump_siblings(db, comic, {key}, accepted=True)]
+        with db.no_autoflush:
+            return dump_group_keys(db, rows), {c.id: (it.library_id, it.format) for it, c in rows}
+
+    shared = _GROUPS.get()
+    if shared is None or shared["db"] is not db:
+        return grouped()[0].get(comic.id)
+    if key not in shared["groups"]:
+        shared["groups"][key] = grouped()
+    groups, read_as = shared["groups"][key]
+    if read_as.get(comic.id) != (item.library_id, item.format):  # its library or format was put right since
+        groups = grouped()[0]
+    return groups.get(comic.id)
+
+
 def _pass(db: Session) -> dict | None:
     state = _PASS.get()
     return state if state is not None and state["db"] is db else None
@@ -1009,6 +1057,13 @@ def canonical(db: Session, name: str | None, *, book: bool = False, listed: bool
 
 
 def propose(db: Session, comic: Comic) -> OrganizeItem:
+    from .dump_books import library_at_rest
+
+    with library_at_rest(db):
+        return _propose(db, comic)
+
+
+def _propose(db: Session, comic: Comic) -> OrganizeItem:
     item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
     if item is None:
         item = OrganizeItem(comic_id=comic.id)
@@ -1025,6 +1080,11 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     forget_manga(db, comic)  # an earlier proposal's reading direction is no evidence for this one
 
     libs = regular_libraries(db)
+    lib_ids = {lib.id for lib in libs}
+    if "library_id" in edited and item.library_id not in lib_ids:
+        # the library picked on the card was switched off, removed or made in-place since: the pick is no more
+        edited -= {"library_id", KEEP_LIBRARY}
+        item.edited_json = json.dumps(sorted(edited))
     want_kind = proposed_kind(db, comic)
     target = next((lib for lib in libs if lib.kind == want_kind), None) \
         or next((lib for lib in libs if lib.kind == "comic"), libs[0] if libs else None)
@@ -1103,6 +1163,8 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     if lead:
         for key in SHARED:
             if key not in edited and lead.get(key) not in (None, ""):
+                if key == "library_id" and lead[key] not in lib_ids:
+                    continue  # (a sibling not proposed again since its library was switched off)
                 if key == "publisher" and item.publisher and not lead.get("publisher_chosen"):
                     continue  # what the file itself says is never replaced by a sibling's
                 if key == "format" and keeps_own_format(comic, lead[key], chosen=bool(lead.get("format_chosen"))):
@@ -1192,15 +1254,23 @@ def _share_publisher(db: Session, item: OrganizeItem, comic: Comic, edited: set[
         if len(found) == 1:
             item.publisher = found.pop()
     if item.publisher:
-        for sibling, _ in siblings:
-            if not sibling.publisher and "publisher" not in json.loads(sibling.edited_json or "[]"):
-                last_edit = sibling.updated_at  # following is not an edit (series_lead orders by edit time)
-                sibling.publisher = item.publisher
-                _mark_ai_publisher(sibling, AI_PUBLISHER in edited_now(item),  # the AI's hint goes with it
-                                   "publisher_web" in edited_now(item))
-                refresh_destination(db, sibling)
-                sibling.updated_at = last_edit
-                flag_modified(sibling, "updated_at")
+        followers = [it for it, _ in siblings if not it.publisher and "publisher" not in edited_now(it)]
+        for sibling in followers:
+            sibling.publisher = item.publisher
+            _mark_ai_publisher(sibling, AI_PUBLISHER in edited_now(item),  # the AI's hint goes with it
+                               "publisher_web" in edited_now(item))
+        _refresh_destinations(db, followers)
+
+
+def _refresh_destinations(db: Session, items: list[OrganizeItem]) -> None:
+    """``refresh_destination`` for the files of a frame that took a value from one of them."""
+    from .dump_books import library_at_rest
+
+    if not items:
+        return
+    with one_grouping(db), library_at_rest(db):
+        for item in items:
+            refresh_destination(db, item)
 
 
 def comic_format(comic: Comic, library: Library) -> str:
@@ -1308,11 +1378,21 @@ def fit_library_to_book(db: Session, item: OrganizeItem) -> None:
 
 
 UNPACK_PENDING = "Waiting to be unpacked: this ZIP holds comics or books"
+SUFFIX_NOTE = "A file with this name already exists - a suffix will be added."
+MATCH_HEADS = {  # ``LibraryMatch.message``
+    "identical": "An identical file (SHA-256) is already in the library",
+    # "file", not "comic": books and magazines get the message too
+    "original": "This file is already in the library (same original file)",
+    "pages": "This file is already in the library (same pages, metadata differs)",
+}
 
 
 def refresh_destination(db: Session, item: OrganizeItem) -> None:
+    """Where the file goes as the proposal is now, and the card's note. A failed accept ("error") keeps its reason
+    until the user changes the proposal or accepts again (``_keep_reason``)."""
     from .magazines import settle
 
+    reason = item.message if item.status == "error" else None
     fit_library_to_book(db, item)
     settle(db, item, db.get(Comic, item.comic_id))  # a file going to Magazines is an issue, no collected edition
     fit_format_to_library(db, item)
@@ -1327,7 +1407,7 @@ def refresh_destination(db: Session, item: OrganizeItem) -> None:
     elif comic and comic.unpack_status == "pending":
         item.message = UNPACK_PENDING
     elif dest is None:
-        item.message = "Choose a target library."
+        item.message = CHOOSE_LIBRARY
     elif comic and book_unconfirmed(db, item, comic):
         item.message = BOOK_NOT_CONFIRMED
     elif comic:
@@ -1335,7 +1415,24 @@ def refresh_destination(db: Session, item: OrganizeItem) -> None:
         if match is not None:
             item.message = match.message
         elif dest.exists() and not _joins_library_book(db, item, comic):
-            item.message = "A file with this name already exists - a suffix will be added."
+            item.message = SUFFIX_NOTE
+    if reason and item.message in (None, SUFFIX_NOTE):
+        _keep_reason(item, reason)
+
+
+def _keep_reason(item: OrganizeItem, reason: str) -> None:
+    """The proposal was made again (another file of its series, the daily pass): why the accept failed stays on the
+    card. Not a reason that is asked anew every time and no longer holds: the copy in the library is gone, the ZIP is
+    unpacked, the file is back, the book is confirmed, the run is decided, another library is proposed. Such a file is
+    an ordinary proposal again."""
+    from . import run_match
+
+    asked = (*MATCH_HEADS.values(), BOOK_NOT_CONFIRMED, UNPACK_PENDING, IN_TRASH, GONE, CHOOSE_LIBRARY,
+             LIBRARY_OFF)
+    if reason.startswith(asked) or (reason == run_match.CHOOSE and not run_match.uncertain(item)):
+        item.status = "proposed"
+    else:
+        item.message = reason
 
 
 def _joins_library_book(db: Session, item: OrganizeItem, comic: Comic) -> bool:
@@ -1362,13 +1459,7 @@ class LibraryMatch:
 
     @property
     def message(self) -> str:
-        head = {
-            "identical": "An identical file (SHA-256) is already in the library",
-            # "file", not "comic": books and magazines get the message too
-            "original": "This file is already in the library (same original file)",
-            "pages": "This file is already in the library (same pages, metadata differs)",
-        }[self.kind]
-        return f"{head}: {self.comic.path}"
+        return f"{MATCH_HEADS[self.kind]}: {self.comic.path}"
 
 
 def ensure_full_hash(comic: Comic) -> str | None:
@@ -1815,9 +1906,48 @@ def accept_target(db: Session, item: OrganizeItem, comic: Comic) -> tuple[str, i
     key = _key_of(item, comic)
     if not key:
         return None
-    with db.no_autoflush:
-        groups = dump_group_keys(db, [(item, comic), *_dump_siblings(db, comic, {key}, accepted=True)])
-    return label_target(run_label(groups.get(comic.id)))
+    return label_target(run_label(_accept_group(db, item, comic, key)))
+
+
+# what a card says the accept will file: not the notes, nor how the run was found (the folder says which one it is)
+FILED = ("library_id", "publisher", "series", "number", "year", "format", "title", "author", "run_year", "book_type",
+         "universe", "dest_path")
+
+
+def shown_stamp(item: OrganizeItem) -> str:
+    """The proposal as a card shows it, in short. The page sends it back with the accept, which leaves out a file whose
+    proposal is another one now (a background job made it again after the page read the list)."""
+    values = json.dumps([getattr(item, name) or None for name in FILED], ensure_ascii=False)
+    return hashlib.blake2b(values.encode(), digest_size=8).hexdigest()
+
+
+def typed_fields(item: OrganizeItem) -> set[str]:
+    """The fields of the proposal that hold what the user typed, not a value the AI gave (``AI_VALUE``)."""
+    marks = edited_now(item)
+    given = {m.removeprefix(AI_VALUE) for m in marks if m.startswith(AI_VALUE)} | ({"year"} if YEAR_AI in marks else set())
+    return {k for k in EDITABLE if k in marks} - given
+
+
+def _title_of(item: OrganizeItem) -> tuple[int | None, str]:
+    """What the runs of a proposal are the runs of: its library and its series, whatever the spelling."""
+    return item.library_id, series_key(item.series or "") or ""
+
+
+def restore_marks(item: OrganizeItem, changes: dict, before: list[str]) -> None:
+    """An undo of the AI's edit: the marks ("the user typed this") of the fields it put back are again those from
+    ``before``; the marks of everything else, what the user typed since included, stay."""
+    own = set()
+    for key in changes:
+        own |= {key, AI_VALUE + key} | {
+            "publisher": {AI_PUBLISHER, "publisher_web"}, "year": {YEAR_AI}, "run_year": {RUN_OWN},
+            BOOK_TYPE_AI: {"book_type"}}.get(key, set())
+    item.edited_json = json.dumps(sorted((edited_now(item) - own) | (set(before) & own)))
+
+
+def _forget_reason(item: OrganizeItem) -> None:
+    """The user changed the proposal: why its accept failed before is history."""
+    if item.status == "error":
+        item.status = "proposed"
 
 
 def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bool = True,
@@ -1829,10 +1959,12 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
     frame = frame_siblings(db, item, item.comic) if propagate and any(k in changes for k in SHARED) else []
     was_book = _joins_library_book(db, item, item.comic) if {"title", "author"} & set(changes) else False
     edited = set(json.loads(item.edited_json or "[]"))
+    was_title = _title_of(item)
     for key in EDITABLE:
         if key in changes:
             setattr(item, key, changes[key])
             edited.add(key)
+            (edited.add if key in ai else edited.discard)(AI_VALUE + key)
     if "run_year" in changes and changes["run_year"] is None:
         edited.discard("run_year")  # emptied: automatic again
         item.run_info_json = None  # 0.66: no run any more, nothing to tell about it
@@ -1882,12 +2014,18 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
         from . import run_match
 
         run_match.set_choice(db, item, changes["run_choice"])
+    elif _title_of(item) != was_title:  # the last edit wins over an earlier pick of a run of the other title
+        from . import run_match
+
+        run_match.forget_choice(item)
     item.edited_json = json.dumps(sorted(edited))
+    item.updated_at = utcnow()
     _follow_manga(db, item, item.comic, edited - {"format"} if "library_id" in changes else edited)
     if item.comic is not None:
         from . import run_match
 
         run_match.refresh(db, item, item.comic)  # the proposal changed: the matcher is asked again
+    _forget_reason(item)
     refresh_destination(db, item)
     if was_book and not _joins_library_book(db, item, item.comic):
         propose(db, item.comic)  # 0.64: a title or author typed apart from the library book: a book of its own
@@ -1908,10 +2046,11 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
     shared = {k: getattr(item, k) for k in SHARED if k in changes}
     if not shared or not propagate:
         return
-    with db.no_autoflush:  # one write at the end, so the followers' edit time can be kept (below)
+    followers = []
+    with db.no_autoflush:  # one write at the end
         for sibling, comic in frame:
             own = set(json.loads(sibling.edited_json or "[]"))
-            last_edit = sibling.updated_at
+            was_title = _title_of(sibling)
             touched = False
             for key, value in shared.items():
                 if key == "format" and keeps_own_format(comic, value, chosen=True):
@@ -1922,13 +2061,50 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
                     if key == "publisher":
                         _mark_ai_publisher(sibling, False)  # the user's publisher followed: no AI hint
             if touched:
+                if _title_of(sibling) != was_title:
+                    from . import run_match
+
+                    run_match.forget_choice(sibling)
+                    run_match.refresh(db, sibling, comic)
                 _follow_manga(db, sibling, comic, own)
-                refresh_destination(db, sibling)
-                # following is not an edit: the time of the sibling's own last edit stays (series_lead orders
-                # by it); the column is written explicitly so the onupdate default does not fire
-                sibling.updated_at = last_edit
-                flag_modified(sibling, "updated_at")
+                _forget_reason(sibling)
+                followers.append(sibling)
+        _refresh_destinations(db, followers)  # where each goes depends on what all of them say now
     db.flush()
+
+
+def follow_match(db: Session, comic: Comic, meta) -> None:
+    """The user matched a Dump file on ComicVine (``library.apply_cv`` wrote it): what ComicVine says replaces what was
+    typed on the card before, field by field; the rest stays typed (a volume says no number, a one-book volume no
+    series). A series or publisher typed for the frame is the match's for all its files; a start year or a run picked
+    for the old name goes. ``propose`` comes after."""
+    from . import run_match
+    from .filename_parser import clean_cv_series
+
+    item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
+    if item is None or item.status == "queued":
+        return
+    series = clean_cv_series(meta.series) or ""
+    said = {
+        "series": comic.series_name if series and series_key(comic.series_name or "") == series_key(series) else None,
+        "publisher": comic.publisher_name if meta.publisher and comic.publisher_name == meta.publisher else None,
+        "number": meta.number if comic.number == meta.number else None,
+        "title": meta.title if comic.title == meta.title else None,
+        "year": meta.year if comic.year == meta.year else None,
+    }
+    edited = edited_now(item)
+    typed = {key: value for key, value in said.items() if value and key in edited}
+    changes = {key: value for key, value in typed.items() if key in SHARED}
+    if said["series"]:
+        if edited & {"run_year", RUN_OWN}:
+            changes["run_year"] = None
+        if run_match.load(item).get("choice"):
+            changes["run_choice"] = ""
+    if changes:
+        update_item(db, item, changes)
+    own = set(typed) - set(SHARED)  # the file's own fields: automatic again, from the match
+    edited = edited_now(item) - own - {AI_VALUE + key for key in own} - ({YEAR_AI} if "year" in own else set())
+    item.edited_json = json.dumps(sorted(edited))
 
 
 def _path_taken(path: Path, db: Session | None) -> bool:
@@ -1971,16 +2147,18 @@ def _move_back(src: Path, dest: Path, before: "safe_move.Stamp | None") -> bool:
 
 
 def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False,
-               with_book: int | None = None, allow_mismatch: bool = False) -> None:
+               with_book: int | None = None, allow_mismatch: bool = False,
+               filed: set[int] | frozenset[int] = frozenset()) -> None:
     """Moves an accepted Dump file into its library. ``with_book``: the comic id of its book's lead,
     accepted just before in the same job (``dump_book_frames.accept_order``): a file of that book that is not a
-    library book's other format by ISBN or title and author joins it (``dump_books.planned_join``)."""
+    library book's other format by ISBN or title and author joins it (``dump_books.planned_join``). ``filed``:
+    the series the same accept already filed files into (``run_match.before_accept``)."""
     if item.status == "applied":
         return  # a second click or a retry of an already finished item: nothing to do
     comic = db.get(Comic, item.comic_id)
     library = db.get(Library, item.library_id) if item.library_id else None
     if comic is None or library is None or library.is_dump:
-        raise ValueError("Comic or target library missing")
+        raise ValueError(GONE if comic is None else CHOOSE_LIBRARY)
     from .write_guard import NO_ADD, refuse_in_place
 
     refuse_in_place(library, NO_ADD)  # an in-place library is never a Dump target
@@ -1993,9 +2171,11 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
     if comic.library.is_dump:
         library_disk.require(db, comic.library)  # the Dump's own disk is away: its files are not gone
     if comic.missing:
-        raise FileNotFoundError(f"File disappeared from Dump: {comic.path}")
-    if not comic.library.is_dump:
-        item.status = "applied"  # the file already left the Dump (an earlier attempt got that far)
+        raise FileNotFoundError(f"{GONE}: {comic.path}")
+    if not comic.library.is_dump:  # the file already left the Dump (an earlier attempt got that far)
+        if comic.series_id is None and comic.library_id == library.id:
+            _finish_left(db, item, comic, library)
+        item.status = "applied"
         return
     if library.kind != KIND_BOOK:  # every book lives in Books (a proposal made before 0.28 goes there now)
         fit_library_to_book(db, item)
@@ -2003,6 +2183,8 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
             library = db.get(Library, item.library_id)
             fit_format_to_library(db, item)
             log.info("Accept of %s: a book, filed in %s", comic.file_name, library.name)
+    if not library.enabled:  # switched off since the proposal: the file would be on no list there
+        raise ValueError(LIBRARY_OFF)
     library_disk.require(db, library)
     if comic.unpack_status in ("pending", "failed"):  # 0.31: a ZIP of comics or books is unpacked, not filed
         from . import unzip
@@ -2021,7 +2203,7 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
 
     # the run matcher is asked again against the library as it is now: an uncertain answer waits for the user's
     # pick, a run the file cannot belong to for "accept anyway" (``allow_mismatch``)
-    run_match.before_accept(db, item, comic, allow_mismatch=allow_mismatch)
+    run_match.before_accept(db, item, comic, allow_mismatch=allow_mismatch, filed=filed)
     target = accept_target(db, item, comic)  # 0.44: the run its Dump frame shows (read while still in the Dump)
     joins = attach_to = planned = None
     carried: list[int] = []
@@ -2055,11 +2237,9 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
         raise ValueError(WRONG_LIBRARY_KIND)
     src = Path(comic.path)
     if not src.exists():
-        raise FileNotFoundError(f"File disappeared from Dump: {src}")
+        raise FileNotFoundError(f"{GONE}: {src}")
     before = safe_move.stamp(src)
-    # the name is claimed by the move itself (never over a file that took it meanwhile, e.g. a trash restore);
-    # a path a missing or trashed row still holds is skipped too
-    dest = safe_move.move_file(src, dest, db=db)
+    dest, step = _move_accepted(db, comic, src, dest)
     iostats.record("file_move")
     audit.record("accept", comic.id, src.name, src, dest)
     # Checkpoint right after the move: whatever fails below, the database must know where
@@ -2080,8 +2260,10 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
     except Exception:
         db.rollback()
         if _move_back(src, dest, before):  # the database still says Dump: the file goes back there
+            step.finish()  # (else its journal stays: the next start tries again)
             audit.record("accept undone", comic.id, src.name, dest, src)
         raise
+    step.finish()
 
     try:
         _finish_applied(db, item, comic, library, dest, src, target=target, book=joins, attach_to=attach_to)
@@ -2105,6 +2287,85 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
         raise AppliedWithError(item.message) from exc
     if library.kind == KIND_BOOK:
         _after_book_accept(db, comic, library, src, carried)
+
+
+ACCEPTED = "accept"  # the kind of the journals of accepts (audiobooks.Move)
+
+
+def _move_accepted(db: Session, comic: Comic, src: Path, dest: Path):
+    """Moves an accepted file to the first free name (never over a file that took it meanwhile, e.g. a trash restore;
+    a path a missing or trashed row still holds is skipped too). The move, with the files that follow it (sidecar,
+    story arc list), is written down before it is made: an app stopped before the database has it finds the file back
+    in the Dump at the next start (``recover_accepts``), its proposal as the user left it. Returns the new path and the
+    move, to ``finish`` after the commit."""
+    from .audiobooks import Move, _make_parents
+    from .sidecar import sidecar_path
+    from .story_arc import companion_for, companion_txt
+
+    made = _make_parents(dest.parent)
+    for candidate in safe_move.candidates(dest, db):
+        plan = [(src, candidate)]
+        if sidecar_path(src).exists():
+            plan.append((sidecar_path(src), sidecar_path(candidate)))
+        if (arc_list := companion_txt(src)) is not None and not companion_for(candidate, arc_list).exists():
+            plan.append((arc_list, companion_for(candidate, arc_list)))
+        step = Move(candidate, plan, claimed=made, kind=ACCEPTED)
+        step.write_journal(comic.id)
+        try:
+            return safe_move.move_file(src, candidate, db=db, unique=False), step
+        except FileExistsError:  # taken in this instant
+            step.finish()
+        except BaseException:
+            step.finish()  # the file is where it was
+            raise
+    raise OSError(f"Cannot find a free file name for {dest}")
+
+
+def recover_accepts(db: Session) -> int:
+    """At startup: a file whose accept was cut off before the database had its new place goes back to the Dump."""
+    from .audiobooks import recover_moves
+
+    return recover_moves(db, kind=ACCEPTED, done=lambda data: db.scalar(
+        select(Comic.id).where(Comic.path == data.get("target")).limit(1)) is not None)
+
+
+def finish_left(db: Session) -> int:
+    """At startup: accepts cut off right after the database had the file's new place. Such a comic has no series, so it
+    is on no list, and nothing would ever read the card's values again: the accept is finished with them. How many."""
+    rows = db.execute(select(OrganizeItem, Comic, Library).join(Comic, Comic.id == OrganizeItem.comic_id)
+                      .join(Library, Library.id == Comic.library_id)
+                      .where(OrganizeItem.status.in_(("queued", "error")), OrganizeItem.library_id == Library.id,
+                             Library.is_dump.is_(False), Comic.series_id.is_(None), Comic.trashed.is_(False))).all()
+    done = 0
+    for item, comic, library in rows:
+        if not Path(comic.path).exists():  # its library is not mounted yet: the next start does it
+            continue
+        try:
+            _finish_left(db, item, comic, library)
+            db.commit()
+            done += 1
+            log.info("The accept of %s, cut off by a stop of the app, is finished", comic.file_name)
+        except Exception:  # noqa: BLE001 - one file never stops the start; the next start tries again
+            db.rollback()
+            log.exception("The accept of %s could not be finished", comic.path)
+    return done
+
+
+def _finish_left(db: Session, item: OrganizeItem, comic: Comic, library: Library) -> None:
+    """The steps after the move of an accept that did not get there, as the card says (``apply_item``). What the Dump
+    knew before the move (the book accepted before it in the same job) is asked of the library."""
+    joins = attach_to = None
+    if library.kind == KIND_BOOK:
+        from . import dump_attachments
+        from .dump_books import joins_on_accept
+
+        joins = joins_on_accept(db, item, comic)
+        if comic.format == FMT_ATTACHMENT:
+            attach_to = dump_attachments.joins_on_accept(db, item, comic)
+    _finish_applied(db, item, comic, library, Path(comic.path), None, target=accept_target(db, item, comic),
+                    book=joins, attach_to=attach_to)
+    if library.kind == KIND_BOOK:
+        dump_attachments.link_waiting(db, comic, library)
 
 
 def _after_book_accept(db: Session, comic: Comic, library: Library, src: Path, carried: list[int]) -> None:
@@ -2145,7 +2406,7 @@ def _keep_run_info(db: Session, item: OrganizeItem, comic: Comic) -> None:
         series.run_info_json = item.run_info_json
 
 
-def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Library, dest: Path, src: Path, *,
+def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Library, dest: Path, src: Path | None, *,
                     target: tuple[str, int] | None = None, book: Comic | None = None,
                     attach_to: Comic | None = None) -> None:
     # Accepted values become the comic's metadata; edited ones are locked.
@@ -2210,7 +2471,8 @@ def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Libr
     save_sidecar(db, comic)
     if book is not None and book is not comic:
         save_sidecar(db, book)
-    _remove_empty_parents(db, src.parent)
+    if src is not None:
+        _remove_empty_parents(db, src.parent)
     cleanup_empty_series(db)
 
 

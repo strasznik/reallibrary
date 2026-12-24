@@ -105,7 +105,8 @@ def overlay(entry: dict, changes: dict | None) -> dict:
     if not changes:
         return entry
     shown = {k: v for k, v in changes.items() if k in EDIT_FIELDS}
-    return entry | shown | {"pending": True, "edited": sorted(set(entry.get("edited") or []) | set(shown))}
+    return entry | shown | {"pending": True, "edited": sorted(set(entry.get("edited") or []) | set(shown)),
+                            "shown": None}  # (the stored proposal says something else until then: not compared)
 
 
 def _check_same_file(action: DumpAction, payload: dict, comic: Comic | None) -> None:
@@ -127,7 +128,7 @@ def _check_same_file(action: DumpAction, payload: dict, comic: Comic | None) -> 
 def _apply(db: Session, action: DumpAction):
     payload = json.loads(action.payload_json or "{}")
     if action.kind == EDIT:
-        from .organizer import update_item
+        from .organizer import restore_marks, update_item
 
         item = db.get(OrganizeItem, action.item_id, populate_existing=True)
         if item is None or item.comic is None:
@@ -142,9 +143,7 @@ def _apply(db: Session, action: DumpAction):
         update_item(db, item, payload.get("changes") or {}, propagate=not payload.get("alone"),
                     ai=frozenset(payload.get("ai") or ()))  # 0.64: values the AI gave (``organizer.YEAR_AI``)
         if isinstance(payload.get("edited"), list):  # 0.45: an undo puts the user's edit marks back as they were
-            item.edited_json = json.dumps(sorted(payload["edited"]))
-        if item.status == "error":
-            item.status = "proposed"
+            restore_marks(item, payload.get("changes") or {}, payload["edited"])
         db.flush()
         return item.id
     if action.kind == TRASH:

@@ -1025,6 +1025,8 @@ export interface DumpItem {
   /** 0.44: the start year of the series run the user set (null = automatic), the year the app would use (the
    *  field's suggestion), and the start year of a new series this frame makes on accept */
   run_year?: number | null;
+  /** a mark of what the card says, sent back with the accept (dumpShown.ts); null: not compared */
+  shown?: string | null;
   /** 0.55: the book type picked in the Dump (user: "book_type" in edited; frame AI: "book_type_ai") */
   book_type?: string | null;
   /** 0.56: the author(s) the user typed ("author" in edited; ", " between people), else null */

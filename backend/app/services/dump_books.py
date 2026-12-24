@@ -35,11 +35,16 @@ What it changes:
   bytes never get here (the Dump's duplicate gate).
 """
 
+import contextvars
 import functools
 import json
 import logging
 import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -91,38 +96,96 @@ class _Files:
     isbn: dict[str, list[int]] = field(default_factory=dict)
     title: dict[str, list[int]] = field(default_factory=dict)
     name: dict[str, list[int]] = field(default_factory=dict)
+    # every row of the library -> what it stands for in the three tables above (nothing: a missing file, an attachment)
+    of: dict[int, tuple[frozenset[str], ...]] = field(default_factory=dict)
+    read_at: float = 0.0  # time.monotonic() of the last read of all rows
+
+    def put(self, cid: int, values: tuple[frozenset[str], ...]) -> None:
+        """The lists are replaced, not changed: another thread may be reading them."""
+        before = self.of.get(cid, _NOTHING)
+        for table, old, new in zip((self.isbn, self.title, self.name), before, values, strict=True):
+            for value in old - new:
+                table[value] = [i for i in table[value] if i != cid]
+            for value in new - old:
+                table[value] = sorted([*table.get(value, ()), cid])
+        self.of[cid] = values
 
 
+_NOTHING = (frozenset(), frozenset(), frozenset())
 _cache: dict[int, _Files] = {}
 _cache_lock = threading.Lock()
+READ_AGAIN = timedelta(minutes=10)  # a change is stamped when it is written, and seen when its transaction commits
+READ_AGAIN_MAX = 2000  # more changed rows than this: all are read
+ALL_ROWS_EVERY = 3600.0  # seconds after which a change reads all rows, whatever the stamps say
+# one proposal asks the index several times while nothing changes the library (``library_at_rest``)
+_AT_REST: contextvars.ContextVar[dict | None] = contextvars.ContextVar("dump_books_at_rest", default=None)
+
+
+@contextmanager
+def library_at_rest(db: Session):
+    """Inside it nothing writes a library book: whether one changed is asked once per library."""
+    token = _AT_REST.set({"db": db, "stamps": {}})
+    try:
+        yield
+    finally:
+        _AT_REST.reset(token)
 
 
 def _fingerprint(db: Session, library_id: int) -> tuple:
-    count, top, newest = db.execute(select(func.count(Comic.id), func.max(Comic.id), func.max(Comic.updated_at))
-                                    .where(Comic.library_id == library_id)).one()
-    return count, top, str(newest)
+    """(number of rows, newest id, newest change) of the library."""
+    rest = _AT_REST.get()
+    stamps = rest["stamps"] if rest is not None and rest["db"] is db else {}
+    if library_id not in stamps:
+        stamps[library_id] = tuple(db.execute(
+            select(func.count(Comic.id), func.max(Comic.id), func.max(Comic.updated_at))
+            .where(Comic.library_id == library_id)).one())
+    return stamps[library_id]
 
 
 def _index(db: Session, library_id: int) -> _Files:
-    """Kept until a row of the library changes (count, newest id, newest change)."""
+    """Kept until a row of the library changes (count, newest id, newest change); then the rows changed since are read,
+    not the whole library after every accepted book."""
     stamp = _fingerprint(db, library_id)
     with _cache_lock:
         hit = _cache.get(library_id)
         if hit is not None and hit.stamp == stamp:
             return hit
-    out = _Files(stamp)
-    rows = db.execute(select(Comic.id, Comic.title, Comic.isbn, Comic.isbn_alternates, Comic.file_name,
-                             Comic.original_name)
-                      .where(Comic.library_id == library_id, Comic.missing.is_(False), Comic.trashed.is_(False),
-                             Comic.format != FMT_ATTACHMENT, Comic.file_role != ROLE_ATTACHMENT).order_by(Comic.id))
-    for cid, title, isbn, alts, file_name, original in rows:
-        for table, values in ((out.isbn, {isbn, *_listed(alts)}), (out.title, {_folded(title)}),
-                              (out.name, {_name_key(file_name), _name_key(original)})):
-            for value in values - {None, ""}:
-                table.setdefault(value, []).append(cid)
+    out = _caught_up(db, library_id, hit, stamp) if hit is not None else None
+    if out is None:
+        out = _Files(stamp, read_at=time.monotonic())
+        for cid, values in _rows(db, library_id):
+            out.put(cid, values)
     with _cache_lock:
         _cache[library_id] = out
     return out
+
+
+def _caught_up(db: Session, library_id: int, before: _Files, stamp: tuple) -> _Files | None:
+    """``before`` with the rows changed since; None when that does not say it all (rows that left the library, a large
+    change, an hour since the last full read)."""
+    newest = before.stamp[2]
+    if newest is None or time.monotonic() - before.read_at > ALL_ROWS_EVERY:
+        return None
+    changed = list(_rows(db, library_id, Comic.updated_at >= newest - READ_AGAIN, limit=READ_AGAIN_MAX + 1))
+    if len(changed) > READ_AGAIN_MAX or len(before.of) + sum(cid not in before.of for cid, _ in changed) != stamp[0]:
+        return None
+    out = _Files(stamp, dict(before.isbn), dict(before.title), dict(before.name), dict(before.of), before.read_at)
+    for cid, values in changed:
+        out.put(cid, values)
+    return out
+
+
+def _rows(db: Session, library_id: int, *where, limit: int | None = None) -> Iterator[tuple[int, tuple]]:
+    """(id, its values for the tables of ``_Files``) of the library's rows."""
+    rows = db.execute(select(Comic.id, Comic.title, Comic.isbn, Comic.isbn_alternates, Comic.file_name,
+                             Comic.original_name, Comic.missing, Comic.trashed, Comic.format, Comic.file_role)
+                      .where(Comic.library_id == library_id, *where).order_by(Comic.id).limit(limit))
+    for cid, title, isbn, alts, file_name, original, missing, trashed, fmt, role in rows:
+        if missing or trashed or fmt == FMT_ATTACHMENT or role == ROLE_ATTACHMENT:
+            yield cid, _NOTHING
+        else:
+            yield cid, tuple(frozenset(v for v in values if v) for values in (
+                (isbn, *_listed(alts)), (_folded(title),), (_name_key(file_name), _name_key(original))))
 
 
 def _listed(alternates: str | None) -> list[str]:

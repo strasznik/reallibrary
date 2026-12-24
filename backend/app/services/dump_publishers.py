@@ -27,7 +27,6 @@ from collections import Counter
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, contains_eager
-from sqlalchemy.orm.attributes import flag_modified
 
 from ..models import (
     KIND_BOOK,
@@ -397,7 +396,6 @@ def write(db: Session, print_: str, item_ids: list[int], publisher: str, source:
     for item, comic in open_:
         if prints.get(comic.id) != print_:
             continue
-        last_edit = item.updated_at  # filling in is not an edit (organizer.series_lead orders by edit time)
         item.publisher = publisher
         target = db.get(Library, item.library_id) if item.library_id else None
         if target is not None and target.kind == KIND_BOOK:  # a book publisher, cleaned
@@ -406,8 +404,6 @@ def write(db: Session, print_: str, item_ids: list[int], publisher: str, source:
             item.publisher = canonical(db, publisher, book=True) or publisher
         mark(item, is_ai(source), web)
         refresh_destination(db, item)
-        item.updated_at = last_edit
-        flag_modified(item, "updated_at")
         done += 1
     return done
 
