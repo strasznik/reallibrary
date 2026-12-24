@@ -47,18 +47,36 @@ def redact(text: str) -> str:
     return text
 
 
+def _redact_arg(value: object) -> object:
+    """A log argument with its secrets masked; an exception whose text holds one (a failed request names its address)
+    becomes that text, everything else stays the object it is (a format may need it: ``%d``)."""
+    if isinstance(value, BaseException):
+        text = str(value)
+        masked = redact(text)
+        return value if masked == text else masked
+    return redact(value) if isinstance(value, str) else value
+
+
+def _traceback(record: logging.LogRecord) -> str:
+    """The record's traceback, masked line by line."""
+    text = record.exc_text or logging.Formatter().formatException(record.exc_info)
+    return "\n".join(redact(line) for line in text.split("\n"))
+
+
 class RedactFilter(logging.Filter):
-    """Masks secrets in a record's message and arguments (in place, so formatters that unpack the arguments, like
-    uvicorn's access log, keep working)."""
+    """Masks secrets in a record's message, arguments and traceback (in place, so formatters that unpack the arguments,
+    like uvicorn's access log, keep working; every formatter takes the traceback from ``exc_text`` when it is set)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             if isinstance(record.msg, str):
                 record.msg = redact(record.msg)
             if isinstance(record.args, tuple):
-                record.args = tuple(redact(a) if isinstance(a, str) else a for a in record.args)
+                record.args = tuple(_redact_arg(a) for a in record.args)
             elif isinstance(record.args, dict):
-                record.args = {k: redact(v) if isinstance(v, str) else v for k, v in record.args.items()}
+                record.args = {k: _redact_arg(v) for k, v in record.args.items()}
+            if record.exc_info and record.exc_info[0] is not None:
+                record.exc_text = _traceback(record)
         except Exception:  # noqa: BLE001 - logging must never raise
             pass
         return True
@@ -74,7 +92,7 @@ class _BufferHandler(logging.Handler):
                 "message": record.getMessage()[:4000],
             }
             if record.exc_info:
-                entry["message"] += "\n" + logging.Formatter().formatException(record.exc_info)[-4000:]
+                entry["message"] += "\n" + _traceback(record)[-4000:]
             with _LOCK:
                 _BUFFER.append(entry)
         except Exception:  # noqa: BLE001 - logging must never raise

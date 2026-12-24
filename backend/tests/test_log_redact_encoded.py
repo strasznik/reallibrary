@@ -30,3 +30,36 @@ def test_the_access_log_record_is_masked():
                                ("1.2.3.4:5", "GET", "/opds%2Fkey/abcdefsecret123/", "1.1", 401), None)
     RedactFilter().filter(record)
     assert "abcdefsecret123" not in record.getMessage()
+
+
+def _failed(text):
+    try:
+        raise RuntimeError(text)
+    except RuntimeError:
+        import sys
+
+        return sys.exc_info()
+
+
+def test_a_traceback_is_masked_in_every_handler():
+    from app import logs
+
+    line = "Cannot reach https://catalogue.example/api/issues/?api_key=k3ysecret&format=json"
+    for cached in (False, True):  # another handler may have formatted (and kept) the traceback already
+        record = logging.LogRecord("app", logging.ERROR, __file__, 1, "Failed: %s", (RuntimeError(line),), _failed(line))
+        if cached:
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
+        RedactFilter().filter(record)
+        text = logging.Formatter("%(message)s").format(record)
+        assert "k3ysecret" not in text and text.count("api_key=***&format=json") >= 2
+        assert "Traceback" in text and "RuntimeError" in text
+        logs._BUFFER.clear()
+        logs._BufferHandler().emit(record)
+        assert "k3ysecret" not in logs._BUFFER[-1]["message"] and "Traceback" in logs._BUFFER[-1]["message"]
+
+
+def test_other_arguments_stay_the_objects_they_are():
+    error = ValueError("no address in here")
+    record = logging.LogRecord("app", logging.INFO, __file__, 1, "%d of %s: %s", (3, None, error), None)
+    RedactFilter().filter(record)
+    assert record.args == (3, None, error) and record.exc_text is None
