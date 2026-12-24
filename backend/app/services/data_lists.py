@@ -40,8 +40,9 @@ class Spec:
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
     # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
-    # (magazine_titles: titles with a flag, codes, publishers)
+    # (magazine_titles: titles with a flag, codes, publishers), "groups" (named lists of words: ``groups`` names them)
     shape: str = "words"
+    groups: tuple[str, ...] = ()
 
 
 SPECS: dict[str, Spec] = {
@@ -66,6 +67,11 @@ SPECS: dict[str, Spec] = {
     "collection_lines": Spec("collection_lines.json", None, "lower"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
+    # the names of audiobook and podcast files (services/audio_names.py, services/podcast_names.py)
+    "audio_words": Spec("audio_words.json", None, "lower", "groups", (
+        "disc", "part", "of", "chapter", "front_track", "back_track", "reader", "reader_nobody", "reader_cast",
+        "audiobook", "edition_note", "nobody", "speech_synthesis", "no_title", "front_cover", "back_cover", "episode",
+        "season", "first_episode")),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
@@ -125,6 +131,14 @@ def _parse(spec: Spec, data) -> object:
             return parse(data.get("universes"))
         except ListError as exc:
             raise _problem(spec, str(exc)) from None
+    if spec.shape == "groups":
+        unknown = sorted(set(data) - {"_about", *spec.groups})
+        if unknown:
+            raise _problem(spec, f"unknown group {unknown[0]!r}")
+        for key in spec.groups:
+            if not data.get(key):
+                raise _problem(spec, f"'{key}' is missing")
+        return {key: _strings(spec, data[key], key) for key in spec.groups}
     if spec.shape == "sections":
         out_words: list[str] = []
         for key in NON_PUBLISHER_KEYS:
