@@ -668,6 +668,30 @@ def _chatgpt(settings: dict, prompt: str, cover: bytes | None, system: str | Non
     return _parse_json(text)
 
 
+SWITCHED_OFF = "This AI provider is switched off (Admin → Metadata and AI)"
+NO_KEY = "No API key for this AI provider (Admin → Metadata and AI)"
+
+
+def _as_now(settings: dict) -> dict:
+    """The provider of these settings as it is stored now (settings_store.provider_chain marks them ``_stored``). A job
+    takes its settings when it starts and may run for hours: a provider switched off, deleted or left without its key
+    since then is not asked any more (ProviderUnavailable, so the next one is), and a new key or a switch of the
+    provider applies from the next question on."""
+    if not settings.get("_stored"):
+        return settings
+    from ..db import session_scope
+    from ..settings_store import _settings_of, enabled_ai_providers
+
+    with session_scope() as db:
+        provider = next((p for p in enabled_ai_providers(db) if p["id"] == settings["_provider_id"]), None)
+        now = _settings_of(db, provider) if provider is not None else None
+    if now is None:
+        raise ProviderUnavailable(SWITCHED_OFF)
+    if settings.get("ai_api_key") and not now["ai_api_key"]:
+        raise ProviderUnavailable(NO_KEY)
+    return settings | now
+
+
 def _ask_web(settings: dict, prompt: str, cover: bytes | None, system: str | None, schema: dict | None,
              web) -> dict:
     """0.43: ``_ask``, then, when the answer leaves one of the fields ``web`` names empty (a WebPlan / ListPlan
@@ -675,6 +699,7 @@ def _ask_web(settings: dict, prompt: str, cover: bytes | None, system: str | Non
     (``_web`` in the answer)."""
     from .web_search import second_step
 
+    settings = _as_now(settings)
     # the plain call as the callers made it before 0.43 (no system/schema: the defaults)
     result = _ask(settings, prompt, cover, system, schema) if system or schema else _ask(settings, prompt, cover)
     return second_step(settings, prompt, system or SYSTEM.format(language=settings.get("_language", "English")),
@@ -688,6 +713,7 @@ def _ask(settings: dict, prompt: str, cover: bytes | None, system: str | None = 
     caller prepared: a cover made for the first provider of a chain never reaches a fallback that does not want it."""
     from . import ai_usage, service_alerts
 
+    settings = _as_now(settings)
     if cover is not None and not sends_cover(settings):
         cover = None
 

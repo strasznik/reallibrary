@@ -4014,6 +4014,7 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
         tries = ai_failures.Tries(db, "ai_fill", chain)
         ctx.update(total=len(ids))
         filled = unsure = failed = from_cv = cv_asked = cv_after = 0
+        off = ai_fill.turned_off(db, ctx)
         cv_off_noted = False  # 0.45: one line per run when ComicVine cannot be asked (a block, a rejected key)
         cv_off = False  # 0.46: ComicVine could not be asked in this run: not asked again, the rest only marked
 
@@ -4109,6 +4110,8 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
                 db.commit()
                 enqueue("ai_fill")
                 return f"{PAUSED_BACKGROUND} ({done()})"
+            if off():
+                return f"{ai_fill.TURNED_OFF} ({done()})"
             # 0.52: a background run steps aside between two comics for the user's AI request waiting on the lane
             # (frame AI, a plan, ...): the same job comes back after it with the comics left (the user's own
             # "Fill in", tier 2, never steps aside)

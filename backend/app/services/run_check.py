@@ -60,6 +60,7 @@ from ..models import (
     Series,
 )
 from . import ai_failures
+from .ai_fill import TURNED_OFF
 from .filename_parser import number_value, series_key
 
 log = logging.getLogger(__name__)
@@ -698,6 +699,8 @@ def _run_frames(db: Session, ctx) -> str:
             db.commit()
             jobs.enqueue(JOB_FRAMES)
             return f"{jobs.PAUSED_BACKGROUND if jobs.held_by_pause(ctx) else YIELDED}. {summary()}"
+        if not switched_on(db):
+            return f"{TURNED_OFF}. {summary()}"
         if not web_search.budget_left(db, JOB_FRAMES):
             _wait(db, next_day())
             return f"Waiting: {BUDGET}. {summary()}"
@@ -834,6 +837,8 @@ def _run_series(db: Session, ctx, params: dict, job: str) -> str:
                 db.commit()
                 jobs.enqueue(job)
                 return f"{jobs.PAUSED_BACKGROUND if jobs.held_by_pause(ctx) else YIELDED}. {summary()}"
+            if not switched_on(db):
+                return f"{TURNED_OFF}. {summary()}"
             frame = _from_frame(db, comics, frames_ready)
             if frame is not None:
                 db.add(RunCheck(kind="series", series_id=series_id, comic_ids_json=json.dumps([c.id for c in comics]),

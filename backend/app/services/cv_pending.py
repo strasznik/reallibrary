@@ -145,6 +145,7 @@ def _run(db: Session, ctx) -> str:
         ids = ai_failures.ready(db, JOB, ids)  # refused twice: left alone for a month
     ids = ids[:BATCH]
     tries = ai_failures.Tries(db, JOB, chain)
+    off = ai_fill.turned_off(db, ctx)
     db.commit()
     ctx.update(total=len(ids), progress=0)
     matched = nothing = cleared = failed = 0
@@ -169,6 +170,8 @@ def _run(db: Session, ctx) -> str:
         if other_ai_waiting(db) or jobs.held_by_pause(ctx):  # 0.51: or a user paused background work
             # the scheduler queues it again within the hour (after the pause: its passes wait for the end)
             return f"{jobs.PAUSED_BACKGROUND if jobs.held_by_pause(ctx) else YIELDED}. {summary()}"
+        if off():
+            return f"{ai_fill.TURNED_OFF}. {summary()}"
         comic = db.get(Comic, cid)
         if comic is None or not jobs._fresh(db, comic) or not comic.cv_pending or comic.trashed or comic.missing:
             continue

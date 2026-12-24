@@ -163,7 +163,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     from .. import jobs
     from . import ai_failures, ai_usage, book_types
     from .ai import AIError, ProviderChain, ProviderUnavailable
-    from .ai_fill import providers_for
+    from .ai_fill import TURNED_OFF, providers_for, turned_off
     from .library import save_sidecar
     from .tag_merge import aliases
     from .tags import ignored_keys
@@ -180,6 +180,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     if not ai_failures.user_started(ctx):
         ids = ai_failures.ready(db, JOB, ids)  # refused twice: left alone for a month
     tries = ai_failures.Tries(db, JOB, chain)
+    off = turned_off(db, ctx)
     db.commit()
     ctx.update(total=len(ids), progress=0)
     typed = tagged = nothing = asked = failed = 0
@@ -203,6 +204,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             db.commit()
             jobs.enqueue(JOB)
             return f"{jobs.PAUSED_BACKGROUND}. {summary()}"
+        if off():
+            return f"{TURNED_OFF}. {summary()}"
         # 0.52 AI lane: a background run (tier 3) steps aside for the user's AI request waiting on the lane and comes
         # back with the books left; the admin's own "Ask the AI now" (tier 2) never does
         jobs.yield_point(ctx, ids[i:], db, done={"typed": typed, "tagged": tagged, "asked": asked})

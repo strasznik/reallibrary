@@ -461,10 +461,11 @@ def _find(db: Session, ctx, manga: list[int]) -> str:
     """Database only; no write transaction is open while the AI answers."""
     from .. import jobs
     from .ai import AIError, ProviderChain
-    from .ai_fill import providers_for
+    from .ai_fill import TURNED_OFF, providers_for, turned_off
 
     if not available(db):
         return NOT_AVAILABLE
+    off = turned_off(db, ctx, "auto_ai_publishers")
     found = frames(db)
     kept = _answers(db, found)
     filled = from_free = from_kept = asked = unsure = failed = 0
@@ -509,6 +510,8 @@ def _find(db: Session, ctx, manga: list[int]) -> str:
             db.commit()  # user paused background work); this job continues after it
             jobs.enqueue("dump_publishers")
             return f"{jobs.PAUSED_BACKGROUND if jobs.held_by_pause(ctx) else YIELDED}. {summary()}"
+        if off():
+            return f"{TURNED_OFF}. {summary()}"
         ctx.update(progress=sum(map(len, parts[:n])), message=found[part[0]][0][0].series)
         entries = [frame_context(i, found[p], kinds) for i, p in enumerate(part)]
         db.commit()  # reads only so far: nothing of this session stays open while the model thinks

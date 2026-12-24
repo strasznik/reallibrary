@@ -470,6 +470,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             with db.no_autoflush:  # in memory for the decision below (no write open); written with the rest
                 ke.store(comic, comicvine=found["comicvine"])
                 decision = ke.decide(db, comic)
+        if chain is not None and not clicked and get_setting(db, SETTING) in ("click", "off"):
+            chain, ai_stop = None, "its switch was turned off"
         has_ai = "ai" in ke.stored(comic)
         want_ai = clicked or (mode == "always" and not has_ai) or (
             mode == "unsure" and not has_ai and asks_when_unsure(db, comic, decision))

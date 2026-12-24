@@ -155,7 +155,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     from .. import jobs
     from . import ai_failures, ai_usage
     from .ai import AIError, ProviderChain, ProviderUnavailable
-    from .ai_fill import providers_for
+    from .ai_fill import TURNED_OFF, providers_for, turned_off
 
     params = params or {}
     owner = bool(params.get("owner"))
@@ -168,6 +168,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     else:
         ids = ai_failures.ready(db, JOB, jobs.rest_only(params, list(db.scalars(candidates_query()))))
     tries = ai_failures.Tries(db, JOB, chain)
+    off = turned_off(db, ctx)
     db.commit()
     ctx.update(total=len(ids), progress=0)
     written = unknown = failed = 0
@@ -182,6 +183,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
                 db.commit()
                 jobs.enqueue(JOB)
                 return f"{jobs.PAUSED_BACKGROUND}. {summary()}"
+            if off():
+                return f"{TURNED_OFF}. {summary()}"
             jobs.yield_point(ctx, ids[i:], db, done={"written": written, "unknown": unknown})
             if used_today(db) >= daily_cap(db):
                 return f"Waiting: today's {daily_cap(db)} author notes are written; it continues tomorrow. {summary()}"

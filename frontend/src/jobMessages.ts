@@ -37,6 +37,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "Stopped: {name} is unavailable ({reason}); tried again in {a} min", // fill_after_ban
   "Stopped: {name} is unavailable ({reason})", // book_classify and the other AI jobs
   "Stopped: every switched-on AI provider failed", // ai.ProviderChain.stop_message
+  "Stopped: the automatic AI was switched off", // ai_fill.TURNED_OFF
   "Stopped: ComicVine cannot be asked now ({reason}); the rest waits", // cv_pending_fill
   "Stopped by the owner", // series_describe
   "Matched {a} of {b}", // metadata
@@ -50,6 +51,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "Book types and tags: {a} books asked, {b} got a type, {c} got tags", // book_classify
   "Dump kinds: {a} files looked at, {b} decided already, {c} searched on ComicVine, {d} asked the AI, {e} proposed again", // dump_kind_check
   "the daily limit of {a} AI questions is reached", // dump_kind_check
+  "its switch was turned off", // dump_kind_check (after "the AI stopped:")
   "{name} is unavailable ({reason})", // dump_kind_check (after "the AI stopped:")
   "the AI stopped: {reason}", // dump_kind_check
   "{a} needed nothing", // book_classify
