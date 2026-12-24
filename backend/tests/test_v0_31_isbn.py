@@ -142,15 +142,16 @@ def test_epub_copyright_page_when_no_identifier(tmp_path):
     path = _epub(tmp_path / "c.epub", [], {"copyright.xhtml": f"Copyright 2020. ISBN {TEN} Printed in Poland"})
     info = read_book(path)
     assert info.isbns == []
-    assert isbn.book_candidates(path, ".epub", info, None) == [(EBOOK, "epub")]
+    assert isbn.book_candidates(".epub", info, None) == [(EBOOK, "epub")]
 
 
 def test_pdf_text_isbn10_becomes_isbn13(tmp_path):
     path = _pdf_with_text(tmp_path / "p.pdf", [["Title page"], ["Some text"], ["Wydawca: X", f"ISBN {TEN}"]])
-    meta, text = isbn.pdf(path)
-    assert (meta, text) == ([], [EBOOK])
+    meta, printed = isbn.pdf(path)
+    assert (meta, printed.isbns) == ([], (EBOOK,))
     path2 = _pdf_with_text(tmp_path / "k.pdf", [["nothing here"]], keywords=f"ISBN {PRINT}")
-    assert isbn.pdf(path2) == ([PRINT], [])
+    meta, printed = isbn.pdf(path2)
+    assert (meta, printed.isbns) == ([PRINT], ())
 
 
 def test_comicinfo_gtin_and_notes():

@@ -252,7 +252,7 @@ COUNTS = ("ocr", "ai", "comicvine", "unknown", "kept", "dropped", "other")
 
 
 def _save(db: Session, ctx, comic: Comic, stamp, found, *, redo: bool, final: bool, counts: Counter,
-          error: BaseException | None = None, indicia: list | None = None, seen: list | None = None) -> None:
+          error: BaseException | None = None, seen: list | None = None) -> None:
     """Writes one edition's outcome and counts it. ``found``: (source, ranges, sentence, cited pages) or None;
     ``final``: no later source will be asked (phase 1 hands the edition to the AI step otherwise: then only an
     unreadable file or an ISBN of the indicia is written, and nothing is counted)."""
@@ -261,7 +261,7 @@ def _save(db: Session, ctx, comic: Comic, stamp, found, *, redo: bool, final: bo
     from . import isbn as isbn_svc
     from .library import save_sidecar
 
-    if found is None and not final and error is None and not indicia and not seen:
+    if found is None and not final and error is None and not seen:
         return  # nothing to write yet: the AI step decides
 
     def write() -> None:
@@ -277,8 +277,7 @@ def _save(db: Session, ctx, comic: Comic, stamp, found, *, redo: bool, final: bo
             comic.collected_sources_json = json.dumps(sources, ensure_ascii=False) if sources else None
         elif final and (comic.collected_status in NO_LIST or not has_list(comic)):
             comic.collected_status = "failed"
-        if indicia:
-            isbn_svc.apply(comic, [(x, "indicia") for x in indicia], replace=comic.isbn_source == "indicia")
+        isbn_svc.apply_indicia(comic, seen or [])
         db.flush()
         save_sidecar(db, comic)
 
@@ -314,7 +313,6 @@ def run(ctx, params: dict) -> str:
     end only when there are such editions; without one ComicVine is asked here, last."""
     from .. import jobs, settings_store
     from ..db import session_scope
-    from . import isbn as isbn_svc
     from .collected import find_in_file, own_name
     from .pages import page_names
 
@@ -363,7 +361,7 @@ def run(ctx, params: dict) -> str:
             elif found is None:
                 found = cv.ask(comic, ctx)  # no AI: ComicVine is the last source here
             _save(db, ctx, comic, stamp, found, redo=redo, final=found is not None or not ai_on, counts=counts,
-                  error=error, indicia=isbn_svc.find_all("\n".join(seen)), seen=seen)
+                  error=error, seen=seen)
             if error is not None:
                 log.warning("Coverage: reading %s failed: %s", comic.path, error)
         ctx.update(progress=len(ids))

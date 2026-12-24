@@ -17,6 +17,8 @@ unit the reading statistics use). The text is counted when the scanner reads the
   it differs widely from book to book, so no single factor fits. Up to ``MOBI_SAMPLE`` records are decoded:
   a book with more gets the header's length scaled by the text share of records spread evenly over it. Huffman
   compressed (HUFF/CDIC) or DRM-protected text is not decoded: no estimate rather than a wrong one;
+  the same open gives a sample for the language check and the text of the first and the last ``MOBI_ENDS`` records, where
+  the imprint page is (``MobiText``);
 * FB2 / FB2.ZIP - the text of the ``<body>`` elements.
 
 ``text_chars``: None = not counted yet (a row read before this existed: the ``book_pages`` job fills it), 0 =
@@ -32,6 +34,7 @@ import logging
 import re
 import struct
 import zipfile
+from dataclasses import dataclass, field
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -46,7 +49,9 @@ COUNTED_EXTS = CHAPTER_EXTS + (".mobi", ".azw", ".azw3", ".prc", ".pdb", ".fb2",
 # an EPUB with less text than this per spine document is a picture book: no estimate
 PICTURE_CHARS = 200
 MOBI_SAMPLE = 128  # text records decoded at most (4096 bytes of text each)
+MOBI_ENDS = 12  # text records read at the beginning and at the end for the imprint page
 MOBI_RECORD_MAX = 1024 * 1024  # a text record larger than this is not one
+MOBI_RECORD_TEXT = 64 * 1024  # bytes of text kept of one: a real one holds 4096
 JOB = "book_pages"
 STARTUP_KEY = "book_pages_text"
 
@@ -117,12 +122,17 @@ def sort_expr():
 LANGUAGE_SAMPLE = 60_000  # 0.79: characters of body text kept for the language check (``language.from_book_text``)
 
 
-def epub_chars(zf: zipfile.ZipFile, spine: list[str], sample: list[str] | None = None) -> int:
+_ISBN_HINT = re.compile(r"[il1|]sbn|97[89]", re.IGNORECASE)
+
+
+def epub_chars(zf: zipfile.ZipFile, spine: list[str], sample: list[str] | None = None,
+               imprint: list[str] | None = None) -> int:
     """Characters of text in the spine documents of an EPUB already open (``books.read_epub``: the same open).
     0 when the content is encrypted (DRM) or cannot be read. ``sample`` (0.79): gets up to ``LANGUAGE_SAMPLE``
     characters of the body text for the language check, past the first two documents of a longer book (title and
     copyright pages are often in another language) while the rest is long enough for a verdict, from text already
-    decoded here (no extra read)."""
+    decoded here (no extra read). ``imprint``: gets the text of the documents that may name an ISBN, wherever they stand
+    in the book (``isbn_pages.own`` judges them)."""
     from .fulltext import MAX_CHARS, MAX_MEMBER, xhtml_text
     from .language import BOOK_MIN_WORDS, book_words
 
@@ -146,6 +156,8 @@ def epub_chars(zf: zipfile.ZipFile, spine: list[str], sample: list[str] | None =
                     continue
                 text = xhtml_text(zf.read(info))[0]
                 total += len(text)
+                if imprint is not None and _ISBN_HINT.search(text):
+                    imprint.append(text)
                 if sample is not None and index < skip:
                     front.append(text[:LANGUAGE_SAMPLE])
                 elif sample is not None and kept < LANGUAGE_SAMPLE:
@@ -216,22 +228,34 @@ def _trim(data: bytes, flags: int) -> bytes:
     return data
 
 
-def _markup_chars(raw: bytes, codec: str) -> int:
+@dataclass
+class MobiText:
+    """What the text records of a MOBI say: ``chars``, the length of its text (0: cannot be decoded), ``sample``, up to
+    ``LANGUAGE_SAMPLE`` characters of the body for the language check, ``ends``, the text of its first and of its last
+    records."""
+
+    chars: int = 0
+    sample: str = ""
+    ends: list[str] = field(default_factory=list)
+
+
+def _markup_text(raw: bytes, codec: str) -> str:
     from .fulltext import xhtml_text
 
     if codec != "utf-8":
         raw = raw.decode(codec, "replace").encode("utf-8")
-    return len(xhtml_text(raw)[0])
+    return xhtml_text(raw)[0]
 
 
-def mobi_chars(record, rec0: bytes, count: int) -> int:
-    """Characters of text in a MOBI / AZW3 (``books.read_mobi``: the same open). ``record(i)`` reads PalmDB record
-    ``i``, ``rec0`` is record 0, ``count`` the number of records. 0 when the text cannot be decoded."""
+def mobi_text(record, rec0: bytes, count: int) -> MobiText:
+    """The text of a MOBI / AZW3 (``books.read_mobi``: the same open). ``record(i)`` reads PalmDB record ``i``, ``rec0`` is
+    record 0, ``count`` the number of records. At most ``MOBI_SAMPLE`` records spread over the book and the ``MOBI_ENDS``
+    first and last ones are read, whatever the header claims."""
     if len(rec0) < 16:
-        return 0
+        return MobiText()
     compression, _unused, text_length, records, _size, encryption = struct.unpack(">HHIHHH", rec0[:14])
     if encryption or compression not in (1, 2) or not text_length or not records or records >= count:
-        return 0  # DRM, Huffman (HUFF/CDIC) or a header that makes no sense
+        return MobiText()  # DRM, Huffman (HUFF/CDIC) or a header that makes no sense
     codec, flags = "utf-8", 0
     if rec0[16:20] == b"MOBI" and len(rec0) >= 40:
         header_len = struct.unpack(">I", rec0[20:24])[0]
@@ -243,21 +267,29 @@ def mobi_chars(record, rec0: bytes, count: int) -> int:
         picked = list(range(1, records + 1))
     else:
         picked = sorted({1 + round(i * (records - 1) / (MOBI_SAMPLE - 1)) for i in range(MOBI_SAMPLE)})
-    parts: list[bytes] = []
-    for index in picked:
+    head = range(1, min(records, MOBI_ENDS) + 1)
+    tail = range(max(head.stop, records - MOBI_ENDS + 1), records + 1)
+    decoded: dict[int, bytes] = {}
+    for index in sorted({*picked, *head, *tail}):
         data = record(index)
         if not data or len(data) > MOBI_RECORD_MAX:
             continue
         data = _trim(data, flags)
-        parts.append(_palmdoc(data) if compression == 2 else data)
+        decoded[index] = (_palmdoc(data) if compression == 2 else data)[:MOBI_RECORD_TEXT]
+    parts = [decoded[i] for i in picked if decoded.get(i)]
     raw_bytes = sum(len(p) for p in parts)
     if not raw_bytes:
-        return 0
+        return MobiText()
+    ends = [_markup_text(b"".join(decoded.get(i, b"") for i in part), codec) for part in (head, tail) if part]
     if len(picked) == records:
-        return _markup_chars(b"".join(parts), codec)
+        text = _markup_text(b"".join(parts), codec)
+        # past the title and copyright pages of a longer book, as in an EPUB
+        front = MOBI_ENDS * 1000 if len(text) > 2 * LANGUAGE_SAMPLE else 0
+        return MobiText(len(text), text[front:front + LANGUAGE_SAMPLE], ends)
     # a long book: the header's length (markup and bytes) scaled by the share of text in the sampled records
-    sampled = sum(_markup_chars(p, codec) for p in parts)
-    return round(text_length * sampled / raw_bytes)
+    texts = [_markup_text(p, codec) for p in parts]
+    share = LANGUAGE_SAMPLE // len(texts)
+    return MobiText(round(text_length * sum(map(len, texts)) / raw_bytes), " ".join(t[:share] for t in texts), ends)
 
 
 _FB2_TAGS = re.compile(r"\s+")

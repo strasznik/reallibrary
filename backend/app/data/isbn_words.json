@@ -1,0 +1,81 @@
+{
+  "_about": "The words that tell which ISBN printed in a file is the book's own (services/isbn_pages.py), and words that say nothing about a title when a catalogue's record is compared with the book (services/isbn_match.py). A phrase is matched as whole words, case ignored; an ending after * is free (druk*), so is a beginning before it (*auflage), a|b|c are alternatives, # is a number (2, 2nd, 2.) and ... stands for up to four words. 'signs' are the kinds of words an imprint page (copyright page, indicia) has: each kind counts once however often it occurs, so a new language's word belongs to the kind that says the same. 'adverts' stand on pages that sell other books, 'not_adverts' are imprint lines that read like one. 'ebook', 'print' and 'sets' are the words beside an ISBN that say which edition it is of. 'volume_marks' stand before a volume's number. 'title_words' are too common in titles to compare books by, 'series_words' in the names of series. To add words for your language, open a pull request with an invented example of the page they occur on.",
+  "signs": {
+    "edition": [
+      "first|second|third|fourth|fifth|# printing|edition|impression|published", "edition|printing :",
+      "wydanie", "nakład #", "*auflage*", "*erstausgabe", "édition", "éditions", "dépôt légal", "edizione", "edición", "edição",
+      "eerste|tweede|derde druk", "vydání", "初版", "第#刷", "第#版"
+    ],
+    "publisher": [
+      "published by|in", "publisher", "publishers", "wydawnictwo", "wydawnictwa", "wydawca", "wydawcy", "*verlag*", "herausgeber*",
+      "éditeur*", "editore", "editorial", "editora", "editado por", "uitgeverij*", "uitgegeven", "nakladatelství", "vydalo", "vydal", "発行*", "出版*"
+    ],
+    "printer": [
+      "printed ... in", "printed by", "druk*", "wydrukowano", "gedruckt", "satz", "imprimé*", "achevé d'imprimer", "impreso", "impresión",
+      "impresso", "stampato", "stampa", "gedrukt", "tisk", "vytiskl*", "印刷*"
+    ],
+    "copyright": ["©", "(c) #", "copyright*", "copr"],
+    "rights": [
+      "all rights reserved", "wszelkie prawa", "wszystkie prawa", "alle rechte", "tous droits", "todos los derechos", "todos os direitos",
+      "tutti i diritti", "alle rechten", "všechna práva", "無断転載*", "無断複製*"
+    ],
+    "library": [
+      "library of congress", "cataloguing", "cataloging", "british library", "lccn", "*bibliothek", "biblioteka narodowa", "bnf",
+      "bibliothèque nationale", "biblioteca nacional", "biblioteca nazionale", "koninklijke bibliotheek", "nur #"
+    ],
+    "trademark": ["trademark*", "™", "®", "znak* towarow*"],
+    "legal": [
+      "no part of this", "any similarity", "coincidental", "fictitious", "without ... permission", "przedruk*", "bez pisemnej|zgody",
+      "vervielfältigung*", "nachdruck*", "toute reproduction", "queda prohibida", "riproduzione"
+    ],
+    "original": [
+      "originally published", "contains material", "previously published", "original title", "oryginał*", "tytuł*", "originaltitel", "titel der originalausgabe",
+      "titre original", "título original", "titolo originale", "oorspronkelijke titel", "z anglického originálu"
+    ],
+    "ebook": ["e-isbn", "eisbn", "digital edition", "e-book", "ebook", "e-books", "ebooks", "wydanie elektroniczne", "livre numérique"],
+    "people": [
+      "editor", "editors", "designer", "designers", "redakc*", "redaktor*", "korekta*", "skład*", "łamanie", "projekt okładki", "tłumacz*", "przekład*",
+      "translat*", "übersetz*", "umschlag*", "lektorat", "traduit*", "traduction", "traducción", "traduzione", "tradução", "vertaling", "překlad", "přeložil*", "訳者"
+    ]
+  },
+  "adverts": [
+    "also available|by|from", "also in this", "available now|at|wherever|from|as", "available in print", "on sale", "coming soon",
+    "wherever books|comics", "collected edition", "collected editions", "checklist", "more ... titles|books|comics|from", "ask your", "other books|titles",
+    "get the first", "already available", "don't miss", "don’t miss", "look for",
+    "w serii", "w tej serii", "polecamy", "w przygotowaniu", "ukazały się", "ukażą się",
+    "weitere titel|bände|bücher", "ebenfalls erhältlich", "bereits erschienen", "in vorbereitung",
+    "du même auteur", "déjà paru*", "dans la même collection|série", "à paraître",
+    "del mismo autor", "otros títulos", "próximamente", "dello stesso autore", "altri titoli", "prossimamente",
+    "do mesmo autor", "outros títulos", "van dezelfde auteur", "ook verkrijgbaar", "připravujeme", "好評発売中", "既刊*"
+  ],
+  "not_adverts": [
+    "record|records|data ... is|are available from|at|in|on"
+  ],
+  "ebook": [
+    "ebook", "e book", "e-book", "epub", "e pub", "e-pub", "e pdf", "e-pdf", "epdf", "pdf", "mobi", "kindle", "ebk", "digital", "online",
+    "e-isbn", "eisbn", "e isbn", "elektroniczn*", "elektronisch*", "numérique", "digitale", "電子*"
+  ],
+  "print": [
+    "paperback", "hardcover", "hardback", "softcover", "print", "pbk", "hbk", "h/c", "hc", "s/c", "sc", "tp", "tpb", "cloth", "druk*", "oprawa", "tward*",
+    "miękk*", "papier*", "broschiert", "gebunden", "broché", "relié", "tapa blanda|dura", "brossura", "rilegato", "gebonden", "brož*", "váz*"
+  ],
+  "sets": [
+    "set", "complete set", "boxed set", "box set", "slipcase*", "całość", "całości", "komplet*", "gesamtausgabe", "gesamtwerk", "intégrale", "obra completa",
+    "opera completa", "soubor", "全巻*"
+  ],
+  "volume_marks": [
+    "vol", "vols", "volume", "volumes", "book", "bk", "part", "pt", "no", "nr", "tom", "t", "część", "cz", "księga", "band", "bd", "teil",
+    "tome", "livre", "tomo", "libro", "parte", "deel", "díl", "svazek"
+  ],
+  "title_words": [
+    "the", "a", "an", "of", "and", "in", "on", "for", "to", "by", "s", "or", "your", "new", "edition", "ed", "illustrated", "book", "books", "volume", "vol",
+    "part", "complete", "collection", "collected", "deluxe", "omnibus", "hc", "tp", "tpb", "gn", "hardcover", "paperback", "graphic", "novel", "comic",
+    "comics", "press", "isbn", "marvel", "dc",
+    "i", "w", "z", "na", "do", "o", "od", "u", "ze", "za", "po", "dla", "czyli", "jak", "tom", "część", "wydanie",
+    "de", "la", "le", "les", "el", "los", "der", "die", "das", "und", "et", "y", "e", "il", "du", "des", "tome", "band"
+  ],
+  "series_words": [
+    "series", "cycle", "trilogy", "saga", "chronicles", "book", "books",
+    "seria", "cykl", "trylogia", "kroniki", "reihe", "serie", "série", "trilogie", "trilogía", "trilogia", "ciclo"
+  ]
+}

@@ -6,78 +6,110 @@ order a book's own identifier is preferred:
 * metadata of the file: the EPUB package's ``dc:identifier`` (``opf:scheme="ISBN"``, ``urn:isbn:``, a plain number),
   MOBI EXTH / FB2 ``<isbn>``, PDF document info and XMP, ComicInfo.xml ``<GTIN>`` (a 978/979 EAN-13 only);
 * the book's file name ("Title (9781234567897)", 0.30);
-* text inside the file: EPUB copyright / title pages, the first and last pages of a PDF, ComicInfo Notes/Summary,
-  and for collected editions the indicia page text the collected-issues detection reads anyway (``indicia``; no
-  second OCR pass).
+* the printed pages: every document of an EPUB that shows an ISBN, the first and last records of a MOBI, the first and
+  last pages of a PDF, ComicInfo Notes/Summary, and for collected editions the page texts the collected-issues
+  detection reads anyway (``indicia``; no second OCR pass). A file prints other books' ISBNs too (adverts, lists):
+  ``isbn_pages.own`` tells which are its own.
 
 The first ISBN found is the primary one (``Comic.isbn``), the others are kept as alternates (``isbn_alternates``,
-a print and an e-book ISBN of the same book). ``Comic.isbn_source`` says where the primary one came from:
-filename | epub | pdf | mobi | fb2 | comicinfo | indicia | ai | manual. A user's edit locks the field ("isbn").
+a print and an e-book ISBN of the same book, the print ones first). ``Comic.isbn_source`` says where the primary one came
+from: filename | epub | pdf | mobi | fb2 | comicinfo | indicia | ai | manual. A user's edit locks the field ("isbn").
 The AI never brings an ISBN of its own: ``accept_ai`` takes only one the app found in the file.
 """
 
 import json
 import re
-import zipfile
 from pathlib import Path
 
 from sqlalchemy import or_
 
 from ..models import Comic
-from .books import _TAGS, normalize_isbn
+from .books import normalize_isbn
 
 SOURCES = ("filename", "epub", "pdf", "mobi", "fb2", "comicinfo", "indicia", "ai", "manual")
 # sources a reading of the file itself gives again: a new reading may replace a primary ISBN from one of them
 FILE_SOURCES = frozenset({"filename", "epub", "pdf", "mobi", "fb2", "comicinfo", "indicia"})
 MAX_ALTERNATES = 5
 
-# "ISBN 978-83-240-1234-5", "ISBN: 83-7000-123-4", "ISBN-13: ...", "e-ISBN ...", "ISBN (ebook) ..."
-_LABEL = re.compile(r"ISBN(?:-?1[03])?(?:\s*\([^)\n]{0,24}\))?\s*[:：]?\s*", re.IGNORECASE)
+# "ISBN 978-83-240-1234-5", "ISBN: 83-7000-123-4", "ISBN-13: ...", "ISBN 10 ...", "ISBN No. ...", "ISBN # ...",
+# "e-ISBN ...", "ISBN (ebook) ...", "SBN ..." (before 1970), "lSBN ..." (a misread I); every part has a length limit
+_LABEL = re.compile(r"(?:ISBN|(?<![^\W_])[l1|!]?SBN)(?P<ten>[\s\-\u2010-\u2015]{0,2}1[03](?![0-9]{2}))?"
+                    r"\s{0,4}(?:\([^)\n]{0,60}\)\s{0,4})?(?:n(?:o|r|um(?:ber|er))\b\.?|[#№=])?\s{0,4}[:：]?\s{0,4}",
+                    re.IGNORECASE)
+# the characters that may stand between two digits of a number: spaces, a dot, a soft hyphen, hyphens and dashes
+_JOINT = r" \t\u00a0\u2000-\u200b\u202f.\u00ad\-\u2010-\u2015\u2212"
+_JOINTS = re.compile(f"[{_JOINT}]")
+_HYPHENS = re.compile(r"[\u00ad\-\u2010-\u2015\u2212]")
 # a bare EAN-13 of a book (978/979): a barcode's number printed on a copyright page
-_BARE13 = re.compile(r"(?<![\d-])97[89](?:[ \-‐-–]?\d){10}(?![\d])")
-_SEPARATORS = " - ‐‑‒–"
+_BARE13 = re.compile(rf"(?<![\d-])97[89](?:(?:[{_JOINT}]|[\u00ad\-\u2010-\u2015]\s?\n\s?)?\d){{10}}(?!\d)")
+_LONGEST = 48  # characters an ISBN takes with its hyphens, at most
 
 
-def _after_label(text: str) -> str | None:
-    """The ISBN right after an "ISBN" label: digits (and a final X) joined over spaces and hyphens; the longest
-    valid reading (13 digits, else 10) wins, so a year or a page number after it does not spoil it."""
-    digits = ""
-    for ch in text[:40]:
-        if ch.isdigit():
-            digits += ch
+def _after_label(text: str, start: int) -> tuple[str, int] | None:
+    """The ISBN right after an "ISBN" label and where it ends: digits (and a final X) joined over spaces, dots and
+    hyphens, over a line's end only after a hyphen; the longest valid reading (13 digits, else 10) wins, so a year or a
+    page number after it does not spoil it. A number that begins as an ISBN-13 and is damaged (a digit missing, misread or
+    replaced by a letter) is no ISBN-10: one of ten digits that begins with 978 or 979 needs its last digit apart."""
+    digits, ends = "", []
+    last = min(len(text), start + _LONGEST)
+    for i in range(start, last):
+        ch = text[i]
+        if ch.isdecimal():
+            digits += str(int(ch))
+            ends.append(i + 1)
+            if len(digits) == 13:
+                break
         elif ch in "Xx" and len(digits) == 9:
             digits += "X"
+            ends.append(i + 1)
             break
-        elif ch in _SEPARATORS:
+        elif _JOINTS.match(ch) or ch in "\r\n" and _HYPHENS.search(text[max(start, i - 3):i]):
             continue
         else:
             break
-        if len(digits) >= 13:
-            break
-    for length in (13, 10):
-        if len(digits) >= length and (isbn := normalize_isbn(digits[:length])):
-            return isbn
+    if len(digits) == 13 and (isbn := normalize_isbn(digits)):
+        return isbn, ends[12]
+    if len(digits) >= 10 and (digits[:3] not in ("978", "979")
+                              or len(digits) == 10 and _JOINTS.match(text[ends[9] - 2])
+                              ) and (isbn := normalize_isbn(digits[:10])):
+        return isbn, ends[9]
     return None
 
 
-def find_all(text: str | None) -> list[str]:
-    """Every valid ISBN in a text, as ISBN-13, in order of appearance (no repeats): numbers after an "ISBN" label
-    (ISBN-10 or -13), and bare 978/979 numbers (an ISBN-10 without its label is never taken: too many numbers look
-    like one)."""
+def occurrences(text: str | None) -> list[tuple[int, int, str]]:
+    """Every valid ISBN in a text with its place, (start with its label, end, ISBN-13), in order of appearance: numbers
+    after an "ISBN" label (ISBN-10 or -13), and bare 978/979 numbers (an ISBN-10 without its label is never taken: too many numbers
+    look like one)."""
     if not text:
         return []
-    found: list[tuple[int, str]] = []
-    for m in _LABEL.finditer(text):
-        if (isbn := _after_label(text[m.end():])) is not None:
-            found.append((m.start(), isbn))
+    found: dict[int, tuple[int, int, str]] = {}  # by the end of the number: a labelled one is found twice
     for m in _BARE13.finditer(text):
-        if (isbn := normalize_isbn(m.group(0))) is not None:
-            found.append((m.start(), isbn))
-    out: list[str] = []
-    for _, isbn in sorted(found):
-        if isbn not in out:
-            out.append(isbn)
-    return out
+        if (isbn := normalize_isbn(m.group(0).replace(".", ""))) is not None:
+            found[m.end()] = (m.start(), m.end(), isbn)
+    for m in _LABEL.finditer(text):
+        # "ISBN 10 ..." may also be the beginning of the number itself
+        got = _after_label(text, m.end()) or (_after_label(text, m.start("ten")) if m.group("ten") else None)
+        if got is not None:
+            found[got[1]] = (m.start(), got[1], got[0])
+    return sorted(found.values())
+
+
+def find_all(text: str | None) -> list[str]:
+    """The ISBNs of ``occurrences`` in order of appearance, each once. Which of them are the book's own is not said:
+    ``isbn_pages.own`` tells."""
+    return list(dict.fromkeys(isbn for _, _, isbn in occurrences(text)))
+
+
+def area(isbn: str) -> str:
+    """The registration group of an ISBN-13 as a short code: "en" for the groups of the English-speaking countries
+    (978-0, 978-1, 979-8), else the group's digits ("9783" German, "9784" Japan, "97883" Poland, "97910" France)."""
+    if isbn.startswith(("9780", "9781", "9798")):
+        return "en"
+    if isbn.startswith("979"):
+        return isbn[:5]
+    if isbn[3] in "23457":
+        return isbn[:4]
+    return isbn[:5] if isbn[3:5] < "95" and isbn[3] in "89" else isbn[:6]
 
 
 def alternates(comic: Comic) -> list[str]:
@@ -88,29 +120,47 @@ def alternates(comic: Comic) -> list[str]:
     return [v for v in values if isinstance(v, str)]
 
 
+def page_texts(comic: Comic) -> list[str]:
+    """What is stored of the text of a collected edition's pages: all pages the collected-issues detection read, else the
+    passage with its list."""
+    from sqlalchemy.orm import object_session
+
+    from ..models import ContentsText
+    from .contents_text import kept
+
+    session = object_session(comic)
+    texts = kept(session.get(ContentsText, comic.id)) if session is not None and comic.id is not None else []
+    return texts or [comic.collected_raw or ""]
+
+
 def evidence(comic: Comic) -> list[str]:
-    """ISBNs the app itself found for this comic (primary + alternates, and any in its stored indicia text)."""
-    out = [i for i in [comic.isbn, *alternates(comic)] if i]
-    for isbn in find_all(comic.collected_raw):
-        if isbn not in out:
-            out.append(isbn)
-    return out
+    """ISBNs the app itself found for this comic: primary + alternates, and its own in the stored page texts, without
+    those of the other books its pages advertise."""
+    from .isbn_pages import own
+
+    printed = own(page_texts(comic), comic.number_value)
+    return [i for i in dict.fromkeys([comic.isbn, *alternates(comic), *printed.isbns])
+            if i and (i == comic.isbn or i not in printed.others)]
 
 
 def _set(comic: Comic, primary: str | None, source: str | None, others: list[str]) -> bool:
     others = [o for o in dict.fromkeys(others) if o and o != primary][:MAX_ALTERNATES]
     encoded = json.dumps(others) if others else None
     changed = (comic.isbn, comic.isbn_source, comic.isbn_alternates) != (primary, source, encoded)
+    more = primary == comic.isbn and set(others) - set(alternates(comic))
     comic.isbn, comic.isbn_source, comic.isbn_alternates = primary, source, encoded
+    if more and comic.isbn_lookup == "none":
+        comic.isbn_lookup = None  # no catalogue knew the primary one: the new ones are asked as well
     return changed
 
 
-def apply(comic: Comic, found: list[tuple[str, str]], *, replace: bool = True) -> bool:
+def apply(comic: Comic, found: list[tuple[str, str]], *, replace: bool = True, others=()) -> bool:
     """Stores what a reading of the file found: ``found`` = [(isbn, source)] in order of preference (invalid
     values are dropped). The first becomes the primary ISBN when the comic has none, or (``replace``) when its
     current one came from the file too (a new reading of the same file); one from the AI or the user stays.
-    The rest, and a primary that was replaced, are kept as alternates. Never when the user edited the ISBN
-    (locked). Returns whether anything changed."""
+    The rest, and a primary that was replaced, are kept as alternates, except ``others``: the ISBNs the file prints of other
+    books (``isbn_pages.Own.others``). A primary the file gave that is one of those goes also when nothing better was found.
+    Never when the user edited the ISBN (locked). Returns whether anything changed."""
     from .fan_made import fan_made
     from .library import locked_fields
 
@@ -120,13 +170,24 @@ def apply(comic: Comic, found: list[tuple[str, str]], *, replace: bool = True) -
     for value, source in found:
         if (isbn := normalize_isbn(value)) and isbn not in [c[0] for c in clean]:
             clean.append((isbn, source))
-    if not clean:
-        return False
     current, current_source = comic.isbn, comic.isbn_source
     keep = current is not None and not (replace and (current_source in FILE_SOURCES or current_source is None))
-    primary, source = (current, current_source) if keep else clean[0]
-    others = [i for i, _ in clean] + alternates(comic) + ([current] if current else [])
-    return _set(comic, primary, source, others)
+    if not clean and (keep or current not in others):
+        return False
+    primary, source = (current, current_source) if keep else clean[0] if clean else (None, None)
+    known = [i for i, _ in clean]
+    kept = [i for i in [*alternates(comic), *([current] if current else [])] if i in known or i not in others]
+    return _set(comic, primary, source, known + kept)
+
+
+def apply_indicia(comic: Comic, texts: list[str]) -> bool:
+    """``apply`` for the page texts the collected-issues detection read. An ISBN from ComicInfo.xml or the file name stays
+    the primary one; the indicia's own join it."""
+    from .isbn_pages import own
+
+    printed = own(texts, comic.number_value)
+    return apply(comic, [(i, "indicia") for i in printed.isbns], replace=comic.isbn_source == "indicia",
+                 others=printed.others)
 
 
 def set_by_owner(comic: Comic, value: str | None, source: str = "manual") -> None:
@@ -155,47 +216,17 @@ def apply_ai(comic: Comic, value) -> bool:
 
 # --- reading the files ------------------------------------------------------------------------------------------
 
-_EPUB_TEXT_NAMES = re.compile(r"copyright|colophon|imprint|legal|title|info|isbn|stopka|metryk|redakc|wydawc|"
-                              r"credits|front|cover", re.IGNORECASE)
-_MAX_MEMBER = 512 * 1024  # never read more of one EPUB page than this
-
-
-def epub_text(path: Path, spine: list[str]) -> list[str]:
-    """ISBNs in the text of an EPUB's copyright / title pages: spine documents named like those, then the first
-    and the last three of the spine (one open of the zip, small members only)."""
-    try:
-        with zipfile.ZipFile(path) as zf:
-            return epub_text_in(zf, spine)
-    except (OSError, zipfile.BadZipFile):
-        return []
-
-
-def epub_text_in(zf: zipfile.ZipFile, spine: list[str]) -> list[str]:
-    """``epub_text`` on a zip already open (0.32: ``books.read_epub`` reads it in the same open)."""
-    named = [s for s in spine if _EPUB_TEXT_NAMES.search(Path(s).name)]
-    picked = list(dict.fromkeys(named + spine[:3] + spine[-3:]))
-    out: list[str] = []
-    try:
-        for name in picked:
-            try:
-                info = zf.getinfo(name)
-            except KeyError:
-                continue
-            if info.file_size > _MAX_MEMBER:
-                continue
-            text = _TAGS.sub(" ", zf.read(info).decode("utf-8", "ignore"))
-            for isbn in find_all(text):
-                if isbn not in out:
-                    out.append(isbn)
-    except (OSError, zipfile.BadZipFile, RuntimeError, ValueError):
-        return out
-    return out
-
-
-_XMP = re.compile(rb"<x:xmpmeta.*?</x:xmpmeta>", re.DOTALL)
-_XMP_ISBN = re.compile(r"<[^>]*isbn[^>]*>\s*([^<]{10,40})<|isbn[\w:]*\s*=\s*\"([^\"]{10,40})\"|urn:isbn:([\dXx\-]+)",
-                       re.IGNORECASE)
+_XMP_OPEN, _XMP_CLOSE = b"<x:xmpmeta", b"</x:xmpmeta>"
+_XMP_ISBN = re.compile(r"<[^<>]{0,200}isbn[^<>]{0,200}>\s{0,20}([^<]{10,40})<|"
+                       r"isbn[\w:]{0,40}\s{0,10}=\s{0,10}\"([^\"]{10,40})\"|urn:isbn:([\dXx\-]{10,20})", re.IGNORECASE)
 _XMP_WINDOW = 1024 * 1024
+
+
+def _xmp_packets(data: bytes):
+    pos = 0
+    while (start := data.find(_XMP_OPEN, pos)) >= 0 and (end := data.find(_XMP_CLOSE, start)) >= 0:
+        yield data[start:end]
+        pos = end
 
 
 def _xmp_isbns(path: Path) -> list[str]:
@@ -212,63 +243,60 @@ def _xmp_isbns(path: Path) -> list[str]:
     except OSError:
         return []
     out: list[str] = []
-    for packet in _XMP.findall(head) + _XMP.findall(tail):
+    for packet in (*_xmp_packets(head), *_xmp_packets(tail)):
         text = packet.decode("utf-8", "ignore")
         for m in _XMP_ISBN.finditer(text):
             value = next(g for g in m.groups() if g)
-            for isbn in [normalize_isbn(value)] + find_all(value):
-                if isbn and isbn not in out:
-                    out.append(isbn)
-        for isbn in find_all(text):
-            if isbn not in out:
-                out.append(isbn)
+            out += [isbn for isbn in [normalize_isbn(value), *find_all(value)] if isbn]
+        out += find_all(text)
+    return list(dict.fromkeys(out))
+
+
+# the pages of a PDF read for its ISBNs: the copyright page is on one of the first ten, in art books near the end
+PDF_FIRST, PDF_LAST = 10, 8
+
+
+def pdf_pages(container) -> list[str]:
+    """The text layer of the first ``PDF_FIRST`` and the last ``PDF_LAST`` pages of an open PDF (no OCR). A page that
+    cannot be read counts as empty."""
+    try:
+        count = container.page_count()
+    except Exception:  # noqa: BLE001 - PDFium errors, OSError: no text
+        return []
+    out: list[str] = []
+    for i in (*range(min(PDF_FIRST, count)), *range(max(PDF_FIRST, count - PDF_LAST), count)):
+        try:
+            out.append(container.page_text(i) or "")
+        except Exception:  # noqa: BLE001
+            out.append("")
     return out
 
 
-PDF_TEXT_PAGES = 4  # the first and the last few pages: copyright page, back cover
-
-
-def pdf(path: Path) -> tuple[list[str], list[str]]:
-    """(metadata ISBNs, text ISBNs) of a PDF: document info (Subject, Keywords, ...) and XMP; the text layer of
-    the first and the last PDF_TEXT_PAGES pages (no OCR)."""
+def pdf(path: Path):
+    """(metadata ISBNs, the ISBNs its pages print: ``isbn_pages.Own``) of a PDF."""
     from .archive import ArchiveError, PdfContainer
+    from .isbn_pages import Own
 
     try:
         with PdfContainer(path) as container:
-            return pdf_in(container, path, text_always=True)
+            return pdf_in(container, path)
     except (ArchiveError, OSError, IndexError, ValueError):
-        return [i for i in _xmp_isbns(path)], []
+        return _xmp_isbns(path), Own()
 
 
-def pdf_in(container, path: Path, *, text_always: bool = False) -> tuple[list[str], list[str]]:
-    """``pdf`` on a PdfContainer already open (0.32: ``books.read_pdf`` reads it in the same open). The XMP packet
-    (raw bytes of the file's first and last MB: PDFium has no XMP reader) and the text pages are read only when the
-    document info gave no ISBN, unless ``text_always`` (the backfill wants every ISBN the file shows)."""
+def pdf_in(container, path: Path):
+    """``pdf`` on a PdfContainer already open (0.32: ``books.read_pdf`` reads it in the same open): the document info
+    (Subject, Keywords, ...), without one there the XMP packet (raw bytes of the file's first and last MB: PDFium has no XMP
+    reader), and the text layer of its first and last pages."""
+    from .isbn_pages import own
+
     meta: list[str] = []
-    text: list[str] = []
     try:
         for value in container.metadata().values():
-            for isbn in find_all(value):
-                if isbn not in meta:
-                    meta.append(isbn)
+            meta += find_all(value)
     except (OSError, ValueError):
         pass
-    if text_always or not meta:
-        for isbn in _xmp_isbns(path):
-            if isbn not in meta:
-                meta.append(isbn)
-    if text_always or not meta:
-        try:
-            count = container.page_count()
-            pages = list(range(min(PDF_TEXT_PAGES, count)))
-            pages += [i for i in range(max(0, count - PDF_TEXT_PAGES), count) if i not in pages]
-            for i in pages:
-                for isbn in find_all(container.page_text(i)):
-                    if isbn not in text:
-                        text.append(isbn)
-        except Exception:  # noqa: BLE001 - a broken text layer (PDFium errors, OSError): no ISBN from the text
-            pass
-    return meta, [i for i in text if i not in meta]
+    return list(dict.fromkeys(meta or _xmp_isbns(path))), own(pdf_pages(container))
 
 
 def comicinfo(info) -> list[str]:
@@ -291,30 +319,31 @@ EBOOK_META_SOURCE = {".epub": "epub", ".kepub": "epub", ".pdf": "pdf", ".mobi": 
                      ".azw3": "mobi", ".prc": "mobi", ".pdb": "mobi", ".fb2": "fb2", ".fb2.zip": "fb2"}
 
 
-def book_candidates(path: Path, ext: str, info, name_isbn: str | None) -> list[tuple[str, str]]:
-    """What an e-book says, best first: its metadata, its file name, then the text of its copyright pages (only
-    read when the metadata has none: one more small read)."""
-    source = EBOOK_META_SOURCE.get(ext)
-    found: list[tuple[str, str]] = []
+def _known(ext: str, info, name_isbn: str | None) -> list[tuple[str, str]]:
     meta = list(getattr(info, "isbns", None) or [])
     if not meta and getattr(info, "isbn", None) and (one := normalize_isbn(info.isbn)):
         meta = [one]
-    text: list[str] = []
-    read_already = getattr(info, "text_isbns", None)  # 0.32: read in the same open as the metadata
-    if ext == ".pdf":
-        if read_already is not None:
-            text = list(read_already)
-        else:
-            pdf_meta, text = pdf(path)
-            meta += [i for i in pdf_meta if i not in meta]
-    found += [(i, source or "epub") for i in meta]
-    if name_isbn:
-        found.append((name_isbn, "filename"))
-    if ext in (".epub", ".kepub") and not meta:
-        text = list(read_already) if read_already is not None else \
-            epub_text(path, list(getattr(info, "spine", None) or []))
-    found += [(i, source or "epub") for i in text if i not in meta]
-    return found
+    return [(i, EBOOK_META_SOURCE.get(ext) or "epub") for i in meta] + ([(name_isbn, "filename")] if name_isbn else [])
+
+
+def _on_pages(ext: str, info, known: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    printed = getattr(info, "printed", None)
+    if not printed or known and not printed.sure:
+        return []
+    return [(i, EBOOK_META_SOURCE.get(ext) or "epub") for i in (printed.ranked() if known else printed.isbns)]
+
+
+def book_candidates(ext: str, info, name_isbn: str | None) -> list[tuple[str, str]]:
+    """What an e-book says, best first: its metadata, its file name, then its pages (``BookInfo.printed``): beside a known ISBN
+    only the ones of an imprint page, a print edition's first (a catalogue knows those far better)."""
+    known = _known(ext, info, name_isbn)
+    return known + _on_pages(ext, info, known)
+
+
+def printed_others(info) -> frozenset[str]:
+    """The ISBNs of other books an e-book's pages show (for ``apply``)."""
+    printed = getattr(info, "printed", None)
+    return printed.others if printed else frozenset()
 
 
 def search_clause(q: str):
@@ -331,31 +360,38 @@ def search_clause(q: str):
     return or_(Comic.isbn.like(f"%{compact}%"), Comic.isbn_alternates.like(f"%{compact}%"))
 
 
-def read_file(db, comic: Comic) -> list[tuple[str, str]]:
+def read_file(db, comic: Comic) -> tuple[list[tuple[str, str]], set[str]]:
     """The backfill's reading of one comic's file(s), read only, without any lock (Admin -> Updates, job
-    ``isbn_read``): an e-book's metadata, name and copyright pages (and those of its other formats); a comic
-    archive's ComicInfo.xml; a PDF's info, XMP and first/last pages; the indicia text the collected-issues detection
-    stored. Never OCR."""
+    ``isbn_read``): an e-book's metadata, name and pages (and those of its other formats: the metadata of every format goes
+    before a page of any); a comic archive's ComicInfo.xml; a PDF's info, XMP and first/last pages; the page texts the
+    collected-issues detection stored. Never OCR. Returns what ``apply`` takes: (the ISBNs found, those of other books)."""
     from sqlalchemy import select
 
     from .. import iostats
     from .archive import PdfContainer, open_container
     from .books import file_ext, file_stem, find_isbn, is_ebook, read_book
     from .comicinfo import parse_comicinfo
+    from .isbn_pages import own
 
     found: list[tuple[str, str]] = []
+    others: set[str] = set()
     path = Path(comic.path)
     if is_ebook(comic):
         files = [comic] + list(db.scalars(select(Comic).where(Comic.book_id == comic.id, Comic.file_role == "format",
                                                                Comic.missing.is_(False), Comic.trashed.is_(False))))
+        read = []
         for f in files:
             iostats.record("archive_open")
-            info = read_book(Path(f.path))
-            found += book_candidates(Path(f.path), file_ext(f.file_name), info, find_isbn(file_stem(f.file_name)))
+            info, ext = read_book(Path(f.path)), file_ext(f.file_name)
+            read.append((ext, info))
+            found += _known(ext, info, find_isbn(file_stem(f.file_name)))
+            others |= printed_others(info)
+        found += [c for ext, info in read for c in _on_pages(ext, info, found)]
     elif comic.file_ext == ".pdf":
         iostats.record("archive_open")
-        meta, text = pdf(path)
-        found += [(i, "pdf") for i in meta + text]
+        meta, pages = pdf(path)
+        found += [(i, "pdf") for i in (*meta, *pages.isbns)]
+        others |= pages.others
     else:
         iostats.record("archive_open")
         with open_container(path) as container:
@@ -363,5 +399,5 @@ def read_file(db, comic: Comic) -> list[tuple[str, str]]:
                 name = container.find_member_ci("ComicInfo.xml")
                 raw = container.read(name) if name else None
                 found += [(i, "comicinfo") for i in comicinfo(parse_comicinfo(raw) if raw else None)]
-    found += [(i, "indicia") for i in find_all(comic.collected_raw)]
-    return found
+    pages = own(page_texts(comic), comic.number_value)
+    return found + [(i, "indicia") for i in pages.isbns], others | pages.others
