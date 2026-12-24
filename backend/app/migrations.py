@@ -207,6 +207,8 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     # EXPERIMENTAL Watch later (services/watch_later.py; ``watch_videos`` / ``watch_states`` come from create_all)
     ("trash_items", "watch_id", "INTEGER"),
     ("users", "limited_libraries", "BOOLEAN NOT NULL DEFAULT 0"),
+    # a proposal of duplicate tags is about one kind of tags (services/tag_merge.py)
+    ("tag_merge_proposals", "kind", "VARCHAR(16) NOT NULL DEFAULT 'tag'"),
 ]
 
 
@@ -282,6 +284,10 @@ def run(engine: Engine) -> None:
             from .services.tag_links import guess
 
             guess(conn)
+        if ("tag_merge_proposals", "kind") in added:
+            from .services.tag_merge import sort_proposals
+
+            sort_proposals(conn)
         _year_locked_by(conn)
         _name_locked_by(conn)
         _series_rules(conn)

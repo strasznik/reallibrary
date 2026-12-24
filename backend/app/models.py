@@ -1264,11 +1264,12 @@ class TagMergeProposal(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     batch: Mapped[str | None] = mapped_column(String(32))  # "job-<id>"
+    kind: Mapped[str] = mapped_column(String(16), default="tag")  # the one kind of tags it is about (``Tag.kind``)
     target: Mapped[str] = mapped_column(String(255))
-    members_json: Mapped[str] = mapped_column(Text)  # tag names (any kind) merged into the target
+    members_json: Mapped[str] = mapped_column(Text)  # tag names of that kind merged into the target
     notes: Mapped[str | None] = mapped_column(String(300))
     source: Mapped[str | None] = mapped_column(String(64))
-    # pending | applied | rejected | undone
+    # pending | applied | rejected | undone | withdrawn (mixed kinds: tag_merge.sort_proposals)
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)

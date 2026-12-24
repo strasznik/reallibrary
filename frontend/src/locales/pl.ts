@@ -2409,6 +2409,17 @@ export const pl: Record<string, string> = {
   "The target name cannot be empty": "Nazwa, która zostaje, nie może być pusta",
   "Merge not found": "Nie ma takiego połączenia",
   "This merge was undone already": "To połączenie zostało już cofnięte",
+  "These names are tags of different kinds (a universe, a character, a genre): merge one kind at a time":
+    "Te nazwy to tagi różnych rodzajów (uniwersum, postać, gatunek): łącz jeden rodzaj naraz",
+  "Universe tags lost in a merge": "Tagi uniwersum utracone przy łączeniu",
+  "Older merges of duplicate tags could turn the universe of an item (a tag) into a character, a team or a concept. Applying gives the tag back; the character stays.":
+    "Dawniej łączenie zdublowanych tagów mogło zamienić uniwersum pozycji (tag) w postać, drużynę albo motyw. Zastosowanie przywraca tag; postać zostaje.",
+  "A merge turned this tag into a character, a team or a concept; the series is of this universe":
+    "Łączenie zamieniło ten tag w postać, drużynę albo motyw; seria należy do tego uniwersum",
+  "A merge turned this tag into a character, a team or a concept":
+    "Łączenie zamieniło ten tag w postać, drużynę albo motyw",
+  "The merge was undone since: this tag belongs to the item again":
+    "To połączenie zostało od tego czasu cofnięte: tag znów należy do pozycji",
   "This proposal was already decided": "Ta propozycja jest już rozstrzygnięta",
   // 0.38
   "“{from}” was merged into “{to}”: added as “{to}”": "„{from}” połączono wcześniej z „{to}”: dodano jako „{to}”",

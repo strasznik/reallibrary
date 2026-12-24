@@ -272,9 +272,10 @@ an accepted suggestion (`tag_merge.add_tag`, default source manual), a name the 
 sidecar's tags it does not list as automatic. Automatic: `apply_default_tags`, the ComicInfo.xml mapping in `set_tags`
 (also a tag that comes in as a merged name's target), `tag_series_universe`, the additions of "Tidy tags". The ORM
 inserts links without the column, so a path that knows the source stamps it after a flush (`tag_links.mark`); a manual
-path upgrades an automatic link it touches, an automatic path never downgrades a manual one. A merge
-(`tag_merge.merge`) gives the kept tag `manual` when any merged tag link was manual, else `auto`; `TagMergeEntry.source`
-and `TagCleanupChange.source` keep each removed link's source so the undos put it back as it was. The sidecar lists the
+path upgrades an automatic link it touches, an automatic path never downgrades a manual one. A merge stays inside one
+kind: a universe tag never becomes a character or a genre of the name (`tag_merge.MIXED`), and the AI looks for
+duplicates in one kind at a time. A merge (`tag_merge.merge`) gives the kept tag `manual` when any merged tag link was
+manual, else `auto`; `TagMergeEntry.source` and `TagCleanupChange.source` keep each removed link's source so the undos put it back as it was. The sidecar lists the
 item's automatic tags in `auto_tags` (written whenever the item has tags, also empty; `tags` keeps its old shape for
 older versions; ComicInfo.xml is read first, so a tag the record calls the user's is upgraded to `manual` even when
 the file's `<Tags>` brought it as automatic); a sidecar without the key is one of an older version and is read with

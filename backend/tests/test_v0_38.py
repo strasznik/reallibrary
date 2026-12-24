@@ -109,7 +109,7 @@ def test_cleanup_batch_is_250_by_default_and_a_setting(libs, monkeypatch):  # no
         admin.put_settings({"tag_cleanup_batch": 120}, db, None)
         assert tag_merge.batch_size(db) == 120
         names = [(f"Batchtag {i:04d}", 1) for i in range(300)]
-        monkeypatch.setattr(tag_merge, "inventory", lambda db: names)
+        monkeypatch.setattr(tag_merge, "inventory", lambda db, kind: names if kind == "tag" else [])
         calls = []
         monkeypatch.setattr(tag_merge, "ask", lambda settings, part: calls.append(len(part)) or {"groups": []})
         settings_store.set_setting(db, "ai_providers", MOCK)

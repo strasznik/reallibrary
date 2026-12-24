@@ -3,6 +3,7 @@ import { Ban, Combine, Sparkles, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "../api";
 import { getLang, t } from "../i18n";
+import { TAG_KIND_LABELS } from "../util";
 import { useCapability } from "./useCapability";
 import { useAiProvider } from "./AiProviderChooser";
 import FoldedList from "./FoldedList";
@@ -11,6 +12,7 @@ import { useToast } from "./Toast";
 
 interface MergeProposal {
   id: number;
+  kind: string;
   target: string;
   target_comics: number;
   members: { name: string; comics: number }[];
@@ -29,7 +31,8 @@ interface MergeLog {
 }
 
 /**
- * 0.37 (Admin → Updates): the AI groups near-duplicate tags ("Spider-Man", "Spiderman"); each group waits here.
+ * 0.37 (Admin → Updates): the AI groups near-duplicate tags ("Spider-Man", "Spiderman"), one kind of tags (universes,
+ * characters, teams, …) at a time; each group waits here.
  * "Merge" (with the name to keep, editable, and the members ticked) moves the comics to one tag; every merge is
  * listed below with "Undo", which gives the old tags back to exactly the comics that had them.
  */
@@ -137,7 +140,11 @@ export default function TagCleanupPanel() {
                     </label>
                   ))}
                 </div>
-                {p.notes && <p className="muted small">{p.notes}</p>}
+                {(p.kind !== "tag" || p.notes) && (
+                  <p className="muted small">
+                    {[p.kind !== "tag" && t(TAG_KIND_LABELS[p.kind] ?? p.kind), p.notes].filter(Boolean).join(" · ")}
+                  </p>
+                )}
                 <div className="row gap-s wrap">
                   <button className="btn btn-small btn-primary" disabled={busy === p.id} onClick={() => merge(p)}>
                     <Combine size={14} /> {t("Merge")}
@@ -145,14 +152,16 @@ export default function TagCleanupPanel() {
                   <button className="btn btn-small btn-ghost" disabled={busy === p.id} onClick={() => reject(p)}>
                     <X size={14} /> {t("Reject")}
                   </button>
-                  <button
-                    className="btn btn-small btn-danger-ghost"
-                    disabled={busy === p.id}
-                    onClick={() => setDropping(p)}
-                    title={t("Delete every ticked tag of this set from all comics and ignore them from now on")}
-                  >
-                    <Ban size={14} /> {t("Delete the whole set and ignore")}
-                  </button>
+                  {p.kind === "tag" && (
+                    <button
+                      className="btn btn-small btn-danger-ghost"
+                      disabled={busy === p.id}
+                      onClick={() => setDropping(p)}
+                      title={t("Delete every ticked tag of this set from all comics and ignore them from now on")}
+                    >
+                      <Ban size={14} /> {t("Delete the whole set and ignore")}
+                    </button>
+                  )}
                 </div>
               </li>
             ))}

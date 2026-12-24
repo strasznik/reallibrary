@@ -151,7 +151,7 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
     existing = {} if replace else {(t.kind, t.name): t for t in comic.tags}
     before = set(existing)
     listed: list[Tag] = []  # the tags (kind "tag") the list names, also ones the item carries already
-    have = {tag_key(t.name) for t in existing.values()} if merged else set()
+    have = {(t.kind, tag_key(t.name)) for t in existing.values()} if merged else set()
     from .tag_filter import junk_reason
     from .universe_tags import find as universe_find
 
@@ -186,16 +186,16 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
                 if applied is not None and tag_key(alias) != tag_key(name) \
                         and not any(a["from"] == name for a in applied):
                     applied.append({"from": name, "to": alias})
-                if tag_key(alias) in have:
+                if (kind, tag_key(alias)) in have:
                     if manual and kind == "tag":
                         listed += [t for t in existing.values() if t.kind == "tag" and tag_key(t.name) == tag_key(alias)]
-                    continue  # the comic carries the merged tag already (of any kind)
+                    continue  # the comic carries the merged tag already (a character of that name is no tag)
                 name, cv_id = alias, None
             if name and name.strip() and (kind, split_cv_id(name)[0]) not in existing:
                 tag = get_or_create_tag(db, kind, name, cv_id)
                 existing[(kind, tag.name)] = tag
                 if merged:
-                    have.add(tag_key(tag.name))
+                    have.add((kind, tag_key(tag.name)))
                 if kind == "tag":
                     listed.append(tag)
             elif name and name.strip() and kind == "tag":
