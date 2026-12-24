@@ -725,12 +725,15 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() + "Z" if value else None
 
 
-def fix_all(db: Session, by: str | None = None, after_each=None) -> dict:
-    """Applies every same-name group (``auto_groups``), a commit per group (``after_each(comic_ids)`` after it)."""
-    from .. import locks
+def fix_all(db: Session, by: str | None = None, after_each=None, ctx=None) -> dict:
+    """Applies every same-name group (``auto_groups``), a commit per group (``after_each(comic_ids)`` after it). The
+    job (``ctx``) steps aside between two groups; its next run finds those that are left by itself."""
+    from .. import jobs, locks
 
     out = {"groups": 0, "comics": 0, "items": 0}
-    for key, _group in auto_groups(db):
+    keys = [key for key, _group in auto_groups(db)]
+    for i, key in enumerate(keys):
+        jobs.yield_point(ctx, keys[i:], db, done=out)
         with locks.background_hold():
             db.expire_all()
             group = groups(db).get(key.removeprefix("auto:"))
@@ -767,7 +770,7 @@ def run_pass(db: Session, ctx, params: dict | None = None) -> str:
 
     db.commit()
     by = f"job {PASS_JOB}"
-    result = fix_all(db, by=by, after_each=lambda ids: write_sidecars(db, ids))
+    result = fix_all(db, by=by, after_each=lambda ids: write_sidecars(db, ids), ctx=ctx)
     done = settings_store.get_setting(db, "_startup_passes_done") or []
     if PASS_KEY not in done:
         settings_store.set_setting(db, "_startup_passes_done", done + [PASS_KEY])

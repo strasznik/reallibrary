@@ -500,3 +500,34 @@ def test_undo_gives_a_book_series_its_old_publisher_spelling(made, libs):  # noq
         db.expire_all()
         assert db.get(Publisher, db.get(Series, series_id).publisher_id).name == "ZQUNDOPUB"
         assert db.get(Comic, ids[2]).publisher_name == "ZQUNDOPUB"
+
+
+def test_the_pass_steps_aside_between_two_names(libs, made, monkeypatch):  # noqa: F811
+    """It held the main lane for its whole run: every name reads the publishers of the library again."""
+    from app import jobs
+    from app.models import Job
+
+    with session_scope() as db:
+        _books_lib(db, libs)
+        ids = [_book(db, made, name) for name in ("Zqasidea", "ZQASIDEA SA", "Zqasideb", "ZQASIDEB SA")]
+        kept = settings_store.get_setting(db, "_startup_passes_done")
+    applied: list[str] = []
+    apply = publisher_names.apply_group
+    monkeypatch.setattr(publisher_names, "apply_group", lambda db, group, **kw: applied.append(kw["key"])
+                        or apply(db, group, **kw))
+    monkeypatch.setattr(jobs.JobContext, "should_yield", lambda _ctx: len(applied) == 1)
+    job_id = jobs.enqueue(publisher_names.PASS_JOB, {}, dedupe=False)
+    try:
+        jobs._run(job_id)
+        with session_scope() as db:
+            job = db.get(Job, job_id)
+            assert (job.status, len(applied)) == ("queued", 1), job.message
+        applied.append("the urgent job")
+        jobs._run(job_id)
+        with session_scope() as db:
+            job = db.get(Job, job_id)
+            assert job.status == "done" and int(job.message.split()[2]) == len(applied) - 1, job.message
+            assert [db.get(Comic, i).publisher_name for i in ids] == ["Zqasidea"] * 2 + ["Zqasideb"] * 2
+    finally:
+        with session_scope() as db:
+            settings_store.set_setting(db, "_startup_passes_done", kept)
