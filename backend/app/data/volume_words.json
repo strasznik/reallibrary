@@ -1,0 +1,39 @@
+{
+  "_about": "Words and signs that say 'volume' or 'chapter' before (or, in Japanese, Chinese and Korean, after) a number in the file names of comics and manga: 'Example Tome 5', 'Example Kapitel 12', 'Example 第05巻' (services/volume_words.py). 'volume' and 'chapter' list them per language, lower case, with their accents (a name without them is read too); a word that ends with a dot counts only with the dot ('cap.'), one without a dot is read with and without it. 'ordinary' names the words that are also words of titles in some language, with the places where they count all the same: 'dash' = right after a dash or a comma ('Example - Band 5'), 'short' = before a number of one or two digits ('Example Tome 5', not 'Dragon Tome 012'), 'range' = before a range ('Episodes 1-10'). 'counters' are the signs of the East Asian scripts: 'after' the number, 'after_ordinal' (only with an ordinal sign before the number), 'before' the number, 'total' (how many volumes there are). To propose an addition, open a pull request that changes only this file, with a file name the word should be read in and the names of titles it must not change in tests/test_volume_words.py (see docs/DEVELOPMENT.md, Contributing data).",
+  "volume": {
+    "en": ["v", "vol", "vols", "volume", "volumes"],
+    "pl": ["tom", "tomy", "tomik", "tomiki", "t."],
+    "fr": ["tome"],
+    "es": ["tomo"],
+    "de": ["band", "bd"],
+    "nl": ["deel"],
+    "cs": ["svazek", "díl"],
+    "tr": ["cilt"],
+    "ru": ["том", "тома"]
+  },
+  "chapter": {
+    "en": ["c", "ch", "chap", "chaps", "chapter", "chapters", "ep", "eps.", "episode", "episodes"],
+    "pl": ["rozdział", "rozdziały", "rozdz", "odcinek"],
+    "fr": ["chapitre", "chapitres"],
+    "es": ["cap.", "capítulo", "capítulos"],
+    "it": ["capitolo", "capitoli"],
+    "de": ["kap.", "kapitel"],
+    "tr": ["bölüm"],
+    "id": ["bab"],
+    "ru": ["глава", "главы"],
+    "uk": ["розділ"]
+  },
+  "ordinary": {
+    "tome": ["dash", "short"],
+    "band": ["dash"],
+    "bab": ["dash", "short"],
+    "episode": ["dash", "short"],
+    "episodes": ["range"]
+  },
+  "counters": {
+    "ordinal": ["第", "제"],
+    "total": ["全", "共"],
+    "volume": {"after": ["巻", "卷", "권"], "after_ordinal": ["集", "册", "冊"], "before": ["卷", "巻"]},
+    "chapter": {"after": ["話", "话", "화"], "after_ordinal": ["章", "回"], "before": []}
+  }
+}

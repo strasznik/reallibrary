@@ -154,6 +154,11 @@ files together and prefer adding a type to renaming one.
 Collection"). A line belongs there when its books regularly pass 450 pages and are sold as paperbacks; leave out words
 that ordinary series names use.
 
+`volume_words.json` holds the words and signs for "volume" and "chapter" in other languages and scripts
+(`services/volume_words.py`). A word that is also a word of titles ("Band", "Tome") goes into `ordinary` with the places
+where it counts all the same. Add rows to `backend/tests/fixtures/volume_words.tsv` for a name the word should be read in
+and for titles it must not change.
+
 ### Magazine titles
 
 `magazine_titles.json` holds the periodicals the Dump knows (`services/magazines.py`). A title there needs an issue

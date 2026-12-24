@@ -9,6 +9,8 @@ Examples it understands::
     Berserk v01 (2003) (Digital).cbz    -> series "Berserk", vol 1
     Chainsaw Man - Ch. 097.cbz          -> series "Chainsaw Man", chapter 97
     Amazing Spider-Man v2 #036.cbz      -> series volume 2, issue 36
+
+The volume and chapter words of other languages and scripts, and ranges, are ``volume_words``.
 """
 
 import functools
@@ -17,6 +19,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 
+from . import volume_words
 from .series_dictionary import DOCTOR_NAMES, EPIC_LINES, EPIC_QUALIFIERS, MASTERWORKS, PREFIX_LINES
 
 
@@ -33,6 +36,7 @@ class ParsedName:
     tags: list[str] = field(default_factory=list)
     month: int | None = None  # a cover date written as yyyymm after the number ("Title_001_195211")
     publisher: str | None = None  # "(Publisher, 1951)"
+    last: str | None = None  # the end of a range in one file: "c001-010" is chapter 1, last 10
 
 
 _FORMAT_WORDS = [
@@ -56,6 +60,9 @@ _NOISE_PAREN = re.compile(
 
 _VOL_RE = re.compile(r"(?<![\w])(?:vol(?:ume)?|v|tom|t(?=\.))\.?\s*(\d{1,4}(?:\.\d+)?)(?![\w])", re.I)
 _CH_RE = re.compile(r"(?<![\w])(?:ch(?:apter)?|c|rozdzia[łl]|rozdz)\.?\s*(\d{1,4}(?:\.\d+)?)(?![\w])", re.I)
+# new forms: a chapter in parts ("Ch. 12a"); "c12a" is no chapter
+_CH_PART_RE = re.compile(r"(?<![\w])(?:(?:ch(?:apter)?|rozdzia[łl]|rozdz)\.?\s*(?=\d{1,4}(?:\.\d+)?[a-d]?(?!\w))"
+                         r"|c\.?\s*(?=\d{1,4}(?:\.\d+)?(?!\w)))(\d{1,4}(?:\.\d+)?[a-d]?)(?![\w])", re.I)
 _HASH_RE = re.compile(r"#\s*(-?\d+(?:\.\d+)?[a-z]?|½)", re.I)
 _OF_RE = re.compile(r"\b(\d{1,3})\s*(?:of|z)\s*(\d{1,3})\b", re.I)
 _TRAILING_NUM_RE = re.compile(r"(?:^|\s)(-?\d{1,4}(?:\.\d+)?[a-z]?)$", re.I)
@@ -65,6 +72,8 @@ _PART_RE = re.compile(r"(?<![\w])part\.?\s*(\d{1,3})(?![\w.])", re.I)
 _HASH_PLACEHOLDER = re.compile(r"#\s*(?:n+|x+|\?+)(?![\w?])", re.I)
 # "... 001 195211" (a cover date yyyymm after the number) or "... 035 1947 c2c Handle" (a year, then source tags)
 _TRAIL_DATE = re.compile(r"^(?P<head>.*\S\s+\d{1,4})\s+(?P<y>\d{4})(?P<m>\d{2})?(?:\s+(?P<rest>\S.*))?$")
+_BARE_RANGE = re.compile(r"\s(0\d{1,3})-(\d{2,4})$")  # "Title 001-010"
+_BETWEEN_DASHES = re.compile(r"(\d{2,4}(?:\.\d)?)(?=\s+[-–—]\s|$)")
 # "(Publisher, 1951)": a name and a year in one bracket
 _PUBLISHER_YEAR = re.compile(r"^(?P<p>[^\d,()]*[A-Za-zÀ-ž][^,()]*?)\s*,\s*(?P<y>\d{4})$")
 
@@ -181,16 +190,20 @@ def normalize_number(number: str) -> str:
 def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
     """Series, number, year and the rest from a comic's file name. ``new_forms`` off: without the forms added
     later (a yyyymm cover date or a year with source tags after the number, "#nn", "(Publisher, 1951)", a bracketed
-    year before 1930), so a rescan of a file already in a library reads it as it was read when it came in."""
+    year before 1930, the volume and chapter words, ranges and square brackets of ``volume_words``), so a rescan of a
+    file already in a library reads it as it was read when it came in."""
     stem = re.sub(r"\.[A-Za-z0-9]{2,4}$", "", file_name)
     # file systems and scene names write "'" and ":" as "_": "Heaven_s on Fire", "Batman_ Year One"
-    stem = re.sub(r"(?<=[A-Za-z])_(?=(s|t|re|ll|ve|d|m)\b)", "'", stem)
+    stem = volume_words.apostrophes(stem) if new_forms else re.sub(r"(?<=[A-Za-z])_(?=(s|t|re|ll|ve|d|m)\b)", "'", stem)
     stem = re.sub(r"(?<=\w)_ (?=\S)", ": ", stem)
     text = stem.replace("_", " ")
     # "The.Walking.Dead.001" -> spaces, but keep "Vol." / "Ch." style dots
     if " " not in text and text.count(".") >= 2:
         text = text.replace(".", " ")
     out = ParsedName()
+    brackets = volume_words.Brackets()
+    if new_forms:
+        text, brackets = volume_words.read_brackets(text, out)
 
     # [Group] and {tags}: drop
     text = re.sub(r"\[[^\]]*\]|\{[^}]*\}", " ", text)
@@ -230,6 +243,10 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
         return " "
 
     text = re.sub(r"\(([^)]*)\)", paren, text)
+    if new_forms:
+        if out.year is None and brackets.year and _plausible_year(brackets.year):
+            out.year, out.month = brackets.year, out.month or brackets.month
+        text = volume_words.canonical(text, out)
     # brackets read: an "Annual" inside them is a note ("#04a (Example Annual #01)", a reprint), not the format
     annual_word = bool(_ANNUAL_WORD.search(text))
 
@@ -264,7 +281,7 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
     # 1) explicit issue number "#12"
     hash_m = _HASH_RE.search(series_part) if not placeholder else None
     vol_m = _VOL_RE.search(series_part) if not placeholder else None
-    ch_m = _CH_RE.search(series_part) if not hash_m and not placeholder else None
+    ch_m = (_CH_PART_RE if new_forms else _CH_RE).search(series_part) if not hash_m and not placeholder else None
 
     if hash_m:
         out.number = normalize_number(hash_m.group(1))
@@ -289,7 +306,12 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
     elif vol_m:
         after = series_part[vol_m.end():]
         trailing = re.match(r"^\s*(\d{1,4}(?:\.\d+)?[a-z]?)(?:\s|$)", after)
-        if trailing:  # "Amazing Spider-Man v2 036"
+        if new_forms and trailing and out.year is None and _YEAR_RE.match(trailing.group(1)):
+            # "Title.Vol.03.2019.Digital": the year, not issue 2019
+            out.number, out.number_kind = normalize_number(vol_m.group(1)), "vol"
+            out.year = int(trailing.group(1))
+            rest = re.sub(r"^\s*(?:digital|webrip|hd|retail)\b.*$", "", after[trailing.end():], flags=re.I)
+        elif trailing:  # "Amazing Spider-Man v2 036"
             out.volume = int(float(vol_m.group(1)))
             out.number = normalize_number(trailing.group(1))
             out.number_kind = "issue"
@@ -306,12 +328,28 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
         # "Rocket Mole 001 195211", "Jolly Puddle Comics 035 1947 c2c Handle": the date and the source tags go
         series_part, out.year, out.month = dated
 
+    if new_forms and not number_found and (m := _BARE_RANGE.search(series_part.rstrip())) \
+            and int(m.group(2)) > int(m.group(1)) and len(m.group(1)) == len(m.group(2)):
+        # "Title 001-010": several issues in one file; no number is claimed, only the series name is cleaned
+        series_part, number_found = series_part[:m.start()], True
+
     if not number_found:
         # "Batman 001 - The Court of Owls"
         dash = re.search(r"\s[-–—]\s", series_part)
         head, tail = (series_part[: dash.start()], series_part[dash.end():]) if dash else (series_part, "")
         m = _TRAILING_NUM_RE.search(head.strip())
-        if m:
+        between = _BETWEEN_DASHES.match(tail.strip()) if new_forms and tail else None
+        if between and not _YEAR_RE.match(between.group(1)) and (between.group(1).startswith("0") or not m) \
+                and not (m and m.group(1).startswith("0")):
+            # "Title - 012 - Subtitle", "Area 77 - 012": the number stands alone between the dashes
+            out.number, out.number_kind = normalize_number(between.group(1)), "issue"
+            series_part = head
+            after_number = tail.strip()[between.end():].strip(" -–—")
+            if out.year is None and _YEAR_RE.fullmatch(after_number) and _plausible_year(after_number):
+                out.year = int(after_number)
+            else:
+                _set_title(out, after_number)
+        elif m:
             candidate = m.group(1)
             head_wo = head.strip()[: m.start()].strip()
             year_like = _YEAR_RE.match(candidate)
@@ -356,6 +394,11 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
             out.number, out.number_kind = number, "vol"
         if title and out.title is None:
             out.title = title
+    if brackets.volume is not None:
+        if out.number is None:
+            out.number, out.number_kind = str(brackets.volume), "vol"  # "Title (Vol. 04)"
+        elif out.number_kind == "chapter" and out.volume is None:
+            out.volume = brackets.volume  # "c012 (v02)"
     # 1.7: an annual, unless another format word said more ("X Annual TPB") or it is a numbered volume ("vNN")
     if annual_word and out.format_hint is None and out.number_kind != "vol":
         out.format_hint = "annual"
@@ -403,7 +446,7 @@ _LATIN_ODD = {"ß": "ss", "ẞ": "ss", "ı": "i", "þ": "th", "Þ": "th", "ð": 
 
 
 @functools.lru_cache(maxsize=4096)
-def _base_letter(ch: str) -> str:
+def base_letter(ch: str) -> str:
     """"ł" -> "l", "ø" -> "o", "æ" -> "ae", "ß" -> "ss"; any other character as it is."""
     m = _LATIN_LETTER.match(unicodedata.name(ch, ""))
     return _LATIN_ODD.get(ch) or (m.group(1).lower() if m else ch)
@@ -435,7 +478,7 @@ def series_key(name: str) -> str:
         # letters, digits and the marks written on letters (Hindi or Thai vowels); no spaces, no punctuation
         if key := "".join(ch for ch in text if unicodedata.category(ch)[0] in "LNM"):
             return key
-    return ascii_key("".join(ch if ch.isascii() else _base_letter(ch) for ch in unicodedata.normalize("NFKD", name)))
+    return ascii_key("".join(ch if ch.isascii() else base_letter(ch) for ch in unicodedata.normalize("NFKD", name)))
 
 
 # 0.52: collection lines (``series_dictionary``). "<X> Epic Collection[ NN][: | - ]<subtitle>": the series is

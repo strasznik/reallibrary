@@ -1,0 +1,506 @@
+# Made-up file names and what parse_filename reads in them (tests/test_volume_words.py):
+#   name <TAB> series | number (kind and number, a range as 1-10) | of volume N | year[-month] | of COUNT | format | "title"
+
+## read: English digital releases
+Silver Fox Diary v01 (2019) (Digital) (Group-Empire).cbz	Silver Fox Diary | vol 1 | 2019
+Silver Fox Diary v01 (2019) (Digital) (f) (Group).cbz	Silver Fox Diary | vol 1 | 2019
+Silver Fox Diary, Vol. 3.cbz	Silver Fox Diary | vol 3
+Silver Fox Diary, Vol. 3 - The Long Winter.cbz	Silver Fox Diary | vol 3 | "The Long Winter"
+Silver Fox Diary Volume 12.cbz	Silver Fox Diary | vol 12
+Silver Fox Diary Vol.03.cbz	Silver Fox Diary | vol 3
+Silver.Fox.Diary.Vol.03.2019.Digital.cbz	Silver Fox Diary | vol 3 | 2019
+Silver_Fox_Diary_v03.cbz	Silver Fox Diary | vol 3
+Silver Fox Diary 012 (2023) (Digital) (Group).cbz	Silver Fox Diary | issue 12 | 2023
+Silver Fox Diary v10.5 (2020) (Digital).cbz	Silver Fox Diary | vol 10.5 | 2020
+Silver Fox Diary v00 (2018) (Digital).cbz	Silver Fox Diary | vol 0 | 2018
+Silver Fox Diary Vol 0.cbz	Silver Fox Diary | vol 0
+Silver Fox Diary (2019) v02.cbz	Silver Fox Diary | vol 2 | 2019
+Silver Fox Diary v03 (c021-029) (2020) (Digital).cbz	Silver Fox Diary | vol 3 | 2020
+Silver Fox Diary v03 [2020] [Publisher] [group].cbz	Silver Fox Diary | vol 3 | 2020
+Silver Fox Diary - Volume 03 [Digital-HD].cbz	Silver Fox Diary | vol 3
+Paper Crane Detective, Volume 04 (2021) (Digital) (MoonCat).cbz	Paper Crane Detective | vol 4 | 2021
+Paper Crane Detective v04 (2021) (Digital) (Group-Empire) (Fixed).cbz	Paper Crane Detective | vol 4 | 2021
+Paper Crane Detective - Vol 04 - Night Train to Otaru.epub	Paper Crane Detective | vol 4 | "Night Train to Otaru"
+Paper.Crane.Detective.v04.2021.WEB-DL.cbz	Paper Crane Detective | vol 4 | 2021 | "WEB-DL"
+Paper Crane Detective v4.cbr	Paper Crane Detective | vol 4
+Paper Crane Detective #4.cbz	Paper Crane Detective | issue 4
+Paper Crane Detective 4.cbz	Paper Crane Detective | issue 4
+Paper Crane Detective (Vol. 04).cbz	Paper Crane Detective | vol 4
+Paper Crane Detective [Vol. 04].cbz	Paper Crane Detective | vol 4
+Paper Crane Detective v04 (Omnibus Edition).cbz	Paper Crane Detective | vol 4 | omnibus
+
+## read: scanlations
+[Foxlight Scans] Silver Fox Diary - c012 [1200px].cbz	Silver Fox Diary | chapter 12
+[Foxlight Scans] Silver Fox Diary - c012.5 [1200px].cbz	Silver Fox Diary | chapter 12.5
+Silver Fox Diary c012 [Foxlight].cbz	Silver Fox Diary | chapter 12
+Silver Fox Diary - c012 (v02) [Foxlight].cbz	Silver Fox Diary | chapter 12 | of volume 2
+Silver Fox Diary - c012 (v02) - p001-020 [Foxlight].cbz	Silver Fox Diary | chapter 12 | of volume 2 | "p001-020"
+Silver_Fox_Diary_v02_c012_[Foxlight].zip	Silver Fox Diary | chapter 12 | of volume 2
+Silver_Fox_Diary_v02c012_[Foxlight].zip	Silver Fox Diary | chapter 12 | of volume 2
+Silver Fox Diary v02 c012.cbz	Silver Fox Diary | chapter 12 | of volume 2
+Silver Fox Diary Ch.012.cbz	Silver Fox Diary | chapter 12
+Silver Fox Diary Ch. 12 - The Lantern.cbz	Silver Fox Diary | chapter 12 | "The Lantern"
+Silver Fox Diary Chapter 12.cbz	Silver Fox Diary | chapter 12
+Silver Fox Diary Chapter 12 - The Lantern.cbz	Silver Fox Diary | chapter 12 | "The Lantern"
+Silver Fox Diary Chapter 12_ The Lantern.cbz	Silver Fox Diary | chapter 12 | "The Lantern"
+Silver Fox Diary - Chapter 0.cbz	Silver Fox Diary | chapter 0
+Silver Fox Diary Ch.012v2 [Foxlight].cbz	Silver Fox Diary | chapter 12
+Silver Fox Diary c012v2 [Foxlight].cbz	Silver Fox Diary | chapter 12
+Silver Fox Diary c012x1 [Foxlight].cbz	Silver Fox Diary | chapter 12
+Silver Fox Diary ch12a.cbz	Silver Fox Diary | chapter 12a
+[Foxlight]_Silver_Fox_Diary_012.zip	Silver Fox Diary | issue 12
+[Foxlight] Silver Fox Diary 012.cbz	Silver Fox Diary | issue 12
+[Foxlight] Silver Fox Diary v01.cbz	Silver Fox Diary | vol 1
+Silver Fox Diary #012.cbz	Silver Fox Diary | issue 12
+Silver Fox Diary - 012 - The Lantern.cbz	Silver Fox Diary | issue 12 | "The Lantern"
+Silver Fox Diary - 012.cbz	Silver Fox Diary | issue 12
+Silver Fox Diary ch.1123.cbz	Silver Fox Diary | chapter 1123
+Silver Fox Diary 1123.cbz	Silver Fox Diary | issue 1123
+[MoonCat]_Paper_Crane_Detective_-_c045_[English].zip	Paper Crane Detective | chapter 45
+Paper Crane Detective c045-046 [MoonCat].zip	Paper Crane Detective | chapter 45-46
+Paper Crane Detective ch45.cbz	Paper Crane Detective | chapter 45
+Paper Crane Detective Chapter 45.5 (Extra).cbz	Paper Crane Detective | chapter 45.5
+Paper Crane Detective Vol.5 Ch.45 - Farewell.cbz	Paper Crane Detective | chapter 45 | of volume 5 | "Farewell"
+Paper Crane Detective Vol. 05 Ch. 045.5 [MoonCat].cbz	Paper Crane Detective | chapter 45.5 | of volume 5
+MoonCat_Vol.5 Ch.45 - Farewell.cbz	MoonCat | chapter 45 | of volume 5 | "Farewell"
+Paper Crane Detective - Chapter 045 - Farewell (en).cbz	Paper Crane Detective | chapter 45 | "Farewell"
+Paper Crane Detective - 045.cbz	Paper Crane Detective | issue 45
+Paper Crane Detective 045v3.cbz	Paper Crane Detective | issue 45
+Paper Crane Detective - Ch 045 END.cbz	Paper Crane Detective | chapter 45 | "END"
+paper-crane-detective-chapter-45.cbz	paper crane detective | chapter 45
+Paper Crane Detective ch.45b.cbz	Paper Crane Detective | chapter 45b
+Paper Crane Detective Chapter 45 Part 2.cbz	Paper Crane Detective | chapter 45 | "Part 2"
+Paper Crane Detective c001-c010 (v01) [MoonCat].cbz	Paper Crane Detective | chapter 1-10 | of volume 1
+
+## read: names made by manga managers
+Vol.03 Ch.021 - The Lantern.cbz	Vol.03 Ch. 021 - The Lantern | chapter 21 | of volume 3 | "The Lantern"
+Silver Fox Diary Vol.03 Ch.021 - The Lantern.cbz	Silver Fox Diary | chapter 21 | of volume 3 | "The Lantern"
+Silver Fox Diary Vol.03 Ch.0021.5 (en) [Foxlight].cbz	Silver Fox Diary | chapter 21.5 | of volume 3
+Foxlight Scans_Vol.3 Ch.21 - The Lantern.cbz	Foxlight Scans | chapter 21 | of volume 3 | "The Lantern"
+Silver Fox Diary - S01E12.cbz	Silver Fox Diary Season 1 | chapter 12
+Silver Fox Diary Volume 3 Chapter 21.cbz	Silver Fox Diary | chapter 21 | of volume 3
+Silver Fox Diary, Vol. 3 Ch. 21.cbz	Silver Fox Diary | chapter 21 | of volume 3
+Silver Fox Diary - Vol. 03 - Ch. 021.cbz	Silver Fox Diary | chapter 21 | of volume 3
+Silver Fox Diary v03 021.cbz	Silver Fox Diary | issue 21 | of volume 3
+
+## read: several volumes or chapters in one file
+Silver Fox Diary c001-010 [Foxlight].cbz	Silver Fox Diary | chapter 1-10
+Silver Fox Diary Ch.001-010.cbz	Silver Fox Diary | chapter 1-10
+Silver Fox Diary Chapters 1-10.cbz	Silver Fox Diary | chapter 1-10
+Silver Fox Diary Vol.03 Ch.021-029.cbz	Silver Fox Diary | vol 3
+Silver Fox Diary v03 c021-029 [Foxlight].cbz	Silver Fox Diary | vol 3
+Silver Fox Diary v01-03 (2019) (Digital).cbz	Silver Fox Diary | vol 1-3 | 2019
+Silver Fox Diary Vol. 1-3.cbz	Silver Fox Diary | vol 1-3
+Silver Fox Diary Volumes 1-3.cbz	Silver Fox Diary | vol 1-3
+Silver Fox Diary v01-v03.cbz	Silver Fox Diary | vol 1-3
+Paper Crane Detective v01-04 (2019-2021) (Digital).cbz	Paper Crane Detective | vol 1-4 | 2019
+Paper Crane Detective Vol. 1 - Vol. 4.cbz	Paper Crane Detective | vol 1-4
+Paper Crane Detective Volumes 1-4 Box Set.cbz	Paper Crane Detective | vol 1-4 | "Box Set"
+Paper Crane Detective v03 ch 21-29.cbz	Paper Crane Detective | vol 3
+
+## read: Polish
+Srebrny Lis Tom 5.cbz	Srebrny Lis | vol 5
+Srebrny Lis tom 05 [PL].cbz	Srebrny Lis | vol 5
+Srebrny Lis t.05.cbz	Srebrny Lis | vol 5
+Srebrny Lis T5.cbz	Srebrny Lis | vol 5
+Srebrny Lis #05 (Wydawnictwo Kot, 2021).cbz	Srebrny Lis | issue 5 | 2021
+Srebrny Lis Rozdział 12.cbz	Srebrny Lis | chapter 12
+Srebrny Lis rozdzial 12.cbz	Srebrny Lis | chapter 12
+Srebrny Lis Tom 2 Rozdział 12.cbz	Srebrny Lis | chapter 12 | of volume 2
+Srebrny Lis - tom 5 - Zimowa noc.cbz	Srebrny Lis | vol 5 | "Zimowa noc"
+Srebrny Lis tomik 5.cbz	Srebrny Lis | vol 5
+Srebrny Lis Tom 1-3.cbz	Srebrny Lis | vol 1-3
+Srebrny Lis tomy 1-3.cbz	Srebrny Lis | vol 1-3
+Detektyw Żuraw - tom 4 (2021).cbz	Detektyw Żuraw | vol 4 | 2021
+Detektyw Żuraw Tom 04 - Nocny pociąg.pdf	Detektyw Żuraw | vol 4 | "Nocny pociąg"
+Detektyw Żuraw t.4.cbz	Detektyw Żuraw | vol 4
+Detektyw Żuraw rozdział 45.cbz	Detektyw Żuraw | chapter 45
+Detektyw Zuraw 04 [PL].cbz	Detektyw Zuraw | issue 4
+
+## read: French
+Renard Argent Tome 5.cbz	Renard Argent | vol 5
+Renard Argent - Tome 05 - La nuit.cbz	Renard Argent | vol 5 | "La nuit"
+Renard Argent T05.cbz	Renard Argent | vol 5
+Renard Argent - T05 (Kana) (2019) [Digital-1920].cbz	Renard Argent | vol 5 | 2019
+Renard Argent Chapitre 12.cbz	Renard Argent | chapter 12
+Renard Argent Tome 2 Chapitre 12.cbz	Renard Argent | chapter 12 | of volume 2
+Le Détective Grue - T04.cbz	Le Détective Grue | vol 4
+Le Détective Grue T04 (Auteur) [FR].cbr	Le Détective Grue | vol 4
+Le Détective Grue - Tome 4 - Train de nuit.cbz	Le Détective Grue | vol 4 | "Train de nuit"
+Le Détective Grue - Chapitre 45.cbz	Le Détective Grue | chapter 45
+[Manga FR] Le Détective Grue Tome 04.cbz	Le Détective Grue | vol 4
+
+## read: Spanish
+Zorro Plateado Tomo 5.cbz	Zorro Plateado | vol 5
+Zorro Plateado Capítulo 12.cbz	Zorro Plateado | chapter 12
+Zorro Plateado Cap. 12.cbz	Zorro Plateado | chapter 12
+Zorro Plateado capitulo 12.5.cbz	Zorro Plateado | chapter 12.5
+Detective Grulla #04 [de 12].cbz	Detective Grulla | issue 4
+Detective Grulla - Tomo 4.cbr	Detective Grulla | vol 4
+Detective Grulla - Capítulo 45.cbz	Detective Grulla | chapter 45
+
+## read: Italian
+Volpe Argento Volume 5.cbz	Volpe Argento | vol 5
+Volpe Argento Capitolo 12.cbz	Volpe Argento | chapter 12
+Detective Gru - Volume 04.cbz	Detective Gru | vol 4
+Detective Gru - Capitolo 45.cbz	Detective Gru | chapter 45
+
+## read: Portuguese
+Raposa Prateada Vol.05.cbz	Raposa Prateada | vol 5
+Raposa Prateada Capítulo 12.cbz	Raposa Prateada | chapter 12
+Detetive Garça - Vol. 04 - Cap. 045.cbz	Detetive Garça | chapter 45 | of volume 4
+
+## read: German
+Silberfuchs Bd. 05.cbz	Silberfuchs | vol 5
+Silberfuchs - Band 05 - Winternacht (Carlsen) (2019).cbz	Silberfuchs | vol 5 | 2019 | "Winternacht"
+Silberfuchs Bd.05 (2019) [GER].cbz	Silberfuchs | vol 5 | 2019
+Silberfuchs Kapitel 12.cbz	Silberfuchs | chapter 12
+Silberfuchs Kap. 12.cbz	Silberfuchs | chapter 12
+Kranich Detektiv Bd 4 (2021).cbz	Kranich Detektiv | vol 4 | 2021
+Kranich Detektiv - Kapitel 045.cbz	Kranich Detektiv | chapter 45
+
+## read: Russian
+Серебряный лис Том 5.cbz	Серебряный лис | vol 5
+Серебряный лис Том 5 Глава 42.cbz	Серебряный лис | chapter 42 | of volume 5
+Серебряный лис глава 42.5.cbz	Серебряный лис | chapter 42.5
+Журавль-детектив Том 4.cbz	Журавль-детектив | vol 4
+Журавль-детектив. Том 4. Глава 45.zip	Журавль-детектив | chapter 45 | of volume 4
+
+## read: Turkish
+Gümüş Tilki Cilt 5.cbz	Gümüş Tilki | vol 5
+Gümüş Tilki Bölüm 12.cbz	Gümüş Tilki | chapter 12
+
+## read: Indonesian
+Rubah Perak Bab 12.cbz	Rubah Perak | chapter 12
+
+## read: Czech
+Stříbrná liška Díl 5.cbz	Stříbrná liška | vol 5
+Stříbrná liška svazek 5.cbz	Stříbrná liška | vol 5
+
+## read: Japanese
+[山田花子] 銀色のきつね 第05巻.cbz	銀色のきつね | vol 5
+銀色のきつね 第5巻.zip	銀色のきつね | vol 5
+銀色のきつね 05巻.cbz	銀色のきつね | vol 5
+銀色のきつね 5巻.cbz	銀色のきつね | vol 5
+銀色のきつね 第12話.cbz	銀色のきつね | chapter 12
+銀色のきつね 第12話 冬の夜.cbz	銀色のきつね | chapter 12 | "冬の夜"
+銀色のきつね(5).cbz	銀色のきつね | vol 5
+銀色のきつね（５）.cbz	銀色のきつね | vol 5
+(一般コミック) [山田花子] 銀色のきつね 第01巻.zip	銀色のきつね | vol 1
+[山田花子] 銀色のきつね 第01-12巻.zip	銀色のきつね | vol 1-12
+[山田花子] 銀色のきつね v05.cbz	銀色のきつね | vol 5
+銀色のきつね 第05巻 [Digital].cbz	銀色のきつね | vol 5
+銀色のきつね 第１２巻.cbz	銀色のきつね | vol 12
+折り鶴探偵 第4巻.zip	折り鶴探偵 | vol 4
+(一般コミック) [作者名] 折り鶴探偵 第04巻.zip	折り鶴探偵 | vol 4
+[作者名×原作者] 折り鶴探偵 v04.zip	折り鶴探偵 | vol 4
+折り鶴探偵 4巻.cbz	折り鶴探偵 | vol 4
+折り鶴探偵 04.cbz	折り鶴探偵 | issue 4
+折り鶴探偵 第45話 夜行列車.cbz	折り鶴探偵 | chapter 45 | "夜行列車"
+折り鶴探偵 全12巻.zip	折り鶴探偵 | of 12
+折り鶴探偵 第01-04巻.zip	折り鶴探偵 | vol 1-4
+
+## read: Chinese
+銀狐日記 第05卷.cbz	銀狐日記 | vol 5
+银狐日记 第5册.cbz	银狐日记 | vol 5
+银狐日记 第12话.cbz	银狐日记 | chapter 12
+银狐日记 第12章.cbz	银狐日记 | chapter 12
+银狐日记 卷05.cbz	银狐日记 | vol 5
+[汉化组] 纸鹤侦探 第45话.cbz	纸鹤侦探 | chapter 45
+纸鹤侦探 Vol.04.cbz	纸鹤侦探 | vol 4
+
+## read: Korean
+은빛 여우 5권.cbz	은빛 여우 | vol 5
+은빛 여우 제5권.cbz	은빛 여우 | vol 5
+은빛 여우 12화.cbz	은빛 여우 | chapter 12
+종이학 탐정 4권.cbz	종이학 탐정 | vol 4
+종이학 탐정 45화.cbz	종이학 탐정 | chapter 45
+
+## read: webtoons
+Tower Climber Season 2 Episode 14.cbz	Tower Climber Season 2 | chapter 14
+Tower Climber S2 Ep. 14.cbz	Tower Climber Season 2 | chapter 14
+Tower Climber Episode 14.cbz	Tower Climber | chapter 14
+Tower Climber Ep. 14 - The Gate.cbz	Tower Climber | chapter 14 | "The Gate"
+Tower Climber ep014.cbz	Tower Climber | chapter 14
+Tower Climber - Season 2 Ch. 14.cbz	Tower Climber Season 2 | chapter 14
+Tower Climber 014 [Webtoon].cbz	Tower Climber | issue 14
+Tower Climber S02E014.cbz	Tower Climber Season 2 | chapter 14
+Tower Climber - Episode 100 (Season 2 Finale).cbz	Tower Climber | chapter 100
+Tower Climber v02 (2021) (Digital) (Group).cbz	Tower Climber | vol 2 | 2021
+Paper Crane Detective Ep. 45 - Farewell.cbz	Paper Crane Detective | chapter 45 | "Farewell"
+Paper Crane Detective S2 E45.cbz	Paper Crane Detective Season 2 | chapter 45
+
+## read: light novels
+Silver Fox Diary Vol. 05 [Light Novel].epub	Silver Fox Diary | vol 5
+Silver Fox Diary - Volume 05 [Yen Press][MoonCat].epub	Silver Fox Diary | vol 5
+Silver Fox Diary (Light Novel) v05.pdf	Silver Fox Diary | vol 5
+
+## read: one-shots and specials
+The Lantern Keeper (One-Shot) (2020) (Digital).cbz	The Lantern Keeper | 2020 | one_shot
+The Lantern Keeper [Oneshot].cbz	The Lantern Keeper | one_shot
+[Foxlight] The Lantern Keeper (Oneshot).cbz	The Lantern Keeper | one_shot
+The Lantern Keeper - Oneshot.cbz	The Lantern Keeper | one_shot
+Silver Fox Diary Fanbook (2020).cbz	Silver Fox Diary Fanbook | 2020
+
+## read: editions
+Silver Fox Diary (Omnibus Edition) v01 (2015) (Digital).cbz	Silver Fox Diary | vol 1 | 2015 | omnibus
+Silver Fox Diary Omnibus v01 (2015) (Digital).cbz	Silver Fox Diary | vol 1 | 2015 | omnibus
+Silver Fox Diary (3-in-1 Edition) v01 (2015).cbz	Silver Fox Diary | vol 1 | 2015 | omnibus
+Silver Fox Diary 3-in-1 v01 (2015).cbz	Silver Fox Diary | vol 1 | 2015 | omnibus
+Silver Fox Diary (2-in-1) v01.cbz	Silver Fox Diary | vol 1 | omnibus
+Silver Fox Diary (3-in-1 Edition), Vol. 1 - Includes vols. 1, 2 & 3.cbz	Silver Fox Diary | vol 1 | omnibus | "Includes vols. 1, 2 & 3"
+Silver Fox Diary Omnibus v01 (v01-03) (2015).cbz	Silver Fox Diary | vol 1 | 2015 | omnibus
+Silver Fox Diary Deluxe Edition v01 (2019) (Digital).cbz	Silver Fox Diary | vol 1 | 2019 | tpb
+Silver Fox Diary - Perfect Edition v01 (2019).cbz	Silver Fox Diary - Perfect Edition | vol 1 | 2019
+Silver Fox Diary - Master's Edition v01 (2019).cbz	Silver Fox Diary - Master's Edition | vol 1 | 2019
+Silver Fox Diary - Full Color v01 (2019).cbz	Silver Fox Diary - Full Color | vol 1 | 2019
+Silver Fox Diary (Digital Colored Comics) v01.cbz	Silver Fox Diary | vol 1
+Silver Fox Diary - Digital Colored Comics v01.cbz	Silver Fox Diary - Digital Colored Comics | vol 1
+Silver Fox Diary Collector's Edition v01 (2021).cbz	Silver Fox Diary Collector's Edition | vol 1 | 2021
+Silver Fox Diary Kanzenban v01.cbz	Silver Fox Diary Kanzenban | vol 1
+Silver Fox Diary - Ultimate Edition Tome 1.cbz	Silver Fox Diary - Ultimate Edition | vol 1
+Paper Crane Detective - Master Edition v02 (2022) (Digital).cbz	Paper Crane Detective - Master Edition | vol 2 | 2022
+Paper Crane Detective (2-in-1 Edition) v02 (2022).cbz	Paper Crane Detective | vol 2 | 2022 | omnibus
+Paper Crane Detective Omnibus v02 (2022).cbz	Paper Crane Detective | vol 2 | 2022 | omnibus
+
+## read: numbers and years in titles
+21st Century Moles v05 (2010) (Digital).cbz	21st Century Moles | vol 5 | 2010
+20th Century Foxes v01 (2009) (Digital) (Group).cbz	20th Century Foxes | vol 1 | 2009
+20th Century Foxes 012.cbz	20th Century Foxes | issue 12
+Hangar 77 v02 (1987).cbz	Hangar 77 | vol 2 | 1987
+Hangar 77 012 (1987).cbz	Hangar 77 | issue 12 | 1987
+Hangar 77 - 012.cbz	Hangar 77 | issue 12
+Dr. Flint 100 (2019) (Digital).cbz	Dr. Flint | issue 100 | 2019
+Dr. Flint v10 (2020) (Digital).cbz	Dr. Flint | vol 10 | 2020
+Dr.FLINT v01.cbz	Dr.FLINT | vol 1
+Studio 5 063 (2023) (Digital).cbz	Studio 5 | issue 63 | 2023
+Studio 5 v05 (2021) (Digital).cbz	Studio 5 | vol 5 | 2021
+Monster No. 8 v03 (2022) (Digital).cbz	Monster No. 8 | vol 3 | 2022
+Monster No. 8 045 (2022) (Digital).cbz	Monster No. 8 | issue 45 | 2022
+Monster No. 8 - c045 [Foxlight].cbz	Monster No. 8 | chapter 45
+Mole Rocket 100 v01 (2018) (Digital).cbz	Mole Rocket 100 | vol 1 | 2018
+Mole Rocket 100 Ch. 012.cbz	Mole Rocket 100 | chapter 12
+Mole Rocket 100 012.cbz	Mole Rocket 100 | issue 12
+Twin Fox 1-2 v01 (2014) (Digital).cbz	Twin Fox 1-2 | vol 1 | 2014
+Twin Fox ½ v05 (2014) (Digital).cbz	Twin Fox ½ | vol 5 | 2014
+2.5 Dimensional Fox v01 (2022) (Digital).cbz	2.5 Dimensional Fox | vol 1 | 2022
+77--Seventy-Seven v01 (2020).cbz	77--Seventy-Seven | vol 1 | 2020
+7 Lanterns v01.cbz	7 Lanterns | vol 1
+2001 Foxes v01 (1990).cbz	2001 Foxes | vol 1 | 1990
+2001 Foxes 003.cbz	2001 Foxes | issue 3
+Glass Shield 21 v21 (2008) (Digital).cbz	Glass Shield 21 | vol 21 | 2008
+Orbit - Crane x Fox v01 (2009).cbz	Orbit - Crane x Fox | vol 1 | 2009
+Crane x Family v01 (2020) (Digital).cbz	Crane x Family | vol 1 | 2020
+xxxFOX v01 (2004).cbz	xxxFOX | vol 1 | 2004
+Mole x Mole 001.cbz	Mole x Mole | issue 1
+Re-Crane - Chapter 2 v01 (2017).cbz	Re-Crane - Chapter 2 | vol 1 | 2017
+Black Lantern v01 (2010).cbz	Black Lantern | vol 1 | 2010
+Code 7 T01.cbz	Code 7 | vol 1
+Terra 2099 v01 (2018).cbz	Terra 2099 | vol 1 | 2018
+Silver Fox Diary 2 v01 (2018).cbz	Silver Fox Diary 2 | vol 1 | 2018
+Studio 54 Stories v03 (2020).cbz	Studio 54 Stories | vol 3 | 2020
+99 Nights c012.cbz	99 Nights | chapter 12
+Class 3-B Diaries 012 (2020).cbz	Class 3-B Diaries | issue 12 | 2020
+Case 39 Files v02.cbz	Case 39 Files | vol 2
+
+## read: parts and arcs in the name
+Fox's Strange Journey - Part 4 - The Glass Lantern v01 (2019).cbz	Fox's Strange Journey - Part 4 - The Glass Lantern | vol 1 | 2019
+Silver Fox Diary Part 2 v01 (2019).cbz	Silver Fox Diary Part 2 | vol 1 | 2019
+Silver Fox Diary - Part 2 Ch. 012.cbz	Silver Fox Diary - Part 2 | chapter 12
+Silver Fox Diary v07 - Winter Arc v02 (2018) (Digital).cbz	Silver Fox Diary | vol 7 | 2018 | "Winter Arc v02"
+
+## read: artbooks
+Silver Fox Diary Artbook (2020).cbz	Silver Fox Diary Artbook | 2020
+The Art of Silver Fox (2020) (Digital).cbz	The Art of Silver Fox | 2020
+Silver Fox Illustrations v02.cbz	Silver Fox Illustrations | vol 2
+[Yamada Hanako] Silver Fox Art Works [2018].zip	Silver Fox Art Works | 2018
+The Art of Paper Crane Detective (2021) (Digital).cbz	The Art of Paper Crane Detective | 2021
+Paper Crane Detective Artbook 2.cbz	Paper Crane Detective Artbook | issue 2
+
+## read: Dutch
+Kraanvogel Detective Deel 4.cbz	Kraanvogel Detective | vol 4
+
+## read: Ukrainian
+Журавель-детектив Розділ 45.cbz	Журавель-детектив | chapter 45
+
+## kept: comics, magazines and books with words the rules look at. Not every reading is good; none is worse than without the rules
+Rock Band 001 (1995).cbz	Rock Band | issue 1 | 1995
+Rock Band 12 (1995).cbz	Rock Band | issue 12 | 1995
+The Band 03 (2010).cbz	The Band | issue 3 | 2010
+Brass Band 007 (of 12).cbz	Brass Band | issue 7 | of 12
+One-Man Band 2 (2015).cbr	One-Man Band | issue 2 | 2015
+Star Fox Quest Episode 1 - The Lost Planet 003 (1999).cbz	Star Fox Quest Episode | issue 1 | 1999 | "The Lost Planet 003"
+Star Fox Quest - Episode IV 002 (2015).cbz	Star Fox Quest - Episode IV | issue 2 | 2015
+Episode 13 001 (2020).cbz	Episode 13 | issue 1 | 2020
+Star Fox Quest Ep. 1 001 (of 04).cbz	Star Fox Quest Ep. 1 | issue 1 | of 4
+T2 - Lantern War 001 (1994).cbz	T2 - Lantern War | issue 1 | 1994
+T5 001 (2012).cbz	T5 | issue 1 | 2012
+Model T5 Stories 004.cbz	Model T5 Stories | issue 4
+Agent T03 - 002 (2011).cbz	Agent T03 | issue 2 | 2011
+Whistling Tom 003 (1998).cbz	Whistling | vol 3 | 1998
+Uncle Tom 12 (1950).cbz	Uncle | vol 12 | 1950
+Tom 001 (2001).cbz	Tom 001 | vol 1 | 2001
+Tom and Molly 145 (1956).cbz	Tom and Molly | issue 145 | 1956
+Major Tom 2 (2019).cbz	Major | vol 2 | 2019
+Bab 001 (2004).cbz	Bab | issue 1 | 2004
+Night Cap 005 (2002).cbz	Night Cap | issue 5 | 2002
+Captain Cap 004.cbz	Captain Cap | issue 4
+Red Cap 1 (2010).cbz	Red Cap | issue 1 | 2010
+Vols and Volts 002.cbz	Vols and Volts | issue 2
+V 001 (1985).cbz	V 001 | vol 1 | 1985
+V2 Rocket 003 (1960).cbz	V2 Rocket 003 | vol 2 | 1960 | "Rocket 003"
+C 12 - The Spy 001.cbz	C 12 - The Spy 001 | chapter 12 | "The Spy 001"
+Vitamin C 004 (2003).cbz	Vitamin | chapter 4 | 2003
+B.C. 012 (1973).cbz	B | chapter 12 | 1973
+Hot Rod C 10 001.cbz	Hot Rod | chapter 10
+Chapter House 003 (2018).cbz	Chapter House | issue 3 | 2018
+Final Chapter 002 (of 05) (2014).cbz	Final | chapter 2 | 2014 | of 5
+Chapter One 001 (2014).cbz	Chapter One | issue 1 | 2014
+Season 2 001 (2015).cbz	Season 2 | issue 1 | 2015
+Night Shift Season 8 012 (2009).cbz	Night Shift Season 8 | issue 12 | 2009
+Night Shift - Season Ten 005 (2015).cbz	Night Shift - Season Ten | issue 5 | 2015
+Night Shift Season 9 Volume 03 (2012).cbz	Night Shift Season 9 | vol 3 | 2012
+F.O.X.E.S. E12 001.cbz	F.O.X.E.S. E12 | issue 1
+S1E1 Podcast Comics 001.cbz	S1E1 Podcast Comics | issue 1
+Space Patrol 001-004 (1988).cbz	Space Patrol | 1988
+Space Patrol v02 - 2099 001 (1993).cbz	Space Patrol | vol 2 | 1993
+Space Patrol 2099 012 (1993).cbz	Space Patrol 2099 | issue 12 | 1993
+Space Patrol v1 001-002 (Rescan).cbz	Space Patrol | vol 1 | "001-002"
+Space Patrol 100 - 101 (1979).cbz	Space Patrol | issue 100 | 1979
+Space Patrol 9-11 Special (2002).cbz	Space Patrol 9-11 Special | 2002
+9-11 v01 (2002).cbz	9-11 | vol 1 | 2002
+9-11 - Foxes Respond v02 (2002).cbz	9-11 - Foxes Respond | vol 2 | 2002
+Space Patrol 24-7 001 (2006).cbz	Space Patrol 24-7 | issue 1 | 2006
+Space Patrol 001 c2c (1950) (Handle).cbz	Space Patrol 001 c2c | 1950
+Space Patrol Comics 035 (1947) (c2c).cbz	Space Patrol Comics | issue 35 | 1947
+Space Patrol v1 012 (1980) (2 covers).cbz	Space Patrol | issue 12 | of volume 1 | 1980
+Space Patrol - 012 - The Return (1978).cbz	Space Patrol | issue 12 | 1978 | "The Return"
+Space Patrol 012 - 2 Covers (1978).cbz	Space Patrol | issue 12 | 1978 | "2 Covers"
+Space Patrol - 1984 (2010).cbz	Space Patrol | issue 1984 | 2010
+Space Patrol - 300 (2010) (OGN).cbz	Space Patrol | issue 300 | 2010 | tpb
+Space Patrol 3-in-1 Annual 002 (1970).cbz	Space Patrol 3-in-1 Annual | issue 2 | 1970 | annual
+Space Patrol Two-in-One 012 (1975).cbz	Space Patrol Two-in-One | issue 12 | 1975
+Space Patrol 2-in-1 012 (1975).cbz	Space Patrol 2-in-1 | issue 12 | 1975
+D-Day 1944 003.cbz	D-Day | issue 3 | 1944
+Lantern War 3 001 (2010).cbz	Lantern War 3 | issue 1 | 2010
+Weird Fox War 1 002 (2010).cbz	Weird Fox War 1 | issue 2 | 2010
+Mission 45 - 003 (1999).cbz	Mission 45 | issue 3 | 1999
+Space Patrol [Annual] 1994.cbz	Space Patrol | 1994
+Space Patrol 001 [1994] [cover B].cbz	Space Patrol | issue 1 | 1994
+Space Patrol 001 [2000 AD].cbz	Space Patrol | issue 1
+Space Patrol [2000] 001.cbz	Space Patrol | issue 1 | 2000
+Space Patrol 001 [1080].cbz	Space Patrol | issue 1
+Space Patrol 001 [1920].cbz	Space Patrol | issue 1
+Retro Monthly - 2019-03.pdf	Retro Monthly - 2019-03
+Retro Monthly No. 45 March 2019.pdf	Retro Monthly No. 45 March | 2019
+Retro Monthly - 045 - 2019.pdf	Retro Monthly | issue 45 | 2019
+Retro Monthly Vol 12 No 3 (1999).pdf	Retro Monthly | vol 12 | 1999 | "No 3"
+Retro Monthly v12 n03 [1999-03].pdf	Retro Monthly | vol 12 | 1999-03 | "n03"
+Kapitan 12 (1970).cbz	Kapitan | issue 12 | 1970
+Kapitan Kot 012 - Dziękuję (1971).cbz	Kapitan Kot | issue 12 | 1971 | "Dziękuję"
+Rudy Lis 05 - Poza granicą nocy.cbz	Rudy Lis | issue 5 | "Poza granicą nocy"
+Relaks 03 (1976).cbz	Relaks | issue 3 | 1976
+Titus 04.cbz	Titus | issue 4
+XIV T05 - Rouge Nuit.cbz	XIV | vol 5 | "Rouge Nuit"
+Renardix T12 (1968).cbz	Renardix | vol 12 | 1968
+Le Band 05.cbz	Le Band | issue 5
+Fox Girl Year One 001 (of 09).cbz	Fox Girl Year One | issue 1 | of 9
+100 Lanterns 012 (2000).cbz	100 Lanterns | issue 12 | 2000
+52 Lanterns 001 (2006).cbz	52 Lanterns | issue 1 | 2006
+2 Lanterns 001 (2007).cbz	2 Lanterns | issue 1 | 2007
+Rok 1920 001.cbz	Rok 1920 | issue 1
+Case Files v2 003 (of 04).cbz	Case Files | issue 3 | of volume 2 | of 4
+Case Files Vol. 2 003 (2014).cbz	Case Files | issue 3 | of volume 2 | 2014
+Case Files Vol. 2 - 003 - Fire (2014).cbz	Case Files | vol 2 | 2014 | "003 - Fire"
+Garage Band 004 (1998).cbz	Garage Band | issue 4 | 1998
+Rubber Band Boy 12.cbz	Rubber Band Boy | issue 12
+The Marching Band - 003 (2001).cbz	The Marching Band | issue 3 | 2001
+Steel Band - Band 2 (2001).cbz	Steel Band | vol 2 | 2001
+Band Geeks v02 (2010).cbz	Band Geeks | vol 2 | 2010
+Tom Thunder 007 (1955).cbz	Tom Thunder | issue 7 | 1955
+Doubting Tom - 004 (1990).cbz	Doubting Tom | issue 4 | 1990
+Tomo 003 (2008).cbz	Tomo | issue 3 | 2008
+Tome of Night 003 (2010).cbz	Tome of Night | issue 3 | 2010
+Tome 1 001.cbz	Tome 1 | issue 1
+Dragon Tome 012 (1991).cbz	Dragon Tome | issue 12 | 1991
+Big Bad Bab 003.cbz	Big Bad Bab | issue 3
+Ep 001 (2019).cbz	Ep | issue 1 | 2019
+Deepest 004 (2014).cbz	Deepest | issue 4 | 2014
+The Deep 04 (2014).cbz	The Deep | issue 4 | 2014
+Skyward Ep 2.cbz	Skyward | chapter 2
+Lost Episode 003 (2011).cbz	Lost Episode | issue 3 | 2011
+The Lost Episodes 01 (2011).cbz	The Lost Episodes | issue 1 | 2011
+Cap 012 (1980).cbz	Cap | issue 12 | 1980
+Bottle Cap 03.cbz	Bottle Cap | issue 3
+Kap 003.cbz	Kap | issue 3
+Ice Cap - 002 (2002).cbz	Ice Cap | issue 2 | 2002
+Dil 003.cbz	Dil | issue 3
+Pickle Dill 003.cbz	Pickle Dill | issue 3
+Deel 002.cbz	Deel | issue 2
+Bd 001.cbz	Bd | issue 1
+Room T 003 (2009).cbz	Room T | issue 3 | 2009
+Mr T 01 (1993).cbz	Mr T | issue 1 | 1993
+Mr. T. 01 (1993).cbz	Mr | vol 1 | 1993
+Mister T v02 (1993).cbz	Mister T | vol 2 | 1993
+Agent T 012.cbz	Agent T | issue 12
+Plan C 004 (2011).cbz	Plan | chapter 4 | 2011
+Vitamin C - 004 (2003).cbz	Vitamin C | issue 4 | 2003
+Doctor C 001-003 (1999).cbz	Doctor | chapter 1-3 | 1999
+District V 012 (1999).cbz	District | vol 12 | 1999
+Hubert V 001.cbz	Hubert | vol 1
+Rollo V 003.cbz	Rollo | vol 3
+Warzone 2-in-1 v1 003 (1998).cbz	Warzone 2-in-1 | issue 3 | of volume 1 | 1998
+Warzone (2-in-1) 003 (1998).cbz	Warzone | issue 3 | 1998 | omnibus
+5 in 1 Comics 012 (1950).cbz	5 in 1 Comics | issue 12 | 1950
+All in 1 Stories 003.cbz	All in 1 Stories | issue 3
+Warzone 045v2 (2014).cbz	Warzone | issue 45 | 2014
+Warzone 003v1.cbz	Warzone | issue 3
+Warzone 003 v1 (2010).cbz	Warzone 003 | vol 1 | 2010
+Warzone 001 (v2) (2010).cbz	Warzone | issue 1 | 2010
+Warzone (v2) 001 (2010).cbz	Warzone | issue 1 | 2010
+Warzone [v2] 001 (2010).cbz	Warzone | issue 1 | 2010
+Warzone (Vol. 2) 001 (2010).cbz	Warzone | issue 1 | 2010
+Warzone - 012 (of 24) - Ashes (1999).cbz	Warzone | issue 12 | 1999 | of 24 | "Ashes"
+Warzone 012 - 013 (1999).cbz	Warzone | issue 12 | 1999
+Warzone 012-013 (1999).cbz	Warzone | 1999
+Warzone 1-2 (1999).cbz	Warzone 1-2 | 1999
+Warzone 01-02.cbz	Warzone
+Warzone 1999-2000 Annual.cbz	Warzone 1999-2000 Annual | annual
+Warzone 001-2 (1999).cbz	Warzone 001-2 | 1999
+Warzone 12 - 44 Magnum (1999).cbz	Warzone | issue 12 | 1999 | "44 Magnum"
+Warzone - 44 - Magnum (1999).cbz	Warzone | issue 44 | 1999 | "Magnum"
+Warzone - 1984 - Ashes.cbz	Warzone - 1984 - Ashes
+Warzone - 2020 Special.cbz	Warzone - 2020 Special
+Unit 737 - 003.cbz	Unit 737 | issue 3
+Unit 737 003.cbz	Unit 737 | issue 3
+Unit 737.cbz	Unit | issue 737
+Area 57 - 003 (of 05).cbz	Area 57 | issue 3 | of 5
+Issue Zero S01 003 (2011).cbz	Issue Zero S01 | issue 3 | 2011
+Foxwood S11 E03 (2012).cbz	Foxwood Season 11 | chapter 3 | 2012
+Foxwood Season 11 012 (2013).cbz	Foxwood Season 11 | issue 12 | 2013
+Foxwood - Season 11 v02 - Detective (2013).cbz	Foxwood - Season 11 | vol 2 | 2013 | "Detective"
+Season of Ash 003.cbz	Season of Ash | issue 3
+Warzone 001 [2019-13].cbz	Warzone | issue 1 | 2019
+Warzone 001 [2019-02-14] [Digital].cbz	Warzone | issue 1 | 2019-02
+Warzone 001 [ca 1999].cbz	Warzone | issue 1
+Warzone 001 [1999] (2004).cbz	Warzone | issue 1 | 2004
+Warzone [1080] 001.cbz	Warzone | issue 1
+Warzone 001 [2160].cbz	Warzone | issue 1
+Warzone 001 [2010 px].cbz	Warzone | issue 1
+the-great-novel-by-someone.epub	the-great-novel-by-someone
+some-magazine-2019-03.pdf	some-magazine-2019-03
+mole-man-012.cbz	mole-man-012
+some-comic-v2-003.cbz	some-comic | vol 2
+mole-men-red-004-2018.cbz	mole-men-red-004-2018
+half-moon-2.pdf	half-moon-2
+case-22.epub	case-22
+1q77.epub	1q77
+Lanterns v01-v05.cbz	Lanterns | vol 1-5
+Lanterns Vol. 1-5 (2002).cbz	Lanterns | vol 1-5 | 2002
+Lanterns vol 1 & 2.cbz	Lanterns | vol 1 | "& 2"
+Lanterns v01 - 02.cbz	Lanterns | vol 1
+Lanterns Vol 1 - 100 Foxes.cbz	Lanterns | vol 1 | "100 Foxes"
+Magazyn Kreskowy 12 (145) 2019.pdf	Magazyn Kreskowy 12 | 2019
+Świat Lisa 04 (1998).pdf	Świat Lisa | issue 4 | 1998
+Lisiarz T 05.pdf	Lisiarz T | issue 5
+Lisia Poczta 1985-04 (31).pdf	Lisia Poczta 1985-04

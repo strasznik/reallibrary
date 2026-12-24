@@ -40,7 +40,8 @@ class Spec:
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
     # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
-    # (magazine_titles: titles with a flag, codes, publishers)
+    # (magazine_titles: titles with a flag, codes, publishers), "numbering" (volume_words: words per language, the
+    # places where ordinary words count, counters)
     shape: str = "words"
 
 
@@ -64,6 +65,8 @@ SPECS: dict[str, Spec] = {
     "universe_tags": Spec("universe_tags.json", None, "keep", "universes"),
     # lines of thick paperbacks (services/formats.py ``collection_line``)
     "collection_lines": Spec("collection_lines.json", None, "lower"),
+    # "volume" and "chapter" in other languages and scripts (services/volume_words.py)
+    "volume_words": Spec("volume_words.json", None, "lower", "numbering"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
 }
@@ -118,6 +121,8 @@ def _parse(spec: Spec, data) -> object:
         return _publishers(spec, data.get("publishers"))
     if spec.shape == "magazines":
         return _magazines(spec, data)
+    if spec.shape == "numbering":
+        return _numbering(spec, data)
     if spec.shape == "universes":
         from .universe_tags import ListError, parse
 
@@ -179,6 +184,59 @@ def _magazines(spec: Spec, data: dict) -> MagazineTable:
             raise _problem(spec, f"code {code!r} must be 2 to 4 lower-case letters and name one of the titles")
     return MagazineTable(tuple((n, bool(item.get("specials"))) for n, item in zip(names, items)), dict(codes),
                          _strings(spec, data.get("publishers"), "publishers"))
+
+
+@dataclass(frozen=True)
+class NumberingTable:
+    volume: tuple[str, ...]
+    chapter: tuple[str, ...]
+    ordinary: tuple[tuple[str, tuple[str, ...]], ...]  # (word, the places where it counts: WORD_PLACES)
+    ordinal: tuple[str, ...]
+    total: tuple[str, ...]
+    # the signs after a number, after a number with an ordinal sign before it, before a number
+    volume_counters: tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]
+    chapter_counters: tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]
+
+
+WORD_PLACES = ("dash", "short", "range")
+
+
+def _numbering(spec: Spec, data: dict) -> NumberingTable:
+    """The volume and chapter words per language, the ordinary words with the places where they count, the counters."""
+    words: dict[str, tuple[str, ...]] = {}
+    for key in ("volume", "chapter"):
+        if not isinstance(data.get(key), dict) or not data[key]:
+            raise _problem(spec, f"'{key}' must be an object (language: words)")
+        for lang in data[key]:
+            if not re.fullmatch(r"[a-z]{2}", lang):
+                raise _problem(spec, f"'{key}': {lang!r} is no two-letter language code")
+        words[key] = _strings(spec, [w for lang in data[key] for w in _strings(spec, data[key][lang], f"{key}.{lang}")],
+                              key)
+    ordinary = data.get("ordinary")
+    if not isinstance(ordinary, dict):
+        raise _problem(spec, "'ordinary' must be an object (word: places)")
+    for word, places in ordinary.items():
+        if word not in words["volume"] + words["chapter"]:
+            raise _problem(spec, f"'ordinary': {word!r} is no volume or chapter word")
+        if not places or set(_strings(spec, places, f"ordinary.{word}")) - set(WORD_PLACES):
+            raise _problem(spec, f"'ordinary': the places of {word!r} must be some of {', '.join(WORD_PLACES)}")
+    counters = data.get("counters")
+    if not isinstance(counters, dict):
+        raise _problem(spec, "'counters' must be an object")
+
+    def signs(table, key: str, where: str) -> tuple[str, ...]:
+        found = _strings(spec, table.get(key) if isinstance(table, dict) else None, where)
+        if any(len(sign) != 1 or sign.isascii() for sign in found):
+            raise _problem(spec, f"'{where}' must list single signs")
+        return found
+
+    def triple(kind: str):
+        return tuple(signs(counters.get(kind), key, f"counters.{kind}.{key}")
+                     for key in ("after", "after_ordinal", "before"))
+
+    return NumberingTable(words["volume"], words["chapter"],
+                          tuple((w, tuple(p)) for w, p in ordinary.items()), signs(counters, "ordinal", "counters.ordinal"),
+                          signs(counters, "total", "counters.total"), triple("volume"), triple("chapter"))
 
 
 def _unique_keys(spec: Spec, values) -> tuple[str, ...]:
