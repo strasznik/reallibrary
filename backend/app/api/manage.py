@@ -1869,16 +1869,15 @@ def dock_jobs(since: Annotated[int, Query(ge=0, le=4_102_444_800_000)] = 0, db: 
     active = select(Job).order_by(Job.id)
     running = list(db.scalars(active.where(Job.status == "running")))
     waiting = list(db.scalars(active.where(Job.status == "queued").limit(DOCK_WAITING)))
-    timed = _with_timing(running + waiting, db)
+    shown = [_for(user, j) for j in _with_timing(running + waiting, db)]
     ended, finished = [], []
     if since:
         cut = datetime.fromtimestamp(since / 1000, timezone.utc).replace(tzinfo=None) - timedelta(seconds=DOCK_OVERLAP_S)
         newest = select(Job).where(Job.finished_at >= cut).order_by(Job.finished_at.desc(), Job.id.desc())
         ended = [[i, t] for i, t in db.execute(newest.with_only_columns(Job.id, Job.type).limit(DOCK_ENDED))]
-        finished = [_for(user, _job_dict(j)) for j in db.scalars(newest.limit(DOCK_FINISHED))]
+        finished = [get_job(j.id, db, user) for j in db.scalars(newest.limit(DOCK_FINISHED))]
     return {"now": int(now.replace(tzinfo=timezone.utc).timestamp() * 1000),
-            "running": [_for(user, j) for j in timed[:len(running)]],
-            "waiting": [_for(user, j) for j in timed[len(running):]],
+            "running": shown[:len(running)], "waiting": shown[len(running):],
             "waiting_count": db.scalar(select(func.count(Job.id)).where(Job.status == "queued")) or 0,
             "ended": ended, "finished": finished}
 
