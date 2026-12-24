@@ -152,7 +152,7 @@ export default function ArticlePage() {
       )}
       {(a.images_skipped > 0 || remote > 0) && (
         <div className="small muted article-notes">
-          {a.images_skipped > 0 && <p>{tn(a.images_skipped, "{n} picture was left out (too big, too many or not a picture).", "{n} pictures were left out (too big, too many or not pictures).")}</p>}
+          {a.images_skipped > 0 && <p>{tn(a.images_skipped, "{n} picture was left out (too big, too many, not found or not a picture).", "{n} pictures were left out (too big, too many, not found or not pictures).")}</p>}
           {remote > 0 && <p>{tn(remote, "{n} picture is shown as a link to its web address: it was not stored with the article.", "{n} pictures are shown as links to their web addresses: they were not stored with the article.")}</p>}
         </div>
       )}

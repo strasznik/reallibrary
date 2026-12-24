@@ -21,6 +21,7 @@ An Articles library is always managed (the app writes every article into it): th
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import io
 import json
@@ -265,6 +266,7 @@ class New:
     mhtml: bytes | None = None  # the MHTML copy of a saved page (written as original.mhtml)
     original: Path | None = None  # a dropped file, moved in under original/<its name>
     assets: tuple[Path, ...] = ()  # pictures next to the dropped file it links: moved with it
+    shared: frozenset[Path] = frozenset()  # those of ``assets`` another waiting note links too: copied, not moved
     asset_root: Path | None = None  # the folder those paths are relative to
     remote_images: int = 0
 
@@ -301,6 +303,9 @@ def _give_back(db: Session, folder: Path, base: Path) -> bool:
 
     try:
         for f in _users_files(folder):
+            there = base / f.relative_to(folder / ORIGINAL_DIR)
+            if there.is_file() and filecmp.cmp(f, there, shallow=False):
+                continue  # only a copy (``New.shared``): the file itself never left
             got = safe_move.move_file(f, base / f.relative_to(folder / ORIGINAL_DIR), db=db)
             log.warning("Article: %s of an unfinished article is back as %s", f.name, got)
     except OSError as exc:
@@ -342,6 +347,9 @@ def file_article(db: Session, library: Library, new: New, stage: Path, pictures:
                 rel = Path(src).relative_to(base)
                 dest = stage / ORIGINAL_DIR / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
+                if src in new.shared:
+                    shutil.copy2(src, dest)
+                    continue
                 before = safe_move.stamp(src)
                 _expect(src)
                 got = safe_move.move_file(src, dest, db=db)
@@ -522,19 +530,27 @@ def _fold(text: str) -> str:
     return " ".join("".join(ch for ch in (text or "").casefold() if ch.isalnum() or ch.isspace()).split())
 
 
+def _local_picture(src: str, base: Path, root: Path) -> Path | None:
+    """The file below ``root`` (the inbox) that a note in ``base`` links as a picture by a relative address."""
+    rel = urllib.parse.unquote(src.split("#", 1)[0].split("?", 1)[0])
+    try:
+        path = (base / rel).resolve()
+        path.relative_to(root.resolve())
+        good = path.suffix.lower() in MOVE_ON_DROP_IMAGE_EXTS and path.is_file()
+    except (ValueError, OSError):
+        return None
+    return path if good else None
+
+
 def _local_resolver(base: Path, root: Path, used: list[Path]) -> ah.Resolver:
-    """Pictures a dropped Markdown file links by a relative address: files below ``root`` (the inbox) only."""
+    """Pictures a dropped Markdown file links by a relative address (``_local_picture``); one that is not there is
+    refused, so the article says how many are missing."""
     def resolve(src: str) -> bytes | None:
-        if ah.is_web(src) or src.lower().startswith(("data:", "mailto:", "//")):
+        if ah.is_web(src):
             return None
-        rel = urllib.parse.unquote(src.split("#", 1)[0].split("?", 1)[0])
-        try:
-            path = (base / rel).resolve()
-            path.relative_to(root.resolve())
-        except (ValueError, OSError):
-            return None
-        if path.suffix.lower() not in MOVE_ON_DROP_IMAGE_EXTS or not path.is_file() or path.is_symlink():
-            return None
+        path = _local_picture(src, base, root)
+        if path is None:
+            raise ah.Refused("no such picture in the inbox")
         if path.stat().st_size > ah.MAX_IMAGE_BYTES:
             raise ah.Refused("too big")
         data = path.read_bytes()
@@ -542,6 +558,45 @@ def _local_resolver(base: Path, root: Path, used: list[Path]) -> ah.Resolver:
             used.append(path)
         return data
     return resolve
+
+
+def _waiting(inbox: Path) -> Iterable[Path]:
+    """The files in the inbox that can become an article."""
+    for dirpath, dirs, names in os.walk(inbox):
+        depth = len(Path(dirpath).relative_to(inbox).parts)
+        dirs[:] = [d for d in dirs if not d.startswith(".") and depth < INBOX_DEPTH]
+        for name in names:
+            p = Path(dirpath) / name
+            if not name.startswith(".") and p.suffix.lower() in DROP_TYPES and not p.is_symlink():
+                yield p
+
+
+# the pictures each waiting note links, with the note's size and date then: read once, not again for every other note
+_LINKS: dict[str, tuple[tuple[int, int], frozenset[Path]]] = {}
+
+
+def _linked_elsewhere(note: Path, inbox: Path) -> set[Path]:
+    """The pictures that another Markdown file waiting in the inbox links."""
+    out: set[Path] = set()
+    seen: dict[str, tuple[tuple[int, int], frozenset[Path]]] = {}
+    for other in _waiting(inbox):
+        if DROP_TYPES[other.suffix.lower()] != "file-md" or other.resolve() == note.resolve():
+            continue
+        try:
+            st = other.stat()
+            stamp, known = (st.st_size, st.st_mtime_ns), _LINKS.get(str(other))
+            if known is None or known[0] != stamp:
+                text = other.read_bytes()[: ah.MAX_MARKDOWN_BYTES].decode("utf-8-sig", errors="replace")
+                known = (stamp, frozenset(p for src in ah.picture_addresses(ah.split_front_matter(text)[1])
+                                          if (p := _local_picture(src, other.parent, inbox)) is not None))
+        except Exception as exc:  # noqa: BLE001 - its own import says what is wrong with it
+            log.debug("Pictures of the waiting note %s not known: %s", other, exc)
+            continue
+        seen[str(other)] = known
+        out |= known[1]
+    _LINKS.clear()
+    _LINKS.update(seen)
+    return out
 
 
 _WIKI_LINK = re.compile(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]")  # "[[Jane Doe]]", "[[people/jane|Jane Doe]]"
@@ -553,7 +608,8 @@ def _flat(items: list) -> list:
 
 def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
     """A dropped Markdown file: its front matter (title, source / url, author, created / saved, published / date,
-    language), its text, the pictures next to it that it links (copied into the article; the files move with it).
+    language), its text, the pictures next to it that it links (copied into the article; the files move with it, those
+    another waiting note links too with the last of them).
     Pictures with web addresses stay links: a dropped file never makes the server fetch anything."""
     data = path.read_bytes()[: ah.MAX_MARKDOWN_BYTES]
     text = data.decode("utf-8-sig", errors="replace")
@@ -572,6 +628,7 @@ def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
         return None
 
     root = inbox.resolve()
+    assets = tuple(p for p in used if p != path.resolve())
     title = str(field("title") or ah.first_heading(body) or path.stem)
     url = field("source", "url", "link", "original_url", "canonical")
     url = str(url) if url and ah.is_web(str(url)) else None
@@ -586,8 +643,8 @@ def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
                excerpt=str(field("description", "excerpt", "summary") or "")[:1000] or None,
                language=str(lang)[:16] if lang else None, saved_at=min(saved, utcnow()),
                published_at=ah.parse_date(field("published", "date", "pubdate", "published_at")),
-               original=path.resolve(), assets=tuple(p for p in used if p != path.resolve()), asset_root=root,
-               remote_images=remote)
+               original=path.resolve(), assets=assets, asset_root=root, remote_images=remote,
+               shared=frozenset(assets) & _linked_elsewhere(path, inbox) if assets else frozenset())
 
 
 def from_mhtml(path: Path, pictures: ah.Pictures) -> New:
@@ -671,20 +728,14 @@ def inbox_files(library: Library) -> tuple[list[Path], list[tuple[Path, os.stat_
     if not inbox.is_dir():
         return ready, busy
     now = time.time()
-    for dirpath, dirs, names in os.walk(inbox):
-        depth = len(Path(dirpath).relative_to(inbox).parts)
-        dirs[:] = [d for d in dirs if not d.startswith(".") and depth < INBOX_DEPTH]
-        for name in names:
-            p = Path(dirpath) / name
-            if name.startswith(".") or p.suffix.lower() not in DROP_TYPES or p.is_symlink():
-                continue
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            if _FAILED.get(str(p)) == (st.st_size, st.st_mtime_ns):
-                continue
-            (busy.append((p, st)) if still_being_written(st, now) else ready.append(p))
+    for p in _waiting(inbox):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if _FAILED.get(str(p)) == (st.st_size, st.st_mtime_ns):
+            continue
+        (busy.append((p, st)) if still_being_written(st, now) else ready.append(p))
     return sorted(ready), busy
 
 

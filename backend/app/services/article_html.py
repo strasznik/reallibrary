@@ -724,6 +724,12 @@ def localize(fragment: str, pictures: Pictures | None, resolve: Resolver | None,
     return _inner(root), remote
 
 
+def picture_addresses(markdown: str) -> list[str]:
+    """The addresses of the pictures a Markdown text shows."""
+    root = lhtml.fragment_fromstring(markdown_html(markdown) or "<div></div>", create_parent="div")
+    return [src for img in root.iter("img") if (src := (img.get("src") or "").strip())]
+
+
 def _inner(root) -> str:
     return (root.text or "") + "".join(lhtml.tostring(c, encoding="unicode") for c in root)
 
