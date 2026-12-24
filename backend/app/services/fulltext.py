@@ -23,17 +23,21 @@ layer (a scan) is recorded as ``no_text`` and has no rows: no OCR here.
 The job (``fulltext_index``, main lane, tier 3, so the user's pause and urgent jobs stop it between two books) reads
 only what changed: ``docs.stamp`` = path, size and mtime of the file that was read; a scan, an accept, a replace or a
 move changes it, a trashed or deleted book drops out of ``candidates`` and its rows go. ``pending`` compares the two
-databases only (no disk), so the scheduler and the follow-up of a scan ask it freely.
+databases only (no disk), so the scheduler and the follow-up of a scan ask it freely. A file that is not there when its
+turn comes (a disk or share that is away, a book moved a moment ago) was not read, so nothing is noted about it: a
+later pass tries again (``AWAY_PAUSE``).
 """
 
 from __future__ import annotations
 
+import errno
 import html
 import json
 import logging
 import re
 import sqlite3
 import threading
+import time
 import zipfile
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -78,6 +82,8 @@ _LINE_END_HYPHEN = re.compile("(?<=([^\\W\\d_]))(?:\x02|[-\u2010\u00ad][ \t]*\n[
 
 _write_lock = threading.Lock()  # one writer at a time (the job; tests)
 _schema_ready: set[str] = set()
+AWAY_PAUSE = 3600.0  # seconds
+_away: dict[str, float] = {}  # path -> when it was looked for and not there (``time.monotonic``)
 
 
 def fold(text: str) -> str:
@@ -129,6 +135,8 @@ def _schema(conn: sqlite3.Connection) -> None:
             body, content='chunk_text', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
         INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '{SCHEMA_VERSION}');
     """)
+    # files once noted as failed because they were not there (``_not_there``): read them when they are
+    conn.execute("DELETE FROM docs WHERE status = 'error' AND note LIKE ?", (f"[Errno {errno.ENOENT}]%",))
     conn.commit()
 
 
@@ -206,7 +214,8 @@ def enabled(db: Session) -> bool:
 
 
 def queue_if_due() -> int | None:
-    """Queue ``fulltext_index`` when a book waits for it (or rows wait to go) and the setting is on."""
+    """Queue ``fulltext_index`` when a book waits for it (or rows wait to go) and the setting is on. Books that were
+    not there a moment ago do not count for ``AWAY_PAUSE`` (a disk away for a day is not a job every few minutes)."""
     from .. import jobs
     from ..db import session_scope
 
@@ -214,7 +223,8 @@ def queue_if_due() -> int | None:
         if not enabled(db):
             return None
         todo, gone = pending(db)
-    if not todo and not gone and not _old_rows():
+    due = any(time.monotonic() - _away.get(t.path, -AWAY_PAUSE) >= AWAY_PAUSE for t in todo)
+    if not due and not gone and not _old_rows():
         return None
     return jobs.enqueue("fulltext_index")
 
@@ -356,7 +366,7 @@ def read_epub(path: Path) -> list[tuple[int, str | None, str]]:
 
     try:
         zf = zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, OSError) as exc:
+    except zipfile.BadZipFile as exc:
         raise BookError(f"Cannot open EPUB: {exc}") from exc
     out: list[tuple[int, str | None, str]] = []
     with zf:
@@ -568,31 +578,51 @@ def run(ctx, params: dict) -> str:
     ids = jobs.rest_only(params, [t.comic_id for t in todo])
     by_id = {t.comic_id: t for t in todo}
     ctx.update(total=len(ids))
-    done = no_text = failed = 0
+    done = no_text = failed = away = 0
     for i, cid in enumerate(ids):
-        jobs.yield_point(ctx, ids[i:], None, None, {"indexed": done, "no_text": no_text, "failed": failed})
+        jobs.yield_point(ctx, ids[i:], None, None, {"indexed": done, "no_text": no_text, "failed": failed,
+                                                          "away": away})
         target = by_id[cid]
         ctx.update(progress=i, message=Path(target.path).name)
         try:
             status = index_one(target)
         except Exception as exc:  # noqa: BLE001 - one file must not stop the job
+            if _not_there(Path(target.path)):
+                if not away:
+                    log.warning("Full-text index: %s is not there now (and perhaps more): read next time", target.path)
+                away += 1
+                _away[target.path] = time.monotonic()
+                continue
             failed += 1
             ctx.fail_item(cid, str(exc))
             log.warning("Full-text index: cannot read %s: %s", target.path, exc)
             _note_failure(cid, target, exc)
             continue
+        _away.pop(target.path, None)
         done += status == "ok"
         no_text += status == "no_text"
     ctx.update(progress=len(ids))
-    n = jobs.tally(ctx, indexed=done, no_text=no_text, failed=failed)
+    n = jobs.tally(ctx, indexed=done, no_text=no_text, failed=failed, away=away)
     parts = [f"Books indexed: {n['indexed']}"]
     if n["no_text"]:
         parts.append(f"without a text layer: {n['no_text']}")
     if n["failed"]:
         parts.append(f"failed: {n['failed']}")
+    if n["away"]:
+        parts.append(f"not on the disk now, tried again later: {n['away']}")
     if removed:
         parts.append(f"removed: {removed}")
     return ", ".join(parts)
+
+
+def _not_there(path: Path) -> bool:
+    """The file is gone or out of reach (an unplugged disk, a share that is away): a failed read of it says nothing
+    about the file."""
+    try:
+        path.stat()
+    except OSError:
+        return True
+    return False
 
 
 def _note_failure(comic_id: int, target: Target, exc: BaseException) -> None:

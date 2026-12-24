@@ -4304,6 +4304,7 @@ export const pl: Record<string, string> = {
   "{a} books wait for the AI": "Książki czekające na AI: {a}",
   "Books indexed: {a}": "Zindeksowane książki: {a}",
   "without a text layer: {a}": "bez warstwy tekstu: {a}",
+  "not on the disk now, tried again later: {a}": "nie ma ich teraz na dysku, kolejna próba później: {a}",
   "removed: {a}": "usunięte: {a}",
   "Counted the text of {a} e-book(s), {b} without countable text": "Policzony tekst e-booków: {a}, bez tekstu do policzenia: {b}",
   "One-page PDFs: {a} had more pages and were read again, {b} really have one": "Jednostronicowe PDF-y: miały więcej stron i odczytane ponownie: {a}, naprawdę mają jedną: {b}",

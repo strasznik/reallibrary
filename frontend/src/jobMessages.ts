@@ -103,6 +103,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "{a} books wait for the AI", // books_ai
   "Books indexed: {a}", // fulltext_index
   "without a text layer: {a}", // fulltext_index
+  "not on the disk now, tried again later: {a}", // fulltext_index
   "removed: {a}", // fulltext_index
   "Counted the text of {a} e-book(s), {b} without countable text", // book_pages
   "One-page PDFs: {a} had more pages and were read again, {b} really have one", // pdf_recount
