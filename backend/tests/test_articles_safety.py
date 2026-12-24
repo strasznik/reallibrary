@@ -101,6 +101,24 @@ RUNS = [
     "<p>[x](javascript:alert(1))</p>",
     "<pre>```\n&lt;/code&gt;&lt;script&gt;alert(1)&lt;/script&gt;\n```\n&lt;script&gt;alert(2)&lt;/script&gt;</pre>",
     "<table><tr><td>a|&lt;script&gt;alert(1)&lt;/script&gt;</td><td><script>alert(1)</script>b</td></tr></table>",
+    # what the readable part keeps or moves on its own (article_shape.py): headings with links, notes, code, pictures
+    f'<h2><a href="javascript:alert(1)">x</a></h2><p>{LONG}</p>',
+    f'<h2><a href="https://ok.example/" onclick="alert(1)">x</a></h2><p>{LONG}</p>',
+    f'<h2><span data-rl-heading-link="javascript:alert(1)">x</span></h2><p>{LONG}</p>',
+    f'<h2 data-rl-heading-link="javascript:alert(1)">x<button onclick="alert(1)">x</button></h2><p>{LONG}</p>',
+    f'<h2><button onclick="alert(1)">x</button></h2><p>{LONG}</p>',
+    f'<h2><a href="data:text/html,<script>alert(1)</script>">x</a><svg onload="alert(1)"></svg></h2><p>{LONG}</p>',
+    '<div class="footnotes"><script>alert(1)</script><p onclick="alert(1)">x <a href="javascript:alert(1)#x">y</a></p></div>',
+    '<table><tr><td class="gutter"><pre>1</pre></td><td><pre>x<script>alert(1)</script><img src=x onerror=alert(1)></pre>'
+    "</td></tr></table>",
+    '<div class="code-toolbar"><pre>x<svg onload="alert(1)"></svg></pre></div>',
+    '<ul onclick="alert(1)"><li><math><mi xlink:href="javascript:alert(1)">x</mi></math></li></ul>',
+    '<img src="data:,"><noscript><img src="javascript:alert(1)" onerror="alert(1)" onload="alert(1)"></noscript>',
+    '<figure><noscript><img src="https://ok.example/a.png" alt="&quot;><script>alert(1)</script>" onerror="alert(1)">'
+    "</noscript></figure>",
+    '<picture><source srcset="javascript:alert(1) 900w"><img onerror="alert(1)"></picture>',
+    '<amp-img src="javascript:alert(1)" onerror="alert(1)" on="tap:x"></amp-img>',
+    '<amp-img src="https://ok.example/a.png" onload="alert(1)"><noscript><img src=x onerror=alert(1)></noscript></amp-img>',
 ]
 
 

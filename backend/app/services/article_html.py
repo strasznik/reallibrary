@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import codecs
 import hashlib
 import io
 import json
@@ -66,6 +67,7 @@ LOCAL_IMAGE = re.compile(r"^images/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 # query parameters that only track where a click came from: never part of what a page is
 TRACKING = re.compile(r"^(utm_[a-z]+|fbclid|gclid|dclid|gbraid|wbraid|mc_cid|mc_eid|igshid|yclid|msclkid|_ga|_gl|"
                       r"ref_src|ref_url|spm|cmpid|mkt_tok|oly_[a-z_]+|vero_[a-z_]+|__s)$", re.I)
+WIDEST = 2400  # pixels: the largest choice of a srcset that is taken
 IMAGE_TYPES = {"JPEG": ".jpg", "PNG": ".png", "GIF": ".gif", "WEBP": ".webp", "AVIF": ".avif"}
 
 
@@ -113,7 +115,8 @@ def is_web(url: str | None) -> bool:
 
 def parse_date(value) -> datetime | None:
     """A date as naive UTC: ISO 8601 (with or without a time or an offset), RFC 2822 (mail and MHTML headers), a
-    ``date`` / ``datetime`` (YAML front matter). None for anything else or a year outside 1900..2200."""
+    ``date`` / ``datetime`` (YAML front matter), a date as people write it (``article_facts.written_date``). None for
+    anything else or a year outside 1900..2200."""
     if value is None or value == "":
         return None
     out: datetime | None = None
@@ -133,13 +136,10 @@ def parse_date(value) -> datetime | None:
             try:
                 out = parsedate_to_datetime(text)
             except (TypeError, ValueError, IndexError):
-                m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", text)
-                if not m:
-                    return None
-                try:
-                    out = datetime(int(m[1]), int(m[2]), int(m[3]))
-                except ValueError:
-                    return None
+                from .article_facts import written_date
+
+                m = re.match(r"^\d{4}-\d{2}-\d{2}", text)
+                out = written_date(m[0] if m else text)
     if out is None:
         return None
     if out.tzinfo is not None:
@@ -151,20 +151,27 @@ def parse_date(value) -> datetime | None:
 
 # --- the page -------------------------------------------------------------------------------------------------------
 
+# what browsers read for a charset a page names: the wider set of the same bytes (curly quotes in "iso-8859-1")
+_WIDER = {"iso8859-1": "cp1252", "ascii": "cp1252", "iso8859-9": "cp1254", "gb2312": "gb18030", "gbk": "gb18030",
+          "shift_jis": "cp932", "euc_kr": "cp949"}
+
+
 def decode_html(data: bytes, charset: str | None = None) -> str:
-    """A page's bytes as text: the BOM, the HTTP charset, a ``<meta charset>`` in the first 4 KB, else UTF-8 (bytes
-    that do not decode become U+FFFD)."""
+    """A page's bytes as text: the BOM, the HTTP charset, a ``<meta charset>`` in the first 4 KB, else UTF-8 (when
+    none of them fits every byte: the first of them, bytes that do not decode become U+FFFD)."""
     if data.startswith(b"\xef\xbb\xbf"):
         return data[3:].decode("utf-8", errors="replace")
     candidates = [charset] if charset else []
     m = re.search(rb"""<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_.:-]{2,40})""", data[:4096], re.I)
     if m:
         candidates.append(m[1].decode("ascii"))
-    for enc in candidates + ["utf-8"]:
-        try:
-            return data.decode(enc)
-        except (LookupError, UnicodeDecodeError):
-            continue
+    for errors, names in (("strict", [*candidates, "utf-8"]), ("replace", candidates)):
+        for name in names:
+            try:
+                enc = codecs.lookup(name).name
+                return data.decode(_WIDER.get(enc, enc), errors)
+            except (LookupError, ValueError):  # no such charset, one that is no text ("hex"), bytes outside it
+                continue
     return data.decode("utf-8", errors="replace")
 
 
@@ -220,24 +227,32 @@ def _doc(page_html: str):
         raise ValueError(f"The page cannot be read: {exc}") from None
 
 
-def _best_from_srcset(srcset: str) -> str | None:
-    best, best_w = None, -1.0
-    for part in srcset.split(","):
-        bits = part.strip().split()
-        if not bits:
-            continue
-        width = 0.0
-        if len(bits) > 1:
-            m = re.match(r"^([\d.]+)([wx])$", bits[1])
-            if m:
-                width = float(m[1]) * (1 if m[2] == "w" else 1000)
-        if width > 2400:  # big enough: an e-reader or a tablet never needs more
-            if best is None:
-                best, best_w = bits[0], width
-            continue
-        if width >= best_w:
-            best, best_w = bits[0], width
-    return best
+_SET_ADDRESS = re.compile(r"[\s,]*(\S+)")
+_SET_SIZE = re.compile(r"[^,(]*(?:\([^)]*\)[^,(]*)*(?:,|$)")
+
+
+def _srcset(value: str) -> list[tuple[str, float]]:
+    """(address, width) of every choice of a ``srcset``, as a browser reads it: an address may hold commas
+    ("/w_800,h_400/a.jpg"), a comma right after one ends the choice. A density counts as 1000 per "x"."""
+    out: list[tuple[str, float]] = []
+    at = 0
+    while m := _SET_ADDRESS.match(value, at):
+        address, at, width = m[1], m.end(), 0.0
+        if address.endswith(","):
+            address = address.rstrip(",")
+        else:
+            size = _SET_SIZE.match(value, at)
+            at = size.end() if size and size.end() > at else len(value)
+            if size and (w := re.search(r"([\d.]+)([wx])(?:\s|,|$)", size[0])) and w[1].count(".") < 2 and w[1] != ".":
+                width = float(w[1]) * (1 if w[2] == "w" else 1000)
+        if address:
+            out.append((address, width))
+    return out
+
+
+def _largest(choices: list[tuple[str, float]]) -> str:
+    """The largest choice up to ``WIDEST``: big enough, an e-reader or a tablet never needs more."""
+    return max([c for c in choices if c[1] <= WIDEST] or choices[:1], key=lambda c: c[1])[0]
 
 
 def _placeholder(src: str | None) -> bool:
@@ -247,27 +262,71 @@ def _placeholder(src: str | None) -> bool:
     return low.startswith("data:") and len(low) < 400 or low in ("#", "about:blank")
 
 
+# names of the empty or tiny pictures a page shows until the real one is there: such an address is taken last
+_STAND_IN = re.compile(r"(?:^|[/_-])(?:spacer|blank|placeholder|transparent|pixel|lazy(?:load)?|loading|1x1|empty|blur|lqip)"
+                       r"[\w.-]*\.(?:gif|png|svg|jpe?g|webp)(?:$|\?)|[-_]\d{1,2}x\d{1,2}\.\w{3,4}(?:$|\?)"
+                       r"|[?&](?:w|width)=\d{1,2}(?:&|$)|/w_\d{1,2}[,/]", re.I)
+
+
+def _stand_in(src: str | None) -> bool:
+    return _placeholder(src) or src.strip().lower().startswith("data:image/svg") \
+        or len(src) <= 2048 and bool(_STAND_IN.search(src))
+
+
+def _source_rank(source) -> tuple[int, bool]:
+    """The sources of a ``<picture>``: file types every reader opens first, the crop for a phone or the dark version
+    last."""
+    kind = (source.get("type") or "").lower()
+    media = (source.get("media") or "").lower()
+    return {"image/webp": 1, "image/avif": 2}.get(kind, 3 if kind in ("image/jxl", "image/heic") else 0), \
+        "max-width" in media or "dark" in media
+
+
 def _candidates(img, picture=None) -> list[str]:
-    """Every address a picture names, the one a page would show first: a lazy-loader's real address, ``src`` (unless
-    a placeholder), then the ``srcset`` choices largest first (and those of its ``<picture>``)."""
-    out: list[str] = []
-    src = img.get("src")
-    lazy = [img.get(a) for a in LAZY_ATTRS if img.get(a)]
-    out += lazy
-    if not _placeholder(src):
-        out.append(src)
-    sets = [img.get(a) for a in ("srcset",) + LAZY_SRCSET if img.get(a)]
+    """Every address a picture names, the best first: a lazy-loader's real address; the largest choice of the
+    ``srcset`` that names ``src`` too (the same picture); ``src``; the other choices (those of its ``<picture>`` too),
+    largest first; last a ``src`` that looks like a stand-in."""
+    src = (img.get("src") or "").strip()
+    sets = [img.get(a) for a in ("srcset", *LAZY_SRCSET) if img.get(a)]
     if picture is not None:
-        sets += [s.get("srcset") or s.get("data-srcset") or "" for s in picture.findall(".//source")]
-    for value in sets:
-        best = _best_from_srcset(value)
-        if best:
-            out.append(best)
-        for part in value.split(","):
-            bits = part.strip().split()
-            if bits and bits[0] not in out:
-                out.append(bits[0])
-    return [c.strip() for c in out if c and c.strip()]
+        sources = sorted(picture.iter("source"), key=_source_rank)
+        sets += [s.get("srcset") or s.get("data-srcset") or "" for s in sources]
+    choices = [c for value in sets if (c := _srcset(value))]
+    out = [img.get(a) for a in LAZY_ATTRS if img.get(a)]
+    last = []
+    if not _placeholder(src):
+        same = next((c for c in choices if any(address == src for address, _w in c)), None)
+        if same:
+            out.append(_largest(same))
+        (last if _stand_in(src) else out).append(src)
+    out += [_largest(c) for c in choices]
+    out += [address for c in choices for address, _w in c]
+    return list(dict.fromkeys(a.strip() for a in out + last if a and a.strip()))
+
+
+def _noscript_pictures(doc) -> None:
+    """The picture a page keeps for browsers without scripts, where the one before it has no real address or there is
+    none. Only its address and its description come along."""
+    for ns in doc.xpath("//body//noscript[.//img]"):
+        real = ns.find(".//img")
+        if len(" ".join(ns.text_content().split())) > 40 or _stand_in(real.get("src")) \
+                or {real.get("width"), real.get("height")} & {"0", "1"}:  # a text for such browsers; a counting pixel
+            continue
+        before = ns.getprevious()
+        shown = [] if before is None else [before] if before.tag == "img" else list(before.iter("img"))
+        if shown:
+            if any(not _stand_in(c) for c in _candidates(shown[-1])):
+                continue
+            img = shown[-1]
+        elif ns.xpath("ancestor::article|ancestor::main|ancestor::figure|ancestor::p"):
+            img = lhtml.Element("img")
+            ns.addprevious(img)
+        else:
+            continue
+        for name in ("src", "srcset", "alt"):
+            if real.get(name):
+                img.set(name, real.get(name))
+        ns.drop_tree()
 
 
 def prepare(page_html: str, url: str | None, have: Callable[[str], bool] | None = None) -> str:
@@ -281,9 +340,11 @@ def prepare(page_html: str, url: str | None, have: Callable[[str], bool] | None 
         if (el.get("http-equiv") or "").lower() in ("refresh", "content-security-policy"):
             el.drop_tree()
     base = url if url and is_web(url) else None
+    for img in doc.xpath("//amp-img"):
+        img.tag = "img"
+    _noscript_pictures(doc)
     for img in doc.xpath("//img"):
-        pic = img.getparent() if img.getparent() is not None and img.getparent().tag == "picture" else None
-        cands = _candidates(img, pic)
+        cands = _candidates(img, next(img.iterancestors("picture"), None))  # <source> has no end tag: it may hold the img
         chosen = None
         if have is not None:
             chosen = next((c for c in cands if have(urllib.parse.urljoin(base or "", c))), None)
@@ -344,25 +405,30 @@ def _json_ld(doc) -> list[dict]:
                 walk(node["@graph"])
 
     for script in doc.xpath('//script[@type="application/ld+json"]'):
-        try:
-            walk(json.loads(script.text or ""))
-        except (ValueError, TypeError):
-            continue
+        text = re.sub(r"^\s*(?:<!--|//\s*<!\[CDATA\[|<!\[CDATA\[)|(?:-->|//\s*\]\]>|\]\]>)\s*$", "", script.text or "")
+        for form in (text, re.sub(r",(?=\s*[}\]])", "", text)):  # a comma left before a closing bracket
+            try:
+                walk(json.loads(form, strict=False))
+                break
+            except (ValueError, TypeError, RecursionError):
+                continue
     return out
 
 
-def _ld_author(node: dict) -> str | None:
-    author = node.get("author")
+def _types(node: dict) -> set[str]:
+    kind = node.get("@type")
+    return {str(t).lower() for t in (kind if isinstance(kind, list) else [kind]) if t}
+
+
+def _ld_author(author, by_id: dict[str, dict]) -> str | None:
+    """The author of a JSON-LD node: a name, an object with one, a reference to one ("@id"), or a list of them."""
     if isinstance(author, list):
-        names = [_ld_author({"author": a}) for a in author]
-        names = [n for n in names if n]
-        return ", ".join(names[:4]) or None
+        return ", ".join([n for a in author[:4] if not isinstance(a, list) and (n := _ld_author(a, by_id))]) or None
     if isinstance(author, dict):
-        name = author.get("name")
-        return " ".join(str(name).split()) or None if isinstance(name, str) else None
-    if isinstance(author, str):
-        return " ".join(author.split()) or None
-    return None
+        if not author.get("name"):
+            author = by_id.get(str(author.get("@id")), {})
+        author = author.get("name")
+    return " ".join(author.split()) or None if isinstance(author, str) else None
 
 
 TITLE_SEPARATORS = (" | ", " - ", " – ", " — ", " · ", " :: ", " » ", " / ")
@@ -435,39 +501,46 @@ def choose_title(*, og: str | None, h1: str | None, page: str | None, headline: 
     return headline or ""
 
 
-ARTICLE_TYPES = ("article", "newsarticle", "blogposting", "report", "scholarlyarticle", "techarticle", "webpage")
+# the JSON-LD types that describe an article; what the site says of a "WebPage" counts after all of them
+ARTICLE_TYPES = {"article", "newsarticle", "blogposting", "report", "scholarlyarticle", "techarticle", "recipe", "howto",
+                 "review", "analysisnewsarticle", "opinionnewsarticle", "reportagenewsarticle", "reviewnewsarticle",
+                 "backgroundnewsarticle", "liveblogposting", "socialmediaposting", "discussionforumposting", "qapage",
+                 "medicalwebpage", "advertisercontentarticle"}
 
 
 def page_info(page_html: str, url: str | None) -> Extracted:
-    """What the page says about itself (no readable text): title, author, site, language, publication date."""
+    """What the page says about itself (no readable text): title, author, site, language, publication date. The
+    metadata first, then what the page shows (``services/article_facts.py``)."""
+    from . import article_facts, article_shape
+
     doc = _doc(page_html)
     info = Extracted()
     nodes = _json_ld(doc)
-    articles = [n for n in nodes if str(n.get("@type", "")).lower() in ARTICLE_TYPES
-                or (isinstance(n.get("@type"), list) and any(str(t).lower() in ARTICLE_TYPES for t in n["@type"]))]
+    by_id = {n["@id"]: n for n in nodes if isinstance(n.get("@id"), str) and n.get("name")}
+    articles = sorted((n for n in nodes if _types(n) & (ARTICLE_TYPES | {"webpage"})),
+                      key=lambda n: not _types(n) & ARTICLE_TYPES)
     headline = None
+    authors: list[str | None] = []
     for n in articles:
         info.published_at = info.published_at or parse_date(n.get("datePublished") or n.get("dateCreated"))
-        info.byline = info.byline or _ld_author(n)
+        authors.append(_ld_author(n.get("author"), by_id))
         if headline is None and isinstance(n.get("headline"), str):
             headline = " ".join(n["headline"].split()) or None
     info.site_name = _meta(doc, "og:site_name", "application-name")
-    h1 = next((" ".join(h.text_content().split()) for h in
-               doc.xpath("//article//h1 | //main//h1") or doc.xpath("//h1") if h.text_content().strip()), None)
+    h1 = next((text for h in doc.xpath("//article//h1 | //main//h1") or doc.xpath("//h1")
+               if (text := article_shape.heading_text(h))), None)
     info.title = choose_title(og=_meta(doc, "og:title", "twitter:title"), h1=h1,
                               page=" ".join((doc.findtext(".//title") or "").split()) or None, headline=headline,
                               site_name=info.site_name, url=url)
-    info.byline = info.byline or _meta(doc, "author", "article:author", "parsely-author", "sailthru.author")
-    if info.byline and is_web(info.byline):
-        info.byline = None  # a profile address, not a name
+    authors += [_meta(doc, name) for name in ("author", "article:author", "parsely-author", "sailthru.author", "dc.creator")]
+    authors.append(", ".join(dict.fromkeys(" ".join(str(a).split()) for a in
+                                           doc.xpath("//meta[@name='citation_author']/@content")[:4])))
+    # (a profile address is no name)
+    info.byline = next((a for a in authors if a and not is_web(a)), None) or article_facts.author(doc)
     info.published_at = info.published_at or parse_date(_meta(
         doc, "article:published_time", "datepublished", "date", "dc.date", "dc.date.issued", "pubdate",
-        "publish-date", "parsely-pub-date", "sailthru.date"))
-    if info.published_at is None:
-        for value in doc.xpath("//article//time/@datetime | //time[@itemprop='datePublished']/@datetime"):
-            info.published_at = parse_date(value)
-            if info.published_at:
-                break
+        "publish-date", "parsely-pub-date", "sailthru.date", "citation_publication_date", "citation_date")) \
+        or article_facts.published(doc, parse_date)
     lang = (doc.get("lang") or doc.get("{http://www.w3.org/XML/1998/namespace}lang") or "").strip()
     if not lang:
         lang = _meta(doc, "og:locale", "language", "content-language") or ""
@@ -481,15 +554,17 @@ def page_info(page_html: str, url: str | None) -> Extracted:
 
 
 def extract(page_html: str, url: str | None, info: Extracted | None = None) -> Extracted:
-    """The readable part of a page and what it says about itself (``info``: ``page_info`` of the page as it came,
-    with its JSON-LD scripts; default: read from ``page_html``). The page should come through ``prepare`` first
-    (picture addresses). Raises ValueError when nothing readable is found."""
-    from readability import Document
+    """The readable part of a page (``services/article_shape.py``) and what it says about itself (``info``:
+    ``page_info`` of the page as it came, with its JSON-LD scripts; default: read from ``page_html``). The page should
+    come through ``prepare`` first (picture addresses). Raises ValueError when nothing readable is found."""
+    from . import article_shape
 
     info = info if info is not None else page_info(page_html, url)
     try:
-        rd = Document(page_html[:MAX_HTML_CHARS], url=url)
-        content = rd.summary(html_partial=True, keep_all_images=True)
+        doc = _doc(page_html)
+        article_shape.tidy(doc, url)
+        rd = article_shape.Page(lhtml.tostring(doc, encoding="unicode", doctype="<!DOCTYPE html>"), url=url)
+        content = article_shape.finish(rd.summary(html_partial=True, keep_all_images=True))
         if not info.title:
             info.title = " ".join((rd.short_title() or "").split())
     except Exception as exc:  # noqa: BLE001 - readability raises its own types for odd pages

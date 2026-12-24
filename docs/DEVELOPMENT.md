@@ -153,6 +153,10 @@ files together and prefer adding a type to renaming one.
 `word_endings.json` holds the grammatical endings of three letters by which the search knows two forms of a short word
 (`services/word_forms.py`: "różane" / "różanych").
 
+`article_banner_words.json` holds the words in class names and ids of consent banners, `article_extra_words.json` those
+of the boxes a page puts around its text ("related", "newsletter"); saving a page leaves such boxes out. A word belongs
+there only when an article's own text never sits in a box of that name; add a page to `tests/test_article_shape.py`.
+
 `collection_lines.json` holds the lines of collected editions that are paperbacks however thick they are ("Epic
 Collection"). A line belongs there when its books regularly pass 450 pages and are sold as paperbacks; leave out words
 that ordinary series names use.

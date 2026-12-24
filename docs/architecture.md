@@ -276,9 +276,13 @@ Audiobooks, videos, magazines, notes:
   staging folder and renamed into place (`file_article`; a failure moves a dropped file back). The inbox (`Inbox` /
   `Do zapisania`) is watched: `scan_library` hands ready files to `article_import` (main lane, `FILE_CHANGING`, a
   retry preflight); a file still being copied waits (`scanner.note_copying`). `services/article_html.py`: `prepare`
-  (lazy pictures, absolute addresses, no scripts), `page_info` + `extract` (JSON-LD / meta, readability), `localize`
+  (lazy pictures, absolute addresses, no scripts), `page_info` (JSON-LD, meta tags, then `article_facts.py`: the author
+  line and the date a person sees on the page), `extract` (readability, with `article_shape.py` before, in and after it:
+  consent banners and share boxes go, headings, tables, lists, code and notes stay; words of box names in
+  `app/data/article_*_words.json`), `localize`
   (`Pictures`: checked by Pillow or as an SVG document, one copy per content, `MAX_IMAGES` / `MAX_IMAGE_BYTES` /
-  `MAX_IMAGES_TOTAL`), `sanitize` (nh3 allow-list), `to_markdown` (markdownify), `render` (markdown-it, sanitized
+  `MAX_IMAGES_TOTAL`), `sanitize` (nh3 allow-list: the security boundary, whatever the steps before it let through),
+  `to_markdown` (markdownify), `render` (markdown-it, sanitized
   again; a picture with a web address becomes a link: the reader never loads anything from another site).
   `services/mhtml.py` reads and writes MHTML with the standard library. Saving a page (`POST /api/articles`, the
   bookmarklet's `POST /api/articles/capture` with the page the browser shows, a `BIG_BODIES` entry of 9 MB, the page

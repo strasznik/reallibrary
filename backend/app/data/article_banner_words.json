@@ -1,0 +1,22 @@
+{
+  "_about": "Words of class names and ids that mark a cookie or consent banner of a web page (services/article_shape.py): a block with such a name, a button or a link, outside the text of the page, is not saved with an article. One lower-case word per entry ('cookie-notice' is read as 'cookie' and 'notice'). The names of consent tools are fine; leave out words an article may be about unless they are useless as a block's name. To propose an addition, open a pull request that changes only this file (see docs/DEVELOPMENT.md, Contributing data).",
+  "items": [
+    "cookie",
+    "cookies",
+    "cookiebar",
+    "cookiebanner",
+    "cookieconsent",
+    "cookielaw",
+    "cookienotice",
+    "ciasteczka",
+    "consent",
+    "gdpr",
+    "rodo",
+    "cmp",
+    "cmp2",
+    "onetrust",
+    "didomi",
+    "cookiebot",
+    "usercentrics"
+  ]
+}
