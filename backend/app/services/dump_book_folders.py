@@ -27,7 +27,8 @@ Otherwise the folder is a cycle when it holds books of two or more titles, or th
 or the file's title or name contains the folder's name ("Cycle - Title" in "Cycle"); a lone book in a folder of an
 unrelated name (a download folder) gets no cycle. The volume number comes from the file's name ("tom 2", "Vol. 3",
 "cz. II", "02 - Title", "Cycle 02 - Title") when the file gives none, and a title that is only "02 - Title" loses the
-number. Several files of one folder therefore share one cycle proposal and become one cycle frame on the Dump page
+number; "101-ideas" and "4-week plan" are titles, unless the folder's files count on ("1-Title", "2-Title"). Several
+files of one folder therefore share one cycle proposal and become one cycle frame on the Dump page
 (``organizer.dump_group_keys``); the 0.93 book frames (``dump_book_frames``) keep each book's files together inside
 it. "Author - Cycle" as a folder name gives the cycle alone.
 """
@@ -54,7 +55,13 @@ _MARKED = re.compile(_MARK + r"\s*(\d{1,3}|[ivxlc]{1,6})(?![\w])", re.IGNORECASE
 # alone only after a padded number ("01 Title"): "7 Seeds", "100 Bullets" or "451 stopni Fahrenheita" are titles
 _LEADING = re.compile(r"^\s*(?:[\[(]\s*0*(\d{1,3})\s*[\])]\s*[-–._:]*\s*|0*(\d{1,3})\s*[-–._:)]+\s*"
                       r"|0+(\d{1,2})\s+(?=\D))(?P<rest>(?!\d)\S.*)?$")
+# "101-ideas-for-dinner", "4-week plan", "30_days": a dash or underscore that joins the number to the next word, too
+_JOINED = re.compile(r"^\s*([1-9]\d{0,2})[-–_](?=[^\W\d_])")
 _TAGS = re.compile(r"\[[^\]]*\]|\{[^}]*\}")
+# the volumes a folder holds, at the end of its name: "Cycle (1-3)", "Cycle tom 1-3", "Cycle 1-3"
+_RANGE = re.compile(r"\s*(?:[(\[]\s*(?:(?:tomy?|t\.|cz\.|vols?\.?|volumes?|books?|parts?|#)\s*)?0*(\d{1,3})\s*[-–]\s*0*(\d{1,3})"
+                    r"\s*[)\]]|[\s,(-](?:tomy?|t\.|cz\.|vols?\.?|volumes?|books?|parts?|#)\s*0*(\d{1,3})\s*[-–]\s*0*(\d{1,3})"
+                    r"|\s0*(1)\s*[-–]\s*0*(\d{1,2}))\s*$", re.IGNORECASE)
 
 
 def _fold(text: str) -> str:
@@ -64,15 +71,27 @@ def _fold(text: str) -> str:
 
 
 def clean_folder_name(name: str) -> str:
-    """A folder name as a cycle: no "[tags]", underscores as spaces, one space."""
+    """A folder name as a cycle: no "[tags]", no range of volumes at its end ("Cycle (1-3)"), underscores as spaces,
+    one space."""
     out = re.sub(r"\s+", " ", _TAGS.sub(" ", name.replace("_", " "))).strip(" -–.")
+    if m := _RANGE.search(out):
+        first, last = (int(g) for g in m.groups() if g)
+        out = out[:m.start()].strip(" -–.,") if first < last and out[:m.start()].strip(" -–.,") else out
     return out or name.strip()
 
 
-def volume_in_name(stem: str, folder: str | None = None) -> tuple[str | None, str | None]:
+def counts_its_books(stems: list[str]) -> bool:
+    """The file names of a folder begin with volume numbers written without a space ("1-Title", "2-Title"): at least
+    two of them follow one another. One "101-ideas" or "30-days" is a title."""
+    numbers = {int(m.group(1)) for stem in stems if (m := _JOINED.match(stem))}
+    return any(n + 1 in numbers for n in numbers)
+
+
+def volume_in_name(stem: str, folder: str | None = None, *, counted: bool = False) -> tuple[str | None, str | None]:
     """(volume number, the rest after a leading number) a book file's name says: "02 - Title" -> ("2", "Title"),
     "Cycle tom 3 - Title" -> ("3", None), "Cycle 04 - Title" in the folder "Cycle" -> ("4", "Title"); (None, None)
-    when it says none. A four-digit year is never a volume."""
+    when it says none. A four-digit year is never a volume; nor is a number joined to the next word ("4-week plan"),
+    unless ``counted``: the folder's files say so (``counts_its_books``)."""
     from .books import fold_chars, roman_or_int
 
     text = stem.strip()
@@ -83,10 +102,10 @@ def volume_in_name(stem: str, folder: str | None = None) -> tuple[str | None, st
             after = text[lead.end():].lstrip(" -–._:,")
             if (bare := re.fullmatch(r"0*(\d{1,3})\s*", after)) and 0 < int(bare.group(1)) <= MAX_VOLUME:
                 return str(int(bare.group(1))), None  # "Cycle 3"
-            n, rest = volume_in_name(after)
+            n, rest = volume_in_name(after, counted=True)
             if n is not None:
                 return n, rest
-    if m := _LEADING.match(text):
+    if (m := _LEADING.match(text)) and (counted or not _JOINED.match(text)):
         number = int(next(g for g in m.groups()[:3] if g is not None))
         if 0 < number <= MAX_VOLUME and m.group("rest"):
             return str(number), m.group("rest").strip()
@@ -136,10 +155,10 @@ def _folder_books(db: Session, comic: Comic, folder: Path) -> list[tuple[Comic, 
     return out
 
 
-def _title_key(title: str | None, stem: str, folder: str) -> str:
+def _title_key(title: str | None, stem: str, folder: str, counted: bool = False) -> str:
     """One key per book of a folder: its title folded, without a volume number the name leads with."""
-    text = title or volume_in_name(stem, folder)[1] or stem
-    return _fold(volume_in_name(text, folder)[1] or text)
+    text = title or volume_in_name(stem, folder, counted=counted)[1] or stem
+    return _fold(volume_in_name(text, folder, counted=counted)[1] or text)
 
 
 def distinct_titles(keys: list[str]) -> int:
@@ -228,11 +247,12 @@ def propose_folder_cycle(db: Session, item: OrganizeItem, comic: Comic, auto: di
     if own and not from_folder and not stand_in(own, title):
         return None  # the file names its own cycle
     books = _folder_books(db, comic, folder)
-    keys = [_title_key((it.title if it is not None and it.title else c.title), file_stem(c.original_name or c.file_name),
-                       raw) for c, it in books]
-    titles = distinct_titles(keys)
-    number, rest = volume_in_name(stem, raw)
-    numbered = any(volume_in_name(file_stem(c.original_name or c.file_name), raw)[0] for c, _ in books)
+    stems = [file_stem(c.original_name or c.file_name) for c, _ in books]
+    counted = counts_its_books(stems)
+    titles = distinct_titles([_title_key((it.title if it is not None and it.title else c.title), name, raw, counted)
+                              for (c, it), name in zip(books, stems)])
+    number, rest = volume_in_name(stem, raw, counted=counted)
+    numbered = any(volume_in_name(name, raw, counted=counted)[0] for name in stems)
     if titles <= 1 and number is None and _is_title_folder(raw, title, stem, authors):
         if from_folder and title:
             auto["series"] = title  # the scan read the title folder as a cycle: no cycle after all
@@ -256,7 +276,7 @@ def propose_folder_cycle(db: Session, item: OrganizeItem, comic: Comic, auto: di
         auto["number"] = number
         if rest and "title" not in locked and "title" not in edited and title \
                 and _fold(title) != _fold(rest) and _fold(title).endswith(_fold(rest)) \
-                and volume_in_name(title, raw)[0] == number:
+                and volume_in_name(title, raw, counted=counted)[0] == number:
             auto["title"] = rest  # "02 - Title" -> "Title" (volume 2)
     return "cycle"
 
