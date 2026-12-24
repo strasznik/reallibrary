@@ -7,10 +7,12 @@ behind: a publisher learned afterwards (comics filed in "Unknown Publisher"), a 
 removes the folders left empty. A book's other formats and attachments go with the book. 0.70: Books libraries by
 author (services/book_folders.py). Book files also get the book's name ("<Title>.<ext>",
 "<Cycle> <NN> - <Title>.<ext>", services/book_file_names.py), logged for an undo; other libraries keep their names.
+The ``metadata.opf`` and ``cover.jpg`` of a book alone in its folder go along (services/book_opf.py).
 On a disk that ignores case a folder that is only spelled otherwise is spelled anew instead (services/folder_case.py).
 """
 
 import logging
+import os
 from pathlib import Path
 from typing import NamedTuple
 
@@ -91,9 +93,10 @@ def _folders(db: Session, libs: dict[int, Library], comics: list[Comic], by_id: 
 
 def plan(db: Session, library_id: int | None = None) -> list[dict]:
     """Files whose folder is not the template's, or book files whose name is not the book's
-    (services/book_file_names.py): [{comic_id, library, from, to, rename}] (paths relative to the library). Reads the
-    database, and the disk only for the names files would get. The plan never sends two files to one path: a taken name
-    gets " (n)" here already."""
+    (services/book_file_names.py): [{comic_id, library, from, to, rename}] (paths relative to the library), and at most
+    one of "along" / "stay" on a book's first file: the names of the record and the cover that go with it or stay behind
+    (``_records``). Reads the database, and the disk only for the names files would get and the folders books leave. The
+    plan never sends two files to one path: a taken name gets " (n)" here already."""
     from . import book_file_names
 
     libs = {lib.id: lib for lib in db.scalars(select(Library).where(Library.is_dump.is_(False),
@@ -147,8 +150,44 @@ def plan(db: Session, library_id: int | None = None) -> list[dict]:
         taken[lib.id].add(str(target_dir / name))
         out.append({"comic_id": c.id, "library": lib.name, "from": str(rel_from),
                     "to": str((target_dir / name).relative_to(lib.path)), "rename": name != current.name})
+    _records([lib for lib in libs.values() if lib.kind == KIND_BOOK], comics, folders, out)
     out.sort(key=lambda x: (x["library"], x["to"].lower()))
     return out
+
+
+def _records(libs: list[Library], comics: list[Comic], folders: _Folders, out: list[dict]) -> None:
+    """Marks the books whose ``metadata.opf`` and ``cover.jpg`` go along ("along"): both folders are this one book's and
+    nothing else is left in the old one. Else the item says that they stay ("stay")."""
+    from . import book_opf
+    from .sidecar import sidecar_path
+
+    roots = {lib.id: Path(lib.path) for lib in libs}
+    now: dict[Path, list[Comic]] = {}
+    later: dict[Path, set[int]] = {}  # folder -> the books in it after the moves
+    for c in comics:
+        if c.library_id in roots:
+            here = Path(c.path).parent
+            now.setdefault(here, []).append(c)
+            later.setdefault(folders.of.get(c.id, here), set()).add(c.book_id or c.id)
+    by_id = {c.id: c for c in comics}
+    seen: set[Path] = set()
+    for item in out:  # a book's own file first
+        comic = by_id[item["comic_id"]]
+        here = Path(comic.path).parent
+        if comic.library_id not in roots or here in seen:
+            continue
+        target = Path(roots[comic.library_id], item["to"]).parent
+        if target == here:
+            continue
+        seen.add(here)
+        leaving = [Path(c.path) for c in now[here]]
+        found, alone = book_opf.beside(here, {p.name for path in leaving for p in (path, sidecar_path(path))})
+        if not found:
+            continue
+        book = {comic.book_id or comic.id}
+        own = {c.book_id or c.id for c in now[here]} == book == later[target] and here not in later
+        free = not any(os.path.lexists(target / name) for name in found)
+        item["along" if own and alone and free else "stay"] = found
 
 
 def _follow_stem(dest: Path, planned: str, got: str) -> Path:
@@ -163,7 +202,7 @@ def _follow_stem(dest: Path, planned: str, got: str) -> Path:
 
 
 def apply(db: Session, library_id: int | None = None, progress=None) -> dict:
-    from . import book_file_names, safe_move
+    from . import book_file_names, book_opf, safe_move
     from .folders import prune_empty
     from .library import note_rename
 
@@ -178,6 +217,7 @@ def apply(db: Session, library_id: int | None = None, progress=None) -> dict:
                      if rows[item["comic_id"]] is not None and rows[item["comic_id"]].book_id is None}
     stems: dict[int, tuple[str, str]] = {}  # book id -> (planned stem, the stem its file got)
     stuck: set[int] = set()  # books whose own file did not move: their files wait for the next run
+    records = {(item["library"], Path(item["from"]).parent) for item in items if item.get("along")}
     done: list[tuple[int, str, str]] = []
     renamed_rows: list[Comic] = []
     blind: dict[int, bool] = {}  # library id -> its disk ignores case
@@ -227,6 +267,8 @@ def apply(db: Session, library_id: int | None = None, progress=None) -> dict:
             db.commit()
             moves.clear()
             audit.record("tidy rename" if dest.name != src.name else "tidy up", comic.id, dest.name, src, dest)
+            if (item["library"], Path(item["from"]).parent) in records:  # once the last file of the book has left
+                book_opf.follow(src.parent, dest.parent, comic.id)
             prune_empty(src.parent, Path(lib.path))
             moved += 1
             done.append((comic.id, str(src), str(dest)))

@@ -2079,8 +2079,9 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
 
 def _after_book_accept(db: Session, comic: Comic, library: Library, src: Path, carried: list[int]) -> None:
     """The accepted book's Dump attachments follow it, and one accepted before it is linked now
-    (services/dump_attachments.py). Each its own commit; never fails the accept."""
-    from . import dump_attachments
+    (services/dump_attachments.py); so do its ``metadata.opf`` and ``cover.jpg`` once they are all that is left of its
+    Dump folder (services/book_opf.py). Each its own commit; never fails the accept."""
+    from . import book_opf, dump_attachments
 
     db.commit()  # the book is filed as it is (what the caller commits next): what follows has its own commits
     try:
@@ -2091,6 +2092,12 @@ def _after_book_accept(db: Session, comic: Comic, library: Library, src: Path, c
     except Exception:  # never fails the accept: the attachments stay in the Dump
         db.rollback()
         log.exception("Accept of %s: its attachments could not follow", comic.file_name)
+    try:
+        if book_opf.follow_accepted(db, comic, src.parent, src.name):
+            _remove_empty_parents(db, src.parent)
+    except Exception:
+        db.rollback()
+        log.exception("Accept of %s: the record beside it could not follow", comic.file_name)
 
 
 class AppliedWithError(RuntimeError):

@@ -4401,6 +4401,9 @@ export const pl: Record<string, string> = {
   "Illustrations": "Ilustracje",
   // book file names follow the cleaned names (Tidy up folders), "Run again" for book names
   "New file name": "Nowa nazwa pliku",
+  "With it: {files}": "Razem z nim: {files}",
+  "Stays in the old folder, because one of the two folders holds other files too: {files}":
+    "Zostaje w starym folderze, bo w jednym z tych dwóch folderów są też inne pliki: {files}",
   "Show renamed files": "Pokaż pliki ze zmienioną nazwą",
   "No renamed files to undo.": "Brak zmienionych nazw plików do cofnięcia.",
   "1 file kept its name (renamed, moved or taken since)": "1 plik zachował nazwę (od tego czasu przemianowany, przeniesiony albo nazwa zajęta)",
