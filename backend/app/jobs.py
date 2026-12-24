@@ -1518,6 +1518,7 @@ def _queue_background_passes() -> None:
     _queue_audiobook_covers()  # audiobooks without a cover, at most every 10 minutes
     _queue_series_describe()  # 0.53: the bulk series descriptions the user started, day by day
     _queue_author_bio()  # 0.56: author notes for book authors, within the daily cap
+    _queue_video_categories()  # video courses a stopped run left without an answer, at most one run an hour
     _held_follow_up_at_night()  # 0.70: accepts made with "run follow-up jobs" off
     if time.time() - _last_daily.get("fulltext", 0.0) > FULLTEXT_EVERY:  # 0.56: books new or changed since
         _last_daily["fulltext"] = time.time()
@@ -1680,6 +1681,12 @@ def _queue_series_describe() -> None:
 
 def _queue_author_bio() -> None:
     from .services.author_bio import queue_if_due
+
+    queue_if_due()
+
+
+def _queue_video_categories() -> None:
+    from .services.video_category_ai import queue_if_due
 
     queue_if_due()
 
