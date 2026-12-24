@@ -14,8 +14,14 @@ import unicodedata
 
 from sqlalchemy import text
 
-from ..migrations import _NOT_ASCII
 from .filename_parser import ascii_key, series_key
+
+
+def _keyed_anew(*columns: str) -> str:
+    """SQL: one of the texts may hold a name with another ``series_key`` than before: a character outside printable
+    ASCII (JSON may write it as an escape), or the signs of "C++" and "C#"."""
+    return "(" + " OR ".join(f"{c} GLOB '*[^ -~]*' OR {c} LIKE '%\\u%' OR {c} LIKE '%++%' OR {c} LIKE '%#%'"
+                             for c in columns) + ")"
 
 
 def _now(key: str | None, names) -> str | None:
@@ -61,8 +67,8 @@ class _Keys:
         if library_id not in self._heads:
             names = self.of_library.get(library_id, {})
             now = {key.split("@")[0] for key in names}
-            self._heads[library_id] = {old: series_key(name) for name in names.values() if name and not name.isascii()
-                                       and (old := ascii_key(name)) != series_key(name) and old not in now}
+            self._heads[library_id] = {old: series_key(name) for name in names.values()
+                                       if name and (old := ascii_key(name)) != series_key(name) and old not in now}
         return self._heads[library_id]
 
     def row(self, row, library_id, names=(), series_id=None) -> bool:
@@ -96,7 +102,7 @@ def _merges(conn, tables, keys) -> int:
     moved = 0
     for row_id, library_id, raw, comics in conn.execute(text(
             "SELECT id, library_id, source_json, comics_json FROM series_merges WHERE undone_at IS NULL"
-            f" AND (source_json {_NOT_ASCII} OR comics_json LIKE '%\\u%')")).all():
+            f" AND {_keyed_anew('source_json', 'comics_json')}")).all():
         source = _load(raw)
         if keys.row(source, library_id, [name for _id, name in _load(comics) or []]):
             moved += _update(conn, "series_merges", "source_json", row_id, source)
@@ -109,7 +115,7 @@ def _fixes(conn, tables, keys) -> int:
     moved = 0
     for row_id, library_id, raw, comics in conn.execute(text(
             "SELECT id, library_id, series_json, comics_json FROM series_fixes WHERE undone_at IS NULL"
-            f" AND (series_json {_NOT_ASCII} OR comics_json LIKE '%\\u%')")).all():
+            f" AND {_keyed_anew('series_json', 'comics_json')}")).all():
         stored = _load(raw) or {}
         names: dict = {}
         for _comic, series_id, name, *_more in _load(comics) or []:
@@ -129,7 +135,7 @@ def _trash(conn, tables, keys) -> int:
     moved = 0
     for row_id, raw, name in conn.execute(text(
             "SELECT t.id, t.snapshot_json, c.series_name FROM trash_items t LEFT JOIN comics c ON c.id = t.comic_id"
-            f" WHERE t.snapshot_json LIKE :row AND (t.snapshot_json {_NOT_ASCII} OR c.series_name {_NOT_ASCII})"),
+            f" WHERE t.snapshot_json LIKE :row AND {_keyed_anew('t.snapshot_json', 'c.series_name')}"),
             {"row": f'%"{SERIES_ROW}"%'}).all():
         snap = _load(raw) or {}
         row = snap.get(SERIES_ROW)
@@ -155,7 +161,7 @@ def _splits(conn, tables, keys) -> int:
     if "run_checks" in tables:
         for row_id, raw in conn.execute(text(
                 "SELECT id, payload_json FROM run_checks WHERE payload_json LIKE '%\"_applied\"%'"
-                f" AND payload_json {_NOT_ASCII}")).all():
+                f" AND {_keyed_anew('payload_json')}")).all():
             payload = _load(raw) or {}
             applied = payload.get("_applied")
             if isinstance(applied, dict) and _split_log(applied.get("log"), keys):
@@ -172,7 +178,7 @@ def _renames(conn, tables, keys) -> int:
     if "series_renames" in tables:
         for row_id, library_id, key, name in conn.execute(text(
                 f"SELECT id, library_id, old_key, old_name FROM series_renames WHERE undone_at IS NULL"
-                f" AND old_name {_NOT_ASCII}")).all():
+                f" AND {_keyed_anew('old_name')}")).all():
             if new := _now(key, [name]):
                 conn.execute(text("UPDATE series_renames SET old_key = :k WHERE id = :id"),
                              {"k": keys.free(library_id, new, None), "id": row_id})
@@ -181,8 +187,8 @@ def _renames(conn, tables, keys) -> int:
         for row_id, library_id, key, *names in conn.execute(text(
                 "SELECT r.id, c.library_id, r.old_series_key, r.old_series_row_name, r.old_series_name"
                 " FROM book_renames r JOIN comics c ON c.id = r.comic_id WHERE r.undone_at IS NULL"
-                f" AND r.old_series_key IS NOT NULL AND (r.old_series_row_name {_NOT_ASCII}"
-                f" OR r.old_series_name {_NOT_ASCII})")).all():
+                " AND r.old_series_key IS NOT NULL"
+                f" AND {_keyed_anew('r.old_series_row_name', 'r.old_series_name')}")).all():
             if new := _now(key, names):
                 conn.execute(text("UPDATE book_renames SET old_series_key = :k WHERE id = :id"),
                              {"k": keys.free(library_id, new, None), "id": row_id})
@@ -230,7 +236,7 @@ def _writer_keys(conn, tables, keys, library_id: int, head: str) -> dict[str, st
 
     ids = [i for i, (library, key, _name) in keys.of_id.items() if library == library_id and key.split("@")[0] == head]
     query = text("SELECT DISTINCT creators_json FROM comics WHERE series_id = :id"
-                 f" AND (creators_json {_NOT_ASCII} OR creators_json LIKE '%\\u%')")
+                 f" AND {_keyed_anew('creators_json')}")
     out = {}
     for series_id in ids if "comics" in tables else ():
         for (raw,) in conn.execute(query, {"id": series_id}):
