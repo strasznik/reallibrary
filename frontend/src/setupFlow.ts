@@ -29,6 +29,8 @@ export interface Draft {
   aiType: "none" | "api" | "local";
   // 1.4: when the AI is asked what a Dump file is (setting ai_kind_vote; only sent with an AI)
   aiKindVote: "always" | "unsure" | "click" | "off";
+  /** the AI fills the empty fields of new items without asking (setting auto_ai_fill; only sent with an AI) */
+  aiFill: boolean;
   apiKind: ApiKind;
   localMode: "have" | "create";
   localConfig: string;
@@ -203,6 +205,7 @@ export function emptyDraft(prefills?: DraftPrefills): Draft {
     polling: false,
     aiType: "none",
     aiKindVote: "unsure",
+    aiFill: true,
     apiKind: "openai",
     localMode: "have",
     localConfig: "",
@@ -540,7 +543,7 @@ export function finishBody(d: Draft) {
       google_books_key: d.google ? d.googleKey : "",
       audiobook_web_covers: d.covers,
       // 1.4: with an AI only ("No AI for now" stores "off" on the server)
-      ...(d.aiType !== "none" ? { ai_kind_vote: d.aiKindVote } : {}),
+      ...(d.aiType !== "none" ? { ai_kind_vote: d.aiKindVote, auto_ai_fill: d.aiFill } : {}),
     },
     watch: { force_polling: !inPlace(d) && networkLibrary(d) && d.polling },
     allow_registration: d.allowRegistration,

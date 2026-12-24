@@ -92,7 +92,7 @@ WORKDIR /app
 COPY backend/requirements.txt ./
 RUN pip install -r requirements.txt
 COPY backend/app ./app
-COPY VERSION ./VERSION
+COPY VERSION LICENSE ./
 COPY HISTORY.md ./HISTORY.md
 COPY HISTORY.pl.md ./HISTORY.pl.md
 COPY --from=frontend /src/dist ./static

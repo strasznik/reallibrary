@@ -5,8 +5,10 @@ import { openWhatsNew } from "./WhatsNew";
 
 /** Where the project lives (the author's name in the footer links here). */
 const REPO_URL = "https://github.com/strasznik/reallibrary";
+/** The licences of the libraries in the bundle, a file made by the build (vite.config.ts, build.license). */
+const LIBRARY_LICENCES = "/third-party-licenses.txt";
 
-/** Credits + release number, shown at the bottom of every page; signed in, the number opens "What's new". */
+/** Credits, release number and licences, at the bottom of every page; signed in, the number opens "What's new". */
 export default function AppFooter() {
   const { data } = useQuery({
     queryKey: ["auth"],
@@ -32,6 +34,18 @@ export default function AppFooter() {
       ) : (
         <span className="mono">{t("version")} {data?.version ?? "…"}</span>
       )}
+      <span className="dot" aria-hidden>
+        ·
+      </span>
+      <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noreferrer" title={t("Licence of the app")}>
+        GPL-3.0
+      </a>
+      <span className="dot" aria-hidden>
+        ·
+      </span>
+      <a href={LIBRARY_LICENCES} target="_blank" rel="noreferrer">
+        {t("Licences of the libraries used")}
+      </a>
     </footer>
   );
 }

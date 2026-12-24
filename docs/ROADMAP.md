@@ -5,9 +5,9 @@ with no release dates assigned.
 
 ## Current baseline
 
-RealLibrary 1.8 includes OPDS, reading progress sync, multiple book formats, the Dump, coverage checks,
-admin diagnostics and the setup wizard. The [unreleased changes](../HISTORY.md#unreleased) add selected
-libraries per account, maintenance controls, bulk previews, backup verification and partial byte accounting.
+RealLibrary includes OPDS, reading progress sync, multiple book formats, the Dump, coverage checks, admin
+diagnostics, the setup wizard, selected libraries per account, maintenance controls, bulk previews, backup
+verification and partial byte accounting.
 
 ## Candidates
 

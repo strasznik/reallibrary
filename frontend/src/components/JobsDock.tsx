@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, CircleCheck, CircleStop, CircleX, Pause, Play } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, JOB_STARTED_EVENT, type Job } from "../api";
+import { api, JOB_STARTED_EVENT, serverText, type Job } from "../api";
 import { useUser } from "../App";
 import { canExtend, minutesLeft, type PauseStatus } from "../backgroundPause";
 import { t } from "../i18n";
@@ -172,7 +172,7 @@ export default function JobsDock() {
                 </div>
                 {!done && <ProgressBar value={j.status === "queued" ? 0 : j.total ? j.progress / j.total : null} />}
                 {!done && <JobTiming job={j} now={now} />}
-                {j.message && <div className="small muted ellipsis" title={j.message}>{jobMessage(j.message, t)}</div>}
+                {j.message && <div className="small muted ellipsis" title={j.message}>{jobMessage(j.message, t, serverText)}</div>}
                 {done && j.retryable && (
                   <button className="btn btn-small" onClick={() => setRetrying(j)}>
                     {j.failed_items > 0 ? t("Retry failed") : t("Retry")}

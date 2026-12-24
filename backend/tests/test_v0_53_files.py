@@ -13,7 +13,6 @@ import io
 import os
 import shutil
 import stat
-import subprocess
 import zipfile
 from pathlib import Path
 
@@ -25,6 +24,7 @@ from app import jobs, main, settings_store
 from app.db import session_scope
 from app.models import Comic
 from app.services import archive, images, pages
+from tests.rar_files import SOLID, SOLID_PAGES
 from tests.test_trash_and_dump import import_file, libs  # noqa: F401 (fixture)
 
 
@@ -76,20 +76,16 @@ def _refusing_bsdtar(tmp_path: Path, message: str) -> str:
     return str(script)
 
 
-@pytest.mark.skipif(not (shutil.which("rar") and archive.find_unrar()), reason="needs rar and unrar installed")
+@pytest.mark.skipif(not archive.find_unrar(), reason="needs unrar installed")
 @pytest.mark.parametrize("message", ["RAR solid archive support unavailable",
                                      "Zqsquad 1-6zz.JPG: Prefix found: Invalid or incomplete multibyte"])
 def test_every_rar_read_falls_back_to_unrar(tmp_path, monkeypatch, message):
-    src = tmp_path / "src"
-    src.mkdir()
-    for i in range(1, 5):
-        Image.new("RGB", (60, 90), (i * 50, 0, 0)).save(src / f"{i:03d}.jpg")
     cbr = tmp_path / "Zz053 Solid 016.cbr"
-    subprocess.run(["rar", "a", "-s", "-inul", "-ep", str(cbr), *sorted(map(str, src.glob("*.jpg")))], check=True)
+    cbr.write_bytes(SOLID)
     monkeypatch.setattr(archive, "BSDTAR", _refusing_bsdtar(tmp_path, message))
     monkeypatch.setattr(archive, "UNRAR", archive.find_unrar())
     archive._BSDTAR_FAILED.clear()
-    want = (src / "003.jpg").read_bytes()
+    want = SOLID_PAGES["003.jpg"]
     with archive.open_container(cbr) as c:  # one member (the reader, a cover)
         assert c.read("003.jpg") == want
     archive._BSDTAR_FAILED.clear()
@@ -98,7 +94,7 @@ def test_every_rar_read_falls_back_to_unrar(tmp_path, monkeypatch, message):
     archive._BSDTAR_FAILED.clear()
     with archive.open_container(cbr) as c:  # the reader's extraction
         c.extract_pages(tmp_path / "out", ["002.jpg", "004.jpg"])
-        assert (tmp_path / "out" / "004.jpg").read_bytes() == (src / "004.jpg").read_bytes()
+        assert (tmp_path / "out" / "004.jpg").read_bytes() == SOLID_PAGES["004.jpg"]
 
 
 def test_language_detection_reads_through_the_fallback(tmp_path, monkeypatch):
@@ -172,16 +168,12 @@ def test_fixed_read_failures_are_read_again_once(libs, monkeypatch, tmp_path):  
 
 # --- 0.53 (unrar IS found, yet bsdtar's reason was logged; PDFs kept page_count 1) ---------
 
-@pytest.mark.skipif(not (shutil.which("rar") and archive.find_unrar()), reason="needs rar and unrar installed")
+@pytest.mark.skipif(not archive.find_unrar(), reason="needs unrar installed")
 def test_a_name_unrar_does_not_match_is_found_by_content(tmp_path, monkeypatch):
     """bsdtar refuses ("Prefix found"), unrar's list extraction gives nothing under rarfile's name (a RAR4 name in an
     old code page): the whole archive is extracted and the member found by its size and CRC."""
-    src = tmp_path / "src"
-    src.mkdir()
-    for i in range(1, 4):
-        Image.new("RGB", (60, 90), (i * 70, 0, 0)).save(src / f"{i:03d}.jpg")
     cbr = tmp_path / "Zz053 Zqsquad 1-6.cbr"
-    subprocess.run(["rar", "a", "-s", "-inul", "-ep", str(cbr), *sorted(map(str, src.glob("*.jpg")))], check=True)
+    cbr.write_bytes(SOLID)
     monkeypatch.setattr(archive, "BSDTAR", _refusing_bsdtar(tmp_path, "Zqsquad 1-6zz.JPG: Prefix found: Invalid or "
                                                                        "incomplete multibyte or wide character"))
     monkeypatch.setattr(archive, "UNRAR", archive.find_unrar())
@@ -198,11 +190,11 @@ def test_a_name_unrar_does_not_match_is_found_by_content(tmp_path, monkeypatch):
                         lambda self, name: (_ for _ in ()).throw(archive.ArchiveError("RAR extraction failed (unrar): 10")))
     archive._BSDTAR_FAILED.clear()
     with archive.open_container(cbr) as c:
-        assert c.read("002.jpg") == (src / "002.jpg").read_bytes()
+        assert c.read("002.jpg") == SOLID_PAGES["002.jpg"]
         out = tmp_path / "out"
         out.mkdir()
         c.extract_pages(out, ["001.jpg", "003.jpg"])
-        assert (out / "003.jpg").read_bytes() == (src / "003.jpg").read_bytes()
+        assert (out / "003.jpg").read_bytes() == SOLID_PAGES["003.jpg"]
         assert not [p for p in out.iterdir() if p.name.startswith(".rc-unrar-")]  # the whole copy is gone
 
 

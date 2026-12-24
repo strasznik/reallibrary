@@ -223,7 +223,7 @@ def _finish(body: FinishIn, request: Request, db: Session, user: User, created: 
         raise HTTPException(400, "storage_mode: all_ssd or hdd_with_ssd_cache")
     if body.language not in ("en", "pl"):
         raise HTTPException(400, "language: en or pl")
-    for key in SOURCE_FLAGS:
+    for key in (*SOURCE_FLAGS, "auto_ai_fill"):
         if key in body.sources and not isinstance(body.sources[key], bool):
             raise HTTPException(400, f"{key}: true or false is required")
     extras = _checked_extras(body, db, request)  # checked before anything is made (a refused Finish changes nothing)
@@ -279,8 +279,10 @@ def _finish(body: FinishIn, request: Request, db: Session, user: User, created: 
         # "No AI for now": the automatic AI work is switched off too, so Admin -> Settings shows a named choice
         # ("Off" / "ISBN lookup only") instead of switches that wait for a provider; a preset turns it on later
         settings.update(auto_ai_fill=False, auto_ai_publishers=False, auto_ai_run_check=False, ai_kind_vote="off")
-    if "ai_kind_vote" in body.sources and (body.ai_providers or settings_store.get_setting(db, "ai_providers")):
-        settings["ai_kind_vote"] = body.sources["ai_kind_vote"]  # 1.4: checked by the panel's save below
+    if body.ai_providers or settings_store.get_setting(db, "ai_providers"):
+        # the AI screen's own questions: what a Dump file is (checked by the panel's save below), and whether the AI
+        # fills the empty fields of new items without asking (not answered: the default, on)
+        settings.update({k: body.sources[k] for k in ("ai_kind_vote", "auto_ai_fill") if k in body.sources})
     settings.update(extras["settings"])
     if article_fetch is not None:
         settings["article_fetch"] = article_fetch

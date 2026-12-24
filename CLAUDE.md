@@ -60,7 +60,7 @@ files. Use the sample library (`scripts/make_sample_library.py`) or the DEV envi
 - **Every user-visible UI string** goes through `t("English text")` and gets a Polish entry in
   `frontend/src/locales/pl.ts` (server messages shown in the UI too); `npm run i18n:check` must pass.
 - **Every user-visible change** gets one line in `HISTORY.md` under `## Unreleased`, in `### Features` or
-  `### Fixes`, in the same change. Keep the file's format: the app parses it for Admin → Updates → Version history.
+  `### Fixes`, in the same change. Keep the file's format: the app parses it for Admin → Gaps after updates → Version history.
 - **Every `HISTORY.md` line gets its Polish twin in `HISTORY.pl.md` in the same change:** the same version heading,
   the same section, the same position (the app pairs the two by position for the "What's new" dialog;
   `tests/test_whats_new.py` fails when the files differ in versions or in the number of lines). On a release, move the

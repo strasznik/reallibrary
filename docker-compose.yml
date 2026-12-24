@@ -15,7 +15,7 @@ services:
       TZ: ${TZ:-UTC}
     ports:
       - "${RC_PORT:-8080}:8080"
-      # HTTPS (Admin -> HTTPS): the app's own certificate on container port 8443
+      # HTTPS (Admin -> System -> HTTPS): the app's own certificate on container port 8443
       - "${RC_HTTPS_PORT:-8443}:8443"
     volumes:
       # library root: Comics/, Manga/, Dump/, _Trash/ (created on first start)

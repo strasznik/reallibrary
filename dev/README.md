@@ -45,8 +45,8 @@ docker compose -f dev/docker-compose.yml up -d --build    # http://localhost:809
 - Rebuilding the collection replaces `dev/collection` completely. `dev/data` (database, settings, ComicVine key),
   `dev/reader-cache` (extracted comics) and `dev/thumbs` (covers and page previews, `RC_THUMBS_DIR`) are kept; delete
   them for a fresh start.
-- Without Docker: `RC_DATA_DIR=dev/data RC_LIBRARY_DIR=dev/collection/library RC_DUMP_DIR=dev/collection/dump
-  RC_TRASH_DIR=dev/collection/_Trash backend/.venv/bin/python -m app.serve` (run from `backend/`; set
+- Without Docker, from `backend/`: `D=$(realpath ../dev); RC_DATA_DIR=$D/data RC_LIBRARY_DIR=$D/collection/library
+  RC_DUMP_DIR=$D/collection/dump RC_TRASH_DIR=$D/collection/_Trash .venv/bin/python -m app.serve` (set
   `RC_STATIC_DIR=../frontend/dist` after `npm run build`), or the Vite dev server against it.
 - Ports: 8090/8091 on the host map to 8080/8443 in the container. The app listens on 8080/8443 whatever
   `RC_HTTP_PORT` / `RC_HTTPS_PORT` say (those name host ports, like in a `.env`); only `RC_HTTP_LISTEN_PORT` /

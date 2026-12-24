@@ -15,7 +15,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Captions, Download, FileInput, LoaderCircle, MonitorPlay } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { api, type SubtitleJob, type VideoDetail, type VideoLesson } from "../api";
+import { api, serverText, type SubtitleJob, type VideoDetail, type VideoLesson } from "../api";
 import { useUser } from "../App";
 import { t } from "../i18n";
 import { useCapability } from "./useCapability";
@@ -265,7 +265,7 @@ export function SubtitleJobLine({ course }: { course: VideoDetail }) {
         <span className="grow">
           {job.status === "queued"
             ? (job.type === "video_youtube_subs" ? t("YouTube subtitles: waiting for their turn…") : t("Subtitles: waiting for the Whisper lane…"))
-            : job.message ? jobMessage(job.message, t) : t("Making subtitles…")}
+            : job.message ? jobMessage(job.message, t, serverText) : t("Making subtitles…")}
         </span>
         {job.total > 0 && <span className="muted">{job.progress}/{job.total}</span>}
         <StopJobButton jobId={job.id} stopping={job.stop_requested}

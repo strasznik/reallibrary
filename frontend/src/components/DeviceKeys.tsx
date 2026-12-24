@@ -232,7 +232,7 @@ export default function DeviceKeys() {
             {t("On the reader: Settings → System → CrossPoint Sync. Server URL:")} <code className="break">{syncUrl}</code>
           </li>
           <li>{t("Username: your RealLibrary user name ({user}); password: the device key or your home-network password.", { user: user.username })}</li>
-          <li>{t("Turn on “Send Metadata” so RealLibrary knows the title of each book, and “Sync Clippings” for your highlights: they show under the book's Highlights.")}</li>
+          <li>{t("Turn on “Send Metadata” so RealLibrary knows the title of each book, and “Sync Clippings” for your highlights: they show under the book's “Highlights and notes”.")}</li>
           <li>{t("Progress of every device is kept apart; the newest one opens the book in the browser too. Reading time the reader counts shows on the book's page.")}</li>
           <li>{t("Not offered: connectors (Hardcover, Readwise ...), the public profile, sleep images and imports; the reader skips them.")}</li>
         </ol>

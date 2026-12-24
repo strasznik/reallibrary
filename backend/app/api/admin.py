@@ -18,6 +18,7 @@ from .. import jobs, maintenance_mode, settings_store, tls, watcher
 from .common import DbId, IdList, PathId, cover_url, forget_dirs
 from ..config import APP_VERSION, get_config
 from ..db import get_db
+from ..env_values import public_ports
 from ..models import (CHANGE_DETECTION, FMT_MANGA, FMT_TPB, KIND_AUDIOBOOK, KIND_BOOK, KIND_COMIC, KIND_MANGA,
                       LIBRARY_IN_PLACE, LIBRARY_KINDS, LIBRARY_MANAGED, LIBRARY_MODES, Comic, Job,
                       Library, LibraryGrant, Series, User)
@@ -469,28 +470,11 @@ def test_external_web_search(body: WebSearchTestIn, db: Session = Depends(get_db
 
 # --- HTTPS ------------------------------------------------------------------------------
 
-def _public_ports() -> tuple[int, int]:
-    """The ports browsers reach (the host side of the mappings). RC_PORT, the host port
-    docker-compose.yml maps to the app's 8080 (the container gets it too through ``env_file: .env``), is the last
-    fallback of the HTTP one, so a .env with only RC_PORT=9000 shows http://<host>:9000."""
-    return (_env_port("RC_PUBLIC_HTTP_PORT", "RC_HTTP_PORT", "RC_PORT", default=8080),
-            _env_port("RC_PUBLIC_HTTPS_PORT", "RC_HTTPS_PORT", default=8443))
-
-
-def _env_port(*names: str, default: int) -> int:
-    """The first of ``names`` set to a port number (an empty ``RC_X=`` line of a .env counts as not set)."""
-    for name in names:
-        raw = (os.environ.get(name) or "").strip()
-        if raw.isdecimal() and 0 < int(raw) < 65536:
-            return int(raw)
-    return default
-
-
 def _address(request: Request, https: bool) -> str:
     host = request.url.hostname or "localhost"
     if ":" in host:
         host = f"[{host}]"
-    http_port, https_port = _public_ports()
+    http_port, https_port = public_ports()
     port = https_port if https else http_port
     default = 443 if https else 80
     return f"{'https' if https else 'http'}://{host}{'' if port == default else f':{port}'}"
@@ -498,7 +482,7 @@ def _address(request: Request, https: bool) -> str:
 
 @router.get("/https")
 def https_status(request: Request, user: User = Depends(require_admin)):
-    http_port, https_port = _public_ports()
+    http_port, https_port = public_ports()
     return {
         "enabled": tls.enabled(),
         "active": request.url.scheme == "https",

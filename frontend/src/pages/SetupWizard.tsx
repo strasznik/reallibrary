@@ -32,6 +32,8 @@ interface Prefills {
   cookie_secure: boolean;
   https_supervised: boolean;
   https_port: number;
+  /** the port the app listens on inside the container (the right side of the port mapping) */
+  https_listen_port?: number;
   auto_backup_days: number;
   backup_keep: number;
   library_dir: string;
@@ -591,7 +593,7 @@ export default function SetupWizard() {
           <>
             <p>{t("RealLibrary organises and plays your own files; it downloads no comics, books, audio or video (unless you turn on the experimental YouTube section further on). Optional lookups fetch only metadata, covers and, when you ask, subtitles of video lessons.")}</p>
             <p>{t("The language you choose here also names the folders the app writes for your own notes and files, the tags the AI gives books and the starting list of book types. It stays for this library; the app's own language can be switched any time.")}</p>
-            <p>{t("RealLibrary never changes your files: it does not edit, rename in place, convert or overwrite them. It moves files into place and catalogues them.")}</p>
+            <p>{t("RealLibrary does not change your files unless you ask it to: by itself it does not edit, rename in place, convert or overwrite them. It moves files into place and catalogues them.")}</p>
             <p>{t("New files go into the Dump, an inbox: drop files there, the app proposes the library, series and name, you accept, and the file moves to its folder unchanged, byte for byte.")}</p>
             <p>{t("Removing something moves it to the trash; nothing is deleted unless you empty the trash.")}</p>
             <p>{t("Moving from another RealLibrary? Finish this setup, then restore your backup in Admin → System → Backups (Upload a backup, then Restore); it replaces these settings and libraries.")}</p>
@@ -742,7 +744,7 @@ export default function SetupWizard() {
     if (id === "ai_type")
       return {
         title: t("Should an AI help fill in the details?"),
-        text: t("An AI can read names and covers and propose series, numbers and descriptions. You always confirm."),
+        text: t("An AI can read names and covers and propose series, numbers and descriptions. In the Dump you confirm what it proposes."),
         body: (
           <>
           <Choice
@@ -763,6 +765,13 @@ export default function SetupWizard() {
                 value={d.aiKindVote}
                 onChange={(v) => set({ aiKindVote: v })}
                 options={KIND_VOTE_MODES.map((v) => ({ value: v, label: kindVoteLabel(v, t), hint: kindVoteHint(v) }))}
+              />
+              <Toggle
+                className="mt"
+                label={t("Fill in what is missing in new items by itself")}
+                hint={t("The AI writes into new comics, manga and books without asking, and every new file is a request to it, which a paid service charges for. It fills in the title, date, publisher, description, writers and artists, for a book also its series and language, where they are missing or only guessed from the file name. It never changes a field you edited. Off: the AI only proposes.")}
+                checked={d.aiFill}
+                onChange={(v) => set({ aiFill: v })}
               />
             </>
           )}
@@ -1040,10 +1049,16 @@ export default function SetupWizard() {
           onChange={(v) => set({ https: v })}
           options={[
             { value: "off", label: t("Plain http at home"), hint: t("Nothing to set up; fine inside your home network.") },
-            { value: "self_signed", label: t("The app's own certificate (HTTPS)"), hint: t("The app makes a certificate for this address and switches to port {port}; browsers warn about it once.", { port: p?.https_port ?? 8443 }) },
+            { value: "self_signed", label: t("The app's own certificate (HTTPS)"), hint: t("The app makes a certificate for this address and switches to port {port}, which the container must publish; browsers warn about it once.", { port: p?.https_port ?? 8443 }) },
             { value: "proxy", label: t("Behind my reverse proxy (it does HTTPS)"), hint: t("Caddy, nginx, Traefik or similar serve the app over https; the sign-in cookie is then sent over https only.") },
           ]}
         />
+        {d.https === "self_signed" && (
+          <div className="alert alert-warn small">
+            {t("In a container: publish port {port} before you press Finish (in docker-compose.yml, under ports:), or the app cannot be opened afterwards.", { port: p?.https_port ?? 8443 })}
+            <Snippet text={`ports:\n  - "${p?.https_port ?? 8443}:${p?.https_listen_port ?? 8443}"`} />
+          </div>
+        )}
         {/* Finish refuses it over plain http (the server's own words) */}
         {d.https === "proxy" && window.location.protocol !== "https:" && (
           <div className="alert alert-warn small">{t("Open the app through its HTTPS address first: over plain http the browser would drop the secure sign-in cookie and nobody could sign in any more.")}</div>
@@ -1052,7 +1067,7 @@ export default function SetupWizard() {
       ),
       more: (
         <>
-          <p>{t("The app's own certificate: made for the address in your browser now ({host}) and localhost, valid about two years. After Finish the app restarts and opens at the https address. Locked out? docker exec reallibrary python -m app.manage https off", { host: window.location.hostname })}</p>
+          <p>{t("The app's own certificate: made for the address in your browser now ({host}) and localhost, valid about two years. After Finish the app restarts and opens at the https address. Locked out? docker exec reallibrary python -m app.manage https off && docker restart reallibrary", { host: window.location.hostname })}</p>
           <p>{t("Reverse proxy: also add the proxy's address under Admin → System → HTTPS → Trusted proxies, so the app knows the request came over https.")}</p>
           {!p?.https_supervised && <p className="warn-text">{t("This app does not run under its own start script (python -m app.serve), so it cannot switch to HTTPS by itself; the certificate is made and used at the next start that way.")}</p>}
         </>
@@ -1191,6 +1206,7 @@ export default function SetupWizard() {
         title: t("AI"),
         rows: [
           [t("AI"), d.aiType === "none" ? t("No AI for now") : !d.ai.kind ? (d.aiType === "api" ? t("An online service") : t("My own AI at home")) : `${providerName(d.ai.kind)}${d.ai.model ? ` · ${d.ai.model}` : ""}`, "ai_type"],
+          ...(d.aiType !== "none" ? ([[t("Fills in new items by itself"), yes(d.aiFill), "ai_type"]] as [string, string, string][]) : []),
           ...(asksWebSearch(d) ? ([[t("Web search"), d.webSearch === "none" ? t("No") : d.webSearch === "brave" ? "Brave Search" : `SearXNG · ${d.web.url}`, "web_search"]] as [string, string, string][]) : []),
         ],
       },

@@ -4,16 +4,13 @@ members must be regular files inside the output folder (lstat), and the unrar fa
 
 import io
 import os
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
 from app.services import archive
-
-pytestmark = pytest.mark.skipif(shutil.which("rar") is None, reason="needs the rar tool to make a symlink member")
+from tests.rar_files import write_rar
 
 
 def _png() -> bytes:
@@ -24,18 +21,12 @@ def _png() -> bytes:
 
 def _evil_cbr(tmp_path: Path) -> tuple[Path, bytes]:
     """001.png a real page, 002.png a symlink to a secret file whose size equals the link's listed size."""
-    folder = tmp_path / "src"
-    folder.mkdir()
-    (folder / "001.png").write_bytes(_png())
     secret_dir = tmp_path / "s"
     secret_dir.mkdir()
     target = secret_dir / "x"
     secret = b"Z" * len(str(target))  # stat() of the link then shows exactly the size the archive lists for it
     target.write_bytes(secret)
-    os.symlink(target, folder / "002.png")
-    cbr = tmp_path / "evil.cbr"
-    subprocess.run(["rar", "a", "-ol", "-idq", str(cbr), "001.png", "002.png"], cwd=folder, check=True)
-    return cbr, secret
+    return write_rar(tmp_path / "evil.cbr", {"001.png": _png()}, links={"002.png": str(target)}), secret
 
 
 @pytest.fixture(params=["bsdtar", "unrar"])

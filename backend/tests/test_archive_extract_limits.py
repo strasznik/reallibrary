@@ -2,8 +2,6 @@
 
 import errno
 import io
-import shutil
-import subprocess
 from types import SimpleNamespace
 
 import py7zr
@@ -11,6 +9,7 @@ import pytest
 from PIL import Image
 
 from app.services import archive
+from tests.rar_files import write_rar
 
 
 def _png(side: int) -> bytes:
@@ -21,22 +20,17 @@ def _png(side: int) -> bytes:
 
 @pytest.fixture(params=["rar", "7z"])
 def solid(request, tmp_path):
-    """A solid archive with a small page, a large page and a large text file; (path, their sizes)."""
-    src = tmp_path / "src"
-    src.mkdir()
+    """An archive with a small page, a large page and a large text file; (path, their sizes)."""
     members = {"001.png": _png(8), "002.png": _png(120), "notes.txt": b"n" * 30_000}
-    for name, data in members.items():
-        (src / name).write_bytes(data)
     if request.param == "rar":
-        if shutil.which("rar") is None or not (archive.BSDTAR or archive.UNRAR):
-            pytest.skip("needs the rar tool to make the file")
-        path = tmp_path / "book.cbr"
-        subprocess.run(["rar", "a", "-idq", str(path), *members], cwd=src, check=True)
+        if not (archive.BSDTAR or archive.UNRAR):
+            pytest.skip("needs bsdtar or unrar to read the file")
+        path = write_rar(tmp_path / "book.cbr", members)
     else:
         path = tmp_path / "book.cb7"
         with py7zr.SevenZipFile(path, "w") as zf:
-            for name in members:
-                zf.write(src / name, name)
+            for name, data in members.items():
+                zf.writestr(data, name)
     return path, {n: len(d) for n, d in members.items()}
 
 

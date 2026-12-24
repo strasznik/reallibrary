@@ -9,6 +9,7 @@
    yield. Health checks, sign-in and the maintenance controls remain available. On older builds check the
    queue directly and pick an idle period. Keep a Compose stop grace period of at least 30 seconds: a stop
    gives open downloads and players 8 seconds, then up to 18 to the running jobs.
+   Keep the data folder on a disk of the server: SQLite can break on a network share (NFS, SMB).
 4. Recreate the service with Docker Compose. Check container health, the image ID, startup logs, sign-in
    status and the catalog. Maintenance ends on restart. To cancel before restarting, choose End maintenance.
 

@@ -1,14 +1,19 @@
 """Static, environment-driven configuration.
 
 Runtime-editable options (ComicVine key, templates, paths...) live in the
-database — see ``app.settings_store``. Values here only provide defaults.
+database — see ``app.settings_store``. Values here only provide defaults. An empty value counts as not set and an
+invalid one is ignored (the rule of ``app.env_values``, which also reads the ports).
 """
 
+import json
+import logging
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from . import env_values
 
 APP_NAME = "RealLibrary"
 # the project's public repository (sent in the User-Agent of online lookups)
@@ -101,11 +106,6 @@ class Config(BaseSettings):
     # Optional: where covers and page previews are kept (built once from the files, so they are moved, never
     # dropped), e.g. an SSD when the data folder is not on one. Empty = <data_dir>/cache.
     thumbs_dir: Path | None = None
-
-    @field_validator("dump_dir", "trash_dir", "reader_cache_dir", "thumbs_dir", mode="before")
-    @classmethod
-    def _empty_is_unset(cls, value):
-        return None if value is None or str(value).strip() == "" else value
     static_dir: Path = Path(__file__).resolve().parent.parent / "static"
 
     # 0.74: off unless RC_ALLOW_REGISTRATION=true or the switch is saved on in Admin -> Users; the first
@@ -117,14 +117,40 @@ class Config(BaseSettings):
     # settings_store.default_ocr_langs)
     ocr_langs: str = ""
     # default of the "Largest upload" setting (Admin -> Settings, in GB); omnibuses can be well over 4 GB
-    max_upload_mb: int = 20480
+    max_upload_mb: int = Field(default=20480, ge=1)
     # JSON list of {"name", "url" (with {query}), "kind": comic|manga|all}; used until
     # the list is edited in the admin panel. Empty -> built-in defaults.
     search_links: str = ""
     log_level: str = "info"
     # Set to true when the app is served over HTTPS (reverse proxy).
     cookie_secure: bool = False
-    session_days: int = 30
+    session_days: int = Field(default=30, ge=1, le=1_000_000)
+
+    @field_validator("log_level")
+    @classmethod
+    def _known_level(cls, value: str) -> str:
+        if value.strip().upper() not in logging.getLevelNamesMapping():
+            raise ValueError("not a log level")
+        return value.strip()
+
+    @field_validator("search_links")
+    @classmethod
+    def _json_list(cls, value: str) -> str:
+        if not isinstance(json.loads(value), list):
+            raise ValueError("not a JSON list")
+        return value
+
+    @field_validator("*", mode="wrap")  # the last one: it wraps the checks above too
+    @classmethod
+    def _empty_or_invalid_is_default(cls, value, handler, info):
+        default = cls.model_fields[info.field_name].default
+        if env_values.is_empty(value):
+            return default
+        try:
+            return handler(value)
+        except ValueError:
+            env_values.ignored(f"RC_{info.field_name.upper()}", value, default)
+            return default
 
     @property
     def db_path(self) -> Path:

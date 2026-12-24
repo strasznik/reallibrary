@@ -311,13 +311,13 @@ def test_a_failed_replace_keeps_the_new_dump_file_and_its_sidecar(libs, monkeypa
 def test_https_listens_on_the_container_port_whatever_the_host_port_is(monkeypatch):
     import importlib
 
-    from app import healthcheck, serve
+    from app import env_values, healthcheck, serve
 
-    assert serve.listen_ports({"RC_HTTPS_PORT": "9443", "RC_HTTP_PORT": "9080"}) == (8080, 8443)
-    assert serve.listen_ports({"RC_HTTPS_LISTEN_PORT": "9443"}) == (8080, 9443)
+    assert env_values.listen_ports({"RC_HTTPS_PORT": "9443", "RC_HTTP_PORT": "9080"}) == (8080, 8443)
+    assert env_values.listen_ports({"RC_HTTPS_LISTEN_PORT": "9443"}) == (8080, 9443)
     monkeypatch.setenv("RC_HTTPS_PORT", "9443")  # the deployment .env: the host port, passed in through env_file
     try:
-        assert importlib.reload(healthcheck).HTTPS_PORT == "8443"
+        assert importlib.reload(healthcheck).HTTPS_PORT == 8443
         reloaded = importlib.reload(serve)
         assert reloaded.HTTPS_PORT == 8443 and reloaded.PUBLIC_HTTPS_PORT == 9443
         assert "8443" in reloaded._uvicorn_cmd(True)

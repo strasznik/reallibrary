@@ -238,7 +238,7 @@ export default function Tour({ libraries }: { libraries?: Library[] }) {
             </button>
           )}
           <button type="button" className="btn btn-primary btn-small" onClick={() => (last ? void close("done") : go(index + 1, 1))} data-tour-next>
-            {last ? t("Done") : t("Next")}
+            {last ? t("Done") : t("Next step")}
           </button>
         </div>
       </div>

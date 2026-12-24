@@ -20,23 +20,14 @@ import sys
 import threading
 import time
 
-from . import single_instance, tls
+from . import env_values, single_instance, tls
 from .config import get_config
 
 log = logging.getLogger("reallibrary.serve")
 
 
-def listen_ports(env: "os._Environ[str] | dict[str, str]" = os.environ) -> tuple[int, int]:
-    """(HTTP, HTTPS) ports the app listens on INSIDE the container: 8080/8443, the ones the image exposes.
-    Deliberately not RC_HTTP_PORT / RC_HTTPS_PORT: deployments use those names in their .env for the HOST ports
-    (``"${RC_HTTPS_PORT}:8443"`` with ``env_file: .env``), and listening on the host port inside the container
-    would leave the mapped 8443 dead and lock the user out as soon as HTTPS is on."""
-    return int(env.get("RC_HTTP_LISTEN_PORT", "8080")), int(env.get("RC_HTTPS_LISTEN_PORT", "8443"))
-
-
-HTTP_PORT, HTTPS_PORT = listen_ports()
-# the port browsers reach from outside (like api/admin._public_ports): RC_HTTPS_PORT here means the host port
-PUBLIC_HTTPS_PORT = int(os.environ.get("RC_PUBLIC_HTTPS_PORT", os.environ.get("RC_HTTPS_PORT", str(HTTPS_PORT))))
+HTTP_PORT, HTTPS_PORT = env_values.listen_ports()
+PUBLIC_HTTPS_PORT = env_values.public_ports()[1]  # the port browsers reach from outside
 EARLY_EXIT_SECONDS = 15  # an HTTPS child dying this fast means the certificate did not load
 # How long open requests may still run after a stop: uvicorn waits for all of them before it ends the app, and one
 # download or audio book can last for hours; the running jobs would never be told to step aside. With

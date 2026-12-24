@@ -187,7 +187,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     from .description_language import for_series
 
     if not settings_store.get_setting(db, ON):
-        return "Not run: series descriptions are stopped (Admin → Jobs → Series descriptions)"
+        return "Not run: series descriptions are stopped (Admin → Tools → Series descriptions)"
     lang = settings_store.get_setting(db, "auto_ai_language") or "en"
     chain_settings = settings_store.provider_chain(db, None, lang) if settings_store.enabled_ai_providers(db) else []
     chain = ProviderChain(chain_settings) if chain_settings else None

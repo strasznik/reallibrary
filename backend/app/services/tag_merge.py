@@ -589,7 +589,7 @@ def run_cleanup(db: Session, ctx, provider: str | None, lang: str | None) -> str
         db.commit()
     ctx.update(progress=len(parts))
     return (f"Found {found} groups of duplicate tags in {sum(len(part) for _, part in parts)} tags ({len(parts)} AI calls"
-            + (f", {failed} failed" if failed else "") + ") — review them in Admin → Updates" + chain.summary())
+            + (f", {failed} failed" if failed else "") + ") — review them in Admin → Tools" + chain.summary())
 
 
 def proposal_listing(db: Session) -> list[dict]:

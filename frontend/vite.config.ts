@@ -12,5 +12,8 @@ export default defineConfig({
   build: {
     outDir: "dist",
     chunkSizeWarningLimit: 900,
+    // the licences of the libraries in the bundle, made from what is really in it; the footer links to it
+    // (components/AppFooter.tsx). ".txt": a browser shows it, a ".md" may be downloaded
+    license: { fileName: "third-party-licenses.txt" },
   },
 });

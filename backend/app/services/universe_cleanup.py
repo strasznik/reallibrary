@@ -655,7 +655,7 @@ def run(db: Session, ctx, params: dict) -> str:
             f"{counts['to_genre']} moved to the genres, {counts['dismissed']} suggestions dismissed "
             f"({len(changed)} comics)"
             + (f"; {counts['genres']} genres joined that differed only in case" if counts["genres"] else "")
-            + (f"; {counts['genre_pairs']} genres under several names wait in Admin → Updates"
+            + (f"; {counts['genre_pairs']} genres under several names wait in Admin → Tools"
                if counts["genre_pairs"] else ""))
 
 

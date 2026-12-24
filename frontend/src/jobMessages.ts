@@ -25,11 +25,11 @@ export const JOB_MESSAGE_PATTERNS = [
   "Readable now: {a}, still unreadable: {b}", // read_retry
   "database busy, {a} queued again", // read_retry
   // ComicVine, AI
-  "Stopped: {reason} (found writers for {a} — review them in Admin → Updates)", // fill_creators
-  "Found writers for {a} of {b} — review them in Admin → Updates", // fill_creators
-  "Stopped: {reason} (found {a} descriptions — review them in Admin → Updates)", // fill_descriptions
-  "Found {a} descriptions from {where}, {b} had no text, {c} failed — review them in Admin → Updates", // fill_descriptions
-  "(found {a} descriptions — review them in Admin → Updates)", // fill_descriptions
+  "Stopped: {reason} (found writers for {a} — review them in Admin → Gaps after updates)", // fill_creators
+  "Found writers for {a} of {b} — review them in Admin → Gaps after updates", // fill_creators
+  "Stopped: {reason} (found {a} descriptions — review them in Admin → Gaps after updates)", // fill_descriptions
+  "Found {a} descriptions from {where}, {b} had no text, {c} failed — review them in Admin → Gaps after updates", // fill_descriptions
+  "(found {a} descriptions — review them in Admin → Gaps after updates)", // fill_descriptions
   "Stopped: {reason} (ComicVine + AI {a}, AI {b})", // ai_fill
   "Stopped: {reason} (matched {a})", // metadata
   "Stopped: {reason} (checked {a} series)", // check_new_volumes
@@ -84,7 +84,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "Tags deleted: {a} ({b} comics changed)", // tag_cleanup_apply
   "Tags tidied: {a} merged into universes, {b} kept as your tags, {c} removed from comics, {d} over the limit trimmed, {e} universe tags added, {f} moved to the genres, {g} suggestions dismissed ({h} comics)", // tag_universe_cleanup
   "; {a} genres joined that differed only in case", // tag_universe_cleanup
-  "; {a} genres under several names wait in Admin → Updates", // tag_universe_cleanup
+  "; {a} genres under several names wait in Admin → Tools", // tag_universe_cleanup
   "Tag cleanup taken back ({a} comics)", // tag_universe_undo
   "; the AI step for {a} editions follows (job {b})", // coverage_recalc
   "applied to {a} file(s)", // dump_frame_ai
@@ -268,6 +268,19 @@ export const JOB_MESSAGE_PATTERNS = [
   "Nothing to convert: {name}", // convert_book
   "Backup verified",
   "Created {name}", // backup
+  "Found {a} groups of duplicate tags in {b} tags ({c} AI calls, {d} failed) — review them in Admin → Tools", // tag_cleanup
+  "Found {a} groups of duplicate tags in {b} tags ({c} AI calls) — review them in Admin → Tools", // tag_cleanup
+  "The AI found writers for {a} of {b}, {c} failed — review them in Admin → Gaps after updates", // fill_creators with the AI
+  "The AI found writers for {a} of {b} — review them in Admin → Gaps after updates", // fill_creators with the AI
+  "Plan kept as it was: {reason}", // reading_plan_recalc
+  "Looking for collected issues: {name}", // detect
+  "Accepted as a book of its own, not as a quality version: {reason}", // accept
+  "Waiting for the file to finish copying: {name}", // accept
+  "Unpacked into {name}, but the ZIP could not go to the trash: {reason}", // dump_unzip
+  "Comparing contents: {name}", // duplicates
+  "Reading the series of {name}", // series_report
+  "Tie-ins of {name}: {a} in the library, {b} missing", // plan_tie_ins
+  "series descriptions are stopped (Admin → Tools → Series descriptions)", // series_describe ("Not run: ...")
   "Not run: {reason}",
   "Waiting: {reason}",
   "Failed: {reason}",
@@ -296,7 +309,17 @@ const COMPILED = JOB_MESSAGE_PATTERNS.map((pattern) => {
   return { pattern, names, re: new RegExp(`${lead}${source}`, "g") };
 });
 
-export function jobMessage(message: string, t: Translate): string {
+/** A message stored by an older version names places of the admin panel as they were called then: today's names. */
+const withPlacesOfToday = (message: string) =>
+  message
+    .replace(/(groups of duplicate tags .*review them|genres under several names wait) in Admin → Updates/, "$1 in Admin → Tools")
+    .replace(/Admin → Updates/g, "Admin → Gaps after updates")
+    .replace("Admin → Jobs → Series descriptions", "Admin → Tools → Series descriptions");
+
+/** ``reasonText`` translates a reason inside a message; the app gives api.serverText, which also knows the server
+ *  messages with a path, a name or a code in them (serverMessages.ts). */
+export function jobMessage(stored: string, t: Translate, reasonText: (text: string) => string = (text) => t(text)): string {
+  const message = withPlacesOfToday(stored);
   const whole = t(message);
   if (whole !== message) return whole;
   // placeholders while replacing, so a translated piece is never matched again by a later pattern
@@ -308,7 +331,7 @@ export function jobMessage(message: string, t: Translate): string {
         names.map((n, i) => {
           const v = m[i + 1] as string;
           // a text part holding pieces translated already stays as it is (they are put back below)
-          return [n, isNumberPlaceholder(n) ? Number(v) : v.includes("\u0000") ? v : t(v)];
+          return [n, isNumberPlaceholder(n) ? Number(v) : v.includes("\u0000") ? v : reasonText(v)];
         }),
       );
       done.push(t(pattern, params));
@@ -317,7 +340,7 @@ export function jobMessage(message: string, t: Translate): string {
   }
   // reasons joined with "; " (the failed items of a job, a 409 with several reasons): each part
   // that is a known sentence is translated on its own
-  if (out.includes("; ")) out = out.split("; ").map((part) => (part.includes("\u0000") ? part : t(part))).join("; ");
+  out = out.split("; ").map((part) => (part.includes("\u0000") ? part : reasonText(part))).join("; ");
   // a piece may hold earlier pieces (a text placeholder): put back until none is left
   for (let i = 0; i <= done.length && out.includes("\u0000"); i++) out = out.replace(/\u0000(\d+)\u0000/g, (_, k) => done[Number(k)]);
   return out;

@@ -1270,20 +1270,20 @@ def test_openrouter_migration_compares_the_host():
 
 
 def test_public_http_port_falls_back_to_rc_port(monkeypatch):
-    from app.api import admin
+    from app import env_values
 
     for name in ("RC_PUBLIC_HTTP_PORT", "RC_HTTP_PORT", "RC_PORT", "RC_PUBLIC_HTTPS_PORT", "RC_HTTPS_PORT"):
         monkeypatch.delenv(name, raising=False)
-    assert admin._public_ports() == (8080, 8443)
+    assert env_values.public_ports() == (8080, 8443)
     monkeypatch.setenv("RC_PORT", "9000")
-    assert admin._public_ports() == (9000, 8443)
+    assert env_values.public_ports() == (9000, 8443)
     monkeypatch.setenv("RC_PUBLIC_HTTP_PORT", "")  # an empty .env line: not set
-    assert admin._public_ports() == (9000, 8443)
+    assert env_values.public_ports() == (9000, 8443)
     monkeypatch.setenv("RC_HTTP_PORT", "9080")
-    assert admin._public_ports() == (9080, 8443)
+    assert env_values.public_ports() == (9080, 8443)
     monkeypatch.setenv("RC_PUBLIC_HTTP_PORT", "80")
     monkeypatch.setenv("RC_HTTPS_PORT", "9443")
-    assert admin._public_ports() == (80, 9443)
+    assert env_values.public_ports() == (80, 9443)
 
 
 def test_admin_library_path_with_unknown_user_or_nul_is_refused():
@@ -1328,17 +1328,39 @@ result["bad_kind_vote"] = r.status_code
 with session_scope() as db:
     result["default_kind_vote"] = settings_store.get_setting(db, "ai_kind_vote")
 r = client.post("/api/setup/finish", json=finish_body(ai_providers=[provider],
+                sources=sources | {"auto_ai_fill": "yes"}), headers=H)
+result["bad_fill"] = r.status_code
+r = client.post("/api/setup/finish", json=finish_body(ai_providers=[provider],
                 sources=sources | {"ai_kind_vote": "click"}), headers=H)
 result["finish"] = [r.status_code, r.text[:300]]
 with session_scope() as db:
     result["settings"] = {k: settings_store.get_setting(db, k) for k in ("auto_ai_fill", "auto_ai_publishers",
         "auto_ai_run_check", "ai_kind_vote")}
 ''')
+    assert out["bad_fill"] == 400
     assert out["bad_kind_vote"] == 400 and out["default_kind_vote"] == "unsure"  # 1.4: "when unsure" by default
     assert out["finish"][0] == 200, out["finish"]
     assert out["settings"] == {"auto_ai_fill": True, "auto_ai_publishers": True, "auto_ai_run_check": True,
                                "ai_kind_vote": "click"}
 
+
+
+def test_the_ai_fills_new_items_only_as_the_wizard_was_told(tmp_path):
+    """The tick "Fill in what is missing in new items by itself"; the AI's proposals (publishers and runs in the Dump)
+    are not part of it. Without a provider the answer does not count: the automatic work is off."""
+    for provided, answer, stored in ((True, False, False), (True, True, True), (False, True, False)):
+        out = run_fresh(tmp_path / f"{provided}-{answer}", FINISH + r'''
+client.post("/api/setup/account", json={"username": "admin", "password": "password123"}, headers=H)
+provider = {"kind": "local", "label": "Local model", "model": "zz-model", "base_url": "http://127.0.0.1:9/v1",
+            "enabled": True}
+r = client.post("/api/setup/finish", json=finish_body(ai_providers=[provider] if PROVIDED else [],
+                sources={"comicvine_auto": False, "auto_ai_fill": ANSWER}), headers=H)
+result["finish"] = [r.status_code, r.text[:300]]
+with session_scope() as db:
+    result["settings"] = [settings_store.get_setting(db, k) for k in ("auto_ai_fill", "auto_ai_publishers")]
+'''.replace("PROVIDED", str(provided)).replace("ANSWER", str(answer)))
+        assert out["finish"][0] == 200, out["finish"]
+        assert out["settings"] == [stored, provided]
 
 
 def test_refused_finish_keeps_dangling_link(tmp_path):
