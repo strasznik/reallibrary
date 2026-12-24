@@ -105,16 +105,30 @@ def settle_collected(comic: Comic, library: Library | None) -> None:
         comic.collected_status = "na"
 
 
-def get_or_create_publisher(db: Session, name: str | None) -> Publisher | None:
-    if not name:
-        return None
+def hold_writes(db: Session) -> None:
+    """Takes the database's write lock without writing: nobody else adds a row between a look made after it and the
+    insert that follows. Two saves (requests, the lanes of the jobs) that bring the same new name at one moment: the
+    second waits here and finds the row of the first."""
+    db.connection().exec_driver_sql("DELETE FROM tags WHERE 0")
+
+
+def _publisher(db: Session, name: str) -> Publisher | None:
     pub = db.scalar(select(Publisher).where(Publisher.name == name))
     if pub is None:
         # fold case/punctuation variants ("DC Comics" vs "DC comics")
         key = series_key(name)
-        for candidate in db.scalars(select(Publisher)):
-            if series_key(candidate.name) == key:
-                return candidate
+        pub = next((p for p in db.scalars(select(Publisher)) if series_key(p.name) == key), None)
+    return pub
+
+
+def get_or_create_publisher(db: Session, name: str | None) -> Publisher | None:
+    if not name:
+        return None
+    pub = _publisher(db, name)
+    if pub is None:
+        hold_writes(db)
+        pub = _publisher(db, name)
+    if pub is None:
         pub = Publisher(name=name)
         db.add(pub)
         db.flush()
@@ -153,7 +167,11 @@ def get_or_create_tag(db: Session, kind: str, name: str, cv_id: int | None = Non
         other = db.scalar(select(Tag).where(Tag.kind == kind, Tag.name == clean))
         if other is None or not (other.cv_id and cv_id and other.cv_id != cv_id):
             name = clean
-    tag = db.scalar(select(Tag).where(Tag.kind == kind, Tag.name == name))
+    named = select(Tag).where(Tag.kind == kind, Tag.name == name)
+    tag = db.scalar(named)
+    if tag is None:
+        hold_writes(db)
+        tag = db.scalar(named)
     if tag is None:
         tag = Tag(kind=kind, name=name, cv_id=cv_id)
         db.add(tag)
@@ -1191,8 +1209,12 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
         series = _named_series(db, library, name, current)
     if series is None:
         start = start or run_start_year(db, comic)
-        taken = set(db.scalars(select(Series.key).where(Series.library_id == library.id,
-                                                        or_(Series.key == key, Series.key.like(key + "@%")))))
+        keys = select(Series.key).where(Series.library_id == library.id,
+                                        or_(Series.key == key, Series.key.like(key + "@%")))
+        taken = set(db.scalars(keys))
+        hold_writes(db)
+        if set(db.scalars(keys)) != taken:  # another save made a series of this name meanwhile: decide with it
+            return _assign_series(db, comic, library, manual, one_book=one_book, target=target, back=back)
         new_key = key if key not in taken else f"{key}@{start or 'x'}"
         if target is not None and target[0] in ("own_year", "owner_own_year") and not manual:
             from .organizer import own_excluded, own_series
