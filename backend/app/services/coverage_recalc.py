@@ -333,10 +333,14 @@ def run(ctx, params: dict) -> str:
         ai_on = _chain(db, lang) is not None
         cv = _Cv(s)
         counts: Counter = Counter()
-        for_ai: list[int] = []
+        for_ai: list[int] = list(params.get("for_ai") or [])  # of the run before a stop
         db.commit()
         for i, cid in enumerate(ids):
-            jobs.yield_point(ctx, ids[i:], db)  # tier 2 never steps aside; kept for the rules of the lane
+            try:  # tier 2: only when the app stops
+                jobs.yield_point(ctx, ids[i:], db, done={**{k: counts[k] for k in COUNTS}, "editions": i})
+            except jobs.JobYielded as exc:
+                exc.params["for_ai"] = for_ai
+                raise
             comic = db.get(Comic, cid)
             if comic is None or not jobs._fresh(db, comic) or not wanted(comic, redo):
                 continue  # gone, or a user edited its list meanwhile
@@ -348,12 +352,16 @@ def run(ctx, params: dict) -> str:
             seen: list[str] = []
             # the indicia (never a file the app could not read before: unreadable.readable())
             if comic.error is None and comic.read_stamp is None and not comic.read_pending:
+                if not jobs.file_there(ctx, db, comic):
+                    continue  # its disk is away: nothing is said about it, and no AI is paid instead of the indicia
                 try:
                     ranges, sentence, source = find_in_file(
                         Path(comic.path), page_names(comic), comic.page_count, s["ocr_langs"],
                         bool(s["ocr_enabled"]), seen, own=own_name(comic))
                 except Exception as exc:  # noqa: BLE001 - one file; the other sources may still know it
                     error, ranges, sentence, source = exc, [], None, None
+                    if not jobs.file_there(ctx, db, comic, exc):
+                        continue
                 if ranges:
                     found = (source or "ocr", ranges, sentence, None)
             if found is None and ai_on:
@@ -365,12 +373,13 @@ def run(ctx, params: dict) -> str:
             if error is not None:
                 log.warning("Coverage: reading %s failed: %s", comic.path, error)
         ctx.update(progress=len(ids))
-        ai_job = None
+        n = jobs.tally(ctx, **{k: counts[k] for k in COUNTS}, editions=len(ids))
+        counts, ai_job = Counter({k: n[k] for k in COUNTS}), None
         series = db.get(Series, series_id)
         if series is not None:  # stored before phase 2 is queued: its counts join this summary when it ends
             series.coverage_recalc_json = json.dumps({
                 "at": utcnow().isoformat() + "Z", "job_id": getattr(ctx, "job_id", None), "redo": redo,
-                "editions": len(ids), **{k: counts[k] for k in COUNTS}, "comicvine_on": comicvine_on(s),
+                "editions": n["editions"], **{k: counts[k] for k in COUNTS}, "comicvine_on": comicvine_on(s),
                 "ai_pending": len(for_ai), "ai_job_id": None,
             })
         db.commit()

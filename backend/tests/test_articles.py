@@ -538,3 +538,27 @@ def test_redirect_stubs_are_recognised():
     assert ah.redirect_stub("<html><head><script>window.location.href = '/next';</script></head>"
                             "<body>Redirecting to: /next</body></html>")
     assert ah.redirect_stub(PAGE) is None
+
+
+def test_a_stop_comes_between_two_dropped_files(lib, monkeypatch):
+    """A stop of the app cut the job in the middle of a file and ended it as "interrupted"."""
+    from app import jobs
+    from app.models import Job
+
+    paths = [lib / "Inbox" / f"Harbour note {n}.md" for n in (1, 2, 3)]
+    for n, path in enumerate(paths):
+        path.write_text(f"# Harbour note {n}\n\nThe tide came in {n} hours late.\n", encoding="utf-8")
+        _aged(path)
+    stop = [True]
+    monkeypatch.setattr(jobs.JobContext, "should_yield",
+                        lambda _ctx: stop[0] and sum(p.exists() for p in paths) == 2)
+    job_id = jobs.enqueue("article_import", {"paths": [str(p) for p in paths]}, dedupe=False)
+    jobs._run(job_id)
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        assert job.status == "queued" and json.loads(job.params_json)[jobs.REST_IDS] == [str(p) for p in paths[1:]]
+    stop[0] = False
+    jobs._run(job_id)
+    with session_scope() as db:
+        assert db.get(Job, job_id).message == "Articles saved: 3, failed: 0"
+    assert not any(p.exists() for p in paths)

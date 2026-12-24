@@ -15,7 +15,7 @@ from app.locks import DUMP_LOCK
 from app.models import Comic, Job, Library, OrganizeItem, User
 from app.services import organizer
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
 
 H = {"X-Requested-With": "RealLibrary"}
@@ -29,8 +29,12 @@ def _drain() -> None:
 
 @pytest.fixture(autouse=True)
 def _clean_queues():
-    """Other tests leave job ids in the in-memory queues (no worker runs in tests): never run them here."""
+    """Other tests leave job ids in the in-memory queues (no worker runs in tests): never run them here. Their waiting
+    rows of the kinds that merge are over too: a job of these tests would join one of them."""
     _drain()
+    with session_scope() as db:
+        db.execute(update(Job).where(Job.status == "queued", Job.type.in_(("write_comicinfo", "dump_apply")))
+                   .values(status="done"))
     jobs._follow_up_due = None
     jobs._follow_up_accepted = set()
     yield

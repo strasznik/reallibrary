@@ -1,11 +1,15 @@
 """0.62: on the Tags page a tag can be renamed (a typo fixed, through the logged merge with Undo) and several
 ticked tags deleted at once (one cleanup job, each like the single delete). Made-up names only."""
 
+import json
+from contextlib import contextmanager
+
 from sqlalchemy import select
 
+from app import jobs, locks
 from app.db import session_scope
 from app.jobs import JobContext
-from app.models import Comic, IgnoredTag, Tag
+from app.models import Comic, IgnoredTag, Job, Tag
 from app.services import tag_merge, tags
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
 
@@ -84,3 +88,45 @@ def test_delete_many_takes_an_older_queued_job(libs):  # noqa: F811
                                                  {"name": "Zqmerge", "action": "merge", "target": "X"}]})
         db.commit()
         assert {t.name for t in db.get(Comic, cid).tags if t.name.startswith("Zq")} == {"Zqmerge"}
+
+
+def test_delete_many_goes_on_after_a_stop_and_lets_an_accept_in_between(libs, monkeypatch):  # noqa: F811
+    """A stop of the app ended it as "interrupted" (a retry then said "This tag is gone" for each name it had deleted),
+    and the sidecars of all comics of a tag were written in one hold of the Dump lock."""
+    folder = libs / "Comics" / "Zq Portions"
+    with session_scope() as db:
+        rows = [import_file(db, make_cbz(folder / f"Zq Portions 00{n}.cbz")) for n in (1, 2, 3)]
+        for c in rows:
+            c.tags += [_tag(db, "tag", "Zqwide"), _tag(db, "tag", "Zqnext")]
+        db.commit()
+        ids = {c.id for c in rows}
+    holds: list[int] = []
+    hold, write = locks.background_hold, tags.write_sidecars
+
+    @contextmanager
+    def counted():
+        with hold():
+            holds.append(0)
+            yield
+
+    def written(db, comics):
+        holds[-1] += len(comics)
+        write(db, comics)
+
+    monkeypatch.setattr(locks, "background_hold", counted)
+    monkeypatch.setattr(tags, "write_sidecars", written)
+    monkeypatch.setattr(tags, "PORTION", 2, raising=False)
+    monkeypatch.setattr(JobContext, "should_yield", lambda _ctx: bool(holds) and not again)
+    again = False
+    job_id = jobs.enqueue("tag_cleanup_apply", {"names": ["Zqwide", "Zqnext"]}, dedupe=False, by_owner=True)
+    jobs._run(job_id)
+    with session_scope() as db:
+        assert db.get(Job, job_id).status == "queued"
+        assert json.loads(db.get(Job, job_id).params_json)[jobs.REST_IDS] == ["Zqnext"]
+    assert max(holds) == 2 and sum(holds) == 3
+    again = True
+    jobs._run(job_id)
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        assert job.status == "done" and job.message == "Tags deleted: 2 (6 comics changed)"
+        assert not {t.name for i in ids for t in db.get(Comic, i).tags} & {"Zqwide", "Zqnext"}

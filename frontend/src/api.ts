@@ -2085,7 +2085,7 @@ export interface AudiobookDetail extends AudiobookSummary {
 }
 
 export interface AudiobookWebCover {
-  state: "found" | "miss" | "no_auto" | null;
+  state: "found" | "miss" | "not_saved" | "no_auto" | null;
   source: "book" | "itunes" | "openlibrary" | "google" | null;
   file: string | null;
   at: string | null;

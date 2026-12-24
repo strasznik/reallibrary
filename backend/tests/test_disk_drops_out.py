@@ -3,6 +3,7 @@ same job does them once the disk is back, and the job's message says what was le
 failed item. Made-up names only."""
 
 import json
+from pathlib import Path
 
 import pytest
 from sqlalchemy import delete, select
@@ -10,7 +11,7 @@ from sqlalchemy import delete, select
 from app import jobs
 from app.db import session_scope
 from app.models import Comic, Job
-from app.services import books, language, previews, unreadable
+from app.services import books, language, library_disk, previews, unreadable
 from tests.test_epub_creator_roles import _epub
 from tests.test_library_disk import shelf  # noqa: F401 (fixture)
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
@@ -154,3 +155,26 @@ def test_an_e_book_that_is_not_there_is_not_unreadable(tmp_path, name, read):
     with pytest.raises(books.BookError) as broken:
         read(tmp_path / name)
     assert unreadable.is_read_error(broken.value)
+
+
+@pytest.mark.parametrize("job", ["convert_cbz", "write_comicinfo"])
+def test_a_rewrite_names_the_disk_that_is_away(shelf, monkeypatch, job):  # noqa: F811
+    """What the user asked for stays in the list of failed items, where "Retry" does it; the reason is the disk, asked
+    once per run. A single file that is gone says so."""
+    s = shelf(f"Rewrite {job}", files=3)
+    with session_scope() as db:
+        comics = db.scalars(select(Comic).where(Comic.library_id == s.id)).all()
+        ids = [c.id for c in comics]
+        if job == "convert_cbz":
+            for comic in comics:
+                comic.file_ext = ".cbr"
+    asked, real = [], library_disk.away
+    monkeypatch.setattr(library_disk, "away", lambda *a: asked.append(1) or real(*a))
+    s.unmount()
+    _row, failed = _run(job, ids)
+    assert [f["id"] for f in failed] == ids and {f["error"] for f in failed} == {library_disk.REASON} and len(asked) == 1
+    s.mount()
+    with session_scope() as db:
+        (gone := Path(db.get(Comic, ids[0]).path)).rename(gone.with_suffix(".away"))
+    _row, failed = _run(job, ids)
+    assert failed == [{"id": ids[0], "error": jobs.FILE_NOT_THERE}]

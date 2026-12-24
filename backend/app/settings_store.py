@@ -254,6 +254,7 @@ def _defaults() -> dict[str, Any]:
         # folder for extracted comics chosen in the admin panel ("" = RC_READER_CACHE_DIR or <data>/cache)
         "reader_cache_path": "",
         "_reader_cache_marked": "",  # the folder last marked as reader cache (see services/reader_cache.py)
+        "_reader_cache_left": [],  # folders an earlier move still has old working copies in (jobs._move_reader_cache)
         # folder for covers and page previews chosen in the admin panel ("" = RC_THUMBS_DIR or <data>/cache)
         "thumbs_path": "",
         "_thumbs_marked": "",  # the folder last marked as thumbnails folder

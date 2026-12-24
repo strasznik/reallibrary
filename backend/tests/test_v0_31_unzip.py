@@ -14,7 +14,7 @@ from sqlalchemy import select, update
 
 from app import jobs
 from app.db import session_scope
-from app.models import Comic, Library, OrganizeItem, TrashItem
+from app.models import Comic, Job, Library, OrganizeItem, TrashItem
 from app.services import scanner, trash, unzip
 from tests.test_trash_and_dump import import_file, libs  # noqa: F401 (fixture)
 
@@ -360,3 +360,21 @@ def test_a_failed_commit_never_leaves_the_zip_in_the_trash_without_its_item(libs
     with session_scope() as db:  # out of the Dump list of the later test files (they count unproposed files)
         for c in db.scalars(select(Comic).where(Comic.path.like(f"{_dump(libs)}/Commit Pack%"))):
             c.missing = True
+
+
+def test_a_stop_between_two_zips_leaves_the_second_for_the_next_start(libs, monkeypatch):  # noqa: F811
+    """The files of the first are scanned at once, and the job goes on with the second after the restart."""
+    ids = [_scan(_zip(_dump(libs) / f"Stopped {n}.zip", {f"Stop {n} 001.cbz": _cbz_bytes(f"st{n}")})) for n in (1, 2)]
+    asked: list[tuple[str, dict]] = []
+    job_id = jobs.enqueue("dump_unzip", {"comic_ids": ids}, dedupe=False)
+    monkeypatch.setattr(jobs, "enqueue", lambda job_type, params=None, **kw: asked.append((job_type, params)) or 0)
+    monkeypatch.setattr(jobs.JobContext, "should_yield", lambda _ctx: (_dump(libs) / "Stopped 1").is_dir()
+                        and not asked)
+    jobs._run(job_id)
+    assert not (_dump(libs) / "Stopped 2").exists()
+    assert [(kind, [Path(p).name for p in params["paths"]]) for kind, params in asked] \
+        == [("scan_paths", ["Stop 1 001.cbz"])]
+    jobs._run(job_id)
+    with session_scope() as db:
+        assert db.get(Job, job_id).message == "Unpacked: 2"
+    assert (_dump(libs) / "Stopped 2" / "Stop 2 001.cbz").is_file()

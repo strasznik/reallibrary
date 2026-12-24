@@ -833,6 +833,7 @@ def download(db: Session, v: WatchVideo, ctx=None, *, should_stop=None) -> Watch
     stage = None
     target = None
     try:
+        library_disk.require(db, library)
         info = fetch_info(v.video_id, v.quality, should_stop=should_stop, work=work)
         _metadata(v, info)
         db.commit()
@@ -917,8 +918,8 @@ def download(db: Session, v: WatchVideo, ctx=None, *, should_stop=None) -> Watch
         elif isinstance(exc, vy.Stopped):
             v.status, v.error = "stopped", (jobs.STOPPED_BY_OWNER if jobs.stop_requested(ctx) else INTERRUPTED)
         else:
-            v.status, v.error = "failed", (str(exc)[:500] if isinstance(exc, (WatchError, vy.YoutubeError))
-                                           else "Download failed: see the log")
+            told = isinstance(exc, (WatchError, vy.YoutubeError, library_disk.LibraryAway))
+            v.status, v.error = "failed", str(exc)[:500] if told else "Download failed: see the log"
         v.updated_at = utcnow()
         db.commit()
         raise
@@ -986,7 +987,7 @@ def run_download(db: Session, ctx, params: dict) -> str:
     except vy.Stopped:
         jobs.check_stop(ctx)
         raise jobs.JobStopped(INTERRUPTED) from None
-    except (WatchError, vy.YoutubeError) as exc:
+    except (WatchError, vy.YoutubeError, library_disk.LibraryAway) as exc:
         log.warning("YouTube video %s not downloaded: %s", v.video_id, exc)
         raise jobs.JobRefused(str(exc)) from None
     log.info("YouTube section: downloaded %s (%s, %dp, %.1f MB)", v.video_id, v.title, v.height, v.file_size / MB)
@@ -1515,15 +1516,20 @@ def summarise(settings: dict, v: WatchVideo, text: str, prompt: str, language: s
 
 
 def store_summary(db: Session, v: WatchVideo, text: str, prompt: str, language: str) -> None:
-    """The summary into the row and ``summary.md`` in the video's folder (with ``watch.json``). Commits."""
+    """The summary into the row and ``summary.md`` in the video's folder (with ``watch.json``). Commits: the row first,
+    so an answer that was paid for is not lost with a folder that cannot be written to."""
     from .atomic import write_bytes
 
     v.summary_md, v.summary_prompt, v.summary_lang, v.summary_at = text, prompt, language[:8], utcnow()
-    if v.path and Path(v.path).is_dir():
-        write_bytes(Path(v.path) / SUMMARY_NAME, text.encode("utf-8"))
-        write_back(v)
     v.updated_at = utcnow()
     db.commit()
+    if v.path and Path(v.path).is_dir():
+        try:
+            write_bytes(Path(v.path) / SUMMARY_NAME, text.encode("utf-8"))
+            write_back(v)
+        except OSError as exc:
+            log.warning("YouTube video %s: its summary is kept, but not in the video's folder: %s", v.id, exc)
+        db.commit()
 
 
 def summary_markdown(v: WatchVideo) -> str:
@@ -1544,6 +1550,8 @@ def run_summary(db: Session, ctx, params: dict) -> str:
     prompt = str(params.get("prompt") or "").strip()[:MAX_PROMPT] or DEFAULT_PROMPT
     language = str(params.get("language") or "en")[:8]
     text, _sub = transcript_of(v)
+    if not text and not Path(v.path or "").is_dir():
+        raise jobs.JobRefused(library_disk.why_gone(db, v.library, GONE))
     if not text:
         raise jobs.JobRefused(NO_TRANSCRIPT)
     chain = provider_chain(db, params.get("provider"), "pl" if language == "pl" else "en")

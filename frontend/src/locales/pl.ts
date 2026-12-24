@@ -4903,6 +4903,8 @@ export const pl: Record<string, string> = {
   "Cover found online: {source} ({file})": "Okładka znaleziona w internecie: {source} ({file})",
   "No matching cover was found online; use \"Find a cover online\" to search again": "W internecie nie znaleziono pasującej okładki; kliknij \"Znajdź okładkę w internecie\", aby szukać ponownie",
   "The online cover was removed: it is not looked up automatically again": "Okładka z internetu została usunięta: nie będzie już szukana automatycznie",
+  "No cover could be put next to the audiobook: its folder cannot be written to, or a picture is there that cannot be shown. It is tried again after a day":
+    "Nie udało się zapisać okładki obok audiobooka: do jego folderu nie można zapisywać albo leży tam obrazek, którego nie da się pokazać. Kolejna próba za dzień",
   "This audiobook has a cover already": "Ten audiobook ma już okładkę",
   "Not looked up:": "Nie wyszukano:",
   "no playable audio": "brak dźwięku do odtworzenia",

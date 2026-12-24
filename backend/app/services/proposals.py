@@ -97,59 +97,76 @@ def apply(db: Session, ids: list[int], ctx=None) -> dict:
     """Writes the chosen proposals into their comics (+ sidecar). A description written by hand meanwhile
     (summary locked) is never replaced: that proposal is marked rejected and counted as skipped.
     Only pending rows are touched, so running it again (a retried job) skips what is done. With a job
-    context ``ctx`` it reports progress per comic and records a failing comic with ``ctx.fail_item`` (the
-    proposal id; the row stays pending) instead of raising."""
+    context ``ctx`` it reports progress per comic, steps aside between two of them and records a failing comic with
+    ``ctx.fail_item`` (the proposal id; the row stays pending) instead of raising. Each proposal and its comic are read
+    when their turn comes: one decided, edited or written over by hand while the job runs counts as it is then."""
+    from .. import jobs
+
     applied = skipped = failed = 0
-    rows = db.scalars(_pending().where(Proposal.id.in_(ids or [])).order_by(Proposal.id)).all()
+    todo = list(db.scalars(_pending().with_only_columns(Proposal.id).where(Proposal.id.in_(ids or []))
+                           .order_by(Proposal.id)))
     if ctx is not None:
-        ctx.update(progress=0, total=len(rows))
-    for i, p in enumerate(rows):
-        comic, payload, pid = p.comic, json.loads(p.payload_json), p.id
-        edited = bool(payload.pop("_edited", False))  # the admin's own version: applied as a hand edit
-        name = comic.file_name
-        if ctx is not None:
-            ctx.update(progress=i, message=name)
+        ctx.update(progress=0, total=len(todo))
+    for i, pid in enumerate(todo):
+        if ctx is None:
+            applied, skipped = (applied + 1, skipped) if _apply(db, pid) else (applied, skipped + 1)
+            continue
+        jobs.yield_point(ctx, todo[i:], db, done={"applied": applied, "skipped": skipped, "failed": failed})
+        p = db.get(Proposal, pid)
+        if p is None or not jobs._fresh(db, p) or p.status != "pending":
+            continue  # decided meanwhile
+        name = p.comic.file_name
+        ctx.update(progress=i, message=name)
         try:
-            if p.kind == "description":
-                text = (payload.get("text") or "").strip()
-                if not text or ("summary" in locked_fields(comic) and not edited):
-                    p.status, p.decided_at = "rejected", utcnow()
-                    db.commit()
-                    skipped += 1
+            with jobs.dump_guard(db, p.comic):
+                if not jobs._fresh(db, p) or p.status != "pending" or not jobs._fresh(db, p.comic):
                     continue
-                comic.summary = text  # not locked: a hand edit or a better ComicVine match can still replace it
-                if edited:
-                    lock(comic, "summary")
-            elif p.kind == "creators":
-                if "creators" in locked_fields(comic) and not edited:
-                    p.status, p.decided_at = "rejected", utcnow()  # the names were set by hand meanwhile
-                    db.commit()
-                    skipped += 1
-                    continue
-                merged = json.loads(comic.creators_json or "{}")
-                for role, names in (payload or {}).items():
-                    # an edited list is the final one for its role; a found one only adds names
-                    merged[role] = list(names) if edited else list(dict.fromkeys((merged.get(role) or []) + list(names)))
-                comic.creators_json = json.dumps(merged, ensure_ascii=False)
-                if edited:
-                    lock(comic, "creators")
-            p.status, p.decided_at = "applied", utcnow()
-            db.flush()
-            save_sidecar(db, comic)
-            db.commit()  # the sidecar is written: keep the row in step even if a later one fails
-        except Exception as exc:
-            if ctx is None:
-                raise
-            db.rollback()  # this comic stays as it was, its proposal stays pending for a retry
+                done = _apply(db, pid)
+        except Exception as exc:  # noqa: BLE001 - this comic stays as it was, its proposal stays pending for a retry
+            db.rollback()
             ctx.fail_item(pid, f"{name}: {exc}")
             failed += 1
             continue
-        applied += 1
+        applied += done
+        skipped += not done
     db.commit()
     if ctx is not None:
-        ctx.update(progress=len(rows))
-    out = {"applied": applied, "skipped": skipped}
-    return out | {"failed": failed} if failed else out
+        ctx.update(progress=len(todo))
+    out = jobs.tally(ctx, applied=applied, skipped=skipped, failed=failed)
+    return out if out["failed"] else {"applied": out["applied"], "skipped": out["skipped"]}
+
+
+def _apply(db: Session, proposal_id: int) -> bool:
+    """One pending proposal; False: the value was set by hand meanwhile, the proposal is rejected. Commits."""
+    p = db.get(Proposal, proposal_id)
+    comic, payload = p.comic, json.loads(p.payload_json)
+    edited = bool(payload.pop("_edited", False))  # the admin's own version: applied as a hand edit
+    if p.kind == "description":
+        text = (payload.get("text") or "").strip()
+        if not text or ("summary" in locked_fields(comic) and not edited):
+            p.status, p.decided_at = "rejected", utcnow()
+            db.commit()
+            return False
+        comic.summary = text  # not locked: a hand edit or a better ComicVine match can still replace it
+        if edited:
+            lock(comic, "summary")
+    elif p.kind == "creators":
+        if "creators" in locked_fields(comic) and not edited:
+            p.status, p.decided_at = "rejected", utcnow()  # the names were set by hand meanwhile
+            db.commit()
+            return False
+        merged = json.loads(comic.creators_json or "{}")
+        for role, names in (payload or {}).items():
+            # an edited list is the final one for its role; a found one only adds names
+            merged[role] = list(names) if edited else list(dict.fromkeys((merged.get(role) or []) + list(names)))
+        comic.creators_json = json.dumps(merged, ensure_ascii=False)
+        if edited:
+            lock(comic, "creators")
+    p.status, p.decided_at = "applied", utcnow()
+    db.flush()
+    save_sidecar(db, comic)
+    db.commit()  # the sidecar is written: keep the row in step even if a later one fails
+    return True
 
 
 def reject(db: Session, ids: list[int]) -> dict:

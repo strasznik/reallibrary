@@ -140,7 +140,8 @@ def test_badges_match_the_lists(libs):  # noqa: F811
 def test_tag_suggestions_no_query_per_suggestion(libs):  # noqa: F811
     with session_scope() as db:
         user = _admin(db)
-        comics = list(db.scalars(select(Comic).where(Comic.missing.is_(False)).limit(6)))
+        # with a series each: the one query for all of their series is among the few too
+        comics = list(db.scalars(select(Comic).where(Comic.missing.is_(False), Comic.series_id.is_not(None)).limit(6)))
         assert len(comics) >= 4
 
         def count() -> int:

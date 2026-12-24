@@ -168,8 +168,9 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     written = unknown = failed = 0
 
     def summary() -> str:
-        return (f"Author notes: {written} written, {unknown} the AI did not know"
-                + (f", {failed} failed" if failed else "") + f" (of {len(ids)})" + chain.summary())
+        n = jobs.tally(ctx, written=written, unknown=unknown, failed=failed, items=len(ids))  # all runs together
+        return (f"Author notes: {n['written']} written, {n['unknown']} the AI did not know"
+                + (f", {n['failed']} failed" if n["failed"] else "") + f" (of {n['items']})" + chain.summary())
 
     for i, aid in enumerate(ids):
         if not owner:
@@ -177,7 +178,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
                 db.commit()
                 jobs.enqueue(JOB)
                 return f"{jobs.PAUSED_BACKGROUND}. {summary()}"
-            jobs.yield_point(ctx, ids[i:], db, done={"written": written, "unknown": unknown})
+            jobs.yield_point(ctx, ids[i:], db, done={"written": written, "unknown": unknown, "failed": failed,
+                                                         "items": i})
             if used_today(db) >= daily_cap(db):
                 return f"Waiting: today's {daily_cap(db)} author notes are written; it continues tomorrow. {summary()}"
         author = db.get(Author, aid)

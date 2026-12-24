@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app import jobs, settings_store
 from app.db import session_scope
 from app.models import Comic, Library, Series
-from app.services import collected, comicvine, coverage_recalc
+from app.services import collected, comicvine, coverage_recalc, library_disk
 from app.services.collected import IssueRange
 from app.services.library import lock
 from tests.test_comicvine_ban import ok
@@ -512,3 +512,50 @@ def test_background_ai_jobs_step_aside_for_the_ai_step():
 
     assert "coverage_recalc_ai" in fill_after_ban.YIELD_TO and "coverage_recalc_ai" in dump_publishers.AI_STEP_JOBS
     assert "ai_fill" not in dump_publishers.OWNER_AI_JOBS  # the AI step does not wait for the automatic fill
+
+
+def _run_job(params: dict) -> jobs.Job:
+    job_id = jobs.enqueue("coverage_recalc", params, dedupe=False, by_owner=True)
+    jobs._run(job_id)
+    return _row(job_id)
+
+
+def _row(job_id: int) -> jobs.Job:
+    with session_scope() as db:
+        job = db.get(jobs.Job, job_id)
+        db.expunge(job)
+        return job
+
+
+def test_a_stop_in_the_middle_loses_no_edition(setup, libs, monkeypatch):  # noqa: F811
+    """The editions the indicia left without a list before the stop were never handed to the AI, and the result counted
+    only those after it."""
+    series_id, ids = _series(libs, "Quasar Halt", {f"Quasar Halt v0{n}.cbz": {} for n in (1, 2, 3)})
+    setup["ocr"] = {f"Quasar Halt v0{n}.cbz": [IssueRange(None, n, n)] for n in (2, 3)}
+    monkeypatch.setattr(jobs.JobContext, "should_yield", lambda _ctx: len(setup["asked"]) == 2)
+    job = _run_job({"series_id": series_id})
+    assert job.status == "queued" and len(setup["asked"]) == 2
+    setup["asked"].append("started again")
+    jobs._run(job.id)
+    message = _row(job.id).message
+    assert message.startswith("2 editions got a list: OCR 2,") and "the AI step for 1 editions follows" in message
+    ai_job = _queued_ai_step(series_id)
+    assert json.loads(ai_job.params_json)["comic_ids"] == [ids["Quasar Halt v01.cbz"]]
+    with session_scope() as db:
+        last = coverage_recalc.last_run(db.get(Series, series_id))
+        assert (last["editions"], last["ocr"], last["ai_pending"]) == (3, 2, 1)
+    _done(ai_job.id)
+
+
+def test_a_disk_that_is_away_is_not_paid_for(setup, libs, monkeypatch):  # noqa: F811
+    """With the library's disk away every edition went to the AI, as if its indicia had told nothing."""
+    series_id, ids = _series(libs, "Quasar Away", {"Quasar Away v01.cbz": {}, "Quasar Away v02.cbz": {}})
+    with session_scope() as db:
+        for comic in db.scalars(select(Comic).where(Comic.id.in_(ids.values()))):
+            comic.path = comic.path.replace("Quasar Away v0", "Quasar Gone v0")
+    monkeypatch.setattr(library_disk, "away", lambda *_a: True)
+    message = _run_job({"series_id": series_id}).message
+    assert setup["asked"] == [] and _queued_ai_step(series_id) is None
+    assert "Comics" in message and message.startswith("0 editions got a list")
+    with session_scope() as db:
+        assert {db.get(Comic, i).collected_status for i in ids.values()} == {"pending"}

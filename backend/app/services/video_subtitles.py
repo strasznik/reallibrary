@@ -128,9 +128,15 @@ PROBE_TIMEOUT = 60.0
 
 # tests replace these (an httpx.MockTransport; a fake resolver)
 _transport = None
-# 0.90: set when the job gave up waiting for a helper thread (the user's "Stop", an app stop): its ffmpeg is killed
-# and the Whisper request is not sent (one media job at a time: one event)
-_cancel = threading.Event()
+# of a helper thread (``_call``): its ``cancel`` event is set when the job gave up waiting for it (the user's "Stop", an
+# app stop): its ffmpeg is killed and the Whisper request is not sent. One per call: the next job may start before the
+# thread has looked
+_helper = threading.local()
+
+
+def _given_up() -> bool:
+    cancel = getattr(_helper, "cancel", None)
+    return cancel is not None and cancel.is_set()
 
 
 def _resolve(host: str) -> list[str]:
@@ -324,6 +330,21 @@ def clear_audio_dir() -> int:
     return n
 
 
+def _ffmpeg(cmd: list[str], timeout: float) -> tuple[int, bytes]:
+    """(exit code, error output) of an ffmpeg run; killed at ``timeout`` or once the job gave up (WhisperError)."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            _out, err = proc.communicate(timeout=1.0)
+            return proc.returncode, err or b""
+        except subprocess.TimeoutExpired:
+            if _given_up() or time.monotonic() > deadline:
+                proc.kill()
+                proc.communicate()
+                raise WhisperError("Stopped" if _given_up() else "ffmpeg took too long to read the audio") from None
+
+
 def extract_audio(video: Path, out: Path, duration: float = 0.0) -> None:
     """Mono 16 kHz Opus of ``video`` into ``out`` (ffmpeg). WhisperError with a reason."""
     exe = ffmpeg_path()
@@ -332,22 +353,11 @@ def extract_audio(video: Path, out: Path, duration: float = 0.0) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     cmd = [exe, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(video), *AUDIO_ARGS, str(out)]
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+        code, err = _ffmpeg(cmd, max(FFMPEG_TIMEOUT_MIN, duration))
     except OSError as exc:
         raise WhisperError(f"ffmpeg could not be started: {exc.strerror or exc}") from None
-    deadline = time.monotonic() + max(FFMPEG_TIMEOUT_MIN, duration)
-    while True:  # 0.90: killed at once when the job is stopped (it ran to its timeout in the background before)
-        try:
-            _out, err = proc.communicate(timeout=1.0)
-            break
-        except subprocess.TimeoutExpired:
-            if _cancel.is_set() or time.monotonic() > deadline:
-                proc.kill()
-                proc.communicate()
-                raise WhisperError("ffmpeg took too long to read the audio" if not _cancel.is_set()
-                                   else "Stopped") from None
-    if proc.returncode != 0 or not out.is_file() or out.stat().st_size == 0:
-        tail = (err or b"").decode("utf-8", "replace").strip().splitlines()
+    if code != 0 or not out.is_file() or out.stat().st_size == 0:
+        tail = err.decode("utf-8", "replace").strip().splitlines()
         raise WhisperError("ffmpeg could not read the audio" + (f": {tail[-1][:200]}" if tail else ""))
 
 
@@ -439,15 +449,17 @@ def extract_streams(video: Path, texts: list[dict], forced: str) -> list[tuple[s
         cmd = [exe, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(video), "-map", f"0:{x['index']}",
                "-c:s", "srt", str(tmp)]
         try:
-            done = subprocess.run(cmd, capture_output=True, timeout=FFMPEG_TIMEOUT_MIN, check=False)
-            text = tmp.read_text(encoding="utf-8", errors="replace") if done.returncode == 0 and tmp.is_file() else ""
-        except (OSError, subprocess.TimeoutExpired):
+            code, _err = _ffmpeg(cmd, FFMPEG_TIMEOUT_MIN)
+            text = tmp.read_text(encoding="utf-8", errors="replace") if code == 0 and tmp.is_file() else ""
+        except (OSError, WhisperError):
             text = ""
         finally:
             try:
                 tmp.unlink()
             except OSError:
                 pass
+        if _given_up():
+            break
         if not text.strip():
             continue
         lang = x["lang"] or forced or UNKNOWN_LANG
@@ -594,6 +606,13 @@ def _sha1(path: Path) -> str | None:
         return hashlib.sha1(path.read_bytes()).hexdigest()
     except OSError:
         return None
+
+
+def lesson_gone(db: Session, c: VideoCourse) -> str:
+    """Why a lesson's file is not found: it left the course, or the disk of the library is not there."""
+    from . import library_disk
+
+    return library_disk.why_gone(db, c.library, LESSON_GONE)
 
 
 def records(db: Session, course_id: int) -> dict[str, VideoSubtitleFile]:
@@ -875,15 +894,17 @@ def last_job(db: Session, course_id: int) -> Job | None:
 
 
 def _call(fn, ctx, rest: list, done: dict):
-    """Runs ``fn`` (a request that may take an hour) in a helper thread; an application stop makes the job step aside
-    at once with ``rest`` left (the lesson being done included: it is done again after the restart). 0.90: the
-    user's "Stop" ends the job (JobStopped); either way ``_cancel`` kills its ffmpeg and keeps the request unsent."""
+    """Runs ``fn`` (a request that may take an hour) in a helper thread; an application stop or maintenance makes the
+    job step aside at once with ``rest`` left (the lesson being done included: it is done again after the restart).
+    0.90: the user's "Stop" ends the job (JobStopped); either way ``cancel`` kills its ffmpeg and keeps the request
+    unsent (one that is sent already runs on at the server until it is answered)."""
     from .. import jobs
 
     box: dict = {}
-    _cancel.clear()
+    cancel = threading.Event()
 
     def work():
+        _helper.cancel = cancel
         try:
             box["value"] = fn()
         except BaseException as exc:  # noqa: BLE001 - handed to the job's thread
@@ -895,13 +916,9 @@ def _call(fn, ctx, rest: list, done: dict):
         t.join(1.0)
         if isinstance(ctx, jobs.JobContext):
             ctx.state["moved_at"] = time.time()  # a live request: the lane is working, not stalled (lane_status)
-        if t.is_alive() and jobs.stop_requested(ctx):
-            _cancel.set()
-            raise jobs.JobStopped()
-        if t.is_alive() and jobs._stop.is_set() and isinstance(ctx, jobs.JobContext):
-            _cancel.set()
-            carried = ctx.tally(**done)
-            raise jobs.JobYielded({jobs.REST_IDS: list(rest), jobs.DONE_BEFORE: carried}, jobs.PAUSED_STOP)
+        if t.is_alive() and jobs.ending(ctx):
+            cancel.set()
+            jobs.cut_off(ctx, rest, done)
     if "error" in box:
         raise box["error"]
     return box.get("value")
@@ -992,7 +1009,7 @@ def _run(db: Session, ctx, params: dict, counts: dict) -> str:
         title = row.title if row is not None else PurePosixPath(rel).stem
         ctx.update(progress=i, message=f"Lesson {i + 1} of {total}: {title}")
         if lesson is None:
-            ctx.fail_item(rel, LESSON_GONE)
+            ctx.fail_item(rel, lesson_gone(db, c))
             counts["failed"] += 1
             continue
         recs = records(db, c.id)
@@ -1031,7 +1048,7 @@ def _run(db: Session, ctx, params: dict, counts: dict) -> str:
                 if any(r in ("written", "replaced") for r in results):
                     counts["extracted"] += 1
                 elif "gone" in results:
-                    ctx.fail_item(rel, LESSON_GONE)
+                    ctx.fail_item(rel, lesson_gone(db, c))
                     counts["failed"] += 1
                 else:
                     counts["owner" if "owner" in results else "have"] += 1
@@ -1069,7 +1086,7 @@ def _run(db: Session, ctx, params: dict, counts: dict) -> str:
                 counts[got] += 1
                 continue
             if got == "gone":
-                ctx.fail_item(rel, LESSON_GONE)
+                ctx.fail_item(rel, lesson_gone(db, c))
                 counts["failed"] += 1
                 continue
             if whisper_why:
@@ -1083,7 +1100,7 @@ def _run(db: Session, ctx, params: dict, counts: dict) -> str:
         try:
             def work(path=lesson.path, audio=audio, duration=duration):
                 extract_audio(path, audio, duration)
-                if _cancel.is_set():  # 0.90: the job gave up on this lesson meanwhile: no request
+                if _given_up():  # 0.90: the job gave up on this lesson meanwhile: no request
                     return "", ""
                 return transcribe(cfg, audio, forced or None, request_timeout(duration))
             srt, detected = _call(work, ctx, rels[i:], counts)
@@ -1120,7 +1137,7 @@ def _run(db: Session, ctx, params: dict, counts: dict) -> str:
         if outcome in ("written", "replaced"):
             counts["written"] += 1
         elif outcome == "gone":
-            ctx.fail_item(rel, LESSON_GONE)
+            ctx.fail_item(rel, lesson_gone(db, c))
             counts["failed"] += 1
         else:
             counts[outcome] += 1
@@ -1138,7 +1155,7 @@ def _write_locked(db: Session, c: VideoCourse, rel: str, lang: str, srt: str, ov
     db.commit()
     while not locks.FILES_LOCK.acquire(timeout=1.0):
         jobs.check_stop(ctx)  # 0.90: the user's "Stop" while it waits: this file is not written
-        if jobs._stop.is_set():
+        if jobs._stop.is_set() or jobs.ending(ctx):
             raise Stepping("Stopped before the subtitles could be written")
     try:
         with locks.background_hold():

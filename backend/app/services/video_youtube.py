@@ -677,8 +677,8 @@ def _run(db: Session, ctx, params: dict, counts: dict) -> str:
     ctx.update(progress=0, total=total)
     net_fails = 0
 
-    def stopping() -> bool:  # an app stop, or (0.90) the user's "Stop"
-        return isinstance(ctx, jobs.JobContext) and (bool(jobs._stop.is_set()) or jobs.stop_requested(ctx))
+    def stopping() -> bool:  # an app stop, maintenance, or (0.90) the user's "Stop"
+        return jobs.ending(ctx)
 
     def step_aside(rest):
         raise jobs.JobYielded({jobs.REST_IDS: list(rest), jobs.DONE_BEFORE: ctx.tally(**counts)}, jobs.PAUSED_STOP)
@@ -694,7 +694,7 @@ def _run(db: Session, ctx, params: dict, counts: dict) -> str:
         title = row.title if row is not None else PurePosixPath(rel).stem
         ctx.update(progress=i, message=f"Lesson {i + 1} of {total}: {title}")
         if lesson is None:
-            ctx.fail_item(rel, vs.LESSON_GONE)
+            ctx.fail_item(rel, vs.lesson_gone(db, c))
             counts["failed"] += 1
             continue
         m = matches(db, c.id).get(rel)
@@ -766,7 +766,7 @@ def _run(db: Session, ctx, params: dict, counts: dict) -> str:
         elif SOURCE_TRANSLATED in written:
             counts["translated"] += 1
         elif any(out == "gone" for _s, out in results):
-            ctx.fail_item(rel, vs.LESSON_GONE)
+            ctx.fail_item(rel, vs.lesson_gone(db, c))
             counts["failed"] += 1
         elif any(out == "owner" for _s, out in results):
             counts["owner"] += 1
@@ -796,7 +796,7 @@ def author_subtitles(db: Session, c: VideoCourse, ctx, rel: str, lesson, course,
         return None
 
     def stopping() -> bool:
-        return isinstance(ctx, jobs.JobContext) and (bool(jobs._stop.is_set()) or jobs.stop_requested(ctx))
+        return jobs.ending(ctx)
 
     db.commit()  # nothing open while YouTube answers
     try:

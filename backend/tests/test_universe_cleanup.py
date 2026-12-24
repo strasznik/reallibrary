@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app import settings_store
+from app import jobs, settings_store
 from app.models import (Base, Comic, Library, Series, Tag, TagCleanupRun, TagMerge, TagSuggestion, comic_tags)
 from app.services import tag_links, universe_cleanup
 from app.services.filename_parser import series_key
@@ -309,3 +309,86 @@ def test_automatic_tags_over_the_limit_are_trimmed_and_come_back_on_undo(db):
     universe_cleanup.undo(db, ctx, {"run_id": db.scalar(select(TagCleanupRun.id))})
     assert not ctx.failed, ctx.failed
     assert _state(db) == before
+
+
+class Killed(BaseException):
+    """The app ends in the middle of a job."""
+
+
+class JobCtx(jobs.JobContext):
+    """The context of a real job, with what it kept for its next start (``kept``) instead of a row of the database."""
+
+    def __init__(self, params: dict | None = None, stop: bool = False):
+        super().__init__(0, "tag_universe_cleanup")
+        self.done_before, self.kept, self.stop = dict((params or {}).get(jobs.DONE_BEFORE) or {}), {}, stop
+
+    def keep_rest(self, rest_ids, done=None):
+        self.kept = self._left(rest_ids, done)
+
+    def should_yield(self):
+        return self.stop
+
+
+@pytest.fixture
+def sidecars(monkeypatch):
+    from app.services import tags
+
+    written: list[int] = []
+    monkeypatch.setattr(tags, "write_sidecars", lambda _db, comics: written.extend(c.id for c in comics))
+    return written
+
+
+def _changed(before: dict, after: dict) -> list[int]:
+    return sorted(i for i in before.keys() | after.keys() if before.get(i, set()) != after.get(i, set()))
+
+
+@pytest.mark.parametrize("killed", [False, True])
+def test_the_sidecars_are_written_after_a_restart(db, library, sidecars, monkeypatch, killed):
+    """The app ended while the job wrote the sidecars: the tags of the rest stayed as before in them, for good."""
+    from app.services import tags
+
+    before, params, first = _state(db), {"by": "admin"}, JobCtx(stop=not killed)
+    if killed:
+        writer = tags.write_sidecars
+        monkeypatch.setattr(tags, "write_sidecars", lambda *_a: (_ for _ in ()).throw(Killed()))
+        with pytest.raises(Killed):
+            universe_cleanup.run(db, first, params)
+        monkeypatch.setattr(tags, "write_sidecars", writer)
+        left = first.kept
+    else:
+        with pytest.raises(jobs.JobYielded) as stopped:
+            universe_cleanup.run(db, first, params)
+        left = stopped.value.params
+    assert sidecars == [] and {"tag_universe_cleanup", "tag_universe_undo"} <= jobs.AUTO_RESUME
+    changed = _changed(before, _state(db))
+    out = universe_cleanup.run(db, JobCtx(left), params | left)
+    assert sidecars == changed and f"({len(changed)} comics)" in out and "3 merged into universes" in out
+    assert len(list(db.scalars(select(TagCleanupRun)))) == 1
+
+
+def test_a_run_cut_off_goes_on_in_its_own_row(db, library, sidecars, monkeypatch):
+    """Killed before its last steps: the second start made a second run, so one Undo took back only a part, and the
+    sidecars of the first part were never written."""
+    from app.services import genre_names, tag_merge
+
+    before, params, propose = _state(db), {"by": "admin"}, genre_names.propose
+    monkeypatch.setattr(genre_names, "propose", lambda _db: (_ for _ in ()).throw(Killed()))
+    with pytest.raises(Killed):
+        universe_cleanup.run(db, JobCtx(), params)
+    db.rollback()
+    monkeypatch.setattr(genre_names, "propose", propose)
+    out = universe_cleanup.run(db, JobCtx(), params)
+    changed = _changed(before, _state(db))
+    assert sidecars == changed and f"({len(changed)} comics)" in out and "3 merged into universes" in out
+    row = db.scalars(select(TagCleanupRun)).one()
+
+    sidecars.clear()
+    undo, calls = tag_merge.undo, []
+    monkeypatch.setattr(tag_merge, "undo", lambda *a, **kw: undo(*a, **kw) if not calls.append(1) and len(calls) != 2
+                        else (_ for _ in ()).throw(Killed()))
+    with pytest.raises(Killed):  # the undo, cut off after its first merge
+        universe_cleanup.undo(db, JobCtx(), {"run_id": row.id})
+    db.rollback()
+    ctx = JobCtx()
+    assert f"({len(changed)} comics)" in universe_cleanup.undo(db, ctx, {"run_id": row.id})
+    assert not ctx.failed and _state(db) == before and sidecars == changed

@@ -22,7 +22,9 @@ while the handler's session holds a write transaction.
   user's requests (`enqueue(..., by_owner=True)`) and `scan_paths`, 3 = everything the scheduler and follow-ups queue.
   Tier-3 handlers with an item loop call `ctx.yield_point(rest, db, before)` per item: with a more urgent job waiting
   they commit, record what is done and raise `JobYielded`; the same row goes back to "queued" with the items left
-  (`REST_IDS`) and its counts so far (`DONE_BEFORE`). A new long item loop gets a yield point.
+  (`REST_IDS`) and its counts so far (`DONE_BEFORE`). A new long item loop gets a yield point, also in a job that
+  changes files (only a stop or maintenance reaches it there: the rest is done after the restart), and goes over ids:
+  the whole rows of all items take about 20 KB each.
 - **Locks.** `locks.DUMP_LOCK` keeps the fast lane and the main lane apart on the Dump: held for the whole job by
   `DUMP_EXCLUSIVE` jobs, per item only for the short write elsewhere (the slow part runs without it after
   `jobs.file_stamp`; `jobs.dump_write` writes only when the item is still the same file at the same place). Never
@@ -56,13 +58,17 @@ while the handler's session holds a write transaction.
   files; keep handlers idempotent. Only types that are harmless to run
   again belong in `jobs.AUTO_RESUME` (side-effect-free, or skipping what is written already, as `corrections_apply`);
   `jobs.FILE_CHANGING` lists the ones that move, delete or rewrite files (a test keeps them apart). A job of a few
-  long steps calls `ctx.keep_rest(rest)` before each: killed, it starts again with these. Waiting jobs merge their
-  lists (`MERGE_LISTS`).
+  long steps calls `ctx.keep_rest(rest)` before each: killed, it starts again with these. A step of minutes or hours
+  (ffmpeg, a request to Whisper) asks `jobs.ending(ctx)` while it runs - the user's Stop, a stop of the app or
+  maintenance - and is cut off then with `jobs.cut_off(ctx, rest)`: stopped for good only by the user, else back in the
+  queue with that item first. Waiting jobs merge their lists (`MERGE_LISTS`).
 - **Pause background work** (`services/background_pause.py`): main-lane tier 3 and the automatic AI jobs
   (`BACKGROUND_AI_JOBS`) are held; a new automatic AI job joins that set and checks `jobs.held_by_pause` between items.
 - **Stop.** On shutdown every job steps aside at its next yield point and the lanes are joined for 15 s. The user's
   Stop on a media job gives status `stopped` (never auto-resumed); also on a library move and an EPUB copy of a PDF
   (`jobs.STOPPABLE`).
+- **Scheduler.** A tick a minute (`_scheduler`): each step runs on its own (`jobs._step`), one that fails is logged and
+  the others go on. A new step or background pass (`_queue_background_passes`) is started the same way.
 - **ETA** (`services/job_eta.py`): progress samples in memory, history medians per type, `starts_in` per lane.
 
 ### Moving a library

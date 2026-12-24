@@ -28,9 +28,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import NoReturn
 
 from sqlalchemy import bindparam, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, InvalidRequestError, OperationalError
+from sqlalchemy.orm import load_only
 
 from . import iostats, locks, maintenance_mode, settings_store
 from .services import description_language
@@ -402,6 +404,13 @@ def check_stop(ctx, message: str | None = None) -> None:
     """0.90: raises JobStopped when the user stopped the job (``message``: the result so far)."""
     if stop_requested(ctx):
         raise JobStopped(message or STOPPED_BY_OWNER)
+
+
+def cut_off(ctx, rest_ids: list, done: dict | None = None) -> NoReturn:
+    """A long step (ffmpeg, a download) was cut off because the job is ``ending``: the user's Stop ends the job, anything
+    else puts it back into the queue with ``rest_ids``, the item that was cut off first."""
+    check_stop(ctx)
+    raise JobYielded(ctx._left(rest_ids, done), PAUSED_STOP)
 
 
 class JobRefused(Exception):
@@ -1567,37 +1576,45 @@ _last_daily: dict[str, float] = {}  # 0.51: the scheduler's once-a-day passes (m
 
 def _queue_background_passes() -> None:
     """The scheduler's background passes (0.51: one function, skipped while the user paused background work; their
-    due marks are not moved meanwhile, so each one runs at the first tick after the pause: deferred, never skipped)."""
-    queue_dump_analysis()  # 0.32: Dump files without a proposal (a queued or running analysis: nothing)
-    with session_scope() as db:
-        full_due = _full_analysis_due(db)
-    if full_due:  # 0.46: once a day every proposal again (accepts refresh only their neighbours)
-        with session_scope() as db:
-            settings_store.set_setting(db, DUMP_FULL_AT, datetime.now().isoformat())
-        enqueue("dump_analyze")
-    queue_cover_sizes()  # 0.36: cover sizes the duplicates and Dump pages showed as unknown
-    _queue_fill_after_ban()  # 0.46: the web check after a ComicVine key block, waiting for the next day
-    _queue_run_checks()  # 0.50: the AI run checks after a budget wait, the library series pass
-    _queue_cv_pending()  # 0.46: comics the AI fill left open for ComicVine, one small run an hour
-    _queue_book_classify()  # 0.53: books without a type / AI tags, at most one run an hour
-    _queue_isbn_lookup()  # 0.56: books with an ISBN not looked up online yet, at most one run an hour
-    _queue_dump_kind_check()  # 1.4: ComicVine / the AI on Dump files whose kind is open, at most one run an hour
-    _queue_audiobook_covers()  # audiobooks without a cover, at most every 10 minutes
-    _queue_series_describe()  # 0.53: the bulk series descriptions the user started, day by day
-    _queue_author_bio()  # 0.56: author notes for book authors, within the daily cap
-    _held_follow_up_at_night()  # 0.70: accepts made with "run follow-up jobs" off
+    due marks are not moved meanwhile, so each one runs at the first tick after the pause: deferred, never skipped).
+    Each on its own (``_step``)."""
+    _step(queue_dump_analysis)  # 0.32: Dump files without a proposal (a queued or running analysis: nothing)
+    _step(_queue_full_analysis)  # 0.46: once a day every proposal again (accepts refresh only their neighbours)
+    _step(queue_cover_sizes)  # 0.36: cover sizes the duplicates and Dump pages showed as unknown
+    _step(_queue_fill_after_ban)  # 0.46: the web check after a ComicVine key block, waiting for the next day
+    _step(_queue_run_checks)  # 0.50: the AI run checks after a budget wait, the library series pass
+    _step(_queue_cv_pending)  # 0.46: comics the AI fill left open for ComicVine, one small run an hour
+    _step(_queue_book_classify)  # 0.53: books without a type / AI tags, at most one run an hour
+    _step(_queue_isbn_lookup)  # 0.56: books with an ISBN not looked up online yet, at most one run an hour
+    _step(_queue_dump_kind_check)  # 1.4: ComicVine / the AI on Dump files whose kind is open, at most one run an hour
+    _step(_queue_audiobook_covers)  # audiobooks without a cover, at most every 10 minutes
+    _step(_queue_series_describe)  # 0.53: the bulk series descriptions the user started, day by day
+    _step(_queue_author_bio)  # 0.56: author notes for book authors, within the daily cap
+    _step(_held_follow_up_at_night)  # 0.70: accepts made with "run follow-up jobs" off
     if time.time() - _last_daily.get("fulltext", 0.0) > FULLTEXT_EVERY:  # 0.56: books new or changed since
         _last_daily["fulltext"] = time.time()
-        _queue_fulltext()
-        _queue_book_quality()  # 0.59: quality versions not measured on their file as it is now (database only)
+        _step(_queue_fulltext)
+        _step(_queue_book_quality)  # 0.59: quality versions not measured on their file as it is now (database only)
     if time.time() - _last_daily.get("volumes", 0.0) > 86400:  # once a day: series not checked for a week
         _last_daily["volumes"] = time.time()
-        if new_volumes_due():
-            enqueue("check_new_volumes")
-    _queue_in_place_checks()  # in-place libraries without change events: the stat-only check when due
+        _step(_queue_new_volumes)
+    _step(_queue_in_place_checks)  # in-place libraries without change events: the stat-only check when due
     if time.time() - _last_daily.get("disk_cleanup", 0.0) > 86400:  # once a day: junk, leftovers, empty folders
         _last_daily["disk_cleanup"] = time.time()
-        _auto_disk_cleanup()
+        _step(_auto_disk_cleanup)
+
+
+def _queue_full_analysis() -> None:
+    with session_scope() as db:
+        if not _full_analysis_due(db):
+            return
+        settings_store.set_setting(db, DUMP_FULL_AT, datetime.now().isoformat())
+    enqueue("dump_analyze")
+
+
+def _queue_new_volumes() -> None:
+    if new_volumes_due():
+        enqueue("check_new_volumes")
 
 
 def _queue_in_place_checks() -> None:
@@ -1631,9 +1648,39 @@ def _background_tick() -> bool:
     return True
 
 
+def _step(action) -> None:
+    """One step of a scheduler tick, on its own: when it fails, the others still run. (One bad row or setting ended
+    every tick at the same place: the steps after it, the clean-up of old jobs included, never ran again.)"""
+    try:
+        action()
+    except Exception:  # noqa: BLE001
+        log.exception("Scheduler step %s failed", getattr(action, "__name__", action))
+
+
 def _scheduler() -> None:
     last_cache_expiry = last_chatgpt_check = 0.0
     from . import setup_state
+    from .services import update_check
+
+    def expire_caches() -> None:
+        """Once a day: cache folders unused for N days."""
+        nonlocal last_cache_expiry
+        if time.time() - last_cache_expiry <= 86400:
+            return
+        from .services.pages import expire_unused
+
+        last_cache_expiry = time.time()
+        _step(_prune_cv_cache)  # database bookkeeping, also while background work is paused
+        removed = expire_unused(int(settings_store.read("cache_expire_days") or 0))
+        if removed:
+            log.info("Cache: removed %s folder(s) unused for a while", removed)
+
+    def check_chatgpt() -> None:
+        """Keeps the ChatGPT session alive, notices a revoked one."""
+        nonlocal last_chatgpt_check
+        if time.time() - last_chatgpt_check > 6 * 3600:
+            last_chatgpt_check = time.time()
+            chatgpt_keep_alive()
 
     while not _stop.wait(60):
         if setup_state.pending():  # nothing until the setup wizard ends (no network, no library)
@@ -1641,58 +1688,62 @@ def _scheduler() -> None:
         if not maintenance_mode.enter("scheduler"):
             continue
         try:
-            _scan_tonight()  # the wizard's "scan tonight"
-            if time.time() - last_cache_expiry > 86400:  # once a day: drop cache folders unused for N days
-                from .services.pages import expire_unused
-
-                last_cache_expiry = time.time()
-                removed = expire_unused(int(settings_store.read("cache_expire_days") or 0))
-                if removed:
-                    log.info("Cache: removed %s folder(s) unused for a while", removed)
-                _prune_cv_cache()  # database bookkeeping, also while background work is paused
-            with session_scope() as db:
-                days = int(settings_store.get_setting(db, "auto_backup_days") or 0)
-                last = settings_store.get_setting(db, "last_backup_at")
-            if days > 0:
-                due = last is None or datetime.fromisoformat(last) < datetime.now() - timedelta(days=days)
-                if due:
-                    _schedule("backup", {"label": "auto"})
-            with session_scope() as db:
-                from .services.trash import has_expired
-
-                expired = has_expired(db)
-            if expired:
-                _schedule("trash_purge")
-            with session_scope() as db:
-                from .services.maintenance import has_expired_missing
-
-                stale = has_expired_missing(db, int(settings_store.get_setting(db, "forget_missing_after_days") or 0))
-            if stale:
-                _schedule("forget_missing")
-            resume_deferred()
-            _read_finished_copies()
-            release_items(RELEASED_STOPPED)  # safety net: an accepted file is never hidden without a job
-            _queue_dump_actions()  # the same for the user's stored Dump edits (a queued job is not added twice)
-            _queue_unzip()  # 0.31: Dump ZIPs holding comics or books
-            link_book_authors()  # 0.56: author links of books changed since the last tick
-            _background_tick()  # 0.51: deferred while the user paused background work
-            from .services import update_check
-
-            update_check.run_if_due()  # 1.3: once a day, the latest release of the app (setting update_check)
-            if time.time() - last_chatgpt_check > 6 * 3600:  # keep the ChatGPT session alive, notice a revoked one
-                last_chatgpt_check = time.time()
-                chatgpt_keep_alive()
-            # forget old finished jobs and expired sign-in sessions
-            with session_scope() as db:
-                cutoff = utcnow() - timedelta(days=14)
-                for job in db.scalars(select(Job).where(Job.finished_at < cutoff)):
-                    db.delete(job)
-                for sess in db.scalars(select(AuthSession).where(AuthSession.expires_at < utcnow())):
-                    db.delete(sess)
-        except Exception:  # noqa: BLE001
-            log.exception("Scheduler tick failed")
+            for step in (
+                _scan_tonight,  # the wizard's "scan tonight"
+                expire_caches, _backup_when_due, _purge_when_due, _forget_when_due, resume_deferred,
+                _read_finished_copies,
+                _release_left_items,
+                _queue_dump_actions,  # the same for the user's stored Dump edits (a queued job is not added twice)
+                _queue_unzip,  # 0.31: Dump ZIPs holding comics or books
+                link_book_authors,  # 0.56: author links of books changed since the last tick
+                _background_tick,  # 0.51: deferred while the user paused background work
+                update_check.run_if_due,  # 1.3: once a day, the latest release of the app (setting update_check)
+                check_chatgpt, _forget_old_rows,
+            ):
+                _step(step)
         finally:
             maintenance_mode.leave("scheduler")
+
+
+def _backup_when_due() -> None:
+    with session_scope() as db:
+        days = int(settings_store.get_setting(db, "auto_backup_days") or 0)
+        last = settings_store.get_setting(db, "last_backup_at")
+    if days > 0 and (last is None or datetime.fromisoformat(last) < datetime.now() - timedelta(days=days)):
+        _schedule("backup", {"label": "auto"})
+
+
+def _purge_when_due() -> None:
+    from .services.trash import has_expired
+
+    with session_scope() as db:
+        expired = has_expired(db)
+    if expired:
+        _schedule("trash_purge")
+
+
+def _forget_when_due() -> None:
+    from .services.maintenance import has_expired_missing
+
+    with session_scope() as db:
+        stale = has_expired_missing(db, int(settings_store.get_setting(db, "forget_missing_after_days") or 0))
+    if stale:
+        _schedule("forget_missing")
+
+
+def _release_left_items() -> None:
+    """Safety net: an accepted file is never hidden without a job."""
+    release_items(RELEASED_STOPPED)
+
+
+def _forget_old_rows() -> None:
+    """Old finished jobs and expired sign-in sessions."""
+    with session_scope() as db:
+        cutoff = utcnow() - timedelta(days=14)
+        for job in db.scalars(select(Job).where(Job.finished_at < cutoff)):
+            db.delete(job)
+        for sess in db.scalars(select(AuthSession).where(AuthSession.expires_at < utcnow())):
+            db.delete(sess)
 
 
 SCAN_TONIGHT = "_setup_scan_tonight"  # setting: the time the wizard ended with "scan tonight" (local ISO time)
@@ -1922,7 +1973,8 @@ AUTO_RESUME = {"scan", "scan_paths", "metadata", "collected", "duplicates", "dum
                # only creates a picture file that is not there (never moves, deletes or rewrites one)
                "audiobook_covers",
                # the database and the sidecars; a correction already written (or undone) is not touched again
-               "corrections_scan", "corrections_apply", "corrections_undo"}
+               "corrections_scan", "corrections_apply", "corrections_undo",
+               "tag_universe_cleanup", "tag_universe_undo"}  # the same: gone on with, sidecars included
 FILE_CHANGING = frozenset({"dump_apply", "dump_actions", "restore", "trash_purge", "disk_cleanup", "write_comicinfo",
                            "convert_cbz", "reorganize_folders", "merge_publishers", "trash_duplicates",
                            "move_thumbs", "move_reader_cache", "dump_unzip", "trash_comics",
@@ -2580,21 +2632,36 @@ def _metadata(ctx: JobContext, params: dict) -> str:
             # whatever "AI first" says (with "AI first" that filter was every format: it matched nothing)
             q = q.where(Comic.format.not_in(ai_first_formats(db)))
         q = q.where(Comic.library_id.not_in(select(Library.id).where(Library.enabled.is_(False))))
-        comics = list(db.scalars(q.order_by(Comic.added_at.desc()))) if matching else []
+        ids = list(db.scalars(q.with_only_columns(Comic.id).order_by(Comic.added_at.desc()))) if matching else []
         # the run stepped aside before: the comics it had already asked for and found nothing are only for the second
         # pass below, the others it had left are matched now
         unmatched = _unmatched_before(db, ctx, params)
-        comics = [c for c in rest_only(params, comics, lambda c: c.id) if c.id not in unmatched]
-        ctx.update(total=len(comics))
+        again = set(unmatched)
+        ids = [i for i in rest_only(params, ids) if i not in again]
+        ctx.update(total=len(ids))
         matched = 0
+        written: list[int] = []  # matched by this run: they get the ComicInfo.xml the user asked for
+        # the comic before, when ComicVine did not answer for it: perhaps only that search fails (it takes too long
+        # there). A run that ended at it asked for the same comic first after every pause and never came past it
+        silent: dict[int, str] = {}
+        heard = False  # ComicVine answered in this run
 
-        def matched_ids() -> list[int]:
-            return [c.id for c in comics if c.meta_status in ("matched", "volume")]
+        def answered() -> None:
+            nonlocal heard
+            heard = True
+            for comic_id, why in silent.items():
+                ctx.fail_item(comic_id, why)  # it stays "pending"
+            silent.clear()
+
+        def outage(why: object, rest: list[int]) -> str:
+            # the rest stays "pending" and is matched when the pause is over; an outage says nothing
+            # about the comics, so they are not marked "error" (nothing picks those up on its own)
+            more = {"comic_ids": rest} if params.get("comic_ids") else {}
+            return stop(f"Stopped: {why} (matched {matched})" + defer_for_comicvine(db, "metadata", params | more))
 
         def stop(note: str) -> str:
-            # comics matched before the stop still get the ComicInfo.xml the user asked for
             db.commit()
-            queue_comicinfo(matched_ids())
+            queue_comicinfo(written)
             return note
 
         def match(comic: Comic, *, retry: bool = False) -> str | None:
@@ -2616,19 +2683,20 @@ def _metadata(ctx: JobContext, params: dict) -> str:
                 db.commit()
                 if retry:
                     return None  # the second pass is a bonus: a limit or an outage just ends it, nothing changes
-                rest = [c for c in comics if c.id not in done]  # the current comic is not done yet: listed once
+                if is_unavailable(exc) and not silent:
+                    silent[comic.id] = str(exc)
+                    return None
+                # the current comic is not done yet: listed once
+                rest = [i for i in ids if i not in done or i in silent]
                 if is_off(exc):  # 0.46: switched off meanwhile: nothing was sent, the rest stays "pending"
                     return stop(f"Stopped: {exc} (matched {matched})")
                 if is_limit(exc) or is_unavailable(exc):
-                    # the rest stays "pending" and is matched when the pause is over; an outage says nothing
-                    # about the comics, so they are not marked "error" (nothing picks those up on its own)
-                    more = {"comic_ids": [c.id for c in rest]} if params.get("comic_ids") else {}
-                    return stop(f"Stopped: {exc} (matched {matched})"
-                                + defer_for_comicvine(db, "metadata", params | more))
+                    return outage(exc, rest)
                 if "api key" in str(exc).lower():
                     for other in rest:
-                        ctx.fail_item(other.id, str(exc))
+                        ctx.fail_item(other, str(exc))
                     return stop(f"Stopped: {exc} (matched {matched})")
+                answered()
                 with dump_write(db, comic, stamp) as current:
                     if current:
                         ctx.fail_item(comic.id, str(exc))
@@ -2642,6 +2710,7 @@ def _metadata(ctx: JobContext, params: dict) -> str:
                             log.warning("Metadata state of %s not saved: %s", comic.path, locked)
                     db.commit()  # no pending write may hold the database lock during the next comic's calls
                 return None
+            answered()
             if meta is None and retry:
                 return None  # still nothing: the first pass already recorded "unmatched"
             with dump_write(db, comic, stamp) as current:  # a Dump comic: its sidecar is written where the file is
@@ -2665,38 +2734,32 @@ def _metadata(ctx: JobContext, params: dict) -> str:
                     ctx.fail_item(comic.id, str(exc))
                     return None
                 matched += meta is not None
+                if comic.meta_status in ("matched", "volume"):
+                    written.append(comic.id)
             return None
 
         done: set[int] = set()
-        from .services.library import comicvine_applies
-
-        for comic in [c for c in comics if not comicvine_applies(c)]:  # books: never ComicVine (0.28)
-            if comic.meta_status in ("pending", "error"):
-                comic.meta_status = "skipped"  # not waiting for anything: the file is the source
-            done.add(comic.id)
-        comics = [c for c in comics if comicvine_applies(c)]
-        if not params.get("comic_ids") and not params.get("include_errors"):
-            from .services.fan_made import fan_made
-
-            for comic in filter(fan_made, comics):  # ComicVine lists no such book: only when the user asks
-                comic.meta_status = "skipped"
-            comics = [c for c in comics if not fan_made(c)]
-        db.commit()
-        for i, comic in enumerate(comics):
-            yield_point(ctx, [c.id for c in comics[i:]] + unmatched, db, lambda: queue_comicinfo(matched_ids()),
-                        {"matched": matched, "items": i})
-            if _fresh(db, comic):
+        ids = _comicvine_only(db, ids, asked=bool(params.get("comic_ids") or params.get("include_errors")))
+        ctx.update(total=len(ids))
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:] + unmatched + list(silent), db, lambda: queue_comicinfo(written),
+                        {"matched": matched, "items": i - len(silent)})
+            comic = db.get(Comic, comic_id)
+            if comic is not None and _fresh(db, comic):
                 ctx.update(progress=i, message=f"ComicVine: {comic.file_name}")
                 if (result := match(comic)) is not None:
                     return result
                 if comic.meta_status == "unmatched":
                     unmatched.append(comic.id)
-            done.add(comic.id)
+            done.add(comic_id)
+        if silent and not heard:  # not one answer: an outage, not this comic
+            return outage(next(iter(silent.values())), list(silent))
+        answered()
         # A volume handled before its siblings had a ComicVine series missed their bonus ("Ashen Blade v03" ran
         # before v01/v02 matched): one more try for those, now that the siblings point the way.
         for i, comic_id in enumerate(unmatched):
-            yield_point(ctx, unmatched[i:], db, lambda: queue_comicinfo(matched_ids()),
-                        {"matched": matched, "items": len(comics)})
+            yield_point(ctx, unmatched[i:], db, lambda: queue_comicinfo(written),
+                        {"matched": matched, "items": len(ids)})
             comic = db.get(Comic, comic_id)
             if comic is None or not _fresh(db, comic) or comic.meta_status != "unmatched" \
                     or _sibling_volume(db, comic) is None:
@@ -2710,8 +2773,8 @@ def _metadata(ctx: JobContext, params: dict) -> str:
             if paused_until():
                 defer_for_comicvine(db, "metadata", {"series_only": True})  # the series texts left over
         db.commit()  # enqueue() writes through its own connection: never while this one holds the write lock
-        ctx.update(progress=len(comics))
-        queue_comicinfo(matched_ids())
+        ctx.update(progress=len(ids))
+        queue_comicinfo(written)
         if matching and not params.get("comic_ids"):
             if collected_ready(db):
                 enqueue("collected")
@@ -2719,8 +2782,31 @@ def _metadata(ctx: JobContext, params: dict) -> str:
             enqueue("tag_suggestions")
     if not matching:
         return "Series descriptions only" if series_texts else "Nothing to do (ComicVine matches new comics only with “ComicVine first”)"
-    n = tally(ctx, matched=matched, items=len(comics))
+    n = tally(ctx, matched=matched, items=len(ids))
     return f"Matched {n['matched']} of {n['items']}"
+
+
+def _comicvine_only(db, ids: list[int], asked: bool) -> list[int]:
+    """The comics of a ``metadata`` run ComicVine is asked about. The others wait for nothing: they are marked
+    "skipped". Looked at in portions, a few columns each: a new library has every comic waiting. ``asked``: the user's
+    own run."""
+    from .services.fan_made import fan_made
+    from .services.library import comicvine_applies
+
+    left_out: set[int] = set()
+    columns = load_only(Comic.format, Comic.library_id, Comic.path, Comic.meta_status, Comic.original_name,
+                        Comic.file_name, Comic.title, Comic.edition_line)
+    for start in range(0, len(ids), 500):
+        for comic in db.scalars(select(Comic).where(Comic.id.in_(ids[start:start + 500])).options(columns)):
+            if not comicvine_applies(comic):  # books: never ComicVine (0.28), their file is the source
+                left_out.add(comic.id)
+                if comic.meta_status in ("pending", "error"):
+                    comic.meta_status = "skipped"
+            elif not asked and fan_made(comic):  # ComicVine lists no such book: only when the user asks
+                left_out.add(comic.id)
+                comic.meta_status = "skipped"
+        db.commit()
+    return [i for i in ids if i not in left_out]
 
 
 def _unmatched_before(db, ctx, params: dict) -> list[int]:
@@ -2866,20 +2952,22 @@ def _collected(ctx: JobContext, params: dict) -> str:
                                     Comic.id.in_(params["comic_ids"]))
         else:
             q = collected_query()  # 0.45: the same query that queued it
-        comics = rest_only(params, list(db.scalars(q)), lambda c: c.id)
+        # ids first and one comic at a time: a large library has thousands waiting after its first scan
+        ids = rest_only(params, list(db.scalars(q.with_only_columns(Comic.id))))
         if not params.get("comic_ids"):
             from .services.dump_kind_check import ai_mode
 
             mode = ai_mode(db)
-            comics = [c for c in comics if _kind_known(db, c, mode)]
-        ctx.update(total=len(comics))
+            ids = [i for i in ids if (comic := db.get(Comic, i)) is not None and _kind_known(db, comic, mode)]
+        ctx.update(total=len(ids))
         found = 0
         explicit = bool(params.get("comic_ids"))  # "Detect TPB contents" button: the user asked for it
         changed: list[int] = []
-        for i, comic in enumerate(comics):
-            yield_point(ctx, [c.id for c in comics[i:]], db, lambda: _requeue_changed("collected", params, changed),
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, lambda: _requeue_changed("collected", params, changed),
                         {"found": found, "items": i})
-            if not _fresh(db, comic):
+            comic = db.get(Comic, comic_id)
+            if comic is None or not _fresh(db, comic):
                 continue
             if not explicit and "collected" in json.loads(comic.locked_fields_json or "[]"):
                 continue  # a hand-entered list is never overwritten by the automatic pass
@@ -2935,9 +3023,9 @@ def _collected(ctx: JobContext, params: dict) -> str:
                     ctx.fail_item(comic.id, str(exc))
                     continue
             found += bool(ranges)
-        ctx.update(progress=len(comics))
+        ctx.update(progress=len(ids))
     _requeue_changed("collected", params, changed)
-    n = tally(ctx, found=found, items=len(comics))
+    n = tally(ctx, found=found, items=len(ids))
     return f"Detected {n['found']} of {n['items']}"
 
 
@@ -3552,23 +3640,39 @@ def _with_retry(action, path: Path, ctx: JobContext | None = None):
             _stop.wait(delay)
 
 
+def _why_not_rewritten(db, comic: Comic, exc: Exception, away: dict[int, bool]) -> str:
+    """The reason of a file that was not rewritten, for the list of failed items (its "Retry" does them): a library
+    whose disk is not there is named instead of "No such file". ``away``: the answers of this run, one per library."""
+    from .services import library_disk
+
+    if os.path.exists(comic.path):
+        return str(exc)
+    if comic.library_id not in away:
+        away[comic.library_id] = library_disk.away(db, comic.library)
+    return library_disk.REASON if away[comic.library_id] else FILE_NOT_THERE
+
+
 @handler("write_comicinfo")
 def _write_comicinfo(ctx: JobContext, params: dict) -> str:
-    from .services.comicinfo_writer import (CONVERTIBLE, WRITABLE, WriteError, comic_archive_clause, convert_to_cbz,
+    from .services.comicinfo_writer import (CONVERTIBLE, WRITABLE, comic_archive_clause, convert_to_cbz,
                                             write_into_cbz)
 
     counts = {"written": 0, "unchanged": 0, "unsupported": 0, "converted": 0, "failed": 0}
+    away: dict[int, bool] = {}
     with session_scope() as db:
         convert = params.get("convert", settings_store.get_setting(db, "comicinfo_convert"))
         # e-books and the files that go with them (an extras ZIP) are never rewritten
-        q = select(Comic).where(Comic.missing.is_(False), Comic.error.is_(None), Comic.file_ext.in_(WRITABLE),
-                                comic_archive_clause())
+        q = select(Comic.id).where(Comic.missing.is_(False), Comic.error.is_(None), Comic.file_ext.in_(WRITABLE),
+                                   comic_archive_clause(),
+                                   Comic.library_id.not_in(select(Library.id).where(Library.is_dump.is_(True))))
         if params.get("comic_ids"):
             q = q.where(Comic.id.in_(params["comic_ids"]))
-        comics = [c for c in db.scalars(q) if not c.library.is_dump]
-        ctx.update(total=len(comics))
-        for i, comic in enumerate(comics):
-            if not _fresh(db, comic):
+        ids = rest_only(params, list(db.scalars(q)))
+        ctx.update(total=len(ids))
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, done=counts)
+            comic = db.get(Comic, comic_id)
+            if comic is None or not _fresh(db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             try:
@@ -3585,10 +3689,11 @@ def _write_comicinfo(ctx: JobContext, params: dict) -> str:
             except Exception as exc:  # noqa: BLE001 - BadZipFile, encrypted or Deflate64 members, ... must not stop the batch
                 db.rollback()
                 log.warning("ComicInfo.xml write failed for %s: %s", comic.path, exc)
-                ctx.fail_item(comic.id, str(exc))
+                ctx.fail_item(comic.id, _why_not_rewritten(db, comic, exc, away))
                 counts["failed"] += 1
             db.commit()
-        ctx.update(progress=len(comics))
+        ctx.update(progress=len(ids))
+    counts = tally(ctx, **counts)
     return (f"Written {counts['written']} (converted to CBZ: {counts['converted']}), unchanged {counts['unchanged']}, "
             f"skipped {counts['unsupported']}, failed {counts['failed']}")
 
@@ -3611,11 +3716,14 @@ def _convert_cbz(ctx: JobContext, params: dict) -> str:
     from .services.comicinfo_writer import CONVERTIBLE, convert_to_cbz, is_comic_archive
 
     done = failed = 0
+    away: dict[int, bool] = {}
     with session_scope() as db:
-        comics = list(db.scalars(select(Comic).where(Comic.id.in_(params.get("comic_ids", [])))))
-        ctx.update(total=len(comics))
-        for i, comic in enumerate(comics):
-            if not _fresh(db, comic) or comic.missing or comic.file_ext not in CONVERTIBLE:
+        ids = rest_only(params, list(db.scalars(select(Comic.id).where(Comic.id.in_(params.get("comic_ids", []))))))
+        ctx.update(total=len(ids))
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, done={"done": done, "failed": failed})
+            comic = db.get(Comic, comic_id)
+            if comic is None or not _fresh(db, comic) or comic.missing or comic.file_ext not in CONVERTIBLE:
                 continue  # already converted (a retry or a second click), or gone
             if comic.library.is_dump or not is_comic_archive(comic):
                 continue  # Dump files convert only with the Dump's own checkbox; e-books and attachments never
@@ -3627,10 +3735,11 @@ def _convert_cbz(ctx: JobContext, params: dict) -> str:
             except Exception as exc:  # noqa: BLE001 - one broken archive must not stop the batch
                 db.rollback()
                 log.warning("CBZ conversion failed for %s: %s", comic.path, exc)
-                ctx.fail_item(comic.id, str(exc))
+                ctx.fail_item(comic.id, _why_not_rewritten(db, comic, exc, away))
                 failed += 1
-        ctx.update(progress=len(comics))
-    return f"Converted {done}" + (f", failed {failed}" if failed else "")
+        ctx.update(progress=len(ids))
+    n = tally(ctx, done=done, failed=failed)
+    return f"Converted {n['done']}" + (f", failed {n['failed']}" if n["failed"] else "")
 
 
 @handler("books_ai")
@@ -3642,8 +3751,7 @@ def _books_ai(ctx: JobContext, params: dict) -> str:
 
     with session_scope() as db:
         ids = upgrades.books_without_ai(db)
-        for comic in db.scalars(select(Comic).where(Comic.id.in_(ids))):
-            comic.meta_status = BOOK_AI_WAIT
+        db.execute(update(Comic).where(Comic.id.in_(ids)).values(meta_status=BOOK_AI_WAIT))
         upgrades.mark_checked(db, "books_ai", ids)
         db.commit()
         _follow_up(db, changed=False)
@@ -3670,12 +3778,19 @@ def _dump_unzip(ctx: JobContext, params: dict) -> str:
             return "Unpacking ZIP files is switched off"
         if params.get("again"):  # "retry failed items"
             unzip.ask_again(db, params.get("comic_ids") or [])
-        comics = unzip.pending(db, params.get("comic_ids"))
+        comics = rest_only(params, unzip.pending(db, params.get("comic_ids")), lambda c: c.id)
         ctx.update(total=len(comics))
         db.commit()
         # 0.32: hidden folders an interrupted run left (only this job writes them, and nothing of it runs now)
         unzip.remove_leftover_temps([Path(c.path).parent for c in comics])
+        rest = [c.id for c in comics]
+
+        def scan_new() -> None:
+            if new_files:
+                enqueue("scan_paths", {"paths": new_files})
+
         for i, comic in enumerate(comics):
+            yield_point(ctx, rest[i:], db, scan_new, {"unpacked": unpacked, "failed": failed})
             temp = None
             comic_id, where = comic.id, comic.path
             try:
@@ -3745,9 +3860,9 @@ def _dump_unzip(ctx: JobContext, params: dict) -> str:
                     ctx.fail_item(comic_id, str(exc))
                     failed += 1
         ctx.update(progress=len(comics))
-    if new_files:
-        enqueue("scan_paths", {"paths": new_files})
-    return f"Unpacked: {unpacked}" + (f", not unpacked: {failed}" if failed else "")
+    scan_new()
+    n = tally(ctx, unpacked=unpacked, failed=failed)
+    return f"Unpacked: {n['unpacked']}" + (f", not unpacked: {n['failed']}" if n["failed"] else "")
 
 
 def _unzip_failed(db, comic_id: int, reason: str) -> bool:
@@ -4057,12 +4172,14 @@ def _issn_read(ctx: JobContext, params: dict) -> str:
 @handler("fill_creators")
 def _fill_creators(ctx: JobContext, params: dict) -> str:
     """Only the creators, from the ComicVine issue with the comic's number in its series, stored as proposals
-    for review (services/proposals.py): no comic changes here. Each comic is tried once (services/upgrades.py)."""
+    for review (services/proposals.py): no comic changes here. Each comic is tried once (services/upgrades.py). An outage
+    of ComicVine stops the run; it goes on by itself."""
     from .services import proposals, upgrades
     from .services.comicvine import (AUTO_OFF_MESSAGE, ComicVine, ComicVineError, automatic_allowed, is_limit, is_off,
-                                     metadata_from_issue)
+                                     is_unavailable, metadata_from_issue)
 
     filled = 0
+    down = 0  # requests in a row ComicVine gave no answer to: one may be that issue, two are an outage
     batch = f"job-{getattr(ctx, 'job_id', '')}"
     tried: list[int] = []  # marked as checked in batches: mark_checked rewrites the whole list
 
@@ -4098,10 +4215,12 @@ def _fill_creators(ctx: JobContext, params: dict) -> str:
                     hit = cv.find_issue(comic.cv_volume_id, comic.number or "1")  # a TPB without a number is issue 1
                     issue_id = hit.get("id") if hit else None
                 creators = metadata_from_issue(cv.issue(issue_id), None).creators if issue_id else {}
+                down = 0
             except ComicVineError as exc:
-                if is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
+                down = down + 1 if is_unavailable(exc) else 0
+                if down > 1 or is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
                     flush_tried()
-                    later = defer_for_comicvine(db, "fill_creators", params) if is_limit(exc) else ""
+                    later = defer_for_comicvine(db, "fill_creators", params) if down or is_limit(exc) else ""
                     return f"Stopped: {exc} (found writers for {filled} — review them in Admin → Gaps after updates)" + later
                 ctx.fail_item(comic.id, str(exc))
                 continue
@@ -5095,7 +5214,7 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
     from .services import ai_usage, descriptions, proposals
     from .services.ai import AIError, ProviderChain, comic_cover, comic_describe_context, describe
     from .services.comicvine import (AUTO_OFF_MESSAGE, ComicVine, ComicVineError, automatic_allowed, is_limit, is_off,
-                                     metadata_from_issue)
+                                     is_unavailable, metadata_from_issue)
 
     from .services.library import comicvine_applies
 
@@ -5104,6 +5223,7 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
     include = tuple(params.get("include") or ("empty", "short"))
     batch = f"job-{getattr(ctx, 'job_id', '')}"
     found = no_text = failed = 0
+    down = 0  # requests in a row ComicVine gave no answer to (``_fill_creators``)
     with session_scope() as db:
         ids = descriptions.candidates(db, min_words, include, comicvine_only=source == "comicvine")
         if params.get("comic_ids"):  # "retry failed items"
@@ -5149,9 +5269,11 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
                                 raise
                 else:
                     text = metadata_from_issue(cv.issue(comic.cv_issue_id), None).summary
+                    down = 0
             except ComicVineError as exc:
-                if is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
-                    later = defer_for_comicvine(db, "fill_descriptions", params) if is_limit(exc) else ""
+                down = down + 1 if is_unavailable(exc) else 0
+                if down > 1 or is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
+                    later = defer_for_comicvine(db, "fill_descriptions", params) if down or is_limit(exc) else ""
                     return f"Stopped: {exc} (found {found} descriptions — review them in Admin → Gaps after updates)" + later
                 ctx.fail_item(comic.id, str(exc))
                 failed += 1
@@ -5182,11 +5304,12 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
 @handler("apply_proposals")
 def _apply_proposals(ctx: JobContext, params: dict) -> str:
     """Writes many reviewed proposals (Admin -> Updates -> Apply): comic value + sidecar per comic. Only
-    pending rows are touched, so a retry skips what was applied or rejected meanwhile."""
+    pending rows are touched, so a retry skips what was applied or rejected meanwhile. A stop of the app puts it back
+    into the queue with the rest."""
     from .services import proposals
 
     with session_scope() as db:
-        out = proposals.apply(db, [int(i) for i in params.get("ids") or []], ctx)
+        out = proposals.apply(db, rest_only(params, [int(i) for i in params.get("ids") or []]), ctx)
     msg = f"Applied {out['applied']}, skipped {out['skipped']} (written by hand meanwhile)"
     return msg + (f", {out['failed']} failed" if out.get("failed") else "")
 
@@ -5409,14 +5532,16 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
             q = q.where(Comic.id.in_(params["comic_ids"]))
         elif not redo:
             q = q.where(Comic.language.is_(None))
-        comics = rest_only(params, [c for c in db.scalars(q) if "language" not in locked_fields(c)], lambda c: c.id)
-        ctx.update(total=len(comics))
+        q = q.where(or_(Comic.locked_fields_json.is_(None), Comic.locked_fields_json.not_like('%"language"%')))
+        ids = rest_only(params, list(db.scalars(q.with_only_columns(Comic.id))))
+        ctx.update(total=len(ids))
         changed: list[int] = []
-        for i, comic in enumerate(comics):
-            yield_point(ctx, [c.id for c in comics[i:]], db,
-                            lambda: _requeue_changed("detect_language", params, changed),
-                            {"found": found, "assumed": assumed, "items": i})
-            if not _fresh(db, comic) or "language" in locked_fields(comic) or not file_there(ctx, db, comic):
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, lambda: _requeue_changed("detect_language", params, changed),
+                        {"found": found, "assumed": assumed, "items": i})
+            comic = db.get(Comic, comic_id)
+            if comic is None or not _fresh(db, comic) or "language" in locked_fields(comic) \
+                    or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             picks = sorted({min(2, comic.page_count - 1), comic.page_count // 2})
@@ -5477,9 +5602,9 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
                     found += error is None
                 elif fallback:
                     assumed += 1
-        ctx.update(progress=len(comics))
+        ctx.update(progress=len(ids))
     _requeue_changed("detect_language", params, changed)
-    n = tally(ctx, found=found, assumed=assumed, items=len(comics))
+    n = tally(ctx, found=found, assumed=assumed, items=len(ids))
     return f"Detected {n['found']} of {n['items']}" + (
         f", assumed the default language for {n['assumed']}" if n["assumed"] else "")
 
@@ -5497,11 +5622,12 @@ def _page_previews(ctx: JobContext, params: dict) -> str:
         q = _previews_query()
         if params.get("comic_ids"):  # a retry or an explicit request: also comics tried before
             q = select(Comic).where(Comic.id.in_(params["comic_ids"]), Comic.missing.is_(False))
-        comics = rest_only(params, list(db.scalars(q.order_by(Comic.id))), lambda c: c.id)
-        ctx.update(total=len(comics))
-        for i, comic in enumerate(comics):
-            yield_point(ctx, [c.id for c in comics[i:]], db, done={"built": built})
-            if not _fresh(db, comic) or comic.missing or comic.trashed:
+        ids = rest_only(params, list(db.scalars(q.with_only_columns(Comic.id).order_by(Comic.id))))
+        ctx.update(total=len(ids))
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, done={"built": built})
+            comic = db.get(Comic, comic_id)
+            if comic is None or not _fresh(db, comic) or comic.missing or comic.trashed:
                 continue
             if previews.is_done(comic) and (previews.stored(comic) or not params.get("comic_ids")):
                 continue
@@ -5535,7 +5661,7 @@ def _page_previews(ctx: JobContext, params: dict) -> str:
                     ctx.fail_item(comic.id, str(exc))
                 continue
             built += bool(picks) and failure is None
-        ctx.update(progress=len(comics))
+        ctx.update(progress=len(ids))
     return f"Built previews for {tally(ctx, built=built)['built']} comics"
 
 
@@ -5642,32 +5768,40 @@ def _library_move_scan(ctx: JobContext, params: dict) -> str:
 @handler("move_reader_cache")
 def _move_reader_cache(ctx: JobContext, params: dict) -> str:
     """The reader cache moves: new extractions go to the new disk at once; the old working copies are dropped
-    folder by folder (they are rebuilt from the library on the next read)."""
+    folder by folder (they are rebuilt from the library on the next read). ``_reader_cache_left``: the folders still
+    holding old copies, so what a stop leaves there is dropped by the next run."""
     from .config import set_reader_override
     from .services.archive import rmtree_quiet
     from .services.reader_cache import WORKING, drop_copies
 
     cfg = get_config()
     folder, value = Path(params["folder"]), params.get("value", "")
-    old = cfg.reader_root
     with session_scope() as db:
+        left = list(dict.fromkeys([*(settings_store.get_setting(db, "_reader_cache_left") or []), str(cfg.reader_root)]))
         settings_store.set_setting(db, "reader_cache_path", value)
         settings_store.set_setting(db, "_reader_cache_marked", str(folder))
+        settings_store.set_setting(db, "_reader_cache_left", left)
     set_reader_override(value or None)
     dropped = 0
-    if cfg.reader_root != old:
-        copies = [d for name in WORKING if (old / name).is_dir() for d in (old / name).iterdir()]
+    olds = [Path(p) for p in left if Path(p) != cfg.reader_root]
+    if olds:
+        copies = [d for old in olds for name in WORKING if (old / name).is_dir() for d in (old / name).iterdir()]
         ctx.update(total=len(copies))
         for i, d in enumerate(copies):
+            yield_point(ctx, [str(d) for d in copies[i:]], done={"dropped": dropped})
             ctx.update(progress=i, message=d.name)
             if d.is_dir():
                 rmtree_quiet(d)
             else:
                 d.unlink(missing_ok=True)
             dropped += 1
-        drop_copies(old)
+        for old in olds:
+            drop_copies(old)
         ctx.update(progress=len(copies))
-    return f"Reader cache: {cfg.reader_root}; removed {dropped} working copies from {old}"
+    with session_scope() as db:
+        settings_store.set_setting(db, "_reader_cache_left", [])
+    return (f"Reader cache: {cfg.reader_root}; removed {tally(ctx, dropped=dropped)['dropped']} working copies from "
+            f"{', '.join(str(p) for p in olds) or cfg.reader_root}")
 
 
 def wait_idle(timeout: float = 30) -> None:

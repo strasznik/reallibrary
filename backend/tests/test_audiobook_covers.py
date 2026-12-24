@@ -7,6 +7,7 @@ below is made up; the "common-shape" cases follow metadata layouts audiobooks of
 "Series - Author" in the author field, a surname-first author, a noise tag title in a folder named after the book
 with the author's initials, a "Series - Tom N" title)."""
 
+import errno
 import io
 import json
 import sys
@@ -23,7 +24,7 @@ from app import jobs, settings_store
 from app.db import session_scope
 from app.models import Audiobook, AudioLink, Job, utcnow
 from app.services import audiobook_covers as covers
-from app.services import audiobooks, isbn_lookup
+from app.services import audiobooks, isbn_lookup, library_disk
 from tests.test_audiobooks import (
     _admin,
     _audio_lib,
@@ -35,6 +36,7 @@ from tests.test_audiobooks import (
 )
 from tests.test_fast_accept import _Ctx
 from tests.test_file_safety_0_26 import H
+from tests.test_library_disk import shelf  # noqa: F401 (fixture)
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -530,6 +532,66 @@ def test_queue_if_due_respects_the_setting_and_a_running_job(libs, net):  # noqa
     assert covers.queue_if_due(after_scan=True) is None  # one is queued already
     with session_scope() as db:
         db.query(Job).filter(Job.type == covers.JOB, Job.status == "queued").update({"status": "done"})
+
+
+def test_a_cover_that_cannot_be_saved_is_not_looked_for_every_few_minutes(libs, net, monkeypatch):  # noqa: F811
+    """The folder cannot be written to: the web was asked for the same picture at every run, and the first audiobooks
+    in line kept the others waiting for good."""
+    net.itunes["Zfull Latarnia"] = [_itunes("Zfull Latarnia", "Ewa Zfullowa")]
+    with session_scope() as db:
+        lib = _audio_lib(db, libs)
+        folder = _folder_book(Path(lib.path), "Ewa Zfullowa", "Zfull Latarnia", n=1)
+        _scan(db, lib)
+        aid = _row(db, folder).id
+        assert aid in covers.due_ids(db)
+
+    def full(*_a):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(covers, "write_new", full)
+        _run(aid)
+    assert _state(aid)["state"] == covers.NOT_SAVED and not (folder / "cover.jpg").exists()
+    with session_scope() as db:
+        assert aid not in covers.due_ids(db)
+        a = db.get(Audiobook, aid)  # a day later
+        a.web_cover_json = json.dumps(covers.state(a) | {"at": (utcnow() - timedelta(days=1)).isoformat() + "Z"})
+        db.flush()
+        assert aid in covers.due_ids(db)
+    _run(aid)
+    assert _state(aid)["state"] == "found" and (folder / "cover.jpg").is_file()
+
+
+def test_the_web_is_not_asked_when_a_picture_is_there_that_cannot_be_shown(libs, net):  # noqa: F811
+    net.itunes["Zbroken Latarnia"] = [_itunes("Zbroken Latarnia", "Ewa Zbrokenowa")]
+    with session_scope() as db:
+        lib = _audio_lib(db, libs)
+        folder = _folder_book(Path(lib.path), "Ewa Zbrokenowa", "Zbroken Latarnia", n=1)
+        (folder / "cover.jpg").write_bytes(b"not a picture")
+        _scan(db, lib)
+        aid = _row(db, folder).id
+        assert aid in covers.due_ids(db)
+    _run(aid)
+    assert net.calls == [] and (folder / "cover.jpg").read_bytes() == b"not a picture"
+    with session_scope() as db:
+        assert aid not in covers.due_ids(db)
+
+
+def test_audiobooks_on_a_disk_that_is_away_wait_for_it(shelf, net):  # noqa: F811
+    s = shelf("Zaway Audiobooks", kind="audiobook", files=0)
+    _folder_book(s.root, "Ewa Zawayowa", "Zaway Latarnia", n=1)
+    s.scan()
+    with session_scope() as db:
+        aid = db.scalar(select(Audiobook.id).where(Audiobook.library_id == s.id))
+        assert aid in covers.due_ids(db)
+    s.unmount()
+    with session_scope() as db:
+        assert aid not in covers.due_ids(db)
+    jobs.HANDLERS[covers.JOB](ctx := _Ctx(), {"audiobook_ids": [aid], "manual": True})
+    assert net.calls == [] and [f[-1] for f in ctx.failed] == [library_disk.REASON]
+    s.mount()
+    with session_scope() as db:
+        assert aid in covers.due_ids(db)
 
 
 def test_job_type_is_registered_and_resumes():

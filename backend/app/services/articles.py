@@ -820,13 +820,16 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path]) -> 
 
 def run_import(db: Session, ctx, params: dict) -> str:
     """The job ``article_import``: files dropped into the inbox, one article each (the file moves into it)."""
+    from .. import jobs
+
     done = failed = 0
-    paths = [Path(p) for p in params.get("paths") or []]
+    paths = [Path(p) for p in jobs.rest_only(params, params.get("paths") or [])]
     ctx.update(total=len(paths), progress=0)
     libraries = list(db.scalars(select(Library).where(Library.kind == KIND_ARTICLE)))
     from .scanner import library_for_path, still_being_written
 
     for i, path in enumerate(paths, 1):
+        jobs.yield_point(ctx, [str(p) for p in paths[i - 1:]], db, done={"done": done, "failed": failed})
         ctx.update(progress=i - 1, message=path.name)
         library = library_for_path(libraries, path)
         if library is None or not library.enabled or library.in_place or not in_inbox(library, path):
@@ -851,7 +854,8 @@ def run_import(db: Session, ctx, params: dict) -> str:
             log.warning("Article from %s not saved (tried again once the file changes): %s", path.name, exc)
             ctx.fail_item(str(path), str(exc)[:300])
     ctx.update(progress=len(paths))
-    return f"Articles saved: {done}, failed: {failed}"
+    n = jobs.tally(ctx, done=done, failed=failed)
+    return f"Articles saved: {n['done']}, failed: {n['failed']}"
 
 
 # --- trash ---------------------------------------------------------------------------------------------------------
