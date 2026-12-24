@@ -1756,7 +1756,12 @@ export const pl: Record<string, string> = {
   "Reject selected": "Odrzuć zaznaczone",
   "Apply {n}": "Zastosuj ({n})",
   "Applied {n}": "Zastosowano: {n}",
-  "Applied {n}; {m} skipped (written by hand meanwhile)": "Zastosowano: {n}; pominięto: {m} (w międzyczasie wpisane ręcznie)",
+  "Applied {n}; {m} not written": "Zastosowano: {n}; niezapisane: {m}",
+  "Not written:": "Niezapisane:",
+  // services/proposals.not_applied
+  "This was written by hand in the meantime, and that stays.": "W międzyczasie wpisano to ręcznie i ten wpis zostaje.",
+  "There is no text to write.": "Nie ma tekstu do zapisania.",
+  "The file is not in the library now; the proposal waits until it is back.": "Pliku nie ma teraz w bibliotece; propozycja czeka, aż wróci.",
   "Rejected {n}": "Odrzucono: {n}",
   "Nothing waits for review.": "Nic nie czeka na przejrzenie.",
   "{n} of {total} selected": "Zaznaczono {n} z {total}",

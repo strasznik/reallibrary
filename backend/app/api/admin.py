@@ -711,15 +711,18 @@ class ProposalIds(BaseModel):
 
 @router.post("/proposals/apply")
 def apply_proposals(body: ProposalIds, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """A few rows are written right away ({applied, skipped}); more go to the apply_proposals job (one sidecar
-    per comic on the library disk), answered with {job_id, queued}."""
+    """A few rows are written right away ({applied, skipped, refused: [{id, reason}]}, ``refused`` only when a row was
+    not written); more go to the apply_proposals job (one sidecar per comic on the library disk), answered with
+    {job_id, queued}."""
     from ..services import proposals
 
     ids = list(dict.fromkeys(body.ids))
     if len(ids) > proposals.INLINE_APPLY_MAX:
         return {"job_id": jobs.enqueue("apply_proposals", {"ids": ids}, dedupe=False, by_owner=True),
                 "queued": len(ids)}
-    return proposals.apply(db, ids)
+    out = proposals.apply(db, ids)
+    refused = proposals.not_applied(db, ids)
+    return out | {"refused": refused} if refused else out
 
 
 class ProposalEdit(BaseModel):
@@ -734,7 +737,7 @@ def edit_proposal(proposal_id: PathId, body: ProposalEdit, db: Session = Depends
 
     p = proposals.get_pending(db, proposal_id)
     if p is None:
-        raise HTTPException(404, "This proposal was already applied or rejected")
+        raise HTTPException(404, proposals.DECIDED)
     payload = proposals.edit(db, p, body.payload)
     return {"id": p.id, "payload": payload, "edited": True}
 
@@ -757,7 +760,7 @@ def ai_proposal(proposal_id: PathId, body: ProposalAi, db: Session = Depends(get
 
     p = proposals.get_pending(db, proposal_id)
     if p is None:
-        raise HTTPException(404, "This proposal was already applied or rejected")
+        raise HTTPException(404, proposals.DECIDED)
     draft = proposals.clean_payload(p.kind, body.draft if body.draft is not None else json.loads(p.payload_json))
     try:
         instruction = (body.instruction or "").strip()
