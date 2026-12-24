@@ -664,21 +664,28 @@ def _run(db: Session, ctx, params: dict) -> str:
                     continue
                 try:
                     small, cover = make_pictures(png, need_cover)
+                except Exception as exc:  # noqa: BLE001 - one odd picture never stops the job
+                    st["lessons"][key] = "failed"
+                    st["reasons"][key] = UNREADABLE
+                    failed += 1
+                    log.info("Video thumbnail of %s / %s not made: %s", c.path, lesson.rel_path, exc)
+                    continue
+                try:
                     folder(c.id).mkdir(parents=True, exist_ok=True)
                     atomic.write_bytes(lesson_file(c.id, key), small)
                     if cover is not None:
                         if st["cover"]:
                             _unlink(cover_frame_file(c.id, st["cover"]))
+                            st["cover"] = None
                         atomic.write_bytes(cover_frame_file(c.id, key), cover)
                         st["cover"] = key
-                    st["lessons"][key] = "ok"
-                    st["reasons"].pop(key, None)
-                    made += 1
-                except Exception as exc:  # noqa: BLE001 - one odd picture never stops the job
-                    st["lessons"][key] = "failed"
-                    st["reasons"][key] = UNREADABLE
-                    failed += 1
-                    log.info("Video thumbnail of %s / %s not stored: %s", c.path, lesson.rel_path, exc)
+                except OSError as exc:  # the disk of the thumbnails (full, gone) says nothing about the lessons
+                    log.warning("Video thumbnails cannot be stored: %s", exc)
+                    _store(db, c, st)
+                    return f"Stopped: {exc.strerror or exc} ({_summary(ctx, made, failed, done_courses)})"
+                st["lessons"][key] = "ok"
+                st["reasons"].pop(key, None)
+                made += 1
             if gone:
                 _store(db, c, st)  # writes nothing for a course in the trash; removes what the job made meanwhile
                 continue

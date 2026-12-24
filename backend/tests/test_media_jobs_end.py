@@ -2,6 +2,8 @@
 one: the user's Stop ends the job, a stop of the app or maintenance puts it back into the queue with that step first.
 And what they say about a file that is not there. Made-up names only."""
 
+import errno
+import io
 import json
 import os
 import shutil
@@ -9,20 +11,22 @@ import threading
 import time
 
 import pytest
+from PIL import Image
 from sqlalchemy import delete
 
 from app import jobs, maintenance_mode
 from app.db import session_scope
 from app.models import Job, Library, Podcast, PodcastEpisode, PodcastExtract, VideoCourse, VideoLesson, VideoYoutubeMatch
-from app.services import library_disk, podcasts, video_subtitles, video_youtube
+from app.services import atomic, library_disk, podcasts, video_subtitles, video_thumbs, video_youtube
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 
 
 @pytest.fixture
 def stop(monkeypatch):
-    """The app's stop signal, of this test alone; maintenance is over at its end."""
+    """The app's stop signal and a media lane, of this test alone; maintenance is over at its end."""
     event = threading.Event()
     monkeypatch.setattr(jobs, "_stop", event)
+    monkeypatch.setattr(jobs, "_media_queue", jobs.PriorityLane())
     yield event
     maintenance_mode.status(False)
 
@@ -216,3 +220,28 @@ def test_lessons_on_a_disk_that_is_away_did_not_leave_their_course(course, stop,
         assert failed(job) == [library_disk.REASON] * 3
     finally:
         disk.rename(course["root"])
+
+
+def test_thumbnails_that_cannot_be_stored_say_nothing_about_the_lessons(course, stop, monkeypatch):
+    """A full disk marked every lesson as a video that cannot be read, and none of them was tried again."""
+    write, grabbed = atomic.write_bytes, []
+    png = io.BytesIO()
+    Image.new("RGB", (64, 36), (200, 30, 30)).save(png, "PNG")
+
+    def full(path, data):
+        if len(grabbed) == 2:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write(path, data)
+
+    monkeypatch.setattr(video_thumbs, "ffmpeg_path", lambda: "/bin/false")
+    monkeypatch.setattr(video_thumbs, "frame_of", lambda path, _s: grabbed.append(path.name) or (png.getvalue(), "first"))
+    monkeypatch.setattr(atomic, "write_bytes", full)
+    job = run("video_thumbs", {"course_ids": [course["id"]]})
+    assert job.message == ("Stopped: No space left on device (Video thumbnails: 1 made, 0 failed (placeholder kept), "
+                           "0 course(s))")
+    assert grabbed == course["names"][:2]
+    grabbed.clear()
+    monkeypatch.setattr(atomic, "write_bytes", write)
+    job = run("video_thumbs", {"course_ids": [course["id"]]})
+    assert job.message == "Video thumbnails: 2 made, 0 failed (placeholder kept), 1 course(s)"
+    assert grabbed == course["names"][1:]
