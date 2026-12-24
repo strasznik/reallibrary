@@ -4361,6 +4361,7 @@ export const pl: Record<string, string> = {
   "failed {a}": "nieudane: {a}",
   "skipped {a}": "pominięte: {a}",
   "(of {a})": "(z {a})",
+  "Left for later, the disk of the library is not there: {list}": "Zostawione na później, nie ma dysku biblioteki: {list}",
   "The server ended twice while this scan was at the same place, so it is not started again by itself. Library: {library}. Place: {place}":
     "Serwer dwa razy przestał działać, gdy to skanowanie było w tym samym miejscu, więc nie zacznie się ponownie samo. Biblioteka: {library}. Miejsce: {place}",
   "Not scanned because of an error (see the log): {list}": "Nieprzeskanowane z powodu błędu (zobacz log): {list}",

@@ -12,8 +12,8 @@ from sqlalchemy import delete, func, select, update
 
 from app import jobs, main
 from app.db import session_scope
-from app.models import Audiobook, Comic, Job, Library, OrganizeItem, TrashItem
-from app.services import health, library_disk, organizer, scanner, trash
+from app.models import Audiobook, Comic, Job, Library, OrganizeItem, Podcast, TrashItem, VideoCourse
+from app.services import audiobooks, health, library_disk, organizer, podcasts, scanner, trash, videos
 from tests.test_ai_providers import Ctx
 from tests.test_duplicates_bulk import _client
 from tests.test_file_safety_0_26 import H
@@ -245,3 +245,38 @@ def test_audiobooks_of_a_disk_that_is_away_stay(shelf):
         out = audiobooks.scan_paths(db, list(db.scalars(select(Library))), [s.root / "Author" / "Tide 1"])
         assert out["missing"] == 0
         assert db.scalars(select(Audiobook.missing).where(Audiobook.library_id == s.id)).all() == [False, False]
+
+
+def test_reading_a_file_again_never_takes_it_for_missing(shelf):
+    s = shelf("Away again", files=2)
+    with session_scope() as db:
+        first, second = db.scalars(select(Comic).where(Comic.library_id == s.id).order_by(Comic.path)).all()
+        first.error, first.read_stamp, ids = "Cannot read it", "1:1", (first.id, second.id)
+    s.unmount()
+    ctx = Ctx()
+    jobs.HANDLERS["read_retry"](ctx, {"comic_ids": [ids[0]]})
+    assert ctx.failed == [(ids[0], library_disk.REASON)]
+    with pytest.raises(library_disk.LibraryAway):
+        jobs.HANDLERS["refresh_comic"](ctx, {"comic_id": ids[1]})
+    assert s.missing() == 0
+
+
+@pytest.mark.parametrize("media, model", [(audiobooks, Audiobook), (videos, VideoCourse), (podcasts, Podcast)])
+def test_the_dumps_media_folders_are_not_taken_for_deleted(shelf, media, model):
+    """The watcher reports the Dump's Audiobooks folder gone together with its disk."""
+    s = shelf(f"Away dump {model.__name__}")
+    with session_scope() as db:
+        db.get(Library, s.id).is_dump = True
+        db.add(row := model(library_id=s.id, path=str(s.root / "Inbox" / "Slow Tide"), title="Slow Tide"))
+        db.flush()
+        row_id = row.id
+    s.unmount()
+    try:
+        with session_scope() as db:
+            assert media.scan_dump(db, db.get(Library, s.id))["skipped"]
+            assert not db.get(model, row_id).missing
+    finally:
+        s.mount()
+        with session_scope() as db:
+            db.get(Library, s.id).is_dump = False
+            db.delete(db.get(model, row_id))

@@ -684,6 +684,8 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
 def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
     folders = dump_folders(dump)
     if not folders:
+        if library_disk.away(db, dump):
+            return {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0, "skipped": True}
         for p in _rows_of(db, dump).values():
             p.missing = True
         db.commit()
@@ -720,6 +722,7 @@ def _refresh(db: Session, p: Podcast) -> Podcast:
     """The podcast read again now (after an upload, an extract, a trashed or restored file). Commits."""
     unit = unit_at(Path(p.path))
     if unit is None:
+        library_disk.require(db, p.library)  # its disk is away: nothing is known about the podcast
         p.missing = True
         db.commit()
         return p

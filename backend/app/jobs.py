@@ -472,6 +472,7 @@ class JobContext:
         self.failed: list[dict] = []  # per-item failures -> "retry failed items"
         self.result_extra: dict = {}  # more of the result for the page that started it (stored in result_json)
         self.done_before: dict[str, int] = {}  # 0.46: counts of the runs before it stepped aside
+        self.away: dict[int, str] = {}  # libraries whose disk was not there: id -> name (``file_there``)
 
     def tally(self, **counts: int) -> dict[str, int]:
         """0.46: this run's counts plus those of the runs before it stepped aside (``DONE_BEFORE``): the
@@ -778,6 +779,34 @@ def dump_write(db, comic: Comic, stamp: FileStamp | None) -> Iterator[bool]:
     db.commit()
     with locks.background_hold():
         yield _fresh(db, comic) and _same_file(comic, stamp)
+
+
+FILE_NOT_THERE = "The file is missing from disk"
+DISK_AWAY = "Left for later, the disk of the library is not there"  # at the end of a job's message (``ctx.away``)
+
+
+def file_there(ctx, db, comic: Comic, error: BaseException | None = None) -> bool:
+    """Whether the comic's file can be read; asked before the read and once more when it failed (``error``). A file
+    that is not there says nothing about the comic: nothing is written down about it, so a later run does it. The rest
+    of a library whose disk dropped out is left alone by this run; any other file that is gone is a failed item."""
+    path, away = comic.path, ctx.away if isinstance(ctx, JobContext) else {}
+    if comic.library_id in away:
+        return False
+    if os.path.exists(path):
+        return True
+    if not _fresh(db, comic) or comic.missing or comic.trashed:
+        return False
+    if comic.path != path:  # moved meanwhile: read at its new place; a Dump file whose read failed: ``dump_write``
+        return error is None or comic.library.is_dump
+    from .services import library_disk
+
+    if library_disk.away(db, comic.library):
+        away[comic.library_id] = comic.library.name
+        log.warning("Job %s: the disk of the library %s is not there, its files are left for later",
+                    getattr(ctx, "job_type", None), comic.library.name)
+    else:
+        ctx.fail_item(comic.id, FILE_NOT_THERE)
+    return False
 
 
 def unreadable_skip() -> tuple:
@@ -1103,6 +1132,8 @@ def _run_claimed_files(job_id: int, job_type: str, params, tier: int, ctx: "JobC
             _current.ctx = None
         if is_stopped_result(message):  # 0.90: ended early (a service cannot be asked, or stopped by someone)
             status, message = STOPPED, str(message)
+        if ctx.away:
+            message = f"{message}. {DISK_AWAY}: {', '.join(sorted(ctx.away.values()))}"
     except JobStopped as exc:  # 0.90: the user's "Stop": what was done stays, not resumed after a restart
         status, message = STOPPED, str(exc)[:1000]
         log.info("Job %s (%s) stopped by the owner", job_id, job_type)
@@ -2358,6 +2389,8 @@ def _read_retry(ctx: JobContext, params: dict) -> str:
 
 
 def _retry_one(ctx, db, comic_id, i, unreadable, refresh_destination, drop_caches, process_file) -> str | None:
+    from .services import library_disk
+
     comic = db.get(Comic, comic_id)
     if comic is None or comic.missing or comic.trashed:
         return None
@@ -2367,6 +2400,9 @@ def _retry_one(ctx, db, comic_id, i, unreadable, refresh_destination, drop_cache
         try:
             st = path.stat()
         except FileNotFoundError:
+            if library_disk.away(db, comic.library):
+                ctx.fail_item(comic_id, library_disk.REASON)
+                return None
             comic.missing = True
             db.commit()
             ctx.fail_item(comic_id, "File not found")
@@ -2412,6 +2448,7 @@ def _retry_one(ctx, db, comic_id, i, unreadable, refresh_destination, drop_cache
 
 @handler("refresh_comic")
 def _refresh_comic(ctx: JobContext, params: dict) -> str:
+    from .services import library_disk
     from .services.pages import drop_caches
     from .services.scanner import process_file
 
@@ -2421,6 +2458,7 @@ def _refresh_comic(ctx: JobContext, params: dict) -> str:
             return "Comic does not exist"
         path = Path(comic.path)
         if not path.exists():
+            library_disk.require(db, comic.library)
             comic.missing = True
             return "File does not exist"
         drop_caches(comic.id)
@@ -2780,6 +2818,8 @@ def _collected(ctx: JobContext, params: dict) -> str:
                 continue  # a hand-entered list is never overwritten by the automatic pass
             if comic.collected_source == "txt":
                 continue  # a story arc's own .txt list (services/story_arc.py) is never overwritten by OCR
+            if not file_there(ctx, db, comic):
+                continue
             ctx.update(progress=i, message=f"Looking for collected issues: {comic.file_name}")
             # the archive read and the OCR (many seconds per comic on a slow disk) run without DUMP_LOCK; the result is
             # written under it, only when a Dump comic is still the same file at the same place (dump_write)
@@ -2794,6 +2834,8 @@ def _collected(ctx: JobContext, params: dict) -> str:
                 )
             except Exception as exc:  # noqa: BLE001
                 error, (ranges, sentence, source) = exc, ([], None, None)
+                if not file_there(ctx, db, comic, exc):
+                    continue
 
             def write(comic=comic, ranges=ranges, sentence=sentence, source=source, error=error, seen=seen) -> None:
                 if error is not None:  # 0.39: inside write(), so a retried write after "locked" keeps it
@@ -3078,6 +3120,8 @@ def _dump_content_hash(ctx: JobContext, db, comic: Comic, i: int, retry: bool, c
     db.commit()  # the pending library comics' hashes: nothing open while the archive is read or the lock awaited
     if not _fresh(db, comic) or comic.missing or (comic.content_hash is not None and not retry):
         return None  # gone, or a scan computed it meanwhile
+    if not file_there(ctx, db, comic):
+        return None
     ctx.update(progress=i, message=comic.file_name)
     stamp = file_stamp(db, comic)
     error, digest, extras, was_opened = None, hashes.NO_CONTENT, {}, False
@@ -3141,10 +3185,16 @@ def _content_hashes(ctx: JobContext, params: dict) -> str:
                 continue
             if comic.missing or (comic.content_hash is not None and not retry):
                 continue  # gone, or a scan computed it meanwhile
+            if not file_there(ctx, db, comic):
+                continue
             ctx.update(progress=i, message=comic.file_name)
             try:
                 opened += hashes.backfill(db, comic, replaced)
+                if not comic.content_hash and not file_there(ctx, db, comic):
+                    comic.content_hash = None  # nothing was found because the file went away: still to do
             except Exception as exc:  # noqa: BLE001 - one unreadable archive must not stop the pass
+                if not file_there(ctx, db, comic, exc):
+                    continue
                 log.info("No content hash for %s: %s", comic.path, exc)
                 hashes.clear_content(comic)
                 ctx.fail_item(comic_id, str(exc))
@@ -3263,12 +3313,14 @@ def _cover_sizes(ctx: JobContext, params: dict) -> str:
         for i, comic_id in enumerate(ids):
             yield_point(ctx, ids[i:], db, done={"read": read})
             comic = db.get(Comic, comic_id)
-            if comic is None or not pages.needs_cover_dimensions(comic):
+            if comic is None or not pages.needs_cover_dimensions(comic) or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             stamp = file_stamp(db, comic)
             db.commit()  # nothing open while the file is read
             size, failure = pages.read_cover_size_or_error(comic)
+            if failure is not None and not file_there(ctx, db, comic, failure):
+                continue
             read += 1
             with dump_write(db, comic, stamp) as current:
                 if current and pages.needs_cover_dimensions(comic):
@@ -3671,7 +3723,7 @@ def _isbn_read(ctx: JobContext, params: dict) -> str:
             yield_point(ctx, ids[i:], db, lambda: _requeue_changed("isbn_read", params, changed),
                         {"found": found, "items": i})
             comic = db.get(Comic, comic_id)
-            if comic is None or comic.missing or comic.trashed:
+            if comic is None or comic.missing or comic.trashed or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             stamp = file_stamp(db, comic)
@@ -3681,6 +3733,8 @@ def _isbn_read(ctx: JobContext, params: dict) -> str:
                 candidates, others = isbn_svc.read_file(db, comic)
             except Exception as exc:  # noqa: BLE001 - one unreadable file must not stop the task
                 error, candidates, others = exc, [], set()
+                if not file_there(ctx, db, comic, exc):
+                    continue
             with dump_write(db, comic, stamp) as current:
                 if not current:
                     if stamp is not None:
@@ -3749,6 +3803,8 @@ def _contents_reread(ctx: JobContext, params: dict) -> str:
                     todo.append(comic_id)
                     continue
             except Exception as exc:  # noqa: BLE001 - one unreadable file must not stop the task
+                if not file_there(ctx, db, comic, exc):
+                    continue
                 error = exc
                 log.warning("Collected issues: cannot read %s again: %s", comic.path, exc)
                 ctx.fail_item(comic_id, str(exc))
@@ -3884,16 +3940,21 @@ def _issn_read(ctx: JobContext, params: dict) -> str:
             yield_point(ctx, ids[i:], db, lambda: _requeue_changed("issn_read", params, changed),
                         {"found": found, "items": i})
             comic = db.get(Comic, comic_id)
-            if comic is None or comic.missing or comic.trashed:
+            if comic is None or comic.missing or comic.trashed or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             stamp = file_stamp(db, comic)
             db.commit()
+            error = None
             try:
                 values = issn_svc.read_file(comic)
             except Exception as exc:  # noqa: BLE001 - one unreadable file must not stop the task
                 log.warning("ISSN: cannot read %s: %s", comic.path, exc)
-                values = []
+                error, values = exc, []
+            if not values and not file_there(ctx, db, comic, error):
+                continue
+            if error is not None:
+                ctx.fail_item(comic_id, str(error))
             with dump_write(db, comic, stamp) as current:
                 if not current:
                     if stamp is not None:
@@ -4623,7 +4684,8 @@ def _pdf_recount(ctx: JobContext, params: dict) -> str:
         for i, cid in enumerate(ids):
             yield_point(ctx, ids[i:], db, done={"reread": reread, "same": same})
             comic = db.get(Comic, cid)
-            if comic is None or comic.missing or comic.trashed or comic.file_ext != ".pdf" or comic.page_count != 1:
+            if comic is None or comic.missing or comic.trashed or comic.file_ext != ".pdf" or comic.page_count != 1 \
+                    or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             path = Path(comic.path)
@@ -5080,12 +5142,14 @@ def _page_sizes(ctx: JobContext, params: dict) -> str:
         for i, comic_id in enumerate(ids):
             yield_point(ctx, ids[i:], db, done={"read": read})
             comic = db.get(Comic, comic_id)
-            if comic is None or not pages.needs_page_size(comic):
+            if comic is None or not pages.needs_page_size(comic) or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             stamp = file_stamp(db, comic)
             db.commit()  # nothing open while the file is read
             size, failure = pages.read_page_size_or_error(comic)
+            if failure is not None and not file_there(ctx, db, comic, failure):
+                continue
             read += 1
             with dump_write(db, comic, stamp) as current:
                 if current and pages.needs_page_size(comic):
@@ -5120,7 +5184,7 @@ def _book_quality(ctx: JobContext, params: dict) -> str:
             yield_point(ctx, ids[i:], db, done={"measured": measured})
             comic = db.get(Comic, comic_id)
             if comic is None or comic.missing or comic.trashed or comic.library is None or comic.library.is_dump \
-                    or not book_versions.needs_measure(comic):
+                    or not book_versions.needs_measure(comic) or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             before = book_versions.stamp(comic)
@@ -5129,6 +5193,8 @@ def _book_quality(ctx: JobContext, params: dict) -> str:
             try:
                 label, basis, _stamp = book_versions.measure_one(comic)
             except Exception as exc:  # noqa: BLE001 - one unreadable file stops nothing
+                if not file_there(ctx, db, comic, exc):
+                    continue
                 if not is_read_error(exc) and not isinstance(exc, OSError):
                     log.exception("Quality of %s not measured", comic.path)
                 ctx.fail_item(comic_id, str(exc)[:300])
@@ -5245,7 +5311,7 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
             yield_point(ctx, [c.id for c in comics[i:]], db,
                             lambda: _requeue_changed("detect_language", params, changed),
                             {"found": found, "assumed": assumed, "items": i})
-            if not _fresh(db, comic) or "language" in locked_fields(comic):
+            if not _fresh(db, comic) or "language" in locked_fields(comic) or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             picks = sorted({min(2, comic.page_count - 1), comic.page_count // 2})
@@ -5258,6 +5324,8 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
                 lang = from_page_images(page_data)
             except Exception as exc:  # noqa: BLE001 - one broken file must not stop the job
                 error = exc
+                if not file_there(ctx, db, comic, exc):
+                    continue
             with dump_write(db, comic, stamp) as current:
                 if not current or "language" in locked_fields(comic):  # set by hand meanwhile: the user's
                     if not current and stamp is not None:
@@ -5332,12 +5400,16 @@ def _page_previews(ctx: JobContext, params: dict) -> str:
                 continue
             if previews.is_done(comic) and (previews.stored(comic) or not params.get("comic_ids")):
                 continue
+            if not file_there(ctx, db, comic):
+                continue
             ctx.update(progress=i, message=comic.file_name)
             failure: Exception | None = None
             picks: list[int] = []
             try:
                 picks = previews.build(comic)
             except Exception as exc:  # noqa: BLE001 - one broken file must not stop the job
+                if not file_there(ctx, db, comic, exc):
+                    continue
                 log.warning("Page previews failed for %s: %s", comic.path, exc)
                 ctx.fail_item(comic.id, str(exc))
                 failure = exc

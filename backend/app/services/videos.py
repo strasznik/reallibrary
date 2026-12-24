@@ -1264,6 +1264,8 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
 def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
     folders = dump_folders(dump)
     if not folders:
+        if library_disk.away(db, dump):
+            return {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0, "skipped": True}
         for c in _rows_of(db, dump).values():
             c.missing = True
         db.commit()

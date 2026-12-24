@@ -1385,6 +1385,8 @@ def dump_folders(dump: Library) -> list[Path]:
 def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
     folders = dump_folders(dump)
     if not folders:
+        if library_disk.away(db, dump):
+            return {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0, "skipped": True}
         for a in _rows_of(db, dump).values():
             if not a.missing:
                 a.missing = True

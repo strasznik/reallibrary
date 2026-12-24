@@ -38,6 +38,9 @@ while the handler's session holds a write transaction.
   others. A scan that ended the whole process (`services/scan_place.py`: its place is kept in a small file) starts
   again once; ended twice at one place, it is failed, Diagnostics names the place and automatic scans leave that
   library out until somebody's scan gets through it.
+- **A file that is not there** is asked about with `jobs.file_there` before a job reads it and again when the read
+  failed. Nothing is written down about it ("checked", "no cover"), so a later run does it; the rest of a library whose
+  disk is away is left alone and named at the end of the job's message.
 - **The user's Dump edits and trash** (`services/dump_actions.py`) are stored and applied in order: at once when the
   lock comes quickly, else by the `dump_actions` job (202, shown as pending); 409 only for a real conflict.
 - **Item states.** proposed → queued (accepted, `dump_apply` lists it) → applied, or error (back in the list with the
