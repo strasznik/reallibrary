@@ -8,6 +8,7 @@
 * same_issue     — same series + format + number (+ ComicVine issue / year), one file type (an EPUB and a MOBI of one
                    title are two formats of a book; a file of covers is no copy of the issue: ``copies``)
 * similar_cover  — near-identical cover (dHash) and page count in one series
+* other_series   — the same between two series (services/series_copies.py; shown, never ticked)
 * book_isbn / book_title / book_edition — 0.56: books (services/book_duplicates.py): the same ISBN, the same title
                    and author, or other editions of one title (shown, never ticked)
 
@@ -26,14 +27,38 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import FMT_ATTACHMENT, VOLUME_FORMATS, Comic, DuplicateGroup, DuplicateMember, utcnow
+from . import series_copies
 from .fan_made import fan_made
 from .images import full_hash, hamming
 
 log = logging.getLogger(__name__)
 
 
+COVER_NEAR = 5  # bits (of 64) two scans of one cover may differ by
+PAGES_NEAR, PAGES_NEAR_MIN = 0.02, 2  # real pages: two scans of one book differ by a few covers and scanner's pages
+
+
+def pages_allowed(pages: int) -> float:
+    """How many pages a file about as long as one of ``pages`` pages may differ by."""
+    return max(PAGES_NEAR_MIN, PAGES_NEAR * pages)
+
+
+def look_alike(a: Comic, b: Comic) -> bool:
+    """Two files whose covers are nearly the same can be one comic: about as long, one format, and nothing says they
+    are two. Another number (issues of one series often share a cover template), a special next to a numbered issue, a
+    fan-made collection (it often borrows a printed one's cover), another language (one volume in two languages has
+    the same art)."""
+    if a.number_value is not None and b.number_value is not None and a.number_value != b.number_value:
+        return False
+    if bool(a.special) != bool(b.special) or fan_made(a) != fan_made(b) or a.format != b.format:
+        return False
+    if a.language and b.language and a.language != b.language:
+        return False
+    return _pages_alike(a, b)
+
+
 def _pages_alike(a: Comic, b: Comic) -> bool:
-    """"Similar cover" needs the two files to be about as long. Real pages: within 2, as always. E-books
+    """"Similar cover" needs the two files to be about as long. Real pages: ``pages_allowed``. E-books
     (``book_pages``): an EPUB's ``page_count`` is its chapters and a MOBI's is 1, so they compare by their estimated
     pages (within ``EST_PAGES_CLOSE``, at least 2), never chapters or estimates against real pages. Without an
     estimate on both sides: two EPUBs by their chapters (as before), two MOBI / FB2 files have nothing to compare
@@ -47,7 +72,8 @@ def _pages_alike(a: Comic, b: Comic) -> bool:
     if ka and kb:
         if ka[0] != kb[0]:
             return False
-        close = 2 if ka[0] == book_pages.PAGES else max(2, EST_PAGES_CLOSE * max(ka[1], kb[1]))
+        longer = max(ka[1], kb[1])
+        close = pages_allowed(longer) if ka[0] == book_pages.PAGES else max(2, EST_PAGES_CLOSE * longer)
         return abs(ka[1] - kb[1]) <= close
     if book_pages.kind_of(a) != book_pages.kind_of(b):
         return False
@@ -135,16 +161,7 @@ def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
             for b in members[i + 1:]:
                 if frozenset((a.id, b.id)) in grouped_pairs:
                     continue
-                if a.number_value is not None and b.number_value is not None and a.number_value != b.number_value:
-                    continue  # different issues of one series often share cover templates
-                if bool(a.special) != bool(b.special):
-                    continue  # a special next to a numbered issue: another book (0.29)
-                if fan_made(a) != fan_made(b):
-                    continue  # a fan-made collection often borrows the cover of a printed one
-                if a.language and b.language and a.language != b.language:
-                    continue  # one volume in two languages: the same art on the cover, another book
-                if _pages_alike(a, b) and a.format == b.format \
-                        and hamming(a.cover_hash, b.cover_hash) <= 3:
+                if hamming(a.cover_hash, b.cover_hash) <= COVER_NEAR and look_alike(a, b):
                     one_book = one_book or _one_book(db, comics)
                     if one_book(a, b):
                         continue  # 0.66: formats / versions of one book: the book reasons decide
@@ -155,6 +172,8 @@ def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
     from .book_duplicates import find as find_books
 
     groups.extend(find_books(comics, grouped_pairs))
+    # 6. nearly the same cover in two series (what is left)
+    groups.extend(series_copies.find(comics, grouped_pairs))
     # 0.66: the same book in the same format with other bytes: linked as quality versions, not a duplicate
     from .book_versions import link_same_books
 
@@ -200,6 +219,8 @@ def _still_copies(reason: str, comics: list[Comic]) -> bool:
         from .book_duplicates import joined_by_isbn
 
         return joined_by_isbn(comics)
+    if reason == series_copies.REASON:
+        return series_copies.still_two_series(comics)
     return True
 
 
@@ -376,12 +397,14 @@ def is_book_group(group: DuplicateGroup, members: list[Comic] | None = None) -> 
 
 
 def guard_reason(comic: Comic, others: list[Comic], group: DuplicateGroup) -> str | None:
-    """What the default pick and "Keep the best" leave alone: ``protected_reason``, and (0.56) every copy of a group
-    of other editions (shown, never ticked; the user may still tick one by hand)."""
+    """What the default pick and "Keep the best" leave alone: ``protected_reason``, and every copy of a group of
+    other editions (0.56) or of two series (shown, never ticked; the user may still tick one by hand)."""
     from .book_duplicates import EDITION
 
     if group.reason == "book_edition":
         return EDITION
+    if group.reason == series_copies.REASON:
+        return series_copies.REASON_TEXT
     return protected_reason(comic, others, group.reason)
 
 

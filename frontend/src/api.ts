@@ -1281,8 +1281,17 @@ export interface IsbnLookupInfo {
 
 export interface DuplicateGroup {
   id: number;
-  /** 0.56: book_isbn / book_title / book_edition: books (other editions are shown, never ticked) */
-  reason: "identical" | "same_pages" | "same_issue" | "similar_cover" | "book_isbn" | "book_title" | "book_edition";
+  /** 0.56: book_isbn / book_title / book_edition: books; other_series: nearly the same cover in two series (other
+   *  editions and two series are shown, never ticked) */
+  reason:
+    | "identical"
+    | "same_pages"
+    | "same_issue"
+    | "similar_cover"
+    | "other_series"
+    | "book_isbn"
+    | "book_title"
+    | "book_edition";
   status: string;
   created_at: string;
   members: DuplicateMember[];

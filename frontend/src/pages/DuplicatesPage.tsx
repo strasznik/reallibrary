@@ -7,7 +7,7 @@ import { Cover, Empty, FormatBadge } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
 import Modal, { Confirm, TrashNote } from "../components/Modal";
 import { useRun, useToast } from "../components/Toast";
-import { bytes, comicTitle, cx, fileDate, newestIndex, pagesHint, pagesLabel, qualityParts } from "../util";
+import { bytes, comicTitle, cx, fileDate, newestIndex, pagesHint, pagesLabel, qualityParts, seriesLabel } from "../util";
 import { t } from "../i18n";
 import BestVersion from "../components/BestVersion";
 import KeepBestDialog from "../components/KeepBestDialog";
@@ -21,6 +21,10 @@ const REASON: Record<DuplicateGroup["reason"], { title: string; hint: string }> 
   },
   same_issue: { title: "Same issue", hint: "Same series, format and number — e.g. CBR and CBZ, or different scans." },
   similar_cover: { title: "Very similar covers", hint: "Nearly identical cover and page count — check before removing." },
+  other_series: {
+    title: "One comic in two series?",
+    hint: "Nearly identical cover and page count, but filed under two series. Nothing is ticked: compare them first. When the two series are one, merge them on the series page instead.",
+  },
   // 0.56: books (a book's other formats and other file types are never listed here)
   book_isbn: { title: "Same ISBN", hint: "Two book entries with the same ISBN, in the same file type." },
   book_title: { title: "Same title and author", hint: "Same title and author, similar size, nothing says they are other editions." },
@@ -284,6 +288,11 @@ export default function DuplicatesPage() {
                           </span>
                         )}
                       </div>
+                      {g.reason === "other_series" && m.series_id != null && (
+                        <div className="small">
+                          {t("Series")}: <Link to={`/series/${m.series_id}`}>{seriesLabel(m)}</Link>
+                        </div>
+                      )}
                       <div className="small break">{m.path}</div>
                       <div className="muted small">
                         {m.library_name} · {bytes(m.file_size)}

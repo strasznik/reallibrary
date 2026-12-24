@@ -433,6 +433,10 @@ export const pl: Record<string, string> = {
   "Very similar covers": "Bardzo podobne okładki",
   "Nearly identical cover and page count — check before removing.":
     "Prawie identyczna okładka i liczba stron — sprawdź, zanim usuniesz.",
+  "One comic in two series?": "Jeden komiks w dwóch seriach?",
+  "Nearly identical cover and page count, but filed under two series. Nothing is ticked: compare them first. When the two series are one, merge them on the series page instead.":
+    "Prawie identyczna okładka i liczba stron, ale w dwóch seriach. Nic nie jest zaznaczone: najpierw je porównaj. Jeśli to jedna seria, zamiast usuwać połącz obie na stronie serii.",
+  "Filed under another series: compare the two first": "W innej serii: najpierw porównaj oba pliki",
   "To decide": "Do decyzji",
   Ignored: "Zignorowane",
   Resolved: "Rozwiązane",
