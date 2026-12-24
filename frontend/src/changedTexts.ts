@@ -11,3 +11,9 @@ export function changedTexts<T extends Record<string, string>>(form: T, opened: 
   }
   return out;
 }
+
+/** A field that is saved in place, when the item's value went from `before` to `now` (a job, the save of another field):
+ *  it follows, but not over something typed and not saved yet. */
+export function followedText(text: string, before: string, now: string): string {
+  return text.trim() === before.trim() ? now : text;
+}

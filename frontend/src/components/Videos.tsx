@@ -3,8 +3,10 @@ import { Check, Circle, CircleCheck, Clapperboard, EllipsisVertical, Link2, Penc
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { api, type BookVideos, type DumpVideo, type Library, type LinkedBook, type VideoSummary } from "../api";
+import { changedTexts } from "../changedTexts";
 import { t, tn } from "../i18n";
 import { useCapability } from "./useCapability";
+import { useFieldText } from "./useFieldText";
 import { bytes, cx, hms } from "../util";
 import { useAiProvider } from "./AiProviderChooser";
 import { PickDialog, sourceLabel } from "./Audiobooks";
@@ -358,16 +360,14 @@ function DumpVideoRow({ item, canAccept, onDone, run }: {
   onDone: () => void;
   run: ReturnType<typeof useRun>;
 }) {
-  const [author, setAuthor] = useState(item.author ?? "");
-  const [title, setTitle] = useState(item.title);
-  useEffect(() => {
-    setAuthor(item.author ?? "");
-    setTitle(item.title);
-  }, [item.author, item.title]);
+  const [author, setAuthor] = useFieldText(item.author ?? "");
+  const [title, setTitle] = useFieldText(item.title);
   const [editing, setEditing] = useState(false);
-  const dirty = author !== (item.author ?? "") || title !== item.title;
+  const edits = changedTexts({ author, title }, item); // only what was changed goes out (an edit locks it)
+  const dirty = Object.keys(edits).length > 0;
   const setCategory = (category: string) => run(() => api.patch(`/videos/${item.id}`, { category })).then((ok) => ok && onDone());
-  const saveEdits = () => run(() => api.patch(`/videos/${item.id}`, { author, title }));
+  const saveEdits = () => run(() => api.patch(`/videos/${item.id}`, edits));
+  const onBlur = () => dirty && title.trim() && void saveEdits().then(onDone);
   const accept = async () => {
     if (dirty && !(await saveEdits())) return;
     if (await run(() => api.post(`/dump/videos/${item.id}/accept`), t("Moved into the library: {name}", { name: title }))) onDone();
@@ -385,11 +385,11 @@ function DumpVideoRow({ item, canAccept, onDone, run }: {
         <div className="dump-audiobook-fields">
           <label>
             <span className="small">{t("Author")}</span>
-            <WrapInput value={author} onChange={(e) => setAuthor(e.target.value)} onBlur={() => dirty && void saveEdits().then(onDone)} />
+            <WrapInput value={author} onChange={(e) => setAuthor(e.target.value)} onBlur={onBlur} />
           </label>
           <label>
             <span className="small">{t("Title")}</span>
-            <WrapInput value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => dirty && title.trim() && void saveEdits().then(onDone)} />
+            <WrapInput value={title} onChange={(e) => setTitle(e.target.value)} onBlur={onBlur} />
           </label>
           <label>
             <span className="small">
