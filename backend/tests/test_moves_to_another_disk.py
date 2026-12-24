@@ -10,9 +10,10 @@ import pytest
 
 from app.db import session_scope
 from app.models import Comic, OrganizeItem
-from app.services import library_move, organizer, safe_move, samples
+from app.services import library_move, organizer, replace, safe_move, samples
 from tests.disks import another_disk, disk_of_another_user
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
+from tests.test_v0_45_file_races import _shelf_comic
 
 
 def _while_copied(monkeypatch, then) -> None:
@@ -141,4 +142,19 @@ def test_an_accept_to_such_a_disk_keeps_the_date_the_file_came_with(libs, monkey
         db.commit()
         dest = Path(comic.path)
         assert libs / "Comics" in dest.parents and dest.is_file() and not path.exists()
+        assert comic.original_mtime == 1_500_000_000 and comic.file_mtime == dest.stat().st_mtime
+
+
+def test_a_replace_on_such_a_disk_keeps_the_date_of_the_new_file(libs, monkeypatch):  # noqa: F811
+    shelf = _shelf_comic(libs, "Quiet Mill", "Quiet Mill 002.cbz")
+    with session_scope() as db:
+        path = make_cbz(libs / "Dump" / "Quiet Mill 002 (better).cbz", pages=5)
+        os.utime(path, (1_500_000_000, 1_500_000_000))
+        dump = import_file(db, path)
+        db.commit()
+        disk_of_another_user(monkeypatch, libs / "Comics")
+        comic = replace.replace_from_dump(db, dump, db.get(Comic, shelf))
+        db.commit()
+        dest = Path(comic.path)
+        assert comic.page_count == 5 and dest.is_file() and not path.exists()
         assert comic.original_mtime == 1_500_000_000 and comic.file_mtime == dest.stat().st_mtime

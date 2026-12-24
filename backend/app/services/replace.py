@@ -375,7 +375,8 @@ def _replace_file(db: Session, comic: Comic, new_file: Path, reason: str, new_sh
             audit.record("replace undone", comic.id, target.name, target, new_file)
         raise
     move.finish()
-    _after_replace(db, comic, old_path, target, kind, info, reason, new_sha256, new_list)
+    _after_replace(db, comic, old_path, target, kind, info, reason, new_sha256, new_list,
+                   came_with=new_stamp.mtime_ns / 1e9 if new_stamp else None)
     return comic
 
 
@@ -428,9 +429,11 @@ def note_leftover(path: Path) -> None:
 
 
 def _after_replace(db: Session, comic: Comic, old_path: Path, target: Path, kind: str, info: BookInfo | None,
-                   reason: str, new_sha256: str | None = None, new_list: Path | None = None) -> None:
+                   reason: str, new_sha256: str | None = None, new_list: Path | None = None,
+                   came_with: float | None = None) -> None:
     """The steps after the checkpoint, each best effort and committed on its own: a failure is logged and never
-    rolls back what the checkpoint recorded (the file is already in its new place)."""
+    rolls back what the checkpoint recorded (the file is already in its new place). ``came_with``: the new file's own
+    date, read before its move (the target's disk may not have taken it)."""
     from . import book_files
     from .library import save_sidecar
 
@@ -462,7 +465,7 @@ def _after_replace(db: Session, comic: Comic, old_path: Path, target: Path, kind
         if new_sha256:  # moved, not rewritten: the known hash stays true (the layer clears it for others)
             comic.full_hash = new_sha256
         if reason != "converted":  # another file (moved, so its date is its own); a conversion keeps the original's
-            comic.original_mtime = comic.file_mtime
+            comic.original_mtime = came_with or comic.file_mtime
         last = max(comic.page_count - 1, 0)  # the new version may have a different page count
         for p in db.scalars(select(ReadProgress).where(ReadProgress.comic_id == comic.id)):
             p.page = min(p.page, last)
