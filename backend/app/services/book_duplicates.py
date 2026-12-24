@@ -26,6 +26,8 @@ before a Dump copy, then the larger file, then the older row.
 """
 
 from collections import defaultdict
+from collections.abc import Collection, Iterable
+from itertools import combinations
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session
@@ -153,7 +155,9 @@ def similar_size(a: Comic, b: Comic) -> bool:
     return max(sa, sb) <= SIZE_FACTOR * min(sa, sb)
 
 
-def _components(ids: list[int], linked) -> list[list[int]]:
+def _components(ids: list[int], linked, among: Iterable[Collection[int]] = ()) -> list[list[int]]:
+    """The groups that ``linked`` pairs hold together. ``among``: the sets in which such pairs can be, when they are known
+    (books that share an ISBN); every pair of a big library would take minutes."""
     parent = {i: i for i in ids}
 
     def find(x):
@@ -162,9 +166,9 @@ def _components(ids: list[int], linked) -> list[list[int]]:
             x = parent[x]
         return x
 
-    for n, a in enumerate(ids):
-        for b in ids[n + 1:]:
-            if linked(a, b):
+    for some in among or [ids]:
+        for a, b in combinations(some, 2):
+            if find(a) != find(b) and linked(a, b):
                 parent[find(a)] = find(b)
     groups: dict[int, list[int]] = defaultdict(list)
     for i in ids:
@@ -200,8 +204,9 @@ def find(comics: list[Comic], grouped_pairs: set[frozenset[int]]) -> list[tuple[
             primary, alts = _isbns(c)
             for value in ({primary} | alts) - {None}:
                 by_isbn[value].add(c.id)
-        near = sorted({i for ids in by_isbn.values() if len(ids) > 1 for i in ids})
-        for ids in _components(near, lambda a, b: isbn_copies(by_id[a], by_id[b])):
+        shared = [sorted(ids) for ids in by_isbn.values() if len(ids) > 1]
+        near = sorted({i for ids in shared for i in ids})
+        for ids in _components(near, lambda a, b: isbn_copies(by_id[a], by_id[b]), shared):
             add("book_isbn", ids)
         # 2. same title and author: duplicates when nothing tells them apart, other editions otherwise
         by_identity: dict[tuple, list[int]] = defaultdict(list)

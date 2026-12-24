@@ -225,3 +225,24 @@ def test_same_author_by_part_1_entities_initials_and_owner_merge(shelf):
             db.execute(delete(BookAuthor).where(BookAuthor.author_id.in_(authors)))
             db.execute(delete(AuthorAlias).where(AuthorAlias.author_id.in_(authors)))
             db.execute(delete(Author).where(Author.id.in_(authors)))
+
+
+def test_only_books_that_share_an_isbn_are_compared():
+    asked = []
+
+    def linked(a, b):
+        asked.append((a, b))
+        return True
+
+    groups = book_duplicates._components(list(range(1, 9)), linked, [[1, 2], [2, 3], [1, 3], [5, 6]])
+    assert groups == [[1, 2, 3], [5, 6]] and asked == [(1, 2), (2, 3), (5, 6)]
+    assert book_duplicates._components([1, 2, 3], lambda a, b: a + b == 4) == [[1, 3]]
+
+
+def test_books_joined_over_two_isbns_are_one_group(shelf):
+    with session_scope() as db:
+        ids = [shelf(db, f"Zz Chain {name}", title=f"Zz {name}", isbn=isbn, isbn_alternates=json.dumps(alt)).id
+               for name, isbn, alt in (("Harbour", "9780306406157", []), ("Orchard", "9783161484100", ["9780306406157"]),
+                                       ("Lantern", "9783161484100", []), ("Meadow", "9781861972712", []))]
+        assert _groups(db, ids)["book_isbn"] == [ids[:3]]
+        db.rollback()
