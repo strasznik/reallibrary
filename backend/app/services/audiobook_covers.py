@@ -44,8 +44,9 @@ it for that audiobook, a book the user links to a placeholder queues it for the 
 never asked again automatically (only the user's "Find a cover online"); a miss because a source
 could not answer is asked again after a day. So is a cover that could not be put next to the audiobook ("not_saved": a
 folder that cannot be written to, a picture there that cannot be shown - looked at before the web is asked). An
-audiobook of a library whose disk is not there waits for the disk. "Remove the online cover" deletes the file the app wrote (only while it is unchanged)
-and marks the audiobook "no_auto": no automatic search again, the picture's address is never taken again.
+audiobook of a library whose disk is not there waits for the disk. "Remove the online cover" deletes the file the app
+wrote (only while it is unchanged) and marks the audiobook "no_auto": no automatic search again, the picture's address
+is never taken again.
 """
 
 from __future__ import annotations

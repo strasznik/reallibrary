@@ -44,8 +44,9 @@ tag any more are dismissed.
 logged (``TagCleanupRun`` + ``TagCleanupChange``, the merges as ``TagMerge``), the sidecars of the changed comics are
 rewritten after the commits (ComicInfo.xml inside the archives is not: the files keep their own metadata), and
 ``undo`` (job ``tag_universe_undo``) takes one run back. Both start again by themselves after a restart: a run cut off
-goes on in its own row (``_cut_off``), and the sidecars still to be written are kept with the job. Characters, teams, places, story arcs, concepts and genres
-from ComicVine and ComicInfo.xml are details, not tags: never touched here, but for the case of the genres.
+goes on in its own row (``_cut_off``), and the sidecars still to be written are kept with the job. Characters, teams,
+places, story arcs, concepts and genres from ComicVine and ComicInfo.xml are details, not tags: never touched here, but
+for the case of the genres.
 """
 
 from __future__ import annotations
