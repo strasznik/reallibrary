@@ -1735,14 +1735,32 @@ def trash_attachment(db: Session, c: VideoCourse, rel: str) -> TrashItem:
     return item
 
 
-def restore_attachment(db: Session, item: TrashItem) -> VideoCourse | None:
+def _place_now(c: VideoCourse | None, item: TrashItem, then: Path) -> Path:
+    """Where a lesson or an attachment in the trash belongs now: its place inside the course's folder, wherever that
+    is today (accepted from the Dump, renamed or moved since); ``then``, the place it was taken from, when the course's
+    row is gone."""
+    rel = _safe_rel(str(_snapshot(item).get("rel_path") or ""))
+    if c is None or not c.is_folder or rel is None:
+        return then
+    return Path(c.path) / rel
+
+
+def _course_of(db: Session, item: TrashItem) -> VideoCourse | None:
+    """The course a lesson or an attachment in the trash was taken from; None when its row is gone (ids come back: a
+    course added after the item went to the trash is another one)."""
     c = db.get(VideoCourse, item.video_id) if item.video_id else None
+    return None if c is None or (item.trashed_at and c.added_at > item.trashed_at) else c
+
+
+def restore_attachment(db: Session, item: TrashItem) -> VideoCourse | None:
+    """A trashed attachment back into its course (" (n)" when the name was taken meanwhile). Commits."""
+    c = _course_of(db, item)
     if c is not None and c.trashed:
         raise ValueError("Its course is in the trash: restore the course first")
     src = Path(item.trash_path)
     if not src.is_file():
         raise FileNotFoundError(f"No longer in the trash: {src}")
-    dest = Path(item.original_path)
+    dest = _place_now(c, item, Path(item.original_path))
     move = audiobooks.move_single(src, dest, db=None)
     try:
         from .trash import cover_file as trash_cover
@@ -1764,11 +1782,11 @@ def restore_attachment(db: Session, item: TrashItem) -> VideoCourse | None:
 # "From the course page an admin can move a SINGLE file of the course to the trash - never delete it": the lesson's
 # video with its own subtitle files go into a folder of their own in the trash (the attachments' item shape: snapshot
 # "attachment" + "lesson", so the course-trash guards and Diagnostics treat it as a part of the course, never as the
-# course). Restore puts the files back into the folder they came from (made again when the trash emptied it); a name
-# taken there meanwhile refuses the restore (two lessons of one name would be ambiguous). The user's progress rows
-# (by the lesson's path) stay, so a restore brings them back; a delete for good drops them. The course's last lesson
-# is refused: that is the course itself ("Move to trash" on the course). Moves are journalled ("video-lesson" and
-# "video-lesson-restore" journals, ``recover_moves``).
+# course). Restore puts the files back into the folder of the course they came from, where the course is now (made again
+# when the trash emptied it); a name taken there meanwhile refuses the restore (two lessons of one name would be
+# ambiguous). The user's progress rows (by the lesson's path) stay, so a restore brings them back; a delete for good
+# drops them. The course's last lesson is refused: that is the course itself ("Move to trash" on the course). Moves are
+# journalled ("video-lesson" and "video-lesson-restore" journals, ``recover_moves``).
 
 LESSON_KIND = "video-lesson"
 LESSON_RESTORE_KIND = "video-lesson-restore"
@@ -1851,8 +1869,8 @@ def trash_lesson(db: Session, c: VideoCourse, lesson: VideoLesson) -> TrashItem:
 
 
 def restore_lesson(db: Session, item: TrashItem) -> VideoCourse | None:
-    """A trashed lesson back into the folder it came from (its course must be out of the trash). Commits."""
-    c = db.get(VideoCourse, item.video_id) if item.video_id else None
+    """A trashed lesson back into the folder of its course it came from (the course must be out of the trash). Commits."""
+    c = _course_of(db, item)
     if c is not None and c.trashed:
         raise ValueError("Its course is in the trash: restore the course first")
     snap = _snapshot(item)
@@ -1860,7 +1878,8 @@ def restore_lesson(db: Session, item: TrashItem) -> VideoCourse | None:
     files = _listed_files(db, item)
     if not files:
         raise FileNotFoundError(f"No longer in the trash: {src}")
-    dest = Path(snap.get("folder") or Path(item.original_path).parent)
+    then = Path(snap.get("folder") or Path(item.original_path).parent)
+    dest = _place_now(c, item, then / src.name).parent
     taken = [f.name for f in files if (dest / f.relative_to(src)).exists()]
     if taken:
         raise ValueError(f"A file of this name is in the course folder already: {taken[0]}")

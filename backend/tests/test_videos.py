@@ -469,6 +469,47 @@ def test_attachment_trash_restore_and_move_between_chapters(libs):  # noqa: F811
                       headers=H).status_code == 400  # a lesson is no attachment
 
 
+def test_a_lesson_and_an_attachment_come_back_into_the_accepted_course(libs):  # noqa: F811
+    """Taken out while the course waited in the Dump, restored after it was accepted."""
+    with session_scope() as db:
+        video_library = _video_lib(db, libs)
+        dump = _dump(db)
+        course = _course(Path(dump.path) / "Videos", "", "Zed Guru - Moved Course")
+        scanner.scan_library(db, dump)
+        c = _row(db, course)
+        lesson = next(x for x in c.lessons if x.rel_path.endswith("2 Lesson 2.mp4") and x.rel_path.startswith("01"))
+        items = [videos.trash_lesson(db, c, lesson), videos.trash_attachment(db, c, "Attachments/slides.pdf")]
+        assert c.lesson_count == 5
+        videos.accept(db, c)
+        home = Path(c.path)
+        assert Path(video_library.path) in home.parents and not course.exists()
+        for item in items:
+            trash.restore_item(db, item)
+        assert (home / "01 - Introduction" / "2 Lesson 2.mp4").is_file() and (home / "Attachments/slides.pdf").is_file()
+        assert c.lesson_count == 6 and videos.attachment_entry(c, "Attachments/slides.pdf")
+        assert not course.exists()  # nothing back in the Dump
+        videos.delete_files(videos.trash(db, c), db)
+
+
+def test_a_part_of_a_deleted_course_never_goes_into_another_with_its_id(libs):  # noqa: F811
+    with session_scope() as db:
+        lib = _video_lib(db, libs)
+        course = _course(Path(lib.path), "Zed Guru", "First Owner")
+        _scan(db, lib)
+        c = _row(db, course)
+        cid = c.id
+        item = videos.trash_attachment(db, c, "Attachments/slides.pdf")
+        db.delete(c)
+        db.commit()
+        other = VideoCourse(id=cid, path=str(Path(lib.path) / "Zed Guru" / "Second"), library_id=lib.id, title="Second")
+        db.add(other)
+        db.commit()
+        trash.restore_item(db, item)
+        assert (course / "Attachments/slides.pdf").is_file() and not Path(other.path).exists()
+        db.delete(other)
+        db.commit()
+
+
 def test_course_trash_restore_and_delete_for_good(libs):  # noqa: F811
     cid = _library_course(libs, "Ztrash Course")
     admin = _admin()
