@@ -411,7 +411,10 @@ These are the rules the app is built around. A change that breaks one needs a ve
 - **Deleting = trash first.** Every removal goes through `services/trash.move_to_trash` (a `TrashItem`, the comic
   hidden with `Comic.trashed`; row, id and progress kept so a restore brings it back under the same links; trashed rows
   are also `missing`). Files and rows are deleted for good only by `trash.delete_item`. Never touch untracked files in
-  the trash folder, and never delete files anywhere else.
+  the trash folder, and never delete files anywhere else. An audiobook, course, podcast, article or saved video whose
+  library was removed from the app has no row left: its files go back to where they came from when a library holds that
+  place again, and a scan makes the row (`trash.put_files_back`). Ids come back after a delete: a row added after the
+  item went to the trash is another item.
 - **Moving a user's file** goes only through `services/safe_move.py`: `move_file` claims the name with the move
   (renameat2 `RENAME_NOREPLACE`, else link + unlink, else an `O_EXCL` placeholder; across disks: copy to a hidden temp,
   fsync, claim, then unlink the source), " (n)" on a taken name; `move_back` only with a matching `Stamp`;

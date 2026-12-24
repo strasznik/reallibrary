@@ -243,7 +243,8 @@ Books:
   not in backups), text folded so snippets highlight the original. Never "rebuild" it from its content table. Words a
   PDF breaks at the end of a line are joined; Japanese and Chinese text gets an invisible break around every character.
   A change of the stored text raises `TEXT_VERSION` (the index renews its rows itself), a change of the tables
-  `SCHEMA_VERSION` (every book is read again).
+  `SCHEMA_VERSION` (every book is read again). A book that is not on the disk now is no failure and no unreadable file:
+  nothing is stored about it and it is asked again after `AWAY_PAUSE`.
 - `services/send_reader.py` - "Send to Kindle" through the admin's SMTP server; "Download for Kobo" via kepubify;
   calibre's `ebook-convert` only when it is on PATH. `services/highlights.py` + `highlight_parsers.py` - highlights
   from KOReader and Kindle "My Clippings" (a data-only Lua reader, nothing executed).
@@ -269,7 +270,9 @@ Audiobooks, videos, magazines, notes:
   `AudioProgress`. A unit owns only its own files; moves are journaled in `<data>/audiobook-moves` until the commit
   and finished or undone at start (`recover_moves`). A journal goes only when every file is at its end: while the
   library is not mounted it waits (the next scan tries again, `retry_moves`), and after `KEPT_STARTS` starts that could
-  not settle it, it goes to `<data>/moves-set-aside` and the files are listed in Diagnostics. A move is refused while files are still being copied. Streams via
+  not settle it, it goes to `<data>/moves-set-aside` and the files are listed in Diagnostics. A move is refused while
+  files are still being copied. The parts file of a merge is in the journal of its move too (`Move.made` / `drop`): it
+  is on the disk only when the database holds the merged audiobook. Streams via
   the session or signed URLs (`_audio_url_secret`, "Open in player" M3U). `audiobook_covers.py` (a picture file next
   to the audiobook from a linked book or online catalogues, only on a title + author match; off by default),
   `audiobook_merge.py` (parts of one audiobook via a `.audiobook-parts.json` marker), `audiobook_series.py`,
@@ -347,7 +350,8 @@ Audiobooks, videos, magazines, notes:
   again; a picture with a web address becomes a link: the reader never loads anything from another site).
   `services/mhtml.py` reads and writes MHTML with the standard library. Saving a page (`POST /api/articles`, the
   bookmarklet's `POST /api/articles/capture` with the page the browser shows, a `BIG_BODIES` entry of 9 MB, the page
-  kept in `<data>/articles/incoming/` for the job) runs the job `article_fetch` (media lane, the user's tier, never
+  kept in `<data>/articles/incoming/` until it is saved: a retry reads it again and never fetches the address instead,
+  which may show a sign-in page) runs the job `article_fetch` (media lane, the user's tier, never
   resumed by itself, not `FILE_CHANGING`: it only adds a folder): `save_page` fetches through
   `services/net_fetch.py` (the SSRF guard: http/https, every DNS answer public, the connection to the checked IP with
   the name in `Host` and as the TLS server name, redirects (and a `<meta>` refresh of at most 10 s) followed by hand
