@@ -32,6 +32,7 @@ from typing import NoReturn
 
 from sqlalchemy import bindparam, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, InvalidRequestError, OperationalError
+from sqlalchemy.orm import load_only
 
 from . import iostats, locks, maintenance_mode, settings_store
 from .services import description_language
@@ -2574,21 +2575,19 @@ def _metadata(ctx: JobContext, params: dict) -> str:
             # whatever "AI first" says (with "AI first" that filter was every format: it matched nothing)
             q = q.where(Comic.format.not_in(ai_first_formats(db)))
         q = q.where(Comic.library_id.not_in(select(Library.id).where(Library.enabled.is_(False))))
-        comics = list(db.scalars(q.order_by(Comic.added_at.desc()))) if matching else []
+        ids = list(db.scalars(q.with_only_columns(Comic.id).order_by(Comic.added_at.desc()))) if matching else []
         # the run stepped aside before: the comics it had already asked for and found nothing are only for the second
         # pass below, the others it had left are matched now
         unmatched = _unmatched_before(db, ctx, params)
-        comics = [c for c in rest_only(params, comics, lambda c: c.id) if c.id not in unmatched]
-        ctx.update(total=len(comics))
+        again = set(unmatched)
+        ids = [i for i in rest_only(params, ids) if i not in again]
+        ctx.update(total=len(ids))
         matched = 0
-
-        def matched_ids() -> list[int]:
-            return [c.id for c in comics if c.meta_status in ("matched", "volume")]
+        written: list[int] = []  # matched by this run: they get the ComicInfo.xml the user asked for
 
         def stop(note: str) -> str:
-            # comics matched before the stop still get the ComicInfo.xml the user asked for
             db.commit()
-            queue_comicinfo(matched_ids())
+            queue_comicinfo(written)
             return note
 
         def match(comic: Comic, *, retry: bool = False) -> str | None:
@@ -2610,18 +2609,18 @@ def _metadata(ctx: JobContext, params: dict) -> str:
                 db.commit()
                 if retry:
                     return None  # the second pass is a bonus: a limit or an outage just ends it, nothing changes
-                rest = [c for c in comics if c.id not in done]  # the current comic is not done yet: listed once
+                rest = [i for i in ids if i not in done]  # the current comic is not done yet: listed once
                 if is_off(exc):  # 0.46: switched off meanwhile: nothing was sent, the rest stays "pending"
                     return stop(f"Stopped: {exc} (matched {matched})")
                 if is_limit(exc) or is_unavailable(exc):
                     # the rest stays "pending" and is matched when the pause is over; an outage says nothing
                     # about the comics, so they are not marked "error" (nothing picks those up on its own)
-                    more = {"comic_ids": [c.id for c in rest]} if params.get("comic_ids") else {}
+                    more = {"comic_ids": rest} if params.get("comic_ids") else {}
                     return stop(f"Stopped: {exc} (matched {matched})"
                                 + defer_for_comicvine(db, "metadata", params | more))
                 if "api key" in str(exc).lower():
                     for other in rest:
-                        ctx.fail_item(other.id, str(exc))
+                        ctx.fail_item(other, str(exc))
                     return stop(f"Stopped: {exc} (matched {matched})")
                 with dump_write(db, comic, stamp) as current:
                     if current:
@@ -2659,38 +2658,29 @@ def _metadata(ctx: JobContext, params: dict) -> str:
                     ctx.fail_item(comic.id, str(exc))
                     return None
                 matched += meta is not None
+                if comic.meta_status in ("matched", "volume"):
+                    written.append(comic.id)
             return None
 
         done: set[int] = set()
-        from .services.library import comicvine_applies
-
-        for comic in [c for c in comics if not comicvine_applies(c)]:  # books: never ComicVine (0.28)
-            if comic.meta_status in ("pending", "error"):
-                comic.meta_status = "skipped"  # not waiting for anything: the file is the source
-            done.add(comic.id)
-        comics = [c for c in comics if comicvine_applies(c)]
-        if not params.get("comic_ids") and not params.get("include_errors"):
-            from .services.fan_made import fan_made
-
-            for comic in filter(fan_made, comics):  # ComicVine lists no such book: only when the user asks
-                comic.meta_status = "skipped"
-            comics = [c for c in comics if not fan_made(c)]
-        db.commit()
-        for i, comic in enumerate(comics):
-            yield_point(ctx, [c.id for c in comics[i:]] + unmatched, db, lambda: queue_comicinfo(matched_ids()),
+        ids = _comicvine_only(db, ids, asked=bool(params.get("comic_ids") or params.get("include_errors")))
+        ctx.update(total=len(ids))
+        for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:] + unmatched, db, lambda: queue_comicinfo(written),
                         {"matched": matched, "items": i})
-            if _fresh(db, comic):
+            comic = db.get(Comic, comic_id)
+            if comic is not None and _fresh(db, comic):
                 ctx.update(progress=i, message=f"ComicVine: {comic.file_name}")
                 if (result := match(comic)) is not None:
                     return result
                 if comic.meta_status == "unmatched":
                     unmatched.append(comic.id)
-            done.add(comic.id)
+            done.add(comic_id)
         # A volume handled before its siblings had a ComicVine series missed their bonus ("Ashen Blade v03" ran
         # before v01/v02 matched): one more try for those, now that the siblings point the way.
         for i, comic_id in enumerate(unmatched):
-            yield_point(ctx, unmatched[i:], db, lambda: queue_comicinfo(matched_ids()),
-                        {"matched": matched, "items": len(comics)})
+            yield_point(ctx, unmatched[i:], db, lambda: queue_comicinfo(written),
+                        {"matched": matched, "items": len(ids)})
             comic = db.get(Comic, comic_id)
             if comic is None or not _fresh(db, comic) or comic.meta_status != "unmatched" \
                     or _sibling_volume(db, comic) is None:
@@ -2704,8 +2694,8 @@ def _metadata(ctx: JobContext, params: dict) -> str:
             if paused_until():
                 defer_for_comicvine(db, "metadata", {"series_only": True})  # the series texts left over
         db.commit()  # enqueue() writes through its own connection: never while this one holds the write lock
-        ctx.update(progress=len(comics))
-        queue_comicinfo(matched_ids())
+        ctx.update(progress=len(ids))
+        queue_comicinfo(written)
         if matching and not params.get("comic_ids"):
             if collected_ready(db):
                 enqueue("collected")
@@ -2713,8 +2703,31 @@ def _metadata(ctx: JobContext, params: dict) -> str:
             enqueue("tag_suggestions")
     if not matching:
         return "Series descriptions only" if series_texts else "Nothing to do (ComicVine matches new comics only with “ComicVine first”)"
-    n = tally(ctx, matched=matched, items=len(comics))
+    n = tally(ctx, matched=matched, items=len(ids))
     return f"Matched {n['matched']} of {n['items']}"
+
+
+def _comicvine_only(db, ids: list[int], asked: bool) -> list[int]:
+    """The comics of a ``metadata`` run ComicVine is asked about. The others wait for nothing: they are marked
+    "skipped". Looked at in portions, a few columns each: a new library has every comic waiting. ``asked``: the user's
+    own run."""
+    from .services.fan_made import fan_made
+    from .services.library import comicvine_applies
+
+    left_out: set[int] = set()
+    columns = load_only(Comic.format, Comic.library_id, Comic.path, Comic.meta_status, Comic.original_name,
+                        Comic.file_name, Comic.title, Comic.edition_line)
+    for start in range(0, len(ids), 500):
+        for comic in db.scalars(select(Comic).where(Comic.id.in_(ids[start:start + 500])).options(columns)):
+            if not comicvine_applies(comic):  # books: never ComicVine (0.28), their file is the source
+                left_out.add(comic.id)
+                if comic.meta_status in ("pending", "error"):
+                    comic.meta_status = "skipped"
+            elif not asked and fan_made(comic):  # ComicVine lists no such book: only when the user asks
+                left_out.add(comic.id)
+                comic.meta_status = "skipped"
+        db.commit()
+    return [i for i in ids if i not in left_out]
 
 
 def _unmatched_before(db, ctx, params: dict) -> list[int]:

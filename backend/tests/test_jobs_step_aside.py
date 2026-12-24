@@ -2,10 +2,12 @@
 more urgent job, for "Pause background work" and for a stop of the app: every item is done once, the result counts all
 of them. They kept the lane until their last item before. Made-up names only."""
 
+import gc
 import json
 
 import pytest
 from sqlalchemy import delete, select
+from sqlalchemy.orm import object_session
 
 from app import jobs, settings_store
 from app.db import session_scope
@@ -80,6 +82,19 @@ def test_the_comicvine_match(lane, monkeypatch):
     assert lane.asked[3:] == [(first, 71)]
     with session_scope() as db:
         assert {db.get(Comic, i).meta_status for i in lane.ids} == {"matched"}
+
+
+def test_the_comicvine_match_holds_one_comic_at_a_time(lane, monkeypatch):
+    """A new library has every comic waiting: whole rows of all of them, page lists included, took 2 GB at 100,000."""
+    held = []
+
+    def match(_cv, **_kw):
+        held.append(sum(isinstance(o, Comic) and object_session(o) is not None for o in gc.get_objects()))
+
+    monkeypatch.setattr(comicvine, "auto_match", match)
+    gc.collect()
+    jobs._run(jobs.enqueue("metadata", {"comic_ids": lane.ids}, dedupe=False, by_owner=True))
+    assert held == [1, 1, 1]
 
 
 def _creators(lane, **more) -> dict:  # noqa: ANN001
