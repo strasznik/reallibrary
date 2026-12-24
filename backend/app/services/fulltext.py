@@ -73,8 +73,8 @@ _BLANK_LINES = re.compile(r"\n\s*\n+")
 _HAN = "\u3005-\u3007\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
 _BREAK = "\u200b"  # zero width space: a separator for the tokenizer, nothing to the eye; taken out of the snippets
 _HAN_EDGE = re.compile(rf"(?<=[{_HAN}])(?=\w)|(?<=\w)(?=[{_HAN}])")
-# a word broken at the end of a line; PDFium marks the ones it found itself with U+FFFE and joins the lines
-_LINE_END_HYPHEN = re.compile("(?<=([^\\W\\d_]))(?:\ufffe|[-\u2010\u00ad][ \t]*\n[ \t]*)(?=([^\\W\\d_]))")
+# a word broken at the end of a line; PDFium joins the lines itself and leaves U+0002 in the hyphen's place
+_LINE_END_HYPHEN = re.compile("(?<=([^\\W\\d_]))(?:\x02|[-\u2010\u00ad][ \t]*\n[ \t]*)(?=([^\\W\\d_]))")
 
 _write_lock = threading.Lock()  # one writer at a time (the job; tests)
 _schema_ready: set[str] = set()
@@ -93,7 +93,7 @@ def joined_lines(text: str) -> str:
     """The text of a PDF page with the words broken at a line end in one piece ("lan-" / "terns" -> "lanterns"); a
     capital after a small letter begins a name of its own ("Smith-Jones")."""
     text = _LINE_END_HYPHEN.sub(lambda m: "" if m[1].isupper() == m[2].isupper() else "-", text)
-    return text.replace("\ufffe", "-")
+    return text.replace("\x02", "-")
 
 
 def db_path() -> Path:
@@ -464,21 +464,19 @@ def _old_rows() -> bool:
 
 
 def renew_old_rows() -> int:
-    """Once per ``TEXT_VERSION``: older rows get what new ones have (``spaced``, ``joined_lines``), from the text kept
-    in the index - no file is read. Returns how many changed."""
+    """Once per ``TEXT_VERSION``: older rows get the breaks new ones have (``spaced``), from the text kept in the index
+    - no file is read. Returns how many changed. (The words a PDF broke cannot be told from two words there.)"""
     with _write_lock:
         conn = connect()
         try:
             if conn.execute("SELECT value FROM meta WHERE key = 'text'").fetchone() == (TEXT_VERSION,):
                 return 0
             with conn:
-                rows = conn.execute(
-                    "SELECT t.id, d.kind FROM chunk_text t JOIN docs d ON d.comic_id = t.comic_id "
-                    f"WHERE t.body GLOB '*[{_HAN}]*' OR (d.kind = 'pdf' AND t.body GLOB '*[\ufffe\u00ad\n]*')").fetchall()
+                ids = [r[0] for r in conn.execute(f"SELECT id FROM chunk_text WHERE body GLOB '*[{_HAN}]*'")]
                 changed = 0
-                for rid, kind in rows:
+                for rid in ids:
                     old = conn.execute("SELECT body FROM chunk_text WHERE id = ?", (rid,)).fetchone()[0]
-                    if (new := spaced(joined_lines(old) if kind == "pdf" else old)) == old:
+                    if (new := spaced(old)) == old:
                         continue
                     conn.execute("INSERT INTO chunks (chunks, rowid, body) VALUES ('delete', ?, ?)", (rid, fold(old)))
                     conn.execute("UPDATE chunk_text SET body = ? WHERE id = ?", (new, rid))

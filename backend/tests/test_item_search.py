@@ -41,7 +41,7 @@ def shelf(libs):  # noqa: F811
         ids = {}
         for n in (1, 2, 10):
             ids[f"issue{n}"] = _add(db, comics, f"Zzfind/{NAME} {n:03d}.cbz", NAME, n, format="issue", year=2001 + n,
-                                    creators_json='{"writer": ["Zofia Zzfindova"], "penciller": ["Åke Ståhl"]}').id
+                                    creators_json='{"writer": ["Zofia Quillmora"], "penciller": ["Åke Ståhl"]}').id
         ids["saga"] = _add(db, comics, "Zzfind/Zzfind Other 001.cbz", "Zzfind Embers", 1, format="tpb", year=1999,
                            title="Return to Zzhollow").id
         ids["book"] = _add(db, books, "Zzfind/zzfind-guide.cbz", "100% Zzfind Guide: C++ & Rust",
@@ -62,11 +62,11 @@ def _items(text_, libraries=None, **kw):
 
 def test_words_of_any_field_find_the_item(shelf):
     issues = [shelf["issue1"], shelf["issue2"], shelf["issue10"]]
-    assert _items("hollowmere zzfindova") == issues
+    assert _items("hollowmere quillmora") == issues
     assert _items("stahl hollowmere 2") == [shelf["issue2"]]
     assert _items("hollowmere 2003") == [shelf["issue2"]] and _items("zzfind hollowmere tom 10") == [shelf["issue10"]]
     assert _items("zzfind rust") == [shelf["book"]] and _items("zzfind press guide") == [shelf["book"]]
-    assert _items("zzfindova writer") == _items("penciller stahl") == []  # the names of the roles are no words of it
+    assert _items("quillmora writer") == _items("penciller stahl") == []  # the names of the roles are no words of it
 
 
 def test_an_isbn_finds_its_book_with_or_without_hyphens(shelf):
@@ -75,7 +75,8 @@ def test_an_isbn_finds_its_book_with_or_without_hyphens(shelf):
 
 
 def test_signs_are_plain_text(shelf):
-    assert _items("100% zzfind") == [shelf["book"]] and _items("%") == _items("_") == _items("") == _items(None) == []
+    assert _items("100% zzfind") == _items("%") == [shelf["book"]]  # the one title with the sign
+    assert _items("_") == _items("") == _items(None) == []
     with session_scope() as db:
         odd = _add(db, _comics_lib(db), "Zzfind/odd 1.cbz", "???", 1).id
     try:
@@ -217,14 +218,14 @@ def test_items_series_and_titles_of_the_api(shelf):
         assert res.status_code == 200, res.text
         return res.json()
 
-    found = ask("/api/comics", q="hollowmere zzfindova", sort="relevance", limit=2, per_library=True)
+    found = ask("/api/comics", q="hollowmere quillmora", sort="relevance", limit=2, per_library=True)
     assert found["total"] == 3 and [c["id"] for c in found["items"]] == [shelf["issue1"], shelf["issue2"]]
     assert [x["count"] for x in found["libraries"]] == [3] and "similar" not in found
-    page = ask("/api/comics", q="hollowmere zzfindova", sort="relevance", limit=2, offset=2)
+    page = ask("/api/comics", q="hollowmere quillmora", sort="relevance", limit=2, offset=2)
     assert [c["id"] for c in page["items"]] == [shelf["issue10"]]
     assert [c["id"] for c in ask("/api/comics", q="hollowmere", sort="release_desc")["items"]] == [
         shelf["issue10"], shelf["issue2"], shelf["issue1"]]  # another order over the same hits
-    assert [s["id"] for s in ask("/api/series", q="zzfindova", sort="relevance")] == [shelf["series"]]
+    assert [s["id"] for s in ask("/api/series", q="quillmora", sort="relevance")] == [shelf["series"]]
     assert [s["id"] for s in ask("/api/series", q="return zzhollow")] == [shelf["other"]]
     assert [t["name"] for t in ask("/api/titles", q="hollowmere")] == [NAME]
 
@@ -250,12 +251,12 @@ def test_similar_items_only_when_asked_and_nothing_matches(shelf):
 def test_opds_and_the_ai_tools_give_the_same_answer(shelf, mcp_on):  # noqa: F811
     key, opds = _key("zzfind-mcp", admin=True), _key("zzfind-opds", admin=True, scope="opds")
     with TestClient(_app()) as client:
-        feed = client.get(f"/opds/key/{opds}/search", params={"q": "zzfindova hollowmere"}).text
+        feed = client.get(f"/opds/key/{opds}/search", params={"q": "quillmora hollowmere"}).text
         at = [feed.index(f"/comics/{shelf[k]}/") for k in ("issue1", "issue2", "issue10")]
         assert at == sorted(at) and "similar" not in feed
         feed = client.get(f"/opds/key/{opds}/search", params={"q": "holowmere"}).text
         assert "similar items" in feed and f"/comics/{shelf['issue1']}/" in feed
-        found = data(call(client, key, "search_items", {"query": "zzfindova hollowmere", "limit": 2}))
+        found = data(call(client, key, "search_items", {"query": "quillmora hollowmere", "limit": 2}))
         assert found["total"] == 3 and [i["id"] for i in found["items"]] == [shelf["issue1"], shelf["issue2"]]
         assert "similar" not in found
         assert data(call(client, key, "search_items", {"query": "holowmere"}))["similar"] is True
@@ -269,7 +270,8 @@ def test_the_dialogs_that_pick_use_it(shelf):
     client = _admin_client(_app())
     with session_scope() as db:
         books = db.scalar(select(Library).where(Library.kind == "book"))
-        a = _add(db, books, "Zzfind/zzfind-copy.epub.cbz", None, title="Zzfind Guide, second", format="book").id
+        a = _add(db, books, "Zzfind/zzfind-copy.cbz", "Zzfind Guide, second", title="Zzfind Guide, second",
+                 format="book").id
         extra = _add(db, _comics_lib(db), "Zzfind/Hollow Zzfind 001.cbz", "Hollowmere Annual Zzfind", 1).series_id
     try:
         res = client.get(f"/api/series/{shelf['other']}/merge-targets", params={"q": "zzfind hollowmere"}, headers=H)
@@ -289,6 +291,7 @@ def test_a_search_never_touches_the_library_files(shelf, touched):  # noqa: F811
     with session_scope() as db:
         db.get(Comic, shelf["issue2"]).summary = "x"
     item_search.forget()
+    del touched[:]
     for path in ("/api/comics", "/api/series", "/api/titles"):
         for q in ("hollowmere", "holowmere"):
             client.get(path, params={"q": q, "similar": True, "sort": "relevance"}, headers=H)

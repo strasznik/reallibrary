@@ -537,6 +537,7 @@ def list_lists(ctx: Context, args: dict) -> dict:
 def get_list(ctx: Context, args: dict) -> dict:
     from . import queue as lists
     from . import shelves
+    from .browse_sort import by_name, ignores_articles
 
     which = args["list"]
     offset = int(args.get("offset") or 0)
@@ -558,7 +559,8 @@ def get_list(ctx: Context, args: dict) -> dict:
                 raise ToolError(f"No shelf with id {args['shelf_id']}")
             ids = set(ctx.db.scalars(select(ShelfItem.comic_id).where(ShelfItem.shelf_id == shelf.id)))
         comics = list(ctx.db.scalars(visible(select(Comic)).where(Comic.id.in_(sorted(ids)))
-                                     .order_by(func.lower(Comic.series_name), Comic.number_value, Comic.id)))
+                                     .order_by(by_name(Comic.series_name, ignores_articles(ctx.db)), Comic.number_value,
+                                               Comic.id)))
         progress = _progress(ctx, comics)
         entries = [{"kind": LIST_COMIC} | brief(c, progress.get(c.id)) for c in comics]
     return {"total": len(entries), "offset": offset, "entries": entries[offset:offset + _limit(args)]}
