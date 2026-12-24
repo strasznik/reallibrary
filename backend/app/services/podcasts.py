@@ -57,7 +57,7 @@ from ..models import (
     TrashItem,
     utcnow,
 )
-from . import audio_names, audiobooks, code_pages, podcast_names, videos
+from . import audio_names, audiobooks, code_pages, out_of_sight, podcast_names, videos
 from .podcast_names import date_in, number_in, order_episodes, title_from_name
 
 log = logging.getLogger(__name__)
@@ -179,7 +179,9 @@ class Unit:
     exclusive: bool = True
 
 
-def _list(folder: Path) -> tuple[list[Stat], list[Stat], list[Path]]:
+def _list(folder: Path, unlisted: set[str] | None = None) -> tuple[list[Stat], list[Stat], list[Path]]:
+    """Episode files, pictures and subfolders of one folder; ``unlisted`` gets what could not be looked at
+    (``out_of_sight``)."""
     files, images, dirs = [], [], []
     try:
         with os.scandir(folder) as it:
@@ -195,10 +197,11 @@ def _list(folder: Path) -> tuple[list[Stat], list[Stat], list[Path]]:
                             files.append((Path(entry.path), entry.stat()))
                         elif ext in IMAGE_EXTS:
                             images.append((Path(entry.path), entry.stat()))
-                except OSError:
-                    continue
+                except OSError as exc:
+                    out_of_sight.note(exc, entry.path, unlisted)
     except OSError as exc:
         log.warning("Cannot list %s: %s", folder, exc)
+        out_of_sight.note(exc, str(folder), unlisted)
     return files, images, sorted(dirs)
 
 
@@ -223,23 +226,23 @@ def pair_files(files: list[Stat]) -> list[EpisodeFiles]:
     return out
 
 
-def _walk(folder: Path, depth: int, top: bool, out: list[Unit]) -> bool:
-    files, images, dirs = _list(folder)
+def _walk(folder: Path, depth: int, top: bool, out: list[Unit], unlisted: set[str] | None = None) -> bool:
+    files, images, dirs = _list(folder, unlisted)
     below = False
     if depth < MAX_DEPTH:
         for d in dirs:
-            below = _walk(d, depth + 1, False, out) or below
+            below = _walk(d, depth + 1, False, out, unlisted) or below
     if files and not top:  # loose files at a root belong to no podcast
         out.append(Unit(folder, pair_files(files), images, exclusive=not below))
         return True
     return below
 
 
-def discover(root: Path) -> list[Unit]:
-    """Every podcast under ``root`` (a podcast library, or Dump/Podcasts), path order."""
+def discover(root: Path, unlisted: set[str] | None = None) -> list[Unit]:
+    """Every podcast under ``root`` (a podcast library, or Dump/Podcasts), path order. ``unlisted``: see ``_list``."""
     units: list[Unit] = []
     if root.is_dir():
-        _walk(root, 0, True, units)
+        _walk(root, 0, True, units, unlisted)
     units.sort(key=lambda u: str(u.path))
     return units
 
@@ -605,16 +608,24 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
     from .hidden_media import hidden_paths
 
     hidden = hidden_paths(db, Podcast, library.id)  # in-place libraries: hidden podcasts stay hidden
-    units = sorted((u for r in roots if r.is_dir() for u in discover(r) if str(u.path) not in hidden),
+    unlisted: set[str] = set()
+    units = sorted((u for r in roots if r.is_dir() for u in discover(r, unlisted) if str(u.path) not in hidden),
                    key=lambda u: str(u.path))
     live = [p for p in known.values() if not p.missing]
     if not units and len(live) > 3:  # an empty mount point must not mark every podcast missing
         log.warning("Podcasts in %s look unmounted (nothing found, %d known): skipped", roots[0], len(live))
         stats["skipped"] = True
         return stats
+    unseen = {path for path, p in known.items()
+              if out_of_sight.hides(unlisted, path, (f for e in p.episodes for f in (e.audio_rel, e.video_rel) if f))} \
+        if unlisted else set()
+    if unlisted:
+        stats["errors"] += len(unlisted)
+        log.warning("Podcasts in %s: %d folder(s) or file(s) could not be read, the podcasts there stay as they are: "
+                    "%s", roots[0], len(unlisted), ", ".join(sorted(unlisted)[:5]))
     found = {str(u.path) for u in units}
     for path, p in known.items():
-        if path not in found and not p.missing:
+        if path not in found and not p.missing and path not in unseen:
             p.missing = True
             stats["missing"] += 1
     db.commit()
@@ -629,6 +640,13 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
             stats["copying_units"] = stats.get("copying_units", 0) + 1  # named in the scan's result
             continue
         row = known.get(str(unit.path))
+        if row is not None and str(unit.path) in unseen:
+            if row.missing:  # back, but for the part that cannot be read
+                row.missing = False
+                db.commit()
+            continue
+        if row is None and out_of_sight.beside(str(unit.path), unseen):
+            continue
         try:
             stamp = unit_stamp(unit)
         except Exception as exc:  # noqa: BLE001 - one name that cannot be ordered never stops the scan

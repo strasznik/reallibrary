@@ -423,6 +423,6 @@ def test_the_dump_goes_on_past_an_odd_folder(tmp_path, monkeypatch):
     real = videos._folder_course
     monkeypatch.setattr(videos, "_folder_course",
                         lambda node: real(node) if node.path.name != "Odd" else 1 / 0)
-    failed: list[Path] = []
-    found = videos.discover(tmp_path / "Videos", dump=True, failed=failed)
-    assert [c.path.name for c in found] == ["Good"] and [p.name for p in failed] == ["Odd"]
+    unlisted: set[str] = set()
+    found = videos.discover(tmp_path / "Videos", dump=True, unlisted=unlisted)
+    assert [c.path.name for c in found] == ["Good"] and unlisted == {str(tmp_path / "Videos" / "Odd")}

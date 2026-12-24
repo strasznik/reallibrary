@@ -55,7 +55,7 @@ from sqlalchemy.orm import Session, object_session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_AUDIOBOOK, Audiobook, AudioTrack, Library, TrashItem, User, utcnow, LIBRARY_IN_PLACE
-from . import audio_names, code_pages
+from . import audio_names, code_pages, out_of_sight
 from .audiobook_known import Known, moved
 
 log = logging.getLogger(__name__)
@@ -175,8 +175,7 @@ def _list(folder: Path, marker: list[Path] | None = None, cues: list[tuple[Path,
         -> tuple[list[tuple[Path, os.stat_result]], list[tuple[Path, os.stat_result]], list[Path], list[Path]]:
     """Tracks, pictures, playlists and subfolders of one folder (one listing). ``marker``: gets the folder's
     ``PARTS_FILE`` when there is one, ``cues`` its cue sheets (seen in the same listing, never a second look),
-    ``unlisted`` the folder or the files that could not be looked at (no permission, an I/O error): what is there is
-    unknown, not gone."""
+    ``unlisted`` the folder or the files that could not be looked at (``out_of_sight``)."""
     audio, images, playlists, dirs = [], [], [], []
     try:
         with os.scandir(folder) as it:
@@ -200,13 +199,11 @@ def _list(folder: Path, marker: list[Path] | None = None, cues: list[tuple[Path,
                         elif cues is not None and ext in CUE_EXTS:
                             cues.append((Path(entry.path), entry.stat()))
                 except OSError as exc:
-                    if unlisted is not None and exc.errno not in (errno.ENOENT, errno.ELOOP):  # not "gone since"
-                        unlisted.add(entry.path)
+                    out_of_sight.note(exc, entry.path, unlisted)
                     continue
     except OSError as exc:
         log.warning("Cannot list %s: %s", folder, exc)
-        if unlisted is not None and not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
-            unlisted.add(str(folder))
+        out_of_sight.note(exc, str(folder), unlisted)
     return audio, images, playlists, sorted(dirs)
 
 
@@ -1220,19 +1217,6 @@ def _copying(unit: Unit, now: float) -> list[tuple[Path, os.stat_result]]:
     return [(p, st) for p, st in unit.tracks + unit.others if still_being_written(st, now, empty=False)]
 
 
-def _out_of_sight(a: Audiobook, unlisted: set[str]) -> bool:
-    """A track of the row lies where this scan could not look (``_list``): the row stays as it is until it can. Read
-    without that disc it would lose the listeners' places on it for good."""
-    from .scanner import _shielded
-
-    if not unlisted:
-        return False
-    folder = a.path + "/"
-    if not _shielded(a.path, unlisted) and not any(p.startswith(folder) for p in unlisted):
-        return False
-    return _shielded(a.path, unlisted) or any(_shielded(folder + t.rel_path, unlisted) for t in a.tracks)
-
-
 def _remap_progress(db: Session, a: Audiobook, old_order: list[str]) -> None:
     """Listening positions follow their track (by relative path) when a rescan changed the order; a track
     that is gone hands over to the next one that is still there, from its start."""
@@ -1292,7 +1276,8 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
         log.warning("Audiobooks in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats
-    unseen = {path for path, a in known.items() if _out_of_sight(a, unlisted)}
+    unseen = {path for path, a in known.items()
+              if out_of_sight.hides(unlisted, path, (t.rel_path for t in a.tracks))} if unlisted else set()
     if unlisted:
         stats["errors"] += len(unlisted)
         log.warning("Audiobooks in %s: %d folder(s) or file(s) could not be read, the audiobooks there stay as they "
@@ -1338,8 +1323,8 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
                 row.missing = False
                 db.commit()
             continue
-        if row is None and any(p.startswith(f"{unit.path}/") for p in unseen):
-            continue  # what makes this folder an audiobook may be that the audiobook inside it was not seen
+        if row is None and out_of_sight.beside(str(unit.path), unseen):
+            continue
         try:
             stamp = unit_stamp(unit)
         except Exception as exc:  # noqa: BLE001 - one name that cannot be ordered never stops the scan

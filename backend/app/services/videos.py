@@ -67,7 +67,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_VIDEO, Library, TrashItem, VideoCourse, VideoLesson, VideoProgress, utcnow, LIBRARY_IN_PLACE
-from . import audiobooks, video_names, video_sub_files
+from . import audiobooks, out_of_sight, video_names, video_sub_files
 from .video_names import clean_name, dump_name_hints  # noqa: F401 - clean_name: the podcasts read their names with it
 
 log = logging.getLogger(__name__)
@@ -216,14 +216,17 @@ class Node:
     attach: list[Node] = field(default_factory=list)  # attachments folders
 
 
-def _node(folder: Path, depth: int = 0, *, attach: bool = False, top: bool = False) -> Node:
-    """``folder`` and all below it; ``top``: the library's own folder, where "Resources" is no attachments folder."""
+def _node(folder: Path, depth: int = 0, *, attach: bool = False, top: bool = False,
+          unlisted: set[str] | None = None) -> Node:
+    """``folder`` and all below it; ``top``: the library's own folder, where "Resources" is no attachments folder.
+    ``unlisted`` gets what could not be looked at (``out_of_sight``)."""
     node = Node(folder)
     try:
         with os.scandir(folder) as it:
             entries = sorted(it, key=lambda e: e.name)
     except OSError as exc:
         log.warning("Cannot list %s: %s", folder, exc)
+        out_of_sight.note(exc, str(folder), unlisted)
         return node
     for entry in entries:
         if _skip(entry.name):
@@ -235,12 +238,13 @@ def _node(folder: Path, depth: int = 0, *, attach: bool = False, top: bool = Fal
                 if depth >= MAX_DEPTH:
                     continue
                 extras = attach or (not top and is_extras_dir(entry.name))
-                (node.attach if extras else node.dirs).append(_node(Path(entry.path), depth + 1, attach=extras))
+                (node.attach if extras else node.dirs).append(_node(Path(entry.path), depth + 1, attach=extras,
+                                                                    unlisted=unlisted))
             elif entry.is_file(follow_symlinks=False):
                 item = (Path(entry.path), entry.stat())
                 (node.videos if (not attach and ext_of(entry.name) in LESSON_EXTS) else node.files).append(item)
-        except OSError:
-            continue
+        except OSError as exc:
+            out_of_sight.note(exc, entry.path, unlisted)
     return node
 
 
@@ -474,13 +478,13 @@ def _walk(node: Node, depth: int, out: list[Course], known: _Known) -> None:
 
 
 def discover(root: Path, *, dump: bool = False, known: Collection[str] = (),
-             failed: list[Path] | None = None) -> list[Course]:
+             unlisted: set[str] | None = None) -> list[Course]:
     """Every course under ``root`` (a video library or, ``dump``, a Dump/Videos folder: each top-level folder one
     course, its video subfolders its chapters), path order. ``known``: paths that are courses already, each stays
-    exactly one. A top-level folder that raises is left out and named in ``failed``."""
+    exactly one. ``unlisted`` gets what could not be looked at (``out_of_sight``) and a top-level folder that raises."""
     out: list[Course] = []
     if root.is_dir():
-        node = _node(root, top=True)
+        node = _node(root, top=True, unlisted=unlisted)
         anchors = _known_below(node, known)
         out += [_single(v, node.videos, node.files) for v in node.videos]
         for d in node.dirs:
@@ -493,8 +497,8 @@ def discover(root: Path, *, dump: bool = False, known: Collection[str] = (),
                     found += [_folder_course(d)] if _any_video(d) else []
             except Exception as exc:  # noqa: BLE001 - one odd folder never stops the scan of the others
                 log.warning("Video folder %s skipped: %s", d.path, exc)
-                if failed is not None:
-                    failed.append(d.path)
+                if unlisted is not None:
+                    unlisted.add(str(d.path))
                 continue
             out += found
     out.sort(key=lambda c: str(c.path))
@@ -1160,21 +1164,25 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     hidden = hidden_paths(db, VideoCourse, library.id)  # in-place libraries: hidden courses stay hidden
     anchors = set() if library.is_dump else hidden | video_anchors.prepare(db, library)
     known = _rows_of(db, library)
-    failed: list[Path] = []
+    unlisted: set[str] = set()
     found_courses = sorted((c for r in roots if r.is_dir()
-                            for c in discover(r, dump=library.is_dump, known=anchors, failed=failed)
+                            for c in discover(r, dump=library.is_dump, known=anchors, unlisted=unlisted)
                             if str(c.path) not in hidden), key=lambda c: str(c.path))
-    stats["errors"] += len(failed)
     root_of = {str(c.path): r for r in roots for c in found_courses if audiobooks._inside(c.path, r) or c.path == r}
     live = [c for c in known.values() if not c.missing]
     if not found_courses and len(live) > 3:  # an empty mount point must not mark every course missing
         log.warning("Video courses in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats
+    unseen = {path for path, c in known.items()
+              if out_of_sight.hides(unlisted, path, (x.rel_path for x in c.lessons))} if unlisted else set()
+    if unlisted:
+        stats["errors"] += len(unlisted)
+        log.warning("Videos in %s: %d folder(s) or file(s) could not be read, the courses there stay as they are: %s",
+                    root, len(unlisted), ", ".join(sorted(unlisted)[:5]))
     found = {str(c.path) for c in found_courses}
     for path, row in known.items():
-        unread = any(f == Path(path) or f in Path(path).parents for f in failed)
-        if path not in found and not row.missing and not unread:
+        if path not in found and not row.missing and path not in unseen:
             row.missing = True
             stats["missing"] += 1
     db.commit()
@@ -1192,8 +1200,15 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
                     note_copying(p, st)
                 stats["copying_units"] = stats.get("copying_units", 0) + 1  # named in the scan's result
                 continue
-            stamp = course_stamp(course)
             row = known.get(str(course.path))
+            if row is not None and str(course.path) in unseen:
+                if row.missing:  # back, but for the part that cannot be read
+                    row.missing = False
+                    db.commit()
+                continue
+            if row is None and out_of_sight.beside(str(course.path), unseen):
+                continue
+            stamp = course_stamp(course)
             if row is not None and row.stamp == stamp and not row.missing and not force and row.read_rules >= READ_RULES:
                 continue
             if row is None:  # moved or renamed outside the app: the same files under a missing row keep its id
