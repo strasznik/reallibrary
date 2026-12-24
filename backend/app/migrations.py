@@ -294,6 +294,7 @@ def run(engine: Engine) -> None:
         _fix_manga_direction(conn)
         _manga_format(conn)
         _book_indexes(conn)
+        _tag_index(conn)
         _dump_indexes(conn)
         _original_mtime(conn)
         _unreadable(conn)
@@ -404,6 +405,13 @@ def _book_indexes(conn) -> None:
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_book_id ON comics (book_id)"))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_suggested_book_id ON comics (suggested_book_id)"))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_content_hash ON comics (content_hash)"))
+
+
+def _tag_index(conn) -> None:
+    """The items of a tag are looked up by the tag (its page, merges, a delete): without this index each lookup reads
+    every link of the library."""
+    if {row[1] for row in conn.execute(text("PRAGMA table_info(comic_tags)"))}:
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comic_tags_tag_id ON comic_tags (tag_id)"))
 
 
 def _dump_indexes(conn) -> None:

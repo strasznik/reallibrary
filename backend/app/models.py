@@ -273,7 +273,8 @@ comic_tags = Table(
     "comic_tags",
     Base.metadata,
     Column("comic_id", ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True),
-    Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True),
+    # its own index: "the items of this tag" (a tag's page, a merge, the delete of a tag) reads no other tag's links
+    Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True, index=True),
     # who put the tag on the item: "manual" (the user) or "auto" (an automatic source); only automatic tags count
     # towards universe_tags.MAX_AUTO_TAGS (services/tag_links.py). The ORM inserts links without it (the default
     # applies), so the paths that know the source stamp it (tag_links.mark)
