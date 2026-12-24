@@ -11,6 +11,7 @@ from ..db import get_db
 from ..models import User
 from ..security import (
     COOKIE_NAME,
+    PASSWORD_MAX,
     accounts,
     create_session,
     current_user,
@@ -33,7 +34,7 @@ TOO_MANY_SIGN_INS = "Too many failed sign-in attempts; try again in a few minute
 
 class Credentials(BaseModel):
     username: str = Field(min_length=2, max_length=64)
-    password: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=1, max_length=PASSWORD_MAX)
 
 
 class PasswordChange(BaseModel):

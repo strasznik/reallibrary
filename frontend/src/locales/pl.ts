@@ -1244,6 +1244,7 @@ export const pl: Record<string, string> = {
   "Invalid username or password.": "Nieprawidłowy login lub hasło.",
   "Current password is incorrect.": "Obecne hasło jest nieprawidłowe.",
   "Password must be at least 8 characters long.": "Hasło musi mieć co najmniej 8 znaków.",
+  "Password must be at most 256 characters long.": "Hasło może mieć najwyżej 256 znaków.",
   "Please sign in.": "Zaloguj się.",
   "Administrator rights required.": "Wymagane uprawnienia administratora.",
   "Comic not found": "Nie ma takiego komiksu",

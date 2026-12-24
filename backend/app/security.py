@@ -72,9 +72,14 @@ def nobodys_hash() -> str:
     return hash_password(secrets.token_urlsafe(32))
 
 
+PASSWORD_MIN, PASSWORD_MAX = 8, 256  # the sign-in form takes no longer one
+
+
 def validate_password(password: str) -> None:
-    if len(password) < 8:
+    if len(password) < PASSWORD_MIN:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at least 8 characters long.")
+    if len(password) > PASSWORD_MAX:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at most 256 characters long.")
 
 
 def name_key(username: str) -> str:

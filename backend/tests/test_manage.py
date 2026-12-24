@@ -38,3 +38,9 @@ def test_short_password_and_unknown_user_change_nothing(monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO("long-enough-pass\n"))
     with pytest.raises(SystemExit, match="No user"):
         manage.main(["set-password", "nobody-here", "--stdin"])
+
+
+def test_a_password_the_sign_in_form_would_not_take_is_refused(monkeypatch):
+    monkeypatch.setattr("sys.stdin", io.StringIO("x" * 257 + "\n"))
+    with pytest.raises(SystemExit, match="at most 256"):
+        manage.main(["set-password", "cli-user", "--stdin"])

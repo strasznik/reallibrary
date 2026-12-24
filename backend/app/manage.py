@@ -18,9 +18,7 @@ from sqlalchemy import select
 
 from .db import create_schema, session_scope
 from .models import AuthSession, User
-from .security import hash_password
-
-MIN_LENGTH = 8
+from .security import PASSWORD_MAX, PASSWORD_MIN, hash_password
 
 
 def _user(db, username: str) -> User:
@@ -40,8 +38,10 @@ def _read_password(from_stdin: bool) -> str:
         password = getpass.getpass("New password: ")
         if getpass.getpass("Repeat: ") != password:
             sys.exit("The passwords do not match. Nothing changed.")
-    if len(password) < MIN_LENGTH:
-        sys.exit(f"The password must be at least {MIN_LENGTH} characters long. Nothing changed.")
+    if len(password) < PASSWORD_MIN:
+        sys.exit(f"The password must be at least {PASSWORD_MIN} characters long. Nothing changed.")
+    if len(password) > PASSWORD_MAX:
+        sys.exit(f"The password must be at most {PASSWORD_MAX} characters long. Nothing changed.")
     return password
 
 
