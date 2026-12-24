@@ -10,6 +10,12 @@
 - For a library relocation, follow [Moving](MOVING.md) and the [copy journal](jobs.md#moving-a-library).
   Diagnostics counts logical bytes where the operation already knows them. A verified copy reads the source
   and rereads the destination. Downloads report catalog size, even if a client disconnects early.
+- A library whose disk is not there is never written to and loses no items
+  (`backend/app/services/library_disk.py`). What decides is whether one of the files known in it is there, then
+  whether the folder is the one that held them (`Library.folder_ino`), never the bare existence of a folder: a mount
+  point without its disk is an empty folder. Writes under a library go through `write_guard`, which asks; a step that
+  makes a folder first asks before it. Diagnostics and Admin → Libraries name such a library. A folder emptied or
+  replaced on purpose is confirmed there by an administrator (`POST /api/admin/libraries/{id}/accept-folder`).
 - Backups use the online SQLite backup API. Verification reads the ZIP, restores a temporary database and
   checks core tables and SQLite integrity. A failed trial prevents publication or restoration. When the
   temporary disk has no room for the trial, a new backup is kept without the badge and a restore stops. The badge

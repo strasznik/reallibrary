@@ -800,6 +800,20 @@ export const pl: Record<string, string> = {
   "No log entries.": "Brak wpisów.",
   "Library folder is missing": "Brak folderu biblioteki",
   "Library folder looks unmounted": "Folder biblioteki wygląda na odmontowany",
+  "Library disk is not there": "Brak dysku biblioteki",
+  "The folder is missing, or it is another one without any of the library's files. Nothing is written to it and no file is taken for missing until the disk is back. If you emptied or replaced the folder yourself, confirm it in Admin → Libraries.":
+    "Folderu nie ma albo jest to inny folder, bez żadnego pliku tej biblioteki. Dopóki dysk nie wróci, nic nie zostanie tam zapisane i żaden plik nie zostanie uznany za brakujący. Jeśli folder został celowo opróżniony lub zastąpiony, potwierdź to w Admin → Biblioteki.",
+  "None of the files known in this library is in its folder, so scans leave it alone. If you emptied the folder yourself, confirm it in Admin → Libraries.":
+    "W folderze nie ma żadnego ze znanych plików tej biblioteki, więc skanowanie ją pomija. Jeśli folder został celowo opróżniony, potwierdź to w Admin → Biblioteki.",
+  "The disk of this library is not there: its folder is missing, or holds none of the library's files. Nothing is written to it until the disk is back.":
+    "Nie ma dysku tej biblioteki: brakuje jej folderu albo nie ma w nim żadnego z jej plików. Nic nie zostanie tam zapisane, dopóki dysk nie wróci.",
+  "None of the files known in this library is in its folder, so scans leave it alone.":
+    "W folderze nie ma żadnego ze znanych plików tej biblioteki, więc skanowanie ją pomija.",
+  "The folder is right as it is": "Folder jest taki, jak ma być",
+  "Is the folder of “{name}” right as it is?": "Czy folder biblioteki „{name}” jest taki, jak ma być?",
+  "Only when you emptied or replaced this folder yourself: the files known until now are marked missing and the folder is read as it is. If its disk is only not connected, connect it instead.":
+    "Tylko jeśli folder został celowo opróżniony lub zastąpiony: dotychczas znane pliki zostaną oznaczone jako brakujące, a folder odczytany na nowo. Jeśli dysk jest tylko odłączony, podłącz go.",
+  "The library is switched off": "Biblioteka jest wyłączona",
   "Free space on the library disk": "Wolne miejsce na dysku biblioteki",
   "No backup yet": "Brak kopii zapasowej",
   "Folder watching failed": "Nasłuchiwanie folderów nie działa",
@@ -4344,7 +4358,7 @@ export const pl: Record<string, string> = {
   "failed {a}": "nieudane: {a}",
   "skipped {a}": "pominięte: {a}",
   "(of {a})": "(z {a})",
-  "Skipped (folder missing or empty): {list}": "Pominięte (brak folderu lub pusty folder): {list}",
+  "Skipped (the disk is not there or the folder is empty): {list}": "Pominięte (brak dysku albo pusty folder): {list}",
   "Stopped after {a} AI errors in a row: {reason}": "Zatrzymano po {a} błędach AI z rzędu: {reason}",
   "switched AI: {list}": "zmiana AI: {list}",
   "AI step: {text}": "Krok AI: {text}",

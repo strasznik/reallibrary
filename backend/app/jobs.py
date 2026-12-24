@@ -2132,6 +2132,7 @@ UNIT_KINDS = ("audiobooks", "videos", "podcasts")  # the scan's per-kind keys (s
 
 @handler("scan")
 def _scan(ctx: JobContext, params: dict) -> str:
+    from .services import library_disk
     from .services.library import cleanup_empty_series
     from .services.scanner import scan_library
 
@@ -2178,6 +2179,8 @@ def _scan(ctx: JobContext, params: dict) -> str:
             if lib.in_place:  # any scan of it counts as its scheduled check (services/change_detect.py)
                 lib.checked_at = utcnow()
             ctx.update(progress=i, message=f"Scanning: {lib.name}")
+            if params.get("accept_folder"):  # the admin confirmed that the folder is right without its old files
+                totals["missing"] += library_disk.accept_folder(db, lib)
             lib_force = force and lib.id not in forced_done
             stats = scan_library(
                 db, lib, progress=lambda m: ctx.update(message=m), force=lib_force,
@@ -2217,7 +2220,7 @@ def _scan(ctx: JobContext, params: dict) -> str:
     if totals["copying_podcasts"]:
         msg += f". {totals['copying_podcasts']} podcast(s) still being copied"
     if skipped:
-        msg += f". Skipped (folder missing or empty): {', '.join(skipped)}"
+        msg += f". Skipped (the disk is not there or the folder is empty): {', '.join(skipped)}"
     return msg
 
 

@@ -57,6 +57,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_WATCH, LIBRARY_IN_PLACE, Library, TrashItem, User, WatchState, WatchVideo, utcnow
+from . import library_disk
 from . import video_youtube as vy
 
 log = logging.getLogger(__name__)
@@ -1079,7 +1080,8 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
                                                                      WatchVideo.path.is_not(None)))}
     folders = _video_folders(root)
     live = [v for v in known.values() if not v.missing and v.status == "ready"]
-    if not folders and len(live) > 3:  # an empty mount point must not mark every video missing
+    # an empty mount point must not mark every video missing
+    if (not folders and len(live) > 3) or library_disk.away(db, library):
         log.warning("YouTube videos in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats

@@ -30,6 +30,10 @@ while the handler's session holds a write transaction.
   taken before `DUMP_LOCK`); request-side moves take it with a 1 s wait, then answer 409. The user goes first: requests
   wait through `locks.acquire_for_owner`, background work yields (`locks.background_hold`). Take a lock before the
   session's first write, never with a write open.
+- **Scans** (`services/scanner.py`) walk with one light row per known file (`_KNOWN`), never with whole ORM rows, and
+  load only the items they change. What a watcher batch found gone is marked in one pass per library. A library whose
+  disk is not there is left alone, asked before the walk and again before anything is marked missing
+  ([data safety](data-safety.md)).
 - **The user's Dump edits and trash** (`services/dump_actions.py`) are stored and applied in order: at once when the
   lock comes quickly, else by the `dump_actions` job (202, shown as pending); 409 only for a real conflict.
 - **Item states.** proposed → queued (accepted, `dump_apply` lists it) → applied, or error (back in the list with the

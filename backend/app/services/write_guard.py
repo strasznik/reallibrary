@@ -15,6 +15,9 @@ The roots are read from the database lazily and cached in the process; any chang
 a database restore drops the cache (``invalidate``), and the cache is read again at most every ``TTL`` seconds so
 another process changing the libraries is seen too. Paths are compared as text on folder boundaries
 (``/x/Comics`` is not inside ``/x/Comics2``), without touching the disk.
+
+A managed library has one more rule: nothing is written while its disk is not there (``library_disk.refuse``, asked by
+``guard_write`` and ``guard_tree``; this one looks at the disk).
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ TTL = 30.0  # seconds a loaded set of roots is trusted before it is read again
 BLOCKED = "This library keeps its files in place: the app does not change anything in its folder"
 
 _lock = threading.Lock()
-_state: dict = {"at": 0.0, "roots": None}
+_state: dict = {"at": 0.0, "roots": None, "managed": ()}
 _warned: set[str] = set()
 
 
@@ -57,8 +60,9 @@ def invalidate() -> None:
         _state.update(at=0.0, roots=None)
 
 
-def _load() -> tuple[str, ...] | None:
-    """The roots from the database; None when they could not be read (the caller keeps what it had)."""
+def _load() -> tuple[tuple[str, ...], tuple[tuple[str, int], ...]] | None:
+    """The in-place roots and the managed ones (with their library's id) from the database, longest first; None when
+    they could not be read (the caller keeps what it had)."""
     try:
         from sqlalchemy import select
 
@@ -66,11 +70,14 @@ def _load() -> tuple[str, ...] | None:
         from ..models import LIBRARY_IN_PLACE, Library
 
         with SessionLocal() as db:
-            rows = db.execute(select(Library.path).where(Library.mode == LIBRARY_IN_PLACE)).all()
+            rows = db.execute(select(Library.path, Library.mode, Library.id)).all()
     except Exception as exc:  # noqa: BLE001 - no database yet (first start, a test without tables): nothing in place
         log.debug("In-place roots not read: %s", exc)
         return None
-    return tuple(sorted({_norm(r[0]) for r in rows if r[0]}, key=len, reverse=True))
+    in_place = {_norm(r.path) for r in rows if r.path and r.mode == LIBRARY_IN_PLACE}
+    managed = [(_norm(r.path), r.id) for r in rows if r.path and r.mode != LIBRARY_IN_PLACE]
+    return (tuple(sorted(in_place, key=len, reverse=True)),
+            tuple(sorted(managed, key=lambda m: len(m[0]), reverse=True)))
 
 
 def roots() -> tuple[str, ...]:
@@ -84,8 +91,8 @@ def roots() -> tuple[str, ...]:
     with _lock:
         if loaded is None:  # never fail open: a failed read keeps the roots known so far (and is tried again)
             return cached if cached is not None else ()
-        _state.update(at=now, roots=loaded)
-    return loaded
+        _state.update(at=now, roots=loaded[0], managed=loaded[1])
+    return loaded[0]
 
 
 def root_of(path: str | Path) -> str | None:
@@ -98,6 +105,13 @@ def root_of(path: str | Path) -> str | None:
         if text == root or text.startswith(root + os.sep) or root == os.sep:
             return root
     return None
+
+
+def managed_library(path: str | Path) -> tuple[str, int] | tuple[None, None]:
+    """The folder and the id of the managed library that holds ``path`` (or is it); (None, None) outside of one."""
+    roots()
+    text = _norm(path)
+    return next((m for m in _state["managed"] if text == m[0] or text.startswith(m[0] + os.sep)), (None, None))
 
 
 def covers(path: str | Path) -> bool:
@@ -124,10 +138,14 @@ def note_blocked(path: str | Path, cause: str) -> None:
 
 
 def guard_write(path: str | Path, cause: str) -> None:
-    """Raises WriteBlocked when ``path`` is under an in-place library (logged once per cause)."""
+    """Raises WriteBlocked when ``path`` is under an in-place library (logged once per cause), LibraryAway when the
+    disk of its library is not there."""
     if root_of(path) is not None:
         note_blocked(path, cause)
         raise WriteBlocked(path, cause)
+    from .library_disk import refuse
+
+    refuse(path)
 
 
 def guard_tree(path: str | Path, cause: str) -> None:
@@ -136,6 +154,9 @@ def guard_tree(path: str | Path, cause: str) -> None:
     if covers(path):
         note_blocked(path, cause)
         raise WriteBlocked(path, cause)
+    from .library_disk import refuse
+
+    refuse(path)
 
 
 class InPlaceRefused(ValueError):

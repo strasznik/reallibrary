@@ -565,6 +565,9 @@ def _library_root(db: Session, path: Path) -> Path | None:
 def _copy_tree(src: Path, dest: Path, whole: bool) -> int:
     """``_move_tree`` for a folder the app may not change (an in-place library's, written while it was managed): the
     level files are copied into ``dest`` (notes joined, never over a file); the originals stay as the user's files."""
+    from .write_guard import guard_write
+
+    guard_write(dest, "copy own files")
     copied = 0
     for dirpath, dirs, names in os.walk(src):
         here = Path(dirpath)
@@ -824,6 +827,7 @@ def write_note(lv: Level, text: str, base: str | None) -> str:
     another version on disk raises Conflict with the text there. An empty text never makes a file. Returns the new
     version."""
     from . import atomic
+    from .write_guard import guard_write
 
     if len(text) > NOTE_MAX_CHARS:
         raise ValueError(f"The note is too long (at most {NOTE_MAX_CHARS} characters)")
@@ -838,6 +842,7 @@ def write_note(lv: Level, text: str, base: str | None) -> str:
         return ""
     if current == data:
         return version_of(data)
+    guard_write(lv.path, "write a note")  # before the folder is made
     lv.path.mkdir(parents=True, exist_ok=True)
     atomic.write_bytes(path, data, fsync=True)
     iostats.record("file_write")

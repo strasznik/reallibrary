@@ -54,7 +54,7 @@ from sqlalchemy.orm import Session, object_session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_AUDIOBOOK, Audiobook, AudioTrack, Library, TrashItem, User, utcnow, LIBRARY_IN_PLACE
-from . import audio_names, code_pages
+from . import audio_names, code_pages, library_disk
 from .audiobook_known import Known, moved
 
 log = logging.getLogger(__name__)
@@ -1268,7 +1268,8 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
 
     units = find_units()
     live = [a for a in known.values() if not a.missing]
-    if not units and len(live) > 3:  # an empty mount point must not mark every audiobook missing
+    # an empty mount point must not mark every audiobook missing
+    if (not units and len(live) > 3) or library_disk.away(db, library):
         log.warning("Audiobooks in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats

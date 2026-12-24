@@ -57,7 +57,7 @@ from ..models import (
     TrashItem,
     utcnow,
 )
-from . import audio_names, audiobooks, code_pages, podcast_names, videos
+from . import audio_names, audiobooks, code_pages, library_disk, podcast_names, videos
 from .podcast_names import date_in, number_in, order_episodes, title_from_name
 
 log = logging.getLogger(__name__)
@@ -617,7 +617,8 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
     units = sorted((u for r in roots if r.is_dir() for u in discover(r) if str(u.path) not in hidden),
                    key=lambda u: str(u.path))
     live = [p for p in known.values() if not p.missing]
-    if not units and len(live) > 3:  # an empty mount point must not mark every podcast missing
+    # an empty mount point must not mark every podcast missing
+    if (not units and len(live) > 3) or library_disk.away(db, library):
         log.warning("Podcasts in %s look unmounted (nothing found, %d known): skipped", roots[0], len(live))
         stats["skipped"] = True
         return stats

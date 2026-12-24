@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from .. import settings_store, watcher
 from ..config import get_config
 from ..models import Comic, Job, Library, TrashItem, utcnow
+from . import library_disk
 from .collected import tesseract_available
 from .comicvine import budget_counts, hourly_total, key_rejected, pause_reason, paused_until, window_total
 
@@ -72,17 +73,17 @@ def run_checks(db: Session) -> list[dict]:
     seen_devices: set[int] = set()
     for lib in db.scalars(select(Library).order_by(Library.is_dump, Library.sort_order)):
         path = Path(lib.path)
-        if not path.is_dir():
+        disk = library_disk.state(db, lib)
+        if disk == library_disk.AWAY:
+            checks.append(_check(f"lib_{lib.id}", "error", "Library disk is not there", f"{lib.name}: {lib.path}",
+                                 note=library_disk.AWAY_NOTE))
+        elif not path.is_dir():
             checks.append(_check(f"lib_{lib.id}", "error", "Library folder is missing", f"{lib.name}: {lib.path}"))
+        elif disk == library_disk.NO_FILES:
+            checks.append(_check(f"lib_{lib.id}", "error", "Library folder looks unmounted", f"{lib.name}: {lib.path}",
+                                 note=library_disk.NO_FILES_NOTE))
+        if not path.is_dir():
             continue
-        count = db.scalar(select(func.count(Comic.id)).where(Comic.library_id == lib.id, Comic.missing.is_(False)))
-        try:
-            empty = not any(path.iterdir())
-        except OSError:
-            empty = True
-        if empty and count:
-            checks.append(_check(f"lib_{lib.id}", "error", "Library folder looks unmounted",
-                                 f"{lib.name}: {lib.path} is empty but {count} comics are known"))
         try:
             device = path.stat().st_dev
         except OSError:

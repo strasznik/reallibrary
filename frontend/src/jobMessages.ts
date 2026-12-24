@@ -250,7 +250,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "not moved {a}", // back_to_dump
   "(of {a})",
   // a text to the end of the message: after every piece it may hold
-  "Skipped (folder missing or empty): {list}", // scan
+  "Skipped (the disk is not there or the folder is empty): {list}", // scan
   "Stopped after {a} AI errors in a row: {reason}", // ai.ProviderChain.stop_message
   "switched AI: {list}", // ai.ProviderChain.summary
   "AI step: {text}", // coverage_recalc_ai

@@ -1282,12 +1282,14 @@ async def upload(request: Request, name: str, kind: str = "auto", mtime: float |
     asked = kind
     kind, reason = upload_kind(filename, kind)
     from ..services.upload_guard import UploadGuard, discard, keep_original_date, stream_to_file
+    from ..services.write_guard import guard_write
 
     def start() -> tuple[Path, UploadGuard]:  # 0.36: database and disk steps in a worker thread, not on the loop
         dump = dump_library(db)
         if dump is None:
             raise HTTPException(409, NO_DUMP)
         folder = Path(dump.path) / UPLOAD_FOLDERS[kind]
+        guard_write(folder, "upload a file")  # before the folder is made: the Dump's disk may be away
         folder.mkdir(parents=True, exist_ok=True)
         guard = UploadGuard(db, request, folder)  # too big or no room: refused before anything is written
         db.rollback()  # no read transaction kept open while the body streams in

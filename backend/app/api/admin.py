@@ -22,7 +22,7 @@ from ..models import (CHANGE_DETECTION, FMT_MANGA, FMT_TPB, KIND_AUDIOBOOK, KIND
                       LIBRARY_IN_PLACE, LIBRARY_KINDS, LIBRARY_MANAGED, LIBRARY_MODES, Comic, Job,
                       Library, LibraryGrant, Series, User)
 from ..security import COOKIE_NAME, end_other_sessions, hash_password, require_admin, validate_password
-from ..services import backup
+from ..services import backup, library_disk
 from ..services.comicvine import ComicVine, ComicVineError
 from ..services.library import cleanup_empty_series, default_direction
 from .auth import user_dict
@@ -1072,7 +1072,7 @@ def admin_libraries(db: Session = Depends(get_db), user: User = Depends(require_
     return [
         {"id": lib.id, "name": lib.name, "path": lib.path, "kind": lib.kind, "is_dump": lib.is_dump,
          "sort_order": lib.sort_order, "enabled": lib.enabled, "comic_count": library_count(counts, lib),
-         "exists": Path(lib.path).is_dir(), "moving": lib.id in moving,
+         "exists": Path(lib.path).is_dir(), "disk": library_disk.state(db, lib), "moving": lib.id in moving,
          "mode": lib.mode or LIBRARY_MANAGED, "capabilities": capabilities(lib),
          **({"change_detection": lib.change_detection or "auto", "detection": change_detect.describe(db, lib)}
             if lib.in_place else {})}
@@ -1125,7 +1125,7 @@ def add_library(body: LibraryIn, db: Session = Depends(get_db), user: User = Dep
         from ..services.library import missing_dump_hints
 
         dump = db.scalar(select(Library).where(Library.is_dump.is_(True)))
-        for folder in missing_dump_hints(Path(dump.path), {kind}) if dump is not None else []:
+        for folder in missing_dump_hints(Path(dump.path), {kind}) if dump and not library_disk.away(db, dump) else []:
             try:
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
@@ -1239,6 +1239,7 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
         if library_move.open_move(db, lib.id) is not None or library_move.library_busy(lib.id):
             raise HTTPException(409, "This library is being moved: finish or cancel the move first")
         lib.path = _check_path(db, body.path, exclude_id=lib.id, mode=lib.mode or LIBRARY_MANAGED)
+        lib.folder_ino = None  # another folder: the one that held the files says nothing about it
         rescan = True
     force = False
     if body.kind in LIBRARY_KINDS and body.kind != lib.kind and not lib.is_dump \
@@ -1302,6 +1303,18 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
         if lib.enabled:
             jobs.enqueue("scan", {"library_id": lib.id, "force": force}, by_owner=True)
     return {"ok": True}
+
+
+@router.post("/libraries/{library_id}/accept-folder")
+def accept_library_folder(library_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """The admin says the library's folder is right although none of its files is in it (emptied or replaced on
+    purpose, services/library_disk.py): the scan marks them missing and reads what is there now."""
+    lib = db.get(Library, library_id)
+    if lib is None:
+        raise HTTPException(404, "Library not found")
+    if not lib.enabled:
+        raise HTTPException(400, "The library is switched off")
+    return {"job_id": jobs.enqueue("scan", {"library_id": lib.id, "accept_folder": True}, by_owner=True)}
 
 
 @router.post("/libraries/order")

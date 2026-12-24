@@ -30,6 +30,7 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("libraries", "mode", "VARCHAR(16) NOT NULL DEFAULT 'managed'"),
     ("libraries", "change_detection", "VARCHAR(16) NOT NULL DEFAULT 'auto'"),
     ("libraries", "checked_at", "DATETIME"),
+    ("libraries", "folder_ino", "VARCHAR(24)"),
     ("trash_items", "hidden", "BOOLEAN NOT NULL DEFAULT 0"),
     ("comics", "language", "VARCHAR(8)"),
     ("comics", "language_source", "VARCHAR(16)"),

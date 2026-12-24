@@ -20,8 +20,8 @@ loss brings links made by hand back.
 import logging
 from pathlib import Path
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session, aliased
 
 from ..models import FMT_ATTACHMENT, KIND_BOOK, ROLE_ATTACHMENT, ROLE_FORMAT, Comic, Library
 from .books import ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, file_ext, file_stem
@@ -350,15 +350,14 @@ def repair(db: Session, library: Library) -> int:
     """Formats and attachments whose book is missing or in the trash: see ``release``. Database only."""
     if not applies(library):
         return 0
+    owner = aliased(Comic)
+    gone = db.scalars(select(Comic.book_id).outerjoin(owner, owner.id == Comic.book_id).where(
+        Comic.library_id == library.id, Comic.book_id.is_not(None), Comic.missing.is_(False), Comic.trashed.is_(False),
+        or_(owner.id.is_(None), owner.missing.is_(True), owner.trashed.is_(True))
+    ).distinct().order_by(Comic.book_id)).all()
     fixed = 0
-    orphans = list(db.scalars(select(Comic).where(Comic.library_id == library.id, Comic.book_id.is_not(None),
-                                                  Comic.missing.is_(False), Comic.trashed.is_(False))))
-    gone: dict[int, Comic] = {}
-    for c in orphans:
-        book = db.get(Comic, c.book_id)
-        if not _alive(book):
-            gone.setdefault(c.book_id, book)
-    for book_id, book in gone.items():
+    for book_id in gone:
+        book = db.get(Comic, book_id)
         if book is not None:
             release(db, book)
         else:  # the row is gone for good

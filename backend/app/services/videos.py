@@ -67,7 +67,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_VIDEO, Library, TrashItem, VideoCourse, VideoLesson, VideoProgress, utcnow, LIBRARY_IN_PLACE
-from . import audiobooks, video_names, video_sub_files
+from . import audiobooks, library_disk, video_names, video_sub_files
 from .video_names import clean_name, dump_name_hints  # noqa: F401 - clean_name: the podcasts read their names with it
 
 log = logging.getLogger(__name__)
@@ -1174,7 +1174,8 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     stats["errors"] += len(failed)
     root_of = {str(c.path): r for r in roots for c in found_courses if audiobooks._inside(c.path, r) or c.path == r}
     live = [c for c in known.values() if not c.missing]
-    if not found_courses and len(live) > 3:  # an empty mount point must not mark every course missing
+    # an empty mount point must not mark every course missing
+    if (not found_courses and len(live) > 3) or library_disk.away(db, library):
         log.warning("Video courses in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats

@@ -50,6 +50,7 @@ function Libraries() {
   };
   const [removing, setRemoving] = useState<AdminLibrary | null>(null);
   const [moving, setMoving] = useState<AdminLibrary | null>(null);
+  const [accepting, setAccepting] = useState<AdminLibrary | null>(null);
   const { data: moves } = useLibraryMoves();
 
   const refresh = () => {
@@ -106,6 +107,7 @@ function Libraries() {
                     onScan={() => run(() => api.post("/jobs", { type: "scan", params: { library_id: lib.id } }), t("Scanning"))}
                   />
                 )}
+                {lib.enabled && (lib.disk === "away" || lib.disk === "no_files") && <LibraryDiskLine disk={lib.disk} onAccept={() => setAccepting(lib)} />}
                 {libMoves.map((m) => (
                   <MovePanel key={m.id} move={m} />
                 ))}
@@ -223,6 +225,16 @@ function Libraries() {
         </section>
       )}
       {moving && <MoveDialog lib={moving} onClose={() => setMoving(null)} />}
+      {accepting && (
+        <Confirm
+          title={t("Is the folder of “{name}” right as it is?", { name: accepting.name })}
+          text={t("Only when you emptied or replaced this folder yourself: the files known until now are marked missing and the folder is read as it is. If its disk is only not connected, connect it instead.")}
+          confirmLabel="The folder is right as it is"
+          danger
+          onConfirm={() => run(() => api.post(`/admin/libraries/${accepting.id}/accept-folder`), t("Scanning"))}
+          onClose={() => setAccepting(null)}
+        />
+      )}
       {removing && (
         <Confirm
           title={t("Remove library “{name}”?", { name: removing.name })}
@@ -319,7 +331,7 @@ function LibraryRow({
                   ? tn(lib.comic_count, "{n} video", "{n} videos")
                   : tn(lib.comic_count, "1 file in the library", "{n} files in the library")}
       </span>
-      {!lib.exists && <span className="warn-text small">{t("folder does not exist")}</span>}
+      {!lib.exists && lib.disk !== "away" && <span className="warn-text small">{t("folder does not exist")}</span>}
       {!lib.enabled && <span className="muted small nowrap">{t("switched off")}</span>}
       {!lib.is_dump && (
         <span className="row">
@@ -356,6 +368,22 @@ function LibraryRow({
           <Trash2 size={14} />
         </button>
       )}
+    </div>
+  );
+}
+
+/** Under a library row: its disk is not there, or none of its files is (backend services/library_disk.py). */
+function LibraryDiskLine({ disk, onAccept }: { disk: "away" | "no_files"; onAccept: () => void }) {
+  return (
+    <div className="alert alert-warn small row gap-s wrap center-v" data-testid="library-disk">
+      <span className="grow">
+        {disk === "away"
+          ? t("The disk of this library is not there: its folder is missing, or holds none of the library's files. Nothing is written to it until the disk is back.")
+          : t("None of the files known in this library is in its folder, so scans leave it alone.")}
+      </span>
+      <button className="btn btn-small" onClick={onAccept}>
+        {t("The folder is right as it is")}
+      </button>
     </div>
   );
 }

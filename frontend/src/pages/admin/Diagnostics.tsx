@@ -67,6 +67,8 @@ interface HealthCheck {
   status: "ok" | "warning" | "error" | "info";
   title: string;
   detail: string;
+  /** a sentence after the detail: what it means and what to do */
+  note?: string;
   free?: number;
   total?: number;
   db_size?: number;
@@ -540,6 +542,7 @@ function Diagnostics() {
     }
     if (c.key === "backup" && c.age_days !== undefined) return c.age_days === 0 ? t("Today") : tn(c.age_days, "1 day ago", "{n} days ago");
     if (c.key === "chatgpt" || c.key === "comicvine_pause") return [t(c.detail), c.at && new Date(c.at * 1000).toLocaleString(locale())].filter(Boolean).join(" · ");
+    if (c.note) return `${c.detail}. ${t(c.note)}`;
     return t(c.detail); // fixed texts ("Admin → System → Backups → Back up now") have Polish entries; a path stays as it is
   };
 
