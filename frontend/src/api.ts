@@ -1274,6 +1274,10 @@ export interface IsbnLookupInfo {
   cover_source: string | null;
   /** field -> catalogue whose value waits as a proposal (a comic's description: Admin -> Updates) */
   proposed?: Record<string, string>;
+  /** catalogue -> title of its record under this ISBN, left out because it is another book's */
+  other?: Record<string, string>;
+  /** the other ISBN of the item (its print edition's) that the catalogues knew instead */
+  record_isbn?: string | null;
   /** book | comic | magazine (a magazine is looked up by its ISSN) */
   kind?: "book" | "comic" | "magazine";
   by?: "isbn" | "issn";

@@ -43,7 +43,7 @@ def dump_books(libs, net):  # noqa: F811
         # Dump books other test files left behind: their files are gone, but only a background scan says so
         for left in db.scalars(isbn_lookup.dump_books_query()):
             left.missing = True
-        for name, isbn in (("Zzisbn Fox Book", FOX), ("Zzisbn No Isbn", None), ("Zzisbn Wish Book", WISH)):
+        for name, isbn in (("Zzisbn Fantastic Fox", FOX), ("Zzisbn No Isbn", None), ("Zzisbn Życzenie", WISH)):
             comic, _item = _dump_book(db, libs, name, isbn)
             ids.append(comic.id)
     yield ids

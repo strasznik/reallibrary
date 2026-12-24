@@ -156,11 +156,13 @@ def _exth(records: list[tuple[int, bytes]]) -> bytes:
 
 
 def make_mobi(path: Path, title: str, author: str, *, publisher: str | None = None, year: int | None = None,
-              description: str | None = None, language: str = "en", cover: bool = True, isbn: str | None = None) -> Path:
-    """A minimal MOBI (KF7): one uncompressed text record, EXTH metadata and a cover image record.
-    Enough for metadata readers; real devices expect more, so it stays a placeholder."""
+              description: str | None = None, language: str = "en", cover: bool = True, isbn: str | None = None,
+              body: str | None = None) -> Path:
+    """A minimal MOBI (KF7): uncompressed text records, EXTH metadata and a cover image record.
+    Enough for metadata readers; real devices expect more, so it stays a placeholder. ``body``: the book's own text
+    instead of the filler."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = f"<html><body><h1>{escape(title)}</h1><p>{escape(LOREM * 4)}</p></body></html>".encode()
+    text = f"<html><body><h1>{escape(title)}</h1><p>{escape(body or LOREM * 4)}</p></body></html>".encode()
     text_records = [text[i:i + 4096] for i in range(0, len(text), 4096)] or [b""]
     records: list[bytes] = []
     exth = [(100, author.encode()), (503, title.encode()), (524, language.encode())]

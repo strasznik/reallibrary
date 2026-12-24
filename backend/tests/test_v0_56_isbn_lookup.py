@@ -48,6 +48,7 @@ class Net:
         self.calls: list[str] = []
         self.google: tuple[int, dict] = (200, {"kind": "books#volumes", "totalItems": 0})
         self.cover = _jpeg(400, 600)
+        self.wish_volume: str | None = None  # the Polish book's volume in its series ("490 $v"): the record has none
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -69,7 +70,11 @@ class Net:
             return httpx.Response(self.google[0], json=self.google[1])
         if "data.bn.org.pl" in url:
             if WISH in url:
-                return httpx.Response(200, content=(FIX / f"bn_{WISH}.json").read_bytes())
+                data = json.loads((FIX / f"bn_{WISH}.json").read_text())
+                if self.wish_volume:
+                    fields = data["bibs"][0]["marc"]["fields"]
+                    next(f for f in fields if "490" in f)["490"]["subfields"].append({"v": self.wish_volume})
+                return httpx.Response(200, json=data)
             return httpx.Response(200, json={"bibs": []})
         return httpx.Response(404)
 
@@ -105,7 +110,7 @@ def books(libs, tmp_path):  # noqa: F811
             lib = Library(name="Books", path=str(libs / "Books"), kind="book", sort_order=3)  # the shared one
             db.add(lib)
             db.flush()
-        for title, isbn in (("Zz056 Fox", FOX), ("Zz056 Wish", WISH)):
+        for title, isbn in (("Zz056 Fox", FOX), ("Zz056 Życzenie", WISH)):
             path = tmp_path / f"{title}.epub"
             path.write_bytes(b"x")
             c = Comic(path=str(path), library_id=lib.id, file_name=path.name, file_ext=".epub", format="book",
@@ -178,6 +183,20 @@ def test_series_numbers():
     assert isbn_lookup.split_series("Saga (t. 3)") == ("Saga", "3")
     assert isbn_lookup.split_series("Discworld - Book 4") == ("Discworld", "4")
     assert isbn_lookup.split_series("Fahrenheit 451") == ("Fahrenheit 451", None)  # a number in the name stays
+    for text, name, volume in (
+            ("Harbor Tales, #2", "Harbor Tales", "2"), ("Harbor Tales ; bk. 23", "Harbor Tales", "23"),
+            ("Harbor Tales, no. 5", "Harbor Tales", "5"), ("Berliner Bibliothek, Bd. 3", "Berliner Bibliothek", "3"),
+            ("Contes du port, tome 3", "Contes du port", "3"), ("Harbor Tales, Part VIII", "Harbor Tales", "8"),
+            ("Strażnik [t. 4]", "Strażnik", "4"), ("Strażnik, cz. 2", "Strażnik", "2"), ("Strażnik t. XII", "Strażnik", "12"),
+            ("Harbor Tales vol. 1.5", "Harbor Tales", "1.5"), ("Harbor Tales (No. #7)", "Harbor Tales", "7")):
+        assert isbn_lookup.split_series(text) == (name, volume), text
+    # a number, a year or a Roman numeral that belongs to the name; a mark alone; nothing at all
+    for text in ("Seria 5", "Klub, 2033", "Catch 22", "Henry V", "Harbor Tales, X", "Volume I", "Part VIII", "vol. 2",
+                 "Casino 21", "Apollo 13", "Mix"):
+        assert isbn_lookup.split_series(text) == (text.strip("."), None), text
+    assert isbn_lookup.split_series("") == isbn_lookup.split_series(None) == (None, None)
+    long = "Harbor vol. " * 5000
+    assert isbn_lookup.split_series(long)[1] is None
 
 
 # --- politeness: cache, pause -----------------------------------------------------------------------------------
@@ -233,11 +252,12 @@ def test_fills_only_empty_unlocked_fields_and_records_the_source(net, books):
 
 
 def test_polish_book_takes_the_national_library_first_and_its_cycle(net, books, polish_install):
+    net.wish_volume = "t. 1"
     filled = _lookup(books[1])
     with session_scope() as db:
         c = db.get(Comic, books[1])
         assert c.print_pages == 330 and c.publisher_name == "SuperNOWA" and c.language == "pl"
-        assert c.series_name == "Strażnik" and "series" in filled  # the stand-in (own title) is replaced
+        assert (c.series_name, c.number) == ("Strażnik", "1") and "series" in filled  # the stand-in is replaced
         assert {t.name for t in c.tags} >= {"Fantasy", "Opowiadania"}  # SUBJECTS_PL on a Polish install
         assert isbn_lookup.detail(c)["fields"]["series"] == "bn"
 
@@ -249,6 +269,7 @@ def test_authors_and_cycle_go_through_part_1s_helpers(net, books):
     from app.models import BookAuthor, Series
 
     net.google = (200, GOOGLE_FOX)
+    net.wish_volume = "1"
     _lookup(books[0])
     filled = _lookup(books[1])
     with session_scope() as db:

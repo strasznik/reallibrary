@@ -836,11 +836,7 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
             raise HTTPException(400, "Not a valid ISBN (ISBN-10 or ISBN-13 with a correct check digit)")
         # the AI's value counts as "ai" only when it is one the app found in the file; anything else is the user's
         source = "ai" if isbn_source == "ai" and value and isbn_svc.accept_ai(comic, value) else "manual"
-        if value != comic.isbn:
-            from ..services.isbn_lookup import isbn_changed
-
-            isbn_changed(comic)  # 0.56: another ISBN is looked up online again
-        isbn_svc.set_by_owner(comic, value, source)
+        isbn_svc.set_by_owner(comic, value, source)  # another ISBN is looked up online again
         lock(comic, "isbn")  # scans, the backfill and the AI never change it again
         del data["isbn"]
     if "issn" in data:

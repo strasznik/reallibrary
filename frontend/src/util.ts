@@ -247,6 +247,7 @@ export const LANGUAGE_SOURCES: Record<string, string> = {
   mobi: "from the book's metadata",
   fb2: "from the book's metadata",
   epub_text: "detected from the book's text",
+  mobi_text: "detected from the book's text",
   publisher: "guessed from the publisher",
   ocr: "detected by OCR",
   default: "assumed (OCR was not sure)",

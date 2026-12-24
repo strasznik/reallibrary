@@ -7,7 +7,7 @@ has seen the list and unticked what they do not want.
 
 import json
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..models import Comic, Proposal, utcnow
@@ -49,6 +49,14 @@ def pending_comic_ids(db: Session, kind: str) -> set[int]:
 def add(db: Session, kind: str, comic_id: int, payload: dict, source: str, batch: str | None = None) -> None:
     db.add(Proposal(kind=kind, comic_id=comic_id, payload_json=json.dumps(payload, ensure_ascii=False),
                     source=source, batch=batch))
+
+
+def withdraw(db: Session, kind: str, comic_id: int, source: str) -> int:
+    """The proposals of a comic from ``source`` (a prefix, "isbn:") nobody has decided on yet are taken back: what they were
+    made from is not true any more. Returns how many."""
+    return db.execute(delete(Proposal).where(
+        Proposal.kind == kind, Proposal.comic_id == comic_id, Proposal.status == "pending",
+        Proposal.source.startswith(source))).rowcount
 
 
 def _pending(kind: str | None = None):

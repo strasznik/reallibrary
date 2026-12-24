@@ -2717,10 +2717,8 @@ def _collected(ctx: JobContext, params: dict) -> str:
                 )
             except Exception as exc:  # noqa: BLE001
                 error, (ranges, sentence, source) = exc, ([], None, None)
-            indicia = isbn_svc.find_all("\n".join(seen))
 
-            def write(comic=comic, ranges=ranges, sentence=sentence, source=source, indicia=indicia,
-                      error=error, seen=seen) -> None:
+            def write(comic=comic, ranges=ranges, sentence=sentence, source=source, error=error, seen=seen) -> None:
                 if error is not None:  # 0.39: inside write(), so a retried write after "locked" keeps it
                     note_unreadable(comic, error, "collected")
                 else:
@@ -2732,7 +2730,7 @@ def _collected(ctx: JobContext, params: dict) -> str:
                 else:
                     comic.collected_status = "failed"
                 # an ISBN from ComicInfo.xml stays the primary one; the indicia's join it (services/isbn.py)
-                isbn_svc.apply(comic, [(i, "indicia") for i in indicia], replace=comic.isbn_source == "indicia")
+                isbn_svc.apply_indicia(comic, seen)
                 db.flush()
                 save_sidecar(db, comic)
 
@@ -3570,9 +3568,9 @@ def _isbn_read(ctx: JobContext, params: dict) -> str:
             db.commit()
             error = None
             try:
-                candidates = isbn_svc.read_file(db, comic)
+                candidates, others = isbn_svc.read_file(db, comic)
             except Exception as exc:  # noqa: BLE001 - one unreadable file must not stop the task
-                error, candidates = exc, []
+                error, candidates, others = exc, [], set()
             with dump_write(db, comic, stamp) as current:
                 if not current:
                     if stamp is not None:
@@ -3582,11 +3580,11 @@ def _isbn_read(ctx: JobContext, params: dict) -> str:
                     log.warning("ISBN: cannot read %s: %s", comic.path, error)
                     ctx.fail_item(comic.id, str(error))
 
-                def write(comic=comic, candidates=candidates, error=error) -> None:
+                def write(comic=comic, candidates=candidates, others=others, error=error) -> None:
                     if error is not None:  # 0.39: inside write(), so a retried write after "locked" keeps it
                         note_unreadable(comic, error, "isbn")
                     comic.isbn_checked = True
-                    if isbn_svc.apply(comic, candidates):
+                    if isbn_svc.apply(comic, candidates, others=others):
                         db.flush()
                         save_sidecar(db, comic)
 
@@ -3653,10 +3651,7 @@ def _contents_reread(ctx: JobContext, params: dict) -> str:
                         note_unreadable(comic, error, "collected")
                         return None
                     what = contents_text.store(db, comic, found)
-                    indicia = isbn_svc.find_all("\n".join(found.texts))
-                    added = isbn_svc.apply(comic, [(x, "indicia") for x in indicia],
-                                           replace=comic.isbn_source == "indicia") if indicia else False
-                    if what or added:
+                    if isbn_svc.apply_indicia(comic, found.texts) or what:
                         db.flush()
                         save_sidecar(db, comic)
                     return what

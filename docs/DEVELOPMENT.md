@@ -150,6 +150,12 @@ order. They have no overlay because the setting itself is each install's own lis
 and books keep their type by name. A change there reaches only installs that never saved their list, so change both
 files together and prefer adding a type to renaming one.
 
+`isbn_words.json` says which ISBN printed in a file is the book's own (`services/isbn_pages.py`): the words of an imprint
+page in kinds ("published by", "wydawca" and "Verlag" are one kind), the words of adverts, the marks of print editions,
+e-books, sets and volumes. Its `_about` explains the notation. A new language's word goes into the kind that says the
+same; leave out words that ordinary sentences use, because three kinds on one page make it an imprint page. Add the page
+of an invented book, and an advert of one, to the table in `tests/test_isbn_pages.py`.
+
 `collection_lines.json` holds the lines of collected editions that are paperbacks however thick they are ("Epic
 Collection"). A line belongs there when its books regularly pass 450 pages and are sold as paperbacks; leave out words
 that ordinary series names use.

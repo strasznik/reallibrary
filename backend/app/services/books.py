@@ -10,8 +10,8 @@ KEPUB — a Kobo EPUB: read like an EPUB.
 DJVU  — scanned books: the first page as the cover and the page count (djvulibre, when installed).
 DOCX / ODT — the document properties (title, author, date). HTML — the <title>. TXT / RTF — the file name.
 
-Each reader opens the file once and reads only what it needs: the MOBI reader seeks to record 0 and the
-cover record, the EPUB reader pulls three small members out of the zip.
+Each reader opens the file once and reads only what it needs: the MOBI reader seeks to record 0, the cover record and
+a bounded number of text records, the EPUB reader pulls the package, the cover and the chapters' text out of the zip.
 """
 
 import base64
@@ -26,12 +26,16 @@ import zipfile
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageDraw, ImageFont
 
 from .. import iostats
 from .archive import MAX_PAGE_BYTES, ArchiveError, zip_read_capped
+
+if TYPE_CHECKING:
+    from .isbn_pages import Own
 
 BOOK_EXTS = {".epub", ".kepub", ".pdf", ".mobi", ".azw", ".azw3", ".prc", ".pdb", ".fb2", ".fb2.zip", ".djvu", ".djv",
              ".txt", ".rtf", ".docx", ".odt", ".html", ".htm"}
@@ -123,14 +127,14 @@ class BookInfo:
     spine: list[str] = field(default_factory=list)
     page_count: int = 0
     source: str = "file"
-    # 0.32: ISBNs in the text of the copyright pages, read in the same open as the metadata (PDF: only when the
-    # metadata has none; EPUB: only without an ISBN identifier). None: not read (isbn.book_candidates reads them)
-    text_isbns: list[str] | None = None
+    # the ISBNs the pages print, the book's own apart from other books' (``isbn_pages.Own``), read in the same open as the
+    # metadata: EPUB, MOBI/AZW3, PDF. None: a type whose text is not read
+    printed: "Own | None" = None
     # characters of text in a reflowable e-book (EPUB, MOBI/AZW3, FB2), counted in the same open: its pages are
     # estimated from it (services/book_pages.py). None: not counted (a type without it); 0: nothing usable
     text_chars: int | None = None
     # 0.79: every language the metadata declares (EPUB dc:language, in order; ``language`` is the first) and the
-    # verdict of the body text (``language.from_book_text``, EPUB only, None: not clear or not read)
+    # verdict of the body text (``language.from_book_text``: EPUB, MOBI/AZW3; None: not clear or not read)
     languages: list[str] = field(default_factory=list)
     text_language: str | None = None
     # the year of the work's first publication when the metadata states it apart from the edition's date (EPUB 2
@@ -743,22 +747,27 @@ def _isbn13_check(first12: str) -> str:
     return str((10 - total % 10) % 10)
 
 
+_ISBN_JOINTS = re.compile(r"[\s\-\u00ad\u2010-\u2015\u2212]")  # spaces, a soft hyphen, hyphens and dashes
+_ISBN_VALUE = re.compile(r"(?:(?:URN:)?E?ISBN(?:1[03])?:?)?(97[89][0-9]{10}|[0-9]{9}[0-9X])")
+
+
 def normalize_isbn(value: str | None) -> str | None:
     """A valid ISBN-13 or ISBN-10 (check digit verified) as the bare digits of its ISBN-13 ("978-1-5461-4378-9" ->
     "9780000000019"; 0.31: an ISBN-10 is stored as its ISBN-13, "0-306-40615-2" -> "9780306406157"); anything else
-    -> None."""
+    -> None. Digits of another script are stored as 0-9."""
     if not value:
         return None
-    digits = re.sub(r"[\s\-\u2010-\u2013]", "", str(value)).upper()
-    digits = re.sub(r"^(?:URN:)?ISBN(?:-1[03])?:?", "", digits)
-    if re.fullmatch(r"97[89]\d{10}", digits):
+    digits = "".join(str(int(ch)) if ch.isdecimal() else ch for ch in _ISBN_JOINTS.sub("", str(value))).upper()
+    m = _ISBN_VALUE.fullmatch(digits)
+    if m is None:
+        return None
+    digits = m.group(1)
+    if len(digits) == 13:
         return digits if _isbn13_check(digits[:12]) == digits[12] else None
-    if re.fullmatch(r"\d{9}[\dX]", digits):
-        total = sum((10 - i) * (10 if d == "X" else int(d)) for i, d in enumerate(digits))
-        if total % 11:
-            return None
-        return "978" + digits[:9] + _isbn13_check("978" + digits[:9])
-    return None
+    total = sum((10 - i) * (10 if d == "X" else int(d)) for i, d in enumerate(digits))
+    if total % 11:
+        return None
+    return "978" + digits[:9] + _isbn13_check("978" + digits[:9])
 
 
 # an ISBN in a name: in brackets ("Title (9780000000019)", "[ISBN 978-1-...]") or at the end ("Title - 0306406152")
@@ -1213,13 +1222,15 @@ def read_epub(path: Path) -> BookInfo:
             if h:
                 info.spine.append(h)
         info.page_count = len(info.spine)
-        from . import book_pages
+        from . import book_pages, isbn_pages
 
         sample: list[str] = []
-        info.text_chars = book_pages.epub_chars(zf, info.spine, sample)  # the estimated pages: in this open
+        imprint: list[str] = []
+        info.text_chars = book_pages.epub_chars(zf, info.spine, sample, imprint)  # the estimated pages: in this open
         from .language import from_book_text
 
         info.text_language = from_book_text(" ".join(sample))  # 0.79: checks the declared language(s)
+        info.printed = isbn_pages.own(imprint)
         # cover: <meta name="cover">, EPUB 3 properties="cover-image", or an item that calls itself a cover
         cover_item = None
         if meta is not None:
@@ -1234,12 +1245,6 @@ def read_epub(path: Path) -> BookInfo:
                                if (i.get("media-type") or "").startswith("image/")
                                and "cover" in (i.get("id", "") + i.get("href", "")).lower()), None)
         info.cover = _epub_cover(zf, cover_item, href, names, base)
-        if not info.isbns and not normalize_isbn((info.isbn or "").split(":")[-1]):
-            from . import isbn as isbn_svc
-
-            info.text_isbns = isbn_svc.epub_text_in(zf, info.spine)  # 0.32: in this open, not a second one
-        else:
-            info.text_isbns = []
     return info
 
 
@@ -1365,17 +1370,23 @@ def read_pdf(path: Path) -> BookInfo:
         if info.page_count:
             info.cover = container.render(0, 900)
         # 0.32: the ISBNs too, in this same open (the scan opened every PDF book a second time for them)
-        info.isbns, info.text_isbns = isbn_svc.pdf_in(container, path)
+        info.isbns, info.printed = isbn_svc.pdf_in(container, path)
     return info
 
 
 # --- MOBI / AZW / AZW3 ------------------------------------------------------------------------
 
+MOBI_COVER_MAX = 32 * 1024 * 1024
 _EXTH_TEXT = {100: "author", 101: "publisher", 103: "description", 104: "isbn", 106: "date", 503: "title",
               524: "language"}
 
 
 def read_mobi(path: Path) -> BookInfo:
+    """A MOBI / AZW / AZW3: its EXTH metadata and cover, and what a bounded number of its text records says
+    (``book_pages.mobi_text``). A damaged file gives a BookError or what is readable of it, never a read of the whole file."""
+    from . import book_pages, isbn_pages
+    from .language import from_book_text
+
     info = BookInfo(source="mobi")
     with open(path, "rb") as fh:
         head = fh.read(78)
@@ -1387,16 +1398,19 @@ def read_mobi(path: Path) -> BookInfo:
         if count < 1:
             raise BookError("MOBI file without records")
         entries = fh.read(count * 8)
+        if len(entries) < count * 8:
+            raise BookError("MOBI file cut off in its record table")
         offsets = [struct.unpack(">I", entries[i * 8:i * 8 + 4])[0] for i in range(count)]
         fh.seek(0, 2)
         end = fh.tell()
 
-        def record(i: int) -> bytes:
+        def record(i: int, limit: int = book_pages.MOBI_RECORD_MAX + 1) -> bytes:
+            """At most ``limit`` bytes of a record: a damaged table may name one as long as the file."""
             if i < 0 or i >= count:
                 return b""
             stop = offsets[i + 1] if i + 1 < count else end
             fh.seek(offsets[i])
-            return fh.read(max(0, stop - offsets[i]))
+            return fh.read(min(max(0, stop - offsets[i]), limit))
 
         rec0 = record(0)
         if len(rec0) < 24 or rec0[16:20] != b"MOBI":
@@ -1414,7 +1428,7 @@ def read_mobi(path: Path) -> BookInfo:
         cover_offset = None
         if exth_flags & 0x40:
             start = 16 + header_len
-            if rec0[start:start + 4] == b"EXTH":
+            if rec0[start:start + 4] == b"EXTH" and len(rec0) >= start + 12:
                 n = struct.unpack(">I", rec0[start + 8:start + 12])[0]
                 pos = start + 12
                 fields: dict[str, list[str]] = {}
@@ -1439,15 +1453,16 @@ def read_mobi(path: Path) -> BookInfo:
                 info.language = _clean((fields.get("language") or [None])[0])
                 info.year = _year((fields.get("date") or [None])[0])
         if cover_offset is not None and first_image is not None and first_image != 0xFFFFFFFF:
-            data = record(first_image + cover_offset)
+            data = record(first_image + cover_offset, MOBI_COVER_MAX)
             if _is_image(data):
                 info.cover = data
-        from . import book_pages
-
-        try:  # the estimated pages: the text records, in this open
-            info.text_chars = book_pages.mobi_chars(record, rec0, count)
+        try:  # the text records, in this open: the estimated pages, the language of the text, the imprint page
+            text = book_pages.mobi_text(record, rec0, count)
         except (OSError, struct.error, ValueError):
-            info.text_chars = 0
+            text = book_pages.MobiText()
+    info.text_chars = text.chars
+    info.text_language = from_book_text(text.sample)
+    info.printed = isbn_pages.own(text.ends)
     info.page_count = 1
     return info
 

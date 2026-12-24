@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, type ComicDetail } from "../api";
 import { t } from "../i18n";
 import { isbn13 } from "../util";
-import { filledBySource, ISBN_CATALOGUES, ISBN_FIELD_LABELS, lookupStatus, onlineCover } from "../isbnLookup";
+import { filledBySource, ISBN_CATALOGUES, ISBN_FIELD_LABELS, lookupStatus, onlineCover, otherBooks } from "../isbnLookup";
 import { useRun, useToast } from "./Toast";
 
 /** The book page's "From ISBN" row: what the catalogues filled, the user's "Fetch by ISBN" and "Use the file's cover". */
@@ -20,12 +20,14 @@ export function IsbnLookupRow({ c, admin }: { c: ComicDetail; admin: boolean }) 
   const online = onlineCover(info.cover_source);
   const groups = filledBySource(info.fields);
   const proposed = filledBySource(info.proposed);
-  const statusText = lookupStatus(ident, info.status, groups.length + proposed.length);
+  const other = otherBooks(info.other);
+  const statusText = lookupStatus(ident, info.status, groups.length + proposed.length, !!other);
   // the English texts of lookupStatus, written out for the i18n check
   const STATUS: Record<string, string> = {
     "Add the ISBN (Edit) to look the book up online": t("Add the ISBN (Edit) to look the book up online"),
     "Found, nothing was missing": t("Found, nothing was missing"),
     "No catalogue knows this ISBN": t("No catalogue knows this ISBN"),
+    "The catalogue has another book under this ISBN": t("The catalogue has another book under this ISBN"),
     "Nothing was missing": t("Nothing was missing"),
     "Not looked up yet": t("Not looked up yet"),
   };
@@ -61,6 +63,7 @@ export function IsbnLookupRow({ c, admin }: { c: ComicDetail; admin: boolean }) 
       </dt>
       <dd>
         {status && <span className="muted">{status}</span>}
+        {other && <div className="muted small">{t("Left out, another book: {titles}", { titles: other })}</div>}
         {groups.map(([source, fields]) => (
           <div key={source} className="small">
             {info.links[source] ? (
@@ -81,6 +84,9 @@ export function IsbnLookupRow({ c, admin }: { c: ComicDetail; admin: boolean }) 
             })}
           </div>
         ))}
+        {info.record_isbn && (
+          <div className="muted small">{t("Found under another ISBN of the file: {isbn}", { isbn: info.record_isbn })}</div>
+        )}
         {info.print_pages != null && (
           <div className="muted small">{t("Printed edition: {n} pages", { n: String(info.print_pages) })}</div>
         )}

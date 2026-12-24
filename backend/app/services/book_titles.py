@@ -114,7 +114,10 @@ def _catalogue_title(text: str) -> str:
 
 def catalogue_name(db: Session, comic: Comic) -> dict | None:
     """The title an ISBN catalogue gave for the book's ISBN (only what ``isbn_cache`` already holds; Biblioteka
-    Narodowa first: Polish titles with Polish letters)."""
+    Narodowa first: Polish titles with Polish letters), unless it is another book's."""
+    from .isbn_lookup import cycle_of
+    from .isbn_match import against
+
     if not comic.isbn:
         return None
     for source in ("bn", "openlibrary", "google"):
@@ -125,11 +128,13 @@ def catalogue_name(db: Session, comic: Comic) -> dict | None:
             payload = None
         if not isinstance(payload, dict) or payload.get("none") or not payload.get("title"):
             continue
+        if comic.isbn_source != "manual" and against(comic, payload):
+            continue
         title, edition = _clean(_catalogue_title(str(payload["title"])))
         if not title or slug_like(title, base_stem(comic.file_name)):
             continue
-        return {"title": title, "series": payload.get("series") or None,
-                "number": str(payload["volume"]) if payload.get("series") and payload.get("volume") else None,
+        cycle = cycle_of(db, payload.get("series"), payload.get("volume"), comic.id)
+        return {"title": title, "series": cycle, "number": str(payload["volume"]) if cycle and payload.get("volume") else None,
                 "authors": [a for a in payload.get("authors") or [] if isinstance(a, str)], "edition": edition,
                 "source": source}
     return None

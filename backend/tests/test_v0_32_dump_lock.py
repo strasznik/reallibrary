@@ -431,10 +431,10 @@ def test_pdf_and_epub_books_are_opened_once_for_their_isbn(libs, monkeypatch, tm
     pdf = _pdf_with_text(tmp_path / "Book.pdf", [["Copyright"], ["ISBN 978-0-306-40615-7"]],
                          keywords="ISBN 9780000000118")
     info = books.read_book(pdf)
-    found = isbn.book_candidates(pdf, ".pdf", info, None)
-    assert found[0] == ("9780000000118", "pdf")
-    assert len(opened) == 1  # the metadata had one: no second open, no text pass
-    assert info.text_isbns == []
+    found = isbn.book_candidates(".pdf", info, None)
+    assert info.printed.isbns == ("9780306406157",) and not info.printed.sure
+    assert found == [("9780000000118", "pdf")]  # beside a known one, only an imprint page's join it
+    assert len(opened) == 1  # its pages are read in the same open
 
     zips: list[str] = []
     real_zip = zipfile.ZipFile.__init__
@@ -446,7 +446,7 @@ def test_pdf_and_epub_books_are_opened_once_for_their_isbn(libs, monkeypatch, tm
     epub = _epub(tmp_path / "Book.epub", [], {"copyright.xhtml": "ISBN 978-0-306-40615-7"})
     monkeypatch.setattr(zipfile.ZipFile, "__init__", zip_counting)
     info = books.read_book(epub)
-    found = isbn.book_candidates(epub, ".epub", info, None)
+    found = isbn.book_candidates(".epub", info, None)
     assert ("9780306406157", "epub") in found
     assert zips.count(str(epub)) == 1  # the copyright page read in the same open as the metadata
 

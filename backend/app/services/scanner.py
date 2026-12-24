@@ -24,8 +24,8 @@ from sqlalchemy.orm import Session
 
 from ..models import (COLLECTED_FORMATS, FMT_BOOK, FMT_STORY_ARC, FMT_TPB, FMT_UNKNOWN, FORMATS, KIND_AUDIOBOOK,
                      KIND_ARTICLE, KIND_BOOK, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Comic, Library, OrganizeItem, utcnow)
-from . import (audiobooks, book_files, hashes, images, isbn_lookup, magazines, pages, podcasts, sidecar, story_arc,
-               unreadable, videos)
+from . import (audiobooks, book_files, hashes, images, isbn_lookup, isbn_pages, magazines, pages, podcasts, sidecar,
+               story_arc, unreadable, videos)
 from . import isbn as isbn_svc
 from . import issn as issn_svc
 from . import kind_evidence, text_pdf, unzip
@@ -618,13 +618,15 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
     with open_container(path) as container:
         pdf_meta: dict[str, str] = {}
         pdf_text = ""
+        pdf_pages: list[str] = []  # the text of its first and last pages
         fetched: dict[str, bytes] = {}
         if isinstance(container, PdfContainer):
             names: list[str] = []
             count = container.page_count()
             info = None
             pdf_meta = container.metadata()
-            pdf_text = " ".join(container.page_text(i) for i in range(min(4, count)))
+            pdf_pages = isbn_svc.pdf_pages(container)
+            pdf_text = " ".join(pdf_pages[:4])
             hashes.clear_content(comic)
             if text_pdf.wants_sample(library, path):  # 1.3: a lone Dump PDF may be a book (services/text_pdf.py)
                 sample = text_pdf.sample(container)
@@ -836,9 +838,10 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         set_tags(db, comic, info.tags)
     if book_author and "creators" not in locked and not (info and info.creators):
         comic.creators_json = json.dumps({"author": book_author}, ensure_ascii=False)
-    # 0.31: ComicInfo.xml <GTIN> / Notes / Summary, a PDF's first pages (text read above anyway)
-    isbn_svc.apply(comic, [(i, "comicinfo") for i in isbn_svc.comicinfo(info)]
-                   + [(i, "pdf") for i in isbn_svc.find_all(pdf_text)])
+    # 0.31: ComicInfo.xml <GTIN> / Notes / Summary, a PDF's first and last pages (text read above)
+    printed = isbn_pages.own(pdf_pages, comic.number_value)
+    isbn_svc.apply(comic, [(i, "comicinfo") for i in isbn_svc.comicinfo(info)] + [(i, "pdf") for i in printed.isbns],
+                   others=printed.others)
     comic.isbn_checked = True
 
     if side:
@@ -1008,7 +1011,7 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
             values[key], found = strip_isbn(values[key])
             name_isbn = name_isbn or found
     # 0.31: the book's metadata first, then its name, then its copyright pages (services/isbn.py)
-    candidates = isbn_svc.book_candidates(path, file_ext(path.name), info, name_isbn)
+    candidates = isbn_svc.book_candidates(file_ext(path.name), info, name_isbn)
     _writing(db)  # 0.40: the book is read (metadata, cover, copyright pages): the short write starts here
     online, comic.cover_source = isbn_lookup.cover_for_scan(comic, info.cover)  # 0.56
     if online is not None:
@@ -1020,7 +1023,7 @@ def _read_book(db: Session, library: Library, comic: Comic, path: Path, side: di
         comic.cover_width, comic.cover_height = images.open_image(cover).size
     except Exception:  # noqa: BLE001
         comic.cover_width = comic.cover_height = None
-    isbn_svc.apply(comic, candidates)
+    isbn_svc.apply(comic, candidates, others=isbn_svc.printed_others(info))
     comic.isbn_checked = True
     if library.is_dump or not comic.series_id:  # a library comic's series stays as it is filed (no move on a rescan)
         _drop_year_tail(values)

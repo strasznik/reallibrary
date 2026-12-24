@@ -40,7 +40,8 @@ class Spec:
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
     # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
-    # (magazine_titles: titles with a flag, codes, publishers), "video" (video_words: services/video_names.py)
+    # (magazine_titles: titles with a flag, codes, publishers), "video" (video_words: services/video_names.py),
+    # "isbn_words" (services/isbn_pages.py: named lists of phrases)
     shape: str = "words"
 
 
@@ -68,10 +69,14 @@ SPECS: dict[str, Spec] = {
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
     # course platforms, chapter words, folder names and languages of video courses (services/video_names.py)
     "video_words": Spec("video_words.json", None, "keep", "video"),
+    # what an imprint page and an advert say around an ISBN (services/isbn_pages.py): phrases, no overlay
+    "isbn_words": Spec("isbn_words.json", None, "keep", "isbn_words"),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
 NON_PUBLISHER_KEYS = ("placeholders", "self_publishing", "shops")
+ISBN_WORD_KEYS = ("adverts", "not_adverts", "ebook", "print", "sets", "volume_marks", "title_words",
+                  "series_words")
 PUBLISHER_FIELDS = {"name", "aliases", "parent", "country", "kinds", "adult", "source"}
 
 _lock = threading.Lock()
@@ -120,6 +125,8 @@ def _parse(spec: Spec, data) -> object:
         return _publishers(spec, data.get("publishers"))
     if spec.shape == "magazines":
         return _magazines(spec, data)
+    if spec.shape == "isbn_words":
+        return _isbn_words(spec, data)
     if spec.shape == "universes":
         from .universe_tags import ListError, parse
 
@@ -188,6 +195,17 @@ def _magazines(spec: Spec, data: dict) -> MagazineTable:
             raise _problem(spec, f"code {code!r} must be 2 to 4 lower-case letters and name one of the titles")
     return MagazineTable(tuple((n, bool(item.get("specials"))) for n, item in zip(names, items)), dict(codes),
                          _strings(spec, data.get("publishers"), "publishers"))
+
+
+def _isbn_words(spec: Spec, data: dict) -> dict:
+    """The phrases around an ISBN: ``signs`` (kind of sign -> its phrases) and the plain lists of ``ISBN_WORD_KEYS``."""
+    signs = data.get("signs")
+    if not isinstance(signs, dict) or not signs:
+        raise _problem(spec, "'signs' must be an object (kind of sign: its phrases)")
+    out: dict = {"signs": {kind: _strings(spec, items, f"signs.{kind}") for kind, items in signs.items()}}
+    for key in ISBN_WORD_KEYS:
+        out[key] = _strings(spec, data.get(key), key)
+    return out
 
 
 def _unique_keys(spec: Spec, values) -> tuple[str, ...]:

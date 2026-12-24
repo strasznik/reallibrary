@@ -79,7 +79,8 @@ def test_fan_made_is_a_word_of_the_name(text, expected):
 
 def _comic(file_name, cid=1, **kw):
     values = {"title": None, "edition_line": None, "original_name": None, "format": "omnibus", "locked_fields_json": "[]",
-              "isbn": None, "isbn_source": None, "isbn_alternates": None, "cover_hash": None, "page_count": 300,
+              "isbn": None, "isbn_source": None, "isbn_alternates": None, "isbn_lookup": None, "isbn_meta_json": None,
+              "cover_hash": None, "page_count": 300,
               "number_value": 1.0, "language": "en", "special": False, "book_id": None, "missing": False,
               "trashed": False, "year": 2018, "volume": None, "meta_source": "filename"} | kw
     return SimpleNamespace(id=cid, file_name=file_name, **values)
