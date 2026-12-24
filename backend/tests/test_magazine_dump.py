@@ -69,7 +69,9 @@ def test_a_title_of_the_magazines_library_is_known(libs):  # noqa: F811
         db.add(Series(library_id=_comics(db).id, name="Zz Hero Tales", key="zz hero tales"))
         db.flush()
         magazines.forget_titles(db)
-        assert [k.title for k in magazines.library_titles(db)] == ["Zz Moto Weekly"]  # not a name a comic has too
+        # not a name a comic has too (the shared test database may hold the magazines of other modules)
+        known = {k.title for k in magazines.library_titles(db)}
+        assert "Zz Moto Weekly" in known and "Zz Hero Tales" not in known
         comic = db.get(Comic, item.comic_id)
         item = organizer.propose(db, comic)
         assert item.library_id == mags.id and (item.series, item.title, item.year) == ("Zz Moto Weekly", "Extra", 2022)
