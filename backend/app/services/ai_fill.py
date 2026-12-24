@@ -66,6 +66,19 @@ def ai_available(db: Session) -> bool:
     return bool(get_setting(db, "auto_ai_fill")) and bool(providers_for(db))
 
 
+TURNED_OFF = "Stopped: the automatic AI was switched off"
+
+
+def turned_off(db: Session, ctx, key: str = "auto_ai_fill"):
+    """For an automatic AI job: a check, made between two items, whether its switch ``key`` was switched off since the
+    run began. The user's own runs go on."""
+    from ..settings_store import get_setting
+    from .ai_failures import user_started
+
+    watched = bool(get_setting(db, key)) and not user_started(ctx)
+    return lambda: watched and not get_setting(db, key)
+
+
 def ai_first_formats(db: Session) -> list[str]:
     """Formats the AI fills first (the automatic ComicVine job leaves their pending comics to it): every format
     with "ai_first", none with "comicvine_first"; [] when no AI can run (then ComicVine takes every format, as

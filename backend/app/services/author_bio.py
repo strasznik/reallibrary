@@ -11,8 +11,9 @@ Job ``author_bio`` (AI lane). Two ways in:
 
 The question: what the database knows (name, spellings, the author's books: titles, cycles, years, languages) ->
 ``{"bio": text or null, "confidence"}``; a bio only with confidence >= MIN_CONFIDENCE, else the author is marked
-"none" (not asked again in the background; the user's click still asks). Never over the user's own text (re-read
-before the write). Written in the language of the AI descriptions (setting ``auto_ai_language``).
+"none" (not asked again in the background; the user's click still asks). A question refused or answered with nothing
+usable: twice, then the author is left alone for a month (services/ai_failures.py). Never over the user's own text
+(re-read before the write). Written in the language of the AI descriptions (setting ``auto_ai_language``).
 """
 
 from __future__ import annotations
@@ -65,7 +66,10 @@ def candidates_query():
 
 
 def waiting_count(db: Session) -> int:
-    return db.scalar(select(func.count()).select_from(candidates_query().subquery())) or 0
+    from .ai_failures import resting_ids
+
+    query = candidates_query().where(Author.id.not_in(resting_ids(JOB)))
+    return db.scalar(select(func.count()).select_from(query.subquery())) or 0
 
 
 def daily_cap(db: Session) -> int:
@@ -149,9 +153,9 @@ def ask(settings: dict, info: dict, web: bool) -> dict:
 
 def run(db: Session, ctx, params: dict | None = None) -> str:
     from .. import jobs
-    from . import ai_usage
+    from . import ai_failures, ai_usage
     from .ai import AIError, ProviderChain, ProviderUnavailable
-    from .ai_fill import providers_for
+    from .ai_fill import TURNED_OFF, providers_for, turned_off
 
     params = params or {}
     owner = bool(params.get("owner"))
@@ -162,7 +166,9 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     if owner:
         ids = [int(i) for i in params.get("author_ids") or [] if isinstance(i, int)]
     else:
-        ids = jobs.rest_only(params, list(db.scalars(candidates_query())))
+        ids = ai_failures.ready(db, JOB, jobs.rest_only(params, list(db.scalars(candidates_query()))), ctx)
+    tries = ai_failures.Tries(db, JOB, chain)
+    off = turned_off(db, ctx)
     db.commit()
     ctx.update(total=len(ids), progress=0)
     written = unknown = failed = 0
@@ -178,6 +184,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
                 db.commit()
                 jobs.enqueue(JOB)
                 return f"{jobs.PAUSED_BACKGROUND}. {summary()}"
+            if off():
+                return f"{TURNED_OFF}. {summary()}"
             jobs.yield_point(ctx, ids[i:], db, done={"written": written, "unknown": unknown, "failed": failed,
                                                          "items": i})
             if used_today(db) >= daily_cap(db):
@@ -207,6 +215,9 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
                 if action == "retry":
                     continue
                 ctx.fail_item(aid, chain.item_error(exc))
+                if tries.failed(db, aid, exc) and not owner:
+                    # a question sent counts, whatever came back
+                    ai_failures.save(db, lambda: _count_one(db), "Author notes: today's count")
                 chain.end_detour()
                 failed += 1
                 if action == "stop":
@@ -225,7 +236,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
         def write(aid=aid, text=text, source=f"ai:{settings.get('_provider_id')}"[:32]) -> None:
             outcome.clear()
             row = db.get(Author, aid)
-            if row is None or row.bio_source == "owner" or (not owner and row.bio_source):
+            if row is None or not jobs._fresh(db, row) or row.bio_source == "owner" or (not owner and row.bio_source):
                 return  # the user wrote one meanwhile: never over it
             if text:
                 row.bio, row.bio_source = text, source
@@ -245,6 +256,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             ctx.fail_item(aid, str(exc))
             failed += 1
             continue
+        tries.answered(db, aid)
         if outcome:
             written += outcome[0]
             unknown += not outcome[0]

@@ -1,6 +1,8 @@
 """EXPERIMENTAL feature — these tests cover our side of the flow with a mocked OpenAI."""
 import base64
 import json
+import threading
+import time
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -12,15 +14,22 @@ from app.services import chatgpt
 
 @pytest.fixture(autouse=True)
 def _signed_out():
-    """Every test starts without a ChatGPT session: one shared database, tests must not depend on their order."""
+    """Every test starts and leaves without a ChatGPT session: one shared database, tests must not depend on their
+    order."""
     from sqlalchemy import delete
 
     from app.models import Setting
 
     init_engine()
     create_schema()
-    with session_scope() as db:
-        db.execute(delete(Setting).where(Setting.key.like("\\_chatgpt\\_%", escape="\\")))
+
+    def sign_out():
+        with session_scope() as db:
+            db.execute(delete(Setting).where(Setting.key.like("\\_chatgpt\\_%", escape="\\")))
+
+    sign_out()
+    yield
+    sign_out()
 
 
 def _id_token(email):
@@ -177,3 +186,76 @@ def test_auth_status_tells_admins_about_the_chatgpt_session(monkeypatch):
         assert auth_status(db, admin)["ai_problem"]["message"] == "Not connected to ChatGPT"
         set_setting(db, "ai_providers", [])
         assert auth_status(db, admin)["ai_problem"] is None
+
+
+class TokenServer:
+    """A refresh token works once: a used one is answered with refresh_token_reused."""
+
+    def __init__(self, wait: float = 0.0):
+        self.valid, self.count, self.wait = "rt0", 0, wait
+
+    def __call__(self, url, data=None, timeout=None, **kw):
+        used = data["refresh_token"]
+        time.sleep(self.wait)
+        if used != self.valid:
+            return httpx.Response(400, json={"error": "refresh_token_reused"})
+        self.count += 1
+        self.valid = f"rt{self.count}"
+        return httpx.Response(200, json={"access_token": f"at{self.count}", "refresh_token": self.valid,
+                                         "expires_in": 3600})
+
+
+def _expired_session():
+    with session_scope() as db:
+        chatgpt._set(db, "_chatgpt_client_id", "oaiapp_1")
+        chatgpt._store_tokens(db, {"access_token": "at0", "refresh_token": "rt0"})
+        chatgpt._set(db, "_chatgpt_expires_at", int(time.time()) - 5)
+
+
+def test_two_questions_at_once_refresh_the_session_once(monkeypatch):
+    _expired_session()
+    server = TokenServer(wait=0.3)
+    monkeypatch.setattr(chatgpt.httpx, "post", server)
+    start, answers = threading.Barrier(2), []
+
+    def ask():
+        with session_scope() as db:
+            chatgpt.status(db)  # the session has read the old tokens already
+            start.wait(10)
+            try:
+                answers.append(chatgpt.access_token(db))
+            except chatgpt.ChatGPTError as exc:
+                answers.append(str(exc))
+
+    threads = [threading.Thread(target=ask) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert answers == ["at1", "at1"] and server.count == 1
+    with session_scope() as db:
+        assert chatgpt._get(db, "_chatgpt_refresh_token") == "rt1" and chatgpt.status(db)["error"] is None
+
+
+def test_the_new_tokens_are_stored_when_the_database_is_busy(monkeypatch):
+    """The old refresh token is used up at that moment: losing the new one would end the session."""
+    from sqlalchemy.exc import OperationalError
+
+    from app import jobs
+
+    _expired_session()
+    monkeypatch.setattr(chatgpt.httpx, "post", TokenServer())
+    monkeypatch.setattr(jobs, "LOCKED_RETRY_DELAYS", (0, 0))
+    with session_scope() as db:
+        commit, busy = db.commit, [1]
+
+        def once_busy():
+            if busy:
+                busy.pop()
+                raise OperationalError("UPDATE settings", {}, Exception("database is locked"))
+            commit()
+
+        monkeypatch.setattr(db, "commit", once_busy)
+        assert chatgpt.access_token(db) == "at1"
+    with session_scope() as db:
+        assert chatgpt._get(db, "_chatgpt_refresh_token") == "rt1"

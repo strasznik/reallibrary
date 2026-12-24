@@ -329,6 +329,47 @@ def test_a_course_the_ai_failed_on_is_asked_by_the_retry(libs, setup, monkeypatc
     assert len(asked) > before
 
 
+def test_a_stopped_run_is_continued_by_the_scheduler(libs, setup, monkeypatch):  # noqa: F811
+    with session_scope() as db:
+        cid = _dump_course(db, libs, f"{PREFIX} Later Course")
+        settings_store.set_setting(db, video_category_ai.AT, 0)
+    monkeypatch.setattr(video_category_ai, "active", lambda db: None)  # the shared database's other runs
+    setup.clear()
+    now = time.time()
+    assert video_category_ai.queue_if_due(now) and len(setup) == 1  # the course is still waiting
+    assert video_category_ai.queue_if_due(now + 600) is None  # not at every tick
+    asked: list = []
+    monkeypatch.setattr(video_category_ai, "ask", _answers({"Later": {
+        "category": "Joga", "confidence": 0.9, "reason": "x"}}, asked))
+    with session_scope() as db:
+        video_category_ai.run(db, Ctx())
+        assert video_category_ai.state(_course(db, cid)) == "proposed"
+    assert video_category_ai.queue_if_due(now + 7200) is None and len(setup) == 1  # nothing waits
+    with session_scope() as db:
+        video_category_ai._store(_course(db, cid), {"state": "queued"})
+        settings_store.set_setting(db, "auto_ai_fill", False)
+    assert video_category_ai.queue_if_due(now + 20000) is None  # the automatic AI is off
+
+
+def test_a_run_ends_when_the_automatic_ai_is_switched_off(libs, setup, monkeypatch):  # noqa: F811
+    with session_scope() as db:
+        ids = [_dump_course(db, libs, f"{PREFIX} Switch {n}") for n in ("One", "Two")]
+    asked: list = []
+
+    def ask(settings, data):
+        asked.append(data["title"])
+        with session_scope() as db:
+            settings_store.set_setting(db, "auto_ai_fill", False)
+        return {"category": "Joga", "confidence": 0.9, "reason": "x"}
+
+    monkeypatch.setattr(video_category_ai, "ask", ask)
+    with session_scope() as db:
+        assert video_category_ai.run(db, Ctx()).startswith(ai_fill.TURNED_OFF)
+    assert len(asked) == 1
+    with session_scope() as db:
+        assert sorted(video_category_ai.state(_course(db, i)) for i in ids) == ["proposed", "queued"]
+
+
 def test_the_job_is_registered_on_the_ai_lane():
     assert video_category_ai.JOB in jobs.AI_LANE and video_category_ai.JOB in jobs.AUTO_RESUME
     assert video_category_ai.JOB in jobs.BACKGROUND_AI_JOBS and video_category_ai.JOB in jobs.JOB_LABELS

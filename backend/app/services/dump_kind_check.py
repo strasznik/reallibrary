@@ -38,7 +38,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from ..models import KIND_BOOK, KIND_MANGA, Comic, Job, Library, OrganizeItem
+from ..models import KIND_BOOK, KIND_MANGA, AiFailure, Comic, Job, Library, OrganizeItem
 from . import kind_evidence as ke
 
 log = logging.getLogger(__name__)
@@ -112,10 +112,12 @@ def _dump_rows(db: Session, *, unchecked: bool = True):
     return db.execute(q.order_by(Comic.id)).all()
 
 
-def candidates(db: Session) -> list[int]:
+def candidates(db: Session, ctx=None) -> list[int]:
     """Dump files the job has not looked at whose votes may decide and whose library and format the user did not
-    choose (database only)."""
-    return [c.id for item, c in _dump_rows(db) if ke.applies(c) and not ke.owner_chose(item)]
+    choose, without the ones the AI refused twice (services/ai_failures.py; database only)."""
+    from .ai_failures import ready
+
+    return ready(db, JOB, [c.id for item, c in _dump_rows(db) if ke.applies(c) and not ke.owner_chose(item)], ctx)
 
 
 def reset(db: Session) -> int:
@@ -377,11 +379,15 @@ def awaiting(db: Session, comic: Comic, mode: str | None = None) -> bool:
     yet (``jobs.collected_ready``)."""
     if comic.kind_checked or comic.library is None or not comic.library.is_dump:
         return False
+    from .ai_failures import resting
+
     mode = mode or ai_mode(db)
     if mode not in ("always", "unsure") or not ke.applies(comic):
         return False
     if ke.owner_chose(db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))):
         return False
+    if db.scalar(resting(JOB).where(AiFailure.item == str(comic.id))) is not None:
+        return False  # refused twice: nothing waits a month for it
     return "ai" not in ke.stored(comic) and (mode == "always" or asks_when_unsure(db, comic, ke.decide(db, comic)))
 
 
@@ -393,7 +399,7 @@ def _book_looking(db: Session, item: OrganizeItem | None, comic: Comic) -> bool:
 def run(db: Session, ctx, params: dict | None = None) -> str:
     from .. import jobs
     from ..settings_store import get_setting
-    from . import ai_usage
+    from . import ai_failures, ai_usage
     from .ai import AIError, ProviderChain, ProviderUnavailable
     from .ai_fill import providers_for
     from .comicvine import ComicVine, ComicVineError, is_limit, is_off, is_unavailable
@@ -402,12 +408,13 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     params = params or {}
     clicked = bool(params.get("force_ai"))
     asked_ids = params.get("comic_ids")
-    ids = jobs.rest_only(params, [int(i) for i in asked_ids] if asked_ids else candidates(db))
+    ids = jobs.rest_only(params, [int(i) for i in asked_ids] if asked_ids else candidates(db, ctx))
     mode = "always" if clicked else ai_mode(db)
     providers = providers_for(db) if mode in ("always", "unsure") else []
     if clicked and not providers:
         return NO_AI
     chain = ProviderChain(providers) if providers else None
+    tries = ai_failures.Tries(db, JOB, chain)
     cv_on = comicvine_on(db)  # switched on: a file that wants it waits for the client when it cannot be asked now
     cv = ComicVine(get_setting(db, "comicvine_api_key")) if comicvine_ready(db) else None
     cv_left = CV_PER_RUN
@@ -474,6 +481,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             with db.no_autoflush:  # in memory for the decision below (no write open); written with the rest
                 ke.store(comic, comicvine=found["comicvine"])
                 decision = ke.decide(db, comic)
+        if chain is not None and not clicked and get_setting(db, SETTING) in ("click", "off"):
+            chain, ai_stop = None, "its switch was turned off"
         has_ai = "ai" in ke.stored(comic)
         want_ai = clicked or (mode == "always" and not has_ai) or (
             mode == "unsure" and not has_ai and asks_when_unsure(db, comic, decision))
@@ -487,11 +496,12 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
                 ai_usage.tag(comic_id=cid)
                 chain.end_detour()
                 db.rollback()  # nothing of this session stays open while the AI answers (the stored vote is redone)
-                data = None
+                data, sent = None, False
                 while True:
                     try:
                         data = ask(chain.settings, about)
                         chain.ok()
+                        sent = True
                         break
                     except AIError as exc:
                         if isinstance(exc, ProviderUnavailable) and not chain.detouring and not chain.has_fallback():
@@ -503,19 +513,22 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
                         if action == "retry":
                             continue
                         ctx.fail_item(cid, chain.item_error(exc))
+                        sent = tries.failed(db, cid, exc)
                         chain.end_detour()
                         failed += 1
                         if action == "stop":
                             ai_stop = chain.stop_message(exc)
                             chain = None
                         break
+                if sent and ai_left is not None:  # a question sent counts, whatever came back
+                    ai_left -= 1
+                    ai_failures.save(db, lambda: _count_ai(db), "Dump kinds: today's count")
                 if data is None:
                     done = False
                 else:
+                    tries.answered(db, cid)
                     found["ai"] = answer_of(data) | {"at": int(time.time())}
                     ai_asked += 1
-                    if ai_left is not None:
-                        ai_left -= 1
         elif want_ai and chain is None and mode in ("always", "unsure"):
             done = False  # the AI stopped for this run: asked next time
         elif not found and decision.kind is not None:
@@ -532,8 +545,6 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
                 ke.store(row, **found)
             if done:
                 row.kind_checked = True
-            if found.get("ai") and not clicked:
-                _count_ai(db)
             if found:
                 with db.no_autoflush:
                     proposed = propose(db, row)

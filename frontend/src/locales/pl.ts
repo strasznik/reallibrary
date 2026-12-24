@@ -973,6 +973,8 @@ export const pl: Record<string, string> = {
   "Rate limit or quota reached — try again later": "Osiągnięto limit lub wyczerpano środki — spróbuj później",
   "Choose a model in Admin → Metadata and AI": "Wybierz model w Admin → Metadane i AI",
   "The model did not return JSON": "Model nie zwrócił danych JSON",
+  "The model returned invalid JSON": "Model zwrócił niepoprawne dane JSON",
+  "Unexpected response from the AI server": "Nieoczekiwana odpowiedź serwera AI",
   "Unknown AI provider": "Nieznany dostawca AI",
   // several AI providers
   "Which AI should do this?": "Które AI ma to zrobić?",
@@ -1048,6 +1050,7 @@ export const pl: Record<string, string> = {
   "provider switched off": "wyłączony",
   "Switched on — click to stop using this AI; its key and model stay saved":
     "Włączony — kliknij, aby przestać używać tego AI; klucz i model zostaną zapisane",
+  "No API key for this AI provider (Admin → Metadata and AI)": "Brak klucza API tego dostawcy AI (Admin → Metadane i AI)",
   "This AI provider is switched off (Admin → Metadata and AI)": "Ten dostawca AI jest wyłączony (Admin → Metadane i AI)",
   "All AI providers are switched off (Admin → Metadata and AI)": "Wszyscy dostawcy AI są wyłączeni (Admin → Metadane i AI)",
   "Kind of provider": "Rodzaj dostawcy",
@@ -4223,6 +4226,7 @@ export const pl: Record<string, string> = {
   "Dump kinds: {a} files looked at, {b} decided already, {c} searched on ComicVine, {d} asked the AI, {e} proposed again": "Rodzaje plików w Dumpie: sprawdzone pliki: {a}, rozstrzygnięte wcześniej: {b}, wyszukane w ComicVine: {c}, pytania do AI: {d}, nowe propozycje: {e}",
   "the daily limit of {a} AI questions is reached": "osiągnięto dzienny limit pytań do AI ({a})",
   "the AI stopped: {reason}": "AI przerwało: {reason}",
+  "its switch was turned off": "wyłączono jego przełącznik",
   "{name} is unavailable ({reason})": "{name} jest niedostępne ({reason})",
   "Magazine issues": "Numery",
   "A magazine issue": "Numer czasopisma",
@@ -4269,6 +4273,7 @@ export const pl: Record<string, string> = {
   "Stopped: {name} is unavailable ({reason}); tried again in {a} min": "Zatrzymano: {name} jest niedostępne ({reason}); ponowna próba za {a} min",
   "Stopped: {name} is unavailable ({reason})": "Zatrzymano: {name} jest niedostępne ({reason})",
   "Stopped: every switched-on AI provider failed": "Zatrzymano: zawiódł każdy włączony dostawca AI",
+  "Stopped: the automatic AI was switched off": "Zatrzymano: automatyczne AI zostało wyłączone",
   "Stopped: ComicVine cannot be asked now ({reason}); the rest waits": "Zatrzymano: nie można teraz pytać ComicVine ({reason}); reszta czeka",
   "Stopped by the owner": "Zatrzymane przez właściciela",
   "Matched {a} of {b}": "Dopasowane: {a} z {b}",

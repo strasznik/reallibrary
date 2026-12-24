@@ -9,7 +9,8 @@ made: the AI proposes a category of the user's list for video courses.
   "Propose categories with AI" (Admin -> Libraries -> Video course categories, ``queue_batch``) marks every course
   without a category that was never asked (``again``: also the ones the AI had nothing for or the user rejected) and
   queues the same job as the user's (tier 2). AUTO_RESUME: the rows stay "queued" until answered, so a restart or a
-  step aside goes on where it was.
+  step aside goes on where it was. A run that stopped (the AI unavailable, the switch turned off meanwhile) leaves them
+  "queued" too: the scheduler queues another one within the hour (``queue_if_due``).
 * The question (``context`` + ``SYSTEM``): names only, never the video content: the course title and folder name, the
   author or platform, chapter titles and folder names, the first ``MAX_LESSONS`` lesson titles, attachment names, the
   existing description (cut), the list. Answer ``{category, confidence, reason}``; ``category`` must be a name of the
@@ -32,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import time
 
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
@@ -44,6 +46,8 @@ from .video_categories import LOCK, fold, pick
 log = logging.getLogger(__name__)
 
 JOB = "video_category_ai"
+AT = "_video_category_ai_at"  # when the scheduler queued the last run
+EVERY = 3600
 MIN_CONFIDENCE = 0.5  # under it: no proposal (the card stays empty)
 MAX_LESSONS = 40  # lesson titles sent at most (a short question: local models can be slow)
 MAX_CHAPTERS = 30
@@ -209,6 +213,27 @@ def pending_ids(db: Session) -> list[int]:
     return [c.id for c in _all_courses(db) if state(c) == QUEUED]
 
 
+def queue_if_due(now: float | None = None) -> int | None:
+    """The scheduler's check (database only): courses are still marked "queued" with no run waiting or running (the
+    last one stopped before them), the automatic AI fill is on, and the last look was more than EVERY ago."""
+    from .. import jobs
+    from ..db import session_scope
+    from ..settings_store import get_setting, set_setting
+
+    now = time.time() if now is None else now
+    with session_scope() as db:
+        try:
+            last = float(get_setting(db, AT) or 0)
+        except (TypeError, ValueError):
+            last = 0.0
+        if now - last < EVERY or not _usable(db, automatic=True) or active(db):
+            return None
+        set_setting(db, AT, now)
+        if not pending_ids(db):
+            return None
+    return jobs.enqueue(JOB)
+
+
 # --- the question ---------------------------------------------------------------------------------------------------
 
 def context(db: Session, c: VideoCourse, names: list[str] | None = None) -> dict:
@@ -276,7 +301,7 @@ def judge(answer, names: list[str]) -> dict:
 def run(db: Session, ctx, params: dict | None = None) -> str:
     from .. import jobs
     from .ai import AIError, ProviderChain, ProviderUnavailable
-    from .ai_fill import providers_for
+    from .ai_fill import TURNED_OFF, providers_for, turned_off
     from .coverage_recalc import owner_ai_waiting
 
     params = params or {}
@@ -321,6 +346,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
         if c is not None and state(c) == FAILED:
             _store(c, {"state": QUEUED, "source": "batch", "at": utcnow().isoformat()})
     todo = pending_ids(db)
+    off = turned_off(db, ctx)
     db.commit()
     ctx.update(total=len(todo), progress=0)
     i = 0
@@ -330,6 +356,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             db.commit()
             jobs.enqueue(JOB)
             return f"{jobs.PAUSED_BACKGROUND}. {summary()}"
+        if off():  # the rest stays "queued" until the automatic AI is on again
+            return f"{TURNED_OFF}. {summary()}"
         if owner_run and owner_ai_waiting(db):  # the user's other AI request goes first; this run follows it
             jobs.enqueue(JOB, {jobs.DONE_BEFORE: jobs.tally(ctx, asked=asked, proposed=proposed, nothing=nothing,
                                                              skipped=skipped, failed=failed)},

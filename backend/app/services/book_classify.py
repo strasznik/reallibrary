@@ -87,6 +87,13 @@ def waiting_count(db: Session) -> int:
     return db.scalar(select(func.count()).select_from(candidates_query().with_only_columns(Comic.id).subquery())) or 0
 
 
+def _something_to_ask(db: Session) -> bool:
+    from .ai_failures import resting_ids
+
+    return db.scalar(candidates_query().with_only_columns(Comic.id).where(Comic.id.not_in(resting_ids(JOB)))
+                     .limit(1)) is not None
+
+
 def active(db: Session) -> str | None:
     return db.scalar(select(Job.status).where(Job.type == JOB, Job.status.in_(("queued", "running")))
                      .order_by(Job.id.desc()).limit(1))
@@ -112,7 +119,7 @@ def queue_if_due(now: float | None = None) -> int | None:
             last = float(get_setting(db, AT) or 0)
         except (TypeError, ValueError):
             last = 0.0
-        if now - last < EVERY or not ai_available(db) or active(db) or not waiting_count(db):
+        if now - last < EVERY or not ai_available(db) or active(db) or not _something_to_ask(db):
             return None
         set_setting(db, AT, now)
     return jobs.enqueue(JOB)
@@ -154,9 +161,9 @@ def ask_book(settings: dict, book: dict, types: list[str], in_use: list[str]) ->
 
 def run(db: Session, ctx, params: dict | None = None) -> str:
     from .. import jobs
-    from . import ai_usage, book_types
+    from . import ai_failures, ai_usage, book_types
     from .ai import AIError, ProviderChain, ProviderUnavailable
-    from .ai_fill import providers_for
+    from .ai_fill import TURNED_OFF, providers_for, turned_off
     from .library import save_sidecar
     from .tag_merge import aliases
     from .tags import ignored_keys
@@ -170,6 +177,9 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     vocab = book_types.vocabulary(db)
     # 0.53 on the 0.52 AI lane: a run that stepped aside (yield_point) goes on with the books it had left
     ids = jobs.rest_only(params or {}, list(db.scalars(candidates_query().with_only_columns(Comic.id))))
+    ids = ai_failures.ready(db, JOB, ids, ctx)  # refused twice: left alone for a month
+    tries = ai_failures.Tries(db, JOB, chain)
+    off = turned_off(db, ctx)
     db.commit()
     ctx.update(total=len(ids), progress=0)
     typed = tagged = nothing = asked = failed = 0
@@ -195,6 +205,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             db.commit()
             jobs.enqueue(JOB)
             return f"{jobs.PAUSED_BACKGROUND}. {summary()}"
+        if off():
+            return f"{TURNED_OFF}. {summary()}"
         # 0.52 AI lane: a background run (tier 3) steps aside for the user's AI request waiting on the lane and comes
         # back with the books left; the admin's own "Ask the AI now" (tier 2) never does
         jobs.yield_point(ctx, ids[i:], db, done={"typed": typed, "tagged": tagged, "asked": asked,
@@ -229,6 +241,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
                 if action == "retry":
                     continue
                 ctx.fail_item(cid, chain.item_error(exc))
+                tries.failed(db, cid, exc)
                 chain.end_detour()
                 failed += 1
                 if action == "stop":
@@ -264,6 +277,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             ctx.fail_item(cid, str(exc))
             failed += 1
             continue
+        tries.answered(db, cid)
         typed += bool(outcome.get("type"))
         tagged += bool(outcome.get("tags"))
     ctx.update(progress=len(ids))

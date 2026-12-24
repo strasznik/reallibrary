@@ -25,7 +25,9 @@ the ban). The job's searches count against its share of the daily budget (``web_
 and waits for the next day (``DUE``: the scheduler queues it again after local midnight, ``queue_if_due``); an answer
 whose web step the budget skipped at the last moment is not written and the comic stays marked. No provider able to
 search: the job waits too, and comes back as soon as one is switched on and tested. It steps aside for the user's
-own AI requests and the automatic fill of new comics (re-queued behind them, like ``dump_publishers``).
+own AI requests and the automatic fill of new comics (re-queued behind them, like ``dump_publishers``). Comics still
+waiting when a run ends (an AI error) get the next one ``AGAIN`` seconds later; one the AI refused twice is left alone
+for a month (services/ai_failures.py).
 """
 
 import calendar
@@ -44,6 +46,7 @@ log = logging.getLogger(__name__)
 
 JOB = "fill_after_ban"
 DUE = "_fill_after_ban_due"  # setting: epoch seconds after which the scheduler queues the job again (None: not due)
+AGAIN = 3600  # seconds until the next run when comics still wait after one
 FIELDS = ("title", "year", "publisher", "summary", "writer", "artist")  # ai.SUGGEST_WEB_FIELDS
 # what makes the web step run when the first answer leaves it empty: the AI fill's own trigger (not
 # the title, which single issues often lack and which alone is not worth a search)
@@ -182,6 +185,7 @@ def queue_if_due(now: float | None = None) -> int | None:
     from .. import jobs
     from ..db import session_scope
     from ..settings_store import set_setting
+    from .ai_failures import resting_ids
 
     now = time.time() if now is None else now
     with session_scope() as db:
@@ -192,8 +196,8 @@ def queue_if_due(now: float | None = None) -> int | None:
         if reason == NOTHING:
             set_setting(db, DUE, None)
             return None
-        if reason is not None:
-            return None
+        if reason is not None or db.scalar(waiting_query().where(Comic.id.not_in(resting_ids(JOB))).limit(1)) is None:
+            return None  # it cannot ask now, or the comics left are left alone for a while: the wait goes on
         set_setting(db, DUE, None)
     return jobs.enqueue(JOB)
 
@@ -235,7 +239,7 @@ def run(db: Session, ctx) -> str:
 
 def _run(db: Session, ctx) -> str:
     from .. import jobs
-    from . import ai, ai_fill, ai_usage, web_search
+    from . import ai, ai_failures, ai_fill, ai_usage, web_search
     from .ai import AIError, ProviderChain, ProviderUnavailable
     from .library import save_sidecar
 
@@ -245,6 +249,8 @@ def _run(db: Session, ctx) -> str:
         return f"Waiting: {REASONS[NO_WEB]}"
     chain = ProviderChain(chain_settings)
     ids = list(db.scalars(waiting_query()))
+    ids = ai_failures.ready(db, JOB, ids, ctx)  # refused twice: left alone for a month
+    tries = ai_failures.Tries(db, JOB, chain)
     db.commit()
     ctx.update(total=len(ids), progress=0)
     filled = unsure = nothing = failed = searched = 0
@@ -278,6 +284,7 @@ def _run(db: Session, ctx) -> str:
             return f"Waiting: {REASONS[BUDGET]}. {summary()}"
         asked_at = comic.path  # the AI takes a while: the comic may move, go to the trash or be edited meanwhile
         ai_usage.tag(comic_id=cid)  # inside the job's context(): undone when the job ends
+        chain.end_detour()  # a refusal's detour was for the comic before only
         db.commit()
         data = None
         while True:
@@ -289,7 +296,7 @@ def _run(db: Session, ctx) -> str:
             except AIError as exc:
                 db.rollback()
                 comic = db.get(Comic, cid)
-                if isinstance(exc, ProviderUnavailable) and not chain.has_fallback():
+                if isinstance(exc, ProviderUnavailable) and not chain.detouring and not chain.has_fallback():
                     chain.failed(exc)
                     from .ai_fill import UNAVAILABLE_BACKOFF
 
@@ -299,9 +306,11 @@ def _run(db: Session, ctx) -> str:
                 action = chain.failed(exc)
                 if action == "retry":
                     continue
-                ctx.fail_item(cid, str(exc))
+                ctx.fail_item(cid, chain.item_error(exc))
+                tries.failed(db, cid, exc)
                 failed += 1
                 if action == "stop":
+                    wait(db, time.time() + AGAIN)
                     return f"{chain.stop_message(exc)}. {summary()}"
                 break
         if data is None:
@@ -330,6 +339,7 @@ def _run(db: Session, ctx) -> str:
             ctx.fail_item(cid, str(exc))
             failed += 1
             continue
+        tries.answered(db, cid)
         if outcome.get("changed"):
             log.info("Web check without ComicVine: comic %s changed meanwhile; the answer is not written", cid)
             continue
@@ -340,4 +350,6 @@ def _run(db: Session, ctx) -> str:
         else:
             unsure += 1
     ctx.update(progress=len(ids))
+    if waiting_count(db):
+        wait(db, time.time() + AGAIN)
     return summary()

@@ -173,8 +173,8 @@ def _got_usage(shape: str, raw) -> None:
 class ProviderUnavailable(AIError):
     """The provider itself cannot answer right now (connection refused or timed out, key rejected, rate limit or
     quota, a server error, no model set): any other comic would fail the same way. Background jobs move on to the
-    next switched-on provider in the priority order (ProviderChain); an error about one answer (bad JSON, a
-    refusal) stays a plain AIError, a content filter's refusal is ContentFiltered (0.47).
+    next switched-on provider in the priority order (ProviderChain); an error about one answer (bad JSON) stays a
+    plain AIError, a refusal of one question is Refused.
 
     0.90: ``transient`` marks a fault that may pass in seconds (no connection, TLS, a timeout, HTTP 5xx): ``_ask``
     asks the same provider again (TRANSIENT_DELAYS) before anyone moves on to a fallback."""
@@ -278,13 +278,28 @@ CONTENT_FILTER_CODES = ("content_filter", "responsibleaipolicyviolation")
 CONTENT_FILTER_TEXT = "content management policy"
 
 
-class ContentFiltered(AIError):
+DECLINED_MESSAGE = "The model declined this request"
+UNEXPECTED = "Unexpected response from the AI server"
+
+
+class Refused(AIError):
+    """This question was refused. A refusal belongs to the item, never to the provider: ``with_fallback`` /
+    ``ProviderChain`` ask the next provider for this one question only (no switch, no streak towards "the provider is
+    down", no ai_fill back-off). ``str()`` is the plain message a failed item shows."""
+
+
+class Declined(Refused):
+    """The model itself said no (``stop_reason`` "refusal", a ``refusal`` in the message)."""
+
+    def __init__(self):
+        super().__init__(DECLINED_MESSAGE)
+
+
+class ContentFiltered(Refused):
     """0.47: the provider's content filter refused the question (Azure's HTTP 400 ``content_filter``, or an answer
-    cut with ``finish_reason`` / ``incomplete_details.reason`` "content_filter"). Not a fault of the provider and not
-    a wrong answer: ``_ask`` asks the same provider once more without the cover (when one was sent), then
-    ``with_fallback`` / ``ProviderChain`` ask the next provider for this one question only (no switch, no streak,
-    no ai_fill back-off). ``str()`` is the plain message a failed comic shows; ``reason`` adds the details for the
-    usage row and the log."""
+    cut with ``finish_reason`` / ``incomplete_details.reason`` "content_filter"). ``_ask`` asks the same provider once
+    more without the cover (when one was sent) before anyone else is asked. ``reason`` adds the details for the usage
+    row and the log."""
 
     def __init__(self, detail: str = ""):
         super().__init__(CONTENT_FILTER_MESSAGE)
@@ -429,17 +444,28 @@ def _cover_jpeg(comic: Comic) -> bytes | None:
 
 
 def _parse_json(text: str) -> dict:
-    text = text.strip()
+    """The answer's JSON object. What a reasoning model thinks aloud before it (``<think>...</think>``, some servers cut
+    the opening tag) is not part of the answer. ``_web`` is the app's own mark for what a web search returned
+    (web_search.second_step), never the model's word."""
+    text = text.rpartition("</think>")[2].strip()
     fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.S)
     if fence:
         text = fence.group(1)
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < start:
+    start = text.find("{")
+    if start < 0:
         raise AIError("The model did not return JSON")
     try:
-        return json.loads(text[start:end + 1])
-    except ValueError as exc:
+        answer, _end = json.JSONDecoder().raw_decode(text, start)
+    except (ValueError, RecursionError) as exc:
         raise AIError("The model returned invalid JSON") from exc
+    answer.pop("_web", None)
+    return answer
+
+
+def _names(value) -> list[str]:
+    """A list field: only the plain Chat Completions with a schema force the type, so one name may come as text."""
+    value = [value] if isinstance(value, str) else value
+    return [v.strip() for v in value if isinstance(v, str) and v.strip()][:30] if isinstance(value, list) else []
 
 
 def _clean(data: dict) -> dict:
@@ -447,7 +473,7 @@ def _clean(data: dict) -> dict:
     for key in FIELDS:
         value = data.get(key)
         if key in LIST_FIELDS:
-            out[key] = [str(v).strip() for v in (value or []) if str(v).strip()][:30]
+            out[key] = _names(value)
         elif key in ("volume", "year", "month"):
             try:
                 out[key] = int(value) if value not in (None, "") else None
@@ -488,8 +514,10 @@ def _anthropic(settings: dict, prompt: str, cover: bytes | None, system: str | N
     model = settings.get("ai_model") or DEFAULT_MODELS["anthropic"]
     # ``_timeout`` (0.37): a call on the request path (search) waits seconds, not minutes, and is not retried
     quick = settings.get("_timeout")
-    client = anthropic.Anthropic(api_key=settings.get("ai_api_key") or None, timeout=float(quick or 180),
-                                 max_retries=0 if quick else 2)
+    if not settings.get("ai_api_key"):
+        raise ProviderUnavailable(NO_KEY)
+    # max_retries=0: ``_ask`` asks again itself (TRANSIENT_DELAYS); both together sent one question nine times
+    client = anthropic.Anthropic(api_key=settings["ai_api_key"], timeout=float(quick or 180), max_retries=0)
     content: list[dict] = []
     if cover:
         content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
@@ -528,17 +556,28 @@ def _anthropic(settings: dict, prompt: str, cover: bytes | None, system: str | N
     usage = getattr(response, "usage", None)
     _got_usage("anthropic", usage.model_dump() if hasattr(usage, "model_dump") else None)
     if response.stop_reason == "refusal":
-        raise AIError("The model declined this request")
+        raise Declined()
     text = "".join(block.text for block in response.content if block.type == "text")
     return _parse_json(text)
 
 
 def _error_text(resp: httpx.Response) -> str:
     try:
-        err = resp.json().get("error")
+        body = resp.json()
     except ValueError:
+        body = None
+    if not isinstance(body, dict):
         return resp.text.lower()
+    err = body.get("error")
     return str(err.get("message") if isinstance(err, dict) else err).lower()
+
+
+def _content(message: dict) -> str:
+    """The text of a Chat Completions message: a string, or (some servers) a list of parts."""
+    content = message.get("content")
+    if isinstance(content, list):
+        content = "".join(p["text"] for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
+    return content if isinstance(content, str) else ""
 
 
 def _rejects_images(resp: httpx.Response) -> bool:
@@ -614,19 +653,19 @@ def _openai_compatible(settings: dict, prompt: str, cover: bytes | None, *, loca
         choice = answer["choices"][0]
         message = choice["message"]
     except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise AIError("Unexpected response from the AI server") from exc
+        raise AIError(UNEXPECTED) from exc
     if message.get("refusal"):
-        raise AIError("The model declined this request")
+        raise Declined()
     if choice.get("finish_reason") == "content_filter":
         # 0.47: the answer was filtered (Azure: no content; rarely a cut-off part, which cannot be read either)
         why = "finish_reason content_filter" + (", cover sent" if cover else "")
-        if not (message.get("content") or "").strip():
+        if not _content(message).strip():
             raise ContentFiltered(why)
         try:
-            return _parse_json(message["content"])
+            return _parse_json(_content(message))
         except AIError as exc:
             raise ContentFiltered(why) from exc
-    return _parse_json(message.get("content") or "")
+    return _parse_json(_content(message))
 
 
 def _chatgpt(settings: dict, prompt: str, cover: bytes | None, system: str | None = None,
@@ -654,6 +693,30 @@ def _chatgpt(settings: dict, prompt: str, cover: bytes | None, system: str | Non
     return _parse_json(text)
 
 
+SWITCHED_OFF = "This AI provider is switched off (Admin → Metadata and AI)"
+NO_KEY = "No API key for this AI provider (Admin → Metadata and AI)"
+
+
+def _as_now(settings: dict) -> dict:
+    """The provider of these settings as it is stored now (settings_store.provider_chain marks them ``_stored``). A job
+    takes its settings when it starts and may run for hours: a provider switched off, deleted or left without its key
+    since then is not asked any more (ProviderUnavailable, so the next one is), and a new key or a switch of the
+    provider applies from the next question on."""
+    if not settings.get("_stored"):
+        return settings
+    from ..db import session_scope
+    from ..settings_store import _settings_of, enabled_ai_providers
+
+    with session_scope() as db:
+        provider = next((p for p in enabled_ai_providers(db) if p["id"] == settings["_provider_id"]), None)
+        now = _settings_of(db, provider) if provider is not None else None
+    if now is None:
+        raise ProviderUnavailable(SWITCHED_OFF)
+    if settings.get("ai_api_key") and not now["ai_api_key"]:
+        raise ProviderUnavailable(NO_KEY)
+    return settings | now
+
+
 def _ask_web(settings: dict, prompt: str, cover: bytes | None, system: str | None, schema: dict | None,
              web) -> dict:
     """0.43: ``_ask``, then, when the answer leaves one of the fields ``web`` names empty (a WebPlan / ListPlan
@@ -661,6 +724,7 @@ def _ask_web(settings: dict, prompt: str, cover: bytes | None, system: str | Non
     (``_web`` in the answer)."""
     from .web_search import second_step
 
+    settings = _as_now(settings)
     # the plain call as the callers made it before 0.43 (no system/schema: the defaults)
     result = _ask(settings, prompt, cover, system, schema) if system or schema else _ask(settings, prompt, cover)
     return second_step(settings, prompt, system or SYSTEM.format(language=settings.get("_language", "English")),
@@ -674,13 +738,21 @@ def _ask(settings: dict, prompt: str, cover: bytes | None, system: str | None = 
     caller prepared: a cover made for the first provider of a chain never reaches a fallback that does not want it."""
     from . import ai_usage, service_alerts
 
+    settings = _as_now(settings)
     if cover is not None and not sends_cover(settings):
         cover = None
 
     def once(cover):
         _last.usage = None
         try:
-            result = _send(settings, prompt, cover, system, schema)
+            try:
+                result = _send(settings, prompt, cover, system, schema)
+            except AIError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - an answer nobody thought of costs this question, not the job
+                log.exception("AI provider %s: an answer the app cannot read",
+                              settings.get("_provider_label") or settings.get("ai_provider"))
+                raise AIError(UNEXPECTED) from exc
         except AIError as exc:
             shape, raw = _last.usage or ("", None)
             ai_usage.record(settings, shape, raw, ok=False, error=error_text(exc))
@@ -749,8 +821,8 @@ def with_fallback(chain: list[dict], call, *, job: str | None = None, comic_id: 
     the admin's priority order, or the one the user picked); when a provider is unavailable the next one is
     asked. ``job`` / ``comic_id`` label the usage rows (services/ai_usage.py; a UI action is "manual:<action>").
     Returns (result, settings used). Raises the last error when every provider failed, and a plain
-    AIError (an answer the model got wrong) at once: another provider is not asked for it. 0.47: a content-filter
-    refusal (ContentFiltered, after ``_ask`` tried without the cover) asks the next provider too."""
+    AIError (an answer the model got wrong) at once: another provider is not asked for it. 0.47: a refusal (Refused; a
+    content filter's after ``_ask`` tried without the cover) asks the next provider too."""
     from . import ai_usage
 
     if not chain:
@@ -765,15 +837,15 @@ def _first_answer(chain: list[dict], call):
         settings = chain[i]
         try:
             return call(settings), settings
-        except (ProviderUnavailable, ContentFiltered) as exc:
+        except (ProviderUnavailable, Refused) as exc:
             # 0.90: a fallback that failed a moment ago or does not answer a probe is skipped (a refusal moves on
             # to the next one as before: the provider is fine)
             nxt = next((j for j in range(i + 1, len(chain))
-                        if isinstance(exc, ContentFiltered) or usable_fallback(chain[j])), None)
+                        if isinstance(exc, Refused) or usable_fallback(chain[j])), None)
             if nxt is None:
                 raise
             log.warning("AI provider %s %s (%s): trying %s", settings.get("_provider_label"),
-                        "refused" if isinstance(exc, ContentFiltered) else "unavailable", error_text(exc),
+                        "refused" if isinstance(exc, Refused) else "unavailable", error_text(exc),
                         chain[nxt].get("_provider_label"))
             if isinstance(exc, ProviderUnavailable):
                 from . import service_alerts
@@ -795,10 +867,11 @@ class ProviderChain:
       - "stop": no switched-on provider left (the last one failed three times in a row: one timeout of the
         last provider does not end the job).
 
-    0.47: a content-filter refusal (ContentFiltered) is about this question, not the provider: ``failed`` answers
-    "retry" with the next provider for this one item (``detour``; ``settings`` gives it until ``ok()`` or
-    ``end_detour()``), counting no streak and switching nothing; when no provider is left it answers "skip" (the
-    item fails with the refusal's message). A provider unavailable during a detour moves the detour on as well.
+    0.47: a refusal (Refused: a content filter's or the model's own) is about this item, not the provider:
+    ``failed`` answers "retry" with the next provider for this one item (``detour``; ``settings`` gives it until
+    ``ok()`` or ``end_detour()``), counting no streak and switching nothing; when no provider is left it answers "skip"
+    (the item fails with the refusal's message). A provider unavailable during a detour moves the detour on as well; a
+    wrong answer there fails the item and counts against nobody.
 
     Each switch is logged and kept in ``switches`` for the job's summary. The order is read again at every job
     start, so a provider that was down is first again the next time."""
@@ -811,8 +884,8 @@ class ProviderChain:
         self.streak = 0
         self.switches: list[str] = []
         self.stopped = False  # failed() said "stop"
-        self.detour: int | None = None  # 0.47: the provider asked for this item after a content-filter refusal
-        self.refused = False  # 0.47: a provider refused this item (``item_error``)
+        self.detour: int | None = None  # 0.47: the provider asked for this item after a refusal
+        self.refused: str | None = None  # 0.47: what the first provider that refused this item said (``item_error``)
 
     @property
     def settings(self) -> dict:
@@ -827,7 +900,7 @@ class ProviderChain:
         again once its failure is RETURN_AFTER old (a passing fault no longer leaves the rest of a job on a slow
         fallback)."""
         self.detour = None
-        self.refused = False
+        self.refused = None
         self._back_to_first()
 
     def _back_to_first(self) -> None:
@@ -854,7 +927,7 @@ class ProviderChain:
     def item_error(self, exc: AIError) -> str:
         """0.47: what a failed item shows: the refusal, when a provider refused it and the providers after it
         refused too or could not answer."""
-        return CONTENT_FILTER_MESSAGE if self.refused else str(exc)
+        return self.refused or str(exc)
 
     def label(self, settings: dict | None = None) -> str:
         s = settings or self.settings
@@ -882,16 +955,19 @@ class ProviderChain:
         return True
 
     def failed(self, exc: AIError) -> str:
-        if isinstance(exc, ContentFiltered) or (self.detour is not None and isinstance(exc, ProviderUnavailable)):
+        if isinstance(exc, Refused) or (self.detour is not None and isinstance(exc, ProviderUnavailable)):
             # 0.47: this question only: the next provider asks it, nothing counts against the job's provider
             here = self.index if self.detour is None else self.detour
-            self.refused = self.refused or isinstance(exc, ContentFiltered)
+            self.refused = self.refused or (str(exc) if isinstance(exc, Refused) else None)
             if here + 1 < len(self.chain):
                 self.detour = here + 1
                 log.info("AI: %s %s (%s): %s asks this one", self.label(self.chain[here]),
-                         "refused" if isinstance(exc, ContentFiltered) else "unavailable", error_text(exc),
+                         "refused" if isinstance(exc, Refused) else "unavailable", error_text(exc),
                          self.label(self.chain[here + 1]))
                 return "retry"
+            self.detour = None
+            return "skip"
+        if self.detour is not None:  # the provider asked for a refused item got it wrong
             self.detour = None
             return "skip"
         if isinstance(exc, ProviderUnavailable) and (nxt := self._next_usable()) is not None:

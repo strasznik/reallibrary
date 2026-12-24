@@ -423,13 +423,14 @@ def test_open_library_is_asked_once_more_before_the_pause(monkeypatch, blip):
     assert isbn_lookup._request("openlibrary", "https://openlibrary.org/isbn/1.json") == {"ok": 1}
     assert len(calls) == 2 and not isbn_lookup.paused_until("openlibrary") and sa.active() == []
 
-    calls.clear()  # twice in a row: paused as before; BN (no retry) pauses at the first one
+    calls.clear()  # twice in a row: this question failed; a second one failing too is the source: paused
     monkeypatch.setattr(isbn_lookup, "TRANSPORT", httpx.MockTransport(lambda r: calls.append(1) or httpx.Response(502)))
-    with pytest.raises(isbn_lookup.Unavailable):
-        isbn_lookup._request("openlibrary", "https://openlibrary.org/isbn/2.json")
-    assert len(calls) == 2 and isbn_lookup.paused_until("openlibrary")
-    calls.clear()
-    with pytest.raises(isbn_lookup.Unavailable):
+    for n, paused in ((2, False), (3, True)):
+        with pytest.raises(isbn_lookup.Unavailable):
+            isbn_lookup._request("openlibrary", f"https://openlibrary.org/isbn/{n}.json")
+        assert len(calls) == 2 and bool(isbn_lookup.paused_until("openlibrary")) is paused
+        calls.clear()
+    with pytest.raises(isbn_lookup.Unavailable):  # BN: no retry
         isbn_lookup._request("bn", "https://data.bn.org.pl/api/x.json")
     assert len(calls) == 1
     isbn_lookup.reset_state()

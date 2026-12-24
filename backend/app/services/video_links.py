@@ -168,6 +168,7 @@ def _course_facts(c: VideoCourse) -> dict:
 
 def run_ai(db: Session, ctx, params: dict) -> str:
     from .. import settings_store
+    from ..jobs import JobRefused
     from .ai import AIError, _ask, with_fallback
 
     provider = params.get("provider")
@@ -198,7 +199,7 @@ def run_ai(db: Session, ctx, params: dict) -> str:
     try:
         answer, _settings = with_fallback(chain, lambda s: _ask(s, prompt, None, SYSTEM, al.SCHEMA), job=JOB)
     except AIError as exc:
-        return f"Failed: {exc}"
+        raise JobRefused(str(exc)) from None  # the task shows as failed, with the reason
     match = answer.get("match_id")
     try:
         conf = float(answer.get("confidence") or 0)

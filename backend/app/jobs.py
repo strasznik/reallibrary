@@ -1577,6 +1577,9 @@ def _queue_background_passes() -> None:
     """The scheduler's background passes (0.51: one function, skipped while the user paused background work; their
     due marks are not moved meanwhile, so each one runs at the first tick after the pause: deferred, never skipped).
     Each on its own (``_step``)."""
+    from .services import ai_failures
+
+    _step(ai_failures.recheck)  # items the AI could not answer twice: their data changed, or their month is over
     _step(queue_dump_analysis)  # 0.32: Dump files without a proposal (a queued or running analysis: nothing)
     _step(_queue_full_analysis)  # 0.46: once a day every proposal again (accepts refresh only their neighbours)
     _step(queue_cover_sizes)  # 0.36: cover sizes the duplicates and Dump pages showed as unknown
@@ -1589,6 +1592,7 @@ def _queue_background_passes() -> None:
     _step(_queue_audiobook_covers)  # audiobooks without a cover, at most every 10 minutes
     _step(_queue_series_describe)  # 0.53: the bulk series descriptions the user started, day by day
     _step(_queue_author_bio)  # 0.56: author notes for book authors, within the daily cap
+    _step(_queue_video_categories)  # video courses a stopped run left without an answer, at most one run an hour
     _step(_held_follow_up_at_night)  # 0.70: accepts made with "run follow-up jobs" off
     if time.time() - _last_daily.get("fulltext", 0.0) > FULLTEXT_EVERY:  # 0.56: books new or changed since
         _last_daily["fulltext"] = time.time()
@@ -1797,6 +1801,12 @@ def _queue_series_describe() -> None:
 
 def _queue_author_bio() -> None:
     from .services.author_bio import queue_if_due
+
+    queue_if_due()
+
+
+def _queue_video_categories() -> None:
+    from .services.video_category_ai import queue_if_due
 
     queue_if_due()
 
@@ -2131,6 +2141,7 @@ def _follow_up(db, changed: bool = True, accepted: list[int] | None = None,
     and the changed Dump files themselves (every batch queued a full pass before: dozens a day in a large library)."""
     db.commit()  # enqueue() uses its own connection; an open write transaction here would lock it out
     s = settings_store.all_settings(db)
+    from .services.ai_failures import resting_ids
     from .services import unzip
     from .services.ai_fill import ai_first_formats, backing_off, candidates_query, providers_for
 
@@ -2149,7 +2160,8 @@ def _follow_up(db, changed: bool = True, accepted: list[int] | None = None,
         enqueue("metadata", {"series_only": True})
     if s.get("auto_ai_fill") and not backing_off():  # 0.45: not while the last run found no provider to answer
         # providers_for: [] when no provider is configured or every one is switched off
-        if providers_for(db) and db.scalar(candidates_query(auto_cv, ai_first).with_only_columns(Comic.id).limit(1)):
+        if providers_for(db) and db.scalar(candidates_query(auto_cv, ai_first).with_only_columns(Comic.id)
+                                           .where(Comic.id.not_in(resting_ids("ai_fill"))).limit(1)):
             enqueue("ai_fill")
     if collected_ready(db):  # 0.45: what the job would do
         enqueue("collected")
@@ -4081,8 +4093,10 @@ def _isbn_lookup(ctx: JobContext, params: dict) -> str:
             if isbn_lookup.all_unavailable(answer):
                 if isbn_lookup.all_paused():  # 0.90: keyless Google is never asked, never counts
                     stopped = "the catalogues cannot be asked now (paused or not answering)"
-                    break  # the book stays waiting (isbn_lookup None) for the next run
-                continue  # only this item's catalogues are paused (a magazine: the National Library)
+                if not isbn_lookup.asked_in_vain(answer):
+                    if stopped:
+                        break  # the book stays waiting (isbn_lookup None) for the next run
+                    continue  # only this item's catalogues are paused (a magazine: the National Library)
             outcome: dict = {}
 
             def write(comic=comic, answer=answer, outcome=outcome) -> None:
@@ -4125,6 +4139,8 @@ def _isbn_lookup(ctx: JobContext, params: dict) -> str:
                 filled += 1
                 log.info("ISBN lookup: %s (%s) filled %s", title, isbn, ", ".join(outcome["filled"]))
             found += bool(answer["records"])
+            if stopped:
+                break
         ctx.update(progress=len(ids))
     for source, count in sorted(paused.items()):
         until = isbn_lookup.paused_until(source)
@@ -4329,7 +4345,7 @@ def _fill_creators_ai(ctx: JobContext, params: dict) -> str:
 @handler("ai_fill")
 def _ai_fill(ctx: JobContext, params: dict) -> str:
     """New library comics filled in by the AI, one call each, empty fields only (services/ai_fill.py)."""
-    from .services import ai_comicvine, ai_fill, ai_usage
+    from .services import ai_comicvine, ai_failures, ai_fill, ai_usage
     from .services.ai import AIError, ProviderChain, ProviderUnavailable, suggest
     from sqlalchemy import inspect
 
@@ -4359,9 +4375,11 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
         ids = [c.id for c in db.scalars(ai_fill.candidates_query(auto_cv, ai_first))]
         if params.get("comic_ids"):  # "retry failed items"
             ids = [cid for cid in ids if cid in set(params["comic_ids"])]
-        ids = rest_only(params, ids)
+        ids = ai_failures.ready(db, "ai_fill", rest_only(params, ids), ctx)  # refused twice: left alone for a month
+        tries = ai_failures.Tries(db, "ai_fill", chain)
         ctx.update(total=len(ids))
         filled = unsure = failed = from_cv = cv_asked = cv_after = 0
+        off = ai_fill.turned_off(db, ctx)
         cv_off_noted = False  # 0.45: one line per run when ComicVine cannot be asked (a block, a rejected key)
         cv_off = False  # 0.46: ComicVine could not be asked in this run: not asked again, the rest only marked
 
@@ -4457,6 +4475,8 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
                 db.commit()
                 enqueue("ai_fill")
                 return f"{PAUSED_BACKGROUND} ({done()})"
+            if off():
+                return f"{ai_fill.TURNED_OFF} ({done()})"
             # 0.52: a background run steps aside between two comics for the user's AI request waiting on the lane
             # (frame AI, a plan, ...): the same job comes back after it with the comics left (the user's own
             # "Fill in", tier 2, never steps aside)
@@ -4536,7 +4556,8 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
                     if action == "retry":
                         ctx.update(message=f"{comic.file_name} ({chain.label()})")
                         continue
-                    ctx.fail_item(comic.id, chain.item_error(exc))  # 0.47: a refusal says so
+                    ctx.fail_item(cid, chain.item_error(exc))  # 0.47: a refusal says so
+                    tries.failed(db, cid, exc)
                     chain.end_detour()
                     failed += 1
                     if action == "stop":  # no provider left: the rest keep waiting for the next run
@@ -4565,6 +4586,7 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
                     ctx.fail_item(cid, str(exc))
                     failed += 1
                     continue
+                tries.answered(db, cid)
                 from_cv += 1
                 continue
             # the comic as it is now (an edit, a move, the trash since the question was asked): the answer fills
@@ -4632,6 +4654,7 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
                 ctx.fail_item(cid, str(exc))
                 failed += 1
                 continue
+            tries.answered(db, cid)
             if outcome.get("changed"):
                 log.info("AI fill: comic %s changed meanwhile; the answer is not written", cid)
                 continue
@@ -5837,9 +5860,11 @@ def wait_idle(timeout: float = 30) -> None:
 @handler("check_new_volumes")
 def _check_new_volumes(ctx: JobContext, params: dict) -> str:
     """Asks ComicVine for the issue list of each manga series due for a check (one cached call per series) and
-    stores the volumes newer than the user's last one. Touches no comic, file or sidecar."""
+    stores the volumes newer than the user's last one. Touches no comic, file or sidecar. When ComicVine cannot be
+    reached for two series in a row the run stops; the daily run asks again."""
     from .services import releases
-    from .services.comicvine import AUTO_OFF_MESSAGE, ComicVine, ComicVineError, automatic_allowed, is_limit, is_off
+    from .services.comicvine import (AUTO_OFF_MESSAGE, ComicVine, ComicVineError, automatic_allowed, is_limit, is_off,
+                                     is_unavailable)
 
     with session_scope() as db:
         if not automatic_allowed(db):  # 0.46: no automatic ComicVine (the series page's button still asks)
@@ -5850,18 +5875,23 @@ def _check_new_volumes(ctx: JobContext, params: dict) -> str:
             return str(exc)
         series = rest_only(params, releases.due_series(db, force=bool(params.get("force"))), lambda s: s.id)
         ctx.update(total=len(series))
-        found = 0
+        found = down = 0
         for i, s in enumerate(series):
             yield_point(ctx, [x.id for x in series[i:]], db, done={"found": found, "items": i})
             ctx.update(progress=i, message=f"ComicVine: {s.name}")
             try:
                 found += bool(releases.check_series(db, cv, s))
+                down = 0
             except ComicVineError as exc:
                 if is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
                     later = defer_for_comicvine(db, "check_new_volumes", params) if is_limit(exc) else ""
                     db.commit()
                     return f"Stopped: {exc} (checked {i} series)" + later
-                releases.remember_failure(s, str(exc))
+                down = down + 1 if is_unavailable(exc) else 0
+                releases.remember_failure(s, str(exc), again=releases.OUTAGE_AGAIN if down else releases.CHECK_EVERY)
+                if down > 1:
+                    db.commit()
+                    return f"Stopped: {exc} (checked {i + 1 - down} series)"
             db.commit()
         ctx.update(progress=len(series))
     n = tally(ctx, found=found, items=len(series))

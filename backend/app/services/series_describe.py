@@ -10,7 +10,9 @@ the user's AI requests waiting on the 0.52 priority AI lane, ``jobs.yield_point`
    database: name, publisher, years, formats, tags, creators, a few issue texts), in the language of the AI
    descriptions (setting ``auto_ai_language``, like the AI fill), with its web step only within the job's share of
    the day's web searches (``web_search.JOB_SHARES["series_describe"]``, 5%, taken from ai_fill). Nothing known: the
-   series is marked (``description_source`` "none") and not asked again.
+   series is marked (``description_source`` "none") and not asked again. A question refused or answered with nothing
+   usable: twice, then the series is left alone for a month (services/ai_failures.py), or until the user's Start; a run
+   with such a failure is followed by the next one an hour later at the earliest.
 
 Never over a text: the description is written only while it is still empty (re-read right before the write), and
 the user's own text is marked "owner" (``PATCH /series``). At most ``series_descriptions_daily`` AI questions a day
@@ -37,6 +39,7 @@ DAILY = "series_descriptions_daily"
 ON = "_series_describe_on"  # the user started it: the scheduler continues it day by day
 USED = "_series_describe_used"  # {"day": "YYYY-MM-DD", "n": AI questions that day}
 DUE = "_series_describe_due"  # epoch seconds after which the scheduler queues it again
+FAILED_WAIT = 3600  # seconds until the next run after one with a question that got no usable answer
 NONE, OWNER, COMICVINE = "none", "owner", "comicvine"
 
 
@@ -51,6 +54,13 @@ def candidates_query():
 
 def waiting_count(db: Session) -> int:
     return db.scalar(select(func.count()).select_from(candidates_query().with_only_columns(Series.id).subquery())) or 0
+
+
+def _something_to_ask(db: Session) -> bool:
+    from .ai_failures import resting_ids
+
+    return db.scalar(candidates_query().with_only_columns(Series.id).where(Series.id.not_in(resting_ids(JOB)))
+                     .limit(1)) is not None
 
 
 def daily_cap(db: Session) -> int:
@@ -96,7 +106,9 @@ def start(db: Session) -> int:
     """The user's Start: on, queued now (tier 3: a background job the user's pause holds)."""
     from .. import jobs
     from ..settings_store import set_setting
+    from .ai_failures import forget
 
+    forget(db, JOB)
     set_setting(db, ON, True)
     set_setting(db, DUE, None)
     db.commit()
@@ -131,6 +143,8 @@ def queue_if_due(now: float | None = None) -> int | None:
             return None
         if not waiting_count(db):
             set_setting(db, ON, False)  # done: every series has a text or was tried
+            return None
+        if not _something_to_ask(db):  # only series left alone for now: the wait goes on
             return None
         set_setting(db, DUE, None)
     return jobs.enqueue(JOB)
@@ -182,6 +196,7 @@ def _next_day() -> float:
 
 def run(db: Session, ctx, params: dict | None = None) -> str:
     from .. import jobs, settings_store
+    from . import ai_failures
     from .ai import AIError, ProviderChain, ProviderUnavailable, describe
     from .comicvine import cached_series_summary
     from .description_language import for_series
@@ -192,10 +207,11 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     chain_settings = settings_store.provider_chain(db, None, lang) if settings_store.enabled_ai_providers(db) else []
     chain = ProviderChain(chain_settings) if chain_settings else None
     ids = jobs.rest_only(params or {}, list(db.scalars(candidates_query().with_only_columns(Series.id))))
+    ids = ai_failures.ready(db, JOB, ids, ctx)
+    tries = ai_failures.Tries(db, JOB, chain)
     db.commit()
     ctx.update(total=len(ids), progress=0)
     from_cv = from_ai = unknown = failed = 0
-    failed_ids: set[int] = set()
 
     def summary() -> str:
         n = jobs.tally(ctx, from_cv=from_cv, from_ai=from_ai, unknown=unknown, failed=failed, items=len(ids))
@@ -209,7 +225,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
         def apply() -> None:
             done.clear()
             s = db.get(Series, sid)
-            if s is None or (s.description or "").strip() or s.description_source:
+            if s is None or not jobs._fresh(db, s) or (s.description or "").strip() or s.description_source:
                 return  # written meanwhile (the user, another run): never over a text
             if text:
                 s.description = text
@@ -219,6 +235,9 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
 
         jobs.write_retrying(db, apply)
         return bool(done)
+
+    def count() -> None:
+        ai_failures.save(db, lambda: _count_one(db), "Series descriptions: today's count")
 
     for i, sid in enumerate(ids):
         if not settings_store.get_setting(db, ON):
@@ -249,7 +268,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
         info, what = context(db, s)
         chain.end_detour()
         db.commit()
-        answer = None
+        answer, gave_up = None, False
         while True:
             settings = for_series(db, chain.settings, sid)  # 0.74: the series' language, when chosen
             try:
@@ -270,18 +289,24 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
                 if action == "retry":
                     continue
                 ctx.fail_item(sid, chain.item_error(exc))
-                failed_ids.add(sid)
+                gave_up = True
                 failed += 1
+                if tries.failed(db, sid, exc):
+                    count()  # a question sent counts, whatever came back
+                settings_store.set_setting(db, DUE, time.time() + FAILED_WAIT)
+                db.commit()
                 if action == "stop":
                     return f"{chain.stop_message(exc)}. {summary()}"
                 break
+        if gave_up:
+            continue
+        count()
         try:
-            _count_one(db)
-            db.commit()
             if answer:
                 from_ai += write(sid, answer, f"ai:{settings.get('_provider_id')}"[:32])
-            elif sid not in failed_ids:  # an AI error: asked again on the next run
+            else:
                 unknown += write(sid, None, NONE)
+            tries.answered(db, sid)
         except OperationalError as exc:
             db.rollback()
             log.warning("Series descriptions: %s not saved: %s", sid, exc)

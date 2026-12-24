@@ -828,16 +828,17 @@ def record_web_search_test(db: Session, provider_id: str, ok: bool, error: str |
 def provider_chain(db: Session, provider_id: str | None, language: str | None = None) -> list[dict]:
     """The providers to try, as settings for services/ai.py: one the user picked (a real id) alone, else
     (no id or "auto") every switched-on provider in priority order, for ai.with_fallback / ai.ProviderChain.
-    ``language`` ("pl"/"en") adds ``_language``. Raises like provider_settings when nothing can be used."""
+    ``language`` ("pl"/"en") adds ``_language``. ``_stored``: ai.py looks at the provider again before each question
+    (``ai._as_now``). Raises like provider_settings when nothing can be used."""
     if provider_id and provider_id != AUTO_PROVIDER:
         chain = [provider_settings(db, provider_id)]
     else:
         provider_settings(db, None)  # the "not configured" / "all switched off" errors
         chain = [_settings_of(db, p) for p in enabled_ai_providers(db)]
+    extra = {"_stored": True}
     if language is not None:
-        lang = {"_language": "Polish" if language == "pl" else "English"}
-        chain = [s | lang for s in chain]
-    return chain
+        extra["_language"] = "Polish" if language == "pl" else "English"
+    return [s | extra for s in chain]
 
 
 def provider_settings(db: Session, provider_id: str | None, *, allow_disabled: bool = False) -> dict:
