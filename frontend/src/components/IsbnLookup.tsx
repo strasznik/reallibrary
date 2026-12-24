@@ -78,7 +78,7 @@ export function IsbnLookupRow({ c, admin }: { c: ComicDetail; admin: boolean }) 
         ))}
         {proposed.map(([source, fields]) => (
           <div key={`p-${source}`} className="muted small">
-            {t("Proposed by {source} (Admin -> Updates): {fields}", {
+            {t("Proposed by {source} (Admin → Gaps after updates): {fields}", {
               source: ISBN_CATALOGUES[source],
               fields: fields.map((f) => t(ISBN_FIELD_LABELS[f])).join(", "),
             })}

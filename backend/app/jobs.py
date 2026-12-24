@@ -3896,7 +3896,7 @@ def _fill_creators(ctx: JobContext, params: dict) -> str:
                 if is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
                     flush_tried()
                     later = defer_for_comicvine(db, "fill_creators", params) if is_limit(exc) else ""
-                    return f"Stopped: {exc} (found writers for {filled} — review them in Admin → Updates)" + later
+                    return f"Stopped: {exc} (found writers for {filled} — review them in Admin → Gaps after updates)" + later
                 ctx.fail_item(comic.id, str(exc))
                 continue
             if creators:
@@ -3908,7 +3908,7 @@ def _fill_creators(ctx: JobContext, params: dict) -> str:
                 flush_tried()
         flush_tried()
         ctx.update(progress=len(ids))
-    return f"Found writers for {filled} of {len(ids)} — review them in Admin → Updates"
+    return f"Found writers for {filled} of {len(ids)} — review them in Admin → Gaps after updates"
 
 
 def _fill_creators_ai(ctx: JobContext, params: dict) -> str:
@@ -3958,7 +3958,7 @@ def _fill_creators_ai(ctx: JobContext, params: dict) -> str:
                     if action == "stop":
                         flush_tried()
                         return (f"{chain.stop_message(exc)} (found writers for {found} — review them in "
-                                f"Admin → Updates){chain.summary()}")
+                                f"Admin → Gaps after updates){chain.summary()}")
                     break
             if creators is None:
                 continue
@@ -3972,7 +3972,7 @@ def _fill_creators_ai(ctx: JobContext, params: dict) -> str:
         flush_tried()
         ctx.update(progress=len(ids))
     return f"The AI found writers for {found} of {len(ids)}" + (f", {failed} failed" if failed else "") + \
-        " — review them in Admin → Updates" + chain.summary()
+        " — review them in Admin → Gaps after updates" + chain.summary()
 
 
 @handler("ai_fill")
@@ -4926,7 +4926,7 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
             except ComicVineError as exc:
                 if is_limit(exc) or is_off(exc) or "api key" in str(exc).lower():
                     later = defer_for_comicvine(db, "fill_descriptions", params) if is_limit(exc) else ""
-                    return f"Stopped: {exc} (found {found} descriptions — review them in Admin → Updates)" + later
+                    return f"Stopped: {exc} (found {found} descriptions — review them in Admin → Gaps after updates)" + later
                 ctx.fail_item(comic.id, str(exc))
                 failed += 1
                 continue
@@ -4935,7 +4935,7 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
                 failed += 1
                 if chain.stopped:
                     return (f"{chain.stop_message(exc)} (found {found} descriptions — review them in "
-                            f"Admin → Updates){chain.summary()}")
+                            f"Admin → Gaps after updates){chain.summary()}")
                 continue
             text = (text or "").strip()
             if not text or len(text.split()) <= len((comic.summary or "").split()):
@@ -4949,7 +4949,7 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
         ctx.update(progress=len(ids))
     where = "ComicVine" if source == "comicvine" else "the AI"
     return (f"Found {found} descriptions from {where}, {no_text} had no text, {failed} failed — "
-            "review them in Admin → Updates" + (chain.summary() if chain else ""))
+            "review them in Admin → Gaps after updates" + (chain.summary() if chain else ""))
 
 
 @handler("apply_proposals")

@@ -38,7 +38,7 @@ Entry and core:
 - `services/service_alerts.py` - one episode per external service (`ai:<id>`, `comicvine`, `isbn:<source>`,
   `whisper`, ...) shown as an admin banner after repeated failures. A new external call reports there.
 - `services/update_check.py` - the daily new-version check (see *Product rules*, "No telemetry"); its notice is
-  `notices.NEW_VERSION`, Admin -> Updates shows it too.
+  `notices.NEW_VERSION`, Admin -> Gaps after updates shows it too.
 - `services/notices.py` - "Hide this notice" for the admins' notices above every page (reader cache disk, thumbnails
   disk, updates, AI sign-in, a new version): a signature of what the notice said is stored per user (`notice_dismissals`), and
   `/auth/status` lists the hidden ones (`notices_hidden`) while the present signature holds nothing new. A new notice
@@ -221,7 +221,7 @@ Books:
   link, one book kept as two, one cycle in two series), `known_cycles.py` (a Dump book whose title or name says a cycle
   the library has), `book_duplicates.py` (ISBN / title / edition groups; editions are never one book), `book_pages.py`
   (real pages vs EPUB chapters vs estimated pages from the text length; never compare them with each other),
-  `book_titles.py` (clean titles from shop slugs, `SHOP_SUFFIXES`, Anna's-Archive-style names;
+  `book_titles.py` (clean titles from shop slugs without `data/shop_suffixes.json`, Anna's-Archive-style names;
   cycles, also the first volume that came before the others), `book_corrections.py` (books' part of the corrections
   review: authors, titles and cycles that today's rules read better), `book_file_names.py` (tidy also renames Books
   files, logged with undo), `book_authors.py` +

@@ -25,11 +25,11 @@ export const JOB_MESSAGE_PATTERNS = [
   "Readable now: {a}, still unreadable: {b}", // read_retry
   "database busy, {a} queued again", // read_retry
   // ComicVine, AI
-  "Stopped: {reason} (found writers for {a} — review them in Admin → Updates)", // fill_creators
-  "Found writers for {a} of {b} — review them in Admin → Updates", // fill_creators
-  "Stopped: {reason} (found {a} descriptions — review them in Admin → Updates)", // fill_descriptions
-  "Found {a} descriptions from {where}, {b} had no text, {c} failed — review them in Admin → Updates", // fill_descriptions
-  "(found {a} descriptions — review them in Admin → Updates)", // fill_descriptions
+  "Stopped: {reason} (found writers for {a} — review them in Admin → Gaps after updates)", // fill_creators
+  "Found writers for {a} of {b} — review them in Admin → Gaps after updates", // fill_creators
+  "Stopped: {reason} (found {a} descriptions — review them in Admin → Gaps after updates)", // fill_descriptions
+  "Found {a} descriptions from {where}, {b} had no text, {c} failed — review them in Admin → Gaps after updates", // fill_descriptions
+  "(found {a} descriptions — review them in Admin → Gaps after updates)", // fill_descriptions
   "Stopped: {reason} (ComicVine + AI {a}, AI {b})", // ai_fill
   "Stopped: {reason} (matched {a})", // metadata
   "Stopped: {reason} (checked {a} series)", // check_new_volumes
@@ -84,7 +84,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "Tags deleted: {a} ({b} comics changed)", // tag_cleanup_apply
   "Tags tidied: {a} merged into universes, {b} kept as your tags, {c} removed from comics, {d} over the limit trimmed, {e} universe tags added, {f} moved to the genres, {g} suggestions dismissed ({h} comics)", // tag_universe_cleanup
   "; {a} genres joined that differed only in case", // tag_universe_cleanup
-  "; {a} genres under several names wait in Admin → Updates", // tag_universe_cleanup
+  "; {a} genres under several names wait in Admin → Tools", // tag_universe_cleanup
   "Tag cleanup taken back ({a} comics)", // tag_universe_undo
   "; the AI step for {a} editions follows (job {b})", // coverage_recalc
   "applied to {a} file(s)", // dump_frame_ai
@@ -263,6 +263,7 @@ export const JOB_MESSAGE_PATTERNS = [
   "Nothing to convert: {name}", // convert_book
   "Backup verified",
   "Created {name}", // backup
+  "series descriptions are stopped (Admin → Tools → Series descriptions)", // series_describe ("Not run: ...")
   "Not run: {reason}",
   "Waiting: {reason}",
   "Failed: {reason}",
@@ -291,7 +292,15 @@ const COMPILED = JOB_MESSAGE_PATTERNS.map((pattern) => {
   return { pattern, names, re: new RegExp(`${lead}${source}`, "g") };
 });
 
-export function jobMessage(message: string, t: Translate): string {
+/** A message stored by an older version names places of the admin panel as they were called then: today's names. */
+const withPlacesOfToday = (message: string) =>
+  message
+    .replace(/(groups of duplicate tags .*review them|genres under several names wait) in Admin → Updates/, "$1 in Admin → Tools")
+    .replace(/Admin → Updates/g, "Admin → Gaps after updates")
+    .replace("Admin → Jobs → Series descriptions", "Admin → Tools → Series descriptions");
+
+export function jobMessage(stored: string, t: Translate): string {
+  const message = withPlacesOfToday(stored);
   const whole = t(message);
   if (whole !== message) return whole;
   // placeholders while replacing, so a translated piece is never matched again by a later pattern

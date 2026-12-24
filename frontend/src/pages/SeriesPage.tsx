@@ -726,7 +726,7 @@ export default function SeriesPage() {
       {askVolumeTexts && (
         <Confirm
           title={t("Describe each volume too?")}
-          text={t("The AI can also write a description for every comic of this series that has none (or a very short one). It runs in the background; the texts wait in Admin → Updates for your review, nothing is saved before that.")}
+          text={t("The AI can also write a description for every comic of this series that has none (or a very short one). It runs in the background; the texts wait in Admin → Gaps after updates for your review, nothing is saved before that.")}
           confirmLabel="Describe each volume"
           onConfirm={async () => {
             const r = await api.post<{ job_id: number | null; candidates: number }>("/admin/descriptions/fill", {
@@ -735,7 +735,7 @@ export default function SeriesPage() {
               series_id: s.id,
               lang: getLang(),
             });
-            toast(r.candidates ? t("Writing {n} descriptions — review them in Admin → Updates.", { n: r.candidates }) : t("Every comic of the series already has a description."));
+            toast(r.candidates ? t("Writing {n} descriptions — review them in Admin → Gaps after updates.", { n: r.candidates }) : t("Every comic of the series already has a description."));
           }}
           onClose={() => setAskVolumeTexts(null)}
         />
