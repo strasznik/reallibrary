@@ -11,9 +11,9 @@ database (no file, no network, no AI). Its module is named in ``PROVIDERS``.
 * **The list** is built by the job ``corrections_scan`` (looking through a large library takes longer than a request
   should) and kept in the table ``corrections``: a row ``open`` until the administrator decides. ``scan`` replaces it:
   a proposal that did not change keeps its row, one no longer made goes, one the administrator refused ("Leave it", or
-  undone) stays away until its new value is another one. The job runs on the administrator's "Look again" and once
-  after an update that changed the version or the kinds (``queue_if_new``). A provider that looks at every item reads
-  them with ``in_portions`` (or calls ``pause`` now and then when it needs all of them at once).
+  undone) stays away until its new value is another one (``Kind.same``). The job runs on the administrator's "Look
+  again" and once after an update that changed the version or the kinds (``queue_if_new``). A provider that looks at
+  every item reads them with ``in_portions`` (or calls ``pause`` now and then when it needs all of them at once).
 * **Writing** (``apply``, ``undo``): one correction at a time under DUMP_LOCK, read again, checked, written, committed;
   then its sidecars. A value changed since, a field the user locked since, a row that is gone: skipped with the reason,
   the others go on. A kind's own ``apply`` / ``undo`` write it, else ``correction_writes``. A few are written in the
@@ -28,7 +28,7 @@ from __future__ import annotations
 import importlib
 import json
 import logging
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass, field
 
 from sqlalchemy import case, delete, func, select, update
@@ -80,7 +80,10 @@ class Kind:
     ``current(db, fix)`` returns the values stored now for the fields of ``fix.old``, written the same way; without it
     the columns are read. It is needed when a field is no column of the entity (tags as ``{"tags": [sorted names]}``,
     the titles of an audiobook's tracks). A correction is applied only while ``current`` equals ``fix.old`` and undone
-    only while it equals ``fix.new``."""
+    only while it equals ``fix.new``.
+
+    ``same(fix)`` says what a refusal is about, for a kind whose new value may be written another way next time (a title
+    beside an id): a proposal with the same answer as a refused one stays away. Without it: the item and the new value."""
 
     key: str
     label: str
@@ -90,6 +93,7 @@ class Kind:
     undo: Callable[[Session, Fix], None] | None = None
     order: int = field(default=100)
     current: Callable[[Session, Fix], dict] | None = None
+    same: Callable[[Fix], Hashable] | None = None
 
 
 KINDS: dict[str, Kind] = {}
@@ -320,14 +324,19 @@ def _place_of(row: Correction) -> tuple:
 def _store(db: Session, key: str, found: list[dict]) -> int:
     """The kind's open rows become ``found``: the same proposal keeps its row, a refused one stays away. Returns how
     many are new."""
-    refused = {(_place_of(r), r.new_json) for r in db.scalars(select(Correction).where(
+    kind = KINDS.get(key)
+
+    def about(row: Correction) -> Hashable:
+        return kind.same(_fix(row)) if kind is not None and kind.same is not None else (_place_of(row), row.new_json)
+
+    refused = {about(r) for r in db.scalars(select(Correction).where(
         Correction.kind == key, Correction.refused.is_(True)))}
     before = {(_place_of(r), r.old_json, r.new_json): r for r in db.scalars(select(Correction).where(
         Correction.kind == key, Correction.status == OPEN))}
     fresh, seen = [], set()
     for values in found:
         place = _place(key, values["entity"], values["entity_id"], values["new_json"])
-        if place in seen or (place, values["new_json"]) in refused:
+        if place in seen or about(Correction(**values)) in refused:
             continue
         seen.add(place)
         row = before.pop((place, values["old_json"], values["new_json"]), None)

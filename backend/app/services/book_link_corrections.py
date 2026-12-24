@@ -16,7 +16,8 @@ What the user decided is not proposed again: a file they took out of a book (``b
 book on the second list, a series they renamed or split, a merge they undid. Nothing here touches a file or the trash;
 "Tidy up folders" later puts the files of a book together, as after a link made by hand.
 
-A link is written as the page shows it, "Title (#id)"; only the id decides whether it is still so.
+A link is written as the page shows it, "Title (#id)"; only the id decides whether it is still so, and whether it was
+refused before.
 """
 
 from __future__ import annotations
@@ -68,6 +69,12 @@ MANY = 120  # books that share a title: so many say nothing ("Untitled")
 SHOWN = 3  # titles named of a series that would be merged
 
 _ID = re.compile(r"\(#(\d+)\)$")
+
+
+def _pair(fix: corrections.Fix) -> frozenset:
+    """What a refusal is about: the two ids, whatever their titles are by now and whichever of them is the one to stay."""
+    (link,) = fix.new.values()
+    return frozenset((fix.entity_id, _id_in(link)))
 
 
 def _said(name: str | None, row_id: int) -> str:
@@ -479,18 +486,19 @@ corrections.register(corrections.Kind(
     "book_apart", "Files that look like another book",
     "Formats and quality versions whose volume, or title and file name, are not those of the book they are part of. "
     "Each becomes a book of its own, or part of the book it does look like. The files stay where they are; “Tidy up "
-    "folders” later moves such a file to its own place.", _apart, _relink, _relink_back, 40, _part_of))
+    "folders” later moves such a file to its own place.", _apart, _relink, _relink_back, 40, _part_of,
+    lambda fix: (fix.entity_id, _id_in(fix.new["part_of"]))))
 corrections.register(corrections.Kind(
     "book_together", "One book kept as two",
     "Books in one language that share an ISBN, the title and author, the file name, or the volume of a cycle. One "
     "becomes another format or a quality version of the other; both files stay, each with its own reading position. The "
     "files stay where they are; “Tidy up folders” later puts them together under the book's name.",
-    _together, _relink, _relink_back, 41, _part_of))
+    _together, _relink, _relink_back, 41, _part_of, _pair))
 corrections.register(corrections.Kind(
     "cycle_together", "One cycle in two series",
     "Two series with the same name and an author in common. The smaller one is merged into the other, as on the series "
     "page. The files stay where they are; “Tidy up folders” later puts the books into one folder.",
-    _cycles, _merge, _part, 42, _joined))
+    _cycles, _merge, _part, 42, _joined, _pair))
 corrections.register(corrections.Kind(
     "series_universe", "Universes that a series' name says",
     "Book series without a universe whose name says one: a universe of your library or a well-known one. Their books "
