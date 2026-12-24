@@ -316,6 +316,10 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
 
         jobs.write_retrying(db, write)
 
+    for cid in params.get("course_ids") or []:  # "retry failed items": asked again
+        c = db.get(VideoCourse, cid)
+        if c is not None and state(c) == FAILED:
+            _store(c, {"state": QUEUED, "source": "batch", "at": utcnow().isoformat()})
     todo = pending_ids(db)
     db.commit()
     ctx.update(total=len(todo), progress=0)

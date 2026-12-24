@@ -48,8 +48,11 @@ while the handler's session holds a write transaction.
   orphans back. After a burst of accepts the follow-up (`_follow_up`: proposals of affected Dump files, duplicates,
   tag suggestions, previews, AI fill ...) runs once when the fast lane has been quiet for 15 s; it re-proposes only the
   Dump files the accepted items may change (`organizer.reproposal_ids`). A full `dump_analyze` runs daily.
-- **Retryable and resumable.** Record per-item failures with `ctx.fail_item(id, error)`; add a preflight branch in
-  `services/retry.py` for a job that changes files; keep handlers idempotent. Only types that are harmless to run
+- **Retryable and resumable.** Record per-item failures with `ctx.fail_item(id, error)` and say in `services/retry.py`
+  how "Retry failed items" finds them: the kind's param names them (`NAMES_COMICS`, `NAMES_OTHERS`; the param `again`
+  tells the handler to do them even when they are marked as done) or they stay "to do" (`KEEPS_TO_DO`);
+  `test_retry_failed_items.py` fails for a kind that is in no list. Add a preflight branch for a job that changes
+  files; keep handlers idempotent. Only types that are harmless to run
   again belong in `jobs.AUTO_RESUME` (side-effect-free, or skipping what is written already, as `corrections_apply`);
   `jobs.FILE_CHANGING` lists the ones that move, delete or rewrite files (a test keeps them apart). Waiting jobs
   merge their lists (`MERGE_LISTS`).

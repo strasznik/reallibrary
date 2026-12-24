@@ -3304,7 +3304,7 @@ def _cover_sizes(ctx: JobContext, params: dict) -> str:
     it is still the same file (dump_write)."""
     from .services import pages
 
-    read = 0
+    read, again = 0, bool(params.get("again"))  # "retry failed items": also those marked as not readable
     with session_scope() as db:
         ids = list(db.scalars(select(Comic.id).where(Comic.id.in_(params.get("comic_ids") or []))
                               .order_by(Comic.path)))
@@ -3313,7 +3313,8 @@ def _cover_sizes(ctx: JobContext, params: dict) -> str:
         for i, comic_id in enumerate(ids):
             yield_point(ctx, ids[i:], db, done={"read": read})
             comic = db.get(Comic, comic_id)
-            if comic is None or not pages.needs_cover_dimensions(comic) or not file_there(ctx, db, comic):
+            if comic is None or comic.missing or not (again or pages.needs_cover_dimensions(comic)) \
+                    or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             stamp = file_stamp(db, comic)
@@ -3323,7 +3324,7 @@ def _cover_sizes(ctx: JobContext, params: dict) -> str:
                 continue
             read += 1
             with dump_write(db, comic, stamp) as current:
-                if current and pages.needs_cover_dimensions(comic):
+                if current and (again or pages.needs_cover_dimensions(comic)):
                     def write(comic=comic, size=size, failure=failure) -> None:
                         comic.cover_width, comic.cover_height = size
                         if failure is not None:  # 0.39: listed with the other unreadable files
@@ -3593,6 +3594,8 @@ def _dump_unzip(ctx: JobContext, params: dict) -> str:
     with session_scope() as db:
         if not unzip.enabled(db):
             return "Unpacking ZIP files is switched off"
+        if params.get("again"):  # "retry failed items"
+            unzip.ask_again(db, params.get("comic_ids") or [])
         comics = unzip.pending(db, params.get("comic_ids"))
         ctx.update(total=len(comics))
         db.commit()
@@ -4002,6 +4005,8 @@ def _fill_creators(ctx: JobContext, params: dict) -> str:
         cv = ComicVine(settings_store.get_setting(db, "comicvine_api_key"))
         waiting = proposals.pending_comic_ids(db, "creators")
         ids = [cid for cid in upgrades.creators_missing(db) if cid not in waiting]
+        if params.get("comic_ids"):  # "retry failed items"
+            ids = [cid for cid in ids if cid in set(params["comic_ids"])]
         ctx.update(total=len(ids))
         from .services.library import comicvine_applies
 
@@ -4129,7 +4134,10 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
         # before 0.46 ("comicvine_first": ComicVine's facts first, the AI alone when nothing fits)
         ai_order = ai_fill.metadata_order(db) == ai_fill.AI_FIRST
         # 0.52: a run that stepped aside for the user's AI request goes on with the comics it had left
-        ids = rest_only(params, [c.id for c in db.scalars(ai_fill.candidates_query(auto_cv, ai_first))])
+        ids = [c.id for c in db.scalars(ai_fill.candidates_query(auto_cv, ai_first))]
+        if params.get("comic_ids"):  # "retry failed items"
+            ids = [cid for cid in ids if cid in set(params["comic_ids"])]
+        ids = rest_only(params, ids)
         ctx.update(total=len(ids))
         filled = unsure = failed = from_cv = cv_asked = cv_after = 0
         cv_off_noted = False  # 0.45: one line per run when ComicVine cannot be asked (a block, a rejected key)
@@ -5135,14 +5143,15 @@ def _page_sizes(ctx: JobContext, params: dict) -> str:
     Pages that are webtoon strips say how the file reads (services/reading_direction.py)."""
     from .services import pages, reading_direction
 
-    read = 0
+    read, again = 0, params.get("comic_ids") if params.get("again") else None  # "retry failed items"
     with session_scope() as db:
-        ids = rest_only(params, list(db.scalars(page_sizes_query())))
+        ids = rest_only(params, again or list(db.scalars(page_sizes_query())))
         ctx.update(total=len(ids))
         for i, comic_id in enumerate(ids):
             yield_point(ctx, ids[i:], db, done={"read": read})
             comic = db.get(Comic, comic_id)
-            if comic is None or not pages.needs_page_size(comic) or not file_there(ctx, db, comic):
+            if comic is None or comic.missing or not (again or pages.needs_page_size(comic)) \
+                    or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             stamp = file_stamp(db, comic)
@@ -5152,7 +5161,7 @@ def _page_sizes(ctx: JobContext, params: dict) -> str:
                 continue
             read += 1
             with dump_write(db, comic, stamp) as current:
-                if current and pages.needs_page_size(comic):
+                if current and (again or pages.needs_page_size(comic)):
                     def write(comic=comic, size=size) -> None:
                         comic.page_width, comic.page_height = size
                         reading_direction.after_page_size(comic)
@@ -5184,7 +5193,8 @@ def _book_quality(ctx: JobContext, params: dict) -> str:
             yield_point(ctx, ids[i:], db, done={"measured": measured})
             comic = db.get(Comic, comic_id)
             if comic is None or comic.missing or comic.trashed or comic.library is None or comic.library.is_dump \
-                    or not book_versions.needs_measure(comic) or not file_there(ctx, db, comic):
+                    or not (params.get("again") or book_versions.needs_measure(comic)) \
+                    or not file_there(ctx, db, comic):
                 continue
             ctx.update(progress=i, message=comic.file_name)
             before = book_versions.stamp(comic)
@@ -5267,14 +5277,15 @@ def _tag_suggestions(ctx: JobContext, params: dict) -> str:
     return f"New tag suggestions: {created}"
 
 
-def language_ocr_query():
+def language_ocr_query(again: bool = False):
     """Comics the OCR language detection may read. OCR of page images: comics and PDF books only; other e-books have
     no pages to render (their language comes from the file's own metadata at scan time) and attachments are never
-    opened. 0.51: a book in a comic archive (CBZ, CBR, CB7, CBT) has page images."""
+    opened. 0.51: a book in a comic archive (CBZ, CBR, CB7, CBT) has page images. 0.39: a file a reader failed on
+    waits for its retry (``again``)."""
     from .services.books import BOOK_ARCHIVE_EXTS
 
     return select(Comic).where(Comic.missing.is_(False), Comic.error.is_(None), Comic.page_count > 0,
-                               Comic.read_stamp.is_(None),  # 0.39: a file a reader failed on waits for a retry
+                               *(() if again else (Comic.read_stamp.is_(None),)),
                                Comic.format != "attachment",
                                (Comic.format != "book") | (Comic.file_ext == ".pdf")
                                | Comic.library_id.in_(select(Library.id).where(Library.kind == "artbook"))
@@ -5294,7 +5305,7 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
     found = assumed = 0
     with session_scope() as db:
         default = normalize(settings_store.get_setting(db, "default_language") or "")
-        q = language_ocr_query()
+        q = language_ocr_query(again=bool(params.get("again")))
         redo = normalize(params.get("language") or "") if params.get("force") else None
         if params.get("force") and not redo:
             return "No language to detect again"

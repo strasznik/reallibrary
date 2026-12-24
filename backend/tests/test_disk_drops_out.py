@@ -43,7 +43,7 @@ def _fill(s) -> list[int]:  # noqa: ANN001
 def _run(job: str, ids: list[int]) -> tuple[Job, list[dict]]:
     with session_scope() as db:
         db.execute(delete(Job).where(Job.type == job))
-    job_id = jobs.enqueue(job, {"comic_ids": ids}, dedupe=False)
+    job_id = jobs.enqueue(job, {"comic_ids": ids}, dedupe=False, by_owner=True)  # never steps aside for others
     jobs._run(job_id)
     with session_scope() as db:
         row = db.get(Job, job_id)

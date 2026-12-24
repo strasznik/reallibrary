@@ -41,7 +41,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from ..config import get_config
@@ -155,8 +155,9 @@ def _rank(ext: str) -> int:
     return 0 if ext in EPUB_EXTS else 1
 
 
-def candidates(db: Session) -> dict[int, Target]:
-    """The file to index per book (key: the file's comic id). Database only."""
+def candidates(db: Session, again: frozenset[int] = frozenset()) -> dict[int, Target]:
+    """The file to index per book (key: the file's comic id). ``again``: files to try once more although a reader
+    failed on them. Database only."""
     from .unreadable import readable
 
     libs = select(Library.id).where(Library.kind == KIND_BOOK, Library.is_dump.is_(False), Library.enabled.is_(True))
@@ -166,7 +167,8 @@ def candidates(db: Session) -> dict[int, Target]:
         select(Comic.id, Comic.book_id, Comic.path, Comic.file_size, Comic.file_mtime, Comic.file_ext,
                Comic.quality_label, Comic.quality_owner, Comic.version_default)
         .where(Comic.library_id.in_(libs), Comic.missing.is_(False), Comic.trashed.is_(False),
-               Comic.format != FMT_ATTACHMENT, Comic.file_ext.in_(INDEX_EXTS), *readable())
+               Comic.format != FMT_ATTACHMENT, Comic.file_ext.in_(INDEX_EXTS),
+               or_(Comic.id.in_(again), and_(*readable())))
     ).all()
     # 0.59: the family of each book's own file (its quality versions share it): one of them is read, the default
     main_family = {cid: family_of_ext(ext) for cid, book_id, _p, _s, _m, ext, *_q in rows if book_id is None}
@@ -186,15 +188,17 @@ def _docs(conn: sqlite3.Connection) -> dict[int, tuple[str, str]]:
     return {cid: (stamp, status) for cid, stamp, status in conn.execute("SELECT comic_id, stamp, status FROM docs")}
 
 
-def pending(db: Session) -> tuple[list[Target], list[int]]:
-    """(files to read, ids whose rows go). Both databases only, no disk."""
-    want = candidates(db)
+def pending(db: Session, again: frozenset[int] = frozenset()) -> tuple[list[Target], list[int]]:
+    """(files to read, ids whose rows go). ``again``: only these, whatever is noted about them ("retry failed
+    items"). Both databases only, no disk."""
+    want = candidates(db, again)
     conn = connect()
     try:
         have = _docs(conn)
     finally:
         conn.close()
-    todo = sorted((t for cid, t in want.items() if have.get(cid, ("",))[0] != t.stamp), key=lambda t: t.comic_id)
+    todo = sorted((t for cid, t in want.items() if (cid in again if again else have.get(cid, ("",))[0] != t.stamp)),
+                  key=lambda t: t.comic_id)
     gone = sorted(cid for cid in have if cid not in want)
     return todo, gone
 
@@ -562,8 +566,9 @@ def run(ctx, params: dict) -> str:
     from ..db import session_scope
 
     renew_old_rows()
+    again = frozenset(params.get("comic_ids") or ())  # "retry failed items"
     with session_scope() as db:
-        todo, gone = pending(db)
+        todo, gone = pending(db, again)
     removed = forget(gone)
     ids = jobs.rest_only(params, [t.comic_id for t in todo])
     by_id = {t.comic_id: t for t in todo}
@@ -581,6 +586,8 @@ def run(ctx, params: dict) -> str:
             log.warning("Full-text index: cannot read %s: %s", target.path, exc)
             _note_failure(cid, target, exc)
             continue
+        if cid in again:
+            _forget_failure(cid)
         done += status == "ok"
         no_text += status == "no_text"
     ctx.update(progress=len(ids))
@@ -612,6 +619,17 @@ def _note_failure(comic_id: int, target: Target, exc: BaseException) -> None:
         log.exception("Full-text index: cannot record the failure of %s", target.path)
     if not marked:
         record_failure(target, exc)
+
+
+def _forget_failure(comic_id: int) -> None:
+    """A retry read the file: this reader's own mark on it goes (another reader's stays, ``unreadable``)."""
+    from ..db import session_scope
+    from .unreadable import clear
+
+    with session_scope() as db:
+        comic = db.get(Comic, comic_id)
+        if comic is not None and comic.read_where == "fulltext":
+            clear(comic)
 
 
 # --- search --------------------------------------------------------------------------------------------------------

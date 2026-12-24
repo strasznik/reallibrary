@@ -1134,6 +1134,7 @@ export const pl: Record<string, string> = {
   "The job has already finished": "To zadanie już się skończyło",
   "Checked against the current state of the library just now.": "Sprawdzone przed chwilą z aktualnym stanem biblioteki.",
   "Only the items that failed are retried.": "Ponawiane są tylko elementy, które się nie udały.",
+  "The job does everything that still waits, the items that failed included.": "Zadanie zrobi wszystko, co jeszcze czeka, także elementy, które się nie udały.",
   "The whole job is retried.": "Ponawiane jest całe zadanie.",
   "Will be retried: {n}": "Do ponowienia: {n}",
   "Skipped ({n}) — the situation has changed:": "Pominięte ({n}) — sytuacja się zmieniła:",

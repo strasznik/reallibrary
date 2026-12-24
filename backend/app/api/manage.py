@@ -1172,15 +1172,7 @@ def unpack_again(comic_id: PathId, db: Session = Depends(get_db), user: User = D
         raise HTTPException(400, "This file is not a ZIP waiting to be unpacked")
     if not unzip.enabled(db):
         raise HTTPException(400, "Unpacking ZIP files is switched off (Admin -> Technical settings)")
-    comic.unpack_status, comic.unpack_note, comic.error = "pending", None, None
-    item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
-    if item is not None and item.status == "error":
-        item.status = "proposed"
-    if item is not None:
-        from ..services.organizer import refresh_destination
-
-        refresh_destination(db, item)
-    db.commit()
+    unzip.ask_again(db, [comic.id])
     return {"job_id": jobs.enqueue("dump_unzip", {"comic_ids": [comic.id]}, by_owner=True)}
 
 

@@ -36,7 +36,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
-from ..models import Comic, Library
+from ..models import Comic, Library, OrganizeItem
 from .archive import COMIC_EXTS
 from .books import BOOK_EXTS, file_ext, file_stem
 
@@ -163,6 +163,22 @@ def stale_ids(db: Session) -> list[int]:
         return []
     return list(db.scalars(select(Comic.id).where(Comic.unpack_status.in_(["pending", "failed"]),
                                                   Comic.missing.is_(False), Comic.trashed.is_(False))))
+
+
+def ask_again(db: Session, ids: list[int]) -> None:
+    """Dump ZIPs that could not be unpacked wait for the job once more ("Try again", a retry of the job's failed
+    items). Commits."""
+    from .organizer import refresh_destination
+
+    for comic in db.scalars(select(Comic).where(Comic.id.in_(ids), Comic.unpack_status.in_(["pending", "failed"]),
+                                                Comic.missing.is_(False), Comic.trashed.is_(False))).all():
+        comic.unpack_status, comic.unpack_note, comic.error = "pending", None, None
+        item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
+        if item is not None and item.status == "error":
+            item.status = "proposed"
+        if item is not None:
+            refresh_destination(db, item)
+    db.commit()
 
 
 def mark_pending(comic: Comic, path: Path) -> None:

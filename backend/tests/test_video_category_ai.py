@@ -306,6 +306,29 @@ def test_a_failed_or_unavailable_ai_leaves_the_course_to_ask_again(libs, setup, 
         assert video_category_ai.state(_course(db, cid)) == "queued"  # the next run asks it
 
 
+def test_a_course_the_ai_failed_on_is_asked_by_the_retry(libs, setup, monkeypatch):  # noqa: F811
+    with session_scope() as db:
+        cid = _dump_course(db, libs, f"{PREFIX} Failed Course")
+    asked = []
+
+    def ask(settings, data):
+        asked.append(1)
+        raise ai.AIError("The answer was no JSON")
+
+    monkeypatch.setattr(video_category_ai, "ask", ask)
+    ctx = Ctx()
+    with session_scope() as db:
+        video_category_ai.run(db, ctx)
+    assert [i for i, _e in ctx.failed] == [cid]
+    before = len(asked)
+    with session_scope() as db:
+        video_category_ai.run(db, Ctx())
+    assert len(asked) == before  # not asked again by itself
+    with session_scope() as db:
+        video_category_ai.run(db, Ctx(), {"course_ids": [cid]})
+    assert len(asked) > before
+
+
 def test_the_job_is_registered_on_the_ai_lane():
     assert video_category_ai.JOB in jobs.AI_LANE and video_category_ai.JOB in jobs.AUTO_RESUME
     assert video_category_ai.JOB in jobs.BACKGROUND_AI_JOBS and video_category_ai.JOB in jobs.JOB_LABELS
