@@ -59,6 +59,8 @@ export const pl: Record<string, string> = {
   // general
   "Network error": "Błąd sieci",
   "Designed and built by": "Zaprojektował i wykonał",
+  "Licence of the app": "Licencja aplikacji",
+  "Licences of the libraries used": "Licencje użytych bibliotek",
   version: "wersja",
   Read: "Przeczytane",
   "Whole series read": "Cała seria przeczytana",
