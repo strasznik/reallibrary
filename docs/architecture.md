@@ -57,7 +57,8 @@ Files, scanning and caches:
   previews) is built once and moved, never rebuilt from the library during a fallback.
 - `services/previews.py` - page previews ("Allow spoilers"): three stable inside pages per comic, built once by a job.
 - `services/hashes.py` - content hash, hash history, quick/full hashes. `services/duplicates.py` - duplicate groups,
-  "Keep the best"; `services/quality.py` - the best version (`version_key`, page resolution, sources, size).
+  "Keep the best"; `services/series_copies.py` - one comic filed under two series (a kind of group in which nothing is
+  picked); `services/quality.py` - the best version (`version_key`, page resolution, sources, size).
 - `services/unreadable.py` - read failures per file (only real archive/decoder errors, never ENOSPC/EMFILE or our own
   bugs); Diagnostics "Unreadable files" and the `read_retry` job. A new reader of files records its failures there.
 - `services/unzip.py` - Dump ZIPs holding comics/books are unpacked by a job with zip-slip, symlink, password, size,
@@ -198,7 +199,10 @@ Books:
   a query, not a list of items, so a table of its own and no kind of shelf; per user, only libraries the user may
   open, removed with the library or the user (`ON DELETE CASCADE`).
 - `services/fulltext.py` - "Search inside books": its own SQLite FTS5 file `<data>/fulltext.db` (a rebuildable cache,
-  not in backups), text folded so snippets highlight the original. Never "rebuild" it from its content table.
+  not in backups), text folded so snippets highlight the original. Never "rebuild" it from its content table. Words a
+  PDF breaks at the end of a line are joined; Japanese and Chinese text gets an invisible break around every character.
+  A change of the stored text raises `TEXT_VERSION` (the index renews its rows itself), a change of the tables
+  `SCHEMA_VERSION` (every book is read again).
 - `services/send_reader.py` - "Send to Kindle" through the admin's SMTP server; "Download for Kobo" via kepubify;
   calibre's `ebook-convert` only when it is on PATH. `services/highlights.py` + `highlight_parsers.py` - highlights
   from KOReader and Kindle "My Clippings" (a data-only Lua reader, nothing executed).

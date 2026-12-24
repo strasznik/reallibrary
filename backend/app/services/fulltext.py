@@ -12,7 +12,9 @@ Layout: ``chunk_text`` holds the text (one row per PDF page / per piece of an EP
 folds "ą ę ó ś ż ź ć ń" by itself but not "ł" (no Unicode decomposition), so the INDEX is fed ``fold(text)`` ("ł" ->
 "l", one character for one, so the token boundaries stay the same) while ``chunk_text`` keeps the original text:
 ``snippet()`` re-tokenizes the original and highlights the right words. The index is therefore never "rebuilt" from
-its content table (that would index unfolded text); it is filled and emptied only here (``_replace``).
+its content table (that would index unfolded text); it is filled and emptied only here (``_replace``). Japanese and
+Chinese write no spaces and the tokenizer would take a whole clause for one word: both the text and the index get an
+invisible break around every such character (``spaced``), a word of them is searched as a phrase of its characters.
 
 Which files: the book's own file in a switched-on Books library (not the Dump), else one of its other formats, when
 it is an EPUB or a PDF; never attachments, never unreadable files (``unreadable.readable()``). A PDF without a text
@@ -49,7 +51,8 @@ from .archive import ArchiveError, zip_read_capped
 log = logging.getLogger(__name__)
 
 DB_NAME = "fulltext.db"
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "1"  # another table layout: every book is read again
+TEXT_VERSION = "2"  # another form of the stored text: ``renew_old_rows``, without reading a book
 INDEX_EXTS = (".epub", ".kepub", ".pdf")
 EPUB_EXTS = (".epub", ".kepub")
 CHUNK = 3000  # characters per piece of an EPUB chapter: a hit names its chapter, a snippet needs only its words
@@ -66,12 +69,31 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _WS = re.compile(r"[ \t\r\f\v]+")
 _BLANK_LINES = re.compile(r"\n\s*\n+")
 
+# Japanese and Chinese: every character is a word of its own for the index
+_HAN = "\u3005-\u3007\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+_BREAK = "\u200b"  # zero width space: a separator for the tokenizer, nothing to the eye; taken out of the snippets
+_HAN_EDGE = re.compile(rf"(?<=[{_HAN}])(?=\w)|(?<=\w)(?=[{_HAN}])")
+# a word broken at the end of a line; PDFium marks the ones it found itself with U+FFFE and joins the lines
+_LINE_END_HYPHEN = re.compile("(?<=([^\\W\\d_]))(?:\ufffe|[-\u2010\u00ad][ \t]*\n[ \t]*)(?=([^\\W\\d_]))")
+
 _write_lock = threading.Lock()  # one writer at a time (the job; tests)
 _schema_ready: set[str] = set()
 
 
 def fold(text: str) -> str:
     return text.translate(_FOLD)
+
+
+def spaced(text: str) -> str:
+    """Breaks around the characters of scripts without spaces: "猫の本 2" -> 猫|の|本 2 (``|`` = zero width space)."""
+    return _HAN_EDGE.sub(_BREAK, text)
+
+
+def joined_lines(text: str) -> str:
+    """The text of a PDF page with the words broken at a line end in one piece ("lan-" / "terns" -> "lanterns"); a
+    capital after a small letter begins a name of its own ("Smith-Jones")."""
+    text = _LINE_END_HYPHEN.sub(lambda m: "" if m[1].isupper() == m[2].isupper() else "-", text)
+    return text.replace("\ufffe", "-")
 
 
 def db_path() -> Path:
@@ -192,7 +214,7 @@ def queue_if_due() -> int | None:
         if not enabled(db):
             return None
         todo, gone = pending(db)
-    if not todo and not gone:
+    if not todo and not gone and not _old_rows():
         return None
     return jobs.enqueue("fulltext_index")
 
@@ -385,7 +407,7 @@ def read_pdf(path: Path) -> list[tuple[int, str | None, str]]:
         count = pdf.page_count()
         total = 0
         for index in range(count):
-            text = tidy(pdf.page_text(index).replace("\r\n", "\n").replace("\r", "\n"))
+            text = tidy(joined_lines(pdf.page_text(index).replace("\r\n", "\n").replace("\r", "\n")))
             if not text:
                 continue
             letters += sum(ch.isalnum() for ch in text)
@@ -420,14 +442,52 @@ def _replace(conn: sqlite3.Connection, target: Target, units: list[tuple[int, st
     chars = 0
     for unit, label, text in units:
         for piece in split(text):
+            body = spaced(piece)
             cur = conn.execute("INSERT INTO chunk_text (comic_id, unit, label, body) VALUES (?, ?, ?, ?)",
-                               (target.comic_id, unit, label, piece))
-            conn.execute("INSERT INTO chunks (rowid, body) VALUES (?, ?)", (cur.lastrowid, fold(piece)))
+                               (target.comic_id, unit, label, body))
+            conn.execute("INSERT INTO chunks (rowid, body) VALUES (?, ?)", (cur.lastrowid, fold(body)))
             chars += len(piece)
     conn.execute("INSERT INTO docs (comic_id, stamp, kind, status, chars, units, note, indexed_at) "
                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                  (target.comic_id, target.stamp, "epub" if target.ext in EPUB_EXTS else "pdf", status, chars,
                   len(units), note, utcnow().isoformat()))
+
+
+def _old_rows() -> bool:
+    """Whether the index may hold text of before ``TEXT_VERSION``."""
+    conn = connect()
+    try:
+        return conn.execute("SELECT value FROM meta WHERE key = 'text'").fetchone() != (TEXT_VERSION,) \
+            and bool(conn.execute("SELECT 1 FROM chunk_text LIMIT 1").fetchone())
+    finally:
+        conn.close()
+
+
+def renew_old_rows() -> int:
+    """Once per ``TEXT_VERSION``: older rows get what new ones have (``spaced``, ``joined_lines``), from the text kept
+    in the index - no file is read. Returns how many changed."""
+    with _write_lock:
+        conn = connect()
+        try:
+            if conn.execute("SELECT value FROM meta WHERE key = 'text'").fetchone() == (TEXT_VERSION,):
+                return 0
+            with conn:
+                rows = conn.execute(
+                    "SELECT t.id, d.kind FROM chunk_text t JOIN docs d ON d.comic_id = t.comic_id "
+                    f"WHERE t.body GLOB '*[{_HAN}]*' OR (d.kind = 'pdf' AND t.body GLOB '*[\ufffe\u00ad\n]*')").fetchall()
+                changed = 0
+                for rid, kind in rows:
+                    old = conn.execute("SELECT body FROM chunk_text WHERE id = ?", (rid,)).fetchone()[0]
+                    if (new := spaced(joined_lines(old) if kind == "pdf" else old)) == old:
+                        continue
+                    conn.execute("INSERT INTO chunks (chunks, rowid, body) VALUES ('delete', ?, ?)", (rid, fold(old)))
+                    conn.execute("UPDATE chunk_text SET body = ? WHERE id = ?", (new, rid))
+                    conn.execute("INSERT INTO chunks (rowid, body) VALUES (?, ?)", (rid, fold(new)))
+                    changed += 1
+                conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('text', ?)", (TEXT_VERSION,))
+        finally:
+            conn.close()
+    return changed
 
 
 def index_one(target: Target) -> str:
@@ -503,6 +563,7 @@ def run(ctx, params: dict) -> str:
     from .. import jobs
     from ..db import session_scope
 
+    renew_old_rows()
     with session_scope() as db:
         todo, gone = pending(db)
     removed = forget(gone)
@@ -560,21 +621,27 @@ def _note_failure(comic_id: int, target: Target, exc: BaseException) -> None:
 _TERM = re.compile(r'"([^"]+)"|(\S+)')
 _WORD = re.compile(r"\w+", re.UNICODE)
 MAX_TERMS = 12
+SNIPPET_WORDS = 14
+SNIPPET_CHARACTERS = 40  # of a text without spaces, where every character counts as a word
 
 
 def build_query(text: str) -> str | None:
     """The FTS5 query for what the user typed: every word must occur (a word of 3+ letters also as the start of a
     longer one, so "kot" finds "kota", "kotem"); "quoted words" as a phrase. Diacritics do not matter ("zolw" =
-    "żółw"); FTS5 syntax typed by the user is plain text."""
+    "żółw"); a Japanese or Chinese word is a phrase of its characters, found anywhere; FTS5 syntax typed by the user is
+    plain text."""
     parts: list[str] = []
     for phrase, word in _TERM.findall(text or ""):
         if phrase:
-            words = _WORD.findall(fold(phrase))
+            words = _WORD.findall(spaced(fold(phrase)))
             if words:
                 parts.append('"' + " ".join(words) + '"')
         else:
             for w in _WORD.findall(fold(word)):
-                parts.append(f'"{w}"*' if len(w) >= 3 else f'"{w}"')
+                if _BREAK in (characters := spaced(w)):
+                    parts.append('"' + characters.replace(_BREAK, " ") + '"')
+                else:
+                    parts.append(f'"{w}"*' if len(w) >= 3 else f'"{w}"')
         if len(parts) >= MAX_TERMS:
             break
     return " ".join(parts[:MAX_TERMS]) or None
@@ -583,7 +650,7 @@ def build_query(text: str) -> str | None:
 def _pieces(snippet: str) -> list[list]:
     """A snippet with markers as [text, matched] pieces: the browser marks the matches, nothing is sent as HTML."""
     out: list[list] = []
-    for i, part in enumerate(re.split(f"[{OPEN}{CLOSE}]", snippet)):
+    for i, part in enumerate(re.split(f"[{OPEN}{CLOSE}]", snippet.replace(_BREAK, ""))):
         if part:
             out.append([part, i % 2 == 1])
     return out
@@ -603,15 +670,16 @@ def search(db: Session, text: str, *, readable_ids, limit: int = 30) -> dict:
     query = build_query(text)
     if query is None:
         return {"query": text, "books": [], "total_books": 0}
+    length = SNIPPET_CHARACTERS if re.search(f"[{_HAN}]", text) else SNIPPET_WORDS
     conn = connect()
     try:
         allowed = _readable(conn, readable_ids)
         try:
             rows = conn.execute(
-                "SELECT t.comic_id, t.unit, t.label, snippet(chunks, 0, ?, ?, '…', 14), d.kind "
+                "SELECT t.comic_id, t.unit, t.label, snippet(chunks, 0, ?, ?, '…', ?), d.kind "
                 "FROM chunks JOIN chunk_text t ON t.id = chunks.rowid JOIN docs d ON d.comic_id = t.comic_id "
                 "WHERE chunks MATCH ? AND t.comic_id IN (SELECT value FROM json_each(?)) ORDER BY bm25(chunks) LIMIT ?",
-                (OPEN, CLOSE, query, json.dumps(allowed), MAX_HITS)).fetchall()
+                (OPEN, CLOSE, length, query, json.dumps(allowed), MAX_HITS)).fetchall()
         except sqlite3.OperationalError as exc:  # a query FTS5 cannot take after all: no results, not a 500
             log.info("Full-text search: %r -> %r failed: %s", text, query, exc)
             rows = []
