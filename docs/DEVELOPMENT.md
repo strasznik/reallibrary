@@ -796,8 +796,10 @@ See [Frontend map](architecture.md#frontend-map).
   "empty is unset" validator in `config.py`.
 - **Caches that a raw SQL write bypasses:** `dump_cache` and `home_cache` are invalidated by ORM session events; a
   write that bypasses the ORM must invalidate them.
-- **Non-admin users:** comics of the Dump and switched-off libraries answer 404 (`common.readable_by_all`); detail has
-  no `path`; `/jobs` is admin-only; `/api/docs` and `/api/openapi.json` need an admin.
+- **Non-admin users:** the Dump and switched-off libraries, their series and items answer 404
+  (`common.open_library`, `common.readable_by_all`), and lists leave out names that exist only there; an item's detail
+  and an error text have no path (`pages.shown_error`); `/jobs` is admin-only; `/api/docs` and `/api/openapi.json`
+  need an admin.
 - **Signed URLs and keys** are redacted in logs (token paths, `?key=`); keep it so for new ones.
 - **Time:** the app log is local time, DB timestamps are UTC.
 - **Debugging what happened in the Dump:** there is no log line per accept; the uvicorn access lines

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .. import audit, locks
-from .common import DbId, PathId
+from .common import DbId, PathId, open_library
 from ..db import get_db
 from ..models import ROLE_ATTACHMENT, ROLE_FORMAT, Comic, Library, Series, User, VariantCover
 from ..security import current_user, require_admin
@@ -132,16 +132,17 @@ def _comics_of(db: Session, v: VariantCover) -> dict[int, Comic]:
     return {c.id: c} if c is not None else {}
 
 
-def _variant(db: Session, variant_id: int) -> VariantCover:
+def _variant(db: Session, variant_id: int, user: User) -> VariantCover:
     v = db.get(VariantCover, variant_id)
-    if v is None or v.trashed:
+    series = db.get(Series, v.series_id) if v is not None else None
+    if v is None or v.trashed or (not user.is_admin and not (series and open_library(series.library))):
         raise HTTPException(404, "Variant cover not found")
     return v
 
 
 @router.get("/variants/{variant_id}/thumb")
 def variant_thumb(variant_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    v = _variant(db, variant_id)
+    v = _variant(db, variant_id, user)
     try:
         data = variants.thumb_bytes(v)
     except (OSError, ValueError):
@@ -154,7 +155,7 @@ MEDIA = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".web
 
 @router.get("/variants/{variant_id}/image")
 def variant_image(variant_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    v = _variant(db, variant_id)
+    v = _variant(db, variant_id, user)
     path = Path(v.path)
     if not path.is_file():
         raise HTTPException(404, "The file is missing from disk")
@@ -171,7 +172,7 @@ class VariantEdit(BaseModel):
 def edit_variant(variant_id: PathId, body: VariantEdit, db: Session = Depends(get_db),
                  user: User = Depends(require_admin)):
     """Links a variant cover to an issue of its series (``comic_id`` 0 or null: the series) and names it."""
-    v = _variant(db, variant_id)
+    v = _variant(db, variant_id, user)
     data = body.model_dump(exclude_unset=True)
     series = db.get(Series, v.series_id)
     if "comic_id" in data:
@@ -188,7 +189,7 @@ def edit_variant(variant_id: PathId, body: VariantEdit, db: Session = Depends(ge
 
 @router.post("/variants/{variant_id}/trash")
 def trash_variant(variant_id: PathId, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    v = _variant(db, variant_id)
+    v = _variant(db, variant_id, user)
     try:
         with audit.actor(user.username):
             item = variants.trash_variant(db, v)

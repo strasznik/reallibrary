@@ -30,7 +30,7 @@ from ..security import accounts, current_user, current_user_optional, name_key
 from ..services import images, pages
 from ..services.archive import ArchiveError
 from ..services.books import is_page_archive
-from .common import PathId, progress_map, series_order
+from .common import PathId, open_library, progress_map, series_order
 
 router = APIRouter(tags=["opds"])
 keys_router = APIRouter(prefix="/api/keys", tags=["api-keys"])
@@ -418,7 +418,7 @@ def library_feed(request: Request, library_id: PathId, key: str | None = None, p
                  db: Session = Depends(get_db), user: User = Depends(opds_user)):
     exts = _exts(request)
     lib = db.get(Library, library_id)
-    if lib is None or lib.is_dump:
+    if not open_library(lib):
         raise HTTPException(404, "Library not found")
     b = base(key)
     q = select(Series).where(Series.library_id == lib.id)
@@ -450,7 +450,7 @@ def series_feed(request: Request, series_id: PathId, key: str | None = None, db:
                 user: User = Depends(opds_user)):
     exts = _exts(request)
     s = db.get(Series, series_id)
-    if s is None:
+    if s is None or not open_library(s.library):
         raise HTTPException(404, "Series not found")
     comics = series_order(list(db.scalars(_visible(select(Comic), exts).where(Comic.series_id == s.id))))
     b = base(key)

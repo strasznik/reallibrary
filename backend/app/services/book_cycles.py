@@ -157,14 +157,16 @@ def set_total(series: Series, total: int | None, source: str) -> bool:
     return True
 
 
-def _books_library_ids(db: Session) -> list[int]:
-    return list(db.scalars(select(Library.id).where(Library.kind == KIND_BOOK, Library.is_dump.is_(False))))
+def _books_library_ids(db: Session, *, everything: bool = True) -> list[int]:
+    q = select(Library.id).where(Library.kind == KIND_BOOK, Library.is_dump.is_(False))
+    return list(db.scalars(q if everything else q.where(Library.enabled.is_(True))))
 
 
-def cycle_names(db: Session, library_id: int | None = None, limit: int = 300) -> list[str]:
+def cycle_names(db: Session, library_id: int | None = None, limit: int = 300, *, everything: bool = True) -> list[str]:
     """Names of the cycles in Books (a series holding a numbered book, or several books, or a name that is not its
-    book's title), most books first: the AI's list to choose from, the Dump's suggestions."""
-    libs = [library_id] if library_id else _books_library_ids(db)
+    book's title), most books first: the AI's list to choose from, the Dump's suggestions. ``everything`` False:
+    without switched-off libraries."""
+    libs = [library_id] if library_id else _books_library_ids(db, everything=everything)
     if not libs:
         return []
     rows = db.execute(

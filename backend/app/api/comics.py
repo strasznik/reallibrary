@@ -685,7 +685,8 @@ def mark_read(db: Session, user: User, comics: list[Comic], completed: bool) -> 
 
 @router.post("/read")
 def mark_many(body: ReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    comics = list(db.scalars(select(Comic).where(Comic.id.in_(body.comic_ids or []))))
+    comics = [c for c in db.scalars(select(Comic).where(Comic.id.in_(body.comic_ids or [])))
+              if user.is_admin or readable_by_all(c)]
     mark_read(db, user, comics, body.completed)
     return {"ok": True, "count": len(comics)}
 
@@ -698,7 +699,8 @@ def mark_one(comic_id: PathId, body: ReadIn, db: Session = Depends(get_db), user
 
 @router.post("/series/{series_id}/read")
 def mark_series(series_id: PathId, body: ReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    comics = list(db.scalars(select(Comic).where(Comic.series_id == series_id)))
+    comics = [c for c in db.scalars(select(Comic).where(Comic.series_id == series_id))
+              if user.is_admin or readable_by_all(c)]
     mark_read(db, user, comics, body.completed)
     return {"ok": True, "count": len(comics)}
 

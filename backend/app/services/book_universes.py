@@ -78,9 +78,10 @@ def clean(value) -> str | None:
     return text or None
 
 
-def _book_series(db: Session):
-    return select(Series).join(Library, Library.id == Series.library_id).where(
+def _book_series(db: Session, *, everything: bool = True):
+    q = select(Series).join(Library, Library.id == Series.library_id).where(
         Library.kind == KIND_BOOK, Library.is_dump.is_(False))
+    return q if everything else q.where(Library.enabled.is_(True))
 
 
 def known(db: Session, *, proposals: bool = True) -> list[str]:
@@ -103,10 +104,10 @@ def known(db: Session, *, proposals: bool = True) -> list[str]:
     return list(out.values())
 
 
-def suggestions(db: Session) -> list[str]:
-    """What a book "Universe" field lists: the library's universes (``known``, its order), then the
-    built-in ones it does not use yet (by name); one entry per folded name."""
-    out = known(db)
+def suggestions(db: Session, *, everything: bool = True) -> list[str]:
+    """What a book "Universe" field lists: the library's universes (``known``, its order; ``everything`` False:
+    those of ``listing``), then the built-in ones it does not use yet (by name); one entry per folded name."""
+    out = known(db) if everything else [row["name"] for row in listing(db, everything=False)]
     seen = {fold(name) for name in out}
     for name in sorted(BUILT_IN, key=fold):
         if fold(name) not in seen:
@@ -186,9 +187,10 @@ def for_prompt(book: Comic) -> list[str]:
     return known(db)[:PROMPT_LIMIT] if db is not None else []
 
 
-def listing(db: Session) -> list[dict]:
-    """The universes of the Books libraries with their number of series and books (the library filter), by name."""
-    series = list(db.scalars(_book_series(db).where(Series.universe.is_not(None))))
+def listing(db: Session, *, everything: bool = True) -> list[dict]:
+    """The universes of the Books libraries with their number of series and books (the library filter), by name.
+    ``everything`` False: without switched-off libraries."""
+    series = list(db.scalars(_book_series(db, everything=everything).where(Series.universe.is_not(None))))
     books = dict(db.execute(select(Comic.series_id, func.count()).where(
         Comic.series_id.in_([s.id for s in series]), Comic.book_id.is_(None), Comic.trashed.is_(False),
         Comic.missing.is_(False), Comic.file_role != "attachment").group_by(Comic.series_id)).all()) if series else {}

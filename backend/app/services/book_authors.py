@@ -627,11 +627,26 @@ def book_ids(db: Session, author_id: int) -> list[int]:
     return list(db.scalars(select(BookAuthor.comic_id).where(BookAuthor.author_id == author_id)))
 
 
-def listing(db: Session, q: str | None = None) -> list[dict]:
-    """Authors with books, most books first (the Books library's author filter)."""
-    rows = db.execute(select(Author.id, Author.name, func.count(BookAuthor.comic_id))
-                      .join(BookAuthor, BookAuthor.author_id == Author.id)
-                      .group_by(Author.id)).all()
+def in_open_library(comic_id):
+    """A condition: this book is in a library every user may see (not the Dump, not switched off)."""
+    from .library import hidden_library_ids
+
+    return comic_id.in_(select(Comic.id).where(Comic.library_id.not_in(hidden_library_ids())))
+
+
+def has_open_book(db: Session, author: Author) -> bool:
+    return db.scalar(select(BookAuthor.comic_id).where(
+        BookAuthor.author_id == author.id, in_open_library(BookAuthor.comic_id)).limit(1)) is not None
+
+
+def listing(db: Session, q: str | None = None, *, everything: bool = True) -> list[dict]:
+    """Authors with books, most books first (the Books library's author filter). ``everything`` False: only the
+    books of libraries every user may see count."""
+    query = select(Author.id, Author.name, func.count(BookAuthor.comic_id)) \
+        .join(BookAuthor, BookAuthor.author_id == Author.id)
+    if not everything:
+        query = query.where(in_open_library(BookAuthor.comic_id))
+    rows = db.execute(query.group_by(Author.id)).all()
     words = name_words(q or "")
     out = [{"id": i, "name": n, "books": c} for i, n, c in rows
            if not words or all(w in " ".join(name_words(n)) for w in words)]

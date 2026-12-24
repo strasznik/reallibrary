@@ -27,7 +27,7 @@ from ..db import get_db
 from ..models import Comic, ReadProgress, User
 from ..security import current_user_optional
 from ..services import pages
-from ..services.library import disabled_library_ids
+from ..services.library import disabled_library_ids, hidden_library_ids
 from . import opds
 
 router = APIRouter(prefix="/api/now-reading", tags=["now-reading"])
@@ -47,14 +47,16 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat(timespec="seconds") + "Z" if value else None
 
 
-def _visible():
-    return (Comic.missing.is_(False), Comic.trashed.is_(False), Comic.library_id.not_in(disabled_library_ids()))
+def _visible(user: User):
+    """No switched-off library, and the Dump only for an administrator, who reads there before accepting an item."""
+    closed = disabled_library_ids() if user.is_admin else hidden_library_ids()
+    return (Comic.missing.is_(False), Comic.trashed.is_(False), Comic.library_id.not_in(closed))
 
 
 def _series_progress(db: Session, user: User, comic: Comic) -> dict | None:
     if not comic.series_id:
         return None
-    ids = select(Comic.id).where(Comic.series_id == comic.series_id, Comic.book_id.is_(None), *_visible())
+    ids = select(Comic.id).where(Comic.series_id == comic.series_id, Comic.book_id.is_(None), *_visible(user))
     total = db.scalar(select(func.count()).select_from(ids.subquery())) or 0
     read = db.scalar(select(func.count()).select_from(ReadProgress).where(
         ReadProgress.user_id == user.id, ReadProgress.completed.is_(True), ReadProgress.comic_id.in_(ids))) or 0
@@ -94,7 +96,7 @@ def _item(db: Session, request: Request, user: User, comic: Comic, p: ReadProgre
 
 def _recent(db: Session, user: User, limit: int, *, in_progress: bool) -> list[tuple[Comic, ReadProgress]]:
     q = (select(Comic, ReadProgress).join(ReadProgress, ReadProgress.comic_id == Comic.id)
-         .where(ReadProgress.user_id == user.id, *_visible()))
+         .where(ReadProgress.user_id == user.id, *_visible(user)))
     if in_progress:
         q = q.where(ReadProgress.completed.is_(False))
     return list(db.execute(q.order_by(ReadProgress.updated_at.desc(), Comic.id.desc()).limit(limit)).all())
@@ -150,9 +152,9 @@ def _cover_response(comic: Comic, width: int | None, gray: bool, fmt: str) -> Re
     return Response(buf.getvalue(), media_type=media, headers={"Cache-Control": "private, max-age=300"})
 
 
-def _visible_comic(db: Session, comic_id: int) -> Comic:
-    comic = db.get(Comic, comic_id)
-    if comic is None or comic.missing or comic.trashed or (comic.library and not comic.library.enabled):
+def _visible_comic(db: Session, comic_id: int, user: User) -> Comic:
+    comic = db.scalar(select(Comic).where(Comic.id == comic_id, *_visible(user)))
+    if comic is None:
         raise HTTPException(404, "Comic not found")
     return comic
 
@@ -170,4 +172,4 @@ def current_cover(width: int | None = None, gray: bool = False, format: str = "j
 @router.get("/cover/{comic_id}")
 def comic_cover(comic_id: PathId, width: int | None = None, gray: bool = False, format: str = "jpeg",
                 key: str | None = None, db: Session = Depends(get_db), user: User = Depends(device_user)):
-    return _cover_response(_visible_comic(db, comic_id), width, gray, format)
+    return _cover_response(_visible_comic(db, comic_id, user), width, gray, format)
