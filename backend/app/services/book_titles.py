@@ -507,7 +507,11 @@ def scan_fix(db: Session, comic: Comic, file_name: str, values: dict, authors: l
     """The scanner's last step for a book (``scanner._read_book``): ``values`` (title, series_name, number as the file,
     its name and its sidecar gave them) get a real title (a slug or junk metadata title -> ``better_name``; the ". eBook.
     Pdf" tail out) and a cycle the title or file name shows (``evidence``: strong alone, weak when the library or the
-    Dump has the cycle already). Never a locked field. Returns the edition found."""
+    Dump has the cycle already). Never a locked field; a book whose rename the user took back (``declined``) keeps the
+    names it has. Returns the edition found."""
+    if comic.id and declined(db, comic.id):
+        values.update(title=comic.title, series_name=comic.series_name, number=comic.number)
+        return None
     stem = base_stem(file_name)
     title = values.get("title") if isinstance(values.get("title"), str) else None
     series = values.get("series_name") if isinstance(values.get("series_name"), str) else None
@@ -703,10 +707,13 @@ def owners_of(dump: list[tuple[Comic, OrganizeItem | None]]) -> set[int]:
     return {c.id for c, it in dump if {"series", "title"} & _edited(it) or "series_name" in locked_fields(c)}
 
 
-def declined(db: Session) -> set[int]:
-    """Books whose automatic rename the user took back (an undone ``BookRename``): no automatic
-    rename, no AI question and no proposal in the Admin list for them again."""
-    return set(db.scalars(select(BookRename.comic_id).where(BookRename.undone_at.is_not(None))))
+def declined(db: Session, comic_id: int | None = None) -> set[int]:
+    """Books whose automatic rename the user took back (an undone ``BookRename``): no automatic rename, not by the scanner
+    either, no AI question and no proposal in the Admin list for them again. Not a book added since that has the id of one
+    that is gone. ``comic_id``: only this one is asked about."""
+    query = select(BookRename.comic_id).join(Comic, Comic.id == BookRename.comic_id).where(
+        BookRename.undone_at.is_not(None), BookRename.created_at >= Comic.added_at)
+    return set(db.scalars(query if comic_id is None else query.where(Comic.id == comic_id)))
 
 
 # --- library: rename and undo ------------------------------------------------------------------------------------

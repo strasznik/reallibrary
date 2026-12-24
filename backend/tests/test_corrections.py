@@ -3,6 +3,7 @@ kinds, one per entity: the list, what is ticked, applying, refusing, undoing, th
 
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,12 +11,15 @@ from sqlalchemy import delete, select
 
 from app import jobs, settings_store
 from app.db import session_scope
-from app.models import (Audiobook, Comic, Correction, CorrectionRun, Job, Library, Series, Tag, User, VideoCourse)
-from app.services import audiobooks, correction_writes, corrections, library, sidecar, upgrades, videos
+from app.models import (Audiobook, Comic, Correction, CorrectionRun, Job, Library, Series, Tag, User, VideoCourse, utcnow)
+from app.services import audiobooks, book_titles, correction_writes, corrections, library, sidecar, upgrades, videos
 from app.services.corrections import Fix, Kind
 from tests.test_fast_accept import H, _admin_client
 from tests.test_file_safety_0_26 import _books_lib
 from tests.test_trash_and_dump import libs, make_cbz  # noqa: F401 (fixture)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import bookfiles  # noqa: E402
 
 URL = "/api/admin/corrections"
 APP = Path(__file__).resolve().parents[1] / "app"
@@ -240,6 +244,42 @@ def test_a_book_goes_through_the_book_names_tool(libs):  # noqa: F811
         assert library.locked_fields(book) == {"edition"}  # the user's own lock; the undo leaves none
         assert corrections.offer_again(db, [db.scalar(select(Correction.id).where(Correction.entity_id == bid))]) == 1
     assert _apply([r["id"] for r in _open()])["done"] == 1  # so it can be applied again
+
+
+def test_a_book_name_taken_back_stays_when_the_file_is_read_again(libs):  # noqa: F811
+    """The undo leaves no lock, and the scanner would read the same cycle out of the title once more."""
+    from app.services.scanner import process_file
+    from tests.test_trash_and_dump import import_file
+
+    title = "Qzharbour 02 - Qzstorm"
+    with session_scope() as db:
+        lib = _books_lib(db, libs)
+        book = import_file(db, bookfiles.make_epub(Path(lib.path) / f"{title}.epub", title, ["Jan Zorn"]))
+        assert (book.title, book.series_name, book.number) == ("Qzstorm", "Qzharbour", "2")
+        book.title = book.series_name = title  # as an older version stored it
+        book.number = book.number_value = None
+        library.assign_series(db, book, lib)
+        library.save_sidecar(db, book)
+        bid = book.id
+    _kind([Fix("comic", bid, title, {"title": title, "series_name": title, "number": None},
+               {"title": "Qzstorm", "series_name": "Qzharbour", "number": "2"}, "")])
+    done = _all_of()
+
+    def read_again() -> tuple:
+        with session_scope() as db:
+            book = db.get(Comic, bid)
+            path = Path(book.path)
+            path.write_bytes(path.read_bytes() + b"\n")
+            process_file(db, book.library, path, path.stat())
+            return book.title, book.series_name, book.number, library.locked_fields(book)
+
+    assert read_again() == ("Qzstorm", "Qzharbour", "2", set())
+    assert _undo(done["run_id"])["done"] == 1
+    assert read_again() == (title, title, None, set())
+    with session_scope() as db:  # another book under the id of one that is gone was never renamed
+        assert book_titles.declined(db, bid) == {bid} <= book_titles.declined(db)
+        db.get(Comic, bid).added_at = utcnow()
+        assert bid not in book_titles.declined(db) | book_titles.declined(db, bid)
 
 
 def test_a_series_name_takes_its_key_and_its_comics_along(libs):  # noqa: F811
