@@ -28,7 +28,7 @@ from ..models import Comic, ReadProgress, User
 from ..security import current_user_optional
 from ..services import pages
 from ..services.library import disabled_library_ids
-from .opds import _comic_title, _user_for_key, opds_user
+from . import opds
 
 router = APIRouter(prefix="/api/now-reading", tags=["now-reading"])
 
@@ -39,12 +39,8 @@ def device_user(request: Request, key: str | None = None, db: Session = Depends(
                 session_user: User | None = Depends(current_user_optional)) -> User:
     header = request.headers.get("authorization", "")
     bearer = header[7:].strip() if header.lower().startswith("bearer ") else None
-    for candidate in (key, request.headers.get("x-api-key"), bearer):
-        if candidate:
-            user = _user_for_key(db, candidate)
-            if user:
-                return user
-    return opds_user(request, None, db, session_user)  # HTTP Basic with the key, or a browser session; else 401
+    # else HTTP Basic with the key, or a browser session; else 401
+    return opds.device_user(request, db, session_user, [key, request.headers.get("x-api-key"), bearer])
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -77,7 +73,7 @@ def _item(db: Session, request: Request, user: User, comic: Comic, p: ReadProgre
         cover += f"?key={key}"
     return {
         "id": comic.id,
-        "title": _comic_title(shown),
+        "title": opds._comic_title(shown),
         "series": shown.series.name if shown.series else shown.series_name,
         "number": shown.number,
         "issue_title": shown.title,

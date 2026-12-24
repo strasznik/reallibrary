@@ -378,7 +378,9 @@ Reading and devices:
   may limit file types); `/odps*` redirects. `api/kosync.py` + `services/kosync.py` - KOReader sync server;
   `api/crosspoint.py` + `services/crosspoint.py` - the CrossPoint Sync API (progress per device, bookmarks,
   clippings, stats). A "home network only" short device password works only from private addresses
-  (`services/client_ip.is_lan`), with throttling.
+  (`services/client_ip.is_lan`), with the user's name (`opds.lan_key_user`); its row is never found as a key.
+  Wrong passwords and wrong keys, in the address or a header, count per address (`client_ip.throttle`); a generated
+  key is looked up before that, so a device with a right one is never refused for another's mistakes.
 - `api/now_reading.py` - read-only "now reading" API for home displays (DB + stored covers only;
   [NOW_READING.md](NOW_READING.md)).
 - `api/mcp.py` + `services/mcp_tools.py` - the MCP endpoint for AI clients (`POST /mcp`, off by default: setting

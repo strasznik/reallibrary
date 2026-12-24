@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app import settings_store
+from app.api.opds import hash_key
 from app.db import session_scope
 from app.models import ApiKey, Library
 from app.services import client_ip
@@ -159,3 +160,52 @@ def test_wrong_passwords_are_slowed_down(libs):  # noqa: F811
         res = client.get("/kosync/users/auth", headers={"x-auth-user": "nobody", "x-auth-key": "0" * 32})
         assert res.status_code == 429 and res.json()["code"] == 2001
         assert client.get("/opds/", auth=("nobody", "x")).status_code == 429
+
+
+def test_the_row_of_a_home_network_password_is_never_found_as_a_key(libs):  # noqa: F811
+    """It counts with the user's name and at home only (``lan_key_user``), whatever text would lead to it."""
+    from app.main import app
+
+    uid = _user("v070-row", "row-pass-123")
+    with session_scope() as db:
+        db.add(ApiKey(user_id=uid, name="V070 row", key_hash=hash_key("row-of-a-password"), prefix="LAN", lan_only=True))
+    for address in (LAN, WAN):
+        with TestClient(app, client=address) as client:
+            assert client.get("/opds/key/row-of-a-password/").status_code == 401
+            assert client.get("/opds/", auth=("v070-row", "row-of-a-password")).status_code == 401
+            assert client.get("/api/now-reading?key=row-of-a-password").status_code == 401
+            assert client.get("/api/now-reading", headers={"X-Api-Key": "row-of-a-password"}).status_code == 401
+            assert client.get("/api/now-reading", headers={"Authorization": "Bearer row-of-a-password"}
+                              ).status_code == 401
+
+
+@pytest.mark.parametrize("ask", [
+    lambda c, key: c.get(f"/opds/key/{key}/"),
+    lambda c, key: c.get(f"/api/now-reading?key={key}"),
+    lambda c, key: c.get("/api/now-reading", headers={"X-Api-Key": key}),
+])
+def test_wrong_keys_in_the_address_count_like_wrong_passwords(libs, ask):  # noqa: F811
+    from app.main import app
+
+    _user("v070-slow", "slow-pass-123")
+    with TestClient(app, client=LAN) as client:
+        _signed_in(client, "v070-slow", "slow-pass-123")
+        key = client.post("/api/keys", json={"name": "tablet"}, headers=H).json()["key"]
+        client.post("/api/keys", json={"name": "reader", "lan_only": True, "password": "4711"}, headers=H)
+        for _ in range(client_ip.Throttle.LIMIT + 1):  # a page opened in the signed-in browser is no guess
+            assert ask(client, "wrong").status_code == 200
+    md5 = hashlib.md5(key.encode()).hexdigest()
+    with TestClient(app, client=LAN) as client:
+        for _ in range(client_ip.Throttle.LIMIT):
+            assert ask(client, "wrong").status_code == 401
+        assert ask(client, "wrong").status_code == 429
+        assert client.get("/opds/", auth=("v070-slow", "4711")).status_code == 429
+        assert client.get("/kosync/users/auth", headers={
+            "x-auth-user": "v070-slow", "x-auth-key": hashlib.md5(b"4711").hexdigest()}).status_code == 429
+        # a device with its generated key goes on: nobody guesses one
+        assert ask(client, key).status_code == 200
+        assert client.get("/opds/", auth=("v070-slow", key)).status_code == 200
+        assert client.get("/kosync/users/auth", headers={"x-auth-user": "v070-slow", "x-auth-key": md5}
+                          ).status_code == 200
+    with TestClient(app, client=("192.168.1.141", 1)) as other:  # another address is not concerned
+        assert other.get("/opds/", auth=("v070-slow", "4711")).status_code == 200

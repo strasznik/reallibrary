@@ -21,7 +21,7 @@ from app.api.opds import hash_key, lan_hash
 from app.db import session_scope
 from app.main import app
 from app.models import ApiKey, Comic, Library, OrganizeItem, ReadProgress, User
-from app.services import data_version, mcp_tools, sidecar
+from app.services import client_ip, data_version, mcp_tools, sidecar
 from app.services.library import assign_series, lock
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
 from tests.test_v0_44_runs import _comics_lib
@@ -53,8 +53,6 @@ def _close_ui_clients():
 
 @pytest.fixture(autouse=True)
 def _fresh_key_throttle():
-    from app.services import client_ip
-
     client_ip.throttle.clear()
     yield
     client_ip.throttle.clear()
@@ -146,8 +144,9 @@ def test_keys_and_guards(libs, mcp_on, caplog):  # noqa: F811
             res = rpc(client, None, "tools/list")
             assert res.status_code == 401 and res.headers["www-authenticate"].startswith("Bearer")
             assert rpc(client, "rc_mcp_nonsense", "tools/list").status_code == 401
-            for refused in (opds, lan, typed):
+            for refused in (opds, typed):
                 assert rpc(client, refused, "tools/list").status_code == 403
+            assert rpc(client, lan, "tools/list").status_code == 401  # a home-network password is no key at all
         assert "not an MCP key" in caplog.text and "without a key" in caplog.text
         assert "rc_mcp_nonsense" not in caplog.text  # never the key itself, only its first characters
         # only the Bearer header signs in: no ?key=, no Basic, no browser session
@@ -162,6 +161,15 @@ def test_keys_and_guards(libs, mcp_on, caplog):  # noqa: F811
         assert rpc(client, good, "tools/list").status_code == 200  # no Origin: a command-line client
         # the endpoint is not under /api/: no X-Requested-With needed, and none helps a request without a key
         assert rpc(client, None, "tools/list", headers=H).status_code == 401
+
+
+def test_wrong_keys_are_refused_for_a_while_and_a_right_one_never(libs, mcp_on):  # noqa: F811
+    good = _key("mcp-slow")
+    with TestClient(app, client=("192.168.1.90", 1)) as client:
+        for _ in range(client_ip.Throttle.LIMIT):
+            assert rpc(client, "rc_mcp_nonsense", "tools/list").status_code == 401
+        assert rpc(client, "rc_mcp_nonsense", "tools/list").status_code == 429
+        assert rpc(client, good, "tools/list").status_code == 200
 
 
 def test_an_mcp_key_never_opens_the_reading_app_endpoints(libs, mcp_on):  # noqa: F811

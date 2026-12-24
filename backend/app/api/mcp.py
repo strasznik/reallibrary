@@ -128,19 +128,17 @@ def _key_user(request: Request, db: Session) -> tuple[ApiKey, User]:
         log.warning("MCP: a request without a key from %s refused", client_ip(request))
         raise McpRefused(401, "An MCP key is required (Authorization: Bearer <key>)",
                          {"WWW-Authenticate": 'Bearer realm="RealLibrary MCP"'})
-    if throttle.blocked(request):
-        raise McpRefused(429, "Too many wrong keys; try again in a few minutes")
     secret = header[7:].strip()
-    row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(secret)))
+    row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(secret), ApiKey.lan_only.is_not(True)))
     if row is None:
+        if throttle.blocked(request):  # after the lookup: a right key works whatever others at this address do
+            raise McpRefused(429, "Too many wrong keys; try again in a few minutes")
         throttle.failed(request)
         log.warning("MCP: an unknown key (%s...) from %s refused", secret[:6], client_ip(request))
         raise McpRefused(401, "Unknown key", {"WWW-Authenticate": 'Bearer realm="RealLibrary MCP", error="invalid_token"'})
     why = None
     if (row.scope or KEY_SCOPE_OPDS) != KEY_SCOPE_MCP:
         why = "a reading-app key"
-    elif row.lan_only:
-        why = "a home-network password"
     elif row.formats:
         why = "a key limited to some file types"
     if why:

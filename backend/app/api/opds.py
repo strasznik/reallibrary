@@ -64,7 +64,8 @@ def hash_key(key: str) -> str:
 
 
 def lan_hash(user_id: int, password: str) -> str:
-    """0.70: a LAN-only password is stored per user (two users may pick the same short one)."""
+    """0.70: a LAN-only password is stored per user (two users may pick the same short one). Its row is found by
+    ``lan_key_user`` only: ``_user_for_key`` leaves these rows out."""
     return hashlib.sha256(f"lan:{user_id}:{password}".encode()).hexdigest()
 
 
@@ -99,7 +100,10 @@ def lan_key_user(db: Session, username: str, password: str, request: Request) ->
 
 
 def _user_for_key(db: Session, key: str, request: Request | None = None) -> User | None:
-    row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(key.strip()), reading_app_key()))
+    """The user of a generated key. Never of a home-network password: that one counts with the user's name, from a
+    private address (``lan_key_user``)."""
+    row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(key.strip()), ApiKey.lan_only.is_not(True),
+                                         reading_app_key()))
     if row is None:
         return None
     if request is not None:  # a key for an e-paper reader opens only the file types it reads (".epub")
@@ -112,19 +116,28 @@ def _user_for_key(db: Session, key: str, request: Request | None = None) -> User
     return bind_user(db, row.user)
 
 
-def opds_user(request: Request, key: str | None = None, db: Session = Depends(get_db),
-              session_user: User | None = Depends(current_user_optional)) -> User:
-    request.state.opds_exts = None
-    if key:
-        user = _user_for_key(db, key, request)
-        if user:
-            return user
+TOO_MANY_WRONG = "Too many wrong passwords; try again in a few minutes"
+
+
+def device_user(request: Request, db: Session, session_user: User | None, keys: list[str | None]) -> User:
+    """The user of a reading app's request: a generated key (one of ``keys``: from the address or a header, or the
+    password of HTTP Basic), a home-network password (HTTP Basic), or the browser's session.
+
+    0.70: an address with repeated wrong passwords or keys is refused for a while (services/client_ip.py). A
+    generated key is looked up before that: it cannot be guessed, so a device that has one is never refused for the
+    mistakes of another one behind the same address."""
     from ..services.client_ip import throttle
 
+    request.state.opds_exts = None
+    wrong = False
+    for key in keys:
+        if key:
+            user = _user_for_key(db, key, request)
+            if user:
+                return user
+            wrong = True
     header = request.headers.get("authorization", "")
     if header.lower().startswith("basic "):
-        if throttle.blocked(request):  # 0.70: repeated wrong passwords from this address
-            raise HTTPException(429, "Too many wrong passwords; try again in a few minutes")
         try:
             username, _, password = base64.b64decode(header[6:]).decode().partition(":")
         except (ValueError, UnicodeDecodeError):
@@ -132,14 +145,24 @@ def opds_user(request: Request, key: str | None = None, db: Session = Depends(ge
         user = _user_for_key(db, password, request)
         if user and (not username or username.lower() == user.username.lower()):
             return user
+        if throttle.blocked(request):
+            raise HTTPException(429, TOO_MANY_WRONG)
         user = lan_key_user(db, username, password, request)  # 0.70: a short password, home network only
         if user:
             return user
-        if password and not session_user:
-            throttle.failed(request)
+        wrong = wrong or bool(password)
     if session_user:  # opened in a logged-in browser
         return bind_user(db, session_user)
+    if wrong:
+        if throttle.blocked(request):
+            raise HTTPException(429, TOO_MANY_WRONG)
+        throttle.failed(request)
     raise HTTPException(401, "API key required", headers={"WWW-Authenticate": f'Basic realm="{APP_NAME} OPDS"'})
+
+
+def opds_user(request: Request, key: str | None = None, db: Session = Depends(get_db),
+              session_user: User | None = Depends(current_user_optional)) -> User:
+    return device_user(request, db, session_user, [key])
 
 
 def base(key: str | None) -> str:
