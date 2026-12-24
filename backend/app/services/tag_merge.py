@@ -6,7 +6,8 @@
 * ``tag_cleanup`` job (AI lane): the library's tag names, one kind after the other (``AI_KINDS``) and ordered so
   look-alikes sit next to each other, go to the AI in batches of ``BATCH``; the groups it finds are checked (names from
   the batch only, never an ignored tag, a name in one group only) and stored as ``TagMergeProposal`` rows of that kind
-  for an admin (Admin -> Updates). No comic changes here.
+  for an admin (Admin -> Updates). No comic changes here. A group the user rejected, or merged and undid, is not
+  offered again while the AI finds the same names (``decided_groups``); with a name more or less it is another group.
 * ``merge``: the admin's "Merge" (with the target name they may have edited): every comic carrying a member tag
   gets the target instead, the member tags go, sidecars are rewritten after the commit and the comics queued for
   ComicInfo.xml (``jobs.queue_comicinfo``, which writes only when an admin switched it on), exactly like a tag
@@ -479,10 +480,11 @@ def ask(settings: dict, batch: list[tuple[str, int]]) -> dict:
     return _ask(settings, prompt, None, SYSTEM, SCHEMA)
 
 
-def clean_groups(db: Session, data: dict, batch: list[tuple[str, int]], taken: set[str]) -> list[dict]:
+def clean_groups(db: Session, data: dict, batch: list[tuple[str, int]], taken: set[str],
+                 decided: list[tuple[str, set[str]]] = ()) -> list[dict]:
     """Groups the app may offer: members from this batch only (matched by tag key, shown as the list writes
     them), at least two different tags, no ignored name, no name already in another proposal (``taken``: keys,
-    updated here)."""
+    updated here), not a group the user decided against (``decided``: ``decided_groups``)."""
     from .library import split_cv_id
 
     known = {tag_key(n): n for n, _ in batch}
@@ -506,6 +508,9 @@ def clean_groups(db: Session, data: dict, batch: list[tuple[str, int]], taken: s
             continue
         if tkey not in known and len(names) < 2:
             continue  # a new name for one tag would be a rename, not a merge
+        tags = keys & known.keys()  # another new name for the same tags is the same question
+        if any(tags == others | ({kept} & known.keys()) for kept, others in decided):
+            continue
         taken |= keys
         reason = group.get("reason")
         out.append({"target": known.get(tkey, target), "members": members,
@@ -548,6 +553,14 @@ def pending_keys(db: Session) -> dict[str, set[str]]:
     return keys
 
 
+def decided_groups(db: Session) -> dict[str, list[tuple[str, set[str]]]]:
+    """kind -> the groups the user rejected, or merged and undid: (target, members) as ``tag_key``."""
+    groups: dict[str, list[tuple[str, set[str]]]] = defaultdict(list)
+    for p in db.scalars(select(TagMergeProposal).where(TagMergeProposal.status.in_(("rejected", "undone")))):
+        groups[p.kind].append((tag_key(p.target), {tag_key(n) for n in json.loads(p.members_json)}))
+    return groups
+
+
 def run_cleanup(db: Session, ctx, provider: str | None, lang: str | None) -> str:
     """The ``tag_cleanup`` job: one AI call per batch (provider chain with fallback, usage recorded), proposals
     committed per batch; no comic changes."""
@@ -560,7 +573,7 @@ def run_cleanup(db: Session, ctx, provider: str | None, lang: str | None) -> str
     db.commit()
     chain = ProviderChain(settings_store.provider_chain(db, provider, lang))
     batch_id = f"job-{getattr(ctx, 'job_id', '')}"
-    taken = pending_keys(db)
+    taken, decided = pending_keys(db), decided_groups(db)
     failed = 0
     ctx.update(total=len(parts), progress=0)
     for i, (kind, part) in enumerate(parts):
@@ -581,7 +594,7 @@ def run_cleanup(db: Session, ctx, provider: str | None, lang: str | None) -> str
             if chain.stopped:
                 return f"{chain.stop_message(exc)} (found {found} groups){chain.summary()}"
             continue
-        for group in clean_groups(db, data, part, taken[kind]):
+        for group in clean_groups(db, data, part, taken[kind], decided[kind]):
             db.add(TagMergeProposal(batch=batch_id, kind=kind, target=group["target"],
                                     members_json=json.dumps(group["members"], ensure_ascii=False),
                                     notes=group["notes"], source=f"ai:{settings.get('_provider_id')}"))
