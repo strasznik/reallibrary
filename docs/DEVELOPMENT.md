@@ -154,6 +154,17 @@ files together and prefer adding a type to renaming one.
 Collection"). A line belongs there when its books regularly pass 450 pages and are sold as paperbacks; leave out words
 that ordinary series names use.
 
+### Names of people
+
+`given_names.json`, `author_words.json` and `junk_titles.json` help to read the authors and titles of books
+(`services/person_names.py`, `services/book_readings.py`). `given_names.json` holds given names in general use, with two
+marks: `surnames` (the word is a common family name too: "Thomas"; it never turns a name round) and `words` (an ordinary
+word too: "Hope"; it is no person inside a title). Add names of a language the list covers poorly, never a person.
+`author_words.json` holds the words around names (placeholders such as "Unknown author", computer accounts, collectives,
+degrees), `junk_titles.json` the titles programs write into files. They have no overlay: a wrong author is corrected on
+the book itself. Add a row to the tables of `tests/test_person_names.py` or `tests/test_book_readings.py` for what a new
+word should and should not change.
+
 ### Magazine titles
 
 `magazine_titles.json` holds the periodicals the Dump knows (`services/magazines.py`). A title there needs an issue
@@ -356,7 +367,8 @@ These are the rules the app is built around. A change that breaks one needs a ve
   the `proposals` table; Admin → Updates lists them and only "Apply" writes them. AI endpoints only return suggestions;
   the UI applies ticked fields. One deliberate exception, the maintainer's decision of 1.7: an AI client connected through MCP
   (below, "AI never applies anything by itself") applies its changes directly.
-- **Files first, ComicVine second.** Metadata priority, low to high: folders → file name → ComicInfo.xml → sidecar →
+- **Files first, ComicVine second.** Metadata priority, low to high: folders → file name → ComicInfo.xml (a book: its
+  own metadata, then the `metadata.opf` beside it) → sidecar →
   ComicVine → manual edits. Fields edited by hand are locked (`locked_fields_json`) and never overwritten. Automatic
   "ComicVine first" matches replace file-derived series, number, title, dates, publisher and summary only with the
   `cv_overwrite` consent (default off: fill blanks only, `apply_cv(..., overwrite=False)`); a match the user picks by
