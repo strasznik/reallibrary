@@ -280,6 +280,69 @@ def test_the_record_of_another_book_is_not_taken(folder):
     assert book_opf.with_record(books.BookInfo(source="pdf"), folder / "cut" / f"{long[:34]} - Zq.pdf").title == long
 
 
+VOLUME_ONE = CYCLE.replace("Zqharbour Saga", "Zqharbour").replace("2.0", "1.0") \
+    + "<dc:description>Volume one.</dc:description>"
+
+
+@pytest.mark.parametrize("inside", [True, False])
+def test_the_record_of_volume_one_is_not_the_other_volumes(folder, inside):
+    """Volume 1 is called like the cycle, so every file name of the cycle's folder has its title."""
+    cycle = folder / "Zqbor Qadam" / "Zqharbour"
+    _opf(cycle, "Zqharbour", VOLUME_ONE)
+    titles = {"Zqharbour 01 - Zqharbour": "Zqharbour", "Zqharbour 02 - Zqstorm": "Zqstorm",
+              "Zqharbour Zqwinter - Zqbor Qadam": "Zqharbour Zqwinter"}
+    with session_scope() as db:
+        read = {}
+        for stem, title in titles.items():
+            path = bookfiles.make_epub(cycle / f"{stem}.epub", title, ["Zqbor Qadam"], description=f"About {title}") \
+                if inside else _scan(cycle / f"{stem}.pdf")
+            read[title] = import_file(db, path)
+        assert [c.meta_source == "opf" for c in read.values()] == [True, False, False]
+        one, two, three = (_reread(db, comic) for comic in read.values())
+        assert (one.title, one.number, one.isbn, one.summary) == ("Zqharbour", "1", "9788300000012", "Volume one.")
+        assert (two.title, two.number, two.isbn) == ("Zqstorm", "2", None)
+        assert (three.title, three.number, three.isbn) == ("Zqharbour Zqwinter", None, None)
+        assert [c.summary for c in (two, three)] == ([f"About {c.title}" for c in (two, three)] if inside else [None, None])
+
+
+Q = ["Zqbor Qadam"]
+ONE = books.BookInfo(title="Zqharbour", authors=Q, series="Zqharbour", series_index="1.0")
+LOOSE = books.BookInfo(title="Zqharbour", authors=Q)  # the library manager was not told the cycle
+ROOMS = books.BookInfo(title="Zqviet Rooms", authors=Q, series="Zqharbour Saga", series_index="2.0")
+
+
+@pytest.mark.parametrize("record,lies_in,stem,title,same", [
+    # a file without a title of its own
+    (ONE, "Zqharbour", "Zqharbour 1 - Zqbor Qadam", None, True),
+    (LOOSE, "Zqharbour", "Zqharbour 01 - Zqbor Qadam", None, True),
+    (ONE, "Zqharbour", "Zqharbour 2 - Zqbor Qadam", None, False),
+    (LOOSE, "Zqharbour", "Zqharbour 2 - Zqbor Qadam", None, False),
+    (ONE, "Zqharbour (1)", "Zqharbour - Zqbor Qadam", None, True), (LOOSE, "Zqharbour", "Zqharbour", None, True),
+    (ONE, "Zqbor Qadam", "02 - Zqstorm", None, False), (LOOSE, "Zqharbour", "Zqharbour Zqstorm - Zqbor Qadam", None, False),
+    (ONE, "Zqbor Qadam", "Zqbor Qadam - Zqharbour 2 - Zqstorm", None, False),
+    # with one: it says which book this is, whatever the file is called
+    (ONE, "Zqharbour", "1", "Zqharbour", True), (ONE, "Zqharbour", "scan of Zqharbour", "Zqstorm", False),
+    (ROOMS, "many", "Zqviet Rooms and more", "Zqviet Rooms and more", False),
+    # a book for itself, its file named by the library manager, by a shop or by hand; a title nobody gave it
+    (ROOMS, "Zqviet Rooms (12)", "Zqviet Rooms - Zqbor Qadam", "zqrooms final 2", True),
+    (ROOMS, "Zqviet Rooms (12)", "Zqviet Rooms - Zqbor Qadam", "Zqviet Rooms: A Novel", True),
+    (ROOMS, "Zqviet Rooms", "Zqbor Qadam - [Zqharbour Saga 02] - Zqviet Rooms (v5.0)", None, True),
+    (ROOMS, "many", "Zqviet Rooms (2010) corrected copy", None, True),
+    (ROOMS, "many", "Zqharbour Saga 03 - Zqviet Rooms", None, False),
+])
+def test_whose_record_it_is(record, lies_in, stem, title, same):
+    assert book_opf._same_book(record, books.BookInfo(title=title), Path("/books") / lies_in, stem) is same
+
+
+def test_volumes_named_and_titled_alike_are_told_apart_by_their_number():
+    for number, same in (("1", True), ("2", False)):
+        info = books.BookInfo(title="Zqharbour", series="Zqharbour", series_index=number)
+        assert book_opf._same_book(ONE, info, Path("/books/Zqharbour"), "Zqharbour - Zqbor Qadam") is same
+    # the number of a book with a title of its own may have been corrected in the library manager
+    info = books.BookInfo(title="Zqviet Rooms", series="Zqharbour Saga", series_index="3")
+    assert book_opf._same_book(ROOMS, info, Path("/books/x"), "Zqviet Rooms - Zqbor Qadam")
+
+
 @pytest.mark.parametrize("content", [
     b"", b"<package", b"<package/>", b"\x00" * 100,
     b'<!DOCTYPE x [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><package xmlns="http://www.idpf.org/2007/opf"><metadata/></package>',
