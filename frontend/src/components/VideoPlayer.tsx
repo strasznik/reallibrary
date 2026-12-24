@@ -4,7 +4,7 @@ import { api, sendOnLeave, type VideoDetail, type VideoLesson } from "../api";
 import { locale, t } from "../i18n";
 import { clock, cx } from "../util";
 import {
-  keyAction, neighbour, nextOffer, playable, resumeFrom, shownTitle, SPEEDS, stepSpeed, subtitleTrack,
+  keyAction, neighbour, nextOffer, playable, resumeFrom, lessonTitle, SPEEDS, stepSpeed, subtitleTrack,
   type ProgressAnswer, type SaveReason, type SentProgress,
 } from "../videoCourse";
 import { trackName } from "../videoYoutube"; // "YT auto" / "YT translation" on YouTube's tracks
@@ -247,7 +247,7 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
     const ms = navigator.mediaSession;
     if (!ms) return;
     try {
-      ms.metadata = new MediaMetadata({ title: shownTitle(lesson.title), artist: course.author ?? "", album: course.title,
+      ms.metadata = new MediaMetadata({ title: lessonTitle(lesson), artist: course.author ?? "", album: course.title,
                                         artwork: [{ src: course.cover_url, sizes: "480x720", type: "image/webp" }] });
       ms.setActionHandler("previoustrack", prev === null ? null : () => go(prev));
       ms.setActionHandler("nexttrack", next === null ? null : () => go(next));

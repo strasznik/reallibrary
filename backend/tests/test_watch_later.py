@@ -230,6 +230,8 @@ def test_video_addresses(url, expect):
     (VID, wl.BAD_LINK),
     ("https://www.youtube.com/watch?v=short", wl.BAD_LINK),
     ("https://vimeo.com/12345", wl.BAD_LINK),
+    ("https://www.youtube.com/embed/live_stream?channel=UCabcdefghijkl", wl.BAD_LINK),
+    ("https://www.youtube.com/embed/videoseries?list=PLabcdefghijkl", wl.PLAYLIST_REFUSED),  # no video's id
 ])
 def test_other_addresses_are_refused(url, reason):
     with pytest.raises(wl.WatchError) as exc:
@@ -570,6 +572,15 @@ def test_transcript_collapses_rolling_captions():
     srt = ("1\n00:00:01,000 --> 00:00:02,000\nhello there\n\n2\n00:00:02,000 --> 00:00:03,000\nhello there\nhow are\n\n"
            "3\n00:00:03,000 --> 00:00:04,000\nhow are you\n\n4\n00:00:04,000 --> 00:00:05,000\n<c>fine</c> thanks\n")
     assert wl.transcript(srt) == "hello there\nhow are you\nfine thanks"
+
+
+def test_transcript_keeps_spoken_numbers_and_leaves_out_what_is_not_spoken():
+    vtt = ("WEBVTT\nKind: captions\nLanguage: en\n\nNOTE made by hand\nin two lines\n\nSTYLE\n::cue { color: red }\n\n"
+           "intro\n00:01.000 --> 00:02.000 align:start\nIt was\n\n00:02.000 --> 00:03.000\n1984\nNOTE that well\n\n"
+           "7\n01:00:03.000 --> 01:00:04.000\nshe plays the piano\nno\n")
+    assert wl.transcript(vtt) == "It was\n1984\nNOTE that well\nshe plays the piano\nno"
+    srt = "\ufeff1\r\n00:00:01,000 --> 00:00:02,000\r\n42\r\n\r\n2\r\n00:00:02,000 --> 00:00:03,000\r\nwas the answer\r\n"
+    assert wl.transcript(srt) == "42\nwas the answer"
 
 
 def test_chunks_cover_the_whole_text():

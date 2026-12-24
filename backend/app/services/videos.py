@@ -5,39 +5,50 @@ A COURSE is one row of ``video_courses`` (never ``comics``):
 
 * a FOLDER ``<library>/<Author or platform>/<Course>/``: its CHAPTERS are the subfolders holding videos ("01 -
   Introduction"; videos lying directly in the course folder form one implicit chapter first), its LESSONS the video
-  files (MP4, M4V, WebM, MKV, AVI, MOV, FLV, MPG/MPEG, VOB, WMV, TS/M2TS/MTS, 3GP) in natural order. Subtitles next to a lesson (``<lesson>.srt``/``.vtt``, also
-  ``<lesson>.<lang>.srt``) belong to that lesson. Every other file is an ATTACHMENT: of the chapter it lies in (also in
-  the chapter's ``Attachments``/``Resources``/``Materials``/``Materiały``/``Extras`` folder), else of the course. A
+  files (MP4, M4V, WebM, MKV, AVI, MOV, FLV, MPG/MPEG, VOB, WMV, TS/M2TS/MTS, 3GP) in natural order. One folder that
+  only holds the chapters ("Course/Course/01 - ...") is no chapter. Subtitle files belong to the lesson their name fits
+  (services/video_sub_files.py). Every other file is an ATTACHMENT: of the chapter it lies in (also in the chapter's
+  ``Attachments``/``Resources``/``Materials``/``Materiały``/``Extras`` folder), else of the course; so are the videos of
+  such a folder and of "Exercise Files" or "Sample", and the sound of a lesson stored beside it under its name. A
   picture called cover/poster/folder in the course folder is its cover;
 * ONE loose video at the top of the library or of Dump/Videos (or next to course folders): a one-lesson course.
 
-Which folder is the course (``_walk``): a folder with videos of its own is a course, its video subfolders its
-chapters; a folder whose video subfolders all hold videos directly (no deeper course structure) is a course of
-chapters when it lies two levels down (Author/Course), when its subfolders are named like chapters ("01 - ...",
-"Section 2", "Moduł 3") or when it has an attachments folder; else (``Videos/<Author>/``) every subfolder is a course
-of its own. In Dump/Videos there is no guessing: every top-level folder is exactly one course (its
-video subfolders its chapters, "Example Academy/{Docker, Kubernetes}" included: the accepted trade-off), a loose
-video at its top a one-lesson course; the author comes from the folder name ("[Platform] Course", "Course - Author",
-"Author - Course", ``dump_name_hints``) or stays empty for the user. Every video ends up in exactly one course, and a folder course owns everything below it (the whole folder
-moves on accept / trash), so a course never shares its folder with another one.
+Which folder is the course (``_walk``): the folder of a course the user accepted, edited, watched or listed is always
+exactly that one course, and a folder around it never is one (``video_anchors``); else a folder with videos of its own
+is a course, its video subfolders its chapters; a folder whose video subfolders all hold videos directly (no deeper
+course structure), or are named like chapters ("01 - ...", "Section 2", "Moduł 3": ``video_names.are_chapters``), is a
+course of chapters when it lies two levels down (Author/Course), when the subfolders are named like chapters or when it
+has an attachments folder; else (``Videos/<Author>/``) every subfolder is a course of its own. The folder of a course
+platform is an author, its numbered folders courses. In Dump/Videos there is no guessing: every top-level folder is
+exactly one course (its video subfolders its chapters, "Example Academy/{Docker, Kubernetes}" included: the accepted
+trade-off), a loose video at its top a one-lesson course; author and title come from the folder name
+(``video_names.dump_name_hints``), the author stays empty for the user when the name does not say who it is. Every
+video ends up in exactly one course, and a folder course owns everything below it (the whole folder moves on accept /
+trash), so a course never shares its folder with another one. An attachments folder is one only beside lessons: at the
+top of the library, or when it holds the only videos, it is a folder like any other. A top-level folder that cannot be
+read never stops the scan.
+
+What is derived from the names (lesson titles, their order, chapters: services/video_names.py) follows the rules of
+this version: a course read under older ones (``read_rules`` < ``READ_RULES``) is read once more by the next scan. The
+title and author of a course in the library stay as they are stored.
 
 Intake: ``Dump/Videos`` (any case, also "Video", "Filmy"); nothing moves until the user accepts, which moves the
 whole course folder to ``Videos/<Author>/<Course>`` (``audiobooks.move_folder``: name claimed by the move itself, a
 journal until the commit, " (n)" when taken).
 
 Disk budget: scans are directory listings + ``stat`` only; a lesson's length is read from its container header
-(``media_duration``: the MP4/MOV ``mvhd`` box found by seeking from box header to box header, the WebM/MKV Segment
-Info within the first 256 KB, the AVI main header, the FLV ``onMetaData`` duration, the WMV/ASF File Properties; for
-MPEG program and transport streams, which have none, ``ffprobe``) only when the file is new or changed; never a whole
-file. Covers:
-a picture of the course folder (always wins), else a frame of the first lesson or the placeholder
-drawn from the title, as the admin default or the course's Edit dialog says; lessons get frame thumbnails too. The
-frames are never grabbed by a scan: ``read_into`` only notes what is missing (``video_thumbs.note_read``) and the scan
+(``media_duration``, by the file's content, not its name: the MP4/MOV ``mvhd`` box found by seeking from box header to
+box header, the WebM/MKV Segment Info within the first 256 KB, the AVI main header, the FLV ``onMetaData`` duration, the
+WMV/ASF File Properties; for MPEG program and transport streams and a fragmented MP4, which have none, ``ffprobe``) only
+when the file is new or changed; never a whole file. Covers: a picture of the course folder (always wins), else a
+frame of the first lesson or the placeholder drawn from the title, as the admin default or the course's Edit dialog
+says; lessons get frame thumbnails too. The frames are never grabbed by a scan: ``read_into`` only notes what is missing (``video_thumbs.note_read``) and the scan
 queues ONE background job on the media lane (services/video_thumbs.py, ffmpeg reading a few seconds per lesson).
 """
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -46,7 +57,8 @@ import re
 import shutil
 import struct
 import time
-from collections.abc import Callable, Iterable
+import unicodedata
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -55,7 +67,8 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_VIDEO, Library, TrashItem, VideoCourse, VideoLesson, VideoProgress, utcnow, LIBRARY_IN_PLACE
-from . import audiobooks
+from . import audiobooks, video_names, video_sub_files
+from .video_names import clean_name, dump_name_hints  # noqa: F401 - clean_name: the podcasts read their names with it
 
 log = logging.getLogger(__name__)
 
@@ -93,10 +106,8 @@ LOCKABLE = ("title", "author", "description")
 MAX_DEPTH = 12  # folder levels below a root that are looked at (a loop of bind mounts must not run forever)
 MAX_ATTACHMENTS = 2000  # per course (a code folder of 50,000 files is listed as its first 2,000)
 JUNK = frozenset({"thumbs.db", "desktop.ini", ".ds_store"})
-# a subfolder named like a chapter: "01 - Intro", "1. Intro", "Section 2", "Moduł 3", "Week 4", "Part 5", ...
-CHAPTER_NAME = re.compile(
-    r"^\s*(?:\d{1,3}(?:\D|$)|(?:section|chapter|module|part|week|day|lesson|unit|lecture|rozdzia[łl]|modu[łl]|"
-    r"lekcja|cz[eę][sś][cć]|sekcja|tydzie[ńn]|dzie[ńn])\s*[-_.]?\s*\d)", re.I)
+# the rules a course is read with: raised when names or files are read differently (see the module's docstring)
+READ_RULES = 1
 
 # attachments a browser shows in a new tab (everything else downloads); HTML and SVG under a sandbox policy
 VIEW_MIME = {".pdf": "application/pdf", ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8",
@@ -141,7 +152,12 @@ def mime_of(name: str | Path) -> str:
 
 
 def is_attach_dir(name: str) -> bool:
-    return name.strip().lower() in ATTACH_DIRS
+    return unicodedata.normalize("NFC", name).strip().lower() in ATTACH_DIRS
+
+
+def is_extras_dir(name: str) -> bool:
+    """A folder beside the lessons whose videos are no lessons: attachments, exercise files, samples."""
+    return is_attach_dir(name) or video_names.fold(name).strip().replace("_", " ") in video_names.words().extras_folders
 
 
 # --- where courses live ----------------------------------------------------------------------------------------
@@ -200,7 +216,8 @@ class Node:
     attach: list[Node] = field(default_factory=list)  # attachments folders
 
 
-def _node(folder: Path, depth: int = 0, *, attach: bool = False) -> Node:
+def _node(folder: Path, depth: int = 0, *, attach: bool = False, top: bool = False) -> Node:
+    """``folder`` and all below it; ``top``: the library's own folder, where "Resources" is no attachments folder."""
     node = Node(folder)
     try:
         with os.scandir(folder) as it:
@@ -217,8 +234,8 @@ def _node(folder: Path, depth: int = 0, *, attach: bool = False) -> Node:
             if entry.is_dir(follow_symlinks=False):
                 if depth >= MAX_DEPTH:
                     continue
-                child = _node(Path(entry.path), depth + 1, attach=attach or is_attach_dir(entry.name))
-                (node.attach if (attach or is_attach_dir(entry.name)) else node.dirs).append(child)
+                extras = attach or (not top and is_extras_dir(entry.name))
+                (node.attach if extras else node.dirs).append(_node(Path(entry.path), depth + 1, attach=extras))
             elif entry.is_file(follow_symlinks=False):
                 item = (Path(entry.path), entry.stat())
                 (node.videos if (not attach and ext_of(entry.name) in LESSON_EXTS) else node.files).append(item)
@@ -258,10 +275,39 @@ def _flat(node: Node) -> bool:
     return bool(node.videos) and not any(_any_video(d) for d in node.dirs)
 
 
-def _natural(text: str) -> list:
-    from .filename_parser import natural_key
+def _promote(node: Node) -> bool:
+    """A folder whose only videos lie in attachments folders ("Course/Materials/1.mp4"): they are its lessons. True
+    when an attachments folder directly in it was one of them."""
+    if _any_video(node):
+        return False
+    content = [d for d in node.attach if _as_content(d)]
+    node.attach = [d for d in node.attach if d not in content]
+    for d in node.dirs:
+        _promote(d)
+    node.dirs += content
+    return bool(content)
 
-    return natural_key(text)
+
+def _wraps(node: Node) -> bool:
+    """A folder with nothing but a folder of its own name or one called "Videos" for the lessons or the chapters."""
+    inner = [d for d in node.dirs if _any_video(d)]
+    if node.videos or len(inner) != 1:
+        return False
+    name = inner[0].path.name
+    return (video_names.fold(name) == video_names.fold(node.path.name) or name.lower() in DUMP_FOLDERS) \
+        and (_flat(inner[0]) or video_names.are_chapters([d.path.name for d in inner[0].dirs if _any_video(d)]))
+
+
+def _as_content(node: Node) -> bool:
+    """An attachments folder read as a folder of lessons, when it holds a video (not only sound)."""
+    if not any(ext_of(p) in VIDEO_EXTS for p, _st in node.files):
+        inner = [d for d in list(node.attach) if _as_content(d)]
+        node.dirs += inner
+        node.attach = [d for d in node.attach if d not in inner]
+        return bool(inner)
+    node.videos = [x for x in node.files if ext_of(x[0]) in LESSON_EXTS]
+    node.files = [x for x in node.files if ext_of(x[0]) not in LESSON_EXTS]
+    return True
 
 
 @dataclass
@@ -305,21 +351,6 @@ def _videos_below(node: Node) -> list[Stat]:
     return out
 
 
-def _subtitles_for(video: Path, files: Iterable[Stat]) -> list[tuple[Path, str]]:
-    """``<stem>.srt``/``.vtt`` and ``<stem>.<lang>.srt``/``.vtt`` in the video's folder."""
-    stem = video.stem.lower()
-    out = []
-    for p, _st in files:
-        if p.parent != video.parent or ext_of(p) not in SUB_EXTS:
-            continue
-        name = p.name[: -len(p.suffix)]
-        if name.lower() == stem:
-            out.append((p, ""))
-        elif name.lower().startswith(stem + ".") and 0 < len(name) - len(stem) - 1 <= 16:
-            out.append((p, name[len(stem) + 1:]))
-    return sorted(out, key=lambda s: (s[1] != "", s[1].lower(), s[0].name))
-
-
 def _cover_of(node: Node) -> Stat | None:
     pics = [(p, st) for p, st in node.files if ext_of(p) in IMAGE_EXTS]
     for stem in COVER_STEMS:
@@ -329,30 +360,51 @@ def _cover_of(node: Node) -> Stat | None:
     return None
 
 
-def _single(video: Stat, siblings: list[Stat]) -> Course:
+def _single(video: Stat, videos: Iterable[Stat], siblings: Iterable[Stat]) -> Course:
+    """A loose video; ``videos`` and ``siblings`` = the videos and the other files of its folder."""
     p, st = video
     course = Course(p, False, chapters=[{"title": "", "folder": ""}])
-    course.lessons.append(Lesson(p, st, 0, _subtitles_for(p, siblings)))
+    subs = video_sub_files.match([v for v, _ in videos], [f for f, _ in siblings if ext_of(f) in SUB_EXTS])
+    course.lessons.append(Lesson(p, st, 0, subs.get(p, [])))
     return course
+
+
+def _unwrap(node: Node) -> Node:
+    """The folder that holds the chapters: ``node``, or the one folder in it that only wraps them ("Course/Course/01
+    - ...", "Course/Videos/Module 1")."""
+    while not node.videos:
+        video_dirs = [d for d in node.dirs if _any_video(d)]
+        if len(video_dirs) != 1 or video_dirs[0].videos or video_names.are_chapters([video_dirs[0].path.name]):
+            break
+        node = video_dirs[0]
+    return node
 
 
 def _folder_course(node: Node) -> Course:
     course = Course(node.path, True)
     every = _all_files(node)
-    used: set[Path] = set()
-    chapter_dirs = sorted((d for d in node.dirs if _any_video(d)), key=lambda d: _natural(d.path.name))
+    base = _unwrap(node)
+    chapter_dirs = [d for d in base.dirs if _any_video(d)]
+    place = video_names.chapter_order([d.path.name for d in chapter_dirs])
+    chapter_dirs.sort(key=lambda d: place[d.path.name])
     groups: list[tuple[str, str, list[Stat], Node | None]] = []
-    if node.videos:
-        groups.append(("", "", list(node.videos), None))
+    if base.videos:
+        groups.append(("", "", list(base.videos), None))
     for d in chapter_dirs:
         groups.append((d.path.name, d.path.relative_to(node.path).as_posix(), _videos_below(d), d))
+    pictured = {(p.parent, p.stem.lower()) for _t, _f, videos, _d in groups for p, _st in videos if not is_audio(p)}
+    lessons: list[tuple[Stat, int]] = []
     for ci, (title, folder, videos, _d) in enumerate(groups):
-        course.chapters.append({"title": " ".join(title.replace("_", " ").split()), "folder": folder})
-        for p, st in sorted(videos, key=lambda v: _natural(v[0].relative_to(node.path).as_posix())):
-            subs = _subtitles_for(p, every)
-            used.add(p)
-            used.update(s for s, _ in subs)
-            course.lessons.append(Lesson(p, st, ci, subs))
+        course.chapters.append({"title": video_names.file_title(title), "folder": folder})
+        # the sound of a lesson, stored beside it under its name, is no lesson of its own
+        lessons += [(v, ci) for v in sorted(videos, key=lambda v: video_names.order_key(course.rel(v[0])))
+                    if not (is_audio(v[0]) and (v[0].parent, v[0].stem.lower()) in pictured)]
+    subs = video_sub_files.match([p for (p, _st), _ci in lessons], [p for p, _st in every if ext_of(p) in SUB_EXTS])
+    used: set[Path] = set()
+    for (p, st), ci in lessons:
+        course.lessons.append(Lesson(p, st, ci, subs.get(p, [])))
+        used.add(p)
+        used.update(s for s, _ in subs.get(p, []))
     course.cover = _cover_of(node)
     if course.cover is not None:
         used.add(course.cover[0])
@@ -361,60 +413,90 @@ def _folder_course(node: Node) -> Course:
         if d is not None:
             for p, _st in _all_files(d):
                 owner[p] = ci
-    attachments = []
-    for p, st in every:
-        if p in used:
-            continue
-        attachments.append((p, st, owner.get(p)))
-    attachments.sort(key=lambda a: (a[2] if a[2] is not None else -1, _natural(a[0].relative_to(node.path).as_posix())))
+    attachments = [(p, st, owner.get(p)) for p, st in every if p not in used]
+    attachments.sort(key=lambda a: (a[2] if a[2] is not None else -1, video_names.order_key(course.rel(a[0]))))
     if len(attachments) > MAX_ATTACHMENTS:
         attachments, course.truncated = attachments[:MAX_ATTACHMENTS], True
     course.attachments = attachments
     return course
 
 
-def _walk(node: Node, depth: int, out: list[Course], dump: bool = False) -> None:
-    if depth == 0:
-        for v in node.videos:
-            out.append(_single(v, node.files))
-        for d in node.dirs:
-            _walk(d, 1, out, dump)
-        return
-    if dump:  # in Dump/Videos every top-level folder is exactly one course (no author guessing)
-        if _any_video(node):
-            out.append(_folder_course(node))
-        return
+@dataclass(frozen=True)
+class _Known:
+    """Folders and files that are courses already (``video_anchors``), and every folder around them."""
+    paths: Collection[str] = frozenset()
+    around: Collection[str] = frozenset()
+
+
+def _holds_media(node: Node) -> bool:
+    return bool(node.videos) or any(ext_of(p) in VIDEO_EXTS for p, _st in node.files) \
+        or any(_holds_media(d) for d in node.dirs + node.attach)
+
+
+def _known_below(node: Node, paths: Collection[str]) -> _Known:
+    """The ``paths`` that are still on disk below ``node`` with a video in them, and the folders around those."""
+    found: set[str] = set()
+
+    def look(n: Node) -> None:
+        found.update(str(p) for p, _st in n.videos if str(p) in paths)
+        for d in n.dirs + n.attach:
+            if str(d.path) in paths and _holds_media(d):
+                found.add(str(d.path))
+            look(d)
+
+    if paths:
+        look(node)
+    return _Known(found, {str(p) for path in found for p in Path(path).parents})
+
+
+def _walk(node: Node, depth: int, out: list[Course], known: _Known) -> None:
+    """The courses of ``node``, a folder ``depth`` levels below the library."""
+    one = _promote(node) or _wraps(node)
     video_dirs = [d for d in node.dirs if _any_video(d)]
     if not node.videos and not video_dirs:
         return  # no video: not a course (an author folder of pictures, an attachments-only leftover)
-    nested = [d for d in video_dirs if not _flat(d)]
-    if node.videos:
-        if nested:  # a folder of courses with stray videos: each stray video is a course of its own
-            for v in node.videos:
-                out.append(_single(v, node.files))
-            for d in node.dirs:
-                _walk(d, depth + 1, out)
-            return
+    if str(node.path) in known.paths:
         out.append(_folder_course(node))
         return
-    if nested:
-        for d in node.dirs:
-            _walk(d, depth + 1, out)
-        return
-    numbered = sum(1 for d in video_dirs if CHAPTER_NAME.match(d.path.name))
-    if depth >= 2 or numbered * 2 >= len(video_dirs) or node.attach:
+    platform = video_names.platform(clean_name(node.path.name)) is not None
+    chapters = not platform and video_names.are_chapters([d.path.name for d in video_dirs])
+    nested = not chapters and any(not _flat(d) for d in video_dirs)
+    holds_known = str(node.path) in known.around
+    if not holds_known and (one or not nested and (node.videos or depth >= 2 or chapters
+                                                   or (node.attach and not platform))):
         out.append(_folder_course(node))
         return
-    for d in node.dirs:  # Videos/<Author>/: every subfolder is a course of its own
-        _walk(d, depth + 1, out)
+    # a folder of courses (Videos/<Author>/): every subfolder is a course of its own, and so is each stray video
+    for v in node.videos:
+        out.append(_single(v, node.videos, node.files))
+    for d in node.dirs + [d for d in node.attach if str(d.path) in known.paths and _as_content(d)]:
+        _walk(d, depth + 1, out, known)
 
 
-def discover(root: Path, *, dump: bool = False) -> list[Course]:
+def discover(root: Path, *, dump: bool = False, known: Collection[str] = (),
+             failed: list[Path] | None = None) -> list[Course]:
     """Every course under ``root`` (a video library or, ``dump``, a Dump/Videos folder: each top-level folder one
-    course, its video subfolders its chapters), path order."""
+    course, its video subfolders its chapters), path order. ``known``: paths that are courses already, each stays
+    exactly one. A top-level folder that raises is left out and named in ``failed``."""
     out: list[Course] = []
     if root.is_dir():
-        _walk(_node(root), 0, out, dump)
+        node = _node(root, top=True)
+        anchors = _known_below(node, known)
+        out += [_single(v, node.videos, node.files) for v in node.videos]
+        for d in node.dirs:
+            found: list[Course] = []
+            try:
+                if not dump:
+                    _walk(d, 1, found, anchors)
+                else:  # in Dump/Videos every top-level folder is exactly one course (no author guessing)
+                    _promote(d)
+                    found += [_folder_course(d)] if _any_video(d) else []
+            except Exception as exc:  # noqa: BLE001 - one odd folder never stops the scan of the others
+                log.warning("Video folder %s skipped: %s", d.path, exc)
+                if failed is not None:
+                    failed.append(d.path)
+                continue
+            out += found
     out.sort(key=lambda c: str(c.path))
     return out
 
@@ -435,10 +517,11 @@ def course_at(path: Path, is_folder: bool) -> Course | None:
                 siblings = [(Path(e.path), e.stat()) for e in it if e.is_file() and not _skip(e.name)]
         except OSError:
             pass
-        return _single((path, st), siblings)
+        return _single((path, st), [x for x in siblings if ext_of(x[0]) in LESSON_EXTS], siblings)
     if not path.is_dir():
         return None
     node = _node(path)
+    _promote(node)
     if not _any_video(node):
         return None
     return _folder_course(node)
@@ -617,7 +700,7 @@ def _asf_duration(data: bytes) -> float:
 
 
 def _ffprobe_duration(path: Path) -> float:
-    """The length ffprobe gives (MPEG streams have no header to read it from); 0.0 without ffprobe or on any error."""
+    """The length ffprobe gives (for a file whose header does not say it); 0.0 without ffprobe or on any error."""
     import shutil
     import subprocess
 
@@ -633,9 +716,32 @@ def _ffprobe_duration(path: Path) -> float:
         return 0.0
 
 
+_MP4_BOXES = frozenset({b"ftyp", b"styp", b"moov", b"mdat", b"free", b"skip", b"wide", b"pnot", b"uuid"})
+
+
+def _container(head: bytes) -> str:
+    """What a file is by its first bytes (a download may carry another type's name): "mp4", "ebml" (WebM, MKV),
+    "avi", "flv", "asf", "mpeg" (a program or transport stream), "" for anything else."""
+    if head[4:8] in _MP4_BOXES:
+        return "mp4"
+    if head.startswith(b"\x1a\x45\xdf\xa3"):
+        return "ebml"
+    if head.startswith(b"RIFF") and head[8:12] == b"AVI ":
+        return "avi"
+    if head.startswith(b"FLV"):
+        return "flv"
+    if head.startswith(_ASF_HEADER):
+        return "asf"
+    if head.startswith((b"\x00\x00\x01\xba", b"\x00\x00\x01\xb3")) \
+            or any(head[i:i + 1] == b"G" and head[i + size:i + size + 1] == b"G" for i, size in ((0, 188), (4, 192))):
+        return "mpeg"
+    return ""
+
+
 def media_duration(path: Path) -> float:
-    """Seconds of a video by its container header; 0.0 when it is not known (never an error). An audio lesson: the
-    audiobooks' tag reader (mutagen)."""
+    """Seconds of a video; 0.0 when it is not known (never an error). Read from the header its content has, whatever
+    the file is called; when a known container's header gives no length (MPEG streams, a fragmented MP4 whose ``mvhd``
+    is 0), ffprobe finds it. An audio lesson: the audiobooks' tag reader (mutagen)."""
     ext = ext_of(path)
     if ext in AUDIO_LESSON_EXTS:
         seconds = audiobooks.read_track(path).duration
@@ -644,80 +750,43 @@ def media_duration(path: Path) -> float:
         with open(path, "rb") as fh:
             size = os.fstat(fh.fileno()).st_size
             iostats.record("file_read")
-            if ext in (".mp4", ".m4v", ".mov", ".3gp"):
+            head = fh.read(8192)
+            kind = _container(head)
+            if kind == "mp4":
                 seconds = _mp4_duration(fh, size)
-            elif ext in (".webm", ".mkv"):
-                seconds = _ebml_duration(fh.read(256 * 1024))
-            elif ext == ".avi":
-                seconds = _avi_duration(fh.read(8192))
-            elif ext == ".flv":
-                seconds = _flv_duration(fh.read(8192))
-            elif ext == ".wmv":
-                seconds = _asf_duration(fh.read(64 * 1024))
-            elif ext in FFPROBE_LENGTH:
-                seconds = -1.0  # below, with the file closed
+            elif kind == "ebml":
+                seconds = _ebml_duration(head + fh.read(248 * 1024))
+            elif kind == "avi":
+                seconds = _avi_duration(head)
+            elif kind == "flv":
+                seconds = _flv_duration(head)
+            elif kind == "asf":
+                seconds = _asf_duration(head + fh.read(56 * 1024))
             else:
                 seconds = 0.0
     except (OSError, struct.error, ValueError) as exc:
         log.info("Cannot read the length of %s: %s", path, exc)
         return 0.0
-    if seconds < 0:
+    if seconds <= 0 and (kind or ext in FFPROBE_LENGTH):
         seconds = _ffprobe_duration(path)
     return round(seconds, 3) if 0 < seconds < 100 * 3600 else 0.0
 
 
 # --- names -------------------------------------------------------------------------------------------------------
 
-_TAGS = re.compile(r"\[[^\]]*\]|\{[^}]*\}")
+def known_authors(db: Session) -> video_names.Known:
+    """The authors the library has: evidence that a part of a Dump folder's name is one."""
+    from .audiobook_covers import known_people
+
+    authors = db.scalars(select(VideoCourse.author).join(Library, Library.id == VideoCourse.library_id)
+                         .where(Library.is_dump.is_(False), VideoCourse.author.is_not(None)).distinct())
+    return video_names.known_authors(authors, known_people(db))
 
 
-def clean_name(text: str) -> str:
-    """A folder or file name as a title: no "[FreeCourseSite.com]" tags, underscores; dots as spaces when the name
-    has no spaces ("Container.Mastery.2024"). Never empty when the name was not."""
-    raw = text.replace("_", " ")
-    if " " not in raw.strip() and raw.count(".") >= 2:
-        raw = raw.replace(".", " ")
-    out = re.sub(r"\s+", " ", _TAGS.sub(" ", raw)).strip(" -–.")
-    return out or re.sub(r"\s+", " ", raw).strip(" -–.") or text
-
-
-_PLATFORM = re.compile(r"^\s*\[([^\[\].]{2,40})\]\s*(.+)$")  # "[Platform] Course" (a "[site.com]" tag is noise)
-# words that make a side of "X - Y" a course title, never a person ("Container Mastery - Jan Example")
-_COURSE_WORDS = frozenset("""course courses tutorial tutorials bootcamp masterclass mastery complete guide training crash
-essentials fundamentals beginners beginner advanced zero hero edition part version introduction intro kurs kursu
-szkolenie podstawy od zera dla poradnik""".split())
-_NAME_WORD = re.compile(r"^[A-ZĄĆĘŁŃÓŚŹŻ][\w'.-]*$")
-
-
-def _person(text: str) -> bool:
-    """A side of a name that can be a person or a platform: 1-4 capitalised words, no digits, no course words."""
-    words = text.split()
-    return (1 <= len(words) <= 4 and len(text) <= 40 and not re.search(r"\d", text)
-            and all(_NAME_WORD.match(w) for w in words) and not {w.lower() for w in words} & _COURSE_WORDS)
-
-
-def dump_name_hints(name: str) -> tuple[str, str]:
-    """(author, title) of a Dump course from its folder name: "[Platform] Course", "Course Name - Author",
-    "Author - Course"; no author ("") when the name carries none (the user fills it on the Dump card)."""
-    m = _PLATFORM.match(name)
-    if m and _person(clean_name(m.group(1))):
-        return clean_name(m.group(1)), clean_name(m.group(2))
-    title = clean_name(name)
-    if " - " in title:
-        left, right = (x.strip() for x in title.split(" - ", 1))
-        # a person here has at least two words ("Terraform - Complete Guide" names no author; a platform alone is
-        # "[Platform] Course")
-        lp, rp = _person(left) and " " in left, _person(right) and " " in right
-        if rp and (not lp or len(right.split()) <= len(left.split())):
-            return right, left  # "Course Name - Author" (a tie: the author is named last)
-        if lp:
-            return left, right
-    return "", title
-
-
-def _hints(root: Path, course: Course, *, dump: bool = False) -> tuple[str, str]:
+def _hints(root: Path, course: Course, *, dump: bool = False,
+           known: video_names.Known = video_names.NOBODY) -> tuple[str, str]:
     """(author, title) from the layout: ``<Author>/<Course>``; a loose video: its name (and its folder's). ``dump``:
-    a Dump course is its top-level folder, author and title from that name (``dump_name_hints``)."""
+    a Dump course is its top-level folder, author and title from that name (``video_names.dump_name_hints``)."""
     try:
         parts = list(course.path.relative_to(root).parts)
     except ValueError:
@@ -729,16 +798,12 @@ def _hints(root: Path, course: Course, *, dump: bool = False) -> tuple[str, str]
     if not parts:
         return "", ""
     if dump:
-        return dump_name_hints(parts[0] if course.is_folder else parts[-1])
-    title = clean_name(parts[-1])
+        return dump_name_hints(parts[0] if course.is_folder else parts[-1], known)
+    title = video_names.course_title(parts[-1])
     author = clean_name(parts[0]) if len(parts) >= 2 else ""
     if author == UNKNOWN_AUTHOR:
         author = ""
     return author, title
-
-
-def lesson_title(p: Path) -> str:
-    return " ".join(p.stem.replace("_", " ").split()) or p.name
 
 
 # --- reading a course into its row ------------------------------------------------------------------------------
@@ -760,29 +825,34 @@ def unlock(c: VideoCourse, fields: Iterable[str]) -> None:
 
 # --- lesson order ------------------------------------------------------------------------------------
 # Lessons whose names carry no lesson number ("xqwzrtbn - 1280x720 240K.mp4": random tokens from a downloader) are in
-# no meaningful order by name; the files' dates are the best evidence then. Per chapter: when NO lesson name of the
-# chapter carries a number (technical tokens such as 1280x720, 240K, 720p, x264, 60fps, a year 19xx/20xx do not
-# count), its lessons go by file date, oldest first, ties by name; else by name (natural order). The user may choose
-# "name", "date" or "manual" per course (the Edit dialog; kept across rescans); "manual" follows the stored list of
-# lesson paths, a lesson not in it goes to the end of its chapter in the automatic order.
+# no meaningful order by name; the files' dates are the best evidence then. Per chapter: when NO lesson of the chapter
+# carries a number in its name or in a folder inside the chapter (``video_names.has_lesson_number``: a resolution, a
+# year, a copy counter or a YouTube id do not count), its lessons go by file date, oldest first, ties by name; else by
+# name (numbers by value). The user may choose "name", "date" or "manual" per course (the Edit dialog; kept across
+# rescans); "manual" follows the stored list of lesson paths, a lesson not in it goes to the end of its chapter in the
+# automatic order.
 
 ORDER_MODES = ("name", "date", "manual")
-_TECH_TOKENS = re.compile(r"(?i)\b\d{2,5}\s*[x×]\s*\d{2,5}\b|\b\d+(?:[.,]\d+)?\s*(?:k|kb|kbps|m|mb|mbps|gb|fps|hz|khz|bit)\b"
-                          r"|\b\d{3,4}[pi]\b|\b[xh]\.?26[45]\b|\b(?:mp4|mp3|m4v|h264|h265|aac|ac3|5\.1|7\.1)\b"
-                          r"|\b(?:19|20)\d{2}\b|\b[48]k\b")
+
+
+def _without_type(rel: str) -> str:
+    return rel[: -len(ext_of(rel))] if ext_of(rel) in LESSON_EXTS else rel
 
 
 def has_lesson_number(name: str) -> bool:
-    """A lesson name (without its extension) carries an ordering number: any digit left once technical tokens
-    (resolution, bitrate, frame rate, codec, a year) are taken out."""
-    stem = Path(name).stem if Path(name).suffix.lower() in LESSON_EXTS else name
-    return bool(re.search(r"\d", _TECH_TOKENS.sub(" ", stem)))
+    """A lesson's file name carries an ordering number (``video_names.has_lesson_number``)."""
+    return video_names.has_lesson_number(_without_type(name))
 
 
-def chapter_by_date(names: Iterable[str]) -> bool:
-    """True when no lesson name of a chapter carries a number (then its lessons go by file date)."""
-    names = list(names)
-    return len(names) > 1 and not any(has_lesson_number(n) for n in names)
+def chapter_by_date(rels: Iterable[str]) -> bool:
+    """True when no lesson of a chapter (its path inside the chapter) carries a number: file dates give the order."""
+    return video_names.by_date(_without_type(rel) for rel in rels)
+
+
+def _in_chapter(rel: str, chapters: list[dict], chapter: int) -> str:
+    """A lesson's path inside its chapter's folder."""
+    folder = chapters[chapter].get("folder") if chapter < len(chapters) else ""
+    return rel[len(folder) + 1:] if folder and rel.startswith(folder + "/") else rel
 
 
 def manual_order(c: VideoCourse) -> list[str]:
@@ -799,14 +869,14 @@ def order_lessons(course: Course, mode: str | None = None, manual: list[str] | N
     chapters: dict[int, list[Lesson]] = {}
     for lesson in course.lessons:
         chapters.setdefault(lesson.chapter, []).append(lesson)
-    by_name = lambda x: _natural(course.rel(x.path))  # noqa: E731
-    by_date = lambda x: (x.stat.st_mtime, _natural(course.rel(x.path)))  # noqa: E731
+    by_name = lambda x: video_names.order_key(course.rel(x.path))  # noqa: E731
+    by_date = lambda x: (x.stat.st_mtime, by_name(x))  # noqa: E731
     rank = {rel: i for i, rel in enumerate(manual or [])}
     any_dated = False
     out: list[Lesson] = []
     for ch in sorted(chapters):
         lessons = chapters[ch]
-        dated = chapter_by_date(x.path.name for x in lessons)
+        dated = chapter_by_date(_in_chapter(course.rel(x.path), course.chapters, ch) for x in lessons)
         any_dated = any_dated or dated
         # "manual": the stored list first, the rest after it in the automatic order
         auto = sorted(lessons, key=by_date if mode == "date" or (mode != "name" and dated) else by_name)
@@ -820,10 +890,11 @@ def order_lessons(course: Course, mode: str | None = None, manual: list[str] | N
 
 def auto_order(c: VideoCourse) -> str:
     """What the automatic rule gives this course now ("date" when any chapter's names carry no number)."""
+    folders = chapters_of(c)
     chapters: dict[int, list[str]] = {}
     for x in c.lessons:
-        chapters.setdefault(x.chapter, []).append(Path(x.rel_path).name)
-    return "date" if any(chapter_by_date(names) for names in chapters.values()) else "name"
+        chapters.setdefault(x.chapter, []).append(_in_chapter(x.rel_path, folders, x.chapter))
+    return "date" if any(chapter_by_date(rels) for rels in chapters.values()) else "name"
 
 
 def set_order(db: Session, c: VideoCourse, mode: str | None, paths: list[str] | None = None) -> None:
@@ -850,11 +921,59 @@ def set_order(db: Session, c: VideoCourse, mode: str | None, paths: list[str] | 
     refresh(db, c)
 
 
-def read_lessons(course: Course, old: dict[str, VideoLesson], extras: Path | None = None) -> list[dict]:
+# --- the user's own lesson titles -------------------------------------------------------------------------------------
+
+TITLES_LOCK = "lesson_titles"
+
+
+def own_titles(c: VideoCourse) -> dict[str, str]:
+    """{lesson path in the course: the title the user gave it}."""
+    try:
+        rows = json.loads(c.lesson_titles_json or "{}")
+    except ValueError:
+        return {}
+    return {k: v for k, v in rows.items() if isinstance(v, str) and v} if isinstance(rows, dict) else {}
+
+
+def rename_lesson(c: VideoCourse, rel: str, title: str | None) -> None:
+    """The user's title of one lesson, kept across rescans; empty = the title from the file's name again. The file on
+    disk keeps its name. No commit."""
+    if not any(x.rel_path == rel for x in c.lessons):
+        raise ValueError("No such lesson (reload the page)")
+    own = own_titles(c)
+    own.pop(rel, None)
+    if title := " ".join((title or "").split())[:512]:
+        own[rel] = title
+    c.lesson_titles_json = json.dumps(own, ensure_ascii=False) if own else None
+    (lock if own else unlock)(c, [TITLES_LOCK])
+    shown = video_names.lesson_titles([(x.chapter, x.rel_path, x.duration_s) for x in c.lessons])
+    for x, name in zip(c.lessons, shown):
+        x.title = own.get(x.rel_path) or name[:512]
+    c.updated_at = utcnow()
+
+
+def _app_subtitles(course: Course, extras: Path | None) -> dict[str, list[dict]]:
+    """{lesson path: the subtitle files the app keeps for it in the data folder} of an in-place course."""
+    if extras is None:
+        return {}
+    places = {extras / course.rel(x.path): course.rel(x.path) for x in course.lessons}
+    files: list[Path] = []
+    for folder in {p.parent for p in places}:
+        try:
+            files += [p for p in folder.iterdir() if ext_of(p) in SUB_EXTS and p.is_file()]
+        except OSError:
+            continue
+    return {places[video]: [{"rel_path": p.relative_to(extras).as_posix(), "lang": label} for p, label in subs]
+            for video, subs in video_sub_files.match(places, files).items()}
+
+
+def read_lessons(course: Course, old: dict[str, VideoLesson], extras: Path | None = None,
+                 titles: dict[str, str] | None = None) -> list[dict]:
     """Lessons in order with lengths: a file whose size and date match ``old`` (by relative path) is not opened.
     ``extras``: an in-place course's subtitle folder in the data folder (``video_subtitles.extras_root``): the
-    app's subtitle files there count as the lesson's too."""
+    app's subtitle files there count as the lesson's too. ``titles``: the user's own (``own_titles``)."""
     out = []
+    app_subs = _app_subtitles(course, extras)
     for i, lesson in enumerate(course.lessons):
         rel = course.rel(lesson.path)
         prev = old.get(rel)
@@ -864,30 +983,32 @@ def read_lessons(course: Course, old: dict[str, VideoLesson], extras: Path | Non
         else:
             duration = media_duration(lesson.path)
         subs = [{"rel_path": course.rel(s), "lang": lang} for s, lang in lesson.subtitles]
-        if extras is not None:
-            here = extras / rel
-            try:
-                files = [(p, None) for p in here.parent.iterdir() if p.is_file()]
-            except OSError:
-                files = []
-            seen = {s["rel_path"] for s in subs}
-            for s, lang in _subtitles_for(here, files):
-                r = s.relative_to(extras).as_posix()
-                if r not in seen:
-                    subs.append({"rel_path": r, "lang": lang})
-        out.append({"idx": i, "chapter": lesson.chapter, "rel_path": rel, "title": lesson_title(lesson.path),
+        seen = {s["rel_path"] for s in subs}
+        subs += [s for s in app_subs.get(rel, []) if s["rel_path"] not in seen]
+        out.append({"idx": i, "chapter": lesson.chapter, "rel_path": rel, "title": "",
                     "duration_s": duration, "size": st.st_size, "mtime": st.st_mtime,
                     "subtitles_json": json.dumps(subs, ensure_ascii=False)})
+    shown = video_names.lesson_titles([(x["chapter"], x["rel_path"], x["duration_s"]) for x in out])
+    for x, title in zip(out, shown):
+        x["title"] = (titles or {}).get(x["rel_path"]) or title[:512]
     return out
 
 
-def apply_read(c: VideoCourse, course: Course, root: Path, lessons: list[dict], *, dump: bool = False) -> None:
+def name_from_folder(c: VideoCourse, course: Course, root: Path, *, dump: bool = False,
+                     known: video_names.Known = video_names.NOBODY) -> None:
+    """Title and author from where the course lies, unless the user typed them."""
     keep = locked(c)
-    author, title = _hints(root, course, dump=dump)
+    author, title = _hints(root, course, dump=dump, known=known)
     values = {"title": title or course.path.stem, "author": author or None}
     for name, value in values.items():
         if name not in keep:
             setattr(c, name, value)
+
+
+def apply_read(c: VideoCourse, course: Course, root: Path, lessons: list[dict], *, dump: bool = False,
+               known: video_names.Known = video_names.NOBODY) -> None:
+    if dump or not c.title:  # in the library a stored title and author stay (a better rule: the corrections review)
+        name_from_folder(c, course, root, dump=dump, known=known)
     c.lessons[:] = [VideoLesson(**x) for x in lessons]
     c.lesson_count = len(lessons)
     c.duration_s = sum(x["duration_s"] for x in lessons)
@@ -988,7 +1109,8 @@ def _busy(st: os.stat_result, now: float) -> bool:
     return now - st.st_mtime < quiet or (st.st_size == 0 and now - max(st.st_mtime, st.st_ctime) < quiet)
 
 
-def read_into(db: Session, row: VideoCourse, course: Course, root: Path, *, dump: bool = False) -> bool:
+def read_into(db: Session, row: VideoCourse, course: Course, root: Path, *, dump: bool = False,
+              known: video_names.Known = video_names.NOBODY) -> bool:
     """Reads ``course`` into ``row`` (lengths of new or changed lessons only) and stores its cover. No commit.
     True when frame thumbnails are missing (the caller queues ``video_thumbs.queue``; never grabbed here)."""
     from . import video_thumbs
@@ -1004,8 +1126,9 @@ def read_into(db: Session, row: VideoCourse, course: Course, root: Path, *, dump
     order_lessons(course, row.lesson_order, manual_order(row))
     from .video_subtitles import extras_root
 
-    lessons = read_lessons(course, old, extras_root(row, reading=True))
-    apply_read(row, course, root, lessons, dump=dump)
+    lessons = read_lessons(course, old, extras_root(row, reading=True), own_titles(row))
+    apply_read(row, course, root, lessons, dump=dump, known=known)
+    row.read_rules = READ_RULES
     db.flush()
     cover = None
     if course.cover is not None:
@@ -1018,7 +1141,6 @@ def read_into(db: Session, row: VideoCourse, course: Course, root: Path, *, dump
     return video_thumbs.note_read(row)
 
 
-
 def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
     """``_scan_root`` under the folder rules of the library (an in-place library's own "My notes" folders are
     content: ``scanner.walk_rules``)."""
@@ -1026,6 +1148,7 @@ def scan_root(db: Session, library: Library, *args, **kwargs) -> dict:
 
     with walk_rules(library):
         return _scan_root(db, library, *args, **kwargs)
+
 
 def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[[str], None] | None = None,
               force: bool = False, roots: list[Path] | None = None) -> dict:
@@ -1038,12 +1161,17 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     if not any(r.is_dir() for r in roots):
         stats["skipped"] = True
         return stats
-    known = _rows_of(db, library)
+    from . import video_anchors
     from .hidden_media import hidden_paths
 
     hidden = hidden_paths(db, VideoCourse, library.id)  # in-place libraries: hidden courses stay hidden
-    found_courses = sorted((c for r in roots if r.is_dir() for c in discover(r, dump=library.is_dump)
+    anchors = set() if library.is_dump else hidden | video_anchors.prepare(db, library)
+    known = _rows_of(db, library)
+    failed: list[Path] = []
+    found_courses = sorted((c for r in roots if r.is_dir()
+                            for c in discover(r, dump=library.is_dump, known=anchors, failed=failed)
                             if str(c.path) not in hidden), key=lambda c: str(c.path))
+    stats["errors"] += len(failed)
     root_of = {str(c.path): r for r in roots for c in found_courses if audiobooks._inside(c.path, r) or c.path == r}
     live = [c for c in known.values() if not c.missing]
     if not found_courses and len(live) > 3:  # an empty mount point must not mark every course missing
@@ -1052,45 +1180,56 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
         return stats
     found = {str(c.path) for c in found_courses}
     for path, row in known.items():
-        if path not in found and not row.missing:
+        unread = any(f == Path(path) or f in Path(path).parents for f in failed)
+        if path not in found and not row.missing and not unread:
             row.missing = True
             stats["missing"] += 1
     db.commit()
     changed: list[int] = []
     thumbs = False  # frame thumbnails missing somewhere: one background job after the scan
     now = time.time()
+    # read once, for the first new or changed Dump course
+    authors = functools.lru_cache(lambda: known_authors(db) if library.is_dump else video_names.NOBODY)
     for i, course in enumerate(found_courses, 1):
         stats["seen"] += 1
-        busy = [(x.path, x.stat) for x in course.lessons if _busy(x.stat, now)]
-        if busy:
-            for p, st in busy:
-                note_copying(p, st)
-            stats["copying_units"] = stats.get("copying_units", 0) + 1  # named in the scan's result
-            continue
-        stamp = course_stamp(course)
-        row = known.get(str(course.path))
-        if row is not None and row.stamp == stamp and not row.missing and not force:
-            continue
-        if row is None:  # moved or renamed outside the app: the same files under a missing row keep its id
-            row = db.scalar(select(VideoCourse).where(VideoCourse.missing.is_(True), VideoCourse.trashed.is_(False),
-                                                      VideoCourse.stamp == stamp).limit(1))
-            if row is not None:
-                log.info("Video course re-attached: %s -> %s", row.path, course.path)
-                row.path, row.library_id, row.missing, row.is_folder = str(course.path), library.id, False, course.is_folder
-                db.commit()
-                if not force:
-                    changed.append(row.id)
-                    continue
-        if progress:
-            progress(f"{library.name}: {course.path.name} ({i}/{len(found_courses)})")
         try:
+            busy = [(x.path, x.stat) for x in course.lessons if _busy(x.stat, now)]
+            if busy:
+                for p, st in busy:
+                    note_copying(p, st)
+                stats["copying_units"] = stats.get("copying_units", 0) + 1  # named in the scan's result
+                continue
+            stamp = course_stamp(course)
+            row = known.get(str(course.path))
+            if row is not None and row.stamp == stamp and not row.missing and not force and row.read_rules >= READ_RULES:
+                continue
+            if row is None:  # moved or renamed outside the app: the same files under a missing row keep its id
+                row = db.scalar(select(VideoCourse).where(VideoCourse.missing.is_(True), VideoCourse.trashed.is_(False),
+                                                          VideoCourse.stamp == stamp).limit(1))
+                if row is not None:
+                    log.info("Video course re-attached: %s -> %s", row.path, course.path)
+                    row.path, row.library_id, row.missing = str(course.path), library.id, False
+                    row.is_folder = course.is_folder
+                    name_from_folder(row, course, root_of.get(str(course.path), root), dump=library.is_dump,
+                                     known=authors())
+                    if row.cover_source != "folder":
+                        store_cover(row, None)  # the placeholder is drawn from the title and author
+                    row.updated_at = utcnow()
+                    db.commit()
+                    if not force and row.read_rules >= READ_RULES:
+                        changed.append(row.id)
+                        continue
+            if progress:
+                progress(f"{library.name}: {course.path.name} ({i}/{len(found_courses)})")
             if row is None:
                 row = VideoCourse(path=str(course.path), library_id=library.id, added_at=utcnow())
                 db.add(row)
                 db.flush()
             row.library_id, row.missing = library.id, False
+            people = authors()
             db.commit()  # nothing open while the files are read
-            thumbs = read_into(db, row, course, root_of.get(str(course.path), root), dump=library.is_dump) or thumbs
+            thumbs = read_into(db, row, course, root_of.get(str(course.path), root), dump=library.is_dump,
+                               known=people) or thumbs
             db.commit()
             changed.append(row.id)
             stats["new_or_changed"] += 1
@@ -1155,20 +1294,22 @@ def _root_for(db: Session, c: VideoCourse) -> Path:
     return Path(lib.path)
 
 
-
 def refresh(db: Session, c: VideoCourse) -> VideoCourse:
     from .scanner import walk_rules
 
     with walk_rules(c.library):
         return _refresh(db, c)
 
+
 def _refresh(db: Session, c: VideoCourse) -> VideoCourse:
     """Reads one course again right away (after an upload, a move or a trash of one of its attachments). Commits."""
     course = course_at(Path(c.path), c.is_folder)
     if course is None:
         return c
+    dump = c.library.is_dump
+    authors = known_authors(db) if dump else video_names.NOBODY
     db.commit()
-    thumbs = read_into(db, c, course, _root_for(db, c), dump=c.library.is_dump)
+    thumbs = read_into(db, c, course, _root_for(db, c), dump=dump, known=authors)
     db.commit()
     if thumbs:
         from . import video_thumbs
@@ -1699,7 +1840,10 @@ def trash_lesson(db: Session, c: VideoCourse, lesson: VideoLesson) -> TrashItem:
         raise
     move.finish()
     for f in files:
-        audit.record("trash", None, f.name, f, Path(move.target, f.name), reason="manual", video=c.id, lesson=True)
+        rel_here = f.relative_to(folder)
+        audit.record("trash", None, f.name, f, move.target / rel_here, reason="manual", video=c.id, lesson=True)
+        if len(rel_here.parts) > 1:
+            audiobooks._prune(folder / rel_here.parts[0])  # a subtitles folder the lesson leaves empty
     if folder != Path(c.path):
         audiobooks._prune(folder)  # a chapter folder the lesson leaves empty goes (a restore makes it again)
     refresh(db, c)

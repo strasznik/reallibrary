@@ -223,7 +223,7 @@ def parse_url(text: str) -> tuple[str, str | None]:
         vid = values[0] if values and vy.ID_RE.match(values[0]) else None
     else:
         m = _PATH_ID.match(path)
-        vid = m.group(1) if m else None
+        vid = m.group(1) if m and m.group(1) not in vy.NO_VIDEO_IDS else None
     if vid is None:
         if path.rstrip("/") == "/playlist" or playlist:
             raise WatchError(PLAYLIST_REFUSED)
@@ -1396,22 +1396,35 @@ LANGUAGES = {"en": "English", "pl": "Polish", "de": "German", "fr": "French", "e
              "pt": "Portuguese", "nl": "Dutch", "cs": "Czech", "uk": "Ukrainian", "ru": "Russian", "ja": "Japanese"}
 NO_TRANSCRIPT = "This video has no subtitles to summarise"
 
-_SRT_TIME = re.compile(r"^\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->")
+_CUE_TIME = re.compile(r"^(?:\d{1,3}:)?\d{1,2}:\d{2}[,.]\d{1,3}\s*-->")
+_VTT_BLOCK = re.compile(r"^(?:NOTE|STYLE|REGION)(?:\s|$)")
 _TAG = re.compile(r"<[^>]{1,40}>")
 
 
 def transcript(text: str) -> str:
-    """The plain text of an SRT / VTT file: numbers, timings and tags out, and the rolling repeats of YouTube's
-    automatic captions (each cue repeats the line before) collapsed."""
+    """The plain text of an SRT / VTT file: cue numbers and names, timings, notes and tags out, and the rolling
+    repeats of YouTube's automatic captions (each cue repeats the line before) collapsed. A spoken line is kept even
+    when it is only a number."""
+    lines = [_TAG.sub("", raw).strip() for raw in text.replace("\ufeff", "").replace("\r\n", "\n").split("\n")]
+    vtt = bool(lines) and lines[0].startswith("WEBVTT")
     out: list[str] = []
-    for raw in text.replace("\r\n", "\n").split("\n"):
-        line = _TAG.sub("", raw).strip()
-        if not line or line.isdecimal() or _SRT_TIME.match(line) or line.startswith(("WEBVTT", "NOTE", "Kind:", "Language:")):
+    skipping = vtt  # the header of a VTT file, and its notes and styles, end with an empty line
+    for i, line in enumerate(lines):
+        if _CUE_TIME.match(line):
+            skipping = False
             continue
+        first = i == 0 or not lines[i - 1]
+        if not line:
+            skipping = False
+            continue
+        if vtt and first and _VTT_BLOCK.match(line):
+            skipping = True
+        if skipping or (i + 1 < len(lines) and _CUE_TIME.match(lines[i + 1]) and (first or line.isdecimal())):
+            continue  # the second: a cue's number or name stands right above its timing
         line = " ".join(line.split())
-        if out and (line == out[-1] or out[-1].endswith(line)):
+        if out and (line == out[-1] or out[-1].endswith(" " + line)):
             continue
-        if out and line.startswith(out[-1]):  # a cue that grows the line before
+        if out and line.startswith(out[-1] + " "):  # a cue that grows the line before
             out[-1] = line
             continue
         out.append(line)

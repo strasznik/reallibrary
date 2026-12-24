@@ -32,7 +32,7 @@ Whisper model whose connection data is set in the admin panel.
   SHA-1 as written) is ever replaced; a user's file (or a generated one the user edited) is kept, and the new file
   is then not written.
 * The file: ``<lesson stem>.<lang>.srt`` next to the lesson (the language Whisper detected or the forced one), which
-  the course reading already recognises (``videos._subtitles_for``), so the player offers it. Written to a hidden
+  the course reading already recognises (``video_sub_files.match``), so the player offers it. Written to a hidden
   ``.rc-sub-*`` name in the same folder and renamed into place (``safe_move.rename_noreplace``: never over a file;
   an own file is replaced by ``os.replace`` of the temp file), under ``locks.FILES_LOCK`` + ``DUMP_LOCK`` (an accept or
   a trash moves the course folder under the same locks), then the course is read again (its stamp and subtitle list).
@@ -495,7 +495,7 @@ def request_timeout(duration: float) -> float:
 
 
 def norm_lang(value) -> str:
-    """Whisper's language as an ISO 639-1 code ("en", from "en", "eng" or "english"); "" when it names none."""
+    """A language as an ISO 639-1 code ("en", from "en", "eng", "english" or "en-US"); "" when it names none."""
     text = str(value or "").strip().lower()
     if not text:
         return ""
@@ -503,7 +503,9 @@ def norm_lang(value) -> str:
         return WHISPER_NAMES[text]
     if LANG_RE.match(text):
         return ISO3.get(text, text)
-    return ""
+    from .video_sub_files import language_of
+
+    return language_of(text)
 
 
 def _ts(seconds: float) -> str:

@@ -184,6 +184,7 @@ def test_random_eleven_letter_words_are_no_ids(name):
     (f"https://www.youtube.com/watch?feature=share&v={ID_B}&t=1", ID_B), (f"youtube.com/shorts/{ID_B}", ID_B),
     (f"https://m.youtube.com/embed/{ID_B}", ID_B), (f"  {ID_B} ", ID_B), ("https://example.com/watch?v=" + ID_B, None),
     ("not a link", None), (f"https://youtu.be/{ID_B}x", None), ("", None),
+    ("https://www.youtube.com/embed/videoseries?list=PLabcdefghijkl", None),
 ])
 def test_links_and_bare_ids(text, vid):
     assert yt.parse_link(text) == vid
@@ -220,8 +221,9 @@ def test_search_words():
     assert yt.queries("Zpython Course", "03 Variables and Loops") == ["Zpython Course Variables and Loops",
                                                                       "Variables and Loops"]
     assert yt.queries("Zcourse", "07") == ["Zcourse"]
-    assert yt.search_title(f"02 Setup-{ID_B}.mp4") == "Setup" and yt.search_title(f"{ID_B}.mp4") == ""
-    assert yt.search_title(f"1 Big_Talk [{ID_A}].mkv") == "Big Talk" and yt.search_title("x.y Plain.mp4") == "x.y Plain"
+    assert yt.clean_title(f"02 Setup_it-{ID_B}") == "Setup it" and yt.clean_title(ID_B) == ""
+    assert yt.clean_title(f"1. Big_Talk [{ID_A}]") == "Big Talk" and yt.clean_title("x.y Plain") == "x.y Plain"
+    assert yt.clean_title("10 Ways to Fail 1080p") == "10 Ways to Fail"  # a number that is part of the title stays
 
 
 @pytest.mark.parametrize("stderr, kind", [

@@ -6911,6 +6911,12 @@ select {
   margin: 0 0 0.15rem;
   overflow-wrap: anywhere;
 }
+.video-lesson-rename {
+  vertical-align: middle;
+}
+.video-lesson-file {
+  overflow-wrap: anywhere;
+}
 .video-course-head {
   display: flex;
   gap: 1rem;

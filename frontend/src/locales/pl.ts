@@ -3969,6 +3969,19 @@ export const pl: Record<string, string> = {
   "{n} of {total} lessons watched": "Obejrzane lekcje: {n} z {total}",
   "“{title}” with all its lessons and attachments goes to the trash.": "„{title}” razem ze wszystkimi lekcjami i załącznikami trafi do kosza.",
   "Edit video course": "Edytuj kurs wideo",
+  "Rename lesson": "Zmień nazwę lekcji",
+  "Title from the file name": "Tytuł z nazwy pliku",
+  "File: {name}": "Plik: {name}",
+  "Only the title in the app changes: the file keeps its name, and a rescan keeps your title.":
+    "Zmienia się tylko tytuł w aplikacji: plik zachowuje nazwę, a ponowne skanowanie zachowuje Twój tytuł.",
+  "Video course titles and authors": "Tytuły i autorzy kursów wideo",
+  "Titles and authors read by older rules: a course platform stored as the title, a resolution or a YouTube id left in it, a folder's name read wrongly. Folders and files keep their names.":
+    "Tytuły i autorzy odczytani starszymi regułami: platforma kursów zapisana jako tytuł, rozdzielczość albo identyfikator YouTube w tytule, źle odczytana nazwa folderu. Foldery i pliki zachowują nazwy.",
+  "The title is a course platform and the author reads as the title":
+    "Tytuł jest platformą kursów, a autor wygląda na tytuł",
+  "The title carries a YouTube id, a resolution or full-width signs of a downloaded file's name":
+    "W tytule został identyfikator YouTube, rozdzielczość albo szerokie znaki z nazwy pobranego pliku",
+  "Today's rules read the folder's name differently": "Dzisiejsze reguły odczytują nazwę folderu inaczej",
   "Author or platform": "Autor lub platforma",
   "This chapter in a player (M3U)": "Ten rozdział w odtwarzaczu (M3U)",
   "Watched (click: not watched)": "Obejrzane (kliknij: nieobejrzane)",

@@ -186,14 +186,18 @@ def _inner_caps(word: str) -> bool:
     return any(ch.isupper() for ch in word[1:])  # DevOps, JavaScript, iOS: a brand's own spelling
 
 
+_NO_NAME = {"null", "none", "nil", "undefined", "unknown", "n/a", "uncategorized", "not applicable"}
+
+
 def ai_name(value) -> str | None:
     """A new category name from the AI, tidied: one line, trimmed punctuation, sentence case (the first word's first
     letter up, other plain capitalised words down) unless a word is an acronym ("IT", "AWS") or has inner capitals
-    ("DevOps"); None when empty, longer than AI_MAX_LEN characters or AI_MAX_WORDS words."""
+    ("DevOps"); None when empty, a word for "none" ("null", "unknown"), longer than AI_MAX_LEN characters or
+    AI_MAX_WORDS words."""
     if not isinstance(value, str):
         return None
     text = " ".join(value.replace("_", " ").split()).strip(" .,;:!?\"'“”„«»-")
-    if not text or len(text) > AI_MAX_LEN or len(text.split()) > AI_MAX_WORDS:
+    if not text or text.lower() in _NO_NAME or len(text) > AI_MAX_LEN or len(text.split()) > AI_MAX_WORDS:
         return None
     words = []
     for i, w in enumerate(text.split()):

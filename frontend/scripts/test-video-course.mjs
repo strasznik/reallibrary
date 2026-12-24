@@ -181,4 +181,8 @@ assert.equal(v.shownTitle("1-2 Things"), "1-2 Things"); // no space after the se
 assert.equal(v.shownTitle("Intro"), "Intro");
 assert.equal(v.shownTitle(""), "");
 assert.equal(v.shownTitle(null), null);
+// lessonTitle: the user's own title is shown as typed, the one from the file's name without its ordering prefix
+assert.equal(v.lessonTitle({ title: "02 - Setup" }), "Setup");
+assert.equal(v.lessonTitle({ title: "02 - Setup", title_own: false }), "Setup");
+assert.equal(v.lessonTitle({ title: "02 - Setup", title_own: true }), "02 - Setup");
 console.log("video titles: ok");

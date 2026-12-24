@@ -10,7 +10,7 @@ import { Download, ExternalLink, LoaderCircle, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type VideoDetail, type VideoLesson } from "../api";
 import { t } from "../i18n";
-import { shownTitle } from "../videoCourse";
+import { lessonTitle } from "../videoCourse";
 import { clock } from "../util";
 import {
   chooseHit, closeLength, declineBody, downloadRows, initialRow, lengthText, matchHit, needsLookup, requestLanguage, rowAfterLookup,
@@ -305,7 +305,7 @@ export function CourseYoutubeDialog({ course, onClose }: { course: VideoDetail; 
               <label className="yt-row-head check">
                 <input type="checkbox" checked={r.checked} disabled={!r.choice}
                        onChange={(e) => update(r.lesson.idx, (x) => ({ ...x, checked: e.target.checked }))} data-testid={`yt-row-check-${r.lesson.idx}`} />
-                <span className="yt-row-title">{shownTitle(r.lesson.title)}</span>
+                <span className="yt-row-title">{lessonTitle(r.lesson)}</span>
                 {r.lesson.duration_s > 0 && <span className="small muted">{clock(r.lesson.duration_s)}</span>}
               </label>
               <span className={`small yt-state is-${r.state}`} data-testid={`yt-row-state-${r.lesson.idx}`}>

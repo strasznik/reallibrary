@@ -286,7 +286,13 @@ def suggest(db: Session, book_id: int, audiobook_id: int, *, source: str, confid
 
 # --- candidates for the hand picker and the AI ------------------------------------------------------------------
 
+# grammar words of titles (folded): two titles that share only these have nothing in common
+_SMALL = frozenset("a an and as at by for from in of on or the to with your "
+                   "i w z ze o u na do od po za nad pod dla przez przy bez nie sie jak czy oraz".split())
+
+
 def _score(words_a: set[str], words_b: set[str], same_author: bool) -> float:
+    words_a, words_b = words_a - _SMALL or words_a, words_b - _SMALL or words_b
     if not words_a or not words_b:
         return 0.5 if same_author else 0.0
     overlap = len(words_a & words_b) / len(words_a | words_b)

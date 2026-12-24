@@ -24,10 +24,10 @@ import { t, tn } from "../i18n";
 import { useCapability } from "../components/useCapability";
 import { bytes, clock, cx } from "../util";
 import {
-  byChapter, dropChapter, followLesson, patchProgress, playable, refetchAfterSave, resumeLesson, shownTitle, startAt,
+  byChapter, dropChapter, followLesson, lessonTitle, patchProgress, playable, refetchAfterSave, resumeLesson, shownTitle, startAt,
   type ProgressAnswer, type SaveReason, type SentProgress,
 } from "../videoCourse";
-import { CourseTrashPreview, VideoEditDialog, WatchedButton } from "../components/VideoCourseTools";
+import { CourseTrashPreview, LessonRenameButton, VideoEditDialog, WatchedButton } from "../components/VideoCourseTools";
 import { ListButtons } from "../components/Lists";
 import { CourseCategoryProposal } from "../components/VideoCategoryAi";
 import { effectiveCoverMode } from "../videoThumbs";
@@ -130,10 +130,16 @@ export default function VideoPage() {
           )}
           {lesson && (
             <div className="video-now">
-              <h1 className="video-lesson-title" data-testid="lesson-title">{shownTitle(lesson.title)}</h1>
+              <h1 className="video-lesson-title" data-testid="lesson-title">
+                {lessonTitle(lesson)}
+                {admin && <LessonRenameButton course={course} lesson={lesson} />}
+              </h1>
               <div className="muted small">
                 {chapter?.title ? `${shownTitle(chapter.title)} · ` : ""}
                 {t("Lesson {n} of {total}", { n: course.lessons.indexOf(lesson) + 1, total: course.lessons.length })}
+              </div>
+              <div className="muted small video-lesson-file" title={lesson.rel_path} data-testid="lesson-file">
+                {t("File: {name}", { name: lesson.name })}
               </div>
             </div>
           )}
@@ -417,9 +423,10 @@ function Chapter({ course, chapter, lessons, done, current, resume, onPick, prob
                         aria-label={x.progress?.completed ? t("Watched (click: not watched)") : t("Mark as watched")}>
                   {x.progress?.completed ? <CircleCheck size={18} className="ok-text" /> : <Circle size={18} />}
                 </button>
-                <button className={cx("video-lesson-pick", thumbs && "has-thumb")} onClick={() => onPick(x.idx)} data-testid={`lesson-${x.idx}`}>
+                <button className={cx("video-lesson-pick", thumbs && "has-thumb")} onClick={() => onPick(x.idx)} title={x.name}
+                        data-testid={`lesson-${x.idx}`}>
                   {thumbs && <LessonThumb url={x.thumb_url ?? null} audio={!!x.audio_only} />}
-                  <span className="video-lesson-title-text">{shownTitle(x.title)}</span>
+                  <span className="video-lesson-title-text">{lessonTitle(x)}</span>
                   <span className="video-lesson-meta muted small">
                     {x.idx === resume && (
                       <span className="fmt fmt-resume" title={t("The player resumes here")} data-testid={`resume-${x.idx}`}>{t("Continue here")}</span>
@@ -456,7 +463,7 @@ function Chapter({ course, chapter, lessons, done, current, resume, onPick, prob
         <Confirm title={hides ? t("Hide") : t("Move to trash")} confirmLabel={hides ? "Hide" : "Move to trash"} danger={!hides}
                  onClose={() => setTrashing(null)}
                  text={hides ? <p>{t(HIDE_NOTE)}</p> : <>
-                   <p>{t("Move the lesson “{title}” to the trash?", { title: shownTitle(trashing.title) })}</p>
+                   <p>{t("Move the lesson “{title}” to the trash?", { title: lessonTitle(trashing) })}</p>
                    <p className="small muted">
                      {trashing.subtitles.length
                        ? tn(trashing.subtitles.length, "Its video file and its subtitle file go; you can restore them into this course from the trash.",

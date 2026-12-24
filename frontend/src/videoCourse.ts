@@ -298,3 +298,8 @@ export function shownTitle(title: string | null | undefined): string | null | un
   const rest = title.replace(ORDER_PREFIX, "");
   return rest.trim() ? rest : title;
 }
+
+/** A lesson's title as shown: the user's own as typed, the one from the file's name without its ordering number. */
+export function lessonTitle(lesson: { title: string; title_own?: boolean }): string {
+  return lesson.title_own ? lesson.title : shownTitle(lesson.title);
+}

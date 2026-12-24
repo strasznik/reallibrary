@@ -19,7 +19,7 @@ import { api, type SubtitleJob, type VideoDetail, type VideoLesson } from "../ap
 import { useUser } from "../App";
 import { t } from "../i18n";
 import { useCapability } from "./useCapability";
-import { shownTitle } from "../videoCourse";
+import { lessonTitle } from "../videoCourse";
 import { jobMessage } from "../jobMessages";
 import { languageLabel } from "../util";
 import {
@@ -311,7 +311,7 @@ function LessonSubtitlesDialog({ course, lesson, onClose }: { course: VideoDetai
   const choice = useLanguageChoice(course);
   const has = hasSubtitlesFor(lesson.subtitles, choice.lang);
   return (
-    <Modal title={t("Subtitles: {title}", { title: shownTitle(lesson.title) })} onClose={onClose}>
+    <Modal title={t("Subtitles: {title}", { title: lessonTitle(lesson) })} onClose={onClose}>
       {lesson.subtitles.length ? (
         <ul className="video-files is-compact" data-testid="lesson-subtitle-files">
           {lesson.subtitles.map((s) => (
