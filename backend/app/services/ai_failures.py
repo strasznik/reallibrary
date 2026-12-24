@@ -19,7 +19,7 @@ import logging
 import time
 from datetime import timedelta
 
-from sqlalchemy import Integer, cast, delete, or_, select
+from sqlalchemy import Integer, cast, delete, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
