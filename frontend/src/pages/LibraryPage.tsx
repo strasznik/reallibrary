@@ -1,9 +1,9 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBookTypes } from "../bookTypes";
-import { Circle, CircleCheck, Combine, Globe, Pencil, RefreshCw, Search, Sparkles, SquareCheck, TextSearch, X } from "lucide-react";
+import { Circle, CircleCheck, Combine, Globe, Pencil, RefreshCw, Sparkles, SquareCheck, TextSearch, X } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { api, ApiError, type BookUniverse, type ComicSummary, type Library, type PublisherSummary, type SeriesSummary, type TitleSummary } from "../api";
+import { api, ApiError, type BookUniverse, type Library, type PublisherSummary, type SeriesSummary, type TitleSummary } from "../api";
 import { universePath } from "../bookUniverses";
 import { useUser } from "../App";
 import { useAiProvider } from "../components/AiProviderChooser";
@@ -18,12 +18,18 @@ import { VideoLibrary } from "../components/Videos";
 import { PodcastLibrary } from "../components/Podcasts";
 import { ArticleLibrary } from "../components/Articles";
 import { WatchLaterLibrary } from "../components/WatchLater";
-import { ComicCard, Empty, Grid, PublisherCard, SeriesCard, SimilarNote, TitleCard } from "../components/Cards";
+import { Empty, Grid, PublisherCard, SimilarNote } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
 import MagazinesToJoin from "../components/MagazinesToJoin";
+import SearchBox from "../components/SearchBox";
 import { useShelves } from "../components/Shelves";
+import { ComicTile, SeriesTile, TitleTile } from "../components/Tiles";
 import { useRun, useToast } from "../components/Toast";
+import { useCoverPages } from "../components/useCoverPages";
+import { useEndMark, usePortion } from "../components/usePortion";
 import { SHELF_STATUSES, STATUS_LABELS } from "../reading";
+import { createLatest } from "../latest";
+import { firstOf } from "../portions";
 import { cx, KIND_LABELS, LANGUAGES } from "../util";
 import { getLang, t, tn } from "../i18n";
 import { useCapability } from "../components/useCapability";
@@ -58,7 +64,7 @@ const COMIC_SORTS = [
   ["pages_desc", "Page count"],
 ] as const;
 
-const PAGE = 60;
+const PORTION = 200; // cards of series and titles drawn at a time
 
 // 0.37: filters the AI search fills (POST /search/ai), each shown as a chip the user can change or remove
 const AI_FILTERS = [
@@ -126,15 +132,16 @@ function FilterChip({ label, value, numeric, onChange }: { label: string; value:
 export default function LibraryPage() {
   const { id } = useParams();
   const user = useUser();
-  const { data: libraries } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
+  const { data: libraries, error, refetch, isFetching } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
   const library = libraries?.find((l) => l.id === Number(id));
+  if (error && !libraries) return <div className="page"><LoadError error={error} onRetry={refetch} busy={isFetching} /></div>;
   if (!libraries) return <div className="page-loading" />;
   if (library?.kind === "audiobook") return <AudiobookLibrary key={library.id} library={library} isAdmin={user.is_admin} />;
   if (library?.kind === "video") return <VideoLibrary key={library.id} library={library} isAdmin={user.is_admin} />;
   if (library?.kind === "podcast") return <PodcastLibrary key={library.id} library={library} />;
   if (library?.kind === "article") return <ArticleLibrary key={library.id} library={library} />;
   if (library?.kind === "watch_later") return <WatchLaterLibrary key={library.id} library={library} />;
-  return <ComicLibraryPage />;
+  return <ComicLibraryPage key={id} />;
 }
 
 function ComicLibraryPage() {
@@ -164,13 +171,16 @@ function ComicLibraryPage() {
   const shelf = params.get("shelf") || ""; // 0.56: a reading status or an own shelf (Books libraries)
   const universe = params.get("universe") || ""; // 0.79: books of one universe, every cycle and author
   const publisherId = params.get("publisher");
-  const [search, setSearch] = useState(q);
   const aiFilters = Object.fromEntries(AI_FILTERS.map(([k]) => [k, params.get(k) || ""])) as Record<AiFilterKey, string>;
   const aiCap = useCapability("ai");
   const aiOn = user.is_admin && aiCap.show;
   const pickAi = useAiProvider();
   const [asking, setAsking] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const typed = useRef(q); // what stands in the search field now
+  const [path] = useState(() => window.location.pathname);
+  const [questions] = useState(createLatest);
+  useEffect(() => questions.forget, [questions]); // the page is left: no answer may bring it back
   const select = useBulkSelection();
   const [merging, setMerging] = useState(false);
   /** 0.49: "Merge (N)" on the series grid: the dialog limited to the selected series */
@@ -178,7 +188,7 @@ function ComicLibraryPage() {
   const afterMerge = useAfterMerge();
 
   const set = (patch: Record<string, string | null>) => {
-    const next = new URLSearchParams(params);
+    const next = new URLSearchParams(window.location.search); // now, not when the page was drawn last
     for (const [k, v] of Object.entries(patch)) {
       if (v === null || v === "") next.delete(k);
       else next.set(k, v);
@@ -186,16 +196,10 @@ function ComicLibraryPage() {
     setParams(next, { replace: true });
   };
 
-  useEffect(() => setSearch(q), [q]);
   // leaving the files view or changing the filters drops the selection
   const { stop: stopSelecting } = select;
   const aiKey = AI_FILTERS.map(([k]) => aiFilters[k]).join("|");
   useEffect(() => stopSelecting(), [view, libraryId, q, status, format, tag, language, bookType, authorId, shelf, universe, title, publisherId, sort, aiKey, stopSelecting]);
-  useEffect(() => {
-    const t = setTimeout(() => search !== q && set({ q: search }), 350);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search]);
 
   const { data: bookTypes } = useBookTypes(library?.kind === "book");
   const isBooks = library?.kind === "book";
@@ -228,6 +232,8 @@ function ComicLibraryPage() {
   if (shelf && isBooks) filterQs.set("shelf", shelf);
   if (universe && isBooks) filterQs.set("universe", universe);
   if (format) filterQs.set("format", format); // 0.58: the series view filters by format too
+  if (tag) filterQs.set("tag", tag); // the cards of series and titles then count the comics of that tag and language
+  if (language) filterQs.set("language", language);
 
   const titlesQuery = useQuery({
     queryKey: ["series", "titles", filterQs.toString()],
@@ -259,53 +265,35 @@ function ComicLibraryPage() {
   });
 
   const comicQs = new URLSearchParams(filterQs);
-  if (format) comicQs.set("format", format);
-  if (tag) comicQs.set("tag", tag);
-  if (language) comicQs.set("language", language);
   for (const [k] of AI_FILTERS) if (aiFilters[k]) comicQs.set(k, aiFilters[k]);
-  const comicsQuery = useInfiniteQuery({
-    queryKey: ["comics", comicQs.toString()],
-    queryFn: ({ pageParam }) =>
-      api.get<{ total: number; items: ComicSummary[]; similar?: boolean }>(`/comics?${comicQs}&offset=${pageParam}&limit=${PAGE}`),
-    initialPageParam: 0,
-    getNextPageParam: (last, pages) => {
-      const loaded = pages.reduce((n, p) => n + p.items.length, 0);
-      return loaded < last.total ? loaded : undefined;
-    },
-    enabled: view === "comics",
-  });
-
-  // infinite scroll
-  const sentinel = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = comicsQuery;
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || view !== "comics") return;
-    const io = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting && hasNextPage && !isFetchingNextPage) fetchNextPage();
-    }, { rootMargin: "800px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [view, hasNextPage, isFetchingNextPage, fetchNextPage]);
-
+  const covers = useCoverPages(comicQs.toString(), view === "comics");
+  const coversEnd = useEndMark(covers.hasMore, covers.grow, covers.shown);
+  // the series and titles come all at once (their number, "Select all"); their cards are drawn in portions
+  const cards = usePortion(view, PORTION);
+  const listLength = (view === "series" ? seriesQuery.data : view === "titles" ? titlesQuery.data : undefined)?.length ?? 0;
+  const listEnd = useEndMark(listLength > cards.shown, cards.grow, cards.shown);
 
   const rescan = async () => {
     if (await run(() => api.post("/jobs", { type: "scan", params: { library_id: libraryId } }))) toast(t("Scanning the library for changes…"));
   };
 
   // "Ask AI": the sentence in the search field becomes filters; a slow or busy AI leaves the plain search on screen
-  const askAi = async () => {
-    const text = search.trim();
+  const askAi = async (text: string) => {
     if (!text || asking) return;
     const provider = await pickAi();
     if (!provider) return;
+    const asked = questions.ask();
+    // the answer counts only for the page and the text it was asked for: the user may have moved on
+    const wanted = () => asked() && window.location.pathname === path && typed.current.trim() === text;
     setAsking(true);
     setAiNotice(null);
     set({ q: text }); // the plain search shows meanwhile (and stays when the AI cannot help)
     try {
       const res = await api.post<AiSearchAnswer>("/search/ai", { text, provider, lang: getLang() });
       const f = res.filters;
-      if (!f) {
+      if (!wanted()) {
+        // the user searches for something else by now: nothing changes
+      } else if (!f) {
         setAiNotice(res.notice ?? t("The AI found no filters in this search: showing the plain search"));
       } else {
         const str = (v: string | number | undefined) => (v === undefined || v === null ? null : String(v));
@@ -325,7 +313,7 @@ function ComicLibraryPage() {
         });
       }
     } catch (err) {
-      setAiNotice(err instanceof ApiError ? err.message : t("The AI did not answer in time or is unavailable: showing the plain search"));
+      if (wanted()) setAiNotice(err instanceof ApiError ? err.message : t("The AI did not answer in time or is unavailable: showing the plain search"));
     }
     setAsking(false);
   };
@@ -338,8 +326,7 @@ function ComicLibraryPage() {
   const seriesParts: [string, SeriesSummary[]][] = title
     ? ([["Runs", sections.runs], ["Collection lines", sections.lines], ["Single books", sections.books]] as [string, SeriesSummary[]][]).filter(([, part]) => part.length)
     : [["", seriesQuery.data ?? []]];
-  const comics = comicsQuery.data?.pages.flatMap((p) => p.items) ?? [];
-  const total = comicsQuery.data?.pages[0]?.total;
+  const { items: comics, total } = covers;
   // 0.49: the selected series in the grid's order, as the Merge dialog names them
   const pickedSeries = view === "series" ? (seriesQuery.data ?? []).filter((s) => select.ids.has(s.id)) : [];
   // 0.61: the ticked series marked as read / unread; with the format filter on, only that format
@@ -352,6 +339,8 @@ function ComicLibraryPage() {
         series_ids: pickedSeries.map((s) => s.id),
         completed,
         ...(format ? { format } : {}),
+        ...(tag ? { tag } : {}),
+        ...(language ? { language } : {}),
       });
       count = res.count;
     });
@@ -361,12 +350,13 @@ function ComicLibraryPage() {
     qc.invalidateQueries();
     select.stop();
   };
-  const seriesPreset = selectionPreset(pickedSeries.map((s) => ({ id: s.id, comics: s.count, library_id: s.library_id })));
+  const markHint = tag || language ? t("Only the comics that the filters show") : format ? t("Only their comics of the chosen format") : undefined;
+  const seriesPreset = selectionPreset(pickedSeries.map((s) => ({ id: s.id, comics: s.count_all ?? s.count, library_id: s.library_id })));
   const mergeRows: MergeTarget[] = pickedSeries.map((s) => ({
     id: s.id,
     name: s.name,
     year: s.year,
-    comics: s.count,
+    comics: s.count_all ?? s.count, // merging takes whole series, whatever the filters show of them
     authors: s.writers?.slice(0, 2),
     authors_all: s.writers,
     key: "",
@@ -419,25 +409,20 @@ function ComicLibraryPage() {
             </button>
           ))}
         </div>
-        <div className="search">
-          <Search size={16} />
-          <input placeholder={t("Search…")} value={search} onChange={(e) => setSearch(e.target.value)} />
-          {search && (
-            <button className="icon-btn small" onClick={() => setSearch("")} aria-label={t("Clear")}>
-              <X size={14} />
-            </button>
-          )}
-        </div>
-        {aiOn && (
-          <button
-            className="btn"
-            disabled={aiCap.disabled || !search.trim() || asking}
-            onClick={askAi}
-            title={aiCap.hint || t("Turn what you typed into filters, e.g. “unread Batman by Snyder after 2011”. The plain search stays as it is.")}
-          >
-            <Sparkles size={16} /> {asking ? t("Asking the AI…") : t("Ask AI")}
-          </button>
-        )}
+        <SearchBox value={q} onSearch={(text) => set({ q: text })} placeholder={t("Search…")} textRef={typed}>
+          {(text) =>
+            aiOn && (
+              <button
+                className="btn"
+                disabled={aiCap.disabled || !text.trim() || asking}
+                onClick={() => askAi(text.trim())}
+                title={aiCap.hint || t("Turn what you typed into filters, e.g. “unread Batman by Snyder after 2011”. The plain search stays as it is.")}
+              >
+                <Sparkles size={16} /> {asking ? t("Asking the AI…") : t("Ask AI")}
+              </button>
+            )
+          }
+        </SearchBox>
         {view !== "publishers" && (
           <>
             <select value={sort} onChange={(e) => set({ sort: e.target.value })} aria-label={t("Sort")}>
@@ -527,7 +512,7 @@ function ComicLibraryPage() {
             <TextSearch size={16} /> {t("Search inside books")}
           </Link>
         )}
-        {view === "comics" && (
+        {view !== "publishers" && (
           <select value={language} onChange={(e) => set({ language: e.target.value })} aria-label={t("Language")}>
             <option value="">{t("Any language")}</option>
             {LANGUAGES.map(([code, label]) => (
@@ -548,7 +533,7 @@ function ComicLibraryPage() {
               <SquareCheck size={16} /> {select.active ? t("Done selecting") : t("Select")}
             </button>
             {select.active && (
-              <button className="btn btn-ghost" onClick={() => select.selectAll(comics.map((c) => c.id))}>
+              <button className="btn btn-ghost" onClick={async () => select.selectAll((await covers.upToDate()).map((c) => c.id))}>
                 {t("Select all (loaded)")}
               </button>
             )}
@@ -605,7 +590,7 @@ function ComicLibraryPage() {
           </button>
         </p>
       )}
-      {(title || publisherName || tag || (view === "comics" && anyAiFilter)) && (
+      {(title || publisherName || (tag && view !== "publishers") || (view === "comics" && anyAiFilter)) && (
         <div className="chips">
           {view === "comics" &&
             AI_FILTERS.filter(([k]) => aiFilters[k]).map(([k, label]) => (
@@ -621,7 +606,7 @@ function ComicLibraryPage() {
               {t("Publisher")}: {publisherName} <X size={12} />
             </button>
           )}
-          {tag && (
+          {tag && view !== "publishers" && (
             <button className="chip active" onClick={() => set({ tag: null })}>
               {t("Tag")}: {tag} <X size={12} />
             </button>
@@ -650,7 +635,7 @@ function ComicLibraryPage() {
 
       <SimilarNote on={view === "titles" ? titlesQuery.data?.[0]?.similar
         : view === "series" ? seriesQuery.data?.[0]?.similar
-        : view === "comics" ? comicsQuery.data?.pages[0]?.similar : false} />
+        : view === "comics" ? covers.similar : false} />
       {view === "titles" &&
         (titlesQuery.isLoading ? (
           <div className="page-loading" />
@@ -660,8 +645,8 @@ function ComicLibraryPage() {
           <Empty>{q ? t("No series match your search.") : t("No series yet.")}</Empty>
         ) : (
           <Grid>
-            {titlesQuery.data.map((x) => (
-              <TitleCard key={x.key} title={x} to={titleLink(x.key)} />
+            {titlesQuery.data.slice(0, cards.shown).map((x) => (
+              <TitleTile key={x.key} title={x} to={titleLink(x.key)} lang={getLang()} />
             ))}
           </Grid>
         ))}
@@ -675,32 +660,36 @@ function ComicLibraryPage() {
         ) : !seriesQuery.data?.length ? (
           <Empty>{q ? t("No series match your search.") : t("No series yet.")}</Empty>
         ) : (
-          seriesParts.map(([label, part]) => (
+          firstOf(seriesParts, cards.shown).map(([label, part], i) => (
             <Fragment key={label || "all"}>
-              {label && <h2 className="title-section">{t(label)} <span className="muted">({part.length})</span></h2>}
+              {label && <h2 className="title-section">{t(label)} <span className="muted">({seriesParts[i][1].length})</span></h2>}
               <Grid>
                 {part.map((s) => (
-                  <SeriesCard
+                  <SeriesTile
                     key={s.id}
                     series={s}
                     noWriters={library?.kind === "magazine"}
-                    select={select.active ? { selected: select.ids.has(s.id), onToggle: () => select.toggle(s.id) } : undefined}
-                    onLongPress={() => select.startWith(s.id)}
+                    selecting={select.active}
+                    picked={select.ids.has(s.id)}
+                    onToggle={select.toggle}
+                    onHold={select.startWith}
+                    lang={getLang()}
                   />
                 ))}
               </Grid>
             </Fragment>
           ))
         ))}
+      {listLength > 0 && <div ref={listEnd} style={{ height: 1 }} />}
       {view === "series" && select.active && (
         <div className="bulk-bar" role="toolbar" aria-label={t("Selected series")}>
           <span className="strong">{t("{n} selected", { n: pickedSeries.length })}</span>
           <button className="btn btn-small" disabled={!pickedSeries.length || markingSeries} onClick={() => markSeries(true)}
-            title={format ? t("Only their comics of the chosen format") : undefined}>
+            title={markHint}>
             <CircleCheck size={14} /> {format ? t("Mark this format as read") : t("Mark as read")}
           </button>
           <button className="btn btn-small" disabled={!pickedSeries.length || markingSeries} onClick={() => markSeries(false)}
-            title={format ? t("Only their comics of the chosen format") : undefined}>
+            title={markHint}>
             <Circle size={14} /> {format ? t("Mark this format as unread") : t("Mark as unread")}
           </button>
           <BulkListButtons kind="series" ids={pickedSeries.map((s) => s.id)} disabled={markingSeries} onDone={select.stop} />
@@ -741,25 +730,29 @@ function ComicLibraryPage() {
       {view === "comics" && (
         <>
           {total !== undefined && <div className="muted small mb">{tn(total, "{n} file", "{n} files")}</div>}
-          {comicsQuery.isLoading ? (
+          {covers.isLoading ? (
             <div className="page-loading" />
-          ) : comicsQuery.error && !comicsQuery.data ? (
-            <LoadError error={comicsQuery.error} onRetry={comicsQuery.refetch} busy={comicsQuery.isFetching} />
-          ) : comics.length === 0 ? (
-            <Empty>{t("Nothing found.")}</Empty>
+          ) : comics.length > 0 ? (
+            <div ref={covers.box}>
+              <Grid>
+                {comics.map((c) => (
+                  <ComicTile
+                    key={c.id}
+                    comic={c}
+                    selecting={select.active}
+                    picked={select.ids.has(c.id)}
+                    onToggle={select.toggle}
+                    onHold={user.is_admin || isBooks ? select.startWith : undefined}
+                    lang={getLang()}
+                  />
+                ))}
+              </Grid>
+            </div>
           ) : (
-            <Grid>
-              {comics.map((c) => (
-                <ComicCard
-                  key={c.id}
-                  comic={c}
-                  select={select.active ? { selected: select.ids.has(c.id), onToggle: () => select.toggle(c.id) } : undefined}
-                  onLongPress={user.is_admin || isBooks ? () => select.startWith(c.id) : undefined}
-                />
-              ))}
-            </Grid>
+            !covers.failed && <Empty>{t("Nothing found.")}</Empty>
           )}
-          <div ref={sentinel} style={{ height: 1 }} />
+          {covers.failed && <LoadError error={covers.failed.error} onRetry={covers.failed.refetch} busy={covers.failed.isFetching} />}
+          <div ref={coversEnd} style={{ height: 1 }} />
           {select.active && <BulkBar ids={select.ids} onDone={select.stop} shelves={isBooks} books={isBooks} hides={library?.capabilities?.mode === "in_place"}
                                       toDump={!!library && canGoBackToDump({ is_dump: library.is_dump, library_kind: library.kind }, (library.capabilities ?? MANAGED).can_move_files)} />}
         </>

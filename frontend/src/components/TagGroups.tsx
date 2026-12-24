@@ -5,13 +5,15 @@ import { Link } from "react-router";
 import { api, type AuthStatus, type FrontLine as FrontLineData } from "../api";
 import { Confirm } from "./Modal";
 import { t } from "../i18n";
+import { createSerial } from "../serial";
 import { CREATOR_LABELS, TAG_KIND_LABELS } from "../util";
 import { AuthorLinks, authorPath } from "./AuthorLinks";
 import { universePath } from "../bookUniverses";
 
 const KIND_ORDER = Object.keys(TAG_KIND_LABELS);
 
-/** Your own tags (kind "tag"): add and remove them in place. */
+/** Your own tags (kind "tag"): add and remove them in place, one after the other. Each answers false when it was not
+ *  saved. */
 export interface OwnTagsEditor {
   add: (name: string) => Promise<unknown>;
   remove: (name: string) => Promise<unknown>;
@@ -21,17 +23,12 @@ export interface OwnTagsEditor {
 
 function AddTag({ onAdd, placeholder }: { onAdd: (name: string) => Promise<unknown>; placeholder?: string }) {
   const [value, setValue] = useState("");
-  const [busy, setBusy] = useState(false);
+  // the field stays free for the next tag while this one is saved; a tag that was not saved comes back into it
   const submit = async () => {
     const name = value.trim();
     if (!name) return;
-    setBusy(true);
-    try {
-      await onAdd(name);
-      setValue("");
-    } finally {
-      setBusy(false);
-    }
+    setValue("");
+    if ((await onAdd(name)) === false) setValue((typed) => typed || name);
   };
   return (
     <form
@@ -41,8 +38,8 @@ function AddTag({ onAdd, placeholder }: { onAdd: (name: string) => Promise<unkno
         submit();
       }}
     >
-      <input value={value} onChange={(e) => setValue(e.target.value)} placeholder={placeholder ?? t("Add a tag")} disabled={busy} />
-      <button className="icon-btn" disabled={busy || !value.trim()} aria-label={t("Add a tag")} title={t("Add a tag")}>
+      <input value={value} onChange={(e) => setValue(e.target.value)} placeholder={placeholder ?? t("Add a tag")} />
+      <button className="icon-btn" disabled={!value.trim()} aria-label={t("Add a tag")} title={t("Add a tag")}>
         <Plus size={16} />
       </button>
     </form>
@@ -91,7 +88,10 @@ export function TagGroups({ tags, own, fold }: { tags: Record<string, string[]>;
   const [open, setOpen] = useState(false);
   const ask = useConfirmTagDelete();
   const [removing, setRemoving] = useState<string | null>(null);
-  const removeTag = (tag: string) => (ask ? setRemoving(tag) : own?.remove(tag));
+  // two edits in a row wait for each other (the server writes them one by one)
+  const [inTurn] = useState(createSerial);
+  const editor = own && { ...own, add: (tag: string) => inTurn(() => own.add(tag)), remove: (tag: string) => inTurn(() => own.remove(tag)) };
+  const removeTag = (tag: string) => (ask ? setRemoving(tag) : editor?.remove(tag));
   const all = Object.keys(tags)
     .filter((k) => tags[k]?.length || (own && k === "tag"))
     .sort((a, b) => KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b));
@@ -120,7 +120,7 @@ export function TagGroups({ tags, own, fold }: { tags: Record<string, string[]>;
                 </Link>
               ),
             )}
-            {own && kind === "tag" && <AddTag onAdd={own.add} placeholder={own.placeholder} />}
+            {editor && kind === "tag" && <AddTag onAdd={editor.add} placeholder={editor.placeholder} />}
           </div>
         </div>
       ))}
@@ -129,14 +129,14 @@ export function TagGroups({ tags, own, fold }: { tags: Record<string, string[]>;
           {open ? t("Hide other tags") : t("Show all tags ({n})", { n: hiddenCount })}
         </button>
       )}
-      {removing && own && (
+      {removing && editor && (
         <Confirm
           title={t("Remove tag {tag}", { tag: removing })}
           text={t("Remove the tag “{tag}” here? You can add it again in the field next to the tags.", { tag: removing })}
           confirmLabel="Remove"
           danger
           onConfirm={async () => {
-            await own.remove(removing);
+            await editor.remove(removing);
           }}
           onClose={() => setRemoving(null)}
         />

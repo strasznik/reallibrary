@@ -1,12 +1,13 @@
 // 0.56: "Search inside books": the text of EPUB and PDF books (services/fulltext.py). A hit opens the reader at
 // the chapter (EPUB, the matched word looked up there) or the page (PDF).
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw, Search, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "../api";
 import { useUser } from "../App";
 import { Cover, Empty } from "../components/Cards";
+import { LoadError } from "../components/LoadError";
+import SearchBox from "../components/SearchBox";
 import { useRun } from "../components/Toast";
 import { t } from "../i18n";
 import { hitLink, type IndexStatus, type SearchAnswer } from "../reading";
@@ -17,20 +18,12 @@ export default function BookSearchPage() {
   const run = useRun();
   const [params, setParams] = useSearchParams();
   const q = params.get("q") || "";
-  const [text, setText] = useState(q);
-  useEffect(() => setText(q), [q]);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (text.trim() !== q) setParams(text.trim() ? { q: text.trim() } : {}, { replace: true });
-    }, 400);
-    return () => clearTimeout(timer);
-  }, [text, q, setParams]);
 
   const { data: status, refetch } = useQuery({
     queryKey: ["fulltext-status"],
     queryFn: () => api.get<IndexStatus>("/fulltext/status"),
   });
-  const { data: found, isFetching } = useQuery({
+  const { data: found, isFetching, error, refetch: searchAgain } = useQuery({
     queryKey: ["fulltext", q],
     queryFn: () => api.get<SearchAnswer>(`/fulltext?q=${encodeURIComponent(q)}`),
     enabled: !!q,
@@ -67,26 +60,23 @@ export default function BookSearchPage() {
         )}
       </div>
       <div className="toolbar">
-        <div className="search grow">
-          <Search size={16} />
-          <input
-            autoFocus
-            placeholder={t("Words from the text of a book…")}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            aria-label={t("Search inside books")}
-          />
-          {text && (
-            <button className="icon-btn small" onClick={() => setText("")} aria-label={t("Clear")}>
-              <X size={14} />
-            </button>
-          )}
-        </div>
+        <SearchBox
+          value={q}
+          onSearch={(text) => setParams(text ? { q: text } : {}, { replace: true })}
+          placeholder={t("Words from the text of a book…")}
+          label={t("Search inside books")}
+          delay={400}
+          trim
+          grow
+          autoFocus
+        />
       </div>
       <p className="muted small">
         {t("EPUB and PDF books. Diacritics do not matter (“zolw” finds “żółw”), a word also finds its longer forms (“kot” finds “kota”); put words in quotes for an exact phrase.")}
       </p>
-      {!q ? null : !found ? (
+      {!q ? null : error && !found ? (
+        <LoadError error={error} onRetry={searchAgain} busy={isFetching} />
+      ) : !found ? (
         <div className="page-loading" />
       ) : found.books.length === 0 ? (
         <Empty>{isFetching ? t("Searching…") : t("Nothing found.")}</Empty>

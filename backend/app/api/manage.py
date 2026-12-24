@@ -1841,13 +1841,18 @@ def _with_timing(rows: list[Job], db: Session) -> list[dict]:
     return out
 
 
-def _for(user: User, job: dict) -> dict:
+def _for(user: User, job: dict, row: Job | None = None) -> dict:
     """0.46: what another user sees of a job (the jobs dock on every page, the plans page): type, label,
     status, progress and timing. Messages and failed items name the user's files and folders: admins only; so is
-    a retry (``retryable`` false)."""
+    a retry (``retryable`` false). A job the user started for themselves (``row``) keeps its message, without the
+    folders of the server (services/own_jobs.py)."""
+    from ..services import own_jobs
+
     if user is None or user.is_admin:  # None: called from the app itself
         return job
-    return job | {"message": None, "failed_examples": [], "failed_items": 0, "retryable": False}
+    own = row is not None and own_jobs.is_own(row, user)
+    message = own_jobs.shown_message(row.status, job["message"]) if own else None
+    return job | {"message": message, "failed_examples": [], "failed_items": 0, "retryable": False}
 
 
 @router.get("/jobs")
@@ -1864,8 +1869,9 @@ def active_jobs(type: Annotated[list[str] | None, Query(max_length=20)] = None, 
     """Every running and waiting job, or (without estimates) those of these types."""
     query = select(Job).where(Job.status.in_(["queued", "running"])).order_by(Job.id)
     if type:
-        return [_for(user, _job_dict(j)) for j in db.scalars(query.where(Job.type.in_(type)))]
-    return [_for(user, j) for j in _with_timing(list(db.scalars(query)), db)]
+        return [_for(user, _job_dict(j), j) for j in db.scalars(query.where(Job.type.in_(type)))]
+    rows = list(db.scalars(query))
+    return [_for(user, j, row) for j, row in zip(_with_timing(rows, db), rows)]
 
 
 DOCK_WAITING = 5  # the next waiting jobs the dock names; the others are a number
@@ -1885,7 +1891,8 @@ def dock_jobs(since: Annotated[int, Query(ge=0, le=4_102_444_800_000)] = 0, db: 
     active = select(Job).order_by(Job.id)
     running = list(db.scalars(active.where(Job.status == "running")))
     waiting = list(db.scalars(active.where(Job.status == "queued").limit(DOCK_WAITING)))
-    shown = [_for(user, j) for j in _with_timing(running + waiting, db)]
+    named = running + waiting
+    shown = [_for(user, j, row) for j, row in zip(_with_timing(named, db), named)]
     ended, finished = [], []
     if since:
         cut = datetime.fromtimestamp(since / 1000, timezone.utc).replace(tzinfo=None) - timedelta(seconds=DOCK_OVERLAP_S)
@@ -1942,7 +1949,10 @@ def get_job(job_id: PathId, db: Session = Depends(get_db), user: User = Depends(
     job = db.get(Job, job_id)
     if job is None:
         raise HTTPException(404, "Job not found")
-    return _for(user, _job_dict(job))
+    out = _for(user, _job_dict(job), job)
+    if job.type == "article_fetch" and out["message"]:  # the article it saved, for whoever may read what it did
+        out["article_id"] = json.loads(job.result_json or "{}").get("article_id")
+    return out
 
 
 @router.get("/jobs/{job_id}/retry-check")

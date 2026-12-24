@@ -1,5 +1,5 @@
 import { Download, Pencil, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, ApiError, type WebSourcesInfo } from "../api";
 import { getLang, t } from "../i18n";
 import { useAiProvider } from "./AiProviderChooser";
@@ -8,6 +8,7 @@ import { useRun } from "./Toast";
 import WebSources from "./WebSources";
 
 type Source = "comicvine" | "ai" | "edit";
+type Draft = { text: string; source: string; provider?: string; web?: WebSourcesInfo | null };
 const SOURCE_LABEL: Record<string, string> = {
   comicvine: "Proposal from ComicVine",
   "comicvine-series": "Proposal from ComicVine (the series' text)",
@@ -44,7 +45,11 @@ export default function DescriptionPanel({
   noComicVine?: boolean;
 }) {
   const run = useRun();
-  const [draft, setDraft] = useState<{ text: string; source: string; provider?: string; web?: WebSourcesInfo | null } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  // an answer that came while the user writes a text of their own: offered under it, never put over it
+  const [offered, setOffered] = useState<Draft | null>(null);
+  const writing = useRef(false);
+  writing.current = draft !== null;
   const [busy, setBusy] = useState<Source | null>(null);
   const pickAi = useAiProvider();
   const aiCap = useCapability("ai");
@@ -63,7 +68,7 @@ export default function DescriptionPanel({
     await run(async () => {
       try {
         const r = await api.post<{ text: string; source: string; web?: WebSourcesInfo | null }>(`${describeUrl}?source=${source}&lang=${getLang()}${provider}`);
-        setDraft({ ...r, provider: providerId });
+        (writing.current ? setOffered : setDraft)({ ...r, provider: providerId });
       } catch (err) {
         if (source !== "comicvine" || !onNoText || !(err instanceof ApiError) || err.status !== 404) throw err;
         onNoText();
@@ -73,7 +78,15 @@ export default function DescriptionPanel({
   };
   const save = async () => {
     if (!draft) return;
-    if (await run(() => onSave(draft.text.trim(), draft.source, draft.provider), t("Description saved"))) setDraft(null);
+    if (await run(() => onSave(draft.text.trim(), draft.source, draft.provider), t("Description saved"))) {
+      setDraft(null);
+      setOffered(null);
+    }
+  };
+  /** the offered text in the box; with none, the box closes ("Discard") */
+  const showOffered = () => {
+    setDraft(offered);
+    setOffered(null);
   };
 
   const actions = canEdit && (
@@ -110,11 +123,17 @@ export default function DescriptionPanel({
             {t(SOURCE_LABEL[draft.source] ?? draft.source)} {draft.web && <WebSources web={draft.web} />}
           </div>
           <textarea rows={5} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} autoFocus />
+          {offered && (
+            <div className="muted small row gap-s wrap center-v" role="status">
+              <span>{t("Your text stays. Another one came meanwhile:")} {t(SOURCE_LABEL[offered.source] ?? offered.source)}</span>
+              <button type="button" className="btn btn-small" onClick={showOffered}>{t("Show it instead of yours")}</button>
+            </div>
+          )}
           <div className="description-actions">
             <button className="btn btn-primary btn-small" onClick={save}>
               {t("Save description")}
             </button>
-            <button className="btn btn-small" onClick={() => setDraft(null)}>
+            <button className="btn btn-small" onClick={showOffered}>
               {t("Discard")}
             </button>
           </div>

@@ -16,6 +16,8 @@ import {
   type ImportResult,
 } from "../sendToReader";
 import { dateTime } from "../util";
+import { LoadError } from "./LoadError";
+import { Confirm } from "./Modal";
 import { useRun, useToast } from "./Toast";
 
 export default function HighlightsPanel({ comicId, title }: { comicId?: number; title?: string }) {
@@ -26,11 +28,12 @@ export default function HighlightsPanel({ comicId, title }: { comicId?: number; 
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const timer = useRef<number | null>(null);
   const params = new URLSearchParams();
   if (comicId) params.set("comic_id", String(comicId));
   if (query) params.set("q", query);
-  const { data } = useQuery({
+  const { data, error, refetch, isFetching } = useQuery({
     queryKey: ["highlights", comicId ?? 0, query],
     queryFn: () => api.get<HighlightList>(`/highlights?${params}`),
     placeholderData: keepPreviousData,
@@ -103,7 +106,8 @@ export default function HighlightsPanel({ comicId, title }: { comicId?: number; 
           aria-label={t("Search highlights and notes")}
         />
       )}
-      {query && items.length === 0 && <div className="small muted">{t("Nothing found")}</div>}
+      {error && !data && <LoadError error={error} onRetry={refetch} busy={isFetching} />}
+      {query && data && items.length === 0 && <div className="small muted">{t("Nothing found")}</div>}
       <ul className="highlight-list">
         {items.map((h) => (
           <li key={h.id} className="highlight">
@@ -122,13 +126,23 @@ export default function HighlightsPanel({ comicId, title }: { comicId?: number; 
               <span className="grow">
                 {[highlightWhere(h, t), h.created_at ? dateTime(h.created_at) : "", h.source === "kindle" ? "Kindle" : h.source === "crosspoint" ? "CrossPoint" : "KOReader"].filter(Boolean).join(" · ")}
               </span>
-              <button className="icon-btn small" onClick={() => remove(h.id)} aria-label={t("Delete")} title={t("Delete")}>
+              <button className="icon-btn small" onClick={() => setDeleting(h.id)} aria-label={t("Delete")} title={t("Delete")}>
                 <Trash2 size={14} />
               </button>
             </div>
           </li>
         ))}
       </ul>
+      {deleting !== null && (
+        <Confirm
+          title={t("Delete this highlight?")}
+          text={t("It is deleted from the library for good. What is on your e-reader stays: importing its file again brings the highlight back.")}
+          confirmLabel="Delete"
+          danger
+          onConfirm={() => remove(deleting)}
+          onClose={() => setDeleting(null)}
+        />
+      )}
       {data && data.total > items.length && <div className="small muted">{t("Showing {n} of {total}; search to narrow it down.", { n: items.length, total: data.total })}</div>}
     </section>
   );

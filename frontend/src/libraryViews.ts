@@ -67,7 +67,6 @@ export function viewParams(params: URLSearchParams, layout?: Layout): Record<str
   }
   if (!out.view) out.view = layout ?? "series";
   if (out.format) out.format = parseFormats(out.format).join(",");
-  if (out.view !== "comics") delete out.language;
   return out;
 }
 
@@ -86,7 +85,6 @@ export function sameView(current: Record<string, string>, saved: Record<string, 
   const norm = (p: Record<string, string>) => {
     const o: Record<string, string> = { view: p.view || "series" };
     for (const k of VIEW_KEYS) if (k !== "view" && p[k]) o[k] = k === "format" ? parseFormats(p[k]).sort().join(",") : p[k];
-    if (o.view !== "comics") delete o.language;
     return JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
   };
   return norm(current) === norm(saved);

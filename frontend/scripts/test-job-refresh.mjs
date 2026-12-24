@@ -12,6 +12,13 @@ assert.ok(!dump.has("comics") && !dump.has("health") && !dump.has("auth"));
 // a scan refreshes the libraries
 const scan = queriesFor(["scan_paths"]);
 for (const k of ["comics", "series", "series-detail", "home", "libraries", "dump"]) assert.ok(scan.has(k), k);
+// also the kinds with pages of their own, found by the same scan
+for (const type of ["scan", "scan_paths", "library_move"]) {
+  const keys = queriesFor([type]);
+  for (const k of ["audiobooks", "audiobook", "videos", "video", "podcasts", "podcast", "articles", "article", "watch-later",
+    "dump-audiobooks", "dump-videos", "dump-podcasts"]) assert.ok(keys.has(k), `${type}: ${k}`);
+}
+assert.ok(!queriesFor(["metadata"]).has("audiobooks"));
 // an unknown job type (or restore) refreshes everything, as before 0.36
 assert.equal(queriesFor(["restore"]), null);
 assert.equal(queriesFor(["scan", "no_such_job"]), null);

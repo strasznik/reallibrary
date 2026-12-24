@@ -13,8 +13,10 @@ import {
 import * as audio from "../audioOffline";
 import { canMerge, stillListed, toggleId } from "../audiobookMerge";
 import { parseVolume, seriesChanges, volumeText } from "../audiobookSeries";
+import { changedTexts } from "../changedTexts";
 import { t, tn } from "../i18n";
 import { useCapability } from "./useCapability";
+import { useFieldText } from "./useFieldText";
 import { bytes, cx, hms } from "../util";
 import { useAiProvider } from "./AiProviderChooser";
 import { MergeAudiobooksDialog, MergeRowNote } from "./AudiobookMerge";
@@ -416,21 +418,16 @@ function DumpAudiobookRow({ item, canAccept, onDone, run, ticked, onTick, onMerg
   onTick: () => void;
   onMerge: (ids: number[]) => void;
 }) {
-  const [author, setAuthor] = useState(item.author ?? "");
-  const [title, setTitle] = useState(item.title);
-  const [series, setSeries] = useState(item.series ?? "");
-  const [volume, setVolume] = useState(volumeText(item.series_index) ?? "");
-  useEffect(() => {
-    setAuthor(item.author ?? "");
-    setTitle(item.title);
-    setSeries(item.series ?? "");
-    setVolume(volumeText(item.series_index) ?? "");
-  }, [item.author, item.title, item.series, item.series_index]);
-  const seriesEdit = seriesChanges(item, series, volume);
+  const [author, setAuthor] = useFieldText(item.author ?? "");
+  const [title, setTitle] = useFieldText(item.title);
+  const [series, setSeries] = useFieldText(item.series ?? "");
+  const [volume, setVolume] = useFieldText(volumeText(item.series_index) ?? "");
   const badVolume = parseVolume(volume) === undefined;
-  const dirty = author !== (item.author ?? "") || title !== item.title || !!seriesEdit;
-  // the series and volume go with the names (an edit locks them against the folder proposal)
-  const saveEdits = () => run(() => api.patch(`/audiobooks/${item.id}`, { author, title, ...(seriesEdit ?? {}) }));
+  // only what was changed goes out (an edit locks it against the folder proposal)
+  const edits = { ...changedTexts({ author, title }, item), ...(seriesChanges(item, series, volume) ?? {}) };
+  const dirty = Object.keys(edits).length > 0;
+  const saveEdits = () => run(() => api.patch(`/audiobooks/${item.id}`, edits));
+  const onBlur = () => dirty && title.trim() && void saveEdits().then(onDone);
   const accept = async () => {
     if (dirty && !(await saveEdits())) return;
     if (await run(() => api.post(`/dump/audiobooks/${item.id}/accept`), t("Moved into the library: {name}", { name: title }))) onDone();
@@ -450,22 +447,21 @@ function DumpAudiobookRow({ item, canAccept, onDone, run, ticked, onTick, onMerg
         <div className="dump-audiobook-fields">
           <label>
             <span className="small">{t("Author")}</span>
-            <WrapInput value={author} onChange={(e) => setAuthor(e.target.value)} onBlur={() => dirty && void saveEdits().then(onDone)} />
+            <WrapInput value={author} onChange={(e) => setAuthor(e.target.value)} onBlur={onBlur} />
           </label>
           <label>
             <span className="small">{t("Title")}</span>
-            <WrapInput value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => dirty && title.trim() && void saveEdits().then(onDone)} />
+            <WrapInput value={title} onChange={(e) => setTitle(e.target.value)} onBlur={onBlur} />
           </label>
           <label>
             <span className="small">{t("Series name")}</span>
-            <WrapInput value={series} onChange={(e) => setSeries(e.target.value)} data-testid="audiobook-series"
-                       onBlur={() => dirty && title.trim() && void saveEdits().then(onDone)} />
+            <WrapInput value={series} onChange={(e) => setSeries(e.target.value)} data-testid="audiobook-series" onBlur={onBlur} />
           </label>
           <label>
             <span className="small">{t("Volume")}</span>
             <input value={volume} onChange={(e) => setVolume(e.target.value)} inputMode="decimal" data-testid="audiobook-volume"
                    aria-invalid={badVolume || undefined} title={badVolume ? t("A number, e.g. 2 or 2.5") : undefined}
-                   onBlur={() => dirty && title.trim() && !badVolume && void saveEdits().then(onDone)} />
+                   onBlur={onBlur} />
           </label>
         </div>
         <div className="small muted">

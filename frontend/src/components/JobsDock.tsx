@@ -4,10 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, JOB_STARTED_EVENT, serverText, type Job } from "../api";
 import { useUser } from "../App";
 import { canExtend, minutesLeft, type PauseStatus } from "../backgroundPause";
-import { t } from "../i18n";
+import { t, tn } from "../i18n";
 import { jobMessage } from "../jobMessages";
 import { activeCount, DOCK_KEY, NONE_YET, settled, started, step, type DockJobs } from "../dockJobs";
 import { refreshAfterJobs } from "../jobRefresh";
+import { dockHead } from "../jobsDock";
 import { cx } from "../util";
 import { ProgressBar } from "./Progress";
 import { JobTiming, useNow } from "./JobTiming";
@@ -126,6 +127,7 @@ export default function JobsDock() {
   const now = useNow(!!shown && (!!active?.length || paused));  // 0.39: the timers tick in the browser, no extra polling
   if (!shown) return null;
   const left = minutesLeft(pause, pauseAt, now);
+  const head = dockHead(count, finished, paused);
   const pauseRow = paused ? (
     <div className="jobs-dock-pause">
       <div className="small strong">
@@ -149,8 +151,18 @@ export default function JobsDock() {
   return (
     <div ref={dock} className={cx("jobs-dock", collapsed && "collapsed")} role="status" aria-live="polite">
       <button className="jobs-dock-head" onClick={() => setCollapsed(!collapsed)}>
+        {head.failed > 0 && (
+          <CircleX size={14} className="warn-text" aria-label={head.say === "working" ? tn(head.failed, "{n} job failed", "{n} jobs failed") : undefined} />
+        )}
+        {head.say === "stopped" && <CircleStop size={14} className="stopped-text" />}
         <span className="grow">
-          {count ? t("Working: {n} job(s)", { n: count }) : paused ? t("Background work paused") : t("Done")}
+          {head.say === "working"
+            ? t("Working: {n} job(s)", { n: head.n })
+            : head.say === "failed"
+              ? tn(head.n, "{n} job failed", "{n} jobs failed")
+              : head.say === "stopped"
+                ? tn(head.n, "{n} job stopped", "{n} jobs stopped")
+                : head.say === "paused" ? t("Background work paused") : t("Done")}
         </span>
         {collapsed ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
       </button>

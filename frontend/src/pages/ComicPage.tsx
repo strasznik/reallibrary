@@ -424,13 +424,13 @@ export default function ComicPage() {
               user.is_admin
                 ? {
                     add: (name) => run(async () => {
-                      const res = await api.patch(`/comics/${c.id}`, { tags: [...(c.tags.tag ?? []), name] });
+                      const res = await api.patch(`/comics/${c.id}`, { add_tags: [name] });
                       const note = aliasNote(res);
                       if (note) toast(note);
                       refresh();
                     }),
                     remove: (name) => run(async () => {
-                      await api.patch(`/comics/${c.id}`, { tags: (c.tags.tag ?? []).filter((x) => x !== name) });
+                      await api.patch(`/comics/${c.id}`, { remove_tags: [name] });
                       refresh();
                     }),
                   }

@@ -6,20 +6,26 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api, type BookCycle } from "../api";
 import { t } from "../i18n";
-import { useRun } from "./Toast";
+import { wholeNumber } from "../numberField";
+import { useRun, useToast } from "./Toast";
+
+const MAX_TOTAL = 500; // backend: services/book_cycles.MAX_TOTAL
 
 export default function BookCyclePanel({ seriesId, cycle, canEdit }: { seriesId: number; cycle: BookCycle; canEdit: boolean }) {
   const run = useRun();
+  const toast = useToast();
   const qc = useQueryClient();
   const [draft, setDraft] = useState<string | null>(null);
   const next = cycle.volumes.find((v) => v.id === cycle.next_id);
   const value = draft ?? (cycle.total != null ? String(cycle.total) : "");
+  const total = wholeNumber(value, 1, MAX_TOTAL);
   const save = async () => {
     if (draft === null) return;
-    const total = draft.trim() === "" ? null : Number(draft.trim());
-    const ok = await run(() => api.put(`/books/cycles/${seriesId}/total`, { total }), t("Saved"));
+    if (total === (cycle.total ?? null)) return setDraft(null); // as it was: nothing to make the user's own
+    if (total === undefined) return toast(t("The number of volumes must be a whole number from 1 to 500, or empty"), "error");
+    if (!(await run(() => api.put(`/books/cycles/${seriesId}/total`, { total }), t("Saved")))) return;
     setDraft(null);
-    if (ok) qc.invalidateQueries({ queryKey: ["series-detail"] });
+    qc.invalidateQueries({ queryKey: ["series-detail"] });
   };
   return (
     <section className="panel book-cycle" aria-label={t("Book cycle")}>
@@ -54,6 +60,7 @@ export default function BookCyclePanel({ seriesId, cycle, canEdit }: { seriesId:
           <input
             value={value}
             inputMode="numeric"
+            aria-invalid={total === undefined || undefined}
             placeholder={t("unknown")}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={save}

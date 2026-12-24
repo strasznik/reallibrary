@@ -66,8 +66,11 @@ function AuthorEntityPanel({ entity }: { entity: AuthorEntity }) {
   const [bio, setBio] = useState<string | null>(null);
   const admin = user.is_admin;
   const refresh = () => qc.invalidateQueries({ queryKey: ["author"] });
+  /** true once it is saved and shown; what was typed stays in its field until then */
   const patch = async (body: { name?: string; bio?: string }) => {
-    if (await run(() => api.patch(`/books/authors/${entity.id}`, body), t("Saved"))) refresh();
+    if (!(await run(() => api.patch(`/books/authors/${entity.id}`, body), t("Saved")))) return false;
+    await refresh();
+    return true;
   };
   const separate = async (key: string) => {
     let res: { id: number; name: string } | null = null;
@@ -94,9 +97,9 @@ function AuthorEntityPanel({ entity }: { entity: AuthorEntity }) {
             <input
               value={name ?? entity.name}
               onChange={(e) => setName(e.target.value)}
-              onBlur={() => {
-                if (name !== null && name.trim() && name.trim() !== entity.name) patch({ name: name.trim() });
-                setName(null);
+              onBlur={async () => {
+                const changed = name !== null && name.trim() && name.trim() !== entity.name;
+                if (!changed || (await patch({ name: name.trim() }))) setName(null);
               }}
               onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLElement).blur()}
             />
@@ -138,7 +141,7 @@ function AuthorEntityPanel({ entity }: { entity: AuthorEntity }) {
           <div>
             <textarea className="wide" rows={4} value={bio} onChange={(e) => setBio(e.target.value)} />
             <div className="row gap-s mt-s">
-              <button className="btn btn-primary btn-small" onClick={async () => { await patch({ bio }); setBio(null); }}>
+              <button className="btn btn-primary btn-small" onClick={async () => { if (await patch({ bio })) setBio(null); }}>
                 {t("Save")}
               </button>
               <button className="btn btn-small" onClick={() => setBio(null)}>
@@ -206,12 +209,12 @@ export default function AuthorPage() {
         name || authorId ? <div className="page-loading" /> : <Empty>{t("Nothing found.")}</Empty>
       ) : !data.total ? (
         <>
-          {data.entity && <AuthorEntityPanel entity={data.entity} />}
+          {data.entity && <AuthorEntityPanel key={data.entity.id} entity={data.entity} />}
           <Empty>{t("Nothing by {name} in your libraries.", { name: data.name })}</Empty>
         </>
       ) : (
         <>
-          {data.entity && <AuthorEntityPanel entity={data.entity} />}
+          {data.entity && <AuthorEntityPanel key={data.entity.id} entity={data.entity} />}
           <div className="muted mb">
             {[
               t("{n} items in your libraries", { n: data.total }),

@@ -6,9 +6,10 @@ import { useState } from "react";
 import { useUser } from "../App";
 import { api, ApiError, type VideoAiProposal, type VideoCategoriesInfo, type VideoDetail, type VideoLesson, type VideoSummary } from "../api";
 import { addedName, canAdd } from "../bookTypeAdd";
+import { changedTexts } from "../changedTexts";
 import { getLang, t, tn } from "../i18n";
 import { cx, LANGUAGES, languageLabel } from "../util";
-import { changedTexts, dropLesson, lessonTitle, stepLesson } from "../videoCourse";
+import { dropLesson, lessonTitle, stepLesson } from "../videoCourse";
 import { isNewCategoryChoice, NEW_CATEGORY, needsCreate, onList } from "../videoSubtitles";
 import { coverHint, coverModeChanged, effectiveCoverMode, type CoverChoice } from "../videoThumbs";
 import { useAiProvider } from "./AiProviderChooser";
@@ -120,10 +121,13 @@ function invalidate(qc: ReturnType<typeof useQueryClient>, id: number) {
 /** Edit a course (admins): opens from the course page and from the library card (it loads the course itself). */
 export function VideoEditDialog({ courseId, onClose }: { courseId: number; onClose: () => void }) {
   // 0.90: a copy older than 30 s (the library card opens it from whatever the cache holds) is fetched again first
-  const { data: course, isStale, isFetching } = useQuery({
+  const { data, isStale, isFetching } = useQuery({
     queryKey: ["video", courseId], queryFn: () => api.get<VideoDetail>(`/videos/${courseId}`), staleTime: 30_000,
   });
-  if (!course || (isStale && isFetching)) {
+  // from then on the form keeps that copy: a course read again behind it must not take away what the user typed
+  const [course, setCourse] = useState<VideoDetail | null>(null);
+  if (!course && data && !(isStale && isFetching)) setCourse(data);
+  if (!course) {
     return (
       <Modal title={t("Edit video course")} onClose={onClose}>
         <div className="small muted"><LoaderCircle size={14} className="spin" /> {t("Loading…")}</div>
@@ -149,7 +153,9 @@ function EditForm({ course, onClose }: { course: VideoDetail; onClose: () => voi
   const reordered = order.some((x, i) => x.rel_path !== course.lessons[i]?.rel_path);
   const save = async () => {
     // 0.90: only what changed (a text sent is locked; an unchanged one was locked by every Save)
-    const body: Record<string, unknown> = { ...changedTexts(form, course) };
+    const body: Record<string, unknown> = {
+      ...changedTexts({ title: form.title, author: form.author, description: form.description }, course),
+    };
     // the category goes only when it changed: sending it locks it against the AI
     if (form.category !== (course.category ?? "")) body.category = form.category;
     // the AI's new category lands on the list only now, when the user saves it

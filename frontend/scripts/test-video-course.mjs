@@ -153,15 +153,6 @@ console.log("video course: subtitle language ok");
   console.log("video course: progress written into the cache ok");
 }
 
-// 0.90: the Edit dialog sends only the texts that changed
-{
-  const course = { title: "Course", author: null, description: "About it" };
-  assert.deepEqual(v.changedTexts({ title: "Course", author: "", description: "About it" }, course), {});
-  assert.deepEqual(v.changedTexts({ title: " Course ", author: "  ", description: "About it\n" }, course), {}); // the server trims
-  assert.deepEqual(v.changedTexts({ title: "New", author: "Ann", description: "" }, course), { title: "New", author: "Ann", description: "" });
-  console.log("video course: Edit sends changes only ok");
-}
-
 // 0.90: "Continue here" marks the lesson Continue starts, only in an opened, unfinished course
 {
   const ls3 = [lesson(0, 0, { position: 99, completed: true }), lesson(1, 0, { position: 30, completed: false }), lesson(2, 1)];

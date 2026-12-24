@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, LoaderCircle, Pencil, RefreshCw, Sparkles, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router";
 import {
   api,
@@ -11,6 +11,7 @@ import {
   type CoverageRecalc,
   type CoverageRecalcPlan,
 } from "../api";
+import { changedCoverage, coverageLists } from "../coverageLists";
 import { getLang, locale, t } from "../i18n";
 import { useCapability } from "./useCapability";
 import { cx } from "../util";
@@ -496,7 +497,7 @@ function EditionLine({
 /** What each TPB/omnibus of the series collects, one line per range ("Saga #1–6"). ComicVine or the AI only
  *  fill the box; "Save" stores the lists you changed (as edits: scans and OCR keep them). */
 function CoverageEditor({
-  editions,
+  editions: current,
   labels,
   onClose,
 }: {
@@ -510,13 +511,15 @@ function CoverageEditor({
   const pickAi = useAiProvider();
   const aiCap = useCapability("ai");
   const cvCap = useCapability("comicvine");
-  const initial = Object.fromEntries(
-    editions.map((e) => [
-      e.comic_id,
-      [...e.ranges, ...e.other_ranges].join("\n"),
-    ]),
-  );
-  const [lists, setLists] = useState<Record<number, string>>(initial);
+  // as it was when the editor opened: the page behind reads the series again now and then
+  const [editions] = useState(current);
+  const [opened] = useState(() => coverageLists(editions));
+  const [lists, setLists] = useState(opened);
+  const typed = useRef(opened); // what the boxes hold right now, for answers that arrive later
+  const setList = (comicId: number, text: string) => {
+    typed.current = { ...typed.current, [comicId]: text };
+    setLists(typed.current);
+  };
   const [busy, setBusy] = useState<string | null>(null);
 
   const ask = async (
@@ -524,13 +527,16 @@ function CoverageEditor({
     source: "comicvine" | "ai",
     providerId?: string,
   ) => {
+    const before = typed.current[comicId] ?? "";
     const provider = providerId
       ? `&provider=${encodeURIComponent(providerId)}`
       : "";
     const r = await api.post<{ labels: string[] }>(
       `/comics/${comicId}/collected/suggest?source=${source}&lang=${getLang()}${provider}`,
     );
-    setLists((l) => ({ ...l, [comicId]: r.labels.join("\n") }));
+    // written in meanwhile: the user's text stays
+    if ((typed.current[comicId] ?? "") === before)
+      setList(comicId, r.labels.join("\n"));
   };
   const propose = async (comicId: number, source: "comicvine" | "ai") => {
     let providerId: string | undefined;
@@ -557,9 +563,11 @@ function CoverageEditor({
       providerId = (await pickAi()) ?? undefined;
       if (!providerId) return;
     }
-    const empty = editions.filter((e) => !(lists[e.comic_id] ?? "").trim());
+    const isEmpty = (e: { comic_id: number }) =>
+      !(typed.current[e.comic_id] ?? "").trim();
     let missed = 0;
-    for (const e of empty) {
+    for (const e of editions.filter(isEmpty)) {
+      if (!isEmpty(e)) continue; // filled by hand while the others were asked for
       setBusy(`${e.comic_id}:${source}`);
       try {
         await ask(e.comic_id, source, providerId);
@@ -579,19 +587,12 @@ function CoverageEditor({
     (e) => !(lists[e.comic_id] ?? "").trim(),
   ).length;
   const save = async () => {
-    const changed = editions.filter(
-      (e) => lists[e.comic_id] !== initial[e.comic_id],
-    );
+    const changed = changedCoverage(opened, lists);
     if (!changed.length) return onClose();
     setBusy("save");
     const ok = await run(async () => {
-      for (const e of changed) {
-        const collected = lists[e.comic_id]
-          .split("\n")
-          .map((x) => x.trim())
-          .filter(Boolean);
-        await api.patch(`/comics/${e.comic_id}`, { collected });
-      }
+      for (const c of changed)
+        await api.patch(`/comics/${c.comic_id}`, { collected: c.collected });
       await qc.invalidateQueries({ queryKey: ["series-detail"] });
     }, t("Coverage saved"));
     setBusy(null);
@@ -658,9 +659,7 @@ function CoverageEditor({
             <textarea
               rows={3}
               value={lists[e.comic_id] ?? ""}
-              onChange={(ev) =>
-                setLists({ ...lists, [e.comic_id]: ev.target.value })
-              }
+              onChange={(ev) => setList(e.comic_id, ev.target.value)}
               placeholder={"Saga #1–6"}
             />
             <div className="row gap-s wrap">

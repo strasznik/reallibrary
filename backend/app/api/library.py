@@ -33,10 +33,10 @@ from ..models import (
 from ..security import current_user, require_admin
 from ..services.comicvine import ComicVine, ComicVineError
 from ..services.coverage import edition_label, issue_notes, series_coverage
-from ..services.filename_parser import natural_key, normalize_number, number_value, series_key
+from ..services.filename_parser import natural_key, normalize_number, number_value
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
 from ..settings_store import get_setting, provider_chain, set_setting
-from ..services import book_pages, browse_sort, item_search, run_info
+from ..services import book_pages, browse_filter, browse_sort, item_search, run_info
 from ..services import magazine_order, magazines, series_cover, title_groups, variants
 from ..services.missing import missing_numbers
 from .common import (
@@ -140,12 +140,15 @@ def _main_creators(c: Comic) -> list[str]:
     return creators.get("writer") or creators.get("author") or []
 
 
-def _series_comics(db: Session, series_ids: list[int], *extra) -> dict[int, list[Comic]]:
-    """The listed comics of these series (``_visible``), by series: summary columns only (``list_load``)."""
+def _series_comics(db: Session, series_ids: list[int], *extra, tag: str | None = None,
+                   language: str | None = None) -> dict[int, list[Comic]]:
+    """The listed comics of these series (``_visible``), by series: summary columns only (``list_load``). ``tag``,
+    ``language``: only the comics these filters show."""
     by_series: dict[int, list[Comic]] = defaultdict(list)
     for chunk in range(0, len(series_ids), 900):
         ids = series_ids[chunk: chunk + 900]
-        for c in db.scalars(_visible(select(Comic).options(*list_load(*extra)).where(Comic.series_id.in_(ids)))):
+        rows = _visible(select(Comic).options(*list_load(*extra)).where(Comic.series_id.in_(ids)))
+        for c in db.scalars(browse_filter.narrowed(rows, tag, language)):
             by_series[c.series_id].append(c)
     return by_series
 
@@ -170,13 +173,15 @@ class _CardComic:
         self.library = library
 
 
-def _series_card_comics(db: Session, series_ids: list[int]) -> dict[int, list[_CardComic]]:
+def _series_card_comics(db: Session, series_ids: list[int], tag: str | None = None,
+                        language: str | None = None) -> dict[int, list[_CardComic]]:
     """``_series_comics`` for the series cards: the same comics, ``CARD_COLS`` only, as plain rows."""
     by_series: dict[int, list[_CardComic]] = defaultdict(list)
     libraries: dict[int, Library | None] = {}
     for chunk in range(0, len(series_ids), 900):
         ids = series_ids[chunk: chunk + 900]
-        for row in db.execute(_visible(select(*CARD_COLS).where(Comic.series_id.in_(ids)))):
+        rows = _visible(select(*CARD_COLS).where(Comic.series_id.in_(ids)))
+        for row in db.execute(browse_filter.narrowed(rows, tag, language)):
             lib_id = row.library_id
             if lib_id not in libraries:
                 libraries[lib_id] = db.get(Library, lib_id)
@@ -327,6 +332,8 @@ def list_series(
     format: str | None = None,  # 0.58: series holding a comic of that format ("omnibus", "story_arc", ...)
     universe: str | None = None,  # 0.79: series of that universe (books; services/book_universes.py)
     kind: KindList = None,  # series of libraries of these kinds ("comic,manga")
+    tag: str | None = None,  # series holding a comic of that tag; the card is about those comics only (counts, cover)
+    language: str | None = None,  # the same for a language ("unknown": without one)
     title: str | None = None,  # the series of one character or title (``GET /titles``, services/title_groups.py)
     similar: bool = False,  # nothing matches ``q``: the series that resemble it, each with ``"similar": true``
     db: Session = Depends(get_db),
@@ -334,7 +341,7 @@ def list_series(
 ):
     items = _list_series(db, user, library_id=library_id, publisher_id=publisher_id, q=q, sort=sort, status=status,
                          book_type=book_type, author_id=author_id, shelf=shelf, format=format, universe=universe,
-                         kind=kind, similar=similar)
+                         kind=kind, similar=similar, tag=tag, language=language)
     return title_groups.members(db, items, title) if title else items
 
 
@@ -347,13 +354,15 @@ def list_titles(
     status: str | None = None,
     format: str | None = None,
     kind: KindList = None,
+    tag: str | None = None,
+    language: str | None = None,
     similar: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
     """The library by character and title: the series of ``GET /series`` with the same filters, grouped."""
     items = _list_series(db, user, library_id=library_id, publisher_id=publisher_id, q=q, sort=sort, status=status,
-                         format=format, kind=kind, similar=similar)
+                         format=format, kind=kind, similar=similar, tag=tag, language=language)
     return title_groups.cards(db, items, sort, browse_sort.ignores_articles(db))
 
 
@@ -361,18 +370,24 @@ def _list_series(db: Session, user: User, *, library_id: int | None = None, publ
                  q: str | None = None, sort: str = "name", status: str | None = None, book_type: str | None = None,
                  author_id: int | None = None, shelf: str | None = None, format: str | None = None,
                  light: bool = True, universe: str | None = None, kind: str | None = None,
-                 similar: bool = False) -> list[dict]:
+                 similar: bool = False, tag: str | None = None, language: str | None = None) -> list[dict]:
     """``GET /series``. ``light``: the series and their comics with the card's columns only; False: whole
-    ORM rows, as before (kept for the test that compares the two)."""
+    ORM rows, as before (kept for the test that compares the two). ``tag``, ``language``: the cards are about the
+    comics these filters show, as in the covers layout; ``count_all`` is what the series holds without them."""
     query = select(Series)
     if light:
         query = query.options(load_only(Series.id, Series.name, Series.library_id, Series.publisher_id, Series.year,
                                         Series.cover_comic_id))
     if not user.is_admin:
         query = query.where(Series.library_id.not_in(hidden_library_ids()))
+    narrow = bool((tag and tag.strip()) or language)
     if format:
-        query = query.where(Series.id.in_(select(Comic.series_id).where(
-            Comic.format.in_(format.split(",")), Comic.trashed.is_(False), Comic.series_id.is_not(None))))
+        of_format = select(Comic.series_id).where(
+            Comic.format.in_(format.split(",")), Comic.trashed.is_(False), Comic.series_id.is_not(None))
+        query = query.where(Series.id.in_(browse_filter.narrowed(of_format, tag, language)))
+    if narrow:
+        query = query.where(Series.id.in_(browse_filter.narrowed(
+            _visible(select(Comic.series_id).where(Comic.series_id.is_not(None))), tag, language)))
     if shelf:
         query = query.where(Series.id.in_(select(Comic.series_id).where(Comic.id.in_(_shelf_ids(db, user, shelf)))))
     if book_type:
@@ -391,10 +406,14 @@ def _list_series(db: Session, user: User, *, library_id: int | None = None, publ
     if found is not None:
         query = query.where(item_search.id_in(Series.id, found.series))
     series_list = list(db.scalars(query))
-    comics = _series_card_comics(db, [s.id for s in series_list]) if light else None
+    comics = (_series_card_comics if light else _series_comics)(db, [s.id for s in series_list], tag=tag, language=language)
     items = _series_payload(db, user, series_list, comics)
+    if narrow:
+        whole = dict(db.execute(_visible(select(Comic.series_id, func.count(Comic.id))).group_by(Comic.series_id)).all())
+        for item in items:
+            item["count_all"] = whole.get(item["id"], item["count"])
     if status and format:
-        items = _status_of_format(db, user, items, format.split(","), status)
+        items = _status_of_format(db, user, items, format.split(","), status, tag, language)
     elif status == "unread":
         items = [s for s in items if s["read_count"] == 0]
     elif status == "reading":
@@ -415,14 +434,15 @@ def _searched(library_id: int | None) -> set[int] | None:
     return {library_id} if library_id else None
 
 
-def _status_of_format(db: Session, user: User, items: list[dict], formats: list[str], status: str) -> list[dict]:
+def _status_of_format(db: Session, user: User, items: list[dict], formats: list[str], status: str,
+                      tag: str | None = None, language: str | None = None) -> list[dict]:
     """0.60: with a format chosen, the reading status counts the comics of that format only ("unread
     omnibuses": series whose omnibuses are all unread, whatever its issues are)."""
     ids = [s["id"] for s in items]
     if not ids:
         return items
-    rows = db.execute(select(Comic.id, Comic.series_id).where(
-        Comic.series_id.in_(ids), Comic.format.in_(formats), Comic.trashed.is_(False))).all()
+    rows = db.execute(browse_filter.narrowed(select(Comic.id, Comic.series_id).where(
+        Comic.series_id.in_(ids), Comic.format.in_(formats), Comic.trashed.is_(False)), tag, language)).all()
     progress = progress_map(db, user.id, [cid for cid, _ in rows])
     per: dict[int, list] = defaultdict(list)
     for cid, sid in rows:
@@ -756,16 +776,7 @@ def list_comics(
         query = query.where(item_search.id_in(Comic.id, found.items))
     if format:
         query = query.where(Comic.format.in_(format.split(",")))
-    if tag:
-        # tagged comics + the series of the same name ("Deadpool" tag also shows "Deadpool" #1)
-        tagged = select(comic_tags.c.comic_id).join(Tag).where(func.lower(Tag.name) == tag.strip().lower())
-        if tag_kind:
-            tagged = tagged.where(Tag.kind == tag_kind)
-        k = series_key(tag)
-        same_series = select(Series.id).where(or_(Series.key == k, Series.key.like(k + "@%")))  # every run
-        query = query.where(or_(Comic.id.in_(tagged), Comic.series_id.in_(same_series)))
-    if language:
-        query = query.where(Comic.language.is_(None) if language == "unknown" else Comic.language == language)
+    query = browse_filter.narrowed(query, tag, language, tag_kind)
     rp = and_(ReadProgress.comic_id == Comic.id, ReadProgress.user_id == user.id)
     if status == "unread":
         query = query.where(~select(ReadProgress.comic_id).where(rp, or_(ReadProgress.completed, ReadProgress.page > 0)).exists())

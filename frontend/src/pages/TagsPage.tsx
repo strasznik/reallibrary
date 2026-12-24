@@ -336,6 +336,7 @@ export default function TagsPage() {
   };
   const max = Math.max(1, ...(tags ?? []).map((tg) => tg.count));
   const visible = tags ?? [];
+  const tickable = visible.filter(isTag); // a character, team or arc has no box to tick and cannot be deleted here
   // the most used tags open, the rest folded; a filter's matches all open
   const head = search ? visible : visible.slice(0, CLOUD_OPEN);
   const rest = search ? [] : visible.slice(CLOUD_OPEN);
@@ -421,8 +422,8 @@ export default function TagsPage() {
           </button>
         )}
         {picking && (
-          <button className="btn btn-ghost" onClick={() => setPicked(new Set(visible.map((tg) => tg.name)))}>
-            {t("Select all shown ({n})", { n: visible.length })}
+          <button className="btn btn-ghost" onClick={() => setPicked(new Set(tickable.map((tg) => tg.name)))}>
+            {t("Select all shown ({n})", { n: tickable.length })}
           </button>
         )}
       </div>
@@ -601,7 +602,7 @@ export function TagPage() {
         <Link to="/tags">{t("Tags")}</Link> / {name}
       </div>
       <h1>{name}</h1>
-      <div className="muted mb">{tn(query.data?.pages[0]?.total ?? 0, "{n} comic in all libraries", "{n} comics in all libraries")}</div>
+      <div className="muted mb">{query.data ? tn(query.data.pages[0]?.total ?? 0, "{n} comic in all libraries", "{n} comics in all libraries") : "\u00a0"}</div>
       <label className="check mb" title={t("Characters, teams, places, story arcs and genres from ComicVine and ComicInfo.xml")}>
         <input type="checkbox" checked={details} onChange={() => setDetails(!details)} />
         {t("Show details too")}
@@ -629,6 +630,8 @@ export function TagPage() {
       )}
       {query.isLoading ? (
         <div className="page-loading" />
+      ) : query.error && !query.data ? (
+        <LoadError error={query.error} onRetry={query.refetch} busy={query.isFetching} />
       ) : comics.length ? (
         <Grid>
           {comics.map((c) => (

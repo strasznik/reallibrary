@@ -5,6 +5,8 @@ import { ChevronLeft, ChevronRight, Download, Search, Sparkles } from "lucide-re
 import { useEffect, useState, type FormEvent } from "react";
 import { aliasNote, api, ApiError, type ComicDetail, type CvIssue, type CvVolume, type Format, type Library } from "../api";
 import { pageUrl, thumbUrl } from "../fileAddress";
+import { createLatest } from "../latest";
+import { wholeNumber } from "../numberField";
 import { CREATOR_LABELS, cx, formatLabel, formatsFor, isbn13, issnNorm, LANGUAGES, numberText, VOLUME_FORMATS } from "../util";
 import CoverZoom from "./CoverZoom";
 import ComboInput, { useSuggestions } from "./ComboInput";
@@ -30,6 +32,10 @@ type CvFields = {
   summary: string | null;
   description: string | null;
 };
+type NumberField = "volume" | "year" | "month";
+const NUMBER_FIELDS: NumberField[] = ["volume", "year", "month"];
+const NUMBER_RANGE: Record<NumberField, [number, number]> = { volume: [0, 9999], year: [1, 9999], month: [1, 12] };
+
 type CvFieldKey = "series_name" | "number" | "title" | "year" | "month" | "publisher_name" | "summary";
 
 export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetail; onClose: () => void; onSaved: () => void }) {
@@ -95,6 +101,12 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
   // only what was changed is sent: the server locks every field it receives against scans and ComicVine
   const changed = (k: keyof typeof form) => form[k] !== initial[k];
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
+  const numberIn = (k: NumberField) => wholeNumber(form[k], ...NUMBER_RANGE[k]);
+  const numberBad = (k: NumberField) => changed(k) && numberIn(k) === undefined;
+  const numberHint = (k: NumberField) =>
+    numberBad(k) && (
+      <span className="warn-text small">{t("A whole number from {min} to {max}, or empty", { min: NUMBER_RANGE[k][0], max: NUMBER_RANGE[k][1] })}</span>
+    );
   /** "ComicVine" next to a field label: copies that one value into the form (nothing is saved yet). */
   const fromCv = (k: CvFieldKey, value?: string | number | null) => {
     const v = value !== undefined ? value : cv?.[k];
@@ -187,14 +199,13 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    const int = (v: string) => (v.trim() ? Number(v) : null);
     const list = (v: string, sep: string) => v.split(sep).map((x) => x.trim()).filter(Boolean);
     const body: Record<string, unknown> = {};
     for (const k of ["series_name", "number", "title", "publisher_name", "format", "reading_direction", "summary", "edition"] as const) {
       if (changed(k)) body[k] = form[k];
     }
     if (seriesId !== null && seriesId !== comic.series_id) body.series_id = seriesId;
-    for (const k of ["volume", "year", "month"] as const) if (changed(k)) body[k] = int(form[k]);
+    for (const k of NUMBER_FIELDS) if (changed(k)) body[k] = numberIn(k);
     if (changed("tags")) body.tags = list(form.tags, ",");
     if (changed("genres")) body.genres = list(form.genres, ",");
     if (changed("language")) body.language = form.language || null;
@@ -234,6 +245,7 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
   const targetKind = comic.is_dump ? null : (targets.find((l) => String(l.id) === form.library_id)?.kind ?? comic.library_kind);
   const formatOptions = formatsFor(targetKind, comic.format);
 
+  const numbersBad = NUMBER_FIELDS.some(numberBad);
   const isbnBad = !!form.isbn.trim() && isbn13(form.isbn) === null;
   const issnBad = isMagazine && !!form.issn.trim() && issnNorm(form.issn) === null;
   const collected = form.format === "tpb" || form.format === "omnibus" || form.format === "story_arc"; // manga volumes collect chapters: no issue list
@@ -247,7 +259,7 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
           <button className="btn" onClick={onClose}>
             {t("Cancel")}
           </button>
-          <button className="btn btn-primary" form="edit-comic" disabled={busy || isbnBad || issnBad}>
+          <button className="btn btn-primary" form="edit-comic" disabled={busy || numbersBad || isbnBad || issnBad}>
             {t("Save")}
           </button>
         </>
@@ -302,13 +314,15 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
           <span className="field-label">
             {t("Year")} {fromCv("year")} {fromAi("year")}
           </span>
-          <input inputMode="numeric" value={form.year} onChange={set("year")} />
+          <input inputMode="numeric" value={form.year} onChange={set("year")} aria-invalid={numberBad("year") || undefined} />
+          {numberHint("year")}
         </label>
         <label className="field">
           <span className="field-label">
             {t("Month")} {fromCv("month")} {fromAi("month")}
           </span>
-          <input inputMode="numeric" value={form.month} onChange={set("month")} />
+          <input inputMode="numeric" value={form.month} onChange={set("month")} aria-invalid={numberBad("month") || undefined} />
+          {numberHint("month")}
         </label>
         <label className="field">
           <span className="field-label">
@@ -320,7 +334,9 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
           <span className="field-label" title={t("ComicInfo <Volume>: the run of the series (its start year or edition), not this book's volume number")}>
             {t("Series run (start year)")} {fromAi("volume")}
           </span>
-          <input inputMode="numeric" value={form.volume} onChange={set("volume")} placeholder={t("e.g. 2 or 2018")} />
+          <input inputMode="numeric" value={form.volume} onChange={set("volume")} placeholder={t("e.g. 2 or 2018")}
+                 aria-invalid={numberBad("volume") || undefined} />
+          {numberHint("volume")}
         </label>
         <label className="field span-2">
           <span className="field-label">
@@ -685,14 +701,19 @@ export function CvMatchDialog({
   const [zoom, setZoom] = useState<null | { image: string; full?: string | null; label: string; issue?: CvIssue }>(null);
   const ourCover = { src: pageUrl(comic, comic.cover_page, 1800), label: t("Your file") };
 
-  const run = async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
+  const failed = (err: unknown) => toast(err instanceof ApiError ? err.message : t("ComicVine error"), "error");
+  // the lists belong to what is open now: a slower answer to an earlier search or volume is dropped
+  const [latest] = useState(createLatest);
+  const load = async <T,>(path: string, show: (answer: T) => void) => {
+    const current = latest.ask();
     setBusy(true);
     try {
-      return await fn();
+      const answer = await api.get<T>(path);
+      if (current()) show(answer);
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : t("ComicVine error"), "error");
+      if (current()) failed(err);
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   };
 
@@ -700,8 +721,7 @@ export function CvMatchDialog({
     e?.preventDefault();
     setVolume(null);
     setIssues(null);
-    const res = await run(() => api.get<CvVolume[]>(`/comicvine/search?q=${encodeURIComponent(query)}`));
-    if (res) setVolumes(res);
+    await load<CvVolume[]>(`/comicvine/search?q=${encodeURIComponent(query)}`, setVolumes);
   };
 
   useEffect(() => {
@@ -709,14 +729,16 @@ export function CvMatchDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const [people, setPeople] = useState<string[] | null>(null);
+  // who worked on it (cached on the server): tells same-name series apart, e.g. "by Donny Cates"
+  const { data: people } = useQuery({
+    queryKey: ["cv-people", volume?.id],
+    queryFn: () => api.get<{ people: string[] }>(`/comicvine/volumes/${volume!.id}/people`).then((r) => r.people, () => []),
+    enabled: !!volume,
+  });
   const pickVolume = async (v: CvVolume) => {
     setVolume(v);
-    setPeople(null);
-    // who worked on it (cached on the server): tells same-name series apart, e.g. "by Donny Cates"
-    api.get<{ people: string[] }>(`/comicvine/volumes/${v.id}/people`).then((r) => setPeople(r.people), () => setPeople([]));
-    const res = await run(() => api.get<CvIssue[]>(`/comicvine/volumes/${v.id}/issues`));
-    if (res) setIssues(res);
+    setIssues(null);
+    await load<CvIssue[]>(`/comicvine/volumes/${v.id}/issues`, setIssues);
   };
 
   const apply = async (body: { issue_id?: number; volume_id?: number }) => {
@@ -724,11 +746,16 @@ export function CvMatchDialog({
       onPick(body);
       return;
     }
-    const res = await run(() => api.post(`/comics/${comic.id}/match`, body));
-    if (res) {
+    setBusy(true);
+    try {
+      await api.post(`/comics/${comic.id}/match`, body);
       toast(t("Matched with ComicVine"), "success");
       onSaved();
       onClose();
+    } catch (err) {
+      failed(err);
+    } finally {
+      setBusy(false);
     }
   };
 

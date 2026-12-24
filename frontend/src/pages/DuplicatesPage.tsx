@@ -9,6 +9,7 @@ import Modal, { Confirm, TrashNote } from "../components/Modal";
 import { useRun, useToast } from "../components/Toast";
 import { bytes, comicTitle, cx, fileDate, newestIndex, pagesHint, pagesLabel, qualityParts, seriesLabel } from "../util";
 import { t } from "../i18n";
+import { bulkTrashToast, type BulkTrashResult } from "../trashToast";
 import BestVersion from "../components/BestVersion";
 import KeepBestDialog from "../components/KeepBestDialog";
 import SizeLabel from "../components/SizeLabel";
@@ -85,12 +86,24 @@ export default function DuplicatesPage() {
 
   const resolve = async (g: DuplicateGroup, body: { trash?: number[]; ignore?: boolean; allow_remove_all?: boolean }) => {
     setBusy(true);
-    const ok = await run(
-      () => api.post(`/duplicates/${g.id}/resolve`, body),
-      body.ignore ? t("Marked as “not duplicates”") : t("Selected files moved to trash"),
-    );
+    let res: BulkTrashResult = {};
+    const ok = await run(async () => {
+      res = await api.post<BulkTrashResult>(`/duplicates/${g.id}/resolve`, body);
+    });
     setBusy(false);
-    if (ok) qc.invalidateQueries();
+    if (!ok) return;
+    const refused = res.skipped ?? [];
+    showSkipped(refused);
+    if (body.ignore) toast(t("Marked as “not duplicates”"), "success");
+    else if (!refused.length) toast(t("Selected files moved to trash"), "success");
+    else {
+      // some files were refused: the group stays with what is left, or closes with its last file
+      const said = bulkTrashToast(res, body.trash?.length ?? 0, (text, params) => (params ? t(text, params) : serverText(text)));
+      toast(said.text, said.kind);
+    }
+    setChoice(({ [g.id]: _done, ...others }) => others);
+    forget(g.id);
+    qc.invalidateQueries();
   };
 
   /** 0.59: "Keep as quality versions": the copies join one book as versions of its format (nothing is trashed) */
@@ -146,8 +159,11 @@ export default function DuplicatesPage() {
   const [confirmBulk, setConfirmBulk] = useState(false);
   const [keepBest, setKeepBest] = useState(false); // 0.51: "Keep the best, trash the rest" over the shown groups
   const [skipped, setSkipped] = useState<{ comic_id: number; reason: string; name: string }[]>([]);
-  const bulkDelete = async () => {
+  const showSkipped = (list: { comic_id: number; reason: string }[]) => {
     const names = new Map(groups.flatMap((g) => g.members.map((m) => [m.id, m.file_name] as const)));
+    setSkipped(list.map((x) => ({ ...x, name: names.get(x.comic_id) ?? `#${x.comic_id}` })));
+  };
+  const bulkDelete = async () => {
     const res = await api.post<
       { trashed: number; groups: number; skipped: { comic_id: number; reason: string }[] } | { job_id: number; queued: number }
     >("/duplicates/trash-selected", {
@@ -163,7 +179,7 @@ export default function DuplicatesPage() {
       setSkipped([]);
       toast(t("Moving {n} file(s) to the trash — progress in the jobs panel", { n: res.queued }));
     } else {
-      setSkipped(res.skipped.map((x) => ({ ...x, name: names.get(x.comic_id) ?? `#${x.comic_id}` })));
+      showSkipped(res.skipped);
       toast(t("Moved {n} file(s) to the trash", { n: res.trashed }), "success");
     }
     qc.invalidateQueries();

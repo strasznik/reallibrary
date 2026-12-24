@@ -147,8 +147,14 @@ def read_page(comic: Comic, index: int, pdf_width: int = 1800) -> tuple[bytes, s
     return target.read_bytes(), _ext(name)
 
 
-# what comes before the first absolute path in an error's text ("... No such file or directory: '/data/...'")
-_BEFORE_A_PATH = re.compile(r"""^(.*?)(?:[\s:('"]*(?<![\w.])/|\Z)""", re.DOTALL)
+# what comes before the first absolute path in an error's text ("... No such file or directory: '/data/...'"); a web
+# address is no path
+_BEFORE_A_PATH = re.compile(r"""^((?:https?://\S*|.)*?)(?:[\s:('"]*(?<![\w.])/|\Z)""", re.DOTALL)
+
+
+def before_a_path(text: str) -> str:
+    """An error's text as every signed-in user may see it: it ends before the first folder of the server."""
+    return _BEFORE_A_PATH.match(text[:1000]).group(1)[:300]
 
 
 def shown_error(comic, exc: BaseException) -> str:
@@ -156,7 +162,7 @@ def shown_error(comic, exc: BaseException) -> str:
     only administrators know. The log keeps the full text."""
     log.warning("Comic %s cannot be read: %s", comic.id, exc)
     text = (exc.strerror or "") if isinstance(exc, OSError) else str(exc)
-    return _BEFORE_A_PATH.match(text[:1000]).group(1)[:300] or "The file could not be read."
+    return before_a_path(text) or "The file could not be read."
 
 
 def _draw(pdf: PdfContainer, index: int, width: int) -> bytes:

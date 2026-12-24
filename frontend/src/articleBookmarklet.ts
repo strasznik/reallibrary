@@ -18,6 +18,10 @@ export const ARTICLE = "reallibrary-article";
 export const MAX_HTML_CHARS = 8 * 1024 * 1024;
 /** how long the popup waits for the page from the bookmarklet before it offers the address alone */
 export const WAIT_MS = 3000;
+/** how long the popup only shows that the page is being saved before it says that it may be closed */
+export const LONG_SAVE_MS = 30_000;
+/** how long "Saved" stays before the popup closes by itself (time to press "Open it") */
+export const CLOSE_AFTER_MS = 3000;
 
 /** The bookmarklet for an instance at ``origin`` ("https://library.example.org"): one ``javascript:`` URL.
  *  ``blocked`` is the message shown when the browser blocks the window. The origin and the message are embedded as
@@ -65,6 +69,13 @@ export function acceptMessage(
   const title = typeof d.title === "string" ? d.title.slice(0, 500) : "";
   const html = typeof d.html === "string" && d.html.length <= MAX_HTML_CHARS ? d.html : "";
   return { url: d.url.slice(0, 2048), title, html, origin: typeof e.origin === "string" ? e.origin : "" };
+}
+
+/** What the popup says about the job that saves the page. Queued is not saved: the server may refuse the address, or
+ *  find nothing to read on the page; a save the app's restart interrupted does not go on by itself. */
+export function saveOutcome(status: string | null | undefined): "saving" | "saved" | "failed" {
+  if (status === "done") return "saved";
+  return status === "failed" || status === "stopped" || status === "interrupted" ? "failed" : "saving";
 }
 
 export function isWebAddress(url: string): boolean {

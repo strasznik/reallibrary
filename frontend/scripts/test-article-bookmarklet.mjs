@@ -2,7 +2,7 @@
 // Run: node scripts/test-article-bookmarklet.mjs
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { ARTICLE, MAX_HTML_CHARS, READY, acceptMessage, bookmarklet, isWebAddress, rowDate, siteOf } from "../src/articleBookmarklet.ts";
+import { ARTICLE, MAX_HTML_CHARS, READY, acceptMessage, bookmarklet, isWebAddress, rowDate, saveOutcome, siteOf } from "../src/articleBookmarklet.ts";
 
 // one javascript: URL, no newline, the program percent-encoded
 const origin = "https://library.example.org";
@@ -81,5 +81,10 @@ assert.equal(siteOf("nonsense"), "");
 assert.equal(rowDate({ saved_at: "s", published_at: null }, "published"), "s");
 assert.equal(rowDate({ saved_at: "s", published_at: "p" }, "published"), "p");
 assert.equal(rowDate({ saved_at: "s", published_at: "p" }, "saved"), "s");
+
+// the page the server took is not saved yet: only the end of the job says so
+assert.deepEqual([undefined, null, "queued", "running"].map(saveOutcome), Array(4).fill("saving"));
+assert.equal(saveOutcome("done"), "saved");
+assert.deepEqual(["failed", "stopped", "interrupted"].map(saveOutcome), Array(3).fill("failed"));
 
 console.log("article bookmarklet: ok");

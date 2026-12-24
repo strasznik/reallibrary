@@ -1294,6 +1294,7 @@ def run_fetch(db: Session, ctx, params: dict) -> str:
     if incoming is not None:
         incoming.unlink(missing_ok=True)
     ctx.update(progress=1)
+    ctx.result_extra = {"article_id": a.id}  # "Open it" in the window that saved the page
     log.info("Article saved: %s (id %s, %s, %d pictures)", a.title, a.id, a.site or "-", a.image_count)
     return f"Saved: {a.title}"
 

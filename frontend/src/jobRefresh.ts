@@ -16,6 +16,10 @@ const TRASH = ["trash", "trash-summary", "badges"];
 const ADMIN = ["upgrades", "health", "unreadable", "books-outside", "detected-languages", "convertible", "proposals",
   "descriptions"];
 const LIBRARY_JOB = [...LIBRARY, ...DUMP, ...ADMIN];
+// the kinds with pages of their own (audiobooks, video courses, podcasts, articles, Watch later) and their Dump rows:
+// for a job that goes through every library
+const MEDIA = ["audiobooks", "audiobook", "videos", "video", "podcasts", "podcast", "articles", "article", "watch-later",
+  "watch-later-video", "dump-audiobooks", "dump-videos", "dump-podcasts"];
 
 const ALWAYS = ["jobs", "io-stats"];
 
@@ -36,8 +40,8 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   dump_unzip: [...DUMP, ...TRASH],
   // "duplicates": a Dump copy accepted as a quality version closes its group
   dump_apply: [...LIBRARY_JOB, ...TRASH, "duplicates"],
-  scan: [...LIBRARY_JOB, "dump-strays"],
-  scan_paths: LIBRARY_JOB,
+  scan: [...LIBRARY_JOB, ...MEDIA, "dump-strays"],
+  scan_paths: [...LIBRARY_JOB, ...MEDIA],
   refresh_comic: LIBRARY_JOB,
   read_retry: LIBRARY_JOB,
   metadata: LIBRARY_JOB,
@@ -141,7 +145,7 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   move_thumbs: ["system", "settings", "health", "reader-cache"],
   move_reader_cache: ["system", "settings", "health", "reader-cache"],
   // Admin -> Libraries -> Move: a switch points every item at the new folder (paths in the detail pages)
-  library_move: [...LIBRARY_JOB, ...TRASH, "library-moves", "admin-libraries"],
+  library_move: [...LIBRARY_JOB, ...MEDIA, ...TRASH, "library-moves", "admin-libraries"],
   library_move_scan: ["library-moves", "admin-libraries"],
   // restore and db_cleanup change anything: not listed, so everything is refreshed
 };

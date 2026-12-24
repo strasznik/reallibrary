@@ -17,6 +17,7 @@ const diffText = (p: ReadingPlanBrief) =>
 import { useUser } from "../App";
 import { useAiProvider } from "../components/AiProviderChooser";
 import { Cover, Empty, Grid, LoadFailed } from "../components/Cards";
+import { LoadError } from "../components/LoadError";
 import Modal, { Confirm } from "../components/Modal";
 import PlanMap from "../components/PlanMap";
 import { useRun, useToast } from "../components/Toast";
@@ -37,7 +38,7 @@ const usePlanJobs = () =>
 
 /** Reading plans: every universe of the comic and manga libraries; the AI proposes what to read in which order. */
 export default function PlansPage() {
-  const { data, isLoading } = useQuery({ queryKey: ["plan-universes"], queryFn: () => api.get<PlanUniverse[]>("/plans/universes") });
+  const { data, isLoading, error, refetch, isFetching } = useQuery({ queryKey: ["plan-universes"], queryFn: () => api.get<PlanUniverse[]>("/plans/universes") });
   const [showAll, setShowAll] = useState(false);
   const shared = (data ?? []).filter((u) => u.series_count > 1 || u.plan_count > 0);
   const single = (data ?? []).filter((u) => !(u.series_count > 1 || u.plan_count > 0));
@@ -98,6 +99,8 @@ export default function PlansPage() {
       <div id="plan-universes" />
       {isLoading ? (
         <div className="page-loading" />
+      ) : error && !data ? (
+        <LoadError error={error} onRetry={refetch} busy={isFetching} />
       ) : !data?.length ? (
         <Empty>{t("No comics or manga yet.")}</Empty>
       ) : (
@@ -205,6 +208,11 @@ export function NewScopedPlan() {
     await run(async () => {
       setFound(await api.post<PlanCandidates>("/plans/candidates", { scope, name, kind }));
       setOff(new Set());
+      // the AI's tie-ins belong to the name they were asked for: another one starts without them
+      if (tieIns && (tieIns.name !== name.trim().replace(/\s+/g, " ") || tieIns.scope !== scope || tieIns.kind !== kind)) {
+        setTieId(null);
+        setOffMissing(new Set());
+      }
     });
     setBusy(false);
   };
@@ -506,7 +514,7 @@ export function UniversePlans() {
   const pickAi = useAiProvider();
   const [focus, setFocus] = useState("");
   const qs = new URLSearchParams({ universe, kind });
-  const { data: plans, isLoading } = useQuery({
+  const { data: plans, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["plans", universe, kind],
     queryFn: () => api.get<ReadingPlanBrief[]>(`/plans?${qs}`),
   });
@@ -568,6 +576,8 @@ export function UniversePlans() {
       )}
       {isLoading ? (
         <div className="page-loading" />
+      ) : error && !plans ? (
+        <LoadError error={error} onRetry={refetch} busy={isFetching} />
       ) : !plans?.length ? (
         <Empty>{user.is_admin ? t("No plan yet. Ask the AI for one above.") : t("No plan yet. An administrator can ask the AI for one.")}</Empty>
       ) : (
