@@ -449,7 +449,7 @@ def test_tidy_up_keeps_the_magazine_layout(libs):
 def test_dump_proposals_are_refreshed_once_more_after_the_magazine_date_fix():
     from app.services import dump_repropose
 
-    assert dump_repropose.PASS_KEY == "dump_repropose_2026_12_22"  # the titles and specials of magazine_titles.json
+    assert dump_repropose.PASS_KEY == "dump_repropose_1_16"  # the rules of what a Dump file is
 
 
 # --- 0.90 fixes -------------------------------------------------------------------------------------------

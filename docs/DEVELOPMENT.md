@@ -154,6 +154,10 @@ files together and prefer adding a type to renaming one.
 Collection"). A line belongs there when its books regularly pass 450 pages and are sold as paperbacks; leave out words
 that ordinary series names use.
 
+`release_markers.json` holds the words that say how a file was made ("Digital", "c2c", "Fixed"), so that the last bracket
+of a name that says something else is its release tag (`services/release_tags.py`). General words only: never a group's
+or a person's name, an install learns those from its own files.
+
 ### Magazine titles
 
 `magazine_titles.json` holds the periodicals the Dump knows (`services/magazines.py`). A title there needs an issue
@@ -690,8 +694,8 @@ question, always managed, one per install, no inbox). Podcast is an OPTIONAL kin
 `setup.DEFAULT_LIBRARIES` (the wizard offers it unticked, `setup.OPTIONAL_LIBRARIES`), and its Dump folder
 (`library.OPTIONAL_DUMP_HINTS`: `Dump/Podcasts`) is made only while a podcast library exists or is being created. `scanner.library_exts()` decides which file types a library
 holds (the Dump takes all); `content_kind()` reads the Dump hint folders (Comics/Manga/Artbooks/Books/Magazines/
-Audiobooks/Videos). It reads paths only; a PDF it leaves as "comic" (Dump root or a series folder, not its extras; an
-artbook name too, but only `TEXT_PAGE_CHARS` or more on its pages make that one a book) gets `text_pdf.verdict`: first the stored catalogue records of its ISBN (`isbn_cache`, filled only by
+Audiobooks/Videos). It reads paths only; a PDF it leaves as "comic" or "artbook" (Dump root or a series folder, not its
+extras) gets `text_pdf.verdict`: first the stored catalogue records of its ISBN (`isbn_cache`, filled only by
 the user's ISBN lookup; comic/graphic novel/manga subjects say comic or manga, other subjects say book, an ISBN alone
 says nothing), else its pages (`text_pdf.book_sign`), sampled when the scanner opens it (a few pages spread over the
 file, median characters and image objects in `comics.pdf_page_chars` / `pdf_page_images`, how much of the page its
@@ -710,17 +714,22 @@ is (`Vote(source, kind, strength, reason)`), and the sources run whatever the cu
 other. Strong votes, each enough alone: ComicVine (the file is linked to a ComicVine issue or volume; or the search of
 a book-looking file found a volume of its name that its publisher or an issue of its number and year confirms: a name
 alone is weak, novels and their comic adaptations share titles), the ISBN's catalogue record with a category (a
-"book" is weak for a comic archive: catalogues often file collected comics under their genre only), the AI's answer
+"book" is weak for a comic archive and next to artbook words: catalogues often file collected comics under their genre
+only and have no word for an artbook), the AI's answer
 from `AI_STRONG` confidence. Weak votes (chips only, they decide what 1.3 decided): a PDF's pages, the file type,
 the hint folder, artbook and magazine names, and *grey pages* (`FILE_GREY`: an archive named as a volume, 140 to 260
 pages, no colour on three inside pages, read with the cover). Black and white comics look like manga, so grey pages
 alone only put "manga?" and a button on the card; together with a second sign that is weak on its own (the AI unsure,
-a ComicVine series of the name only) they count as a strong vote, unless a strong vote speaks already. `combine`: strong votes that agree decide, the certainty is how many of
+a ComicVine series of the name only, a release tag) they count as a strong vote, unless a strong vote speaks already.
+The *release tag* (`services/release_tags.py`) is the last bracket of a file name that says who made the file; when at
+least `MIN_FILES` files of other series in the user's own Comics and Manga libraries end in it and `MANGA_SHARE` of them
+are manga, it is a sign of a manga, and the card names the numbers. The app ships no tag of anybody: a fresh install
+learns only from what its user files. `combine`: strong votes that agree decide, the certainty is how many of
 the three strong sources agree (comic and manga agree; manga wins when one says it); strong votes of different kinds
 are a conflict: nothing is decided, the proposal keeps the library it has (`organizer.propose`), an EPUB is then no
 evident book (`organizer.evident_book`), and the card offers the kinds as buttons (an ordinary library edit). Votes
 decide only where `applies` (a Dump file outside the hint folders and a series folder's extras, a PDF, EPUB or comic
-archive, no artbook words, no format the user locked); hint folders, book-only file types and the user's library or
+archive, no format the user locked), and artbook words ("The Art of ...") decide where no strong vote does; hint folders, book-only file types and the user's library or
 format choice keep their priority, and the card hides the chips once the user chose. The network sources store their
 answers first: the ISBN lookup asks every Dump file with an ISBN (a file not proposed as a book only for its records,
 `isbn_lookup.kind_only`: nothing filled, `Comic.isbn_lookup` untouched), the job `dump_kind_check` (AI lane, hourly
@@ -732,6 +741,21 @@ cap for the background questions and "Pause background work", no file read, no c
 ComicVine" for one thing only: a search by name to tell a book-looking Dump file from a comic.
 Artbook words ("art of") do not count in a name with an issue number (`scanner.artbook_name`). A `.pdb` in the Dump is
 a file for the app only with a Palm book's header (`books.palm_book`): programs' debug symbols have the same file type.
+
+**What makes a manga (`library.looks_like_manga`).** The folder Dump/Manga, "Manga: Yes" or right-to-left pages in the
+ComicInfo.xml, a "manga" tag, a Japanese or Korean name of a comic archive (`kind_evidence.manga_name`), or a publisher
+of manga only (`kind_evidence.manga_publisher`: the setting `manga_publishers`, or an entry of the shared publisher list
+whose only kind is manga; a house that has comics too says nothing). A publisher found later in the background counts as
+well (`organizer._found_manga_publisher`). The reading direction and the format the app itself gives such a file are a
+result, never evidence: `library.read_as_manga` notes them and `forget_manga` takes them back when the file is proposed
+again and nothing says manga any more; the user's own (locked) direction stays.
+
+**Whose series leads a file (`organizer.series_lead`).** A library series of the same name sets the library of a Dump
+file only within its family of kinds (`_lead_kinds`: comics and manga, books and artbooks, magazines alone; an artbook
+name follows a series of any of the first two; Artbooks never lead a numbered issue), and not when a strong vote that can
+tell the two kinds apart says otherwise (`kind_evidence.denies`), unless its ComicVine volume or publisher is the file's
+too. A sibling in the Dump leads to Manga only by its own evidence. The user's edit of a sibling wins over all of it.
+
 
 **Omnibus or TPB.** From `OMNIBUS_MIN_PAGES` pages a file without a format word is an omnibus, except in the lines of
 thick paperbacks (`collection_lines.json`, `formats.collection_line`): a TPB. The library series' most common format

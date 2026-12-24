@@ -224,7 +224,7 @@ def probe(db: Session, cv, comic: Comic, item: OrganizeItem | None) -> dict:
             issue_year, _month = _date_parts(hit.get("cover_date") or hit.get("store_date"))
             strong = issue_year is not None and abs(issue_year - int(year)) <= 1
     vol_publisher = (volume.get("publisher") or {}).get("name")
-    kind = KIND_MANGA if ke._manga_publisher(db, vol_publisher) else "comic"
+    kind = KIND_MANGA if ke.manga_publisher(db, vol_publisher) else "comic"
     return {"kind": kind, "strong": bool(strong), "volume": volume.get("id"), "name": volume.get("name"),
             "publisher": vol_publisher, "year": volume.get("start_year")}
 

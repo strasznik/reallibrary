@@ -370,12 +370,17 @@ def write(db: Session, print_: str, item_ids: list[int], publisher: str, source:
 
 def _write_frame(db: Session, print_: str, members: list[tuple[OrganizeItem, Comic]], publisher: str | None,
                  source: str, sources: list[dict] | None = None, *, web: bool = False,
-                 unsure_reason: str | None = None) -> int:
+                 unsure_reason: str | None = None, manga: list[int]) -> int:
     """Remembers the answer and writes it, in one short transaction under DUMP_LOCK (background work: a user's
-    action waiting for the lock goes first)."""
+    action waiting for the lock goes first). ``manga`` collects the comics of a frame on its way to Comics whose
+    publisher publishes manga only: they are proposed again (``run``)."""
     from .. import locks
+    from .kind_evidence import manga_publisher
 
     ids = [it.id for it, _ in members]
+    target = db.get(Library, members[0][0].library_id)
+    if target is not None and target.kind == KIND_COMIC and manga_publisher(db, publisher):
+        manga.extend(comic.id for _, comic in members)
     db.commit()  # never wait for the lock with a write open
     with locks.background_hold():
         remember(db, print_, members, publisher, source, sources, web=web, unsure_reason=unsure_reason)
@@ -391,7 +396,19 @@ def owner_ai_waiting(db: Session) -> bool:
 # --- the job --------------------------------------------------------------------------------------------
 
 def run(db: Session, ctx) -> str:
-    """The ``dump_publishers`` job. Database only; no write transaction is open while the AI answers."""
+    """The ``dump_publishers`` job. A series whose publisher turns out to publish manga only is proposed again at the
+    end (``organizer._found_manga_publisher`` moves it to Manga)."""
+    from .. import jobs
+
+    manga: list[int] = []
+    message = _find(db, ctx, manga)
+    db.commit()  # enqueue() writes through its own connection
+    jobs.queue_dump_refresh(manga)
+    return message
+
+
+def _find(db: Session, ctx, manga: list[int]) -> str:
+    """Database only; no write transaction is open while the AI answers."""
     from .. import jobs
     from .ai import AIError, ProviderChain
     from .ai_fill import providers_for
@@ -410,13 +427,13 @@ def run(db: Session, ctx) -> str:
         found.pop(print_)
         if row.publisher:
             from_kept += _write_frame(db, print_, members, row.publisher, row.source, sources_of(row),
-                                      web=row.sources_json is not None)
+                                      web=row.sources_json is not None, manga=manga)
     # the free sources once more
     todo: list[str] = []
     for print_, members in found.items():
         free = free_publisher(db, members)
         if free:
-            from_free += _write_frame(db, print_, members, free[0], free[1])
+            from_free += _write_frame(db, print_, members, free[0], free[1], manga=manga)
         else:
             todo.append(print_)
     db.commit()
@@ -470,6 +487,6 @@ def run(db: Session, ctx) -> str:
             filled += _write_frame(db, print_, found[print_], publisher, source,
                                    entry_sources(data, i, web.get("sources") or []) if searched else None,
                                    web=searched,
-                                   unsure_reason=no_web if publisher is None else None)
+                                   unsure_reason=no_web if publisher is None else None, manga=manga)
     ctx.update(progress=len(todo))
     return summary()

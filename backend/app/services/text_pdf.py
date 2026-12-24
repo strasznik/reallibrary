@@ -27,11 +27,11 @@ them apart, strongest first:
 ``verdict`` combines them. A book verdict makes the scanner read the file as a book (author and title from its name,
 the format "book"; that also queues it for the ISBN lookup of Dump books) and the Dump propose the Books library; a
 comic verdict of the catalogue keeps or sends it to Comics (or Manga). The reason is on the Dump card (``card``). The
-existing rules come first: the hint folders and a series folder's extras, an artbook name (unless the pages are full of
-text: "The Japanese Art of ..." is a book), a magazine name
+existing rules come first: the hint folders and a series folder's extras, a magazine name
 (``magazines.propose`` still sends an issue-like name to Magazines), a book the file's own evidence shows
 (``organizer.evident_book``: the PDF edition of a Dump EPUB), and the user's library or format choice on the card
-always wins (``follow_format``). Files in libraries are never sampled nor reclassified. The objects of a few pages are
+always wins (``follow_format``). An artbook name decides where nothing here does: "The Japanese Art of ..." full of text
+is a book. Files in libraries are never sampled nor reclassified. The objects of a few pages are
 walked; only a scan whose name says nothing has these pages drawn, very small, from the file already open.
 """
 from __future__ import annotations

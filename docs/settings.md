@@ -147,7 +147,7 @@ Tools (`frontend/src/adminMenu.ts` `TOOL_GROUPS`).
 | `rename_files` | `false` | Libraries → Folder and file names → "Rename files using the template" | `organizer.py` | Files renamed on accept | — |
 | `file_template_comic`, `file_template_manga` | see code | Libraries → Folder and file names → "File name — comics" / "File name — manga" | `organizer.py` | New file names | Only with `rename_files` |
 | `issue_padding` | `3` | Libraries → Folder and file names → "Issue number digits" | `organizer.py` | Padding in new names | Only with `rename_files` |
-| `manga_publishers` | built-in list | Libraries → "Manga publishers" | `library.py`, `jobs._metadata` | Files of these publishers are proposed for Manga | — |
+| `manga_publishers` | built-in list | Libraries → "Manga publishers" | `kind_evidence.manga_publisher` (`library.looks_like_manga`), `jobs._metadata` | Files of these publishers are proposed for Manga, and so are files of publishers the shared publisher list knows for manga only; a name taken off the built-in list no longer counts | — |
 | `search_links` | `RC_SEARCH_LINKS` or ComicVine + AniList | Look and reading → Search links → "Search links" | `api/library.py`, `admin` | "Search on …" buttons | — |
 | `main_search_link` | `""` | Look and reading → Search links → "Main search engine" | `api/library.py` | Where a missing volume's search opens | Must be one of `search_links` |
 | `publisher_aliases` | `{}` | hidden in Settings; edited by "Merge publishers" | `publishers.canonical` | Merged publisher names | — |

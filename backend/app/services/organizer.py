@@ -51,7 +51,8 @@ from .publisher_list import is_non_publisher
 from .series_names import NAMED_KINDS
 from .formats import (OMNIBUS_MIN_PAGES, collection_line, evident_class, format_class, is_story_arc_name, manga_format,
                       name_format, own_format)
-from .library import assign_series, cleanup_empty_series, default_direction, lock, locked_fields, looks_like_manga, note_rename, save_sidecar
+from .library import (assign_series, cleanup_empty_series, default_direction, forget_manga, lock, locked_fields,
+                      looks_like_manga, note_rename, read_as_manga, save_sidecar)
 
 log = logging.getLogger(__name__)
 
@@ -109,14 +110,14 @@ def proposed_kind(db: Session, comic: Comic) -> str:
         return KIND_MAGAZINE
     from .text_pdf import verdict
 
-    # an artbook's format is "book" too since 0.28: kind first. A PDF full of text is a book whatever "art of" says
-    if comic.format == "artbook" or (kind == "artbook" and verdict(db, comic)[0] != KIND_BOOK):
-        return "artbook"
-
     # 1.3: a lone Dump PDF: the ISBN's catalogue record, else its text layer (services/text_pdf.py); a book the
     # file's own evidence shows stays one. 1.4: the strong votes of ComicVine, the catalogue and the AI first, for
     # PDFs, EPUBs and comic archives outside the hint folders (services/kind_evidence.py)
     said = verdict(db, comic)[0]
+    # an artbook's format is "book" too since 0.28: kind first. "The Art of ..." in the name decides when nothing
+    # strong says otherwise; a PDF full of text is a book whatever its name says
+    if comic.format == "artbook" or (kind == "artbook" and said is None):
+        return "artbook"
     if said in (KIND_COMIC, KIND_MANGA) and not evident_book(db, comic, FMT_BOOK):
         return KIND_MANGA if said == KIND_MANGA or looks_like_manga(db, comic) else "comic"
     if said == KIND_BOOK:
@@ -556,6 +557,11 @@ def frame_siblings(db: Session, item: OrganizeItem, comic: Comic, *, library_id:
     return [(it, c) for it, c in candidates if groups.get(c.id) == mine]
 
 
+def dump_series_mates(db: Session, item: OrganizeItem, comic: Comic) -> list[Comic]:
+    """The other files waiting in the Dump under this file's series name, whatever library they go to."""
+    return [other for _, other in _dump_siblings(db, comic, {_key_of(item, comic)})]
+
+
 def _lead_siblings(db: Session, item: OrganizeItem, comic: Comic) -> list[tuple[OrganizeItem, Comic]]:
     """Siblings a new file may follow: for every library a same-named sibling goes to, the ones in the frame this
     file would be in there (its language and run), so a lead never crosses languages or runs."""
@@ -604,26 +610,42 @@ def keeps_own_format(comic: Comic, fmt: str | None, *, chosen: bool = False) -> 
     return own is not None and format_class(fmt) is not None and format_class(fmt) != own
 
 
-def _lead_kinds(db: Session, item: OrganizeItem) -> tuple[str, ...]:
-    """The kinds of library whose series may lead this file: the kind it is recognised for (its proposed library's, or
-    the one the user picked). Comics and manga are one family, books and artbooks another; magazines are only led by
-    magazines and lead nothing else: a comic and a magazine, or a book, often share a name."""
+def _lead_kinds(db: Session, item: OrganizeItem, comic: Comic) -> tuple[str, ...]:
+    """The kinds of library whose series may lead this file, by the kind it is recognised for (its proposed library's,
+    or the one the user picked). Comics and manga are one family, books and artbooks another; magazines are only led by
+    magazines and lead nothing else: a comic and a magazine, or a book, often share a name. Artbooks are recognised by
+    the words of a name only: a series of any other kind but a magazine knows better, and they lead a comic too, but no
+    numbered issue."""
     library = _library(db, item.library_id)
     kind = library.kind if library is not None else KIND_COMIC
     if kind == KIND_MAGAZINE:
         return (KIND_MAGAZINE,)
-    if kind in (KIND_BOOK, KIND_ARTBOOK):
+    if kind == KIND_BOOK:
         return (KIND_BOOK, KIND_ARTBOOK)
-    return (KIND_COMIC, KIND_MANGA)
+    if kind == KIND_ARTBOOK:
+        return (KIND_BOOK, KIND_ARTBOOK, KIND_COMIC, KIND_MANGA)
+    return (KIND_COMIC, KIND_MANGA) if comic.number_kind == "issue" else (KIND_COMIC, KIND_MANGA, KIND_ARTBOOK)
+
+
+def _same_edition(series: Series, item: OrganizeItem, comic: Comic) -> bool:
+    """More than the name says the file belongs to this series: its ComicVine volume, or its publisher."""
+    if comic.cv_volume_id and series.cv_volume_id == comic.cv_volume_id:
+        return True
+    name = series.publisher.name if series.publisher is not None else ""
+    return bool(name and item.publisher and series_key(name) == series_key(item.publisher))
 
 
 def series_lead(db: Session, item: OrganizeItem, comic: Comic) -> dict | None:
     """What the other volumes of this series decided (``SHARED`` fields), or None when it is on its own:
     1. a sibling in Dump the user edited (the latest edit wins);
     2. the series already in a library of the file's own kind (``_lead_kinds``): its library, name and most common
-       format; its publisher is asked of the run the file joins (``run_publisher``);
-    3. a sibling in Dump that looks like manga: the whole series is manga (one volume's ComicInfo or
-       ComicVine match is evidence for all of them)."""
+       format; its publisher is asked of the run the file joins (``run_publisher``). Not a series of another kind than
+       a strong vote names (``kind_evidence.denies``), unless more than its name is the file's (``_same_edition``);
+    3. a sibling in Dump that is a manga by its own evidence: the whole series is manga (one volume's ComicInfo or
+       ComicVine match is evidence for all of them), but no strong vote may say otherwise. A sibling that only
+       followed another one says nothing."""
+    from .kind_evidence import denies
+
     key = _key_of(item, comic)
     if not key:
         return None
@@ -644,23 +666,27 @@ def series_lead(db: Session, item: OrganizeItem, comic: Comic) -> dict | None:
         lead["publisher_chosen"] = any("publisher" in own for _, own in edited)
         lead["source"] = "edit" if any("series" in own for _, own in edited) else "sibling"
         return lead
-    kinds = _lead_kinds(db, item)
-    row = db.execute(
+    kinds = _lead_kinds(db, item, comic)
+    denied = set() if "library_id" in edited_now(item) else denies(db, comic, kinds)
+    rows = db.execute(
         select(Series, Comic.format, func.count(Comic.id).label("n"))
         .join(Comic, Comic.series_id == Series.id).join(Library, Library.id == Series.library_id)
         .where(or_(Series.key == key, Series.key.like(key + "@%")), Library.is_dump.is_(False),
                Library.enabled.is_(True), Library.mode != LIBRARY_IN_PLACE, Library.kind.in_(kinds),
                Comic.missing.is_(False))
         .group_by(Series.id, Comic.format).order_by(func.count(Comic.id).desc(), Series.id)
-    ).first()
+    ).all()
+    row = next((r for r in rows if r[0].library.kind not in denied), None) \
+        or next((r for r in rows if _same_edition(r[0], item, comic)), None)
     if row is not None:
         series, fmt, _ = row
         return {"library_id": series.library_id, "format": fmt, "publisher": None, "series": series.name,
                 "source": "library"}
-    manga = [it for it, c in siblings if KIND_MANGA in kinds and it.library_id
-             and (lib := db.get(Library, it.library_id)) and lib.kind == KIND_MANGA]
-    if manga:
-        it = manga[0]
+    it = None
+    if KIND_MANGA in kinds and KIND_MANGA not in denied:
+        it = next((it for it, c in siblings if it.library_id and (lib := db.get(Library, it.library_id))
+                   and lib.kind == KIND_MANGA and proposed_kind(db, c) == KIND_MANGA), None)
+    if it is not None:
         return {"library_id": it.library_id, "format": it.format, "publisher": it.publisher, "series": it.series,
                 "source": "manga"}
     return None
@@ -708,6 +734,26 @@ def _publisher_in(db: Session, series: Series, language: str | None) -> str | No
     return next((n for n in names if n and n.strip() and not is_non_publisher(n)), None)
 
 
+def _found_manga_publisher(db: Session, item: OrganizeItem, comic: Comic, edited: set[str], libs: list[Library]):
+    """The publisher found for this file in the background (``dump_publishers.remembered``) when it publishes manga
+    only: it counts like one in the file, so a proposal that goes to Comics because nothing said otherwise goes to
+    Manga. Not over a strong vote, a series that leads the file (the caller) or the user's choice. The answer, or
+    None."""
+    from .dump_publishers import remembered
+    from .kind_evidence import decide, manga_publisher
+
+    library = next((lib for lib in libs if lib.id == item.library_id), None)
+    manga = next((lib for lib in libs if lib.kind == KIND_MANGA), None)
+    if manga is None or library is None or library.kind != KIND_COMIC or item.publisher \
+            or edited & {"library_id", "publisher"}:
+        return None
+    answer = remembered(db, item, comic)
+    if answer is None or not manga_publisher(db, answer.publisher) or decide(db, comic).kind is not None:
+        return None
+    item.library_id = manga.id
+    return answer
+
+
 def _follow_manga(db: Session, item: OrganizeItem, comic: Comic, edited: set[str]) -> None:
     """A volume going to a manga library reads right to left and is a tankobon volume, like its siblings."""
     lib = db.get(Library, item.library_id) if item.library_id else None
@@ -717,8 +763,7 @@ def _follow_manga(db: Session, item: OrganizeItem, comic: Comic, edited: set[str
         item.format = manga_format(item.format, True) or item.format
         if comic.number_kind == "vol" and item.format in ("issue", "unknown"):
             item.format = "manga"  # "v01" names a tankobon volume, whatever its page count says
-    if comic.reading_direction != "rtl" and "reading_direction" not in locked_fields(comic):
-        comic.reading_direction = "rtl"
+    read_as_manga(comic)
 
 
 # 0.45: loads shared by one grouping pass (``dump_group_keys``): every library and the library series of every
@@ -925,6 +970,7 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     from .dump_attachments import settle
 
     settle(db, comic)  # a Dump/Books ZIP an older version read as a broken e-book is an attachment
+    forget_manga(db, comic)  # an earlier proposal's reading direction is no evidence for this one
 
     libs = regular_libraries(db)
     want_kind = proposed_kind(db, comic)
@@ -1002,6 +1048,7 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
                 if key == "format" and keeps_own_format(comic, lead[key], chosen=bool(lead.get("format_chosen"))):
                     continue
                 setattr(item, key, lead[key])
+    manga_answer = None if lead else _found_manga_publisher(db, item, comic, edited, libs)
     if "series" not in edited and not typed and not (lead and lead.get("source") == "edit"):
         # 0.52: one name per series key, on every proposal pass; never over the user's edit of this file
         # or of its frame (``series_lead`` from an edited sibling)
@@ -1035,7 +1082,7 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     if not item.publisher and "publisher" not in edited:
         from .dump_publishers import is_ai, remembered
 
-        answer = remembered(db, item, comic)
+        answer = manga_answer or remembered(db, item, comic)
         if answer is not None:
             item.publisher = answer.publisher
             ai_publisher = is_ai(answer.source)

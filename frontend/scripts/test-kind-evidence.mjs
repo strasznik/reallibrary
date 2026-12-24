@@ -71,4 +71,13 @@ assert.equal(tentative(vote("file", "book", "weak", "file_text")), false);
   assert.equal(mangaSuggestion(fileOnly, withManga, 1), null);
   assert.equal(mangaSuggestion(null, withManga, 1), null);
 }
+{
+  // a release tag of the user's own manga is shown next to the grey pages it confirms, and is no question
+  const tag = { ...vote("tag", "manga", "weak", "release_tag"), detail: { tag: "Handle", manga: 9, files: 10 } };
+  const both = { votes: [vote("file", "manga", "strong", "file_grey"), tag], decision: decision({ kind: "manga", certainty: 1, followed: true }) };
+  assert.deepEqual(visibleVotes(both).map((v) => v.reason), ["file_grey", "release_tag"]);
+  assert.equal(tentative(tag), false);
+  assert.equal(tentative(both.votes[0]), false);
+  assert.equal(certainty(both.decision), "certain");
+}
 console.log("kind evidence: ok");

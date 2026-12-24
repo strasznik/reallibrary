@@ -39,6 +39,8 @@ from .filename_parser import (bare_line, number_value, parse_filename, real_numb
 from .formats import collection_line, detect_format, is_story_arc_name, manga_format
 from .publishers import clean_name
 from .library import (
+    COMICINFO_MANGA,
+    READ_AS_MANGA,
     assign_series,
     default_direction,
     detect_dump_manga,
@@ -799,6 +801,8 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
     if "language" not in locked:
         _detect_language(comic, library, path, side, info, pdf_text)
 
+    if library.is_dump:  # read anew: what an earlier read or proposal said is forgotten
+        kind_evidence.store(comic, **{READ_AS_MANGA: None, COMICINFO_MANGA: True if info and info.manga else None})
     if "reading_direction" not in locked:
         comic.reading_direction = "rtl" if (info and info.rtl) else default_direction(library)
         # the sidecar only records the direction the comic had where it was scanned (Dump, a comics folder);

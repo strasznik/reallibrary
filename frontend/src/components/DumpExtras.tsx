@@ -75,6 +75,7 @@ function sourceLabel(source: string): string {
   if (source === "issn") return "ISSN";
   if (source === "site") return t("Source");
   if (source === "publisher") return t("Publisher");
+  if (source === "tag") return t("Release tag");
   return t("File");
 }
 
@@ -108,6 +109,7 @@ function voteHint(v: KindVote): string {
   if (v.reason === "file_store") return t("It has no text to read, but its name is written the way book shops and book archives write theirs");
   if (v.reason === "file_paper") return t("It has no text to read, but its pages are white and without colour, like a scanned book");
   if (v.reason === "file_grey") return t("Its inside pages have no colour and it is as long as a manga volume. Black and white comics look the same, so this alone decides nothing");
+  if (v.reason === "release_tag" && v.detail) return t("Your library has {n} files of other series with “{tag}” at the end of their name, and {m} of them are manga", { n: v.detail.files, tag: v.detail.tag, m: v.detail.manga });
   return "";
 }
 
@@ -133,7 +135,7 @@ export function KindEvidenceRow({ item, libraries, onPick, onAskAi }: {
         </span>
       ))}
       {level === "certain" && (
-        <span className="chip chip-small chip-ok" title={t("How many sources (ComicVine, ISBN, AI, a known magazine title) agree on what this file is; three are certain")}>
+        <span className="chip chip-small chip-ok" title={t("How many sources (ComicVine, ISBN, AI, the file's name and pages) agree on what this file is; three are certain")}>
           <BadgeCheck size={12} aria-hidden /> {t("certain {n}/{of}", { n: e.decision.certainty, of: e.decision.of })}
         </span>
       )}
