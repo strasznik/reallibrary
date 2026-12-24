@@ -82,8 +82,8 @@ def test_a_renamed_series_gets_its_first_link_and_keeps_year_and_name(libs):  # 
         series_rules.lock_name(s, series_rules.OWNER)
         _match(db, comics[1], 77, 2002, 12)
         assert _facts(s) == (2003, 77, 12, "About the volume.") and s.name == "My Hero"
-        older = Comic(path="/none/My Hero 0.cbz", library_id=s.library_id, file_name="My Hero 000 (1999).cbz", number="0",
-                      number_value=0.0, year=1999, format="issue", series_name="My Hero", series_id=s.id,
+        older = Comic(path="/none/My Hero 0.cbz", library_id=s.library_id, file_name="My Hero 000 (1999).cbz",
+                      number="0", number_value=0.0, year=1999, format="issue", series_name="My Hero", series_id=s.id,
                       file_ext=".cbz", file_size=1, file_mtime=1.0, quick_hash="q")
         db.add(older)
         db.flush()

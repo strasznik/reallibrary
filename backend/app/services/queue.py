@@ -32,14 +32,17 @@ Database only: no file access.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
+from datetime import datetime
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..models import (KIND_AUDIOBOOK, KIND_VIDEO, LIST_AUDIOBOOK, LIST_COLUMNS, LIST_COMIC, LIST_KINDS, LIST_SERIES,
                       LIST_VIDEO, SHELF_DROPPED, SHELF_READ, SHELF_WANT, Audiobook, AudioProgress, Comic, Favorite,
-                      QueueItem, ReadingStatus, Series, VideoCourse, VideoLesson, VideoProgress, utcnow)
+                      QueueItem, ReadingStatus, Series, SeriesFix, SeriesMerge, User, VideoCourse, VideoLesson,
+                      VideoProgress, utcnow)
 
 MAX_ITEMS = 2000  # per user and list: a list longer than this is no list any more
 MOVES = ("up", "down", "top", "bottom")
@@ -356,11 +359,84 @@ def many_marks(db: Session, user_id: int, kind: str, ids: list[int]) -> dict[int
 
 # --- a series merged into another -----------------------------------------------------------------------------------
 
+PLACES = "_places"  # in the stored row of a series that went (services/series_row.py): ``series_places``
+_LISTS = {"queue": QueueItem, "favorites": Favorite}
+
+
+def _brought(db: Session, target_id: int, undone=None) -> list[dict]:
+    """The places other merges and accepted groups of the series report (not taken back yet, nor ``undone``) brought
+    into the series."""
+    out = []
+    for model, stored in ((SeriesMerge, SeriesMerge.source_json), (SeriesFix, SeriesFix.series_json)):
+        for row_id, text in db.execute(select(model.id, stored).where(
+                model.target_id == target_id, model.undone_at.is_(None), stored.contains(PLACES, autoescape=True))):
+            if isinstance(undone, model) and row_id == undone.id:
+                continue
+            data = json.loads(text)
+            for row in [data] if model is SeriesMerge else data.values():
+                out += row.get(PLACES) or []
+    return out
+
+
+def series_places(db: Session, series_id: int, target_id: int | None = None) -> list[dict]:
+    """The users' queue places and favourites of a series about to go, for the undo. ``target_id``: the series they go
+    along to (``rehome_series``); ``had`` tells the users who have that one in the list themselves (it did not only
+    come there with another merge)."""
+    given = {(p["list"], p["user"]) for p in (_brought(db, target_id) if target_id else ()) if not p.get("had")}
+    out = []
+    with db.no_autoflush:
+        for name, model in _LISTS.items():
+            for row in db.scalars(select(model).where(model.kind == LIST_SERIES, model.series_id == series_id)):
+                had = target_id is not None and (name, row.user_id) not in given \
+                    and _find(db, model, row.user_id, LIST_SERIES, target_id) is not None
+                out.append({"list": name, "user": row.user_id, "at": row.added_at.isoformat() if row.added_at else None,
+                            **({"position": row.position} if model is QueueItem else {}), "had": had})
+    return out
+
+
+def give_places(db: Session, places: dict[int, list[dict] | None], target_id: int | None = None, *,
+                undone=None) -> None:
+    """Series are back (an undo, a restore): each into the lists it was in (``places``: series id -> its
+    ``series_places``), its old place in the queue included. ``target_id``: the series they went along to. A user who
+    took that one out of the list since, or finished it, does not get them back; it leaves the list when it only came
+    there with the merge that is ``undone``."""
+    places = {sid: found for sid, found in places.items() if found}
+    if not places:
+        return
+    users = set(db.scalars(select(User.id)))
+    others = {(p["list"], p["user"]) for p in (_brought(db, target_id, undone) if target_id else ())}
+    leaves = []
+    for series_id, place in ((sid, p) for sid, found in places.items() for p in found):
+        model, user_id = _LISTS.get(place.get("list")), place.get("user")
+        if model is None or user_id not in users:
+            continue
+        there = _find(db, model, user_id, LIST_SERIES, target_id) if target_id is not None else None
+        if target_id is not None and there is None:
+            continue
+        if _find(db, model, user_id, LIST_SERIES, series_id) is None:
+            row = _new(model, user_id, LIST_SERIES, series_id)
+            if place.get("at"):
+                row.added_at = datetime.fromisoformat(place["at"])
+            if model is QueueItem:
+                row.position = place.get("position") or 0
+                for other in items(db, user_id):
+                    if other.position >= row.position:
+                        other.position += 1
+            db.add(row)
+            db.flush()
+        if there is not None and not place.get("had") and (place["list"], user_id) not in others:
+            leaves.append(there)
+    for row in {id(r): r for r in leaves}.values():
+        db.delete(row)
+    db.flush()
+
+
 def rehome_series(db: Session, source_id: int, target_id: int) -> int:
     """A series merged into another (services/series_merge.merge) takes its users' queue places
     and favourites along, before the source row goes (its CASCADE would drop them). A user who has the target in the
     list already keeps one row: in the queue the better (lower) place of the two, the queue then numbered again.
-    An undo of the merge does not move them back. Returns how many rows were moved or folded."""
+    An undo of the merge gives them back (``series_places``, ``give_places``). Returns how many rows were moved or
+    folded."""
     changed = 0
     for model in (QueueItem, Favorite):
         rows = list(db.scalars(select(model).where(model.kind == LIST_SERIES, model.series_id == source_id)))
