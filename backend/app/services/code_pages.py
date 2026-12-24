@@ -6,7 +6,7 @@ wrote them: a sign that never stands inside a word ("³" in "Jaros³aw") in one 
 own letters alone would prove nothing ("Legêdy" could be a French word).
 
 A text is only changed on evidence, and only when every character above ASCII becomes a letter of that region or
-ordinary punctuation; "Woody®", "word¹", "m³", "10 £", "¿Qué tal?" and every proper Unicode text stay as they are. The
+ordinary punctuation; "Acme®", "word¹", "m³", "10 £", "¿Qué tal?" and every proper Unicode text stay as they are. The
 function compares and decodes, it reads no file and no database.
 """
 

@@ -154,7 +154,7 @@ def test_a_publisher_beside_an_author_nobody_knows(book):
 
 
 @pytest.mark.parametrize("tags, title, author", [
-    ({"album": "Cichy most", "artist": "superNOWA"}, "Cichy most", "Jan Zagrodny"),  # a publisher
+    ({"album": "Cichy most", "artist": "portNOVA"}, "Cichy most", "Jan Zagrodny"),  # a publisher
     ({"album": "Cichy most", "artist": "Example Audio", "album_artist": "Jan Zagrodny"}, "Cichy most", "Jan Zagrodny"),
     ({"album": "Unknown Album (1)", "artist": "Unknown Artist"}, "Cichy most", "Jan Zagrodny"),
     ({"album": "Nieznany album", "artist": "Nieznany wykonawca"}, "Cichy most", "Jan Zagrodny"),

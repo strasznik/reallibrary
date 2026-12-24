@@ -267,7 +267,7 @@ def test_russian_tags():
 
 
 @pytest.mark.parametrize("texts", [
-    ["Jarosław Głąb", "Rozdział 1"], ["Élise Vernay", "Où vas-tu ?"], ["Åsa Öberg", "Tjörn"], ["Woody®", "word¹", "9 m³"],
+    ["Jarosław Głąb", "Rozdział 1"], ["Élise Vernay", "Où vas-tu ?"], ["Åsa Öberg", "Tjörn"], ["Acme®", "word¹", "9 m³"],
     ["¿Qué tal, capitán?"], ["10 £ a day", "£5"], ["Иван Петров"], ["Winterfähre", "Grüße"], ["Mañana"], ["Winter Ferry"],
     ["“Winter” – Ferry…"], ["½ mile", "20°C"], ["東京の港"], [""], ["Rozdział", "Jarosław – Świt"],
 ])
