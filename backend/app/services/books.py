@@ -272,8 +272,9 @@ def clean_text(text: str) -> str:
 
 
 def fix_mojibake(text: str) -> str:
-    """UTF-8 read as Windows-1250/1252 ("MichaĹ‚" -> "Michał"); left as it is when it does not decode."""
-    if not re.search(r"[ĹÄĂĹÃ][\x80-\u02ff\u2010-\u203a]?", text):
+    """UTF-8 read as Windows-1250/1252 ("MichaĹ‚" -> "Michał", "donâ€™t" -> "don’t"); left as it is when it does not
+    decode."""
+    if not re.search(r"[ĹÄĂÃÅÂâ]", text):
         return text
     for enc in ("cp1250", "cp1252"):
         try:
@@ -359,6 +360,7 @@ _LABEL = re.compile(r"^\s*[^:,;]{1,40}:\s+(?=\S)")  # any other "label: Name"
 _ROLE_TAIL = re.compile(r"^[\d\s,?–-]*\b(?:author|autor|autorka|editor|ed\.|red\.|illustrator|ilustrator)\.?\s*$",
                         re.I)
 _LIFE_YEARS = re.compile(r"^(?:ca\.?\s*)?\d{3,4}\s*[-–]?\s*(?:\d{2,4})?\s*\??$")
+_MAIL = re.compile(r"\s*<[^<>\s]*@[^<>\s]*>")
 _NAME_SUFFIX = re.compile(r"^(?:jr|sr|ii|iii|iv)\.?$", re.I)  # "Jan Nowak, Jr.": one person
 # a whole entry that stands for several people, never split or turned round ("Opracowanie zbiorowe")
 _COLLECTIVE = re.compile(r"^(?:opracowanie\s+zbiorowe|praca\s+zbiorowa|polscy\s+fani\b|various(?:\s+authors)?\b|"
@@ -610,7 +612,10 @@ def people(names: list[str] | None, *, publisher: str | None = None, hint: str |
     changed."""
     from .authors import author_key
 
-    entries = [" ".join(n.split()) for n in names or [] if isinstance(n, str) and n.strip()]
+    entries = [" ".join(n.split()) for n in names or [] if isinstance(n, str)]
+    if not typed:  # "Mara Ellwood <mara@example.org>", "<MARA>"
+        entries = [_MAIL.sub("", n).strip(" <>") for n in entries]
+    entries = [n for n in entries if n]
     # a list an older build split on its commas: plain words (a bracket with words is a role of a real list:
     # "Sun-Zq (Author)", "Qralph Zqsaw (Translator)")
     if len(entries) >= 2 and not any("," in e or ";" in e or re.search(r"\([^)]*[^\W\d_]", e) for e in entries):

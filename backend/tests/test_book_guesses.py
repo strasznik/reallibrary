@@ -17,7 +17,7 @@ from app.db import session_scope
 from app.models import Base, Comic, OrganizeItem
 from app.services import ai_fill, book_authors, book_opf, books, isbn_lookup, scanner, sidecar
 from app.services.ai import _context
-from app.services.library import cleanup_empty_series, lock, mark_unsure, unsure_fields
+from app.services.library import cleanup_empty_series, lock, mark_unsure, save_sidecar, unsure_fields
 from tests.test_file_safety_0_26 import _books_lib
 from tests.test_trash_and_dump import import_file, libs  # noqa: F401 (fixture)
 
@@ -92,13 +92,13 @@ def test_a_title_that_is_the_files_name_knows_no_more(folder):
 
 def test_what_the_user_types_is_no_guess(folder):
     with session_scope() as db:
-        comic = import_file(db, _scan(folder / f"{GUESS}.pdf"))
+        comic = import_file(db, _scan(folder / "Zqbor Qowner - Zqviet Rooms.pdf"))
         lock(comic, "title")
         assert unsure_fields(comic) == {"creators"}
-        book_authors.set_by_owner(db, comic, ["Zqbor Qadam"])  # the same name, now confirmed
+        book_authors.set_by_owner(db, comic, ["Zqbor Qowner"])  # the same name, now confirmed
         assert unsure_fields(comic) == set()
         again = _reread(db, comic)
-        assert again.id == comic.id and unsure_fields(again) == set() and _names(again) == ("Zqviet Rooms", ["Zqbor Qadam"])
+        assert again.id == comic.id and unsure_fields(again) == set() and _names(again) == ("Zqviet Rooms", ["Zqbor Qowner"])
 
 
 def test_the_ai_may_turn_a_guess_round_or_confirm_it(folder):
@@ -106,6 +106,7 @@ def test_the_ai_may_turn_a_guess_round_or_confirm_it(folder):
         comic = import_file(db, _scan(folder / f"{GUESS}.pdf"))
         ai_fill.apply_book(comic, {"title": "Zqbor Qadam", "writer": ["Zqviet Rooms"], "confidence": 0.9}, "p1")
         assert _names(comic) == ("Zqbor Qadam", ["Zqviet Rooms"]) and unsure_fields(comic) == set()
+        save_sidecar(db, comic)  # as the AI's job does
         # what a source wrote stays when the file is read again
         assert _names(_reread(db, comic)) == ("Zqbor Qadam", ["Zqviet Rooms"])
 

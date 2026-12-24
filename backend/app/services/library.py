@@ -56,7 +56,8 @@ def lock(comic: Comic, *fields: str) -> None:
 def unsure_fields(comic: Comic) -> set[str]:
     """A book's names ("title", "creators") that only a guess of its file name gave (``book_readings``): a source that
     knows more may replace them, also when they are not empty. Never a locked one."""
-    return set(json.loads(getattr(comic, "unsure_fields_json", None) or "[]")) - locked_fields(comic)
+    marked = getattr(comic, "unsure_fields_json", None)
+    return set(json.loads(marked)) - locked_fields(comic) if marked else set()
 
 
 def mark_unsure(comic: Comic, fields: set[str]) -> None:

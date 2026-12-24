@@ -8,7 +8,7 @@ import pytest
 
 from app.services.authors import author_key
 from app.services.book_readings import Seen, junk_title, read_book_names
-from app.services.books import BookInfo, clean_book_title, clean_info, file_stem, parse_book_filename
+from app.services.books import BookInfo, clean_book_title, clean_info, clean_text, file_stem, parse_book_filename
 
 
 def _read(stem: str, seen: Seen | None = None) -> tuple:
@@ -134,6 +134,14 @@ def test_letters_are_composed_before_anything_is_read(written, composed):
     assert _read(written)[:2] == (composed, ["Jan Kowalewski"])
     info = clean_info(BookInfo(title=written.split(" - ")[0], authors=["Jo\u0301zef Zq"], source="epub"))
     assert info.title == composed and info.authors == ["Józef Zq"]
+
+
+@pytest.mark.parametrize("written,read", [
+    ("Donâ€™t Zqlook", "Don’t Zqlook"), ("Å»ycie", "Życie"), ("Zqdom â€“ ogrÃ³d", "Zqdom – ogród"),
+    ("Câmara", "Câmara"), ("Ångström", "Ångström"), ("Ã la carte", "Ã la carte"), ("Łódź", "Łódź"),  # real letters
+])
+def test_text_read_with_the_wrong_letters(written, read):
+    assert clean_text(written) == read
 
 
 def test_long_and_hostile_names_are_read_in_linear_time():

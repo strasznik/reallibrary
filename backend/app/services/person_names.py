@@ -25,7 +25,8 @@ PARTICLES = frozenset({"de", "da", "di", "del", "della", "van", "von", "der", "d
                        "el", "ten", "ter", "dos", "das", "zu", "af", "av", "st", "o"})
 _INITIALS = re.compile(r"(?:[^\W\d_]\.){1,4}[^\W\d_]?\.?")  # "J.", "J.K.", "J.R.R"
 _ADDRESS = re.compile(r"\S@\S|https?:|\bwww\.", re.I)
-_SENTENCE = re.compile(r"[?!]\s")  # "who?! he asked": a piece of text a damaged file has in the author's place
+# "who?! he asked": a piece of text a damaged file has in the author's place; "Mara E! Ellwood" is a name
+_SENTENCE = re.compile(r"\w\w[?!]+\s")
 _PROGRAM = re.compile(r"\bconvert(?:er)?\b|\bto pdf\b|\bpdf\s*(?:creator|writer|printer)\b", re.I)
 # several people in one text: "A & B", "A; B", "A i B"
 _SEVERAL = re.compile(r"\s*(?:;|&|\s\+\s|\s(?:and|i|und|et|y|e)\s)\s*", re.I)

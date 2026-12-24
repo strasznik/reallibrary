@@ -61,6 +61,8 @@ def test_the_name_lists_hold_what_their_text_says():
     ("Daniel Zorn, M.D.", "Daniel Zorn"), ("Daniel Zorn PhD", "Daniel Zorn"), ("Zorn, Daniel, Ph.D.", "Daniel Zorn"),
     ("Daniel Zorn, Jr.", "Daniel Zorn Jr."), ("Jack Ma", "Jack Ma"), ("Rahman, Md", "Md Rahman"),
     ("Zorn, M.A.", "M.A. Zorn"),
+    # what a mail program writes
+    ("Adam Zornicki <adam@example.org>", "Adam Zornicki"), ("<ZQMARA>", "ZQMARA"),
 ])
 def test_one_person_is_read_the_same_way(written, read):
     assert people([written]) == [read]
@@ -69,7 +71,7 @@ def test_one_person_is_read_the_same_way(written, read):
 @pytest.mark.parametrize("name", [
     "Unknown author", "unknown", "Nieznany autor", "Autor desconocido", "неизвестный автор", "user", "Admin",
     "Windows User", "?", "x", "...", "someone@example.org", "www.example.org", "https://example.org/x",
-    "Zqmatic PDF Converter", "N/A",
+    "Zqmatic PDF Converter", "N/A", "who?! he asked",
 ])
 def test_what_names_nobody_is_no_author(name):
     assert people([name]) == []
@@ -77,7 +79,7 @@ def test_what_names_nobody_is_no_author(name):
 
 
 @pytest.mark.parametrize("name", ["Mystery", "Sun Tzu", "Homer", "ACME", "山田花子", "のの", "Bó", "Praca zbiorowa", "Various",
-                                  "Anonymous", "Userowicz Zq", "Dr. Seuss", "Example.com"])
+                                  "Anonymous", "Userowicz Zq", "Dr. Seuss", "Example.com", "Zqbor Q! Zornicki"])
 def test_short_and_odd_names_stay(name):
     assert people([name]) == [name]
 
