@@ -2,6 +2,13 @@
 
 - Check the library mode before changing a path. Use the existing write guard for every side effect.
   Removing an in-place item hides it. Renames, sidecars and archive writes belong to managed libraries.
+- Move a file with `safe_move.move_file` only: it never replaces another file, notices a source that somebody wrote to
+  during a copy to another disk, takes a disk that refuses dates or permissions, and moves a symbolic link as a link.
+  Compare two paths with `safe_move.same_entry`: on a disk that ignores case "Dc" and "DC" are one folder. A change
+  made of several moves writes a journal first (`audiobooks.Move`), and the next start finishes or undoes it.
+- Choose a folder name with `organizer.safe_folder`. It avoids the names the scan passes by (`scanner.seen_folder`).
+- A folder that is not there proves nothing: its disk may be away. Forget no trash item, and follow a renamed mount
+  only when the library's own files are found under the new name (`maintenance.fix_moved_mount`).
 - Setup records each directory it creates and each exclusive cache marker with its filesystem identity.
   Rollback walks the list backwards, skips symbolic links and replacements, and removes only empty directories.
   A dangling link occupies a path. See [setup](setup.md) and the regression cases in test_setup_wizard.py.
