@@ -10,7 +10,9 @@ What the lists do (``resolve``, ``is_non_publisher``, ``split``), used by ``publ
   shop ("Virtualo") is no publisher: the item gets none;
 - a text naming two companies the list knows ("Marvel Comics / Dynamite Entertainment") is the first one: an item has
   one publisher (``Comic.publisher_name``, ``OrganizeItem.publisher``, ``Series.publisher_id`` and the
-  ``{publisher}`` folder), so the company named first, the one leading the edition, is kept.
+  ``{publisher}`` folder), so the company named first, the one leading the edition, is kept;
+- a listed company with a second name after a dash or in brackets ("Scholastic - Graphix", "Helion (Sensus)", "Image -
+  Example Studio") is the imprint when the list knows it as one of that company, else the company.
 
 Only a spelling the list names is changed: generic words ("Wydawnictwo", "Publishing", "Books") are never taken off a
 name the list does not know, because the short form is often another company ("DC Books", "Image Books" and
@@ -35,6 +37,8 @@ LEGAL = re.compile(
     r"[\s,]*(?<![\w.])(?:s\.?\s?a\.?|sp\.?\s*z\s*o\.?\s*o\.?|sp\.\s?[kj]\.|s\.\s?c\.|s\.\s?k\.\s?a\.|ltd\.?|limited"
     r"|inc\.?|incorporated|llc\.?|l\.l\.c\.|co\.?|pty\.?|gmbh|ag|kg|plc|corp\.?|corporation|k\.\s?k\.|s\.\s?l\.|s\.\s?r\.\s?l\."
     r"|s\.\s?p\.\s?a\.|sarl|b\.\s?v\.|n\.\s?v\.|a/s)\s*$", re.I)
+_LEGAL_MAX = 24  # longer than any legal form with its comma: only the end of a text is looked at (linear time)
+MAX_NAME = 255  # characters of a publisher name: a longer text is somebody's address or notice, cut
 EDGE = " ,;:-–—/|"
 KINDS = ("comics", "manga", "books", "magazines", "audiobooks", "courses")
 
@@ -42,9 +46,9 @@ KINDS = ("comics", "manga", "books", "magazines", "audiobooks", "courses")
 def strip_legal(text: str) -> str:
     """The name without the legal forms at its end ("Kadokawa Corporation" -> "Kadokawa", "Znak sp. z o.o. sp.k." ->
     "Znak"); a name that is only a legal form, or ends in "&" without it ("Smith & Co."), keeps it."""
-    text = " ".join((text or "").split())
+    text = " ".join((text or "").split())[:MAX_NAME]
     while text:
-        m = LEGAL.search(text)
+        m = LEGAL.search(text, max(0, len(text) - _LEGAL_MAX))
         if not m or not m.group(0).strip(" ,"):
             break
         rest = text[:m.start()].strip(EDGE)
@@ -155,24 +159,65 @@ def resolve(name: str | None) -> Entry | None:
     return table().resolve(name)
 
 
+# a login name instead of a publisher: only small letters, then digits that are no year ("reader0427"; "Studio 404",
+# "press1999" and "QW2010" are names)
+_LOGIN = re.compile(r"[a-z]{2,}(?!(?:1[89]|20)\d\d$)\d{3,}")
+_NOTE = re.compile(r"\s*\([^()]*\)\s*$")
+
+
+def entry_of(name: str | None) -> Entry | None:
+    """The list's publisher for a stored name, also when it names two ("Image - Example Studio": ``split``)."""
+    return resolve(name) or resolve(split(name))
+
+
 def is_non_publisher(name: str | None) -> bool:
     """A placeholder, a self-publishing service or a shop ("Unknown", "[s.n.]", "Independently published",
-    "Virtualo"), or no letter or digit at all ("-", "?"): no publisher. An empty value is no answer (False)."""
+    "Virtualo"), also with a note in brackets after it ("Lightning Source Inc. (Tier 3)"), a login name
+    ("reader0427") or no letter or digit at all ("-", "?"): no publisher. An empty value is no answer (False)."""
     if not name or not name.strip():
         return False
+    name = " ".join(name.split())[:MAX_NAME]
+    non = table().non_publishers
     key = publisher_key(name)
-    return not key or key in table().non_publishers
+    if not key or key in non:
+        return True
+    if (bare := publisher_key(_NOTE.sub("", name))) != key and bare in non:
+        return True
+    return bool(_LOGIN.fullmatch(name)) and resolve(name) is None
 
 
 # "A / B", "A; B", "A + B", "A & B", "A and B", "A i B": two companies, split only when the list knows both
 _SPLIT = re.compile(r"\s*(?:/|;|\+|\s&\s|\s(?:and|i|und|et|y|e)\s)\s*", re.I)
 
 
+# "Company - Imprint", "Company (Imprint)": a second name joined by a spaced dash or in brackets at the end
+_JOINED = re.compile(r"(?P<a>[^()]+?)(?:\s[-–—]\s(?P<b>[^()]+)|\s?\((?P<c>[^()]+)\))$")
+
+
+def _joined(name: str) -> str | None:
+    """The one publisher of "Company - Second name" / "Company (Second name)" when the list knows the company: the
+    second name when it is an imprint of that company ("Scholastic - Graphix" -> "Graphix"; an imprint is a publisher
+    of its own), else the company ("Image - Example Studio" -> "Image"). None: not of that form, or a first name the
+    list does not know."""
+    m = _JOINED.match(name)
+    first = resolve(m.group("a")) if m else None
+    if first is None:
+        return None
+    second = resolve(m.group("b") or m.group("c"))
+    if second is not None and second.parent is not None and resolve(second.parent) is first:
+        return second.name
+    return m.group("a").strip(EDGE)
+
+
 def split(name: str | None) -> str | None:
-    """The first company of a text that names two or more the list knows ("Marvel Comics / Dynamite Entertainment"
-    -> "Marvel Comics"); any other text as it is ("Simon & Schuster" is one listed name, "Smith & Sons" is unknown)."""
+    """The one publisher of a text that names two: the first company of several the list knows ("Marvel Comics /
+    Dynamite Entertainment" -> "Marvel Comics"), the imprint or the company of "Company - Imprint" (``_joined``); any
+    other text as it is ("Simon & Schuster" is one listed name, "Smith & Sons" is unknown)."""
     if not name or resolve(name) is not None:
         return name
+    name = " ".join(name.split())[:MAX_NAME]
+    if (one := _joined(name)) is not None:
+        return one
     parts = [p.strip(EDGE) for p in _SPLIT.split(name)]
     if len(parts) < 2 or not all(parts):
         return name
