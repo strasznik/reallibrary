@@ -23,7 +23,7 @@ Entry and core:
   pending `jobs.enqueue` queues nothing and the scheduler skips its ticks. Finish checks every answer first, creates
   folders last (removed again on a refusal) and commits once.
 - `models.py` SQLAlchemy models; `db.py` engine (SQLite WAL); `config.py` env config (`RC_*`) + `APP_VERSION`;
-  `migrations.py` (`ADD_COLUMNS` append-only, idempotent steps).
+  `migrations.py` (`ADD_COLUMNS` append-only, idempotent steps in one transaction).
 - `settings_store.py` - runtime settings in the DB with defaults from env ([settings.md](settings.md)); secrets never
   sent back.
 - `security.py`, `api/auth.py` - sessions, the first account, registration switch; `services/client_ip.py` - trusted

@@ -1,7 +1,7 @@
 """Tiny forward-only migrations for SQLite.
 
 ``create_all`` creates missing tables but never alters existing ones, so new
-columns on existing tables are added here. Each step must be idempotent.
+columns on existing tables are added here. Each step must be idempotent; ``run`` does them in one transaction.
 """
 
 import json
@@ -266,7 +266,12 @@ def _series_rules(conn) -> None:
 
 
 def run(engine: Engine) -> None:
+    """All steps or none: a first start after an update that fails or is killed half-way leaves the old columns, so the
+    next one makes the new ones again and fills them."""
     with engine.begin() as conn:
+        # sqlite3 opens no transaction for an ALTER TABLE: a new column stayed when its one-time fill was rolled back.
+        # IMMEDIATE: the write lock is waited for here, not refused at the first write after a read
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
         added: set[tuple[str, str]] = set()
         for table, column, ddl in ADD_COLUMNS:
             existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
