@@ -27,6 +27,7 @@ import * as offline from "../offline";
 import { resumes } from "../placeKeeper";
 import type { SavedProgress } from "../progressQueue";
 import { backPath } from "../readerChoice";
+import { chapterAddress } from "../bookChapters";
 import { KEPT_HIDDEN, offPageBoxes, type LayoutBox } from "../bookLayout";
 
 type BookTheme = "light" | "sepia" | "dark";
@@ -158,7 +159,12 @@ function keepOnPages(contents: Contents) {
   }
   const moved = offPageBoxes(boxes);
   for (const i of moved) for (const [k, v] of Object.entries(KEPT_HIDDEN)) of[i].style.setProperty(k, v, "important");
-  if (moved.length) (contents as unknown as { resizeCheck?: () => void }).resizeCheck?.(); // epub.js measures again
+  if (moved.length) measureAgain(contents);
+}
+
+/** epub.js counts the pages of a chapter again (it does so by itself, but only some moments later) */
+function measureAgain(contents: Contents) {
+  (contents as unknown as { resizeCheck?: () => void }).resizeCheck?.();
 }
 
 function insidePositioned(el: Element | null, positioned: Set<Element>): boolean {
@@ -182,7 +188,13 @@ export default function BookReader() {
   const { data: comic, error: comicError } = useReaderDetail(comicId);
   // where the reader is: what is saved and when, and the question when another device read on (placeKeeper.ts)
   const { keeper, elsewhere } = useComicPlace(comicId, comic, SAVE_DELAY);
-  const moved = useMoved(keeper, "section", "find", "from");
+  /** the text kept on the screen through several steps of its size (else it creeps towards the start of the chapter) */
+  const heldText = useRef<string | null>(null);
+  const startsReading = useMoved(keeper, "section", "find", "from");
+  const moved = useCallback(() => {
+    heldText.current = null;
+    startsReading();
+  }, [startsReading]);
   const location = useLocation();
   /** Back: an e-book waiting in the Dump returns where it was opened (the Dump keeps its filters in the
    *  address), or to the Dump; a library book to its page */
@@ -237,6 +249,10 @@ export default function BookReader() {
 
   // --- open the book -----------------------------------------------------------------
   const toast = useToast();
+  /** the book's pages go from right to left (Hebrew, Arabic, manga): the next page is on the left */
+  const rtl = useRef(false);
+  const left = useCallback(() => (rtl.current ? next : prev)(), [next, prev]);
+  const right = useCallback(() => (rtl.current ? prev : next)(), [next, prev]);
   useEffect(() => {
     if (!comic || !stageRef.current) return;
     let alive = true;
@@ -248,6 +264,7 @@ export default function BookReader() {
     setDownload(null);
     setPos(null);
     here.current = null;
+    heldText.current = null;
     setToc([]);
     setLocationsReady(false);
     setEnded(false);
@@ -275,6 +292,7 @@ export default function BookReader() {
         bookRef.current = book;
         await book.ready;
         if (!alive) return;
+        rtl.current = (book.packaging.metadata as { direction?: string }).direction === "rtl";
         rendition = book.renderTo(el, {
           width: "100%",
           height: "100%",
@@ -338,8 +356,8 @@ export default function BookReader() {
           const dy = tch.clientY - touch.y;
           touch = null;
           if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-            if (dx < 0) next();
-            else prev();
+            if (dx < 0) right();
+            else left();
           }
         });
         rendition.on("click", (e: MouseEvent) => {
@@ -353,10 +371,10 @@ export default function BookReader() {
           // moves left page by page: where the tap is on the visible page comes from the iframe's place on screen
           const frame = (e.view as Window | null)?.frameElement;
           const box = el.getBoundingClientRect();
-          const left = frame ? frame.getBoundingClientRect().left + e.clientX : e.clientX;
-          const x = (left - box.left) / (box.width || 1);
-          if (x < 0.25) prev();
-          else if (x > 0.75) next();
+          const at = frame ? frame.getBoundingClientRect().left + e.clientX : e.clientX;
+          const x = (at - box.left) / (box.width || 1);
+          if (x < 0.25) left();
+          else if (x > 0.75) right();
           else setUi((v) => !v);
         });
         rendition.on("keydown", (e: KeyboardEvent) => onKey(e));
@@ -473,8 +491,18 @@ export default function BookReader() {
   useEffect(() => {
     renditionRef.current?.themes.select(theme);
   }, [theme, stage]);
+  // a text of another size falls on other pages: the page with the text shown before is shown again
+  const shownSize = useRef(fontSize);
   useEffect(() => {
-    renditionRef.current?.themes.fontSize(`${fontSize}%`);
+    const rendition = renditionRef.current;
+    if (!rendition) return;
+    rendition.themes.fontSize(`${fontSize}%`);
+    if (shownSize.current === fontSize) return;
+    shownSize.current = fontSize;
+    heldText.current ??= here.current?.location ?? null;
+    if (stage !== "ready" || !heldText.current) return;
+    for (const contents of rendition.getContents() as unknown as Contents[]) measureAgain(contents);
+    rendition.display(heldText.current).catch(() => {});
   }, [fontSize, stage]);
 
   const changeTheme = () => {
@@ -506,12 +534,18 @@ export default function BookReader() {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     switch (e.key) {
       case "ArrowRight":
+        e.preventDefault();
+        right();
+        break;
+      case "ArrowLeft":
+        e.preventDefault();
+        left();
+        break;
       case " ":
       case "PageDown":
         e.preventDefault();
         next();
         break;
-      case "ArrowLeft":
       case "PageUp":
         e.preventDefault();
         prev();
@@ -566,10 +600,17 @@ export default function BookReader() {
     };
   }, []);
 
-  const goTo = (target: string) => {
+  /** an entry of the table of contents */
+  const goTo = (entry: string) => {
     setTocOpen(false);
-    moved();
-    renditionRef.current?.display(target).catch(() => {});
+    const book = bookRef.current;
+    if (!book) return;
+    const files: string[] = [];
+    book.spine.each((section: { href: string }) => files.push(section.href));
+    const target = chapterAddress(entry, book.packaging.navPath || book.packaging.ncxPath || "", files);
+    if (target) moved();
+    const shown = target ? renditionRef.current?.display(target) : Promise.reject(new Error(entry));
+    shown?.catch(() => toast(t("This chapter is not in the book"), "error"));
   };
   const jumpTo = (percent: number) => {
     const book = bookRef.current;

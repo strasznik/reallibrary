@@ -2489,6 +2489,7 @@ export const pl: Record<string, string> = {
   "A page is too large for a thumbnail. Try again: this version scales such pages down.": "Strona jest za duża na miniaturę. Spróbuj ponownie: ta wersja zmniejsza takie strony.",
   "Damaged pages: {pages}. The other pages can be read; replace the file with a good copy when you have one.": "Uszkodzone strony: {pages}. Pozostałe strony da się czytać; zastąp plik dobrą kopią, gdy ją zdobędziesz.",
   "This page is damaged": "Ta strona jest uszkodzona",
+  "This chapter is not in the book": "Tego rozdziału nie ma w książce",
   "The file could not be read.": "Nie udało się odczytać pliku.",
   "Queued: the files are read again": "Zlecono: pliki zostaną odczytane ponownie",
   "Moved to trash (some once the Dump is free)": "Przeniesiono do kosza (część, gdy Dump się zwolni)",
