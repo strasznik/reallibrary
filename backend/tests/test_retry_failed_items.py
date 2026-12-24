@@ -145,6 +145,7 @@ def test_a_book_the_text_index_failed_on_is_read_by_the_retry(shelf, monkeypatch
     monkeypatch.setattr(fulltext, "index_one", lambda target: read.append(target.comic_id) or real(target))
     fulltext.run(Ctx(), {})
     assert book_id not in read  # marked: no automatic pass reads it
+    read.clear()
     fulltext.run(Ctx(), {"comic_ids": [book_id]})
     assert read == [book_id]
     with session_scope() as db:
