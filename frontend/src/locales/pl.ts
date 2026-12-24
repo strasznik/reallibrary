@@ -4129,6 +4129,10 @@ export const pl: Record<string, string> = {
   "A magazine special: filed in the magazine's Specials folder, outside the issue numbers.": "Wydanie specjalne czasopisma: trafia do folderu Specials tytułu, poza numeracją.",
   "A magazine issue: filed by title, year and issue number.": "Numer czasopisma: układany według tytułu, roku i numeru.",
   "Not a magazine: back to Books": "To nie czasopismo: z powrotem do Książek",
+  "Its name looks like a magazine issue's. It stays where the card says until you decide.": "Nazwa wygląda jak numer czasopisma. Plik zostaje tam, gdzie mówi karta, dopóki nie zdecydujesz.",
+  "The name looks like a magazine issue's.": "Nazwa wygląda jak numer czasopisma.",
+  "It is a magazine": "To czasopismo",
+  "The title reads like a special of “{name}”: choose “Special” to file it there.": "Tytuł wygląda na wydanie specjalne „{name}”: wybierz „Wydanie specjalne”, aby trafiło tam.",
   // 0.77: job results, piece by piece (src/jobMessages.ts)
   "{n} file(s) still being copied": "{n} plik jeszcze się kopiuje|{n} pliki jeszcze się kopiują|{n} plików jeszcze się kopiuje",
   "{n} audiobook(s) still being copied": "{n} audiobook jeszcze się kopiuje|{n} audiobooki jeszcze się kopiują|{n} audiobooków jeszcze się kopiuje",

@@ -12,10 +12,14 @@ covers, progress and marks like books and comics); only the naming differs:
   with no year in ``<Title>/<Title> <NNN>.<ext>`` (``destination``). The same issue in several formats has the same
   stem in one folder, so it is one item like a book's formats (``book_files.applies`` covers this kind).
 
+A name is read in two steps: ``magazine_facts`` finds the number and the date in any language, ``parse`` the title around
+them; the folders of a library or of the intake say the rest (``_layout_guess``).
+
 Intake: everything in ``Dump/Magazines`` (``DUMP_FOLDERS``) is a magazine. A file elsewhere in the Dump (mostly
-``Dump/Books``) whose name or embedded title looks like an issue (``detect``) gets the Magazines library as its
-proposal with the marker ``HINT``; the card shows it ("Magazine?") and the user accepts it like any other proposal
-or picks Books again (a user's library choice is never overridden). 0.79: no extra confirm on accept.
+``Dump/Books``) goes to the Magazines library by its name or embedded title (``detect``) when that holds a title of the
+list or of the user's library, or the file has an ISSN (``decides``, the marker ``HINT``); any other name that looks like
+an issue's only gets the card's chip "Magazine?" (``MAYBE``). The user accepts it like any other proposal or picks
+another library (a user's library choice is never overridden). 0.79: no extra confirm on accept.
 
 ComicVine never; the automatic AI fill neither (status "skipped"), the user's "Ask the AI" works as for comics.
 Database and names only: nothing here reads a file.
@@ -83,9 +87,13 @@ TEXT_MAX = 512  # the longest name ``parse`` reads (= the title column)
 # "<Title> 3 2015") never makes one of them a magazine, only a title of the list or of the user's library does
 COMIC_ARCHIVES = frozenset({".cbz", ".cbr", ".cb7", ".cbt", ".zip", ".rar", ".7z", ".tar"})
 
-# markers in ``OrganizeItem.edited_json``: the Magazines proposal came from a name hint (not the intake folder), and
-# the special flag on the Dump row was set by this proposal (cleared again when the file stops being a magazine)
+# markers in ``OrganizeItem.edited_json``: the Magazines proposal came from a name hint (not the intake folder); a name
+# that only looks like an issue's, the file goes where it went (``decides``); the title reads like another one's special
+# (``Guess.parent``); and the special flag on the Dump row was set by this proposal (cleared again when the file stops
+# being a magazine)
 HINT = "magazine_hint"
+MAYBE = "magazine_maybe"
+PARENT = "magazine_parent"
 SPECIAL_MARK = "magazine_special"
 SETTLED = "magazine_settled"  # the row was read as an issue because its proposal goes to Magazines (``settle``)
 
@@ -129,6 +137,11 @@ def magazine_format(ext: str | None) -> str:
 
 def _squash(text: str) -> str:
     return re.sub(r"[\W_]", "", fold(text))
+
+
+def same_title(a: str | None, b: str | None) -> bool:
+    """One title in two spellings."""
+    return bool(a and b) and _squash(a) == _squash(b)
 
 
 _TLD = r"(?:net|com|org|info|ru|to|cc|me|io|biz|xyz|club|site|online|pl)"
@@ -898,6 +911,10 @@ def _layout_guess(library: Library, path: Path) -> Guess | None:
         elif guess is None or (library.is_dump and guess.why == "code"):
             return guess
         if not (library.is_dump and guess.known and _squash(title) not in _spellings(known_titles(own))):
+            if guess.special and not same_title(guess.title, title):
+                of_another = special_of(title, known_titles(own))
+                if of_another and of_another[1]:  # a special's own folder: a series of its own until it is joined
+                    guess.special, guess.topic = False, None
             guess.title = title  # the folder names the magazine; in the Dump not over a known title in the name
     if guess is not None:
         if shelf.special and not guess.special:
@@ -1022,6 +1039,15 @@ def hint(db: Session, comic: Comic) -> Guess | None:
     return None if area is None or argued(db, comic, guess) else guess
 
 
+def decides(guess: Guess, comic: Comic) -> bool:
+    """Whether a name sends its file to Magazines alone: it holds a title of the list or of the user's Magazines library,
+    or the file has an ISSN (and no ISBN: a book of a numbered series has both). Any other name that looks like an
+    issue's ("Example World 05/2024") only gets the card's "Magazine?" chip, and the user decides."""
+    from .kind_evidence import stored
+
+    return guess.known or bool((comic.issn or stored(comic).get("issn")) and not comic.isbn)
+
+
 def argued(db: Session, comic: Comic, guess: Guess) -> bool:
     """A strong source says the file is something else: the ISBN's catalogue record or ComicVine; the AI too when the
     name holds no known title ("Zz nr 3")."""
@@ -1035,9 +1061,12 @@ def argued(db: Session, comic: Comic, guess: Guess) -> bool:
 
 def _as_chosen(guess: Guess, special: bool) -> Guess:
     """The guess after the user said "special" or "regular issue" on the card: a number that begins a topic is the
-    issue's number again, a numbered issue has none as a special."""
+    issue's number again, a numbered issue has none as a special, and "Example World Sonderheft 2024" is one of "Example
+    World" (``Guess.parent``)."""
     if special == guess.special:
         return guess
+    if special and guess.parent:
+        return replace(guess, special=True, title=guess.parent[0], topic=guess.parent[1], number=None)
     if special:
         topic = guess.topic or (f"{guess.number}" if guess.number else None)
         return replace(guess, special=True, number=None, topic=topic)
@@ -1046,31 +1075,40 @@ def _as_chosen(guess: Guess, special: bool) -> Guess:
                    topic=(m.group(2) if m else guess.topic) or None)
 
 
+def _reading(comic: Comic) -> Guess | None:
+    """What a Dump file that goes to Magazines is: by its folders and name in the intake folder, else ``named``."""
+    path = Path(comic.path)
+    if in_dump_area(comic.library, path):
+        return scan_guess(comic.library, path, None if is_site_tag(comic.title) else comic.title, own_year(comic))
+    return named(comic)
+
+
 def propose(db: Session, item: OrganizeItem, comic: Comic, auto: dict) -> None:
     """``organizer.propose``: a magazine's automatic values. Everything in ``Dump/Magazines`` goes to the
-    Magazines library; a file elsewhere whose name or embedded title looks like an issue (``hint``) too, marked
-    ``HINT``; and a file the votes (the AI) or the user sent there gets its series, number and topic from its name
-    (``named``), never the whole name as the series when it holds a known title. A user's library choice on the file is
-    never overridden; a file that stops looking like a magazine (or the user chose Books) loses the special flag this
-    proposal gave it."""
+    Magazines library; a file elsewhere whose name or embedded title is an issue's (``hint``) too, marked ``HINT``, when
+    that is enough (``decides``), else it is only marked ``MAYBE``; and a file the votes (the AI) or the user sent there
+    gets its series, number and topic from its name (``named``), never the whole name as the series when it holds a
+    known title. A user's library choice on the file is never overridden; a file that stops looking like a magazine (or
+    the user chose Books) loses the special flag this proposal gave it."""
     edited = _edited(item)
     library = magazine_library(db)
     guess = None
-    by_name = False
+    by_name = maybe = False
     if library is not None and comic.library is not None and comic.library.is_dump:
         if in_dump_area(comic.library, Path(comic.path)):
-            guess = scan_guess(comic.library, Path(comic.path), None if is_site_tag(comic.title) else comic.title,
-                               own_year(comic))
-            if guess is not None and not comic.series_name and not guess.title:
-                guess = None
+            guess = _reading(comic)
         elif "library_id" not in edited or item.library_id == library.id:
             guess = hint(db, comic)
-            by_name = guess is not None
             going = item.library_id if "library_id" in edited else auto.get("library_id")
+            if guess is not None and going != library.id and not decides(guess, comic):
+                guess, maybe = None, True
+            by_name = guess is not None
             if guess is None and going == library.id:
-                guess = named(comic)
+                guess = _reading(comic)
     marks = set(edited)
     locked = _locked(comic)
+    (marks.add if maybe else marks.discard)(MAYBE)
+    (marks.add if guess is not None and guess.parent else marks.discard)(PARENT)
     if guess is None:
         if SPECIAL_MARK in marks and comic.special and "special" not in locked:
             comic.special = False
@@ -1084,7 +1122,8 @@ def propose(db: Session, item: OrganizeItem, comic: Comic, auto: dict) -> None:
     if "special" in locked:
         guess = _as_chosen(guess, bool(comic.special))
     auto.update({"library_id": library.id, "series": guess.title, "number": guess.number, "year": guess.year,
-                 "title": guess.topic, "format": magazine_format(comic.file_ext)})
+                 "title": guess.topic, "format": magazine_format(comic.file_ext),
+                 "publisher": auto.get("publisher") or guess.publisher or ""})
     if guess.month and "month" not in locked:
         comic.month = guess.month
     if guess.volume is not None and "volume" not in locked:
@@ -1243,14 +1282,18 @@ def hinted(db: Session, item: OrganizeItem) -> bool:
 
 
 def card(db: Session | None, item: OrganizeItem | None, comic: Comic) -> dict | None:
-    """What the Dump card shows: {hint, special, month, edition} for a proposal going to Magazines, else None."""
+    """What the Dump card shows: {hint, special, month, edition, parent} for a proposal going to Magazines, else None.
+    ``parent``: the title a name reads like a special of ("Example World" for "Example World Sonderheft 2024")."""
     if db is None or item is None or not item.library_id:
         return None
     library = db.get(Library, item.library_id)
     if library is None or library.kind != KIND_MAGAZINE:
         return None
+    parent = None
+    if PARENT in _edited(item) and not comic.special:
+        parent = (guess := _reading(comic)) and guess.parent and guess.parent[0]
     return {"hint": hinted(db, item), "special": bool(comic.special), "month": comic.month,
-            "edition": comic.edition}
+            "edition": comic.edition, "parent": parent}
 
 
 # --- a special filed as a magazine of its own --------------------------------------------------------------------
@@ -1408,10 +1451,12 @@ def plain_number(number: str | None) -> str:
 # --- the library layout ----------------------------------------------------------------------------------------
 
 def file_stem_for(title: str, number: str | None, year: int | None, month: int | None, special: bool,
-                  topic: str | None) -> str:
+                  topic: str | None, edition: str | None = None) -> str:
     """"Linux Magazine 249 (2024-05)", "Linux Magazine 249", "CHIP (2024-05)",
-    "Retro Gamer - 100 Games to Play Before You Die (2023)"."""
+    "Retro Gamer - 100 Games to Play Before You Die, 9th Edition (2023)": two editions of a bookazine are two files."""
     if special:
+        if edition and _take_edition(topic or "")[1] is None:
+            topic = f"{topic}, {edition}" if topic else edition
         stem = f"{title} - {topic}" if topic else title
         return f"{stem} ({year})" if year else stem
     stem = title
@@ -1463,7 +1508,7 @@ def destination(library: Library, item: OrganizeItem, comic: Comic, db: Session 
         return Path(same.path).parent / safe_file_name(file_stem(same.file_name), ext)
     month = comic.month if comic.month and item.year and (comic.year in (None, item.year)) else None
     stem = file_stem_for(title, item.number, item.year, month, bool(comic.special),
-                         item.title if comic.special or not item.number else None)
+                         item.title if comic.special or not item.number else None, comic.edition)
     name = safe_file_name(stem, ext)
     if comic.special:
         return Path(library.path, title, SPECIALS_DIR, name)

@@ -889,7 +889,8 @@ def _dump_magazine(db: Session, comic: Comic, path: Path, pdf_meta: dict[str, st
     if magazines.magazine_library(db) is None:
         return
     item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id)) if comic.id is not None else None
-    if not owner_chose(item) and magazines.hint(db, comic) is not None:
+    guess = None if owner_chose(item) else magazines.hint(db, comic)
+    if guess is not None and magazines.decides(guess, comic):
         magazines.read_as_issue(comic)
         issn_svc.apply(comic, issn_svc.from_pdf_scan(pdf_meta, pdf_text, path) if path.suffix.lower() == ".pdf" else [])
 

@@ -1057,8 +1057,8 @@ export interface DumpItem {
   attachment?: boolean;
   /** a ZIP/RAR/7Z in Dump/Books that goes with the Dump book of the same name (moved along on its accept) */
   book_attachment?: DumpBookAttachment | null;
-  /** a proposal going to Magazines; ``hint``: by its name only (confirmed on accept) */
-  magazine?: { hint: boolean; special: boolean; month: number | null; edition?: string | null } | null;
+  /** a proposal going to Magazines; ``hint``: by its name only; ``parent``: the magazine its title reads like a special of */
+  magazine?: { hint: boolean; special: boolean; month: number | null; edition?: string | null; parent?: string | null } | null;
   /** 1.4 (was 1.3's book_reason): what each source says the file is, the decision and its certainty, and whether
    * the card offers "Ask the AI" (backend services/kind_evidence.py); null once the user chose library or format */
   kind_evidence?: KindEvidence | null;

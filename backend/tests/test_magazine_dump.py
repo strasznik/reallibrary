@@ -4,14 +4,18 @@ on the card. Invented files; "Retro Gamer" and "CHIP" stand for a title that is 
 not."""
 
 
+from pathlib import Path
+
 import pytest
 from fastapi import HTTPException
 
 from app import jobs, settings_store
+from app.api.manage import _item_dict
 from app.db import session_scope
 from app.models import Comic, Library, Series
 from app.services import data_lists, dump_kind_check, magazines, organizer
 from app.services import kind_evidence as ke
+from tests.test_file_safety_0_26 import _books_lib
 from tests.test_magazines import _dump, _edited, _mag_lib, _pdf
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
 
@@ -41,7 +45,8 @@ def test_a_bookazine_of_many_pages_is_an_issue_from_the_first_read(libs):  # noq
         assert item.library_id == mags.id
         assert (item.series, item.title, item.year, item.number) == ("Retro Gamer", "The Book of Hedgehogs", 2019, None)
         assert comic.special and comic.edition == "7th Edition"
-        assert item.dest_path.endswith("Retro Gamer/Specials/Retro Gamer - The Book of Hedgehogs (2019).pdf")
+        assert item.dest_path.endswith(
+            "Retro Gamer/Specials/Retro Gamer - The Book of Hedgehogs, 7th Edition (2019).pdf")
 
 
 @pytest.mark.parametrize("folder", ["", "Books", "Comics"])
@@ -80,6 +85,86 @@ def test_a_title_of_the_magazines_library_is_known(libs):  # noqa: F811
         db.flush()
         magazines.forget_titles(db)
         assert organizer.propose(db, comic).series == "Zz Moto Weekly"
+
+
+@pytest.mark.parametrize("name", ["Zz Example World 05.2021.pdf", "Zz Example World nr 7 2021.pdf",
+                                  "Zz Example Monthly - March 2021.pdf"])
+def test_a_name_of_an_unknown_title_only_asks(libs, name):  # noqa: F811
+    """The chip "Magazine?" and nothing else: the file goes where it went, and is read as what it was."""
+    with session_scope() as db:
+        mags = _mag_lib(db, libs)
+        books = _books_lib(db, libs)
+        comic, item = _dump(db, _pdf(libs / "Dump" / "Books" / name, shade=140))
+        assert item.library_id == books.id and magazines.MAYBE in _edited(item)
+        assert _item_dict(item, comic, db)["magazine"] is None and not magazines.hinted(db, item)
+        # "It is a magazine": the title, the number and the date are read from the name at once
+        organizer.update_item(db, item, {"library_id": mags.id})
+        assert item.library_id == mags.id and item.year == 2021 and item.number in ("5", "7", "3")
+        assert item.series.startswith("Zz Example ") and not item.series.endswith("1")
+        assert magazines.MAYBE not in _edited(item) and _item_dict(item, comic, db)["magazine"]["hint"] is False
+        # another library after all: no chip any more, the user has answered
+        organizer.update_item(db, item, {"library_id": books.id})
+        assert item.library_id == books.id and not _edited(item) & {magazines.MAYBE, magazines.HINT}
+
+
+def test_an_issn_lets_the_name_of_an_unknown_title_decide(libs):  # noqa: F811
+    with session_scope() as db:
+        mags = _mag_lib(db, libs)
+        books = _books_lib(db, libs)
+        comic, item = _dump(db, _pdf(libs / "Dump" / "Books" / "Zz Example Herald nr 8 2021.pdf", shade=141))
+        assert item.library_id == books.id
+        ke.store(comic, issn="1234-5679")
+        assert organizer.propose(db, comic).library_id == mags.id and magazines.HINT in _edited(item)
+        assert (item.series, item.number, item.year) == ("Zz Example Herald", "8", 2021)
+        comic.isbn = "9780000000019"  # a book of a numbered series has both
+        assert organizer.propose(db, comic).library_id == books.id and magazines.MAYBE in _edited(item)
+
+
+def test_a_special_of_an_unknown_title_is_offered_on_the_card(libs):  # noqa: F811
+    with session_scope() as db:
+        _mag_lib(db, libs)
+        comic, item = _dump(db, _pdf(libs / "Dump" / "Magazines" / "Zz Offer World Sonderheft 2021.pdf", shade=142))
+        assert (item.series, item.year, comic.special) == ("Zz Offer World Sonderheft", 2021, False)
+        assert _item_dict(item, comic, db)["magazine"]["parent"] == "Zz Offer World"
+        magazines.set_special(db, comic, True)
+        assert (item.series, item.title, item.number, comic.special) == ("Zz Offer World", "Sonderheft", None, True)
+        assert _item_dict(item, comic, db)["magazine"]["parent"] is None
+        magazines.set_special(db, comic, False)
+        assert (item.series, item.title) == ("Zz Offer World Sonderheft", None)
+
+
+def test_a_special_of_a_title_in_the_library_joins_it_alone(libs):  # noqa: F811
+    with session_scope() as db:
+        mags = _mag_lib(db, libs)
+        db.add(Series(library_id=mags.id, name="Zz Offer Welt", key="zz offer welt"))
+        db.flush()
+        magazines.forget_titles(db)
+        comic, item = _dump(db, _pdf(libs / "Dump" / "Magazines" / "Zz Offer Welt Sonderheft 2021.pdf", shade=143))
+        assert (item.series, item.title, item.year, comic.special) == ("Zz Offer Welt", "Sonderheft", 2021, True)
+
+
+def test_a_publisher_glued_to_the_title_is_the_issues_publisher(libs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(magazines, "_listed_publisher", lambda word: "Zz Wydawca" if word == "wydawca" else None)
+    with session_scope() as db:
+        _mag_lib(db, libs)
+        _, item = _dump(db, _pdf(libs / "Dump" / "Magazines" / "wydawca-autoswiat-2017_03.pdf", shade=144))
+        assert (item.series, item.number, item.publisher) == ("Auto Świat", "3", "Zz Wydawca")
+        _, item = _dump(db, _pdf(libs / "Dump" / "Books" / "autoswiat-wydawca-2017_04.pdf", shade=145))
+        assert (item.series, item.number, item.publisher) == ("Auto Świat", "4", "Zz Wydawca")
+        _, item = _dump(db, _pdf(libs / "Dump" / "Magazines" / "nieznany-autobild-2017_05.pdf", shade=146))
+        assert (item.series, item.number) == ("Auto Bild", "5") and not item.publisher
+
+
+def test_two_editions_of_a_bookazine_are_two_files(libs):  # noqa: F811
+    with session_scope() as db:
+        mags = _mag_lib(db, libs)
+        places = []
+        for n, name in enumerate(("Retro Gamer The Zz Book - 3rd Edition, 2021", "Retro Gamer The Zz Book - 4th Edition, 2021")):
+            _, item = _dump(db, _pdf(libs / "Dump" / f"{name}.pdf", shade=147 + n))
+            places.append(Path(item.dest_path).name)
+        assert places == ["Retro Gamer - The Zz Book, 3rd Edition (2021).pdf", "Retro Gamer - The Zz Book, 4th Edition (2021).pdf"]
+        guess = magazines._layout_guess(mags, Path(mags.path) / "Retro Gamer" / "Specials" / places[0])
+        assert (guess.topic, guess.edition, guess.year, guess.special) == ("The Zz Book", "3rd Edition", 2021, True)
 
 
 def test_a_site_tag_is_no_title_of_a_proposal(libs):  # noqa: F811

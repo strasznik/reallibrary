@@ -2,14 +2,21 @@
 // Run: node scripts/test-magazine.mjs (Node 24 runs the TypeScript module directly: its types are stripped.)
 import assert from "node:assert/strict";
 import * as magazine from "../src/magazine.ts";
-import { booksLibraryId, coverDate } from "../src/magazine.ts";
+import { coverDate, firstLibraryId, magazineMaybe } from "../src/magazine.ts";
 
 // 0.79: no confirm on accept any more, so no helper picks the hinted files out of an accept
 assert.equal("hintedIds" in magazine, false);
 
-assert.equal(booksLibraryId([{ id: 9, kind: "magazine" }, { id: 3, kind: "book", enabled: false }, { id: 5, kind: "book" }]), 5);
-assert.equal(booksLibraryId([{ id: 1, kind: "comic" }]), null);
-assert.equal(booksLibraryId([{ id: 7, kind: "book", is_dump: true }]), null);
+const libraries = [{ id: 9, kind: "magazine" }, { id: 3, kind: "book", enabled: false }, { id: 5, kind: "book" }];
+assert.equal(firstLibraryId(libraries, "book"), 5);
+assert.equal(firstLibraryId(libraries, "magazine"), 9);
+assert.equal(firstLibraryId([{ id: 1, kind: "comic" }], "book"), null);
+assert.equal(firstLibraryId([{ id: 7, kind: "book", is_dump: true }], "book"), null);
+
+// a name that only looks like an issue's: the chip and the question, never on a card that goes to Magazines already
+assert.equal(magazineMaybe({ edited: ["magazine_maybe"], magazine: null }), true);
+assert.equal(magazineMaybe({ edited: ["magazine_maybe"], magazine: { hint: false, special: false, month: null } }), false);
+assert.equal(magazineMaybe({ edited: ["title"], magazine: null }), false);
 
 assert.equal(coverDate(2024, 5), "05/2024");
 assert.equal(coverDate(2024, null), "2024");

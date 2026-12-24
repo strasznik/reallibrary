@@ -1,8 +1,9 @@
 // magazines (backend services/magazines.py): the series page's issue order and the Dump's
-// proposals. Everything in Dump/Magazines goes to the Magazines library; a file elsewhere whose name or embedded title looks like an issue ("lm123_epub.epub",
-// "LinuxMagazine nr 123") is proposed for Magazines with `magazine.hint` (the card's "Magazine?" chip): the user
-// accepts it like any proposal (0.79: no extra confirm) or sends it back to Books. Pure helpers, checked by
-// scripts/test-magazine.mjs.
+// proposals. Everything in Dump/Magazines goes to the Magazines library; a file elsewhere whose name or embedded title
+// holds a known magazine's title ("lm123_epub.epub", "LinuxMagazine nr 123") is proposed for Magazines with
+// `magazine.hint` (the card's "Magazine?" chip): the user accepts it like any proposal (0.79: no extra confirm) or sends
+// it back to Books. A name that only looks like an issue's ("Example World 05/2024") gets the chip and a button, and the
+// file goes where it went (`magazineMaybe`). Pure helpers, checked by scripts/test-magazine.mjs.
 
 /** A dated weekly's number is its cover date ("2024-11-16", 0.90): it sorts by date, never as issue 2024. */
 const ISSUE_DAY = /^\d{4}-\d{2}-(\d{2})$/;
@@ -12,6 +13,13 @@ export interface MagazineMark {
   special: boolean;
   month: number | null;
   edition?: string | null;
+  /** the magazine an unknown title reads like a special of ("Example World" for "Example World Sonderheft 2024") */
+  parent?: string | null;
+}
+
+/** A name that looks like an issue's, not enough to send its file to Magazines (backend ``magazines.MAYBE``). */
+export function magazineMaybe(item: { edited: string[]; magazine?: MagazineMark | null }): boolean {
+  return !item.magazine && item.edited.includes("magazine_maybe");
 }
 
 /** An issue number as people say it: "01" -> "1", "007-008" -> "7-8"; a dated weekly's date ("2024-11-16") stays
@@ -45,9 +53,9 @@ export function issueFacts(item: { number?: string | null; year?: number | null;
   };
 }
 
-/** The Books library a "Not a magazine" click sends the file to: the first one in the libraries' order. */
-export function booksLibraryId(libraries: { id: number; kind: string; is_dump?: boolean; enabled?: boolean }[]): number | null {
-  return libraries.find((l) => l.kind === "book" && !l.is_dump && l.enabled !== false)?.id ?? null;
+/** The library "Not a magazine" (Books) or "It is a magazine" sends a file to: the first one of the kind, in order. */
+export function firstLibraryId(libraries: { id: number; kind: string; is_dump?: boolean; enabled?: boolean }[], kind: "book" | "magazine"): number | null {
+  return libraries.find((l) => l.kind === kind && !l.is_dump && l.enabled !== false)?.id ?? null;
 }
 
 /** "05/2024" for the card: the cover month the name gave (the proposal holds the year only). */

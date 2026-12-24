@@ -171,7 +171,7 @@ def test_a_name_hint_in_dump_books_is_proposed_as_a_magazine_and_accepted_withou
         assert Path(item.dest_path) == Path(mags.path) / "Linux Magazine" / "2024" / "Linux Magazine 137 (2024).epub"
         assert item.message is None  # not "a book in the wrong library"
         assert _item_dict(item, comic, db)["magazine"] == {"hint": True, "special": False, "month": None,
-                                                             "edition": None}
+                                                             "edition": None, "parent": None}
         assert not comicvine_applies(comic) or comic.library.is_dump  # a Dump e-book: never ComicVine anyway
 
         organizer.apply_item(db, item)
@@ -273,7 +273,7 @@ def test_dump_magazines_folder_is_always_a_magazine_and_specials_join_the_issues
         assert special.special and (sitem.series, sitem.number, sitem.year) == ("Retro Gamer", None, 2023)
         assert sitem.title == "40 Pixel Heroes to Remember"
         assert Path(sitem.dest_path) == Path(mags.path) / "Retro Gamer" / "Specials" / \
-            "Retro Gamer - 40 Pixel Heroes to Remember (2023).pdf"
+            "Retro Gamer - 40 Pixel Heroes to Remember, 5th Edition (2023).pdf"
         organizer.apply_item(db, sitem)
         db.commit()
         db.refresh(issue)
