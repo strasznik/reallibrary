@@ -1180,6 +1180,16 @@ def clear_collected(db: Session) -> list[int]:
 NOT_A_MAGAZINE = "Only issues of a Magazines library or files going to one are switched here"
 
 
+def numbers_start_again(db: Session, series_id: int | None) -> bool:
+    """A magazine whose issues count from 1 again every year or volume: a number alone names no issue of it."""
+    from .magazine_order import numbering
+
+    series = db.get(Series, series_id) if series_id else None
+    if series is None or series.library is None or series.library.kind != KIND_MAGAZINE:
+        return False
+    return numbering(db.scalars(select(Comic).where(Comic.series_id == series.id, Comic.trashed.is_(False)))) is not None
+
+
 def switchable(db: Session, comic: Comic) -> bool:
     """An issue whose special flag the user may set: in a Magazines library, in Dump/Magazines, or a Dump file
     proposed for Magazines."""
@@ -1495,9 +1505,3 @@ def after_accept(db: Session, comic: Comic, library: Library, dest: Path) -> Non
     from . import book_files
 
     book_files.regroup(db, library, dest.parent)
-
-
-def missing_start(series: Series, owned: set[int]) -> int:
-    """Where a magazine's missing-issue placeholders start: its first issue owned (a magazine at issue 249 is not
-    missing 248 issues)."""
-    return min(owned)

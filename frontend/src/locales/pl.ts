@@ -4282,7 +4282,7 @@ export const pl: Record<string, string> = {
   "Issue number": "Numer",
   "e.g. II": "np. II",
   "Left to right": "Od lewej do prawej",
-  "Issues #{from}–{max}: {owned} owned, {missing} missing.": "Numery #{from}–{max}: masz {owned}, brakuje {missing}.",
+  "Issues {from}–{to}: {owned} owned, {missing} missing.": "Numery {from}–{to}: masz {owned}, brakuje {missing}.",
   "Hide the issue map": "Ukryj mapę numerów",
   "Show the issue map": "Pokaż mapę numerów",
   "this issue will be added to it.": "ten numer zostanie do niej dodany.",

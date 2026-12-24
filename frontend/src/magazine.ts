@@ -56,20 +56,8 @@ export function coverDate(year: number | null | undefined, month: number | null 
   return month ? `${String(month).padStart(2, "0")}/${year}` : String(year);
 }
 
-/** The series page: a magazine's issues by number, then by cover date (a dated issue without a number by its date). */
-export function sortIssues<T extends { number?: string | null; year?: number | null; month?: number | null; id: number }>(items: T[]): T[] {
-  const num = (c: T) => {
-    if (ISSUE_DAY.test(c.number ?? "")) return Infinity;
-    const v = parseFloat(c.number ?? "");
-    return Number.isFinite(v) ? v : Infinity;
-  };
-  const date = (c: T) =>
-    ((c.year ?? 9999) * 100 + (c.month ?? 0)) * 100 + Number(ISSUE_DAY.exec(c.number ?? "")?.[1] ?? 0);
-  return [...items].sort((a, b) => num(a) - num(b) || date(a) - date(b) || a.id - b.id);
-}
-
-/** 0.77: a magazine's series page groups its issues by cover year, oldest first like the issues (reading
- *  order); issues without a year last. Keeps the order inside a year. */
+/** 0.77: a magazine's series page groups its issues by cover year, oldest first; issues without a year last. Keeps the
+ *  server's reading order inside a year (backend services/magazine_order.py). */
 export function byYear<T extends { year?: number | null }>(items: T[]): { year: number | null; items: T[] }[] {
   const groups = new Map<number | null, T[]>();
   for (const c of items) {
@@ -87,14 +75,15 @@ export function coverageOpenByDefault(libraryKind: string | null | undefined): b
 }
 
 /** 0.77: the missing issues a year group shows: each missing number once, in the group of the owned issue just before
- *  it (the highest owned number below it), else in the first group. ``groups``: the owned numbers per group, in order. */
-export function missingInGroup(groups: (string | null | undefined)[][], missing: number, group: number): boolean {
+ *  it (the highest owned number below it in the same numbering: a magazine may count from 1 again every year), else in
+ *  the first group. ``groups``: the owned issues per group, in order. */
+export function missingInGroup(groups: { number?: string | null; run?: string }[][], missing: { number_value: number; run: string }, group: number): boolean {
   let best = -1;
   let bestNumber = -Infinity;
-  groups.forEach((numbers, i) => {
-    for (const n of numbers) {
-      const v = parseFloat(n ?? "");
-      if (Number.isFinite(v) && v < missing && v > bestNumber) {
+  groups.forEach((issues, i) => {
+    for (const c of issues) {
+      const v = ISSUE_DAY.test(c.number ?? "") || (c.run ?? missing.run) !== missing.run ? NaN : parseFloat(c.number ?? "");
+      if (Number.isFinite(v) && v < missing.number_value && v > bestNumber) {
         bestNumber = v;
         best = i;
       }

@@ -19,7 +19,7 @@ import Modal from "./Modal";
 import { useRun, useToast } from "./Toast";
 import WebSources from "./WebSources";
 
-/** "#5", or "2011 #5" as it is in a creative run of several volumes (the backend's label). */
+/** "#5", or "2011 #5" as it is in a creative run or a magazine that counts from 1 every year (the backend's label). */
 const hash = (n: string) => (n.includes("#") ? n : `#${n}`);
 
 type NumberEntry = Coverage["numbers"][number];
@@ -209,9 +209,9 @@ export default function CoveragePanel({
       {coverage.numbers.length > 0 && magazine && (
         <div className="row gap-s wrap center-v small muted mb cov-magazine">
           <span>
-            {t("Issues #{from}–{max}: {owned} owned, {missing} missing.", {
-              from: coverage.numbers[0]?.n ?? "1",
-              max: coverage.max ?? "?",
+            {t("Issues {from}–{to}: {owned} owned, {missing} missing.", {
+              from: hash(coverage.min ?? "1"),
+              to: hash(coverage.max ?? "?"),
               owned: stats.issue + stats.both + stats.collected,
               missing: stats.missing,
             })}

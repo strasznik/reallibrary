@@ -37,10 +37,10 @@ from ..services.filename_parser import natural_key, normalize_number, number_val
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
 from ..settings_store import get_setting, provider_chain, set_setting
 from ..services import book_pages, browse_sort, run_info, word_forms
-from ..services import magazines, series_cover, title_groups, variants
+from ..services import magazine_order, magazines, series_cover, title_groups, variants
 from ..services.missing import missing_numbers
 from .common import (
-    MAX_ID, comic_summary, cover_url, DbId, dir_exists, IdList, next_to_read, PathId, progress_map, run_of,
+    MAX_ID, comic_summary, cover_url, DbId, dir_exists, IdList, next_to_read, PathId, numbering, progress_map,
     series_order, Year,
 )
 
@@ -151,8 +151,8 @@ def _series_comics(db: Session, series_ids: list[int], *extra) -> dict[int, list
 # what a series card reads of a comic (``_series_payload``, ``series_order``,
 # ``next_to_read``, ``cover_url``, ``new_since_finished``). ``GET /series`` loads these columns as plain rows instead
 # of ORM objects: the ORM load of every comic of a library was most of the answer in a large library
-CARD_COLS = (Comic.id, Comic.series_id, Comic.library_id, Comic.number_value, Comic.volume, Comic.year, Comic.month,
-             Comic.format, Comic.cover_page, Comic.file_mtime, Comic.added_at, Comic.language, Comic.file_name,
+CARD_COLS = (Comic.id, Comic.series_id, Comic.library_id, Comic.number, Comic.number_value, Comic.volume, Comic.year,
+             Comic.month, Comic.format, Comic.cover_page, Comic.file_mtime, Comic.added_at, Comic.language, Comic.file_name,
              Comic.creators_json, Comic.cv_volume_id, Comic.cover_source, Comic.special,
              Comic.locked_fields_json)  # a locked volume year is part of an issue's numbering (common.run_of)
 
@@ -473,8 +473,11 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
     comics = [c for c in every if not c.special]
     from ..services import quality
 
-    best = quality.mark_versions(comics)  # 0.43: several comics of one number: the best version (stored data only)
+    # 0.43: several comics of one number: the best version (stored data only)
+    best = quality.mark_versions(comics, magazine_order.version_key(comics)) if s.library.kind == KIND_MAGAZINE \
+        else quality.mark_versions(comics)
     specials = [c for c in every if c.special]
+    run_of = numbering(comics)  # the numbering an issue belongs to: the missing placeholders land in the right one
     progress = progress_map(db, user.id, [c.id for c in every])
     nxt = next_to_read(comics, progress)
     summary = next((c.summary for c in comics if c.summary), None)

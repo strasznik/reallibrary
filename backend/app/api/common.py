@@ -4,6 +4,7 @@ import json
 import math
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
@@ -12,8 +13,8 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import KIND_MANGA, VOLUME_FORMATS, Comic, ReadProgress
-from ..services import book_pages, previews
+from ..models import KIND_MAGAZINE, KIND_MANGA, VOLUME_FORMATS, Comic, ReadProgress
+from ..services import book_pages, magazine_order, previews
 from ..services.fan_made import fan_made
 from ..services.filename_parser import natural_key
 
@@ -284,8 +285,21 @@ def run_of(c: Comic):
     return c.cv_volume_id or ("v", c.volume)
 
 
+def _is_magazine(comics: list[Comic]) -> bool:
+    return bool(comics) and comics[0].library is not None and comics[0].library.kind == KIND_MAGAZINE
+
+
+def numbering(comics: list[Comic]) -> Callable[[Comic], object]:
+    """``run_of`` for the comics of one series; a magazine's numbers may start again every year, which only its issues
+    together tell (services/magazine_order.py)."""
+    if not _is_magazine(comics):
+        return run_of
+    by = magazine_order.numbering(comics)
+    return lambda c: magazine_order.run_of(c, by)
+
+
 def series_order(comics: list[Comic]) -> list[Comic]:
-    """Reading order inside a series.
+    """Reading order inside a series (a magazine's: ``magazine_order.order``).
 
     Single issues of a comic: runs (ComicVine volume or ComicInfo volume) are ordered by their first year,
     so "Amazing Spider-Man (1963)" comes before "(2018)"; inside a run by number. Issues come before TPBs,
@@ -294,6 +308,8 @@ def series_order(comics: list[Comic]) -> list[Comic]:
     never split into runs (Dragon Ball Super v12-14 matched to another ComicVine volume stay between v11 and
     v15). A manga lists its volumes first, then the chapters.
     """
+    if _is_magazine(comics):
+        return magazine_order.order(comics)
     manga = _is_manga
 
     run_year: dict[object, int] = {}
@@ -321,20 +337,23 @@ def next_to_read(ordered: list[Comic], progress: dict[int, ReadProgress]) -> Com
     # A volume or issue read in one language is read: its copy in another language is not "next" (a series keeps
     # the same book in every language the user has). Any number, but only within one run: "#5" of the 1963 run
     # and "#5" of the 2018 run are different books, whatever their languages.
-    def book(c: Comic) -> tuple:
-        return (c.format, str(run_of(c)), c.number_value)
+    magazine = _is_magazine(ordered)
+    by = magazine_order.numbering(ordered) if magazine else None
+
+    def book(c: Comic) -> tuple | None:  # None: no number, no other file is the same book
+        if magazine:
+            return magazine_order.book_of(c, by)
+        return None if c.number_value is None else (c.format, str(run_of(c)), c.number_value)
 
     read_in: dict[tuple, set[str]] = {}
     for c in ordered:
-        if c.number_value is not None and c.language and progress.get(c.id) and progress[c.id].completed:
-            read_in.setdefault(book(c), set()).add(c.language)
+        if c.language and progress.get(c.id) and progress[c.id].completed and (same := book(c)) is not None:
+            read_in.setdefault(same, set()).add(c.language)
 
     def wanted(c: Comic) -> bool:
         p = progress.get(c.id)
         if p and p.completed:
             return False
-        if c.number_value is None:
-            return True
         langs = read_in.get(book(c))
         return not (langs and c.language and c.language not in langs)
 
