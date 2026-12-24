@@ -179,7 +179,7 @@ _HEAD = re.compile(r"\s*(?::|\s[-–—]\s)\s*")
 _TEAM_UP = re.compile(r"\s*(?:&|/|\+|\bvs\.?(?=\s)|\bversus\b|\band\b)\s*", re.IGNORECASE)
 
 
-def _whole_keys(text: str) -> list[tuple[str, ...]]:
+def whole_keys(text: str) -> list[tuple[str, ...]]:
     """The keys a name counts as a whole name with: the name without brackets, its part before a colon or a dash,
     and each name of a team-up in that part ("Blade: Vampire Hunter (1994)" -> blade vampire hunter, blade;
     "Deadpool & Cable" -> deadpool cable, deadpool, cable)."""
@@ -195,7 +195,7 @@ def lookup(text: str | None) -> list[Universe]:
         return []
     idx = index()
     found: list[Universe] = []
-    for k in _whole_keys(text):
+    for k in whole_keys(text):
         u = idx["whole"].get(k)
         if u is not None and u not in found:
             found.append(u)

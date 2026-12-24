@@ -24,6 +24,8 @@ that one already. A name that so far is only proposed never decides how another 
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -159,6 +161,24 @@ def proposed_name(db: Session, name: str) -> str:
     if entry := _listed(name):
         return universe_tags.display(entry)
     return next((k for k in known(db) if fold(k) == fold(name)), name)
+
+
+def namer(db: Session) -> Callable[[str | None], str | None]:
+    """A function for the series of a library: the universe the name of one says, as ``proposed_name`` writes it. The
+    library's own universes are known by their whole name, those of several words also inside a longer one; the
+    built-in ones as ``universe_tags.lookup`` finds them. None: it says none, or two."""
+    own = {universe_tags.key(name): name for name in known(db, proposals=False)}
+    names: dict[str, str] = {}
+
+    def named(series_name: str | None) -> str | None:
+        words, whole = universe_tags.words(series_name), universe_tags.whole_keys(series_name or "")
+        found = [name for key, name in own.items() if key in whole or len(key) > 1 and any(
+            words[i:i + len(key)] == key for i in range(len(words) - len(key) + 1))]
+        found += [u.name for u in universe_tags.lookup(series_name) if _listed(u.name) is not None]
+        written = {names.setdefault(name, proposed_name(db, name)) for name in found}
+        return written.pop() if len(written) == 1 else None
+
+    return named
 
 
 def set_for_series(db: Session, series: Series, value) -> bool:
