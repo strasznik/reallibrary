@@ -3751,8 +3751,10 @@ def _isbn_lookup(ctx: JobContext, params: dict) -> str:
             if isbn_lookup.all_unavailable(answer):
                 if isbn_lookup.all_paused():  # 0.90: keyless Google is never asked, never counts
                     stopped = "the catalogues cannot be asked now (paused or not answering)"
-                    break  # the book stays waiting (isbn_lookup None) for the next run
-                continue  # only this item's catalogues are paused (a magazine: the National Library)
+                if not isbn_lookup.asked_in_vain(answer):
+                    if stopped:
+                        break  # the book stays waiting (isbn_lookup None) for the next run
+                    continue  # only this item's catalogues are paused (a magazine: the National Library)
             outcome: dict = {}
 
             def write(comic=comic, answer=answer, outcome=outcome) -> None:
@@ -3795,6 +3797,8 @@ def _isbn_lookup(ctx: JobContext, params: dict) -> str:
                 filled += 1
                 log.info("ISBN lookup: %s (%s) filled %s", title, isbn, ", ".join(outcome["filled"]))
             found += bool(answer["records"])
+            if stopped:
+                break
         ctx.update(progress=len(ids))
     for source, count in sorted(paused.items()):
         until = isbn_lookup.paused_until(source)

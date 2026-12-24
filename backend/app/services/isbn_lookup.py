@@ -29,9 +29,11 @@ The same lookup for comics and manga with an ISBN (mostly TPBs) and an ISSN look
 in the National Library, see ``item_kind``, ``COMIC_FIELDS`` and ``MAGAZINE_FIELDS`` below.
 
 Politeness: one request at a time per source with ``MIN_INTERVAL`` seconds between two, a real User-Agent, answers
-cached in ``isbn_cache`` (``HIT_TTL`` / ``MISS_TTL``; errors are not cached), a source that refuses (429, 403, 5xx,
-no connection) pauses for ``PAUSE_ERROR`` / ``PAUSE_LIMITED`` (setting ``_isbn_pause``, survives a restart) and is
-not asked meanwhile. A source is asked only when the book has a field left to fill (``wanted``).
+cached in ``isbn_cache`` (``HIT_TTL`` / ``MISS_TTL``; errors are not cached), a source that refuses (429, 403, no
+connection) pauses for ``PAUSE_ERROR`` / ``PAUSE_LIMITED`` (setting ``_isbn_pause``, survives a restart) and is
+not asked meanwhile. A server error or a timeout for one ISBN may speak of that ISBN only: the source pauses when it
+fails for two different ones in a row (``_failed``), and an item a source had no answer for is asked last the next time
+(``waiting_ids``). A source is asked only when the book has a field left to fill (``wanted``).
 
 Whose record: one that speaks of another book fills nothing (``isbn_match.against``; the note keeps its title, ``other``), an
 ISBN the user typed is not doubted. When every source answered and none knows the item's ISBN, up to ``MAX_ALTERNATES`` of
@@ -116,6 +118,7 @@ class Paused(Unavailable):
 _locks = {s: threading.Lock() for s in SOURCES}
 _last: dict[str, float] = {}
 _paused: dict[str, float] = {}
+_failing: dict[str, str] = {}  # source -> the question it failed on, until it answers another one (``_failed``)
 _pause_loaded = False
 _pause_lock = threading.Lock()
 
@@ -207,8 +210,22 @@ def reset_state() -> None:
     global _pause_loaded
     with _pause_lock:
         _paused.clear()
+        _failing.clear()
         _last.clear()
         _pause_loaded = True
+
+
+_ISBN_IN_URL = re.compile(r"97[89][0-9]{10}")
+
+
+def _failed(source: str, url: str, why: str) -> None:
+    """``source`` has no answer to this one question (a server error, a timeout): it is paused only when the question
+    it failed on before was another one. Otherwise one ISBN a catalogue always fails on would keep every later book from
+    being asked there."""
+    m = _ISBN_IN_URL.search(url)
+    question = m.group() if m else url  # one lookup asks several addresses about one ISBN
+    if _failing.setdefault(source, question) != question:
+        pause(source, PAUSE_ERROR, why)
 
 
 def _request(source: str, url: str, *, binary: bool = False):
@@ -234,13 +251,19 @@ def _request(source: str, url: str, *, binary: bool = False):
                     log.info("ISBN lookup: %s did not answer (%s); asking once more", LABELS[source],
                              exc.__class__.__name__)
                     continue
-                pause(source, PAUSE_ERROR, f"no answer: {exc.__class__.__name__}")
+                why = f"no answer: {exc.__class__.__name__}"
+                if isinstance(exc, httpx.ReadTimeout):  # it is there, but this question took too long
+                    _failed(source, url, why)
+                else:
+                    pause(source, PAUSE_ERROR, why)
                 # not chained: an httpx error's text can name the address, and Google's carries the user's key
                 raise Unavailable(f"{LABELS[source]} did not answer ({exc.__class__.__name__})") from None
             if resp.status_code >= 500 and attempt < RETRIES.get(source, 0):
                 log.info("ISBN lookup: %s answered HTTP %d; asking once more", LABELS[source], resp.status_code)
                 continue
             break
+    if (resp.status_code < 400 or resp.status_code == 404) and not _ISBN_IN_URL.search(url):
+        _failing.pop(source, None)  # for an ISBN: once all its addresses are answered (``record``)
     if resp.status_code == 404:
         return None
     if resp.status_code in (403, 429):
@@ -252,7 +275,7 @@ def _request(source: str, url: str, *, binary: bool = False):
         pause(source, PAUSE_LIMITED, "HTTP 400 API_KEY_INVALID: the key was rejected")
         raise Unavailable(f"{LABELS[source]} rejected the API key (HTTP 400)")
     if resp.status_code >= 400:
-        pause(source, PAUSE_ERROR, f"HTTP {resp.status_code}")
+        _failed(source, url, f"HTTP {resp.status_code}")
         raise Unavailable(f"{LABELS[source]} answered HTTP {resp.status_code}")
     service_alerts.record_ok(f"isbn:{source}")  # it answered (a dictionary lookup unless it recovered)
     if binary:
@@ -360,6 +383,7 @@ def record(db: Session, source: str, isbn: str, *, fresh: bool = False) -> dict 
         found = ISSN_FETCHERS[source](isbn)
     else:
         found = FETCHERS[source](isbn)
+    _failing.pop(source, None)
     _store(key, found if found else {"none": True})
     return found or None
 
@@ -1078,7 +1102,7 @@ def kind_only(comic: Comic) -> bool:
 def kind_waiting(db: Session) -> list[int]:
     """1.4: Dump files of ``dump_kind_query`` whose ISBN was not asked yet for the kind vote, where the votes may
     decide (``kind_evidence.applies``: not in a hint folder, a type both comics and books have) and the user has not
-    chosen the library or the format on the card. Oldest first."""
+    chosen the library or the format on the card. Oldest first, one a catalogue had no answer for last."""
     from ..models import OrganizeItem
     from .kind_evidence import applies, owner_chose, stored
 
@@ -1086,6 +1110,7 @@ def kind_waiting(db: Session) -> list[int]:
               if stored(c).get("isbn_checked") != c.isbn and applies(c)]
     if not comics:
         return []
+    comics.sort(key=lambda c: stored(c).get("isbn_unanswered") == c.isbn)
     items = {it.comic_id: it for it in db.scalars(
         select(OrganizeItem).where(OrganizeItem.comic_id.in_([c.id for c in comics])))}
     return [c.id for c in comics if not owner_chose(items.get(c.id))]
@@ -1097,8 +1122,10 @@ def note_kind_checked(comic: Comic, isbn: str, answer: dict) -> None:
     (it may settle a file the other sources left open, or start a conflict)."""
     from .kind_evidence import store
 
-    if "unavailable" not in answer["outcomes"].values():
-        store(comic, isbn_checked=isbn)
+    if "unavailable" in answer["outcomes"].values():
+        store(comic, isbn_unanswered=isbn)
+    else:
+        store(comic, isbn_checked=isbn, isbn_unanswered=None)
     if answer["records"]:
         comic.kind_checked = False
 
@@ -1124,38 +1151,47 @@ def waiting_ids(db: Session) -> list[int]:
     """Items not looked up yet, less the ones that wait for a pause to end (``waits_for_pause``): library books
     first, then up to ``DUMP_BATCH`` Dump books that have an ISBN (oldest first), then up to ``MAGAZINE_BATCH``
     magazine issues with an ISSN and ``COMIC_BATCH`` library comics with an ISBN. 1.4: the Dump batch is filled up
-    with the other Dump files that have an ISBN (``kind_waiting``)."""
-    cols = (Comic.id, Comic.isbn, Comic.isbn_meta_json)
-    library = [cid for cid, isbn, meta in db.execute(
-        books_query().where(Comic.isbn_lookup.is_(None)).with_only_columns(*cols).order_by(Comic.id))
-        if not waits_for_pause(isbn, meta)]
-    dump = [cid for cid, isbn, meta in db.execute(
-        dump_books_query().where(Comic.isbn_lookup.is_(None)).with_only_columns(*cols).order_by(Comic.id))
-        if not waits_for_pause(isbn, meta)]
+    with the other Dump files that have an ISBN (``kind_waiting``). An item asked before that a source had no answer
+    for comes after all the others: it may be the one the source always fails on."""
+    again: set[int] = set()
+
+    def due(query, ident=Comic.isbn, key: str = "isbn") -> list[int]:
+        ids = []
+        for cid, number, meta in db.execute(query.where(Comic.isbn_lookup.is_(None)).with_only_columns(
+                Comic.id, ident, Comic.isbn_meta_json).order_by(Comic.id)):
+            if waits_for_pause(number, meta, key=key):
+                continue
+            ids.append(cid)
+            if unanswered(number, meta, key=key):
+                again.add(cid)
+        return sorted(ids, key=again.__contains__)
+
+    library, dump = due(books_query()), due(dump_books_query())
     if len(dump) < DUMP_BATCH:  # 1.4: then the other Dump files with an ISBN (the kind vote), in the same batch
         dump += kind_waiting(db)[:DUMP_BATCH - len(dump)]
-    magazines = [cid for cid, issn, meta in db.execute(
-        magazines_query().where(Comic.isbn_lookup.is_(None))
-        .with_only_columns(Comic.id, Comic.issn, Comic.isbn_meta_json).order_by(Comic.id))
-        if not waits_for_pause(issn, meta, key="issn")]
-    comics = [cid for cid, isbn, meta in db.execute(
-        comics_query().where(Comic.isbn_lookup.is_(None)).with_only_columns(*cols).order_by(Comic.id))
-        if not waits_for_pause(isbn, meta)]
-    return library + dump[:DUMP_BATCH] + magazines[:MAGAZINE_BATCH] + comics[:COMIC_BATCH]
+    magazines = due(magazines_query(), Comic.issn, "issn")
+    comics = due(comics_query())
+    return sorted(library + dump[:DUMP_BATCH] + magazines[:MAGAZINE_BATCH] + comics[:COMIC_BATCH],
+                  key=again.__contains__)
+
+
+def unanswered(isbn: str | None, meta_json: str | None, *, key: str = "isbn") -> list[str]:
+    """The sources the last lookup of this ISBN got no answer from (paused, or failed)."""
+    try:
+        meta = json.loads(meta_json or "{}")
+    except ValueError:
+        return []
+    if not isinstance(meta, dict) or not isbn or meta.get(key) != isbn:
+        return []
+    sources = meta.get("sources")
+    return [s for s, v in sources.items() if v == "unavailable"] if isinstance(sources, dict) else []
 
 
 def waits_for_pause(isbn: str | None, meta_json: str | None, *, key: str = "isbn") -> bool:
     """The last lookup of this ISBN got an answer from every source except ones that are
     paused now: the book is asked again once such a pause is over, not every hour (otherwise a few books are asked
     every hour while Google Books is paused for a day)."""
-    try:
-        meta = json.loads(meta_json or "{}")
-    except ValueError:
-        return False
-    if not isinstance(meta, dict) or not isbn or meta.get(key) != isbn:
-        return False
-    sources = meta.get("sources")
-    missing = [s for s, v in sources.items() if v == "unavailable"] if isinstance(sources, dict) else []
+    missing = unanswered(isbn, meta_json, key=key)
     return bool(missing) and all(s in SOURCES and paused_until(s) for s in missing)
 
 
@@ -1263,6 +1299,13 @@ def all_unavailable(answer: dict) -> bool:
     """Every catalogue that would be asked could not be (0.90: a skipped keyless Google does not count)."""
     outcomes = [v for v in answer["outcomes"].values() if v != SKIPPED]
     return bool(outcomes) and all(v == "unavailable" for v in outcomes)
+
+
+def asked_in_vain(answer: dict) -> bool:
+    """A catalogue was asked and failed (not left out because of a pause): noted on the item, which is asked last the
+    next time (``waiting_ids``)."""
+    paused = answer.get("paused") or ()
+    return any(v == "unavailable" and s not in paused for s, v in answer["outcomes"].items())
 
 
 def asked_sources() -> tuple[str, ...]:
