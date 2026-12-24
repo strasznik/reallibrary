@@ -44,7 +44,8 @@ def shelf(libs):  # noqa: F811
                                     creators_json='{"writer": ["Zofia Zzfindova"], "penciller": ["Åke Ståhl"]}').id
         ids["saga"] = _add(db, comics, "Zzfind/Zzfind Other 001.cbz", "Zzfind Embers", 1, format="tpb", year=1999,
                            title="Return to Zzhollow").id
-        ids["book"] = _add(db, books, "Zzfind/zzfind-guide.cbz", None, title="100% Zzfind Guide: C++ & Rust",
+        ids["book"] = _add(db, books, "Zzfind/zzfind-guide.cbz", "100% Zzfind Guide: C++ & Rust",
+                           title="100% Zzfind Guide: C++ & Rust",
                            format="book", year=2015, isbn="9781234567897", publisher_name="Zzfind_Press").id
         db.flush()
         ids["series"], ids["other"] = db.get(Comic, ids["issue1"]).series_id, db.get(Comic, ids["saga"]).series_id

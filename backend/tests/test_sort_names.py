@@ -56,7 +56,7 @@ def test_any_text_has_a_place(name):
     assert isinstance(sort_key(name), str) and isinstance(sort_key(name, True), str)
 
 
-NAMES = ["Zzsort Lord", "Zzsort Łowca", "Zzsort Moon", "Zzsort Tom 2", "Zzsort Tom 10"]
+NAMES = ["Zzsort Lord", "Zzsort Łowca", "Zzsort Moon", "Zzsort Route 2 North", "Zzsort Route 10 North"]
 
 
 def test_the_lists_use_it_and_the_setting(libs):  # noqa: F811

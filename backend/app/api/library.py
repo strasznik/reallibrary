@@ -352,7 +352,7 @@ def list_titles(
     """The library by character and title: the series of ``GET /series`` with the same filters, grouped."""
     items = _list_series(db, user, library_id=library_id, publisher_id=publisher_id, q=q, sort=sort, status=status,
                          format=format, kind=kind, similar=similar)
-    return title_groups.cards(db, items, sort)
+    return title_groups.cards(db, items, sort, browse_sort.ignores_articles(db))
 
 
 def _list_series(db: Session, user: User, *, library_id: int | None = None, publisher_id: int | None = None,

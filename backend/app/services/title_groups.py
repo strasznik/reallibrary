@@ -31,7 +31,6 @@ from sqlalchemy.orm import Session, load_only
 from ..models import Comic, Publisher, Series
 from . import series_match as M
 from . import universe_tags
-from .browse_sort import ignores_articles
 from .filename_parser import series_key
 from .sort_names import sort_key
 
@@ -183,7 +182,7 @@ def _of_items(db: Session, items: list[dict]) -> dict[int, list[Group]]:
     return out
 
 
-def cards(db: Session, items: list[dict], sort: str = "name") -> list[dict]:
+def cards(db: Session, items: list[dict], sort: str = "name", ignore_articles: bool = False) -> list[dict]:
     """The group cards of these series cards (``GET /series`` items, in their order): a group stands where its first
     series stood, so every order of the series list works here too; by name: the groups' own names."""
     groups = _of_items(db, items)
@@ -213,8 +212,7 @@ def cards(db: Session, items: list[dict], sort: str = "name") -> list[dict]:
             **({"similar": True} if mine[0].get("similar") else {}),  # a search that nothing matches
         })
     if sort == "name":
-        ignore = ignores_articles(db)
-        out.sort(key=lambda g: sort_key(g["name"], ignore))
+        out.sort(key=lambda g: sort_key(g["name"], ignore_articles))
     return out
 
 
