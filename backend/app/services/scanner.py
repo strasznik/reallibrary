@@ -434,6 +434,8 @@ def _process_file(db: Session, library: Library, path: Path, st: os.stat_result,
     changed = comic.id is not None and comic.quick_hash != qhash and not library.is_dump
     previous = (comic.full_hash, comic.content_hash) if changed else None
     if comic.quick_hash != qhash:
+        if comic.id is not None:
+            pages.drop_caches(comic.id)  # other bytes, perhaps with the date of the old ones (which name the cache)
         comic.full_hash = None
         comic.ko_hash = None  # KOReader's id of the old bytes (services/kosync.py): taken again when asked
     comic.quick_hash = qhash

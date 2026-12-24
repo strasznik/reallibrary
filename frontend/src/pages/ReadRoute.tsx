@@ -7,6 +7,7 @@ import ChunkErrorBoundary from "../components/ChunkErrorBoundary";
 import { ProgressBar } from "../components/Progress";
 import { useReaderDetail } from "../comicPlace";
 import { t } from "../i18n";
+import { fileUrl } from "../fileAddress";
 import { comicTitle } from "../util";
 import { readerFor } from "../readerChoice";
 import Reader from "./Reader";
@@ -81,7 +82,7 @@ export default function ReadRoute() {
               ? t("This file goes with a book. Download it and open it in a suitable app.")
               : t("This format cannot be read in the browser. Download the file and open it in a reading app.")}
           </div>
-          <a className="btn btn-primary" href={`/api/comics/${comic.id}/file`} download={comic.file_name}>
+          <a className="btn btn-primary" href={fileUrl(comic)} download={comic.file_name}>
             <Download size={16} /> {t("Download")}
           </a>
           <Link className="btn btn-small" to={`/comic/${comic.id}`}>

@@ -24,6 +24,7 @@ import { Link, useNavigate } from "react-router";
 import { api, type BookFile, type BookFiles as BookFilesInfo, type VersionFamily } from "../api";
 import { basisText, formatGroups, OWNER_CHOICES, qualityChips, qualityName, tone } from "../bookVersions";
 import { t } from "../i18n";
+import { fileUrl } from "../fileAddress";
 import { bytes, cx } from "../util";
 import { EpubCopyButton } from "./EpubCopy";
 import Modal from "./Modal";
@@ -129,7 +130,7 @@ export default function BookFiles({ comicId, fileExt, info, isAdmin, canAddFiles
             <BookOpen size={14} />
           </Link>
         )}
-        <a className="btn btn-small" href={`/api/comics/${f.id}/file`} download title={bytes(f.file_size)}>
+        <a className="btn btn-small" href={fileUrl(f)} download title={bytes(f.file_size)}>
           <Download size={14} /> {t("Download {type}", { type: typeLabel(f) })}
         </a>
         {isAdmin && canAddFiles && f.role !== "attachment" && f.file_ext === ".pdf" && <EpubCopyButton pdfId={f.id} />}
@@ -330,7 +331,7 @@ function VersionGroup({
                     <BookOpen size={14} /> {t("Read this version")}
                   </button>
                 )}
-                <a className="btn btn-small" href={`/api/comics/${f.id}/file`} download title={t("Download {type}", { type: typeLabel(f) })}>
+                <a className="btn btn-small" href={fileUrl(f)} download title={t("Download {type}", { type: typeLabel(f) })}>
                   <Download size={14} />
                 </a>
                 {isAdmin && canAddFiles && f.file_ext === ".pdf" && <EpubCopyButton pdfId={f.id} />}

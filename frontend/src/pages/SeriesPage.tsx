@@ -32,6 +32,7 @@ import { readView, writeView, type SeriesView } from "../seriesTable";
 import SeriesRef, { SeriesMeta } from "../components/SeriesRef";
 import WrapInput from "../components/WrapInput";
 import { useRun, useToast } from "../components/Toast";
+import { fileUrl } from "../fileAddress";
 import { bytes, cx, languageLabel, numberLabel, yearSpan } from "../util";
 import { getLang, t } from "../i18n";
 import { useCapability } from "../components/useCapability";
@@ -592,7 +593,7 @@ export default function SeriesPage() {
                     {!select.active && (
                       <div className="book-downloads">
                         {e.comic.book_formats.map((f) => (
-                          <a key={f.comic_id} className="btn btn-small" href={`/api/comics/${f.comic_id}/file`} download title={bytes(f.size)}>
+                          <a key={f.comic_id} className="btn btn-small" href={fileUrl({ id: f.comic_id, file_version: f.file_version })} download title={bytes(f.size)}>
                             <Download size={12} /> {t("Download {type}", { type: f.type })}
                           </a>
                         ))}

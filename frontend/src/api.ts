@@ -442,6 +442,8 @@ export interface ComicDetail extends ComicSummary {
   series_brief?: SeriesBrief | null;
   file_ext: string;
   file_size: number;
+  /** the version of the file, named by its addresses (fileAddress.ts) */
+  file_version: string;
   sha256: string | null;
   /** the SHA-256 the file entered the library with, when its bytes changed since (null otherwise) */
   original_sha256: string | null;
@@ -499,6 +501,8 @@ export interface BookFile {
   file_name: string;
   file_ext: string;
   file_size: number;
+  /** the version of the file, named by its addresses (fileAddress.ts) */
+  file_version: string;
   role: "book" | "format" | "attachment";
   label: string | null;
   page_count: number;
@@ -758,7 +762,7 @@ export interface SeriesDetail {
     authors?: string[];
     run?: string;
     /** 0.29, Books: every format of the book (its own file first) and how many attachments go with it */
-    book_formats?: { type: string; comic_id: number; size: number; pages?: number; pages_kind?: PagesKind; est_pages?: number | null }[];
+    book_formats?: { type: string; comic_id: number; size: number; file_version: string; pages?: number; pages_kind?: PagesKind; est_pages?: number | null }[];
     /** 0.71: the file's type (".cbz") and size, for the table view */
     file_ext?: string;
     file_size?: number;

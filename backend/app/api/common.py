@@ -66,6 +66,12 @@ def cover_version(c: Comic) -> str:
     return f"{c.cover_page}-{int(c.file_mtime)}" + (f"-{online}" if online else "")
 
 
+def file_version(c: Comic) -> str:
+    """What the addresses of a file, its pages and thumbnails name: browsers keep pages for a day, and after a
+    replaced or changed file they must ask for the new ones."""
+    return f"{int(c.file_mtime)}-{c.file_size}"
+
+
 def cover_url(c: Comic) -> str:
     return f"/api/comics/{c.id}/cover?v={cover_version(c)}"
 
@@ -232,6 +238,7 @@ def comic_detail(c: Comic, progress: ReadProgress | None, prev_id: int | None, n
         "series_description": _series_text(c),
         "file_ext": c.file_ext,
         "file_size": c.file_size,
+        "file_version": file_version(c),
         "quality": quality_dict(c),
         "sha256": c.full_hash,
         "original_sha256": _original_sha256(c),

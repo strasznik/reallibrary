@@ -31,7 +31,7 @@ from ..services import images, pages
 from ..services.archive import ArchiveError
 from ..services.books import is_page_archive
 from ..services.browse_sort import by_name, ignores_articles
-from .common import PathId, progress_map, series_order
+from .common import file_version, PathId, progress_map, series_order
 
 router = APIRouter(tags=["opds"])
 keys_router = APIRouter(prefix="/api/keys", tags=["api-keys"])
@@ -276,7 +276,7 @@ def _comic_entry(c: Comic, b: str, progress: ReadProgress | None, formats: list[
     if not keyed and (not _in_books(c) or is_page_archive(c)) \
             and (c.format != "book" or c.file_ext == ".pdf" or is_page_archive(c)):  # page streaming needs pages: e-books whole
         links.append(_link("http://vaemendis.net/opds-pse/stream",
-                           f"{b}/comics/{stream.id}/page/{{pageNumber}}?width={{maxWidth}}",
+                           f"{b}/comics/{stream.id}/page/{{pageNumber}}?width={{maxWidth}}&v={file_version(stream)}",
                            "image/jpeg", pse_count=str(stream.page_count), **last_read))
     authors = ", ".join(_writers(c))
     summary = c.summary or ""
@@ -556,7 +556,7 @@ def download(request: Request, comic_id: PathId, key: str | None = None, db: Ses
     if not Path(comic.path).exists():
         raise HTTPException(404, "The file is missing from disk")
     return FileResponse(comic.path, media_type=MIME_BY_EXT.get(comic.file_ext, "application/octet-stream"),
-                        filename=comic.file_name)
+                        filename=comic.file_name, headers={"Cache-Control": "private, no-cache"})
 
 
 def _cover(comic: Comic) -> bytes:

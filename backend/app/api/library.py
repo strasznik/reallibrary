@@ -40,7 +40,7 @@ from ..services import book_pages, browse_sort, item_search, run_info
 from ..services import magazine_order, magazines, series_cover, title_groups, variants
 from ..services.missing import missing_numbers
 from .common import (
-    MAX_ID, comic_summary, cover_url, DbId, dir_exists, IdList, next_to_read, PathId, numbering, progress_map,
+    MAX_ID, comic_summary, cover_url, DbId, dir_exists, file_version, IdList, next_to_read, PathId, numbering, progress_map,
     series_order, Year,
 )
 
@@ -612,7 +612,8 @@ def _book_formats(db: Session, books: list[Comic]) -> dict[int, dict]:
             children[f.book_id].append(f)
 
     def item(c: Comic) -> dict:
-        return {"type": c.file_ext.lstrip(".").upper(), "comic_id": c.id, "size": c.file_size, "pages": c.page_count,
+        return {"type": c.file_ext.lstrip(".").upper(), "comic_id": c.id, "size": c.file_size,
+                "file_version": file_version(c), "pages": c.page_count,
                 **book_pages.facts(c)}  # an e-book: its estimated pages, "pages" are an EPUB's chapters
 
     return {c.id: {

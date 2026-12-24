@@ -42,7 +42,8 @@ from ..services.organizer import propose, restore_original_name
 from ..services import safe_move
 from ..settings_store import get_setting
 from .common import (
-    comic_detail, comic_summary, cover_url, readable_by_all, DbId, IdList, PathId, progress_dict, progress_map, series_order, Year,
+    comic_detail, comic_summary, cover_url, file_version, readable_by_all, DbId, IdList, PathId, progress_dict, progress_map,
+    series_order, Year,
 )
 
 log = logging.getLogger(__name__)
@@ -51,6 +52,8 @@ router = APIRouter(prefix="/api/comics", tags=["comics"])
 
 IMMUTABLE = {"Cache-Control": "private, max-age=31536000, immutable"}
 DAY = {"Cache-Control": "private, max-age=86400"}
+# a file: stored by the browser, always asked about again (it may be replaced under the same address)
+ASK_AGAIN = {"Cache-Control": "private, no-cache"}
 
 
 def _get(db: Session, comic_id: int, user: User | None = None) -> Comic:
@@ -134,6 +137,7 @@ def _file_item(c: Comic, sizes: dict[int, str] | None = None) -> dict:
     from ..services import book_pages, book_versions
 
     return {"id": c.id, "file_name": c.file_name, "file_ext": c.file_ext, "file_size": c.file_size,
+            "file_version": file_version(c),
             "role": c.file_role or "book", "label": c.attachment_label, "page_count": c.page_count,
             **book_pages.facts(c),
             # 0.59: the format family (quality versions share one) and the quality label with its basis
@@ -487,8 +491,8 @@ def offline_file(comic_id: PathId, source: str = "original", db: Session = Depen
         from .opds import MIME_BY_EXT
 
         return FileResponse(path, media_type=MIME_BY_EXT.get(comic.file_ext, "application/octet-stream"),
-                            filename=comic.file_name)
-    return FileResponse(path, media_type="application/zip", filename=f"{Path(comic.file_name).stem}.zip")
+                            filename=comic.file_name, headers=ASK_AGAIN)
+    return FileResponse(path, media_type="application/zip", filename=f"{Path(comic.file_name).stem}.zip", headers=ASK_AGAIN)
 
 
 @router.get("/{comic_id}/prepare")
@@ -1224,7 +1228,7 @@ def download_file(comic_id: PathId, db: Session = Depends(get_db), user: User = 
     if comic.missing or not Path(comic.path).exists():
         raise HTTPException(404, "The file is missing from disk")
     return FileResponse(comic.path, media_type=MIME_BY_EXT.get(comic.file_ext, "application/octet-stream"),
-                        filename=comic.file_name)
+                        filename=comic.file_name, headers=ASK_AGAIN)
 
 
 @router.post("/{comic_id}/restore-name")

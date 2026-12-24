@@ -21,6 +21,7 @@ import { hideBrokenImage } from "../components/Cards";
 import ElsewhereNote from "../components/ElsewhereNote";
 import { ProgressBar } from "../components/Progress";
 import { useToast } from "../components/Toast";
+import { pageUrl } from "../fileAddress";
 import { comicTitle, cx } from "../util";
 import { t } from "../i18n";
 import * as offline from "../offline";
@@ -56,7 +57,6 @@ function savePref(key: string, value: string) {
 
 // PDF pages are rendered server-side; ask for a width that suits this screen.
 const renderWidth = Math.min(3200, Math.max(1000, Math.round((window.screen.width * (window.devicePixelRatio || 1)) / 400) * 400));
-const pageUrl = (id: number, n: number, w: number = renderWidth) => `/api/comics/${id}/pages/${n}?w=${w}`;
 // zoomed-in PDF pages (artbooks!) are re-rendered sharper
 const ZOOM_WIDTH = 3200;
 
@@ -157,7 +157,7 @@ export default function Reader() {
     },
     [comicId],
   );
-  const src = (id: number, n: number, w?: number) => (local ? localUrls[n] : pageUrl(id, n, w) + bust(n));
+  const src = (n: number, w = renderWidth) => (local ? localUrls[n] : pageUrl(comic!, n, w) + bust(n));
   const [loadingPages, setLoadingPages] = useState<Set<number>>(new Set());
   const [failedPages, setFailedPages] = useState<Set<number>>(new Set());
   /** downloaded comic: why a stored page could not be read (e.g. "Damaged download — download it again") */
@@ -348,7 +348,7 @@ export default function Reader() {
     for (const s of [spreads[spreadIndex + 1], spreads[spreadIndex + 2], spreads[spreadIndex - 1]]) {
       for (const n of s ?? []) {
         const img = new Image();
-        img.src = pageUrl(comic.id, n);
+        img.src = pageUrl(comic, n, renderWidth);
       }
     }
   }, [comic, spreads, spreadIndex, mode, local]);
@@ -826,7 +826,7 @@ export default function Reader() {
               <Fragment key={n}>
                 <img
                   data-page={n}
-                  src={src(comic.id, n)}
+                  src={src(n)}
                   alt={t("Page {n}", { n: n + 1 })}
                   loading={Math.abs(n - page) < 3 ? "eager" : "lazy"}
                   style={aspects[n] ? undefined : { minHeight: "60vh" }}
@@ -871,7 +871,7 @@ export default function Reader() {
             {shown.map((n) => (
               <img
                 key={`${comic.id}-${n}`}
-                src={src(comic.id, n, comic.file_ext === ".pdf" && zoom.scale > 1.4 ? ZOOM_WIDTH : renderWidth)}
+                src={src(n, comic.file_ext === ".pdf" && zoom.scale > 1.4 ? ZOOM_WIDTH : renderWidth)}
                 alt={t("Page {n}", { n: n + 1 })}
                 draggable={false}
                 onLoad={(e) => {

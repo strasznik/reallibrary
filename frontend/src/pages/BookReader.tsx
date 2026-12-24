@@ -14,13 +14,14 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { ApiError } from "../api";
+import { ApiError, type ComicDetail } from "../api";
 import { knownPlace, useComicPlace, useMoved, useReaderDetail } from "../comicPlace";
 import ElsewhereNote from "../components/ElsewhereNote";
 import { ProgressBar } from "../components/Progress";
 import { useToast } from "../components/Toast";
 import { t } from "../i18n";
 import { useTheme } from "../theme";
+import { fileUrl } from "../fileAddress";
 import { bookTitle, comicTitle, cx } from "../util";
 import * as offline from "../offline";
 import { resumes } from "../placeKeeper";
@@ -70,8 +71,8 @@ const fullscreenSupported = !!(
 );
 
 /** Reads the book file with download progress (the response carries a Content-Length). */
-async function fetchBook(id: number, onProgress: (fraction: number | null) => void): Promise<ArrayBuffer> {
-  const res = await fetch(`/api/comics/${id}/file`, { credentials: "same-origin" });
+async function fetchBook(book: ComicDetail, onProgress: (fraction: number | null) => void): Promise<ArrayBuffer> {
+  const res = await fetch(fileUrl(book), { credentials: "same-origin" });
   if (!res.ok) {
     let message = `Error ${res.status}`;
     try {
@@ -267,7 +268,7 @@ export default function BookReader() {
             toast(t("The copy in this browser differs from the file on the server — download it again to read the current version."));
         }
         if (!alive) return;
-        data ??= await fetchBook(comic.id, (f) => alive && setDownload(f));
+        data ??= await fetchBook(comic, (f) => alive && setDownload(f));
         if (!alive) return;
         setStage("opening");
         book = ePub(data);

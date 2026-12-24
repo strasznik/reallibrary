@@ -61,6 +61,7 @@ import { singleTrashToast, type TrashResult } from "../trashToast";
 import { backToDumpToast, canGoBackToDump, type BackToDumpResult } from "../backToDump";
 import { regularChoices, regularToast } from "../seriesDrop";
 import { isInPlace, MANAGED } from "../libraryMode";
+import { fileUrl } from "../fileAddress";
 import { bytes, comicTitle, dateTime, formatLabel, ISBN_SOURCES, LANGUAGE_SOURCES, languageLabel, pagesHint, pagesLabel, qualityParts, cx, progressFraction, readState, seriesLabel, VOLUME_FORMATS } from "../util";
 import WebSources from "../components/WebSources";
 import { useCapability } from "../components/useCapability";
@@ -325,7 +326,7 @@ export default function ComicPage() {
 
           {isAttachment ? (
             <div className="row gap wrap">
-              <a className="btn btn-primary" href={`/api/comics/${c.id}/file`} download>
+              <a className="btn btn-primary" href={fileUrl(c)} download>
                 <Download size={16} /> {t("Download {type}", { type: c.file_ext.replace(/^\./, "").toUpperCase() })}
               </a>
             </div>
@@ -636,7 +637,7 @@ export default function ComicPage() {
             )}
             {offline.canStore(c) && <OfflineButton comic={c} />}
             {!isAttachment && (
-              <a className="btn btn-small" href={`/api/comics/${c.id}/file`} download title={t("Save the original file to this device")}>
+              <a className="btn btn-small" href={fileUrl(c)} download title={t("Save the original file to this device")}>
                 <Download size={14} /> {isBook ? t("Download {type}", { type: c.file_ext.replace(/^\./, "").toUpperCase() }) : t("Download file")}
               </a>
             )}

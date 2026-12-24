@@ -122,7 +122,7 @@ export async function download(detail: ComicDetail, onProgress: (p: DownloadProg
   void navigator.storage?.persist?.(); // ask the browser not to evict downloads under storage pressure
 
   await remove(detail.id).catch(() => undefined); // a previous, maybe partial download
-  const res = await fetch(`/api/comics/${detail.id}/offline/file?source=${manifest.source}`, { credentials: "same-origin", signal });
+  const res = await fetch(`/api/comics/${detail.id}/offline/file?source=${manifest.source}&v=${detail.file_version}`, { credentials: "same-origin", signal });
   if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
   const reader = res.body.getReader();
   let index = 0;
