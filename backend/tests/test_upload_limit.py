@@ -86,3 +86,34 @@ def test_the_api_refuses_a_too_big_upload_before_writing(libs, monkeypatch):  # 
         assert client.put("/api/upload", params={"name": "small.cbz"}, content=b"PK small", headers=H).status_code == 200
         with session_scope() as db:
             put_settings({"max_upload_gb": 20}, db, db.scalar(select(User)))
+
+
+def test_a_browser_that_goes_away_leaves_one_line_in_the_log_and_no_file(libs, caplog):  # noqa: F811
+    import asyncio
+    import logging
+
+    from app.main import app
+
+    _user("upload-boss", "boss-password-1", admin=True)
+    body = [{"type": "http.request", "body": b"half a comic", "more_body": True}]
+
+    async def receive():
+        return body.pop() if body else {"type": "http.disconnect"}
+
+    async def send(_message):
+        pass
+
+    with TestClient(app) as boss:
+        _signed_in(boss, "upload-boss", "boss-password-1")
+        cookie = "; ".join(f"{k}={v}" for k, v in boss.cookies.items())
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "PUT", "scheme": "http",
+                 "path": "/api/upload", "raw_path": b"/api/upload", "query_string": b"name=Cut%20Off%20001.cbz&kind=comic",
+                 "root_path": "", "client": ("127.0.0.1", 1), "server": ("testserver", 80),
+                 "headers": [(b"host", b"testserver"), (b"content-length", b"5000"), (b"cookie", cookie.encode()),
+                             *((k.lower().encode(), v.encode()) for k, v in H.items())]}
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            asyncio.run(app(scope, receive, send))
+    assert not [p for p in (libs / "Dump").rglob("*") if p.name.startswith((".rc-upload", "Cut Off"))]
+    assert [r.levelname for r in caplog.records if "went away" in r.getMessage()] == ["INFO"]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]

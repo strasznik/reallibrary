@@ -5,8 +5,9 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import select
+from starlette.requests import ClientDisconnect
 
 from . import env_values, maintenance_mode, install_language, iostats, jobs, settings_store, setup_state
 from .compression import ImmutableAssets, TextGZip
@@ -733,6 +734,14 @@ def _invalid_request(request: Request, exc: RequestValidationError):
     if request.url.path.startswith("/kosync"):
         return JSONResponse({"code": 2003, "message": "Invalid request body"}, status_code=403)
     return JSONResponse({"detail": jsonable_encoder(exc.errors())}, status_code=400)
+
+
+@app.exception_handler(ClientDisconnect)
+def _client_went_away(request: Request, exc: ClientDisconnect):
+    """The browser stopped in the middle of a file it was sending (its tab was closed, the network went). The route has
+    removed the part it had and nobody reads this answer: one line in the log, not an error with its traceback."""
+    log.info("The browser went away while it was sending a file (%s)", request.url.path)
+    return Response(status_code=400)
 
 
 @app.exception_handler(kosync.KoError)
