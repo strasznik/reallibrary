@@ -625,4 +625,5 @@ own licence (see each project's own licence):
   the build and checked against a pinned SHA-256.
 - `deno` (MIT), the JavaScript runtime yt-dlp needs for YouTube (the YouTube section and the YouTube subtitles), a single
   binary per architecture downloaded from its GitHub releases during the build and checked against a pinned SHA-256.
-- The frontend is built in a `node:24-slim` stage; only the built files go into the image.
+- The frontend is built in a `node:24-slim` stage; only the built files go into the image. The licences of the
+  libraries in them are collected by the build (`third-party-licenses.txt`, linked in the footer of the app).
