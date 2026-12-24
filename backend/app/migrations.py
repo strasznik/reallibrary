@@ -304,6 +304,7 @@ def run(engine: Engine) -> None:
         _ai_years(conn)  # 0.64
         _want_to_queue(conn)
         _youtube_name(conn)  # 1.5
+        _isbn_again(conn)
 
 
 def _azw3_family(conn) -> None:
@@ -801,6 +802,37 @@ def _want_to_queue(conn) -> None:
                           "VALUES (:u, 'comic', :c, :p, COALESCE(:at, CURRENT_TIMESTAMP))"),
                      {"u": user_id, "c": comic_id, "p": last[user_id], "at": set_at})
     log.info("Migration: %d books on \"Want to read\" put in the read-later queue", len(rows))
+
+
+ISBN_MIGRATION = "_migration_isbn_own_pages"
+
+
+def _isbn_again(conn) -> None:
+    """Once, when the app learned to find an e-book's copyright page wherever it is (MOBI too) and to ask a catalogue for
+    the other ISBNs of an item: the books it may help are offered to be read again in Admin -> Updates ("ISBN: read from
+    files", ``isbn_checked``): e-books without an ISBN, with one no catalogue knows, and PDFs whose ISBN came from their
+    pages, which may be an advertised book's. The online lookup, where it is switched on, asks again for items with another
+    ISBN beside the one no catalogue knew, and for those whose ISBN changed since they were asked. No stored value changes;
+    an ISBN the user edited is left alone."""
+    cols = {row[1] for row in conn.execute(text("PRAGMA table_info(comics)"))}
+    tables = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))}
+    if "settings" not in tables or not {"isbn", "isbn_source", "isbn_alternates", "isbn_checked", "isbn_lookup",
+                                        "isbn_meta_json", "locked_fields_json", "file_ext"} <= cols:
+        return
+    if conn.execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": ISBN_MIGRATION}).first():
+        return
+    unlocked = "instr(coalesce(locked_fields_json, ''), '\"isbn\"') = 0"
+    read = conn.execute(text(
+        f"UPDATE comics SET isbn_checked = 0 WHERE isbn_checked = 1 AND format = 'book' AND {unlocked} AND file_ext IN "
+        "('.epub', '.kepub', '.mobi', '.azw', '.azw3', '.prc', '.pdb', '.pdf') "
+        "AND (isbn IS NULL OR isbn_lookup = 'none' OR (file_ext = '.pdf' AND isbn_source = 'pdf'))")).rowcount
+    asked = conn.execute(text(
+        "UPDATE comics SET isbn_lookup = NULL WHERE isbn IS NOT NULL AND (isbn_lookup = 'none' AND isbn_alternates IS NOT "
+        "NULL AND coalesce(isbn_source, '') <> 'manual' OR isbn_lookup IS NOT NULL AND json_valid(isbn_meta_json) "
+        "AND json_extract(isbn_meta_json, '$.isbn') <> isbn)")).rowcount
+    conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, 'true')"), {"k": ISBN_MIGRATION})
+    if read or asked:
+        log.info("Migration: %d books offered to be read for their ISBN again, %d items to be looked up again", read, asked)
 
 
 YOUTUBE_NAME_MIGRATION = "_migration_youtube_name"

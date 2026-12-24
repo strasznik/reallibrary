@@ -75,9 +75,9 @@ def books_without_ai(db: Session) -> list[int]:
 
 
 def isbn_unread(db: Session) -> list[int]:
-    """0.31: books (main files) and collected editions (TPB, omnibus, story arc) a 0.31 reading has not looked at
-    for an ISBN yet; an ISBN a user edited (locked) is left alone. Files read since 0.31 are marked as they are
-    read, so the count only falls."""
+    """0.31: books (main files) and collected editions (TPB, omnibus, story arc) no reading has looked at for an ISBN
+    yet, or to be read again by a better one (``migrations._isbn_again``); an ISBN a user edited (locked) is left alone.
+    Files are marked as they are read, so the count only falls."""
     from ..models import COLLECTED_FORMATS
 
     off = select(Library.id).where(Library.enabled.is_(False))
@@ -121,10 +121,11 @@ TASKS = [
     {
         "key": "isbn",
         "title": "ISBN: read from files",
-        "why": "Since 0.31 the ISBN of a book or a collected edition is read from the file itself: EPUB and PDF "
-               "metadata, the copyright pages, ComicInfo.xml and the indicia text the collected-issues detection "
-               "already read (no new OCR, nothing asked online, no file is changed). Only an ISBN with a valid check "
-               "digit is kept; the one you typed stays. Items added earlier were never read for it.",
+        "why": "The ISBN of a book or a collected edition is read from the file itself: its metadata, its copyright "
+               "page, ComicInfo.xml and the page texts the collected-issues detection kept (no OCR, nothing asked "
+               "online, no file is changed). This version finds the copyright page in more EPUB and PDF files and in "
+               "MOBI files, and leaves out the ISBNs of advertised books. Listed are items never read for it, and books "
+               "without an ISBN or with one the online catalogues do not know. The one you typed stays.",
         "count": isbn_unread,
         "job": "isbn_read",
         "needs_comicvine": False,

@@ -1,20 +1,22 @@
-"""Which catalogue record an item takes, by which of its ISBNs it asks, what a new ISBN empties (``services/isbn_lookup.py``).
-The catalogues are functions of this file; every title, name and number
+"""Which catalogue record an item takes, by which of its ISBNs it asks, what a new ISBN empties (``services/isbn_lookup.py``),
+and the one-time pass that offers a new reading. The catalogues are functions of this file; every title, name and number
 is made up."""
 
 import json
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import create_engine, delete, select, text
 
-from app import settings_store
+from app import jobs, migrations, settings_store
 from app.db import session_scope
 from app.models import Comic, ContentsText, IsbnCache, Library, Proposal, Series, utcnow
-from app.services import contents_text, isbn, isbn_lookup, proposals
+from app.services import contents_text, isbn, isbn_lookup, proposals, upgrades
 from app.services.library import lock
 from tests.test_isbn_pages import make
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
+from tests.test_v0_56_isbn_lookup import Ctx
 
 MAIN, PRINT, EBOOK, THIRD, ADVERT = (make(f"9781000990{i:02d}") for i in range(1, 6))
 POLISH = make("978830009901")
@@ -321,3 +323,58 @@ def test_the_national_librarys_coauthors_and_parts(monkeypatch):
     assert got["authors"] == ["Jan Nowak", "Anna Zorn", "Ewa Lis"]
     assert (got["title"], got["part"]) == ("Latarnicy", "T. 2 Przypływ")
     assert (got["series"], got["volume"]) == ("Zq Latarnicy", "2")
+
+
+# --- the one-time pass ----------------------------------------------------------------------------------------------
+
+def test_the_one_time_pass_on_an_old_database(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    columns = ("id", "format", "file_ext", "isbn", "isbn_source", "isbn_alternates", "isbn_checked", "isbn_lookup",
+               "isbn_meta_json", "locked_fields_json")
+    rows = [  # -> read again, looked up again
+        (1, "book", ".mobi", None, None, None, 1, None, None, None, True, False),
+        (2, "book", ".epub", MAIN, "epub", None, 1, "none", None, None, True, False),
+        (3, "book", ".epub", MAIN, "epub", '["x"]', 1, "none", "{}", None, True, True),
+        (4, "book", ".pdf", MAIN, "pdf", None, 1, "found", json.dumps({"isbn": MAIN}), None, True, False),
+        (5, "book", ".epub", MAIN, "epub", None, 1, "found", json.dumps({"isbn": MAIN}), None, False, False),
+        (6, "book", ".epub", MAIN, "ai", None, 1, "found", json.dumps({"isbn": PRINT}), None, False, True),
+        (7, "book", ".epub", None, None, None, 1, None, None, '["isbn"]', False, False),
+        (8, "tpb", ".cbz", MAIN, "indicia", '["x"]', 1, "none", None, None, False, True),
+        (9, "tpb", ".cbz", None, None, None, 1, None, None, None, False, False),
+        (10, "book", ".epub", MAIN, "manual", '["x"]', 1, "none", "junk", '["isbn"]', False, False),
+        (11, "book", ".txt", None, None, None, 1, None, None, None, False, False),
+    ]
+    with engine.begin() as conn:
+        migrations._isbn_again(conn)  # no tables yet
+        conn.execute(text(f"CREATE TABLE comics ({', '.join(columns)})"))
+        migrations._isbn_again(conn)  # no settings
+        conn.execute(text("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)"))
+        for row in rows:
+            conn.execute(text(f"INSERT INTO comics VALUES ({', '.join(':' + c for c in columns)})"), dict(zip(columns, row)))
+        migrations._isbn_again(conn)
+        for row in rows:
+            checked, lookup = conn.execute(text("SELECT isbn_checked, isbn_lookup FROM comics WHERE id = :i"),
+                                           {"i": row[0]}).one()
+            assert (not checked, lookup != row[7]) == row[10:], row
+        conn.execute(text("UPDATE comics SET isbn_checked = 1, isbn_lookup = 'none'"))
+        migrations._isbn_again(conn)  # once
+        assert conn.execute(text("SELECT count(*) FROM comics WHERE isbn_checked = 0 OR isbn_lookup IS NULL")).scalar() == 0
+
+
+def test_the_offered_books_are_read_again(item, tmp_path):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import bookfiles
+
+    path = bookfiles.make_mobi(tmp_path / "Zq Lamp.mobi", "Zq Lamp", "Dana Quill", body=(
+        f"© 2021 Moonlit Press. All rights reserved. First edition. ISBN {PRINT} " + "A story of the sea. " * 900))
+    cid = item("book", "Zq Lamp", path=str(path), file_name=path.name, file_ext=".mobi", isbn_checked=False,
+               isbn_source=None)
+    with session_scope() as db:
+        assert cid in upgrades.isbn_unread(db)
+    assert jobs.HANDLERS["isbn_read"](Ctx(), {"comic_ids": [cid]}) == "ISBN found for 1 of 1"
+    with session_scope() as db:
+        comic = db.get(Comic, cid)
+        assert (comic.isbn, comic.isbn_source, comic.isbn_checked) == (PRINT, "mobi", True)
+        assert cid not in upgrades.isbn_unread(db)
