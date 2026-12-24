@@ -488,14 +488,16 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
     nxt = next_to_read(comics, progress)
     summary = next((c.summary for c in comics if c.summary), None)
     from ..services import creative_runs
+    from ..services.coverage import other_titles
 
+    others = other_titles(db, s.library_id, s.name)
     if (creative_volumes := creative_runs.volumes_of(s)):
         from ..services.coverage import creative_coverage
 
         # one series, several volumes ("2011 #1", "2014 #1"): each numbering is covered on its own
-        coverage = creative_coverage(s.name, comics, creative_volumes)
+        coverage = creative_coverage(s.name, comics, creative_volumes, others=others)
     else:
-        coverage = series_coverage(s.name, comics, magazine=s.library.kind == KIND_MAGAZINE)
+        coverage = series_coverage(s.name, comics, magazine=s.library.kind == KIND_MAGAZINE, others=others)
     edition_labels = {c.id: edition_label(c) for c in comics if c.format in COLLECTED_FORMATS}
     notes = issue_notes(coverage, edition_labels)
     coverage.pop("also_in", None)  # the notes above carry it ("also_in" of each comic)
@@ -570,7 +572,7 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
         "extras": variants.allowed(s),
         "capabilities": _library_caps(s.library),  # an in-place library takes variant covers only (data folder)
         # grey placeholders between the covers: gaps in the numbering (+ ComicVine's count), database only
-        "missing": missing_numbers(s, comics),
+        "missing": missing_numbers(s, comics, others),
         "coverage": coverage,
         # 0.46: the last "Recalculate coverage" run (admins only: the button is theirs)
         "coverage_recalc": _last_recalc(db, s) if user.is_admin else None,
@@ -859,13 +861,17 @@ def finish_shelf(db: Session, user: User, limit: int = 20) -> list[dict]:
         return []
     by_series = _series_comics(db, [s.id for s in series_list], Comic.collected_json)  # coverage reads the ranges
     picked: list[tuple[Series, str, list[str]]] = []
+    titles: dict[int, set[str]] = defaultdict(set)  # library -> the titles of its series (``coverage._belongs``)
+    for s in series_list:
+        titles[s.library_id].add(s.key.split("@", 1)[0])
     for s in series_list:
         # 0.48: specials stay out of the numbering here too (an Annual #2 fills no gap of issue #2)
         comics = [c for c in by_series.get(s.id, []) if not c.special]
         if len(comics) < 2 or s.creative_json:  # (a creative run has a numbering per volume: not on this shelf)
             continue
         cover = series_coverage(s.name, comics, overlaps=False,
-                                magazine=s.library is not None and s.library.kind == KIND_MAGAZINE)
+                                magazine=s.library is not None and s.library.kind == KIND_MAGAZINE,
+                                others=titles[s.library_id])
         numbers = cover["numbers"]
         if len(numbers) < 2:
             continue

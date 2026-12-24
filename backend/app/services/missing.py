@@ -34,7 +34,7 @@ def _query(series: Series, fmt: str, number: int) -> str:
     return f"{series.name} #{number}"
 
 
-def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
+def missing_numbers(series: Series, comics: list[Comic], others=frozenset()) -> list[dict]:
     """Placeholders: {format, run, number, label, query, source} for one missing book, or {format, run, first, last,
     count, label, query, source: "range"} for a long gap. ``run`` matches the run key the series page gets per comic."""
     from ..api.common import numbering  # api.common imports services: import here
@@ -84,7 +84,7 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
         if fmt == "issue":
             # 1.3: an issue an owned collected edition reprints is not missing: one placeholder per edition and
             # stretch of numbers, "you have it in omnibus v02" (the edition's own ranges, its language rule)
-            out += _in_editions(series, comics, items, source_of, base)
+            out += _in_editions(series, comics, items, source_of, base, others)
         numbers = sorted(source_of)
         if not numbers:
             continue
@@ -101,7 +101,7 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
 
 
 def _in_editions(series: Series, comics: list[Comic], items: list[Comic], source_of: dict[int, str],
-                 base: dict) -> list[dict]:
+                 base: dict, others=frozenset()) -> list[dict]:
     """The gap numbers of a run of single issues that an owned collected edition reprints, taken out of
     ``source_of`` and returned as placeholders {source "collected", first, last, count, in_format, in_number,
     in_comic}. An edition in another language than the run's issues does not count (``coverage.apart``)."""
@@ -119,7 +119,7 @@ def _in_editions(series: Series, comics: list[Comic], items: list[Comic], source
         except ValueError:
             continue
         held = {int(n) for r in ranges if isinstance(r, dict) and r.get("start") is not None
-                and _belongs(r.get("title"), series.name or "") for n in _range_numbers(r) if float(n).is_integer()}
+                and _belongs(r.get("title"), series.name or "", others=others) for n in _range_numbers(r) if float(n).is_integer()}
         numbers = sorted(n for n in held if n in source_of)
         for first, last in _stretches(numbers):
             for n in range(first, last + 1):

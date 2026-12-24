@@ -940,7 +940,7 @@ def _reprinted_run(db: Session, comic, runs: list[Series]) -> Series | None:
     ``REPRINT_SPAN`` years older than it, do not count), the start year its ComicInfo ``<Volume>`` names.
     None: no evidence (often while the collected list is still to be read; "Split by runs" / the series clean-up
     proposals fix a guess later)."""
-    from .coverage import _belongs, _range_numbers
+    from .coverage import _belongs, _range_numbers, other_titles
 
     if getattr(comic, "id", None) is not None:
         runs = [s for s in runs if not _only_comic(db, s, comic)]  # a series made of this file alone is no evidence
@@ -951,7 +951,8 @@ def _reprinted_run(db: Session, comic, runs: list[Series]) -> Series | None:
     except ValueError:
         ranges = []
     name = getattr(comic, "series_name", None) or ""
-    own = [r for r in ranges if r.get("start") is not None and _belongs(r.get("title"), name)]
+    others = other_titles(db, runs[0].library_id, name) if ranges else ()
+    own = [r for r in ranges if r.get("start") is not None and _belongs(r.get("title"), name, others=others)]
     years = {r["year"] for r in own if isinstance(r.get("year"), int) and r["year"] >= 1930}
     if years:
         near = [(min(abs(s.year - y) for y in years), s) for s in runs if s.year]

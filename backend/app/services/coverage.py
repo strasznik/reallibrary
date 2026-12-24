@@ -37,17 +37,36 @@ def edition_label(c: Comic) -> str:
     return " ".join(x for x in (EDITION_NAMES.get(c.format, ""), f"Vol. {c.number}" if c.number else "") if x)
 
 
-def _belongs(range_title: str | None, series_name: str, *, exact: bool = False) -> bool:
-    """Does a "collects TITLE #1-6" range refer to this series? ``exact`` (0.46, a story arc's own list): only the
-    same series name. A story arc often is a series of its own ("Saga - The War Story Arc") whose list names the
-    comic series it comes from ("Saga (2012) #19-24"); the loose rule took "Saga" for a part of that name and showed
-    the arc's series with #1-18 missing."""
+def _belongs(range_title: str | None, series_name: str, *, exact: bool = False, others=frozenset()) -> bool:
+    """Does a "collects TITLE #1-6" range refer to this series? The same title, or one within the other ("Example Hero"
+    in the list of "Example Hero Epic Collection"); but never annuals of a series of regular issues (they are numbered
+    on their own: "Example Hero Annual #1-2" says nothing about #1-2) nor the other way round, and never the longer
+    title of another series of the library (``others``: "Example Hero Adventures"; ``other_titles``). ``exact`` (0.46, a
+    story arc's own list): only the same series name. A story arc often is a series of its own ("Saga - The War Story
+    Arc") whose list names the comic series it comes from ("Saga (2012) #19-24"); the loose rule took "Saga" for a part
+    of that name and showed the arc's series with #1-18 missing."""
     if not range_title:
         return True
     a, b = series_key(range_title), series_key(series_name)
-    if exact:
-        return a == b
-    return a == b or a in b or b in a
+    if a == b:
+        return True
+    if exact or is_annual(range_title) != is_annual(series_name):
+        return False
+    return a in b or (b in a and a not in others)
+
+
+def other_titles(db, library_id: int, series_name: str | None) -> frozenset[str]:
+    """The titles (keys) of the library's series that hold the series' own title and are longer ("examplehero" ->
+    {"exampleheroadventures"}): ``others`` of ``_belongs``. One query."""
+    from sqlalchemy import select
+
+    from ..models import Series
+
+    own = series_key(series_name or "")
+    if not own:
+        return frozenset()
+    keys = db.scalars(select(Series.key).where(Series.library_id == library_id, Series.key.contains(own, autoescape=True)))
+    return frozenset(key.split("@", 1)[0] for key in keys) - {own}
 
 
 def _range_numbers(r: dict) -> list[float]:
@@ -141,9 +160,10 @@ def _file(c: Comic, labels: dict[int, str]) -> dict:
             "label": labels.get(c.id) or c.file_name, "file": c.file_name, "language": c.language}
 
 
-def series_coverage(series_name: str, comics: list[Comic], *, overlaps: bool = True, magazine: bool = False) -> dict:
+def series_coverage(series_name: str, comics: list[Comic], *, overlaps: bool = True, magazine: bool = False,
+                    others=frozenset()) -> dict:
     """``overlaps=False``: the number statuses only (Home's "finish" shelf), no markers, files or overlaps.
-    ``magazine``: ``_magazine_coverage``. The map of a manga that has numbered volumes too starts at the first number
+    ``magazine``: ``_magazine_coverage``. ``others``: ``other_titles``. The map of a manga that has numbered volumes too starts at the first number
     owned: chapters 97-103 next to volumes 1-22 miss no chapter 1-96, the volumes hold them (``missing.missing_numbers``
     has the same rule)."""
     if magazine:
@@ -169,7 +189,8 @@ def series_coverage(series_name: str, comics: list[Comic], *, overlaps: bool = T
         numbers: set[float] = set()
         for r in ranges:
             label = r.get("label") or ""
-            if r.get("start") is not None and _belongs(r.get("title"), series_name, exact=c.format == FMT_STORY_ARC):
+            if r.get("start") is not None and _belongs(r.get("title"), series_name, exact=c.format == FMT_STORY_ARC,
+                                                       others=others):
                 own.append(label)
                 found = _range_numbers(r)
                 numbers.update(found)
@@ -304,7 +325,8 @@ class _Part:
         return getattr(self._comic, name)
 
 
-def creative_coverage(series_name: str, comics: list[Comic], volumes: list[int], *, overlaps: bool = True) -> dict:
+def creative_coverage(series_name: str, comics: list[Comic], volumes: list[int], *, overlaps: bool = True,
+                      others=frozenset()) -> dict:
     """The coverage of a creative run (services/creative_runs.py): one series, several volumes, each with its own
     numbering. Every volume is covered on its own (a single issue by its volume year, a collected range by the run
     year it names, else by its edition's year), so "#1" of the 2011 volume and "#1" of the 2014 volume are two
@@ -312,7 +334,7 @@ def creative_coverage(series_name: str, comics: list[Comic], volumes: list[int],
     as "2011 #1", volume after volume."""
     from .creative_runs import volume_for, volume_year
 
-    whole = series_coverage(series_name, comics, overlaps=overlaps)
+    whole = series_coverage(series_name, comics, overlaps=overlaps, others=others)
     numbers: list[dict] = []
     stats = dict.fromkeys(whole["stats"], 0)
     stats["contained"] = whole["stats"].get("contained", 0)
@@ -330,7 +352,7 @@ def creative_coverage(series_name: str, comics: list[Comic], volumes: list[int],
                 r.get("year"), int) else volume_year(c.volume)) == volume]
             if mine:
                 part.append(_Part(c, mine))
-        found = series_coverage(series_name, part, overlaps=overlaps)
+        found = series_coverage(series_name, part, overlaps=overlaps, others=others)
         if not any(n["status"] != "missing" for n in found["numbers"]):
             continue
         for n in found["numbers"]:
