@@ -3943,7 +3943,8 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
     from .services import comicvine
     from .services.comicvine import ComicVine, ComicVineError, is_key_rejected, is_limit, is_unavailable
     from .services.fan_made import fan_made
-    from .services.library import comicvine_applies, locked_fields, save_sidecar
+    from .services.library import (assign_series, comicvine_applies, fill_series_publisher, locked_fields,
+                                   save_sidecar)
 
     with session_scope() as db:
         providers = ai_fill.providers_for(db)  # priority order, read at every start: #1 first again
@@ -4206,7 +4207,6 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
                     comic.publisher_name = canonical(db, comic.publisher_name, book=book_like(db, comic))
                 if ai_fill.is_book(comic):  # 0.29: a book's other formats share the result
                     from .services import book_types
-                    from .services.library import assign_series
 
                     if "tags" in filled_now:  # 0.53: up to 5 tags in the install language, existing names preferred
                         book_types.add_ai_tags(db, comic, data.get("tags"))
@@ -4222,7 +4222,9 @@ def _ai_fill(ctx: JobContext, params: dict) -> str:
 
                     universe_proposal(db, comic, data)  # 0.79: a universe proposal, never over a series' universe
                     for other in ai_fill.share_with_formats(db, comic):
+                        fill_series_publisher(db, other)
                         save_sidecar(db, other)
+                fill_series_publisher(db, comic)
                 outcome["filled"] = bool(filled_now)
                 outcome["unsure"] = comic.meta_status == ai_fill.UNSURE
                 save_sidecar(db, comic)

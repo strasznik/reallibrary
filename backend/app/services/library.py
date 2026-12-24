@@ -87,6 +87,16 @@ def get_or_create_publisher(db: Session, name: str | None) -> Publisher | None:
     return pub
 
 
+def fill_series_publisher(db: Session, comic: Comic, series: Series | None = None) -> None:
+    """A series without a publisher takes the one its comic has. Called wherever a comic's publisher is written after it
+    joined its series (AI, ISBN catalogues, a file's name), else the series stays out of the publisher filter; a
+    publisher the series has is never replaced."""
+    series = series or comic.series
+    if series is not None and series.publisher_id is None and comic.publisher_name:
+        pub = get_or_create_publisher(db, comic.publisher_name)
+        series.publisher_id = pub.id if pub else None
+
+
 _CV_ID_SUFFIX = re.compile(r"^(.*?)\s*\[(\d+)\]$")
 
 
@@ -1134,9 +1144,7 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
         # the user's start year: nothing moves it later; "own_year" is the run rule's own series (0.45), never
         # over the user's lock (``series_rules.lock_year``); 1.3: a run of issues the editions joined keeps its year
         series_rules.lock_year(series, target[1], series_rules.RULE if target[0] == "own_year" else series_rules.OWNER)
-    if comic.publisher_name and series.publisher_id is None:
-        pub = get_or_create_publisher(db, comic.publisher_name)
-        series.publisher_id = pub.id if pub else None
+    fill_series_publisher(db, comic, series)
     if comic.year and series_rules.year_free(series) \
             and (series.year is None or (comic.year < series.year and not series.cv_volume_id)):
         series.year = comic.year  # the run's year = its first volume (ComicVine's start year once linked)

@@ -1174,7 +1174,7 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
     from .book_types import add_ai_tags
     from .books import strip_isbn
     from .language import normalize
-    from .library import locked_fields
+    from .library import fill_series_publisher, locked_fields
     from .publishers import canonical
 
     kind = item_kind(comic)
@@ -1195,6 +1195,7 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
     if "publisher_name" in want and "publisher_name" in values:
         comic.publisher_name = canonical(db, str(values["publisher_name"][0])[:255], book=True)
         filled["publisher_name"] = values["publisher_name"][1]
+        fill_series_publisher(db, comic)
     if "language" in want and "language" in values and (lang := normalize(str(values["language"][0]))):
         comic.language, comic.language_source, filled["language"] = lang, "isbn", values["language"][1]
     if "print_pages" in want and "print_pages" in values:
@@ -1282,6 +1283,7 @@ def _apply_comic(db: Session, comic: Comic, answer: dict) -> list[str]:
     count; the description becomes a pending proposal (never written into the comic here). ComicVine's values are
     never touched: only an empty field is filled (``wanted``), and nothing runs before ComicVine's turn."""
     from . import proposals
+    from .library import fill_series_publisher
     from .publishers import canonical
 
     want = set(wanted(db, comic))
@@ -1295,6 +1297,7 @@ def _apply_comic(db: Session, comic: Comic, answer: dict) -> list[str]:
         name = canonical(db, str(values["publisher_name"][0])[:255], book=True)
         if name:
             comic.publisher_name, filled["publisher_name"] = name, values["publisher_name"][1]
+            fill_series_publisher(db, comic)
     if "print_pages" in want and "print_pages" in values:
         try:
             pages = int(values["print_pages"][0])

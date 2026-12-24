@@ -136,9 +136,11 @@ def apply(db: Session, comic: Comic, data: dict, provider_id: str) -> list[str]:
     if not filled:
         comic.meta_status, comic.meta_source = status, source
     if "publisher_name" in filled:
+        from .library import fill_series_publisher
         from .publishers import book_like, canonical
 
         comic.publisher_name = canonical(db, comic.publisher_name, book=book_like(db, comic))
+        fill_series_publisher(db, comic)
     comic.cv_pending = False
     comic.web_recheck = False
     return filled
