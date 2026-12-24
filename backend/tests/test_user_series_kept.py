@@ -4,7 +4,7 @@ merged or renamed series no other start year, volume or issue count."""
 from sqlalchemy import select
 
 from app.db import session_scope
-from app.models import Comic, Library, Series
+from app.models import Comic, Library, Series, User
 from app.services import series_merge, series_rules
 from app.services.comicvine import CvMetadata
 from app.services.library import apply_cv, assign_series
@@ -101,3 +101,29 @@ def test_an_empty_year_is_still_filled_and_a_series_nobody_touched_follows_its_v
         free, comics = _series(db, "Free Hero", 2003, [1, 2])
         _match(db, comics[0], 78, 2002, 12)
         assert _facts(free) == (2002, 78, 12, "About the volume.")
+
+
+def test_a_description_the_user_cleared_stays_empty(libs, monkeypatch):  # noqa: F811
+    from app import jobs
+    from app.api.comics import _share_with_one_comic_series
+    from app.api.library import SeriesEdit, edit_series
+    from app.services import comicvine, isbn_lookup
+
+    monkeypatch.setattr(comicvine, "cached_series_summary", lambda db, volume: "The volume's text.")
+    with session_scope() as db:
+        admin = User(username="clears", password_hash="x", is_admin=True)
+        db.add(admin)
+        for name, text, kept in (("Cleared Hero", "", None), ("Edited Hero", "Mine.", "Mine."),
+                                 ("Untouched Hero", None, "The volume's text.")):
+            s, comics = _series(db, name, 2003, [1])
+            if text is not None:
+                edit_series(s.id, SeriesEdit(description=text), db=db, user=admin)
+            _match(db, comics[0], 90 + len(name), 2003, 12, "The volume's text.")
+            assert s.cv_volume_id == 90 + len(name) and (s.description or None) == kept, name
+            assign_series(db, comics[0], s.library)
+            jobs._fill_series_descriptions(db, None)
+            comics[0].summary = "The issue's text."
+            _share_with_one_comic_series(db, comics[0])
+            assert (s.description or None) == kept, name
+            assert ("series_description" in isbn_lookup._wanted_magazine(comics[0], set())) is False
+        db.rollback()

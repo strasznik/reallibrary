@@ -2615,9 +2615,9 @@ def _series_without_description(db) -> list[int]:
     """ComicVine volumes whose "about the series" text is still missing: library series linked to a volume,
     and Dump comics matched to one (they get a series only when they move into the library)."""
     from .models import Series
+    from .services.series_rules import wanting_description
 
-    vols = set(db.scalars(select(Series.cv_volume_id).where(Series.cv_volume_id.is_not(None),
-                                                          Series.description.is_(None))))
+    vols = set(db.scalars(select(Series.cv_volume_id).where(Series.cv_volume_id.is_not(None), wanting_description())))
     vols |= set(db.scalars(select(Comic.cv_volume_id).where(Comic.cv_volume_id.is_not(None), Comic.series_id.is_(None),
                                                           Comic.missing.is_(False))))
     return sorted(v for v in vols if v)
@@ -2628,6 +2628,7 @@ def _fill_series_descriptions(db, cv, limit: int = 50) -> int:
     from .models import Series
     from .services.comicvine import (ComicVineError, cached_series_summary, is_limit, is_off, remember_volume_error,
                                      series_summary)
+    from .services.series_rules import wanting_description
 
     filled = fetched = 0
     # The limit counts ComicVine requests only: volumes already answered (text, no text, an error) are read from
@@ -2654,7 +2655,7 @@ def _fill_series_descriptions(db, cv, limit: int = 50) -> int:
                 continue
         if not text:
             continue
-        for s in db.scalars(select(Series).where(Series.cv_volume_id == vol_id, Series.description.is_(None))):
+        for s in db.scalars(select(Series).where(Series.cv_volume_id == vol_id, wanting_description())):
             s.description = text
             filled += 1
     return filled

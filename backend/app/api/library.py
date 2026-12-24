@@ -1130,7 +1130,7 @@ def arc_missing(tag_id: PathId, db: Session = Depends(get_db), user: User = Depe
 class SeriesEdit(BaseModel):
     name: str | None = None
     publisher: str | None = None  # null clears the series publisher
-    description: str | None = None  # "" clears it; ComicVine fills only an empty one, so an edit is kept
+    description: str | None = None  # "" clears it for good: nothing automatic writes one again
     universe: str | None = None  # "" = guess it from the publisher again
     year: Year | None = None  # 0.46: the user's start year ("Set start year to ..."): an ``owner`` year lock
     title_group: str | None = None  # the character or title it is shown under ("" = worked out again)

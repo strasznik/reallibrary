@@ -36,9 +36,9 @@ A lock is only ever raised by an equal or stronger decider (``lock_name``/``lock
 one who set it (``unlock_name``).
 """
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 
-from ..models import LOCK_MERGE, LOCK_OWNER, LOCK_RULE, SeriesMerge
+from ..models import LOCK_MERGE, LOCK_OWNER, LOCK_RULE, Series, SeriesMerge
 
 OWNER, MERGE, RULE = LOCK_OWNER, LOCK_MERGE, LOCK_RULE
 RANK = {None: 0, RULE: 1, MERGE: 2, OWNER: 3}
@@ -83,6 +83,17 @@ def merged(db, series) -> bool:
         return True
     return series.id is not None and db.scalar(select(SeriesMerge.id).where(
         SeriesMerge.target_id == series.id, SeriesMerge.undone_at.is_(None)).limit(1)) is not None
+
+
+def wants_description(series) -> bool:
+    """An automatic path (ComicVine, the ISBN catalogues, the only comic's text) may write the series' description: it
+    has none, and the user did not clear it. The series editor and its "Describe" buttons are the user's own asking."""
+    return not (series.description or "").strip() and series.description_source != OWNER
+
+
+def wanting_description():
+    """``wants_description`` for a query (a text of blanks aside)."""
+    return and_(Series.description.is_(None), func.coalesce(Series.description_source, "") != OWNER)
 
 
 def splittable(series, by_owner: bool = False) -> bool:

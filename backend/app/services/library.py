@@ -1214,7 +1214,7 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
         if series_rules.year_free(series) and annual_year(comic, library) is None:  # 0.44: never over a locked
             # start year; 1.3: an annual's series keeps its own year (the volume's start is the first annual's)
             series.year = cached_volume_start_year(db, comic.cv_volume_id) or series.year
-    if not series.description and series.cv_volume_id:
+    if series.cv_volume_id and series_rules.wants_description(series):
         from .comicvine import cached_series_summary
 
         series.description = cached_series_summary(db, series.cv_volume_id) or None  # e.g. leaving the Dump
@@ -1626,8 +1626,8 @@ def apply_cv(db: Session, comic: Comic, meta: CvMetadata, library: Library, *, o
                 # the run's year, e.g. Deadpool (1997); 1.3: a year series of annuals keeps its year (the volume's
                 # start is the first annual's)
                 series.year = meta.volume_start_year
-            if meta.volume_summary and not series.description:
-                series.description = meta.volume_summary  # "about the series" (an edited text is kept)
+            if meta.volume_summary and series_rules.wants_description(series):
+                series.description = meta.volume_summary  # "about the series" (an edited or cleared text is kept)
 
 
 def save_sidecar(db: Session, comic: Comic) -> None:
