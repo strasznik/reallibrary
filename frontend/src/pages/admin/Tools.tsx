@@ -23,6 +23,7 @@ import FoldedList from "../../components/FoldedList";
 import { Confirm } from "../../components/Modal";
 import { useRun, useToast } from "../../components/Toast";
 import { t, tn } from "../../i18n";
+import { createLatest } from "../../latest";
 import { bytes, dateTime, languageLabel } from "../../util";
 import { TOOL_GROUPS } from "../../adminMenu";
 
@@ -45,12 +46,24 @@ function TidyFolders() {
   const toast = useToast();
   const { data: libraries } = useQuery({ queryKey: ["libraries"], queryFn: () => api.get<Library[]>("/libraries") });
   const [libraryId, setLibraryId] = useState("");
-  const [preview, setPreview] = useState<{ count: number; items: TidyItem[] } | null>(null);
+  // of the library it was made for: that one is moved, whatever the list above says by then
+  const [preview, setPreview] = useState<{ libraryId: string; count: number; items: TidyItem[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [previews] = useState(createLatest);
   const load = async () => {
+    const newest = previews.ask();
     setBusy(true);
-    await run(async () => setPreview(await api.get(`/admin/reorganize${libraryId ? `?library_id=${libraryId}` : ""}`)));
+    await run(async () => {
+      const found = await api.get<{ count: number; items: TidyItem[] }>(`/admin/reorganize${libraryId ? `?library_id=${libraryId}` : ""}`);
+      if (newest()) setPreview({ ...found, libraryId });
+    });
+    if (newest()) setBusy(false);
+  };
+  const choose = (id: string) => {
+    previews.forget(); // a list still being made is of the library before
+    setLibraryId(id);
+    setPreview(null);
     setBusy(false);
   };
   return (
@@ -61,7 +74,7 @@ function TidyFolders() {
           {t("Puts library files where the folder template (Libraries → Naming) says, e.g. comics still in “Unknown Publisher” whose publisher is known now, or files of a merged publisher. Book files also get the book's name (“Title.epub”, “Cycle 02 - Title.epub”, one name for all formats of a book); other file names stay. Sidecars move along; folders left empty go. Nothing moves before you confirm; every rename can be undone.")}
         </p>
         <div className="row gap-s wrap center-v">
-          <select value={libraryId} onChange={(e) => (setLibraryId(e.target.value), setPreview(null))}>
+          <select value={libraryId} onChange={(e) => choose(e.target.value)}>
             <option value="">{t("All libraries")}</option>
             {(libraries ?? [])
               .filter((l) => !l.is_dump)
@@ -126,7 +139,7 @@ function TidyFolders() {
             text={t("The files move into the folders shown and get the names shown, with their sidecars; reading progress and metadata stay. It runs as a job (progress in the jobs panel).")}
             confirmLabel="Move files"
             onConfirm={async () => {
-              await api.post("/admin/reorganize", { library_id: libraryId ? Number(libraryId) : null });
+              await api.post("/admin/reorganize", { library_id: preview.libraryId ? Number(preview.libraryId) : null });
               toast(t("Tidying up — progress in the jobs panel."), "success");
               setPreview(null);
             }}
