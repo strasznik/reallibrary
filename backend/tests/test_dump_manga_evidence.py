@@ -162,8 +162,9 @@ def test_a_manga_publisher_found_later_moves_the_file_to_manga(libs, monkeypatch
             _manga_lib(db, libs)
             (a, item_a), (b, item_b) = _propose(db, one), _propose(db, two)
             assert _kind(db, item_a) == _kind(db, item_b) == "comic"
-            members = {dump_publishers.item_fingerprint(i, c): [(i, c)] for i, c in ((item_a, a), (item_b, b))}
-            monkeypatch.setattr(dump_publishers, "frames", lambda db: members)
+            ours = {k: m for k, m in dump_publishers.frames(db).items() if m[0][1].id in (a.id, b.id)}
+            assert len(ours) == 2
+            monkeypatch.setattr(dump_publishers, "frames", lambda db: ours)
             dump_publishers.run(db, _Ctx())
             assert asked == [[a.id]]  # proposed again: its publisher publishes manga only
             assert _again(db, a, item_a) == "manga" and item_a.publisher == "Kana"
