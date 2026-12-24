@@ -7,7 +7,7 @@ duplicate hashing and the folder tidy-up never see a folder of tracks):
 * a FOLDER of tracks (MP3/M4A/M4B/OGG/Opus/FLAC/...). Disc folders ("CD1", "Disc 2 of 3", "cz. II", "<Title> CD1")
   join their parent, in the order of their numbers. Playing order (``ordered_tracks``) = an M3U/M3U8 playlist inside,
   unless it leaves tracks out that count themselves; else the names: numbers, roman numbers, a prologue first and an
-  epilogue last; names without any number follow the track numbers of the tags when every track has its own. The
+  epilogue last; names that mostly carry no number follow the tags' track numbers when every track has its own. The
   cover is the picture that reads as the front (``audio_names.cover_rank``), else the first track's embedded picture;
 * a SINGLE FILE: an M4B (chapters read from the file, else from a ``.cue`` sheet next to it), or any audio file lying
   loose at the top of the library or of Dump/Audiobooks, or each file of a folder of M4B files that are not the
@@ -706,6 +706,7 @@ _VOLUME_START = re.compile(rf"^{_VOLUME_WORD}\s*(?:\d+|[IVX]{{1,5}})\b")
 _VOLUME_YEAR = re.compile(rf"^({_VOLUME_WORD}\s*\d+(?:\.\d+)?)\s*[-–.]\s*({_YEAR})\s*[-–]\s*")  # "Vol 1 - 1994 - Title"
 _ONLY_NUMBER = re.compile(rf"^(?:\d{{1,4}}|{_VOLUME_WORD}\s*\d+)$")
 _LEAD_NUMBER = re.compile(r"^\d{1,3}\s*[-–.]\s+(?=\S)")
+_LONG_DASH = re.compile(r"\s+[–—]\s+")
 _TITLE_BY = re.compile(r"^(?P<title>.+?)\s+by\s+(?P<author>[^\W\d_][\w.'’-]*(?:\s+[^\W\d_][\w.'’-]*){1,3})$")
 _HONORIFIC = re.compile(r"^(?:dr|prof|ks|sir|mr|mrs|ms)\.?\s+", re.I)
 
@@ -752,6 +753,7 @@ def _layout(root: Path, unit: Unit, people: Collection[str], tag_author: str) ->
     parts = list(rel.parts)
     if parts and parts[0].lower() in DUMP_FOLDERS and root.name.lower() not in DUMP_FOLDERS:
         parts = parts[1:]
+    parts = [p for p in parts[:-1] if not audio_names.is_shelf(p)] + parts[-1:]
     if not unit.is_folder and parts:
         last = Path(parts[-1]).stem
         parts = parts[:-1]
@@ -770,13 +772,19 @@ def _layout(root: Path, unit: Unit, people: Collection[str], tag_author: str) ->
 
 def _author_and_title(name: str, people: Collection[str], tag_author: str) -> tuple[str, str]:
     """(author, title) of a name without an author's folder above: "Author - Title", "Title by Author", "Title -
-    Author" when only the right side is a person, or is the author of the tags."""
+    Author" when only the right side is a person, or is the author of the tags. A long dash also joins a title and its
+    subtitle: it needs a person at one side."""
     from .authors import author_key
 
     sides = [x.strip() for x in name.split(" - ")]
     m = _TITLE_BY.match(name)
     if m and _names_person(m["author"], people) and not _names_person(sides[0], people):
         return m["author"], m["title"]
+    if len(sides) < 2 and (m := _LONG_DASH.search(name)):
+        left, right = name[:m.start()].strip(), name[m.end():].strip()
+        named = [(a, t) for a, t in ((left, right), (right, left))
+                 if _names_person(a, people) or tag_author and author_key(a) == author_key(tag_author)]
+        return named[0] if named else ("", name)
     if len(sides) < 2 or _ONLY_NUMBER.match(sides[0]):  # "03 - Title"
         return "", name
     left, right = (sides[0], " - ".join(sides[1:])), (sides[-1], " - ".join(sides[:-1]))
@@ -841,6 +849,8 @@ def _hints(root: Path, unit: Unit, people: Collection[str] = frozenset(), tag_au
         out.author = ""
     if not out.author:
         out.author, title = _author_and_title(title, people, tag_author)
+    if not out.year and (m := _LEAD_YEAR.match(title)):  # "Author - 1994 - Title"
+        out.year, title = int(m.group(1)), title[m.end():]
     out.title = title
     return out
 
@@ -866,7 +876,7 @@ def _same_file(track: AudioTrack | None, st: os.stat_result | None) -> bool:
 
 
 def _in_tag_order(unit: Unit, read: list[tuple]) -> list[tuple]:
-    """Tracks whose names carry no number, in the order of their disc and track tags when every one has its own."""
+    """Tracks whose names do not count, in the order of their disc and track tags when every one has its own."""
     keys = [(info.disc or 0, info.number) for _p, _st, _prev, info in read]
     if any(number is None for _disc, number in keys) or len(set(keys)) < len(keys):
         return read
@@ -876,12 +886,12 @@ def _in_tag_order(unit: Unit, read: list[tuple]) -> list[tuple]:
 def read_unit(unit: Unit, old: dict[str, AudioTrack]) -> ReadResult:
     """Tracks in order with durations and titles: a track whose size and date match ``old`` (by relative path) is
     not opened again and keeps its title. Tags and the embedded picture come from the first track. All of them are
-    opened when the order needs their track numbers (names without numbers, no playlist) or they are M4B files (each
+    opened when the order needs their track numbers (few names with a number, no playlist) or they are M4B files (each
     may have chapters). Tag texts in a wrong code page are put right, one audiobook at a time (``code_pages``)."""
     cover_pic = _cover_image(unit)
     ordered = ordered_tracks(unit)
     by_tags = len(ordered) > 1 and not unit.parts and not _playlist_rank(unit) \
-        and not any(re.search(r"\d", p.stem) for p, _ in ordered)
+        and 2 * sum(bool(re.search(r"\d", p.stem)) for p, _ in ordered) < len(ordered)
     chaptered = len(ordered) > 1 and not unit.parts and all(ext_of(p) in SINGLE_FILE_EXTS for p, _ in ordered)
     read: list[tuple[Path, os.stat_result, AudioTrack | None, TrackInfo | None]] = []
     for i, (p, st) in enumerate(ordered):
@@ -1003,7 +1013,7 @@ def real_description(text: str | None) -> bool:
 
 def _tag_author(tags: TrackInfo, h: Hints, people: Collection[str]) -> str:
     """The author the tags name: the album artist or the artist. When they differ (one is often the publisher or the
-    reader): the one the folder names, else the person."""
+    reader): the one the folder names, else the person, else the one that is no company."""
     from .authors import author_key
     from .dump_search import fold
 
@@ -1013,7 +1023,7 @@ def _tag_author(tags: TrackInfo, h: Hints, people: Collection[str]) -> str:
         return names[0] if names else ""
     same = next((n for n in names if h.author and author_key(n) == author_key(h.author)), None)
     person = next((n for n in names if any(_names_person(p, people) for p in re.split(r"\s*[,;&/]\s*", n))), None)
-    return same or person or names[0]
+    return same or person or next((n for n in names if not audio_names.is_company(n)), names[0])
 
 
 def _names_from(unit: Unit, root: Path, tags: TrackInfo, people: Collection[str], *, tags_first: bool) -> dict:
@@ -1065,8 +1075,8 @@ def apply_read(a: Audiobook, unit: Unit, root: Path, result: ReadResult, *, dump
     if not keep_names:
         keep = locked(a)
         names = _names_from(unit, root, result.tags, people, tags_first=dump if tags_first is None else tags_first)
-        if a.id is not None and not dump:
-            names["description"] = result.tags.comment or None  # a row read before keeps what its tags say
+        if a.id is not None and not dump and a.description:
+            names["description"] = result.tags.comment or None  # a row read before keeps showing what its tags say
         for name, value in names.items():
             if name not in keep:
                 setattr(a, name, value)

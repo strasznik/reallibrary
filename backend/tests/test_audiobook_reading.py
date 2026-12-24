@@ -71,6 +71,9 @@ def test_track_tags_order_names_without_numbers(book):
     discs = {"The Lock.mp3": {"disc": 1, "number": 2}, "A Letter.mp3": {"disc": 2, "number": 1},
              "Beacon.mp3": {"disc": 1, "number": 1}}
     assert _order(book("Discs", discs)) == ["Beacon.mp3", "The Lock.mp3", "A Letter.mp3"]
+    # a title with a digit among them is no count
+    titles = ["The Lock.mp3", "Room 12.mp3", "A Letter.mp3"]
+    assert _order(book("Digit", {n: {"number": i} for i, n in enumerate(titles, 1)})) == titles
     # the same number on every track, or one without: they say nothing
     assert _order(book("Same", {n: {"number": 1} for n in names})) == sorted(names)
     assert _order(book("Gap", {n: {"number": i or None} for i, n in enumerate(names)})) == sorted(names)
@@ -119,6 +122,15 @@ def test_a_playlist_in_an_old_code_page(book):
     ("Fantastyka/Jan Zagrodny/Cichy most", "Cichy most", "Jan Zagrodny", None, None),
     ("First Rule ({Terry Holt}) [2023]", "First Rule", "Terry Holt", None, 2023),
     ("Cichy most", "Cichy most", None, None, None),
+    ("Terry Holt - 1994 - First Rule", "First Rule", "Terry Holt", None, 1994),
+    ("Terry Holt - 1984", "1984", "Terry Holt", None, None),
+    # a long dash: only beside a person, titles have it too
+    ("Jan Zagrodny \u2013 Cichy most", "Cichy most", "Jan Zagrodny", None, None),
+    ("Cichy most \u2013 Jan Zagrodny", "Cichy most", "Jan Zagrodny", None, None),
+    ("Quiet Power \u2013 A Short History", "Quiet Power \u2013 A Short History", None, None, None),
+    # a folder that only holds audiobooks is no author
+    ("Audiobooki PL/Jan Zagrodny - Cichy most", "Cichy most", "Jan Zagrodny", None, None),
+    ("Audiobooks/Terry Holt/First Rule", "First Rule", "Terry Holt", None, None),
     # a series folder is no author whose name the title may lose
     ("Harbour Tales/Harbour Tales - Tom IV - Winter Ferry", "Harbour Tales - Tom IV - Winter Ferry", "Harbour Tales", None,
      None),
@@ -133,6 +145,12 @@ def test_the_author_may_stand_on_either_side(book):
     assert (a.title, a.author) == ("Winter Ferry", "Zed Quillwright")
     a = book("Night Train - Zorro Quax", artist="Zorro Quax")  # nobody knows him, the tags do
     assert (a.title, a.author) == ("Night Train", "Zorro Quax")
+
+
+def test_a_publisher_beside_an_author_nobody_knows(book):
+    a = book("dl_77", album="Winter Ferry", artist="Zed Quillwright", album_artist="Northwind Audio Publishing")
+    assert (a.title, a.author) == ("Winter Ferry", "Zed Quillwright")
+    assert book("dl_78", album="Winter Ferry", artist="Northwind Audio").author == "Northwind Audio"  # nothing better
 
 
 @pytest.mark.parametrize("tags, title, author", [

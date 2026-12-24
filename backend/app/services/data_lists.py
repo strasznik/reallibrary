@@ -70,8 +70,8 @@ SPECS: dict[str, Spec] = {
     # the names of audiobook and podcast files (services/audio_names.py, services/podcast_names.py)
     "audio_words": Spec("audio_words.json", None, "lower", "groups", (
         "disc", "part", "of", "chapter", "front_track", "back_track", "reader", "reader_nobody", "reader_cast",
-        "audiobook", "edition_note", "nobody", "speech_synthesis", "no_title", "front_cover", "back_cover", "episode",
-        "season", "bonus_episode", "first_episode")),
+        "audiobook", "edition_note", "nobody", "company", "speech_synthesis", "no_title", "front_cover", "back_cover",
+        "episode", "season", "bonus_episode", "first_episode")),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")

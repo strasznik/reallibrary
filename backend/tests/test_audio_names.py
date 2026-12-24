@@ -58,6 +58,9 @@ def test_a_title_without_its_disc():
     (["01 - Rozdział 1", "02 - Rozdział 2", "03 - Posłowie"], True),
     (["Winter Ferry cz. I", "Winter Ferry cz. II"], True),
     (["Winter Ferry [B01], Part 1", "Winter Ferry [B01], Part 2"], True),
+    (["01 Winter Ferry - Opening Credits", "02 Winter Ferry - Prologue", "03 Winter Ferry - Chapter 1"], True),
+    (["01 Harbour Tales - Winter Ferry", "02 Harbour Tales - Night Train"], False),
+    (["1. Harbour Tales 1", "2. Harbour Tales 2"], False),
     (["Winter Ferry", "Night Train"], False),
     (["Harbour Tales 1 - Winter Ferry", "Harbour Tales 2 - Night Train"], False),
     (["Harbour Tales 1", "Harbour Tales 2"], False),
@@ -137,6 +140,8 @@ def test_the_numbers_a_run_of_tracks_leaves_out(paths, gone):
     ("Winter Ferry (czyta zespół lektorów)", "zespół lektorów", "Winter Ferry"),
     ("Winter Ferry (read by the author)", "", "Winter Ferry"),
     ("Winter Ferry (audiobook) czyta Jan", "Jan", "Winter Ferry"),
+    ("Тихий мост (чит. Олег Голос)", "Олег Голос", "Тихий мост"),
+    ("Tysta hamnen (uppläsare Nils Röst)", "Nils Röst", "Tysta hamnen"),
     # titles that only look like a note
     ("Dziewczyna, która czyta w metrze", "", "Dziewczyna, która czyta w metrze"),
     ("The Lektor Affair", "", "The Lektor Affair"),
@@ -192,6 +197,19 @@ def test_the_reader_in_a_comment_tag():
 def test_tag_values_that_name_somebody_or_something(value, person, title):
     assert names.is_person(value) is person
     assert names.is_title(value) is title
+
+
+@pytest.mark.parametrize("folder, shelf", [
+    ("Audiobooks", True), ("Audiobooki PL", True), ("Moje_audiobooki", True), ("Hörbücher (Deutsch)", True),
+    ("Nora Vale", False), ("Nora Vale Audiobooks", False), ("Audio", False), ("Books", False), ("", False),
+])
+def test_a_folder_that_only_holds_audiobooks(folder, shelf):
+    assert names.is_shelf(folder) is shelf
+
+
+def test_companies_among_the_tags():
+    assert all(map(names.is_company, ("Northwind Audio Publishing", "Wydawnictwo Port", "Hafen Verlag", "Harbour Studios")))
+    assert not any(map(names.is_company, ("Nora Vale", "Audiard", "Pressman", "Studiow", "")))
 
 
 def test_a_damaged_tag_costs_no_time():

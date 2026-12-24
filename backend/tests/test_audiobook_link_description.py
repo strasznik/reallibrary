@@ -79,4 +79,9 @@ def test_an_audiobook_read_before_keeps_what_its_tags_say(libs):  # noqa: F811
         st = track.stat()
         os.utime(track, (st.st_atime, st.st_mtime - 100))
         _scan(db, lib)
-        assert _row(db, folder).description == "https://example.org/zz-kept-book/"
+        a = _row(db, folder)
+        assert a.description == "https://example.org/zz-kept-book/"
+        a.description = None  # taken away in the corrections review: a scan does not bring the note back
+        os.utime(track, (st.st_atime, st.st_mtime - 200))
+        _scan(db, lib)
+        assert _row(db, folder).description is None

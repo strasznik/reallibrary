@@ -7,8 +7,10 @@ Pure functions over texts and listings: no database, no file read. The words of 
 * files: ``pieces_of_one`` ("X - Part 1", "X (2 of 3)", "01 - Chapter 1": one book cut into M4B files), ``one_format``
   (the same track as MP3 and OGG), ``whole_books`` (an author's folder of books, one file each), ``numbered``,
   ``place`` (prologue first, credits last, "IX" as a number), ``missing_numbers`` (what a run of tracks leaves out);
-* names: ``narrator`` (the reader and the name without the note), ``clean`` (a name as a title), ``narrator_in_comment``;
-* tag values: ``is_title`` and ``is_person`` (not "Unknown Artist", "Track 1", a web address, a speech synthesiser);
+* names: ``narrator`` (the reader and the name without the note), ``clean`` (a name as a title), ``narrator_in_comment``,
+  ``is_shelf`` ("Audiobooki PL" is no author);
+* tag values: ``is_title`` and ``is_person`` (not "Unknown Artist", "Track 1", a web address, a speech synthesiser),
+  ``is_company``;
 * pictures: ``cover_rank`` (which picture of a folder is the front cover).
 
 Names are cut to ``MAX_NAME`` characters first, so a damaged tag cannot make a pattern run for minutes.
@@ -111,6 +113,7 @@ def tail_disc(name: str) -> int | None:
 _PIECE = re.compile(rf"(?:\d{{1,4}}[\s\-–._)]*)?(?:{words('chapter', 'part', 'disc', 'front_track', 'back_track')})"
                     rf"{_AFTER}[\s\d.\-–:_]*", re.I)
 _PIECE_ENDS = re.compile(rf"(?:\d{{1,4}}[\s\-–._)]*)?(?:{words('front_track', 'back_track')}){_AFTER}", re.I)
+_LEAD_NUMBER = re.compile(r"\d{1,4}[\s\-–._)]+(?=\S)")
 _N_OF_M = re.compile(rf"[\s(\[]*\d{{1,3}}\s*(?:{words('of')}|/|-)\s*\d{{1,3}}[\s)\]]*", re.I)
 _LEAD_MARK = re.compile(rf"(?:[\s\-–(.]*{_BEFORE}(?:{words('chapter', 'part', 'disc')}|\d+))+[\s\-–(.]*$", re.I)
 _BITRATE = re.compile(r"[\s_.-]*(?:\d{2,3}\s*kbp?s?|vbr|hq|lq)$", re.I)
@@ -138,10 +141,12 @@ def is_piece(stem: str) -> bool:
 
 def pieces_of_one(stems: Sequence[str]) -> bool:
     """File names that say they are the pieces of ONE book: the same words, then a part or chapter mark each ("X -
-    Part 1", "X (2 of 3)", "X - 01 - Chapter 1", "01 - Chapter 1", "Opening Credits"). "Series 1 - Title" is not."""
+    Part 1", "X (2 of 3)", "X - 01 - Chapter 1", "01 X - Epilogue", "Opening Credits"). "Series 1 - Title" is not."""
     names = [text_of(re.sub(r"\[[^\]]*\]", " ", s[:MAX_NAME])) for s in stems]
     if len(names) < 2:
         return False
+    if all(map(_LEAD_NUMBER.match, names)):
+        names = [_LEAD_NUMBER.sub("", name) for name in names]
     lead = len(_common_lead(names))
     rests = [name[lead:].strip() for name in names]
     if all(_N_OF_M.fullmatch(r) for r in rests):
@@ -257,6 +262,7 @@ _CAST = re.compile(rf"(?:{words('reader_cast')}){_AFTER}", re.I)
 _NOBODY_READS = re.compile(rf"(?:{words('reader_nobody')}){_AFTER}", re.I)
 
 _AUDIOBOOK = words("audiobook")
+_SHELF = re.compile(rf"{_BEFORE}(?:{_AUDIOBOOK}){_AFTER}", re.I)
 _LANGUAGE = r"(?:pl|po\s+polsku|polski)"
 _NOTE = re.compile(rf"[(\[][^()\[\]]*?{_BEFORE}(?:{words('audiobook', 'edition_note', 'reader')}|\d{{2,3}}\s*kbp?s)"
                    rf"{_AFTER}[^()\[\]]*[)\]]", re.I)
@@ -304,6 +310,12 @@ def narrator_in_comment(comment: str | None) -> str:
     return ""
 
 
+def is_shelf(folder: str) -> bool:
+    """A folder that only holds audiobooks and names no author: "Audiobooks", "Audiobooki PL", "Moje audiobooki"."""
+    rest, found = _SHELF.subn(" ", text_of(folder))
+    return bool(found) and len(re.findall(r"\w+", rest)) <= 1
+
+
 def clean(name: str) -> str:
     """A folder, file or album name as a title: no "(audiobook)", "[MP3 128]", "(czyta X)", "Audiobook - ",
     "(Unabridged)", no underscores. Never empty when the name was not."""
@@ -324,6 +336,7 @@ def clean(name: str) -> str:
 _ADDRESS = re.compile(r"https?://|www\.|@|[\w-]{2}\.(?:com|org|net|info|io|pl|de|ru|eu|to|me)(?![\w.])", re.I)
 _BRACKETED = re.compile(r"[\[({<].*[\])}>]")
 _SYNTHESIS = re.compile(rf"{_BEFORE}(?:{words('speech_synthesis')}){_AFTER}", re.I)
+_COMPANY = re.compile(rf"{_BEFORE}(?:{words('company')}){_AFTER}", re.I)
 _ONLY_A_MARK = re.compile(rf"(?:(?:{words('disc', 'part', 'chapter')})[\s.]*\d*|\d{{1,3}})", re.I)
 
 
@@ -334,6 +347,11 @@ def is_person(name: str | None) -> bool:
     if not re.search(r"[^\W\d_]", name) or _BRACKETED.fullmatch(name):
         return False
     return not (fold(name) in _folded("nobody", "audiobook") or _ADDRESS.search(name) or _SYNTHESIS.search(name))
+
+
+def is_company(name: str) -> bool:
+    """A tag with a word of publishers and studios ("Northwind Audio Publishing")."""
+    return bool(_COMPANY.search(text_of(name)))
 
 
 def is_title(title: str | None) -> bool:
