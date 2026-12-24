@@ -11,7 +11,8 @@ from sqlalchemy import Boolean, Float, Integer, delete, select
 from app.db import session_scope
 from app.models import (LIST_SERIES, Comic, Favorite, Library, OwnPlace, Publisher, QueueItem, Series, SeriesFix,
                         TrashItem, User, VariantCover, utcnow)
-from app.services import book_titles, correction_writes, queue, series_merge, series_report, series_row, trash
+from app.services import (book_titles, correction_writes, queue, series_merge, series_report, series_row, series_rules,
+                          trash)
 from app.services.library import assign_series
 from tests.test_file_safety_0_26 import _books_lib
 from tests.test_one_run_one_series import _groups, _pieces
@@ -87,6 +88,7 @@ def test_the_undo_of_a_correction_brings_back_the_series_it_emptied(libs, kind):
             Library.kind == "comic", Library.is_dump.is_(False)))
         comic, other = _filed(db, library, "Whole harbour", "Whole old line"), _filed(db, library, "Whole b", "Whole new line")
         before, sid = _fill(db, comic.series, comic), comic.series_id
+        comic.year, comic.publisher_name, other.series.year = 2014, "Example House", 2016
         if kind == "book":  # a series the user named or dated keeps its books against a new book name
             for name in ("name_locked", "name_locked_by", "year_locked", "year_locked_by"):
                 before[name] = None if name.endswith("by") else False
@@ -100,10 +102,35 @@ def test_the_undo_of_a_correction_brings_back_the_series_it_emptied(libs, kind):
         old, new = {"series_name": "Whole old line"}, {"series_name": "Whole new line"}
         kept, _ = correction_writes.apply(db, "comic", comic, new, by=None)
         assert db.get(Series, sid) is None and comic.series_id == other.series_id == notes.entity_id
+        assert (other.series.year, other.series.publisher.name) == (2014, "Example House")  # the smaller year, the publisher
         correction_writes.undo(db, "comic", comic, old, json.loads(json.dumps(kept)), by=None)
         db.expire_all()
         assert (comic.series_id, comic.series_name) == (sid, "Whole old line") and _row(db, sid) == before
         assert _lists(db, Favorite, user) == _lists(db, QueueItem, user) == [sid] and notes.entity_id == sid
+        assert (other.series.year, other.series.publisher_id) == (2016, None)
+        db.rollback()
+
+
+@pytest.mark.parametrize("kind", ["comic", "book"])
+@pytest.mark.parametrize("since,year", [("nothing", 2016), ("another year", 2009), ("the user's year", 2014)])
+def test_a_series_that_changed_since_keeps_its_year(libs, kind, since, year):  # noqa: F811
+    """The item leaves others behind in its old series, so only the series it went to has something to take back."""
+    with session_scope() as db:
+        library = _books_lib(db, libs) if kind == "book" else db.scalar(select(Library).where(
+            Library.kind == "comic", Library.is_dump.is_(False)))
+        comic, stays, other = (_filed(db, library, f"Whole {n}", line) for n, line in (
+            ("a", "Whole old line"), ("b", "Whole old line"), ("c", "Whole new line")))
+        comic.year, other.series.year = 2014, 2016
+        kept, _ = correction_writes.apply(db, "comic", comic, {"series_name": "Whole new line"}, by=None)
+        assert other.series.year == 2014
+        if since == "another year":
+            other.series.year = 2009
+        elif since == "the user's year":
+            series_rules.lock_year(other.series, 2014, series_rules.OWNER)
+        correction_writes.undo(db, "comic", comic, {"series_name": "Whole old line"}, json.loads(json.dumps(kept)), by=None)
+        assert other.series.year == year
+        if since != "the user's year":  # a series the user dated keeps its books against a new book name
+            assert comic.series_id == stays.series_id != other.series_id
         db.rollback()
 
 

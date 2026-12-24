@@ -176,10 +176,11 @@ def _apply_comic(db: Session, comic: Comic, new: dict, by: str | None) -> tuple[
     _set(comic, new)
     _derive(comic, new)
     if moves:
-        _file(db, comic)
+        given = _file(db, comic)
         if left is not None and left["id"] != comic.series_id:
             kept["series"] = left
             kept["filed"] = comic.series_id
+            kept["given"] = given
     follow = {name: [value, getattr(comic, name)] for name, value in before.items()
               if name not in new and getattr(comic, name) != value}
     if follow:
@@ -200,6 +201,7 @@ def _undo_comic(db: Session, comic: Comic, old: dict, kept: dict, by: str | None
         if getattr(comic, name) == after:
             setattr(comic, name, value)
     if moves:
+        series_row.take_back(db, kept.get("filed"), kept.get("given") or {})
         _back(db, comic, kept)
     return touched
 
@@ -242,12 +244,13 @@ def _rename_book(db: Session, comic: Comic, new: dict, by: str | None):
                                           "edition": new.get("edition"), "source": "correction"}, by=by, sidecar=False)
 
 
-def _file(db: Session, comic: Comic) -> None:
+def _file(db: Session, comic: Comic) -> dict:
     from .library import assign_series, cleanup_empty_series
 
-    assign_series(db, comic, comic.library, manual=True)
+    given = assign_series(db, comic, comic.library, manual=True)
     db.flush()
     cleanup_empty_series(db)
+    return given
 
 
 def _back(db: Session, comic: Comic, kept: dict) -> None:

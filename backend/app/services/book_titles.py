@@ -810,9 +810,11 @@ def rename(db: Session, comic: Comic, new: dict, *, by: str | None, owner: bool 
             series.name, series.key = new["series"][:255], key
             row.new_series_key = key
         else:
-            if series is not None and not own:  # the series is left empty and goes: what it held, for the undo
-                row.old_series_json = json.dumps(series_row.whole(db, series), ensure_ascii=False)
-            assign_series(db, comic, comic.library)
+            # a series left empty goes: what it held, for the undo
+            left = series_row.whole(db, series) if series is not None and not own else {}
+            if given := assign_series(db, comic, comic.library):
+                left[series_row.GIVEN] = [comic.series_id, given]
+            row.old_series_json = json.dumps(left, ensure_ascii=False) if left else None
             db.flush()
             cleanup_empty_series(db)
     row.others_json = json.dumps(_others_follow(db, comic, row, new.get("edition")), ensure_ascii=False)
@@ -853,6 +855,8 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
         comic.number, comic.number_value = row.old_number, row.old_number_value
         comic.number_kind = row.old_number_kind or ("issue" if row.old_number else "none")
     if row.old_series_name != comic.series_name:
+        left = json.loads(row.old_series_json or "{}")
+        series_row.take_back(db, *left.get(series_row.GIVEN, (None, {})))
         comic.series_name = row.old_series_name
         series = db.get(Series, comic.series_id) if comic.series_id else None
         free = row.old_series_key and db.scalar(
@@ -861,8 +865,7 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
         if series is not None and row.new_series_key and series.key == row.new_series_key and free \
                 and not _live_others(db, series.id, comic.id):
             series.name, series.key = row.old_series_row_name, row.old_series_key
-        elif (left := json.loads(row.old_series_json or "{}")).get("library_id") == comic.library_id \
-                and comic.book_id is None:
+        elif left.get("library_id") == comic.library_id and comic.book_id is None:
             comic.series_id = series_row.bring_back(db, left, comic.series_id).id
             db.flush()
             cleanup_empty_series(db)

@@ -12,12 +12,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Comic, Publisher, Series
+from . import series_rules
 from .series_ids import free_id
 
 _COLUMNS = {c.name: c.key for c in Series.__table__.columns if c.name != "id"}
 # a reference whose target went meanwhile is empty (the database refuses it, or the id is another thing's now)
 _REFERENCES = {"publisher_id": Publisher, "cover_comic_id": Comic}
 _NOTES = "_notes"  # in a ``whole`` row: the folder of the user's notes about the series
+GIVEN = "_given"  # beside such a row: [the series the item went to, what that one got from it (``assign_series``)]
 
 
 def values(series: Series) -> dict:
@@ -60,3 +62,12 @@ def bring_back(db: Session, row: dict, went_to: int | None) -> Series:
         if went_to and row[_NOTES] and own_files.place_path(db, own_files.KIND_SERIES, went_to) == row[_NOTES]:
             own_files.rehome(db, own_files.KIND_SERIES, went_to, series.id)
     return series
+
+
+def take_back(db: Session, series_id: int | None, given: dict) -> None:
+    """The item leaves the series ``series_id`` again: its year and publisher from before, where they are still the ones
+    the item gave (``library.assign_series``) and nobody locked the year."""
+    series = db.get(Series, series_id) if series_id else None
+    for name, (before, after) in given.items() if series is not None else ():
+        if getattr(series, name) == after and (name != "year" or series_rules.year_free(series)):
+            setattr(series, name, before)
