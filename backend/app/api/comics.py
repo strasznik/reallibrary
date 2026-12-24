@@ -757,7 +757,9 @@ class ComicEdit(BaseModel):
     format: str | None = None
     summary: str | None = None
     reading_direction: str | None = None
-    tags: list[str] | None = None
+    tags: list[str] | None = None  # the user's tags as a whole (the editor's field)
+    add_tags: list[str] | None = None  # one tag typed or taken away on the page: the others stay as they are now
+    remove_tags: list[str] | None = None
     genres: list[str] | None = None  # 1.3: replaces the item's genres (kind "genre"), locked as the user's
     collected: list[str] | None = None  # free-text labels, e.g. "Saga #1-6"
     library_id: DbId | None = None  # move the file (and its sidecar) into another regular library
@@ -937,6 +939,14 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
         comic.tags = [t for t in comic.tags if t.kind != "tag"]
         set_tags(db, comic, {"tag": [t for t in data["tags"] or [] if t.strip()]}, manual=True, applied=applied)
         lock(comic, "default_tags")  # the user reviewed their tags: a removed default tag is not added back
+    if gone := {t.strip().lower() for t in data.get("remove_tags") or [] if t.strip()}:
+        comic.tags = [t for t in comic.tags if not (t.kind == "tag" and t.name.lower() in gone)]
+        lock(comic, "default_tags")
+    if added := [t.strip() for t in data.get("add_tags") or [] if t.strip()]:
+        from ..services.tag_merge import add_tag
+
+        for name in added:
+            add_tag(db, comic, "tag", name, applied=applied, same_kind=True)
     if "genres" in data:
         # 1.3: the genres (kind "genre": a book's subjects, ComicInfo.xml's and ComicVine's genres) are the user's
         # from now on: ComicVine, ComicInfo.xml, the AI and the catalogues add none to this comic again
