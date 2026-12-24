@@ -601,6 +601,8 @@ class OwnPlace(Base):
     # 0.90: folders of other entities' notes re-homed here (a series merge meeting a series that has notes too):
     # joined into this place by the next ``settle`` (a JSON list of paths; None = nothing waits)
     pending_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # an orphan's entity as it was: {"name", "path": its file or folder (a series: its first file)}
+    gone_json: Mapped[str | None] = mapped_column(Text)
 
 
 class VariantCover(Base):
@@ -762,17 +764,16 @@ def _keep_series_keys(session, _context, _instances) -> None:
 event.listen(Session, "before_flush", _keep_series_keys)
 
 
-def _own_places_orphan(session, _context, _instances) -> None:
-    """0.90: a comic / series / video course / article / Watch later row deleted (or the library whose rows the
-    database deletes with it) orphans its own-notes place (services/own_files.py): ids come back, a new row must not
-    find the old notes."""
+def _let_go(session, _context, _instances) -> None:
+    """Rows being deleted (or the library whose rows the database deletes with it) let go of what is kept under their
+    ids elsewhere (services/left_behind.py): ids come back, a new row must not find the old one's notes and files."""
     if session.deleted:
-        gone = [o for o in session.deleted
-                if isinstance(o, (Comic, Series, VideoCourse, Article, WatchVideo, Library))]
+        gone = [o for o in session.deleted if isinstance(o, (Comic, Series, VideoCourse, Article, WatchVideo, Audiobook,
+                                                             Podcast, Library))]
         if gone:
-            from .services.own_files import orphan_entities
+            from .services.left_behind import let_go
 
-            orphan_entities(session, gone)
+            let_go(session, gone)
 
 
 def _own_series_moved(target, value, oldvalue, _initiator):
@@ -787,7 +788,7 @@ def _own_series_moved(target, value, oldvalue, _initiator):
     return value
 
 
-event.listen(Session, "before_flush", _own_places_orphan)
+event.listen(Session, "before_flush", _let_go)
 
 
 class DumpAction(Base):

@@ -225,7 +225,7 @@ def test_loose_video_course_keeps_notes_in_the_data_folder(libs):  # noqa: F811
     admin = _admin()
     assert _note(admin, "video", cid, "loose", "").status_code == 200
     with session_scope() as db:
-        root = own_files.video_root(db.get(VideoCourse, cid))
+        root = own_files.computed_root(db, "video", db.get(VideoCourse, cid))
     assert "Moje" not in str(root) and (root / "Notatka.md").read_text(encoding="utf-8") == "loose"
     assert not (Path(video).parent / "Moje").exists()
 

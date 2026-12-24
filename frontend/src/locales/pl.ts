@@ -512,8 +512,8 @@ export const pl: Record<string, string> = {
   "Library added — scanning": "Dodano bibliotekę — skanuję",
   Trash: "Kosz",
   "Remove library “{name}”?": "Usunąć bibliotekę „{name}”?",
-  "The library disappears from the app together with reading progress of its comics. Files on disk are NOT deleted.":
-    "Biblioteka zniknie z aplikacji razem z postępem czytania jej komiksów. Pliki na dysku NIE są usuwane.",
+  "The library disappears from the app together with the reading progress of its comics and with their variant covers: the images stay on disk, but a library added again does not show them. Your notes are kept and return to their items when you add the folder again. Files on disk are NOT deleted.":
+    "Biblioteka zniknie z aplikacji razem z postępem czytania jej komiksów i z ich okładkami wariantowymi: obrazki zostają na dysku, ale po ponownym dodaniu biblioteki nie będą widoczne. Twoje notatki zostają i wracają do swoich pozycji, gdy dodasz ten folder jeszcze raz. Pliki na dysku NIE są usuwane.",
   "Remove from app": "Usuń z aplikacji",
   "Manga: right-to-left reading": "Manga: czytanie od prawej do lewej",
   "folder does not exist": "folder nie istnieje",
@@ -4044,6 +4044,19 @@ export const pl: Record<string, string> = {
   "File: {name}": "Plik: {name}",
   "Only the title in the app changes: the file keeps its name, and a rescan keeps your title.":
     "Zmienia się tylko tytuł w aplikacji: plik zachowuje nazwę, a ponowne skanowanie zachowuje Twój tytuł.",
+  "Notes of removed items": "Notatki usuniętych pozycji",
+  "Notes that a removed library left behind and that show on another item, which has the old one's number now. Corrected, they are notes without an entry: a scan returns them to the item they lie beside, or you attach them on the “My notes” page. Their files stay.":
+    "Notatki, które zostały po usuniętej bibliotece i widać je przy innej pozycji, bo ma teraz numer tamtej. Po poprawce są notatkami bez pozycji: skan oddaje je pozycji, obok której leżą, albo przypisujesz je na stronie „Moje notatki”. Pliki notatek zostają.",
+  "The notes are older than the item: it was given the number of a removed one":
+    "Notatki są starsze niż ta pozycja: dostała numer po usuniętej",
+  "The notes have another entry now": "Notatki mają już inną pozycję",
+  "Variant covers of removed items": "Okładki wariantowe usuniętych serii",
+  "Variant covers that a removed library left behind and that show on another series, which has the old one's number now, while their images lie in the folder of the right one. Corrected, they show on that series. The images stay.":
+    "Okładki wariantowe, które zostały po usuniętej bibliotece i widać je przy innej serii, bo ma teraz numer tamtej, a obrazki leżą w folderze właściwej. Po poprawce widać je przy właściwej serii. Obrazki zostają na miejscu.",
+  "The images are older than this series and lie in the folder of another one:":
+    "Obrazki są starsze niż ta seria i leżą w folderze innej:",
+  "The images are no longer in the folder of exactly one other series": "Obrazki nie leżą już w folderze dokładnie jednej innej serii",
+  "The images were moved or deleted since": "Obrazki zostały w międzyczasie przeniesione albo usunięte",
   "Video course titles and authors": "Tytuły i autorzy kursów wideo",
   "Titles and authors read by older rules: a course platform stored as the title, a resolution or a YouTube id left in it, a folder's name read wrongly. Folders and files keep their names.":
     "Tytuły i autorzy odczytani starszymi regułami: platforma kursów zapisana jako tytuł, rozdzielczość albo identyfikator YouTube w tytule, źle odczytana nazwa folderu. Foldery i pliki zachowują nazwy.",

@@ -244,7 +244,7 @@ The rows ARE the durable state: committed per file, so a stop, a crash, a full d
 uses too; a new column that stores a library path must be added to `PATH_COLUMNS` or `JSON_COLUMNS`):
 `libraries.path`, `comics.path`, `comics.unpack_note` (the folder a Dump ZIP was unpacked into), `audiobooks.path`,
 `video_courses.path`, `podcasts.path`, `variant_covers.path`, `own_places.path`, `trash_items.original_path`, `trash_items.trash_path`,
-`organize_items.dest_path`; inside JSON: `own_places.pending_json`, `trash_items.snapshot_json` (a trashed lesson's
+`organize_items.dest_path`; inside JSON: `own_places.pending_json` and `gone_json`, `trash_items.snapshot_json` (a trashed lesson's
 `folder`), `dump_actions.payload_json` (a stored Dump edit's file stamp), `jobs.params_json` of every job (an interrupted,
 stopped or failed one may be resumed or retried with its parameters, e.g. `scan_paths`), and every value of the
 `settings` table; dictionary keys are rewritten too (`_unzip_depth` is keyed by path). Relative paths (`audio_tracks.rel_path`,

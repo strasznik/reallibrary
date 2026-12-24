@@ -403,7 +403,9 @@ These are the rules the app is built around. A change that breaks one needs a ve
   explains the actions such a library does not have. "Remove" there hides the item (`TrashItem.hidden`: restore only,
   never deleted for good or emptied; `trash._hide`, `services/hidden_media.py`); notes, subtitles, found audiobook
   covers, variant covers and extracted podcast audio live in the data folder (`own/<kind>-<id>/`,
-  `extras/<kind>-<id>/`). Metadata there follows tags and file names before folder hints (no publisher from a folder;
+  `extras/<kind>-<id>/`). The database gives a freed id again: whatever is kept under an id without a foreign key (these
+  folders, `own_places`, `variant_covers`, the comics of reading plans) is let go with its row by `services/left_behind.py`,
+  also when a library is removed; a new one goes there too. Metadata there follows tags and file names before folder hints (no publisher from a folder;
   audiobooks tags first), and folders named like the app's own ("My notes", "Variant covers") are the user's content.
   `tests/test_in_place.py` proves it on a read-only and on a writable tree (the listing with nanosecond mtimes must
   not change): keep it passing and extend it with every new writer.

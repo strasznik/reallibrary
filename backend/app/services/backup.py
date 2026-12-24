@@ -239,3 +239,7 @@ def restore_backup(path: Path) -> None:
     with session_scope() as db:
         install_language.resolve(db, setup_state.pending())
     data_lists.invalidate()
+    from . import left_behind
+
+    with session_scope() as db:  # what was kept for items the backup does not know yet
+        left_behind.settle_up(db)

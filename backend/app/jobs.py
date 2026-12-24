@@ -2195,6 +2195,9 @@ def _scan(ctx: JobContext, params: dict) -> str:
         # than its series' is shown by "Split by runs" (hint ``mixed_runs``) and moved by the user
         _backfill_series_years(db)
         cleanup_empty_series(db)
+        from .services.own_files import take_back
+
+        take_back(db)  # the notes of a library that was removed and added again
         settings_store.set_setting(db, "last_scan_at", utcnow().isoformat())
         db.commit()
         ctx.update(progress=len(libraries))

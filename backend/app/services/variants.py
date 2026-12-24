@@ -28,7 +28,7 @@ from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
@@ -464,6 +464,40 @@ def rehome(db: Session) -> int:
     if changed:
         db.flush()
     return changed
+
+
+# --- the series are gone ----------------------------------------------------------------------------------------
+
+def library_gone(db: Session, library_id: int) -> None:
+    """The library is being removed (``left_behind.let_go``): its series' variant covers are forgotten, the images
+    stay where they are. Series ids come back: a row that stayed would show, and move, the image on another series."""
+    _forget_covers(db, VariantCover.series_id.in_(select(Series.id).where(Series.library_id == library_id)))
+
+
+def drop_strays(db: Session) -> int:
+    """The same for covers whose series is gone already (``left_behind.settle_up``). Returns how many."""
+    n = _forget_covers(db, VariantCover.series_id != NO_SERIES, VariantCover.series_id.not_in(select(Series.id)))
+    db.execute(update(VariantCover).where(VariantCover.comic_id.not_in(select(Comic.id))).values(comic_id=None))
+    return n
+
+
+NO_SERIES = 0  # a cover in the trash whose series went with its library: never the next series of the id
+
+
+def _forget_covers(db: Session, *where) -> int:
+    rows = list(db.scalars(select(VariantCover).where(*where)))
+    for v in rows:
+        if v.trashed:  # the trash still holds the image; restoring says that its series is gone
+            v.series_id, v.comic_id = NO_SERIES, None
+        else:
+            drop_thumbs(v.id)
+            db.delete(v)
+    return len(rows)
+
+
+def any_below(db: Session, folder: Path) -> bool:
+    return db.scalar(select(VariantCover.id).where(VariantCover.path.startswith(f"{folder}/", autoescape=True))
+                     .limit(1)) is not None
 
 
 # --- trash -----------------------------------------------------------------------------------------------------

@@ -226,7 +226,7 @@ function Libraries() {
       {removing && (
         <Confirm
           title={t("Remove library “{name}”?", { name: removing.name })}
-          text={t("The library disappears from the app together with reading progress of its comics. Files on disk are NOT deleted.")}
+          text={t("The library disappears from the app together with the reading progress of its comics and with their variant covers: the images stay on disk, but a library added again does not show them. Your notes are kept and return to their items when you add the folder again. Files on disk are NOT deleted.")}
           confirmLabel="Remove from app"
           danger
           onConfirm={() => run(() => api.del(`/admin/libraries/${removing.id}`), t("Removed"))}
