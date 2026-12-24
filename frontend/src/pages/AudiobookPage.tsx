@@ -99,6 +99,13 @@ export default function AudiobookPage() {
               {t("Empty files were left out (a copy that never finished?): {names}", { names: book.skipped_tracks.join(", ") })}
             </div>
           )}
+          {!!book.missing_numbers?.length && (
+            <div className="alert" data-testid="missing-numbers">
+              {t("Track numbers with no file (a copy that lost some?): {numbers}", {
+                numbers: book.missing_numbers.map((m) => (m.folder ? `${m.folder}: ` : "") + m.numbers.join(", ")).join("; "),
+              })}
+            </div>
+          )}
           <AudiobookPlayer key={`${book.id}-${book.stamp}-${playStored}`} book={book} stored={playStored} chapters={chapters}
                            seekTo={seekTo} onSeekDone={seekDone} />
           <Actions book={book} stored={stored ?? null} outdated={copy === "outdated"} onStored={reload} online={online} />

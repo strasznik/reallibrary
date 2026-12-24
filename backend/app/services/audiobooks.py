@@ -4,11 +4,19 @@ players (M3U of signed stream addresses) and the browser's offline copy.
 An audiobook is one row of ``audiobooks`` (never ``comics``: the comic scanner, its ~40 job types, Dump frames,
 duplicate hashing and the folder tidy-up never see a folder of tracks):
 
-* a FOLDER of tracks (MP3/M4A/M4B/OGG/Opus/FLAC/...): playing order = an M3U/M3U8 playlist inside, else the natural
-  order of the file names; "CD1"/"Disc 2"/"Part 3" subfolders join their parent; the cover is a picture in the
-  folder (cover/folder/front.jpg, else the only or largest picture), else the first track's embedded picture;
-* a SINGLE FILE: an M4B (chapters read from the file), or any audio file lying loose at the top of the library or
-  of Dump/Audiobooks, or a folder holding only M4B files (each is its own book).
+* a FOLDER of tracks (MP3/M4A/M4B/OGG/Opus/FLAC/...). Disc folders ("CD1", "Disc 2 of 3", "cz. II", "<Title> CD1")
+  join their parent, in the order of their numbers. Playing order (``ordered_tracks``) = an M3U/M3U8 playlist inside,
+  unless it leaves tracks out that count themselves; else the names: numbers, roman numbers, a prologue first and an
+  epilogue last; names that mostly carry no number follow the tags' track numbers when every track has its own. The
+  cover is the picture that reads as the front (``audio_names.cover_rank``), else the first track's embedded picture;
+* a SINGLE FILE: an M4B (chapters read from the file, else from a ``.cue`` sheet next to it), or any audio file lying
+  loose at the top of the library or of Dump/Audiobooks, or each file of a folder of M4B files that are not the
+  chapters or parts of one book.
+
+What the names of files and folders say is read in ``audio_names``. An audiobook that has a row is never joined to
+another or taken apart by those rules, wherever its folder is moved (``audiobook_known``): its id, the listeners'
+positions, the links and the edits stay. Title and author come from the layout, the names and the tags together
+(``_names_from``); a row whose first file did not change keeps the names an earlier version read.
 
 Layout like Books: ``<library>/<Author>/<Title>/`` (a single file keeps its name inside that folder). The Dump's
 ``Audiobooks`` folder is intake: nothing moves until the user accepts (``accept``), which moves the whole folder
@@ -35,15 +43,19 @@ import re
 import secrets
 import shutil
 import time
-from collections.abc import Callable, Iterable
+import unicodedata
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import unquote
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_AUDIOBOOK, Audiobook, AudioTrack, Library, TrashItem, User, utcnow, LIBRARY_IN_PLACE
+from . import audio_names, code_pages
+from .audiobook_known import Known, moved
 
 log = logging.getLogger(__name__)
 
@@ -55,12 +67,14 @@ AUDIO_MIME = {
 AUDIO_EXTS = frozenset(AUDIO_MIME) - {".mp4"}  # an .mp4 in a folder is more often a video than a track
 SINGLE_FILE_EXTS = frozenset({".m4b"})  # a folder of these holds one book per file
 PLAYLIST_EXTS = frozenset({".m3u", ".m3u8"})
+CUE_EXTS = frozenset({".cue"})  # the chapters of a book in one file
 IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
 COVER_STEMS = ("cover", "folder", "front", "okladka", "okładka", "albumart", "albumartlarge")
 DUMP_FOLDERS = frozenset({"audiobooks", "audiobook", "audiobooki"})  # Dump/Audiobooks (any case)
 DUMP_FOLDER_NAME = "Audiobooks"
 # a disc of the book in its parent folder: the name is ONLY a marker and a number ("CD1", "Disc 2", "Część 3",
-# "Part 4"); "Tom 1 - <title>" or "Part 1 - <title>" is a book of its own
+# "Part 4"); "Tom 1 - <title>" or "Part 1 - <title>" is a book of its own. Such a folder always joins; the wider names
+# of ``audio_names.disc_number`` only where no row says otherwise (``_disc_folders``)
 DISC_DIR = re.compile(r"^\s*(?:cd|disc|disk|dysk|p[łl]yta|part|cz[eę][sś][cć])[\s._-]*0*\d{1,3}\s*$", re.I)
 UNKNOWN_AUTHOR = "Unknown Author"
 LINK_DAYS = 30  # how long an external player's address works
@@ -114,11 +128,11 @@ def in_area(library: Library | None, path: Path) -> bool:
 
 
 def watched_file(library: Library | None, path: Path) -> bool:
-    """watcher filter: a track, a picture or a playlist of an audiobook (or a folder: no suffix)."""
+    """watcher filter: a track, a picture, a playlist or a cue sheet of an audiobook (or a folder: no suffix)."""
     if not in_area(library, path):
         return False
     ext = ext_of(path)
-    return ext in AUDIO_EXTS or ext in IMAGE_EXTS or ext in PLAYLIST_EXTS or not ext
+    return ext in AUDIO_EXTS or ext in IMAGE_EXTS or ext in PLAYLIST_EXTS or ext in CUE_EXTS or not ext
 
 
 def audiobook_library(db: Session) -> Library | None:
@@ -147,15 +161,18 @@ class Unit:
     parts: list[Path] = field(default_factory=list)
     part_titles: dict[str, str] = field(default_factory=dict)
     merged: dict = field(default_factory=dict)
+    disc_numbers: dict[str, int | None] = field(default_factory=dict)  # disc folder name -> its number
+    others: list[tuple[Path, os.stat_result]] = field(default_factory=list)  # the same tracks in another format
+    cue: tuple[Path, os.stat_result] | None = None  # the cue sheet of a book in one file
 
     def rel(self, track: Path) -> str:
         return track.name if not self.is_folder else track.relative_to(self.path).as_posix()
 
 
-def _list(folder: Path, marker: list[Path] | None = None) -> tuple[list[tuple[Path, os.stat_result]],
-                                                                  list[tuple[Path, os.stat_result]], list[Path], list[Path]]:
+def _list(folder: Path, marker: list[Path] | None = None, cues: list[tuple[Path, os.stat_result]] | None = None) \
+        -> tuple[list[tuple[Path, os.stat_result]], list[tuple[Path, os.stat_result]], list[Path], list[Path]]:
     """Tracks, pictures, playlists and subfolders of one folder (one listing). ``marker``: gets the folder's
-    ``PARTS_FILE`` when there is one (seen in the same listing, never a second look)."""
+    ``PARTS_FILE`` when there is one, ``cues`` its cue sheets (seen in the same listing, never a second look)."""
     audio, images, playlists, dirs = [], [], [], []
     try:
         with os.scandir(folder) as it:
@@ -176,6 +193,8 @@ def _list(folder: Path, marker: list[Path] | None = None) -> tuple[list[tuple[Pa
                             images.append((Path(entry.path), entry.stat()))
                         elif ext in PLAYLIST_EXTS:
                             playlists.append(Path(entry.path))
+                        elif cues is not None and ext in CUE_EXTS:
+                            cues.append((Path(entry.path), entry.stat()))
                 except OSError:
                     continue
     except OSError as exc:
@@ -201,13 +220,73 @@ def read_parts(marker: Path) -> dict | None:
                 or name in seen:
             continue
         seen.add(name)
-        parts.append(p)
+        discs = p.get("discs")
+        parts.append(p | {"discs": [x for x in discs if isinstance(x, str)] if isinstance(discs, list) else []})
     if not parts:
         return None
     return data | {"parts": parts}
 
 
-def _walk(folder: Path, top: bool, units: list[Unit]) -> bool:
+def _disc_folders(folder: Path, dirs: list[Path], known: Known | None) -> dict[str, int | None]:
+    """The subfolders that are discs of this folder's own audiobook, by name with their number. A bare marker ("CD1")
+    always is one. With ``known`` also those the folder's row holds already, and the wider names ("Disc 1 of 2",
+    "Teil 2", "<Title> CD1") when none of them is an audiobook of its own."""
+    out = {d.name: audio_names.disc_number(d.name) for d in dirs if DISC_DIR.match(d.name)}
+    if known is None:
+        return out
+    rest = [d for d in dirs if d.name not in out]
+    held = [d for d in rest if known.joined(folder, d)]
+    title = clean_name(folder.name)
+    # the folder's name, its title ("Author - Title") and what its discs are called when it was renamed since
+    titles = [title, title.split(" - ", 1)[-1], *(audio_names.without_disc(d.name) for d in held)]
+    wide = {d: n for d in rest if (n := audio_names.disc_number(d.name, titles)) is not None}
+    separate = {d for d in wide if known.separate(folder, d)}
+    if held or not separate:
+        out.update({d.name: n for d, n in wide.items() if d not in separate})
+    for d in held:
+        out[d.name] = out.get(d.name) or audio_names.tail_disc(d.name)
+    return out
+
+
+def _book_each(folder: Path, audio: list[tuple[Path, os.stat_result]], below: bool, known: Known | None) -> bool:
+    """Whether the audio files directly in a folder (no root, no discs, no parts) are one audiobook EACH. ``below``: a
+    subfolder is an audiobook."""
+    several = len(audio) >= 2 and all(ext_of(p) in SINGLE_FILE_EXTS for p, _ in audio)
+    if known is not None:
+        if any(known.separate(folder, p) for p, _ in audio):
+            return True
+        held = sum(known.joined(folder, p) for p, _ in audio)
+        if held >= 2 or (held and len(audio) == 1):
+            return False
+        if several:
+            return not audio_names.pieces_of_one([p.stem for p, _ in audio])
+        if not known.own(folder) and " - " not in folder.name and audio_names.whole_books(audio):
+            return True
+    return several or (below and len(audio) == 1)
+
+
+def _one_format(book: Path, audio: list[tuple[Path, os.stat_result]], known: Known | None) -> list:
+    """``audio_names.one_format`` of files of the audiobook at ``book``, unless a file it leaves out has a row or is a
+    track of the book's row."""
+    if known is None:
+        return audio
+    kept = audio_names.one_format(audio)
+    if len(kept) < len(audio):
+        keep = {p for p, _ in kept}
+        if any(known.own(p) or known.plays(book, p) for p, _ in audio if p not in keep):
+            return audio
+    return kept
+
+
+def _left_out(audio: list[tuple[Path, os.stat_result]], played: list[tuple[Path, os.stat_result]]) -> list:
+    """The files of ``audio`` that are not played (another format of the same tracks)."""
+    if len(played) == len(audio):
+        return []
+    paths = {p for p, _st in played}
+    return [f for f in audio if f[0] not in paths]
+
+
+def _walk(folder: Path, top: bool, units: list[Unit], known: Known | None = None) -> bool:
     """Adds the audiobooks in and below ``folder`` to ``units``; True when there is at least one. Every audio file
     ends up in exactly one unit:
 
@@ -219,11 +298,19 @@ def _walk(folder: Path, top: bool, units: list[Unit]) -> bool:
     * disc folders ("CD1") join their parent; any other subfolder (also below a disc folder) is visited on its own;
     * a folder with a ``PARTS_FILE`` (the user merged its subfolders, never at a root): the subfolders it names are
       the parts of this one audiobook, in its order (with their own disc folders).
+
+    ``known`` (the app's rows, ``audiobook_known.Known``) adds what the names say, for files no row has yet: more disc
+    names (``_disc_folders``), M4B files that are the chapters or parts of one book and an author's folder of whole
+    books (``_book_each``), one format of tracks kept in two (``_one_format``: the rest are ``Unit.others``). An
+    audiobook with a row is never taken apart or joined by those. Without ``known`` only the rules above apply.
     """
     marker: list[Path] = []
-    audio, images, playlists, dirs = _list(folder, marker)
+    cues: list[tuple[Path, os.stat_result]] = []
+    audio, images, playlists, dirs = _list(folder, marker, cues)
     spec = read_parts(marker[0]) if marker and not top else None
     order = {p["dir"]: i for i, p in enumerate(spec["parts"])} if spec else {}
+    part_discs = {p["dir"]: p["discs"] for p in spec["parts"]} if spec else {}
+    numbers = {} if top else _disc_folders(folder, [d for d in dirs if d.name not in order], known)
     discs: list[tuple[Path, list, list]] = []
     parts: list[tuple[Path, list, list, list[Path]]] = []
     visit: list[Path] = []
@@ -231,8 +318,8 @@ def _walk(folder: Path, top: bool, units: list[Unit]) -> bool:
         if d.name in order:
             sub_audio, sub_images, _pl, sub_dirs = _list(d)
             inner: list[Path] = []
-            for sd in sub_dirs:  # a part's own disc folders belong to it
-                if DISC_DIR.match(sd.name):
+            for sd in sub_dirs:  # a part's own disc folders belong to it ("CD1", or named by the merge)
+                if DISC_DIR.match(sd.name) or sd.name in part_discs[d.name]:
                     s_audio, s_images, _spl, s_dirs = _list(sd)
                     if s_audio:
                         inner.append(sd)
@@ -243,7 +330,7 @@ def _walk(folder: Path, top: bool, units: list[Unit]) -> bool:
             if sub_audio:
                 parts.append((d, sub_audio, sub_images, inner))
             continue
-        if not top and DISC_DIR.match(d.name):
+        if d.name in numbers:
             sub_audio, sub_images, _pl, sub_dirs = _list(d)
             if sub_audio:
                 discs.append((d, sub_audio, sub_images))
@@ -252,29 +339,36 @@ def _walk(folder: Path, top: bool, units: list[Unit]) -> bool:
         visit.append(d)
     below = False
     for d in visit:
-        below = _walk(d, False, units) or below
+        below = _walk(d, False, units, known) or below
     if not audio and not discs and not parts:
         return below
-    singles = top or (not discs and not parts and (
-        (len(audio) >= 2 and all(ext_of(p) in SINGLE_FILE_EXTS for p, _ in audio)) or (below and len(audio) == 1)))
-    if singles:
+    played = audio if top or parts else _one_format(folder, audio, known)
+    if top or (not discs and not parts and _book_each(folder, played, below, known)):
         for p, st in audio:
-            units.append(Unit(p, False, [(p, st)], _sidecars(p, images), exclusive=False))
+            units.append(Unit(p, False, [(p, st)], _sidecars(p, images), exclusive=False, cue=_cue_of(p, cues)))
         return True
-    unit = Unit(folder, True, list(audio), list(images), list(playlists), exclusive=not below)
+    unit = Unit(folder, True, list(played), list(images), list(playlists), exclusive=not below)
+    unit.others = _left_out(audio, played)
     for d, sub_audio, sub_images in discs:
+        played = _one_format(folder, sub_audio, known)
         unit.discs.append(d)
-        unit.tracks += sub_audio
+        unit.disc_numbers[d.name] = numbers[d.name]
+        unit.tracks += played
+        unit.others += _left_out(sub_audio, played)
         unit.images += sub_images
     if parts:
         parts.sort(key=lambda p: order[p[0].name])
         for d, sub_audio, sub_images, inner in parts:
+            played = _one_format(folder, sub_audio, known)
             unit.parts.append(d)
             unit.discs += [d, *inner]
-            unit.tracks += sub_audio
+            unit.tracks += played
+            unit.others += _left_out(sub_audio, played)
             unit.images += sub_images
         unit.part_titles = {p["dir"]: one_line(str(p.get("title") or "")) for p in spec["parts"]}
         unit.merged = {k: one_line(str(spec.get(k) or "")) for k in ("title", "author")}
+    if len(unit.tracks) == 1:
+        unit.cue = _cue_of(unit.tracks[0][0], cues) or (cues[0] if len(cues) == 1 else None)
     units.append(unit)
     return True
 
@@ -286,49 +380,54 @@ def _sidecars(track: Path, images: list[tuple[Path, os.stat_result]]) -> list[tu
     return [(p, st) for p, st in images if p.stem.casefold() == stem]
 
 
-def sidecar_images(track: Path) -> list[tuple[Path, os.stat_result]]:
-    """``_sidecars`` of one file as it is on disk now (one listing of its folder)."""
-    images = []
-    try:
-        with os.scandir(track.parent) as it:
-            for entry in it:
-                if ext_of(entry.name) in IMAGE_EXTS and not _skip(entry.name) and entry.is_file(follow_symlinks=False):
-                    images.append((Path(entry.path), entry.stat()))
-    except OSError:
-        return []
-    return _sidecars(track, images)
+def _cue_of(track: Path, cues: list[tuple[Path, os.stat_result]]) -> tuple[Path, os.stat_result] | None:
+    """"<track>.cue" or "<track>.mp3.cue" of a file."""
+    names = {track.stem.casefold(), track.name.casefold()}
+    return next((c for c in cues if c[0].stem.casefold() in names), None)
 
 
-def discover(root: Path) -> list[Unit]:
+def discover(root: Path, known: Known | None = None) -> list[Unit]:
     """Every audiobook under ``root``, path order. Loose audio files at the top are one book each."""
     units: list[Unit] = []
     if root.is_dir():
-        _walk(root, True, units)
+        _walk(root, True, units, known)
     units.sort(key=lambda u: str(u.path))
     return units
 
 
-def unit_at(path: Path, is_folder: bool) -> Unit | None:
-    """The audiobook at ``path`` as it is on disk now (listings + stat only), None when it is not there."""
+def unit_at(path: Path, is_folder: bool, known: Known | None = None) -> Unit | None:
+    """The audiobook at ``path`` as it is on disk now (listings + stat only), None when it is not there. The files of
+    a row: ``unit_of``."""
     path = Path(path)
     if not is_folder:
         try:
             st = path.stat()
         except OSError:
             return None
-        return Unit(path, False, [(path, st)], sidecar_images(path), exclusive=False) if path.is_file() else None
+        if not path.is_file():
+            return None
+        cues: list[tuple[Path, os.stat_result]] = []
+        _audio, images, _playlists, _dirs = _list(path.parent, None, cues)
+        return Unit(path, False, [(path, st)], _sidecars(path, images), exclusive=False, cue=_cue_of(path, cues))
     if not path.is_dir():
         return None
     units: list[Unit] = []
-    _walk(path, False, units)
+    _walk(path, False, units, known)
     return next((u for u in units if u.path == path and u.is_folder), None)
+
+
+def unit_of(a: Audiobook) -> Unit | None:
+    """The files of a row as they are on disk now, grouped as its scan groups them (with the app's rows: a move or a
+    trash never takes the files of another audiobook, nor leaves a disc behind)."""
+    db = object_session(a)
+    return unit_at(Path(a.path), a.is_folder, Known(db) if db is not None else None)
 
 
 def own_files(unit: Unit) -> list[Path]:
     """What belongs to the audiobook and nothing else: a single file; a folder unit's files directly in its folder
     and in its disc folders (cover, playlist, booklet, NFO included), never another audiobook's."""
     if not unit.is_folder:
-        return [unit.path] + [p for p, _st in unit.images]  # its "<stem>.jpg" goes with it
+        return [unit.path] + [p for p, _st in unit.images] + ([unit.cue[0]] if unit.cue else [])  # they go with it
     out: list[Path] = []
     for folder in [unit.path, *unit.discs]:
         try:
@@ -341,27 +440,77 @@ def own_files(unit: Unit) -> list[Path]:
     return sorted(out)
 
 
-def _playlist_order(unit: Unit) -> list[str]:
-    """Relative paths in the order of the folder's own M3U (one playlist only: with several, nobody knows which)."""
-    if len(unit.playlists) != 1:
-        return []
+def _playlist_texts(playlist: Path) -> list[str]:
+    """The playlist read as UTF-8, or in each code page old players wrote."""
     try:
-        raw = unit.playlists[0].read_bytes()[:1_000_000]
+        raw = playlist.read_bytes()[:1_000_000]
     except OSError:
         return []
-    for enc in ("utf-8-sig", "cp1250", "latin-1"):
+    out = []
+    for page in ("utf-8-sig", "cp1250", "iso8859-2", "cp852", "latin-1"):
         try:
-            text = raw.decode(enc)
-            break
+            out.append(raw.decode(page))
         except UnicodeDecodeError:
             continue
-    out = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "://" in line:
-            continue
-        out.append(line.replace("\\", "/").lstrip("./").lower())
+        if page == "utf-8-sig":
+            break
     return out
+
+
+def _playlist_rank(unit: Unit) -> dict[Path, int]:
+    """Where the folder's own M3U puts each track (one playlist only: with several, nobody knows which). An entry is
+    a path relative to the folder, or a full path of another computer whose file name only one track has."""
+    if len(unit.playlists) != 1:
+        return {}
+
+    def norm(text: str) -> str:
+        return unicodedata.normalize("NFC", text).lower()
+
+    by_rel = {norm(unit.rel(p)): p for p, _ in unit.tracks}
+    by_name: dict[str, list[Path]] = {}
+    for p, _ in unit.tracks:
+        by_name.setdefault(norm(p.name), []).append(p)
+    best: dict[Path, int] = {}
+    for text in _playlist_texts(unit.playlists[0]):
+        rank: dict[Path, int] = {}
+        for i, line in enumerate(text.splitlines()):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            for form in dict.fromkeys((line, unquote(line))):
+                entry = re.sub(r"^(?:\./)+", "", norm(form.replace("\\", "/")))
+                same_name = by_name.get(entry.rsplit("/", 1)[-1], [])
+                track = by_rel.get(entry) or (same_name[0] if len(same_name) == 1 else None)
+                if track is not None:
+                    rank.setdefault(track, i)
+                    break
+        if len(rank) > len(best):  # the code page that names the most tracks
+            best = rank
+    return best
+
+
+def _name_key(unit: Unit) -> Callable[[tuple[Path, os.stat_result]], tuple]:
+    """The order the names give: disc by disc (by number, "CD 1" before "Disk 2"), in a disc the prologue first and
+    the credits last, roman numbers as numbers, else the natural order. A file next to the discs goes before them, an
+    epilogue after them."""
+    from .filename_parser import natural_key
+
+    stems = [p.stem for p, _ in unit.tracks]
+    romans = dict(zip((p for p, _ in unit.tracks), audio_names.roman_numbers(stems) or ()))
+
+    def key(track):
+        path = track[0]
+        rel = unit.rel(path)
+        disc = rel.split("/", 1)[0] if "/" in rel else None
+        side = audio_names.place(path.stem)
+        number = unit.disc_numbers.get(disc) if disc else None
+        order = (side, romans.get(path, 0))
+        if disc in unit.disc_numbers:
+            return (number is None, number or 0, *order, natural_key(path.name), natural_key(rel))
+        after = side > 0 and bool(unit.disc_numbers)
+        return (after, 0, *order, natural_key(rel), [])
+
+    return key
 
 
 def ordered_tracks(unit: Unit) -> list[tuple[Path, os.stat_result]]:
@@ -376,32 +525,25 @@ def ordered_tracks(unit: Unit) -> list[tuple[Path, os.stat_result]]:
             return (rank.get(head, -1) if head is not None else -1, natural_key(rel))
 
         return sorted(unit.tracks, key=part_key)
-    tracks = sorted(unit.tracks, key=lambda t: natural_key(unit.rel(t[0])))
-    order = _playlist_order(unit)
-    if not order:
+    tracks = sorted(unit.tracks, key=_name_key(unit))
+    rank = _playlist_rank(unit)
+    # a playlist that leaves tracks out is an old one when the names count themselves, or when it knows under half
+    if len(rank) < len(tracks) and (audio_names.numbered([p.stem for p, _ in tracks]) or 2 * len(rank) < len(tracks)):
         return tracks
-    rank = {name: i for i, name in enumerate(order)}
-
-    def key(t):
-        rel = unit.rel(t[0]).lower()
-        hit = rank.get(rel, rank.get(Path(rel).name))
-        return (0, hit) if hit is not None else (1, 0)
-
-    return sorted(tracks, key=key)  # stable: tracks the playlist does not name keep their natural order at the end
+    # stable: tracks the playlist does not name keep their order at the end
+    return sorted(tracks, key=lambda t: (0, rank[t[0]]) if t[0] in rank else (1, 0))
 
 
 def _cover_image(unit: Unit) -> tuple[Path, os.stat_result] | None:
     if not unit.images:
         return None
-    for stem in COVER_STEMS:
-        for p, st in unit.images:
-            if p.stem.lower() == stem or p.stem.lower().startswith(stem + " "):
-                return p, st
-    return max(unit.images, key=lambda i: i[1].st_size)
+    name = clean_name(unit.path.name if unit.is_folder else unit.path.stem)
+    return min(unit.images, key=lambda i: audio_names.cover_rank(i, COVER_STEMS, name))
 
 
 def unit_stamp(unit: Unit) -> str:
-    """What the files are now: names, sizes and dates of the tracks and the cover picture (no file opened)."""
+    """What the files are now: names, sizes and dates of the tracks in order, the cover picture and the cue sheet (no
+    file opened)."""
     h = hashlib.sha1()
     for p, st in ordered_tracks(unit):
         h.update(f"{unit.rel(p)}|{st.st_size}|{int(st.st_mtime)}\n".encode("utf-8", "surrogateescape"))
@@ -409,6 +551,9 @@ def unit_stamp(unit: Unit) -> str:
         h.update(f"cover|{cover[0].name}|{cover[1].st_size}|{int(cover[1].st_mtime)}".encode("utf-8", "surrogateescape"))
     if unit.playlists:
         h.update(f"m3u|{len(unit.playlists)}".encode())
+    if unit.cue is not None:
+        path, st = unit.cue
+        h.update(f"cue|{path.name}|{st.st_size}|{int(st.st_mtime)}".encode("utf-8", "surrogateescape"))
     return h.hexdigest()[:40]
 
 
@@ -426,6 +571,8 @@ class TrackInfo:
     comment: str = ""
     picture: bytes | None = None
     chapters: list[tuple[float, str]] = field(default_factory=list)
+    disc: int | None = None
+    number: int | None = None  # the track number
 
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]+")
@@ -457,6 +604,21 @@ def _first(tags, *keys) -> str:
     return ""
 
 
+def _count(text: str) -> int | None:
+    """The number of a "3" or "3/12" tag."""
+    m = re.match(r"\s*0*(\d{1,4})(?!\d)", text)
+    return int(m[1]) or None if m else None
+
+
+def _pair(tags, key: str) -> int | None:
+    """The number of an MP4 "(3, 12)" tag."""
+    value = tags.get(key) if tags is not None else None
+    try:
+        return int(value[0][0]) or None if value else None
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
 def read_track(path: Path, *, want_picture: bool = False) -> TrackInfo:
     """Tags and duration of one audio file (mutagen, pure Python). An unreadable file gives an empty TrackInfo."""
     import mutagen
@@ -480,6 +642,7 @@ def read_track(path: Path, *, want_picture: bool = False) -> TrackInfo:
         info.album_artist = _first(tags, "TPE2")
         info.narrator = _first(tags, "TXXX:NARRATOR", "TXXX:Narrator", "TXXX:narrator", "TCOM")
         info.comment = _first(tags, "COMM::eng", "COMM::pol", "COMM::XXX")
+        info.disc, info.number = _count(_first(tags, "TPOS")), _count(_first(tags, "TRCK"))
         year = _first(tags, "TDRC", "TYER")
         if want_picture and hasattr(tags, "getall"):
             pics = tags.getall("APIC")
@@ -493,6 +656,7 @@ def read_track(path: Path, *, want_picture: bool = False) -> TrackInfo:
         info.album_artist = _first(tags, "aART")
         info.narrator = _first(tags, "\xa9nrt", "----:com.apple.iTunes:NARRATOR", "\xa9wrt")
         info.comment = _first(tags, "desc", "\xa9cmt")
+        info.disc, info.number = _pair(tags, "disk"), _pair(tags, "trkn")
         year = _first(tags, "\xa9day")
         if want_picture and tags is not None and tags.get("covr"):
             info.picture = bytes(tags["covr"][0])
@@ -507,6 +671,7 @@ def read_track(path: Path, *, want_picture: bool = False) -> TrackInfo:
         info.album_artist = _first(tags, "albumartist", "album artist")
         info.narrator = _first(tags, "narrator", "performer", "composer")
         info.comment = _first(tags, "description", "comment")
+        info.disc, info.number = _count(_first(tags, "discnumber")), _count(_first(tags, "tracknumber"))
         year = _first(tags, "date", "year")
         if want_picture:
             pictures = list(getattr(audio, "pictures", None) or [])
@@ -525,53 +690,29 @@ def read_track(path: Path, *, want_picture: bool = False) -> TrackInfo:
     return info
 
 
-_NOISE = re.compile(r"\((?:[^)]*\b(?:audiobook|audiobooki|mp3|m4b|unabridged|czyta|czyt\.|lektor|read by)\b[^)]*)\)"
-                    r"|\[[^\]]*\]", re.I)
-# "czyta X" / "lektor X" / "read by X": only in brackets, after " - ", or a bare lower-case
-# "czyta" ending the name, and always followed by a capitalised name; "Dziewczyna, która czyta w metrze" and "The
-# Lektor Affair" are titles
+clean_name = audio_names.clean  # a folder or file name as a title
+plausible_author = audio_names.is_person  # a tag that can name a person
+_YEAR = r"(?:1[5-9]|20)\d\d"
 _UP = "A-ZĄĆĘŁŃÓŚŹŻ"
-_NARR_WORD = r"(?i:czyta|czyt\.|lektor(?:ka)?:?|read\s+by|narrated\s+by)"
-_NARR_NAME = rf"[{_UP}][^()\[\]{{}}]*?"
-_NARRATOR = re.compile(
-    rf"\(\s*{_NARR_WORD}\s+(?P<a>{_NARR_NAME})\s*\)"
-    rf"|\[\s*{_NARR_WORD}\s+(?P<b>{_NARR_NAME})\s*\]"
-    rf"|\s[-–]\s+{_NARR_WORD}\s+(?P<c>{_NARR_NAME})\s*$"
-    rf"|(?:^|\s)czyta\s+(?P<d>[{_UP}][\w.'-]*(?:\s+[{_UP}][\w.'-]*){{0,3}})\s*$")
 # "Title ({Author}) [2023]"; "Title (Author Name) [2023]" (a person's name followed by a year)
-_BRACE_AUTHOR = re.compile(r"\(\s*\{([^{}()]+)\}\s*\)|\{([^{}()]+)\}")
-_PAREN_AUTHOR = re.compile(rf"\(\s*([{_UP}][\w'.-]+(?:\s+[{_UP}][\w'.-]+){{1,3}})\s*\)(?=\s*\[(?:1[5-9]|20)\d\d\])")
-_NAME_YEAR = re.compile(r"[\[(]\s*((?:1[5-9]|20)\d\d)\s*[\])]")
-_VOLUME_START = re.compile(r"^(?i:tom|part|cz[eę][sś][cć]|vol\.?|volume|book|ksi[eę]ga)\s*\d+\b")
-
-
-def _narrator_match(text: str):
-    return _NARRATOR.search(text)
-
-
-def clean_name(text: str) -> str:
-    """A folder or file name as a title: no "(audiobook)", "[MP3 128]", "(czyta X)", underscores. Never empty when
-    the name was not."""
-    raw = re.sub(r"\s+", " ", text.replace("_", " ")).strip()
-    out = _NARRATOR.sub(" ", raw)
-    out = _NOISE.sub(" ", out)
-    out = re.sub(r"\s+", " ", out).strip(" -–.")
-    return out or raw.strip(" -–.") or raw
+_BRACE_AUTHOR = re.compile(r"\(\s*\{([^{}()]+)\}\s*\)")
+_PAREN_AUTHOR = re.compile(rf"\(\s*([{_UP}][\w'.-]+(?:\s+[{_UP}][\w'.-]+){{1,3}})\s*\)(?=\s*\[{_YEAR}\])")
+# "Title {Name}": the reader, as other audiobook servers write it (the author when nothing else names one)
+_BRACE_NAME = re.compile(r"\{([^{}()]+)\}")
+_NAME_YEAR = re.compile(rf"[\[(]\s*({_YEAR})\s*[\])]")
+_LEAD_YEAR = re.compile(rf"^\s*({_YEAR})\s+[-–]\s+(?=\S)")  # "1994 - Title"
+_VOLUME_WORD = r"(?i:tom|part|cz[eę][sś][cć]|vol\.?|volume|book|ksi[eę]ga)"
+_VOLUME_START = re.compile(rf"^{_VOLUME_WORD}\s*(?:\d+|[IVX]{{1,5}})\b")
+_VOLUME_YEAR = re.compile(rf"^({_VOLUME_WORD}\s*\d+(?:\.\d+)?)\s*[-–.]\s*({_YEAR})\s*[-–]\s*")  # "Vol 1 - 1994 - Title"
+_ONLY_NUMBER = re.compile(rf"^(?:\d{{1,4}}|{_VOLUME_WORD}\s*\d+)$")
+_LEAD_NUMBER = re.compile(r"^\d{1,3}\s*[-–.]\s+(?=\S)")
+_LONG_DASH = re.compile(r"\s+[–—]\s+")
+_TITLE_BY = re.compile(r"^(?P<title>.+?)\s+by\s+(?P<author>[^\W\d_][\w.'’-]*(?:\s+[^\W\d_][\w.'’-]*){1,3})$")
+_HONORIFIC = re.compile(r"^(?:dr|prof|ks|sir|mr|mrs|ms)\.?\s+", re.I)
 
 
 def narrator_in(text: str) -> str:
-    m = _narrator_match(re.sub(r"\s+", " ", text.replace("_", " ")))
-    if not m:
-        return ""
-    return next(g for g in m.groups() if g is not None).strip(" -–.")
-
-
-def plausible_author(name: str | None) -> bool:
-    """A tag that can be a person: not a bracketed token like "[PZG]" (a release group), not without letters."""
-    name = (name or "").strip()
-    if not name or not re.search(r"[^\W\d_]", name):
-        return False
-    return not re.fullmatch(r"[\[({<].*[\])}>]", name)
+    return audio_names.narrator(text)[0]
 
 
 @dataclass
@@ -583,7 +724,28 @@ class Hints:
     explicit_author: bool = False  # "({Author})" in the name: stronger than the tags
 
 
-def _hints(root: Path, unit: Unit) -> Hints:
+def _names_person(text: str | None, people: Collection[str]) -> bool:
+    """A name of a person: an author the library knows (``people``: author keys), or the shape of a name with a
+    common given name."""
+    from .audiobook_covers import likely_person
+    from .authors import author_key
+    from .books import looks_like_name
+
+    text = _HONORIFIC.sub("", (text or "").strip())
+    return bool(text) and (author_key(text) in people or (likely_person(text, people) and looks_like_name(text)))
+
+
+def _take(rx: re.Pattern, text: str) -> tuple[re.Match | None, str]:
+    """(the match, the text without it)."""
+    m = rx.search(text)
+    return m, f"{text[:m.start()]} {text[m.end():]}" if m else text
+
+
+def _layout(root: Path, unit: Unit, people: Collection[str], tag_author: str) -> list[str]:
+    """The names between ``root`` and the audiobook, its own last (a single file: without the type)."""
+    from .authors import author_key
+    from .dump_search import fold
+
     try:
         rel = unit.path.relative_to(root)
     except ValueError:
@@ -591,37 +753,105 @@ def _hints(root: Path, unit: Unit) -> Hints:
     parts = list(rel.parts)
     if parts and parts[0].lower() in DUMP_FOLDERS and root.name.lower() not in DUMP_FOLDERS:
         parts = parts[1:]
+    parts = [p for p in parts[:-1] if not audio_names.is_shelf(p)] + parts[-1:]
     if not unit.is_folder and parts:
         last = Path(parts[-1]).stem
         parts = parts[:-1]
         # "<Author>/<Title>/<Title>.m4b": the folder names the book, the file repeats it
         if parts and len(parts) >= 2 and clean_name(parts[-1]).lower() == clean_name(last).lower():
             parts = parts[:-1]
-        parts.append(last)
+        return [*parts, last]
+    if len(parts) == 1 and len(unit.tracks) == 1 and " - " not in parts[0]:
+        # "<Author>/<Title>.m4b", the only book of an author: the folder is the author, the file the title
+        folder, stem = clean_name(parts[0]), clean_name(unit.tracks[0][0].stem)
+        if audio_names.is_title(stem) and fold(stem) != fold(folder) and not audio_names.is_piece(stem) \
+                and (_names_person(folder, people) or (tag_author and author_key(tag_author) == author_key(folder))):
+            return [parts[0], unit.tracks[0][0].stem]
+    return parts
+
+
+def _author_and_title(name: str, people: Collection[str], tag_author: str) -> tuple[str, str]:
+    """(author, title) of a name without an author's folder above: "Author - Title", "Title by Author", "Title -
+    Author" when only the right side is a person, or is the author of the tags. A long dash also joins a title and its
+    subtitle: it needs a person at one side."""
+    from .authors import author_key
+
+    sides = [x.strip() for x in name.split(" - ")]
+    m = _TITLE_BY.match(name)
+    if m and _names_person(m["author"], people) and not _names_person(sides[0], people):
+        return m["author"], m["title"]
+    if len(sides) < 2 and (m := _LONG_DASH.search(name)):
+        left, right = name[:m.start()].strip(), name[m.end():].strip()
+        named = [(a, t) for a, t in ((left, right), (right, left))
+                 if _names_person(a, people) or tag_author and author_key(a) == author_key(tag_author)]
+        return named[0] if named else ("", name)
+    if len(sides) < 2 or _ONLY_NUMBER.match(sides[0]):  # "03 - Title"
+        return "", name
+    left, right = (sides[0], " - ".join(sides[1:])), (sides[-1], " - ".join(sides[:-1]))
+    if tag_author:
+        for author, title in (left, right):
+            if author_key(author) == author_key(tag_author):
+                return author, title
+    return right if _names_person(right[0], people) and not _names_person(left[0], people) else left
+
+
+def _hints(root: Path, unit: Unit, people: Collection[str] = frozenset(), tag_author: str = "") -> Hints:
+    """What the folder and file names say. ``people``: the author keys the library knows; ``tag_author``: the author
+    the tags name (it tells which side of "A - B" and which folder is the author)."""
+    from .authors import author_key
+
+    parts = _layout(root, unit, people, tag_author)
     if not parts:
         return Hints()
     out = Hints()
-    raw_title = parts[-1]
-    if m := _BRACE_AUTHOR.search(raw_title):
-        out.author, out.explicit_author = (m.group(1) or m.group(2)).strip(), True
-        raw_title = raw_title[:m.start()] + " " + raw_title[m.end():]
-    elif m := _PAREN_AUTHOR.search(raw_title):
-        out.author, out.explicit_author = m.group(1).strip(), True
-        raw_title = raw_title[:m.start()] + " " + raw_title[m.end():]
-    if m := _NAME_YEAR.search(raw_title):
+    raw = parts[-1]
+    above = [clean_name(p) for p in parts[:-1]]
+    for rx in (_BRACE_AUTHOR, _PAREN_AUTHOR):
+        if not out.author:
+            m, raw = _take(rx, raw)
+            if m:
+                out.author, out.explicit_author = m.group(1).strip(), True
+    m, rest = _take(_BRACE_NAME, raw)
+    if m:
+        name, raw = m.group(1).strip(), rest
+        other_author = above or " - " in rest or (tag_author and author_key(tag_author) != author_key(name))
+        if out.author or (other_author and author_key(name) not in people):
+            out.narrator = name
+        else:
+            out.author, out.explicit_author = name, True
+    m, rest = _take(_NAME_YEAR, raw)
+    if m:
+        raw = re.sub(r"^\s*[-–]\s+", "", rest)
+    elif m := _LEAD_YEAR.match(raw):
+        raw = raw[m.end():]
+    if m:
         out.year = int(m.group(1))
-        raw_title = raw_title[:m.start()] + " " + raw_title[m.end():]
-    out.narrator = narrator_in(raw_title)
-    out.title = clean_name(raw_title)
-    if not out.author and len(parts) >= 2:
-        out.author = clean_name(parts[0])  # the library's layout: <Author>/[<Series>/]<Title>
-        if len(parts) >= 3 and _VOLUME_START.match(out.title):  # "<Author>/Wiedźmin/Tom 1 - Ostatnie życzenie"
-            out.title = f"{clean_name(parts[-2])} - {out.title}"
+    if m := _VOLUME_YEAR.match(raw):
+        out.year, raw = out.year or int(m.group(2)), f"{m.group(1)} - {raw[m.end():]}"
+    out.narrator = out.narrator or narrator_in(raw)
+    title = clean_name(raw)
+    if not out.author and above:  # the library's layout: <Author>/[<Series>/]<Title>
+        # "Crime/<Author>/<Title>": the folder the tags name, else the person when the top one is none
+        out.author = next((p for p in above[1:] if tag_author and author_key(p) == author_key(tag_author)), "") or (
+            "" if _names_person(above[0], people) else next((p for p in above[1:] if _names_person(p, people)), "")
+        ) or above[0]
+        if len(above) >= 2 and _VOLUME_START.match(title):  # "<Author>/Harbour Tales/Tom 1 - Winter Ferry"
+            title = f"{above[-1]} - {title}"
+        elif len(above) >= 2:  # "<Author>/<Series>/01 - Title"
+            title = _LEAD_NUMBER.sub("", title)
+        left, _dash, right = (x.strip() for x in title.partition(" - "))  # "<Author>/<Author> - <Title>"
+        if right and author_key(out.author) in (author_key(left), author_key(right)):
+            other = right if author_key(left) == author_key(out.author) else left
+            # "Harbour Tales/Harbour Tales - Tom 1 - Winter Ferry": the folder above is the series
+            if _names_person(out.author, people) or not _VOLUME_START.match(other):
+                title = other
     if out.author == UNKNOWN_AUTHOR:  # the folder an accept made for "no author"
         out.author = ""
-    if not out.author and " - " in out.title:
-        left, right = out.title.split(" - ", 1)
-        out.author, out.title = left.strip(), right.strip()
+    if not out.author:
+        out.author, title = _author_and_title(title, people, tag_author)
+    if not out.year and (m := _LEAD_YEAR.match(title)):  # "Author - 1994 - Title"
+        out.year, title = int(m.group(1)), title[m.end():]
+    out.title = title
     return out
 
 
@@ -640,25 +870,45 @@ class ReadResult:
     chapters: list[dict]
 
 
+def _same_file(track: AudioTrack | None, st: os.stat_result | None) -> bool:
+    """The file is the one read before (size and date)."""
+    return track is not None and st is not None and track.size == st.st_size and abs(track.mtime - st.st_mtime) < 1
+
+
+def _in_tag_order(unit: Unit, read: list[tuple]) -> list[tuple]:
+    """Tracks whose names do not count, in the order of their disc and track tags when every one has its own."""
+    keys = [(info.disc or 0, info.number) for _p, _st, _prev, info in read]
+    if any(number is None for _disc, number in keys) or len(set(keys)) < len(keys):
+        return read
+    return [entry for _key, entry in sorted(zip(keys, read), key=lambda x: x[0])]
+
+
 def read_unit(unit: Unit, old: dict[str, AudioTrack]) -> ReadResult:
     """Tracks in order with durations and titles: a track whose size and date match ``old`` (by relative path) is
-    not opened again. Tags and the embedded picture come from the first track."""
-    tracks: list[dict] = []
-    first_tags: TrackInfo | None = None
+    not opened again and keeps its title. Tags and the embedded picture come from the first track. All of them are
+    opened when the order needs their track numbers (few names with a number, no playlist) or they are M4B files (each
+    may have chapters). Tag texts in a wrong code page are put right, one audiobook at a time (``code_pages``)."""
     cover_pic = _cover_image(unit)
-    for i, (p, st) in enumerate(ordered_tracks(unit)):
-        rel = unit.rel(p)
-        prev = old.get(rel)
-        if i == 0 or prev is None or prev.size != st.st_size or abs(prev.mtime - st.st_mtime) >= 1:
-            info = read_track(p, want_picture=(i == 0 and cover_pic is None))
-            if i == 0:
-                first_tags = info
-            duration, title = info.duration, info.title
-        else:
-            duration, title = prev.duration_s, prev.title
-        tracks.append({"idx": i, "rel_path": rel, "title": one_line(title) or one_line(Path(rel).stem), "duration_s": duration,
-                       "size": st.st_size, "mtime": st.st_mtime})
-    tags = first_tags or TrackInfo()
+    ordered = ordered_tracks(unit)
+    by_tags = len(ordered) > 1 and not unit.parts and not _playlist_rank(unit) \
+        and 2 * sum(bool(re.search(r"\d", p.stem)) for p, _ in ordered) < len(ordered)
+    chaptered = len(ordered) > 1 and not unit.parts and all(ext_of(p) in SINGLE_FILE_EXTS for p, _ in ordered)
+    read: list[tuple[Path, os.stat_result, AudioTrack | None, TrackInfo | None]] = []
+    for i, (p, st) in enumerate(ordered):
+        prev = old.get(unit.rel(p))
+        prev = prev if _same_file(prev, st) else None
+        info = read_track(p, want_picture=(i == 0 and cover_pic is None)) \
+            if i == 0 or prev is None or by_tags or chaptered else None
+        read.append((p, st, prev, info))
+    picture = read[0][3].picture if read else None
+    if by_tags:
+        read = _in_tag_order(unit, read)
+    _repair_texts(read)
+    tracks = [{"idx": i, "rel_path": unit.rel(p),
+               "title": one_line(prev.title if prev is not None else info.title) or one_line(p.stem),
+               "duration_s": prev.duration_s if info is None else info.duration, "size": st.st_size,
+               "mtime": st.st_mtime} for i, (p, st, prev, info) in enumerate(read)]
+    tags = (read[0][3] if read else None) or TrackInfo()
     cover, source = None, "placeholder"
     if cover_pic is not None:
         try:
@@ -666,13 +916,74 @@ def read_unit(unit: Unit, old: dict[str, AudioTrack]) -> ReadResult:
             iostats.record("file_read")
         except OSError:
             cover = None
-    if cover is None and tags.picture:
-        cover, source = tags.picture, "embedded"
+    if cover is None and picture:
+        cover, source = picture, "embedded"
     chapters: list[dict] = []
-    if len(tracks) == 1 and tags.chapters:
-        for start, title in tags.chapters:
+    if len(tracks) == 1:
+        for start, title in tags.chapters or cue_chapters(unit.cue, tags.duration):
             chapters.append({"title": title, "start": start, "track": 0, "offset": start})
+    elif chaptered and any(len(info.chapters) > 1 for _p, _st, _prev, info in read):
+        begin = 0.0
+        for i, (_p, _st, _prev, info) in enumerate(read):
+            for start, title in info.chapters if len(info.chapters) > 1 else [(0.0, tracks[i]["title"])]:
+                chapters.append({"title": title, "start": begin + start, "track": i, "offset": start})
+            begin += info.duration
     return ReadResult(tracks, tags, cover, source, chapters)
+
+
+_TEXT_TAGS = ("title", "album", "artist", "album_artist", "narrator", "comment")
+
+
+def _repair_texts(read: list[tuple]) -> None:
+    """The tag texts of one audiobook read in the right code page. The stored titles of tracks not opened again are
+    evidence too; they themselves stay as they are (Admin -> Tools -> Corrections offers them)."""
+    infos = [info for _p, _st, _prev, info in read if info is not None]
+    texts = [getattr(info, name) for info in infos for name in _TEXT_TAGS]
+    texts += [title for info in infos for _start, title in info.chapters]
+    good = iter(code_pages.repair(texts + [prev.title for _p, _st, prev, _info in read if prev is not None]))
+    for info in infos:
+        for name in _TEXT_TAGS:
+            setattr(info, name, next(good))
+    for info in infos:
+        info.chapters = [(start, next(good)) for start, _title in info.chapters]
+
+
+_CUE_TRACK = re.compile(r"\s*TRACK\s+\d+", re.I)
+_CUE_TITLE = re.compile(r'\s*TITLE\s+"?(.*?)"?\s*$', re.I)
+_CUE_START = re.compile(r"\s*INDEX\s+01\s+(\d{1,4}):(\d\d):(\d\d)", re.I)  # minutes:seconds:frames (75 a second)
+
+
+def cue_chapters(cue: tuple[Path, os.stat_result] | None, duration: float) -> list[tuple[float, str]]:
+    """(start in seconds, title) of the chapters of a cue sheet; none when it has under two, they do not ascend or
+    they do not fit the file's length (the sheet of another recording)."""
+    if cue is None:
+        return []
+    try:
+        raw = cue[0].read_bytes()[:1_000_000]
+        iostats.record("file_read")
+    except OSError:
+        return []
+    text = ""
+    for page in ("utf-8-sig", "cp1250", "latin-1"):
+        try:
+            text = raw.decode(page)
+            break
+        except UnicodeDecodeError:
+            continue
+    out: list[tuple[float, str]] = []
+    title: str | None = None  # None before the first TRACK: the lines above it name the whole recording
+    for line in text.splitlines():
+        if _CUE_TRACK.match(line):
+            title = ""
+        elif title is not None and (m := _CUE_TITLE.match(line)):
+            title = one_line(m[1])
+        elif title is not None and (m := _CUE_START.match(line)):
+            minutes, seconds, frames = map(int, m.groups())
+            out.append((minutes * 60 + seconds + frames / 75, title or f"{len(out) + 1}"))
+    starts = [start for start, _title in out]
+    if len(out) < 2 or any(b <= a for a, b in zip(starts, starts[1:])) or starts[-1] >= duration:
+        return []
+    return out
 
 
 def locked(a: Audiobook) -> set[str]:
@@ -686,51 +997,89 @@ def lock(a: Audiobook, fields: Iterable[str]) -> None:
     a.locked_fields_json = json.dumps(sorted(locked(a) | set(fields)))
 
 
-_LINK_ONLY = re.compile(r"(?:(?:https?://|www\.)\S+|\S+\.(?:com|org|net|info|io)(?:/\S*)?)", re.I)
+_LINK = re.compile(r"(?:https?://|www\.)\S|[^\s/]+\.(?:com|org|net|info|io)(?:/|\W*$)", re.I)
+_SENTENCE_END = re.compile(r"[^\W_][\"'”)]*[.!?…](?:\s|$)")
+MIN_WORDS = 6  # without a full stop fewer words are a ripper's signature, a shop's name, "full cast": no description
 
 
 def real_description(text: str | None) -> bool:
-    """A tag's comment says something: not empty and not only web addresses (a release's or a shop's link,
-    "https://librivox.org/..." alone)."""
-    rest = _LINK_ONLY.sub(" ", text or "")
-    return bool(re.sub(r"[\s\W_]+", "", rest))
+    """A tag's comment is a description of the book: it says something beside web addresses (a release's or a shop's
+    link, "https://librivox.org/..." alone), it is a sentence, and not only the note who reads."""
+    rest = " ".join(w for w in (text or "").split() if not _LINK.match(w.lstrip("([<\"'")))
+    if not re.search(r"[^\W_]", rest) or audio_names.narrator_in_comment(rest):
+        return False
+    return len(rest.split(" ", MIN_WORDS)) >= MIN_WORDS or bool(_SENTENCE_END.search(rest))
 
 
-def apply_read(a: Audiobook, unit: Unit, root: Path, result: ReadResult, *, dump: bool,
-               tags_first: bool | None = None) -> None:
-    """Writes what was read into the row; fields the user typed stay. Library: the folder layout first (it is the
-    user's Author/Title), tags fill what it lacks. Dump and in-place libraries (``tags_first``): tags first (a
-    download's folder name is often noise; an in-place tree is not laid out by the app)."""
+def _tag_author(tags: TrackInfo, h: Hints, people: Collection[str]) -> str:
+    """The author the tags name: the album artist or the artist. When they differ (one is often the publisher or the
+    reader): the one the folder names, else the person, else the one that is no company."""
+    from .authors import author_key
     from .dump_search import fold
 
-    keep = locked(a)
-    tags = result.tags
-    h = _hints(root, unit)
-    p_author, p_title, p_narrator = h.author, h.title, h.narrator
-    t_title = tags.album or (tags.title if not unit.is_folder else "")
-    t_author = next((x for x in (tags.album_artist, tags.artist) if plausible_author(x)), "")
-    if dump if tags_first is None else tags_first:
-        title, author = t_title or p_title, t_author or p_author
+    names = [n for n in (tags.album_artist, tags.artist)
+             if plausible_author(n) and fold(n) != fold(tags.album) and not narrator_in(n)]
+    if len({author_key(n) for n in names}) < 2:
+        return names[0] if names else ""
+    same = next((n for n in names if h.author and author_key(n) == author_key(h.author)), None)
+    person = next((n for n in names if any(_names_person(p, people) for p in re.split(r"\s*[,;&/]\s*", n))), None)
+    return same or person or next((n for n in names if not audio_names.is_company(n)), names[0])
+
+
+def _names_from(unit: Unit, root: Path, tags: TrackInfo, people: Collection[str], *, tags_first: bool) -> dict:
+    """Title, author, narrator, year and description of an audiobook from its tags and names (``apply_read``)."""
+    from .authors import author_key
+    from .dump_search import fold
+
+    album = tags.album if audio_names.is_title(tags.album) else ""
+    h = _hints(root, unit, people)
+    t_author = _tag_author(tags, h, people)
+    if t_author:
+        h = _hints(root, unit, people, t_author)
+    t_title = audio_names.without_disc(clean_name(album)) if album else ""
+    if not t_title and not unit.is_folder and audio_names.is_title(tags.title):
+        t_title = clean_name(tags.title)
+    if tags_first:
+        title, author = t_title or h.title, t_author or h.author
+        if t_author and _names_person(h.author, people) and not _names_person(t_author, people):
+            author = h.author  # the tags name a company, the folder a person
     else:
-        title, author = p_title or t_title, p_author or t_author
+        title, author = h.title or t_title, h.author or t_author
+        if t_title and t_author and author_key(h.title) == author_key(t_author):
+            title, author = t_title, t_author  # an author's folder holding one book: its name is no title
+        elif t_title and not h.author and " " not in unit.path.name and re.search(r"[_\d]", unit.path.name):
+            title = t_title  # "winterferry_1001": a download's identifier
     if h.explicit_author:
-        author = p_author
+        author = h.author
     if unit.merged:  # a merged audiobook: the names the user gave it (a row made again by a scan gets them too)
         title, author = unit.merged.get("title") or title, unit.merged.get("author") or author
     # the same words: the folder's spelling ("Potęga ogrodów" over a tag "Potega ogrodow")
-    if p_title and fold(title) == fold(p_title):
-        title = p_title
-    if p_author and fold(author) == fold(p_author):
-        author = p_author
-    description = tags.comment or None
-    if description and (dump or a.id is None) and not real_description(description):
-        description = None  # a new import: a tag holding only a link is no description (a row read before keeps its)
-    values = {"title": one_line(title) or one_line(unit.path.stem), "author": one_line(author) or None,
-              "narrator": one_line(tags.narrator or p_narrator) or None, "year": tags.year or h.year,
-              "description": description}
-    for name, value in values.items():
-        if name not in keep:
-            setattr(a, name, value)
+    if h.title and fold(title) == fold(h.title):
+        title = h.title
+    if h.author and fold(author) == fold(h.author):
+        author = h.author
+    reader = (tags.narrator if plausible_author(tags.narrator) else "") or h.narrator or narrator_in(album) \
+        or audio_names.narrator_in_comment(tags.comment)
+    return {"title": one_line(title) or one_line(unit.path.stem), "author": one_line(author) or None,
+            "narrator": one_line(reader) or None, "year": tags.year or h.year,
+            "description": tags.comment if real_description(tags.comment) else None}
+
+
+def apply_read(a: Audiobook, unit: Unit, root: Path, result: ReadResult, *, dump: bool,
+               tags_first: bool | None = None, people: Collection[str] = frozenset(), keep_names: bool = False) -> None:
+    """Writes what was read into the row; fields the user typed stay. Library: the folder layout first (it is the
+    user's Author/Title), tags fill what it lacks. Dump and in-place libraries (``tags_first``): tags first (a
+    download's folder name is often noise; an in-place tree is not laid out by the app). ``people``: the author keys
+    the library knows (``audiobook_covers.known_people``). ``keep_names``: only the tracks, chapters and the cover;
+    the names come from files that did not change, so the row keeps what an earlier version made of them."""
+    if not keep_names:
+        keep = locked(a)
+        names = _names_from(unit, root, result.tags, people, tags_first=dump if tags_first is None else tags_first)
+        if a.id is not None and not dump and a.description:
+            names["description"] = result.tags.comment or None  # a row read before keeps showing what its tags say
+        for name, value in names.items():
+            if name not in keep:
+                setattr(a, name, value)
     a.tracks[:] = []
     for t in result.tracks:
         a.tracks.append(AudioTrack(**t))
@@ -911,50 +1260,77 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
     from .hidden_media import hidden_paths
 
     hidden = hidden_paths(db, Audiobook, library.id)  # in-place libraries: hidden audiobooks stay hidden
-    units = sorted((u for r in roots if r.is_dir() for u in discover(r) if str(u.path) not in hidden),
-                   key=lambda u: str(u.path))
-    root_of = {str(u.path): r for r in roots for u in units if u.path == r or _inside(u.path, r)}
+    rows = Known(db)
+
+    def find_units() -> list[Unit]:
+        return sorted((u for r in roots if r.is_dir() for u in discover(r, rows) if str(u.path) not in hidden),
+                      key=lambda u: str(u.path))
+
+    units = find_units()
     live = [a for a in known.values() if not a.missing]
     if not units and len(live) > 3:  # an empty mount point must not mark every audiobook missing
         log.warning("Audiobooks in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats
     found = {str(u.path) for u in units}
-    for path, a in known.items():
-        if path not in found and not a.missing:
-            a.missing = True
-            stats["missing"] += 1
+    gone = [a for path, a in known.items() if path not in found and not a.missing]
+    for a in gone:
+        a.missing = True
+        stats["missing"] += 1
     db.commit()
     changed: list[int] = []
     now = time.time()
+    ready = [u for u in units if not any(_busy(st, now) for _p, st in u.tracks + u.others)]
+    moves = moved(db, ready, rows, roots, {a.id for a in gone})
+    if moves:
+        at = {str(u.path): u for u in units}
+        if not all(m.grouped(at.get(str(m.path))) for m in moves):  # its files are grouped as the row holds them
+            for m in moves:
+                rows.hold(m.path, m.tracks)
+            units = find_units()
+            at = {str(u.path): u for u in units}
+        moves = [m for m in moves if m.grouped(at.get(str(m.path)))]
+    for m in moves:  # moved or renamed outside the app: the row keeps its id, progress and links
+        log.info("Audiobook re-attached: %s -> %s", m.row.path, m.path)
+        known.pop(m.row.path, None)
+        m.row.path, m.row.library_id, m.row.missing, m.row.is_folder = str(m.path), library.id, False, m.is_folder
+        known[m.row.path] = m.row
+    db.commit()
+    moved_ids = {m.row.id for m in moves}
+    root_of = {str(u.path): r for r in roots for u in units if u.path == r or _inside(u.path, r)}
+    people: Collection[str] | None = None  # the authors the library knows, read once when something is new
     for i, unit in enumerate(units, 1):
         stats["seen"] += 1
-        busy = [(p, st) for p, st in unit.tracks if _busy(st, now)]
+        busy = [(p, st) for p, st in unit.tracks + unit.others if _busy(st, now)]
         if busy:
             for p, st in busy:
                 note_copying(p, st)
             stats["copying_units"] = stats.get("copying_units", 0) + 1  # named in the scan's result
             continue
-        stamp = unit_stamp(unit)
-        skipped = split_empty(unit)
         row = known.get(str(unit.path))
-        if row is not None and row.stamp == stamp and not row.missing and not force:
+        try:
+            stamp = unit_stamp(unit)
+        except Exception as exc:  # noqa: BLE001 - one name that cannot be ordered never stops the scan
+            log.warning("Audiobook %s skipped: %s", unit.path, exc)
+            stats["errors"] += 1
             continue
-        if row is None:  # moved or renamed outside the app: the same files under a missing row keep its id
-            row = db.scalar(select(Audiobook).where(Audiobook.missing.is_(True), Audiobook.trashed.is_(False),
-                                                    Audiobook.stamp == stamp).limit(1))
-            if row is not None:
-                log.info("Audiobook re-attached: %s -> %s", row.path, unit.path)
-                row.path, row.library_id, row.missing, row.is_folder = str(unit.path), library.id, False, unit.is_folder
-                db.commit()
-                if not force:
-                    changed.append(row.id)
-                    continue
+        skipped = split_empty(unit)
+        if row is not None and row.stamp == stamp and not row.missing and not force:
+            if row.id in moved_ids:
+                changed.append(row.id)
+            continue
         if progress:
             progress(f"{library.name}: {unit.path.name} ({i}/{len(units)})")
         try:
             old = {t.rel_path: t for t in row.tracks} if row is not None else {}
             old_order = [t.rel_path for t in row.tracks] if row is not None else []
+            if people is None:
+                from .audiobook_covers import known_people
+
+                people = known_people(db)
+            # the file the names came from did not change: they stay, whatever today's rules would make of it
+            source = next((st for p, st in unit.tracks if old_order and unit.rel(p) == old_order[0]), None)
+            keep_names = not force and bool(old_order) and _same_file(old[old_order[0]], source)
             db.commit()  # nothing open while the files are read
             result = read_unit(unit, old)
             if row is None:
@@ -962,7 +1338,7 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
                 db.add(row)
             row.library_id, row.missing, row.stamp = library.id, False, stamp
             apply_read(row, unit, root_of.get(str(unit.path), root), result, dump=dump,
-                       tags_first=dump or library.in_place)
+                       tags_first=dump or library.in_place, people=people, keep_names=keep_names)
             row.skipped_json = json.dumps(skipped, ensure_ascii=False)
             db.flush()
             _remap_progress(db, row, old_order)
@@ -1501,7 +1877,7 @@ def accept(db: Session, a: Audiobook) -> Audiobook:
     if not a.library.is_dump or a.trashed or a.missing:
         raise ValueError("This audiobook is not waiting in the Dump")
     src = Path(a.path)
-    unit = unit_at(src, a.is_folder)
+    unit = unit_of(a)
     if unit is None:
         raise FileNotFoundError(f"Not on disk any more: {src}")
     check_ready(a, unit, stamp=True)
@@ -1545,7 +1921,7 @@ def _inside(path: Path, folder: Path) -> bool:
 def trash_preview(a: Audiobook) -> dict:
     """What a trash would move: the audiobook's own files, whether the whole folder goes, and the subfolders that
     stay (other audiobooks)."""
-    unit = unit_at(Path(a.path), a.is_folder)
+    unit = unit_of(a)
     if unit is None:
         return {"files": [], "whole_folder": False, "kept": [], "missing": True}
     if not unit.is_folder:
@@ -1580,7 +1956,7 @@ def trash(db: Session, a: Audiobook, reason: str = "manual") -> TrashItem:
 
         return hide(db, a, reason)
     src = Path(a.path)
-    unit = unit_at(src, a.is_folder)
+    unit = unit_of(a)
     if unit is None:
         raise FileNotFoundError(f"Not on disk any more: {src}")
     check_ready(a, unit, stamp=False)

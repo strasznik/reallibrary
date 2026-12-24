@@ -3794,8 +3794,29 @@ export const pl: Record<string, string> = {
   "{n} track": "{n} ścieżka",
   "{n} audiobook": "{n} audiobook",
   "{n} book may have its audiobook here": "{n} książka może mieć tu swój audiobook",
+  // corrections of audiobooks (services/audiobook_corrections.py)
+  "Audiobooks: broken letters": "Audiobooki: zepsute litery",
+  "Titles, authors, readers and chapter names whose tags were written in another code page. Files and folders keep their names.":
+    "Tytuły, autorzy, lektorzy i nazwy rozdziałów, których tagi zapisano w innej stronie kodowej. Pliki i foldery zachowują nazwy.",
+  "Letters of another code page, read wrongly": "Litery innej strony kodowej, źle odczytane",
+  "Audiobooks: titles and authors": "Audiobooki: tytuły i autorzy",
+  "Titles that carry a note about the files or the reader, and authors that name nobody. Files and folders keep their names.":
+    "Tytuły z dopiskiem o plikach albo lektorze oraz autorzy, którzy nikogo nie nazywają. Pliki i foldery zachowują nazwy.",
+  "The title carries a note about the files or the reader": "Tytuł zawiera dopisek o plikach albo lektorze",
+  "The author names nobody": "Pole autora nikogo nie nazywa",
+  "Audiobooks: notes instead of a description": "Audiobooki: dopiski zamiast opisu",
+  "Descriptions that only say who reads, who made the files or where they come from. The reader becomes the narrator.":
+    "Opisy, które mówią tylko, kto czyta, kto przygotował pliki albo skąd pochodzą. Czytający trafia do pola lektora.",
+  "The description only says who reads": "Opis mówi tylko, kto czyta",
+  "The description is only a note or a web address": "Opis to tylko dopisek albo adres strony",
+  "Audiobooks: series": "Audiobooki: serie",
+  "A series and a volume for library audiobooks without one, from the linked book or the title. Check each one: the parts of one novel are written like the volumes of a series.":
+    "Seria i tom dla audiobooków z biblioteki, które ich nie mają, na podstawie powiązanej książki albo tytułu. Sprawdź każdą pozycję: części jednej powieści zapisuje się tak samo jak tomy serii.",
+  "The linked book is in this series": "Powiązana książka należy do tej serii",
+  "The title names a series and a volume": "Tytuł zawiera nazwę serii i numer tomu",
   // audiobooks
   "Empty files were left out (a copy that never finished?): {names}": "Pominięto puste pliki (niedokończone kopiowanie?): {names}",
+  "Track numbers with no file (a copy that lost some?): {numbers}": "Numery ścieżek bez pliku (coś zginęło przy kopiowaniu?): {numbers}",
   "Update the copy on this device": "Zaktualizuj kopię na urządzeniu",
   "The copy on this device is outdated: the audiobook changed on the server. It plays from the server until you update the copy.":
     "Kopia na tym urządzeniu jest nieaktualna: audiobook zmienił się na serwerze. Do czasu aktualizacji kopii odtwarzanie idzie z serwera.",

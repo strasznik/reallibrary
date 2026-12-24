@@ -24,6 +24,7 @@ from ..services import audiobook_links as links
 from ..services import audiobook_covers as covers
 from ..services import audiobook_merge as merging
 from ..services import audiobooks as svc
+from ..services.audio_names import missing_numbers
 from ..services.dump_search import fold
 from ..services.library_caps import capabilities
 from .common import DbId, PathId, cover_url as comic_cover_url
@@ -84,10 +85,12 @@ def detail(db: Session, a: Audiobook, user: User) -> dict:
                        "mime": svc.mime_of(t.rel_path), "start": start,
                        "url": f"/api/audiobooks/{a.id}/tracks/{t.idx}?v={_track_key(t)}"})
         start += t.duration_s
+    skipped = json.loads(a.skipped_json or "[]")
+    gaps = missing_numbers([*(t.rel_path for t in a.tracks), *skipped])
     out = summary(a, p) | {
         "description": a.description, "is_folder": a.is_folder, "error": a.error, "trashed": a.trashed,
         "library_name": a.library.name, "capabilities": capabilities(a.library), "locked": sorted(svc.locked(a)), "stamp": a.stamp,
-        "skipped_tracks": json.loads(a.skipped_json or "[]"),
+        "skipped_tracks": skipped, "missing_numbers": [{"folder": f, "numbers": n} for f, n in gaps.items()],
         "tracks": tracks, "chapters": json.loads(a.chapters_json or "[]"), "progress": _progress_dict(p, a),
         "path": a.path if user.is_admin else None,
     }
@@ -575,6 +578,7 @@ def link(body: LinkIn, db: Session = Depends(get_db), user: User = Depends(requi
     book, a = _pair(db, body, user)
     links.set_status(db, book.id, a.id, links.LINKED, source=body.source)
     db.commit()
+    covers.after_link(db, a)
     return {"ok": True}
 
 

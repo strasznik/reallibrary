@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 from .. import audit
 from ..models import Audiobook, AudioLink, AudioProgress, Library, utcnow
 from . import audiobooks as ab
+from .audiobook_known import Known
 
 log = logging.getLogger(__name__)
 
@@ -151,6 +152,7 @@ def plan(db: Session, ids: list[int], *, natural: bool = True, title: str | None
          author: str | None = None, part_titles: dict[int, str] | None = None) -> Plan:
     """What a merge of these Dump audiobooks would do (disk: listings and stat only). ``natural``: parts in the
     natural order of their paths (the dialog's default), else in the order of ``ids`` (the user's)."""
+    from .audiobook_covers import known_people
     from .filename_parser import natural_key
     from .organizer import _safe_component
 
@@ -163,7 +165,7 @@ def plan(db: Session, ids: list[int], *, natural: bool = True, title: str | None
         src = Path(a.path)
         if _intake_of(dump, src) is None:
             raise MergeError(f"Not in the Dump's audiobook folder: {a.title}")
-        unit = ab.unit_at(src, a.is_folder)
+        unit = ab.unit_of(a)
         if unit is None:
             raise MergeError(f"Not on disk any more: {_rel(dump, src)}")
         if unit.parts:
@@ -180,7 +182,7 @@ def plan(db: Session, ids: list[int], *, natural: bool = True, title: str | None
             listed: list[Path] = []
             audio, _img, _pl, _dirs = ab._list(parent, listed)
             found: list[ab.Unit] = []
-            ab._walk(parent, False, found)
+            ab._walk(parent, False, found, Known(db))
             taken = db.scalar(select(Audiobook.id).where(Audiobook.path == str(parent)).limit(1))
             if not audio and not listed and taken is None and {u.path for u in found} == {p.src for p in parts}:
                 mode, intake = "in_place", _intake_of(dump, parent)
@@ -194,7 +196,7 @@ def plan(db: Session, ids: list[int], *, natural: bool = True, title: str | None
                                                                                      else p.src.name))
     if mode == "in_place":
         folder = next(iter(parents))
-        hints = ab._hints(intake, ab.Unit(folder, True))
+        hints = ab._hints(intake, ab.Unit(folder, True), known_people(db))
         for p in parts:
             p.name = p.src.name
         d_title = _common(own_titles) or hints.title
@@ -228,6 +230,8 @@ def _marker_data(p: Plan, from_place: bool) -> dict:
     return {"version": VERSION, "title": p.title, "author": p.author, "mode": p.mode,
             "made": utcnow().isoformat() + "Z",
             "parts": [{"dir": x.name, "title": x.title, "id": x.row.id,
+                       # its disc folders whose names alone do not say so ("Winter Ferry CD1")
+                       "discs": [d.name for d in x.unit.discs if not ab.DISC_DIR.match(d.name)],
                        # where a moved part came from (relative to the Dump folder): a split puts it back there
                        "from": x.rel if from_place else None, "file": None if x.unit.is_folder else x.src.name,
                        "meta": {"title": x.row.title, "author": x.row.author, "narrator": x.row.narrator,
@@ -362,7 +366,7 @@ def merge(db: Session, ids: list[int], *, title: str, author: str | None = None,
     marker = None
     try:
         marker = _write_marker(folder, data)
-        unit = ab.unit_at(folder, True)
+        unit = ab.unit_at(folder, True, Known(db))
         if unit is None or [d.name for d in unit.parts] != [x.name for x in p.parts]:
             raise MergeError("The parts are not where the merge put them: nothing was changed")
         stamp = ab.unit_stamp(unit)  # empty tracks count, as in a scan
@@ -410,7 +414,7 @@ def split(db: Session, a: Audiobook) -> list[Audiobook]:
         raise MergeError("Only an audiobook waiting in the Dump can be split")
     dump = a.library
     folder = Path(a.path)
-    unit = ab.unit_at(folder, True) if a.is_folder else None
+    unit = ab.unit_of(a) if a.is_folder else None
     if unit is None or not unit.parts:
         raise MergeError("This audiobook is not merged from parts")
     data = ab.read_parts(folder / ab.PARTS_FILE) or {}
@@ -474,11 +478,14 @@ def split(db: Session, a: Audiobook) -> list[Audiobook]:
     covers: list[bytes | None] = []
     try:
         marker.unlink()
+        known = Known(db)
         for i, (name, place, is_folder) in enumerate(places):
-            part_unit = ab.unit_at(place, is_folder)
+            old = {rel.split("/", 1)[1]: t for rel, t in merged_tracks if rel.split("/", 1)[0] == name}
+            if is_folder:
+                known.hold(place, old)  # its own tracks, whatever its folder is called
+            part_unit = ab.unit_at(place, is_folder, known)
             if part_unit is None:
                 raise MergeError(f"A part is not on disk: {name}")
-            old = {rel.split("/", 1)[1]: t for rel, t in merged_tracks if rel.split("/", 1)[0] == name}
             if not is_folder:
                 old = {place.name: t for t in old.values()}
             stamp = ab.unit_stamp(part_unit)

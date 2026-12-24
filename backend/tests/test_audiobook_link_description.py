@@ -36,6 +36,18 @@ def _comment(path: Path, text: str) -> None:
     ("   ", False),
     ("A traveller builds a machine and goes far into the future.", True),
     ("Read by a volunteer. More at https://example.org/zz", True),
+    ("A short story about a long journey", True),
+    ("First text.", True),
+    # a signature or a note about the recording
+    ("by-NightOwl", False),
+    ("Ripped by NightOwl", False),
+    ("example.org/shop", False),
+    ("FULL CAST", False),
+    ("zespół lektorów", False),
+    ("Czyta: Jan Zewski", False),
+    ("czyta Jan Zewski.", False),
+    ("Read by Ann Vale", False),
+    ("...", False),
 ])
 def test_only_a_link_is_no_description(text, real):
     assert real_description(text) is real
@@ -67,4 +79,9 @@ def test_an_audiobook_read_before_keeps_what_its_tags_say(libs):  # noqa: F811
         st = track.stat()
         os.utime(track, (st.st_atime, st.st_mtime - 100))
         _scan(db, lib)
-        assert _row(db, folder).description == "https://example.org/zz-kept-book/"
+        a = _row(db, folder)
+        assert a.description == "https://example.org/zz-kept-book/"
+        a.description = None  # taken away in the corrections review: a scan does not bring the note back
+        os.utime(track, (st.st_atime, st.st_mtime - 200))
+        _scan(db, lib)
+        assert _row(db, folder).description is None

@@ -39,7 +39,8 @@ The download must be a real picture (Pillow) of at least ``MIN_SIDE`` px on the 
 When: job ``audiobook_covers`` (main lane, AUTO_RESUME: it only creates a file that is not there). The scheduler
 queues it (``queue_if_due``) while the setting ``audiobook_web_covers`` is on and an audiobook waits, also right after
 an audiobook scan found placeholders (``after_scan``); the user's "Find a cover online" on an audiobook's page queues
-it for that audiobook. A miss (asked, nothing matched) is remembered with its time (``Audiobook.web_cover_json``):
+it for that audiobook, a book the user links to a placeholder queues it for the covers of linked books only
+(``after_link``). A miss (asked, nothing matched) is remembered with its time (``Audiobook.web_cover_json``):
 never asked again automatically (only the user's "Find a cover online"); a miss because a source
 could not answer is asked again after a day. "Remove the online cover" deletes the file the app wrote (only while it is unchanged)
 and marks the audiobook "no_auto": no automatic search again, the picture's address is never taken again.
@@ -118,11 +119,14 @@ _ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii":
 _NUM = r"(\d{1,3}|[ivx]{1,5})"
 _VOL_ONLY = re.compile(rf"^(?:{_VOL_WORD}\s*{_NUM}|(\d{{1,3}}))$")  # a bare number only in digits
 _VOL_END = re.compile(rf"(?:^|\s){_VOL_WORD}\s*{_NUM}$")
+_SERIES_VOLUME = re.compile(rf"\s(?:{_VOL_WORD}\s*{_NUM}|\d{{1,2}})$")
 _NOISE_WORDS = re.compile(r"\b(audiobook|audiobooki|audio book|ksiazka audio|mp3|m4b|unabridged|lektor|"
                           r"abridged|audiobook edition)\b")
 _ARTICLE = re.compile(r"^(?:the|a|an)\s+")
 # where the main title ends: ":", " - ", "(", "[", or ". "/", " before a volume marker ("Series. Tom 3")
 _SPLIT = re.compile(r"\s*[:(\[]|\s+[-–—]\s+|[.,]\s+(?=(?i:tom|t\.|part|vol|volume|book|ksi[eę]ga|cz[eę][sś][cć])\b|(?i:t)\.)")
+# "Who Moved the Ferry? A story of change": a question or a shout of three words or more is the main title too
+_QUESTION = re.compile(r"[?!]+\s+(?=\S)")
 
 
 def _number(token: str | None) -> int | None:
@@ -152,6 +156,9 @@ def work_key(title: str | None) -> WorkKey:
         return WorkKey("", None, "")
     whole = _key(text)
     m = _SPLIT.search(text)
+    question = _QUESTION.search(text)
+    if question and (m is None or question.start() < m.start()) and len(text[:question.start()].split()) >= 3:
+        m = question
     main_raw, rest_raw = (text[:m.start()], text[m.start():]) if m else (text, "")
     main, rest = _key(main_raw), _key(rest_raw)
     volume = None
@@ -167,6 +174,23 @@ def work_key(title: str | None) -> WorkKey:
     # a longer rest is a subtitle or a series note ("(The Witcher, Book 1)"): its number is not this title's volume
     main = _ARTICLE.sub("", main)
     return WorkKey(main, volume, whole)
+
+
+def after_series(title: str | None) -> WorkKey | None:
+    """The key of "Title" in "Series 4: Title" or "Series. Tom 2 - Title": another name of the same work when the
+    author is the same too. None without a volume before the title, or when the rest is only a volume or a short word."""
+    text = audiobooks.clean_name(title or "")
+    m = _SPLIT.search(text)
+    if m is None:
+        return None
+    series, rest = text[:m.start()], text[m.end():].strip(" -–—:.")
+    if not _SERIES_VOLUME.search(_key(series)):
+        m = _SPLIT.search(rest)  # "Series" + "Tom 2" + "Title"
+        if m is None or not volume_only(rest[:m.start()]):
+            return None
+        rest = rest[m.end():].strip(" -–—:.")
+    key = work_key(rest)
+    return key if len(key.main) >= 6 and not volume_only(rest) else None
 
 
 def volume_only(text: str) -> bool:
@@ -634,9 +658,9 @@ def _at(st: dict):
         return None
 
 
-def wanted(a: Audiobook, *, manual: bool = False) -> str | None:
+def wanted(a: Audiobook, *, manual: bool = False, linked: bool = False) -> str | None:
     """Why the audiobook is NOT looked up now (None = it is): no placeholder, gone, the user removed a web cover
-    (automatic runs only), a recent miss (automatic runs only)."""
+    (automatic runs only), a recent miss (automatic runs only; ``linked``: a book linked since has not been asked)."""
     if a.trashed or a.missing:
         return "gone"
     if a.cover_source != "placeholder":
@@ -651,7 +675,7 @@ def wanted(a: Audiobook, *, manual: bool = False) -> str | None:
     if st.get("state") in (NO_AUTO, FOUND):
         # FOUND and a placeholder again: the picture went (by hand, outside the app): the user's choice
         return "the owner removed its cover"
-    if st.get("state") == MISS:
+    if st.get("state") == MISS and not linked:
         # "nothing matched" is not asked again on its own, only by "Find a cover online"; a miss
         # because a source could not answer (``retry_days``) is asked again once that time is over
         days = st.get("retry_days")
@@ -698,23 +722,25 @@ class Outcome:
     reason: str | None = None
 
 
-def _book_cover(db: Session, a: Audiobook, q: Query | None, rejected: set[str]) -> Found | None:
-    """A linked book's real cover, else the cover of a book that matches by name (>= BOOK_MIN, not rejected)."""
+def _book_cover(db: Session, a: Audiobook, q: Query | None, rejected: set[str], *, linked: bool = False) -> Found | None:
+    """A linked book's real cover, else (not with ``linked``) the cover of a book that matches by name (>= BOOK_MIN,
+    not rejected)."""
     from . import audiobook_links as links
     from . import pages
 
     rows = links.decided(db, audiobook_id=a.id)
     ids = [bid for (bid, _aid), r in rows.items() if r.status == links.LINKED]
     refused = {bid for (bid, _aid), r in rows.items() if r.status == links.REJECTED}
-    index = links.book_index(db)  # also for a Dump audiobook: its book may be in the library already
-    probes = [a]
-    if q is not None:
-        title = f"{q.title} - Tom {q.key.volume}" if q.key.volume else q.title
-        probes.append(SimpleNamespace(title=title, author=q.author or None))
-    for probe in probes:
-        for bid, conf in links.name_matches(index, probe):
-            if conf >= BOOK_MIN and bid not in refused and bid not in ids:
-                ids.append(bid)
+    if not linked:
+        index = links.book_index(db)  # also for a Dump audiobook: its book may be in the library already
+        probes = [a]
+        if q is not None:
+            title = f"{q.title} - Tom {q.key.volume}" if q.key.volume else q.title
+            probes.append(SimpleNamespace(title=title, author=q.author or None))
+        for probe in probes:
+            for bid, conf in links.name_matches(index, probe):
+                if conf >= BOOK_MIN and bid not in refused and bid not in ids:
+                    ids.append(bid)
     for bid in ids:
         if f"book:{bid}" in rejected:
             continue
@@ -732,10 +758,13 @@ def _book_cover(db: Session, a: Audiobook, q: Query | None, rejected: set[str]) 
     return None
 
 
-def find(db: Session, a: Audiobook, *, sources: tuple[str, ...] = WEB_SOURCES) -> Outcome:
+def find(db: Session, a: Audiobook, *, sources: tuple[str, ...] = WEB_SOURCES, linked: bool = False) -> Outcome:
     """The cover for ``a`` (no file written): a linked or matching book first, then the web sources in order, each
-    with the audiobook's queries (``queries_for``) best first."""
+    with the audiobook's queries (``queries_for``) best first. ``linked``: only from its linked books, no network."""
     out = Outcome()
+    if linked:
+        out.found = _book_cover(db, a, None, set(state(a).get("rejected") or []), linked=True)
+        return out
     qs = queries_for(db, a)
     out.query = qs[0].as_dict() if qs else None
     rejected = set(state(a).get("rejected") or [])
@@ -823,7 +852,7 @@ def write_new(path: Path, data: bytes) -> None:
 def save(db: Session, a: Audiobook, found: Found) -> Path:
     """Writes the found cover next to the audiobook and shows it; the caller holds FILES_LOCK and DUMP_LOCK with
     nothing open, this commits. ValueError when the audiobook got a cover or a picture meanwhile (nothing written)."""
-    unit = audiobooks.unit_at(Path(a.path), a.is_folder)
+    unit = audiobooks.unit_of(a)
     if unit is None:
         raise FileNotFoundError(f"Not on disk any more: {a.path}")
     if unit.images:
@@ -834,7 +863,7 @@ def save(db: Session, a: Audiobook, found: Found) -> Path:
     stamp_before = audiobooks.unit_stamp(unit)
     write_new(target, found.data)
     try:
-        audiobooks.refresh_cover(a, audiobooks.unit_at(Path(a.path), a.is_folder) or unit, stamp_before)
+        audiobooks.refresh_cover(a, audiobooks.unit_of(a) or unit, stamp_before)
         _set_state(a, state=FOUND, source=found.source, file=target.name,
                    sha1=hashlib.sha1(found.data).hexdigest(), url=found.url, title=found.title or None)
         db.commit()
@@ -862,7 +891,7 @@ def remove(db: Session, a: Audiobook) -> Path:
         data = None
     if data is not None and hashlib.sha1(data).hexdigest() != st.get("sha1"):
         raise ValueError("The picture was changed since the app saved it: remove it by hand if you want it gone")
-    unit = audiobooks.unit_at(Path(a.path), a.is_folder)
+    unit = audiobooks.unit_of(a)
     stamp_before = audiobooks.unit_stamp(unit) if unit is not None else None
     if data is not None:
         target.unlink()
@@ -871,7 +900,7 @@ def remove(db: Session, a: Audiobook) -> Path:
     a.web_cover_json = json.dumps({"state": NO_AUTO, "rejected": rejected, "removed": st.get("file"),
                                    "at": utcnow().isoformat(timespec="seconds") + "Z"}, ensure_ascii=False)
     if unit is not None:
-        audiobooks.refresh_cover(a, audiobooks.unit_at(Path(a.path), a.is_folder) or unit, stamp_before)
+        audiobooks.refresh_cover(a, audiobooks.unit_of(a) or unit, stamp_before)
     db.commit()
     if data is not None:
         audit.record("delete", None, target.name, target, None, audiobook=a.id, reason="online cover removed")
@@ -890,16 +919,18 @@ def detail(a: Audiobook) -> dict | None:
 
 # --- the job ----------------------------------------------------------------------------------------------------------
 
-def run_one(db: Session, a: Audiobook, *, manual: bool = False) -> str:
+def run_one(db: Session, a: Audiobook, *, manual: bool = False, linked: bool = False) -> str:
     """Looks up one audiobook and saves what matched: "found", "miss", "unavailable" or why it was skipped. Takes
     FILES_LOCK then DUMP_LOCK (after the user's waiting actions) only around the write."""
     from .. import locks
 
-    why = wanted(a, manual=manual)
+    why = wanted(a, manual=manual, linked=linked)
     if why is not None:
         return why
     path, aid = a.path, a.id
-    outcome = find(db, a)
+    outcome = find(db, a, linked=linked)
+    if outcome.found is None and linked:
+        return "its linked books have no cover"  # no search was made: not a miss
     if outcome.found is None:
         if outcome.unavailable and not outcome.asked:
             return UNAVAILABLE  # nobody could be asked: not a miss, the next run asks
@@ -917,7 +948,7 @@ def run_one(db: Session, a: Audiobook, *, manual: bool = False) -> str:
             a = db.get(Audiobook, aid)
             if a is not None:
                 db.refresh(a)  # the user may have edited or moved it while the web answered
-            if a is None or a.path != path or wanted(a, manual=manual) is not None:
+            if a is None or a.path != path or wanted(a, manual=manual, linked=linked) is not None:
                 return "changed meanwhile"
             try:
                 save(db, a, outcome.found)
@@ -969,6 +1000,16 @@ def queue_if_due(now: float | None = None, *, after_scan: bool = False) -> int |
             return None
         set_setting(db, SETTING_AT, now)
     return jobs.enqueue(JOB)
+
+
+def after_link(db: Session, a: Audiobook) -> int | None:
+    """The user linked a book to the audiobook: while it shows the placeholder it takes that book's cover (no search
+    online), also after a miss. Only with the setting on (it puts a picture next to the files). Returns the job id."""
+    from .. import jobs
+
+    if not enabled(db) or wanted(a, linked=True) is not None:
+        return None
+    return jobs.enqueue(JOB, {"audiobook_ids": [a.id], "linked": True}, by_owner=True)
 
 
 def after_scan(changed_ids: list[int]) -> None:
