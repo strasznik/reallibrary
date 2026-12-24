@@ -41,6 +41,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import FMT_ATTACHMENT, KIND_BOOK, ROLE_ATTACHMENT, Comic, Library, OrganizeItem
+from .language import known as known_language
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +49,6 @@ FORMAT = "format"  # joins as another format of the book
 VERSION = "version"  # the same format: a 0.59 quality version, when the user picks it
 BY_ISBN = "isbn"
 BY_TITLE = "title"
-DEFAULT_LANGUAGE = "default"  # jobs._detect_language: the language assumed when the file did not tell
 OWN_BOOK = "own_book"  # 0.66: marker in OrganizeItem.edited_json: the user unticked "joins as a quality version"
 
 
@@ -109,12 +109,6 @@ def forget() -> None:
     """Tests: drop the index."""
     with _cache_lock:
         _cache.clear()
-
-
-def known_language(comic: Comic) -> bool:
-    """A language read from the file, its name or the user; not the default the language job assumes for a file it
-    could not tell (``language_source`` "default": a scan without text is "en" then)."""
-    return bool(comic.language) and comic.language_source != DEFAULT_LANGUAGE
 
 
 # --- the Dump side ------------------------------------------------------------------------------------------------

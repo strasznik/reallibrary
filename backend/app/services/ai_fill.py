@@ -225,7 +225,7 @@ def apply_book(comic: Comic, data: dict, provider_id: str) -> list[str]:
     language, description, tags); a title cut short by the file name may be completed. Never overwrites a field
     the user edited (locked). The file name's values were applied by the scan already."""
     from .filename_parser import number_value
-    from .language import normalize
+    from .language import known, normalize
     from .library import locked_fields
 
     locked = locked_fields(comic)
@@ -262,7 +262,7 @@ def apply_book(comic: Comic, data: dict, provider_id: str) -> list[str]:
         setattr(comic, field, value.strip() if isinstance(value, str) else value)
         filled.append(field)
     lang = normalize(data.get("language")) if data.get("language") else None
-    if lang and "language" not in locked and not comic.language:
+    if lang and "language" not in locked and not known(comic):
         comic.language, comic.language_source = lang, "ai"
         filled.append("language")
     series = (data.get("series") or "").strip() if isinstance(data.get("series"), str) else ""
@@ -327,6 +327,7 @@ def share_with_formats(db: Session, book: Comic) -> list[Comic]:
     is only the stand-in, the format's own title, counts as empty, and a title the file name cut short may be
     completed, like in ``apply_book``), and the book's status when something was filled or they were still waiting. Attachments keep their own (never asked). Returns them."""
     from ..models import ROLE_FORMAT
+    from .language import known
     from .library import locked_fields
 
     out = []
@@ -339,7 +340,7 @@ def share_with_formats(db: Session, book: Comic) -> list[Comic]:
             if field == "number_value":
                 continue  # travels with the number
             key = "creators" if field == "creators_json" else field
-            value = getattr(book, field)
+            value = getattr(book, field) if field != "language" or known(book) else None
             if field == "title":  # like apply_book: a title the file name cut short may be completed
                 may = _empty(other.title) or _completes(other.title, value)
             else:
@@ -349,6 +350,8 @@ def share_with_formats(db: Session, book: Comic) -> list[Comic]:
             setattr(other, field, value)
             if field == "number":
                 other.number_value = book.number_value
+            elif field == "language":
+                other.language_source = book.language_source
             filled = True
         if filled or other.meta_status in (BOOK_WAIT, "pending", "unmatched", None):
             other.meta_status, other.meta_source = book.meta_status, book.meta_source
@@ -366,7 +369,11 @@ def _blank(value) -> bool:
 
 
 def _open(other: Comic, field: str) -> bool:
-    """May ``share_with_formats`` write this field of another format: it is empty."""
+    """May ``share_with_formats`` write this field of another format: it is empty (a language: not known)."""
+    from .language import known
+
+    if field == "language":
+        return not known(other)
     current = getattr(other, field)
     if field == "creators_json":
         return _blank(current or "{}")

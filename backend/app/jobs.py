@@ -5112,14 +5112,14 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
     """OCR language detection. Without ids: comics of unknown language. 0.41: ``{"force": true, "language": X}``
     (Diagnostics "Detect again") runs it once more for comics whose language X was set by OCR (``language_source``
     "ocr"; never one set by hand, by the file, its name or the sidecar of a hand edit): the new answer replaces it,
-    an unsure one gives the default language or none."""
-    from .services.language import from_page_images, normalize
+    an unsure one gives what ``language.guess`` knows, the default language or none."""
+    from .services.language import DEFAULT, from_page_images, guess, normalize
     from .services.library import locked_fields, save_sidecar
     from .services.pages import read_pages_direct
 
     found = assumed = 0
     with session_scope() as db:
-        fallback = normalize(settings_store.get_setting(db, "default_language") or "")
+        default = normalize(settings_store.get_setting(db, "default_language") or "")
         q = language_ocr_query()
         redo = normalize(params.get("language") or "") if params.get("force") else None
         if params.get("force") and not redo:
@@ -5159,10 +5159,17 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
                     log.warning("Language detection failed for %s: %s", comic.path, error)
                     ctx.fail_item(comic.id, str(error))
 
+                fallback = None
+                if error is None and not lang:  # OCR is not sure: other evidence, else most comics are in the
+                    # default language (English by default), which counts as not known (``language.known``)
+                    fallback = guess(db, comic)
+                    if not fallback or fallback == (redo, "ocr"):  # (never the answer under review from another format)
+                        fallback = (default, DEFAULT) if default else None
+
                 def write_failure(comic=comic, error=error) -> None:
                     note_unreadable(comic, error, "language")  # 0.39: never read again on its own
 
-                def write(comic=comic, lang=lang) -> None:
+                def write(comic=comic, lang=lang, fallback=fallback) -> None:
                     if "language" in locked_fields(comic):  # set by hand while the database was busy
                         return
                     if redo and (comic.language != redo or comic.language_source != "ocr"):
@@ -5170,8 +5177,8 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
                     before = (comic.language, comic.language_source)
                     if lang:
                         comic.language, comic.language_source = lang, "ocr"
-                    elif fallback:  # OCR is not sure: most comics are in the default language (English by default)
-                        comic.language, comic.language_source = fallback, "default"
+                    elif fallback:
+                        comic.language, comic.language_source = fallback
                     elif redo:  # the earlier OCR answer is not confirmed and there is no default: unknown
                         comic.language, comic.language_source = None, None
                     if comic.language or (redo and before != (comic.language, comic.language_source)):
@@ -5185,9 +5192,9 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
                     if error is None:
                         ctx.fail_item(comic.id, str(exc))
                     continue
-                if error is None and lang:
-                    found += 1
-                elif error is None and fallback:
+                if lang or fallback and fallback[1] != DEFAULT:
+                    found += error is None
+                elif fallback:
                     assumed += 1
         ctx.update(progress=len(comics))
     _requeue_changed("detect_language", params, changed)

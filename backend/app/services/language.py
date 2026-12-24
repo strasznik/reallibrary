@@ -1,97 +1,236 @@
-"""Language detection (en / pl / ja, other ISO 639-1 codes when given explicitly).
+"""Language detection (en / pl / ja; other ISO 639-1 codes when a file or its name says them). The words it goes by are
+``app/data/languages.json``.
 
-Cheapest evidence first: ComicInfo <LanguageISO>, the sidecar, words and
-scripts in the file and folder names, the publisher, a PDF text layer — and
-only for what is still unknown, OCR of two inner pages (``detect_language`` job).
+``decide`` is the one order of the evidence, for the scan and for the review of stored values: the user's own choice,
+the language an e-book declares (checked against its text), the verdict of the text, ComicInfo <LanguageISO>, a label
+in the file's name, the folders, a PDF's text layer, what an earlier reading found that cannot be read again (OCR, the
+AI, a catalogue: from the sidecar or the row), and only then a Polish ISBN or publisher. What is still unknown is read
+by OCR of two inner pages (``detect_language`` job); when that gives nothing ``guess`` looks at the book's other
+formats, an English publisher and the ISBN, and last comes the default language, which counts as unknown everywhere
+(``known``): anything better replaces it.
 """
 
 import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
-from . import ocr
-from .filename_parser import series_key
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..models import ROLE_ATTACHMENT, Comic
+from . import data_lists, ocr
 from .images import open_image
+from .publisher_list import publisher_key, resolve
+from .publisher_places import fold
 
-NAMES = {"en": "English", "pl": "Polish", "ja": "Japanese", "de": "German", "fr": "French", "es": "Spanish",
-         "it": "Italian"}
-ALIASES = {
-    "en": "en", "eng": "en", "english": "en", "ang": "en", "angielski": "en",
-    "pl": "pl", "pol": "pl", "polish": "pl", "polski": "pl", "polska": "pl", "polskie": "pl", "plk": "pl",
-    "ja": "ja", "jp": "ja", "jpn": "ja", "japanese": "ja", "raw": "ja", "jap": "ja", "japonski": "ja",
-    "de": "de", "ger": "de", "german": "de", "fr": "fr", "fre": "fr", "french": "fr",
-    "es": "es", "spa": "es", "spanish": "es", "it": "it", "ita": "it", "italian": "it",
-}
-# tokens that are too ambiguous on their own (e.g. "it", "es") are only accepted in brackets
-BRACKET_ONLY = {"it", "es", "de", "fr", "ja", "en", "jap", "raw"}
+DEFAULT = "default"  # ``language_source`` of the language assumed when nothing told it: not known
+PUBLISHER, ISBN_GROUP = "publisher", "isbn_group"
+WEAK = frozenset({DEFAULT, PUBLISHER, ISBN_GROUP})  # drawn from something else than the file's own words
+MANUAL = "manual"
 
-POLISH_PUBLISHERS = {
-    "egmont", "egmont polska", "story house egmont", "mucha comics", "non stop comics", "kultura gniewu",
-    "taurus media", "scream comics", "planeta komiksow", "timof", "timof comics", "waneko", "jpf",
-    "japonica polonica fantastica", "studio jg", "hanami", "kotori", "dango", "egmont manga", "lost in time",
-    "ongrys", "kboom", "elemental", "hachette polska", "wydawnictwo komiksowe",
-}
-JAPANESE_PUBLISHERS = {"shueisha", "shogakukan", "hakusensha", "akita shoten", "futabasha", "shonen gahosha",
-                       "kodansha ltd", "kadokawa shoten", "square enix co"}
-ENGLISH_PUBLISHERS = {
-    "marvel", "dc", "dc comics", "image", "image comics", "dark horse", "dark horse comics", "idw", "idw publishing",
-    "boom studios", "boom", "dynamite", "dynamite entertainment", "valiant", "oni press", "titan", "titan comics",
-    "viz", "viz media", "yen press", "seven seas", "seven seas entertainment", "kodansha usa", "kodansha comics",
-    "vertical", "tokyopop", "archie", "aftershock", "vault comics", "mad cave", "ahoy comics", "awa", "humanoids",
-    "fantagraphics", "drawn and quarterly", "top shelf", "first second", "abrams comicarts",
-}
-
+_MAX_NAME = 512  # characters of a file or folder name that are looked at
 _PL_CHARS = re.compile(r"[ąćęłńśźżĄĆĘŁŃŚŹŻ]")
 _KANA = re.compile(r"[぀-ヿ]")  # hiragana + katakana
 _CJK = re.compile(r"[一-鿿]")
-_PL_WORDS = {"się", "nie", "jest", "że", "jak", "ale", "już", "mnie", "tak", "czy", "dla", "jestem", "tego", "może",
-             "tylko", "teraz", "gdzie", "kiedy", "przez", "bardzo", "wszystko", "jeszcze", "ciebie", "mam", "co"}
-_EN_WORDS = {"the", "you", "and", "is", "that", "what", "it's", "i'm", "don't", "this", "are", "we", "your", "with",
-             "for", "have", "not", "was", "can", "they", "just", "there", "know", "here", "of", "to"}
+_HANGUL = re.compile(r"[가-힣]")
+_LATIN = re.compile(r"[A-Za-zÀ-ž]")
+_WORD = re.compile(r"[^\W\d_]+")
+# letters neither Polish nor English has
+_OTHER_LETTERS = frozenset("áàâäãåéèêëěíìîïňñöôõòúùûüůýčďřšťžçßœæøőűğşđ")
+
+
+def _words() -> data_lists.LanguageWords:
+    return data_lists.shipped("languages")
 
 
 def normalize(code: str | None) -> str | None:
     if not code:
         return None
     c = code.strip().lower().replace("_", "-").split("-")[0]
-    return ALIASES.get(c, c if re.fullmatch(r"[a-z]{2}", c) else None)
+    return _words().names.get(c, c if re.fullmatch(r"[a-z]{2}", c) else None)
+
+
+def known(comic) -> bool:
+    """A language read from the file, its name, a catalogue or the user; not the default the language job assumes for a
+    file it could not tell."""
+    return bool(getattr(comic, "language", None)) and getattr(comic, "language_source", None) != DEFAULT
+
+
+# --- names --------------------------------------------------------------------------------------------------------
+
+def _script(text: str) -> str | None:
+    """"ja" / "zh" / "ko" for a text in that script. Kana are only Japanese; ideographs without them are Chinese or
+    Japanese by the characters only one of the two uses, else not told."""
+    kana, han = len(_KANA.findall(text)), len(_CJK.findall(text))
+    if len(_HANGUL.findall(text)) > kana + han:
+        return "ko"
+    if kana and kana * 10 >= kana + han:
+        return "ja"
+    own = _words().characters
+    found = [own[ch] for ch in text if ch in own]
+    ja, zh = found.count("ja"), found.count("zh")
+    return "ja" if ja > zh else "zh" if zh > ja else None
+
+
+def _name_script(name: str) -> str | None:
+    """The script of a name that is mostly in it: a few characters in a Latin title are a quoted word. Behind " -- "
+    come the author and the publisher, often in Latin letters: those do not count."""
+    signs = len(_KANA.findall(name)) + len(_CJK.findall(name)) + len(_HANGUL.findall(name))
+    latin = len(_LATIN.findall(name.split(" -- ")[0]))
+    return _script(name) if signs and (not latin or signs >= 2 and signs >= latin / 2) else None
+
+
+_BRACKETS = re.compile(r"[\(\[\{]([^()\[\]{}]{2,60})[)\]}]")
+_AFTER_NUMBER = re.compile(r"\d[)\]]?[\s._,-]{1,5}$")  # "012 ENG", "012 (2019) English"
+_PHRASE_END = re.compile(r"[\s._]*(?:$|[\d()\[\]{},;#+–—-]|by\b)", re.I)
+_SCENE = re.compile(r"(?=[A-Zi]*i)(?=(?:i*[A-Z]){3})[A-Zi]+")  # "POLiSH", the way release groups write
+_COMICS = frozenset({"comic", "comics", "manga"})  # "Japanese manga" is a kind of comic, not a language
+
+
+def _label(name: str) -> str | None:
+    """The language a name is labelled with: in brackets ("(PL)", "[ENG]", "(Polish edition)"), after "transl.", before
+    "edition", "ebook" or "scan" at the end of the name or in front of a number or a bracket, in the capitals of a
+    release ("POLiSH"), or right after the issue's number ("Example 012 ENG"). A language in the middle of a title
+    ("Learn Japanese in 30 Days", "The Spanish Garden") is what the book is about."""
+    data = _words()
+    for m in _BRACKETS.finditer(name):
+        inside = [fold(w) for w in _WORD.findall(m.group(1))]
+        langs = {data.names[w] for w in inside if w in data.names}
+        if len(langs) == 1 and not re.search(r"\d", m.group(1)) \
+                and all(w in data.names or _about_files(w) and w not in _COMICS for w in inside):
+            return langs.pop()
+    tokens = [(m, fold(m.group(0))) for m in _WORD.finditer(name)]
+    for i, (m, word) in enumerate(tokens):
+        lang = data.names.get(word)
+        if lang is None or len(word) < 3 or word in data.in_brackets:
+            continue
+        if _SCENE.fullmatch(m.group(0)) or i and tokens[i - 1][1] in data.before:
+            return lang
+        following = [w for _m, w in tokens[i + 1:i + 5]]
+        chain = next((n for n, w in enumerate(following) if w not in data.after and w not in _COMICS), len(following))
+        said = [w for w in following[:chain] if w in data.after]
+        end = tokens[i + chain][0].end() if said else m.end()
+        if not _PHRASE_END.match(name, end):
+            continue
+        if said and not (lang == "ja" and _COMICS & set(following[:chain])):
+            return lang
+        if word not in data.own_words and (len(word) > 3 or m.group(0).isupper()) \
+                and _AFTER_NUMBER.search(name, max(0, m.start() - 8), m.start()):
+            return lang
+    return None
+
+
+def _letters(name: str) -> str | None:
+    """The language of the title itself: Polish words for languages ("Kurs angielski") and Polish letters, unless the
+    title is English and only a person's name in it is Polish. Behind " -- " come the author and the publisher."""
+    words = _WORD.findall(name.split(" -- ")[0])
+    data = _words()
+    english = any(data.in_titles.get(w.lower()) == "en" for w in words)
+    if not english and (own := next((data.own_words[f] for w in words if (f := fold(w)) in data.own_words), None)):
+        return own
+    polish = [w for w in words if _PL_CHARS.search(w)]
+    if not polish or _foreign(words) or english and all(w[0].isupper() for w in polish):
+        return None
+    return "pl"
+
+
+def _foreign(words: list[str]) -> bool:
+    """More words with letters Polish does not have than words with Polish ones: another language. Below one word in
+    twenty they are OCR noise or a borrowed word."""
+    others = sum(not _OTHER_LETTERS.isdisjoint(w.lower()) for w in words)
+    return others * 20 >= len(words) and others > sum(bool(_PL_CHARS.search(w)) for w in words)
 
 
 def from_name(*names: str) -> str | None:
-    """File/folder names: '(PL)', '[ENG]', 'Polish', japanese script, polish letters."""
+    """File names: a label ("(PL)", "[ENG]", "Example 012 GERMAN"), Japanese, Chinese or Korean script, Polish words
+    and letters. A language the title is about says nothing."""
     for name in names:
-        if not name:
-            continue
-        if _KANA.search(name) or len(_CJK.findall(name)) >= 2:
-            return "ja"
-        for m in re.finditer(r"[\(\[\{]\s*([A-Za-z]{2,10})\s*[\)\]\}]", name):
-            lang = ALIASES.get(m.group(1).lower())
-            if lang:
-                return lang
-        for word in re.findall(r"[A-Za-z]+", name):
-            w = word.lower()
-            if w in ALIASES and w not in BRACKET_ONLY and len(w) >= 3:
-                return ALIASES[w]
-        if len(_PL_CHARS.findall(name)) >= 1:
-            return "pl"
+        name = (name or "")[:_MAX_NAME]
+        if name and (lang := _name_script(name) or _label(name) or _letters(name)):
+            return lang
     return None
 
+
+def _folder_label(name: str) -> str | None:
+    """A folder named after a language, alone or with words for what is in it ("Polish", "EN", "Komiksy po polsku",
+    "English Comics"). "IT" is computing, "Japanese Manga" is manga in any language."""
+    data = _words()
+    words = [fold(w) for w in _WORD.findall(name)]
+    langs = {data.names[w] for w in words if w in data.names and w != "it"
+             and (w not in data.in_brackets or len(w) > 3 or len(words) == 1 and len(w) == 2)}
+    if len(langs) != 1 or "ja" in langs and _COMICS & set(words):
+        return None
+    return langs.pop() if all(w in data.names or _about_files(w) for w in words) else None
+
+
+def _about_files(word: str) -> bool:
+    data = _words()
+    return word in data.media or word in data.before or word in data.after
+
+
+def from_folders(folders: Iterable[str], library: str = "") -> str | None:
+    """The folders of a file, the nearest first: a label like a file name's, or a folder named after a language. A
+    folder that only says what it holds ("Książki"), and the library's name, are in the user's language, not the files'."""
+    for folder in reversed(list(folders)):
+        folder = folder[:_MAX_NAME]
+        if lang := _folder_label(folder) or _label(folder):
+            return lang
+        words = [fold(w) for w in _WORD.findall(folder)]
+        if words and not all(_about_files(w) for w in words) and (lang := from_name(folder)):
+            return lang
+    return _folder_label(library[:_MAX_NAME]) or _label(library[:_MAX_NAME])
+
+
+def stale_label(name: str, language: str | None) -> bool:
+    """A language once read from a name that still holds the word (or script, or letters) and is not read from it any
+    more: a word of the title. A name without it was changed since (an accepted file gets a new one): not stale."""
+    name = name[:_MAX_NAME]
+    if not language or from_name(name) == language:
+        return False
+    return (any(_words().names.get(fold(w)) == language for w in _WORD.findall(name))
+            or language == "ja" and bool(_KANA.search(name) or _CJK.search(name))
+            or language == "pl" and bool(_PL_CHARS.search(name)))
+
+
+# --- publisher and ISBN -------------------------------------------------------------------------------------------
 
 def from_publisher(publisher: str | None) -> str | None:
-    if not publisher:
+    """The language of a publisher who prints in one: a Polish house (by the publisher list's country, the names and
+    the words of languages.json). An English-language publisher is no evidence: a translation's metadata often names
+    the original's (``guess``)."""
+    if not publisher or not publisher.strip():
         return None
-    key = re.sub(r"[^a-z0-9 ]", "", publisher.lower()).strip()
-    key = re.sub(r"\s+", " ", key)
-    if key in POLISH_PUBLISHERS or series_key(publisher) in {series_key(p) for p in POLISH_PUBLISHERS}:
-        return "pl"
-    if key in JAPANESE_PUBLISHERS:
-        return "ja"
-    if key in ENGLISH_PUBLISHERS or series_key(publisher) in {series_key(p) for p in ENGLISH_PUBLISHERS}:
-        return "en"
-    return None
+    data = _words()
+    entry = resolve(publisher)
+    if entry is not None and (lang := data.countries.get((entry.country or "").lower())):
+        return lang
+    if lang := next((data.publisher_words[f] for w in _WORD.findall(publisher[:255])
+                     if (f := fold(w)) in data.publisher_words), None):
+        return lang
+    return _listed_publisher(publisher, "pl")
 
+
+def _listed_publisher(publisher: str | None, language: str) -> str | None:
+    key = publisher_key(publisher)
+    return language if key and any(lang == language and publisher_key(name) == key
+                                   for name, lang in _words().publishers.items()) else None
+
+
+def from_isbn(isbn: str | None, *, sure: bool = True) -> str | None:
+    """The language of an ISBN's group when nearly all books of the group are in it (978-83); ``sure=False``: the
+    English groups too, only a guess (translations carry the ISBN of the original)."""
+    isbn = re.sub(r"[\s-]", "", isbn or "")
+    if len(isbn) != 13 or not isbn.startswith("978"):
+        return None
+    data = _words()
+    groups = data.isbn_groups if sure else data.isbn_groups | data.isbn_guess
+    return next((lang for group, lang in groups.items() if isbn.startswith(group, 3)), None)
+
+
+# --- text ---------------------------------------------------------------------------------------------------------
 
 def from_text(text: str) -> str | None:
     """Language of a text sample (PDF text layer, OCR output). Leans to English: most comics in a
@@ -100,19 +239,20 @@ def from_text(text: str) -> str | None:
     if not text:
         return None
     kana, cjk = len(_KANA.findall(text)), len(_CJK.findall(text))
-    latin = len(re.findall(r"[A-Za-zÀ-ž]", text))
+    latin = len(_LATIN.findall(text))
     if kana >= 10 or (kana + cjk >= 20 and kana + cjk > latin / 4):
-        return "ja"
+        return _script(text)
     words = re.findall(r"[a-ząćęłńóśźż']+", text.lower())
     if len(words) < 8:
         return None
-    pl_words = sum(1 for w in words if w in _PL_WORDS)
+    common = _words().common
+    pl_words = sum(1 for w in words if w in common["pl"])
     # whole words with Polish letters (">= 3 letters"), not single noisy characters
     pl_letter_words = sum(1 for w in words if len(w) >= 3 and _PL_CHARS.search(w))
     pl = pl_words + pl_letter_words
-    en = sum(1 for w in words if w in _EN_WORDS)
+    en = sum(1 for w in words if w in common["en"])
     if pl_words >= 2 and pl >= 4 and pl > 2 * en:
-        return "pl"
+        return "pl" if not _foreign(_WORD.findall(text)) else None  # Czech, Slovak, Croatian share small words
     if en >= 2 and en >= pl:
         return "en"
     return None
@@ -137,16 +277,17 @@ def from_book_text(text: str | None) -> str | None:
     if not text:
         return None
     kana = len(_KANA.findall(text))
-    latin = len(re.findall(r"[A-Za-zÀ-ž]", text))
+    latin = len(_LATIN.findall(text))
     if kana >= 200 and kana > latin:
         return "ja"
     words = book_words(text)
     if len(words) < BOOK_MIN_WORDS:
         return None
-    pl = sum(1 for w in words if w in _PL_WORDS or (len(w) >= 3 and _PL_CHARS.search(w)))
-    en = sum(1 for w in words if w in _EN_WORDS)
+    common = _words().common
+    pl = sum(1 for w in words if w in common["pl"] or (len(w) >= 3 and _PL_CHARS.search(w)))
+    en = sum(1 for w in words if w in common["en"])
     if pl >= _BOOK_PL_SHARE * len(words) and pl > _BOOK_LEAD * en:
-        return "pl"
+        return "pl" if not _foreign(_WORD.findall(text)) else None
     if en >= _BOOK_EN_SHARE * len(words) and en > _BOOK_LEAD * pl:
         return "en"
     return None
@@ -163,6 +304,75 @@ def declared_choice(declared: list[str] | None, text_lang: str | None) -> tuple[
     if text_lang and text_lang != langs[0]:
         return text_lang, True
     return langs[0], False
+
+
+# --- the order ----------------------------------------------------------------------------------------------------
+
+Found = tuple[str, str | None]  # language, ``language_source`` (None: a row that does not say)
+
+
+def decide(*, declared: Iterable[str | None] = (), kind: str = "file", text: str | None = None,
+           comicinfo: str | None = None, name: str = "", folders: Iterable[str] = (), library: str = "",
+           pdf_text: str = "", isbn: str | None = None, publisher: str | None = None,
+           earlier: Iterable[tuple[str | None, str | None]] = ()) -> Found | None:
+    """The language of a file by everything known about it (the order: see the module's text), None when nothing says.
+
+    ``declared`` and ``text``: an e-book's metadata and the verdict of its body, ``kind`` what they were read from
+    ("epub"); ``earlier``: (language, source) of the sidecar and of the row, the better one first. An earlier value is
+    never lost for want of better evidence, but a guess ("default", "publisher") is no evidence, and one read from the
+    name is dropped when the name is read differently today."""
+    before = [(lang, source) for code, source in earlier if (lang := normalize(code))]
+    if by_hand := next((e for e in before if e[1] == MANUAL), None):
+        return by_hand
+    chosen, by_text = declared_choice([d for d in declared if d], text)
+    # "en" is what tools write when nobody chose a language: a Polish ISBN corrects it where no text was read
+    if chosen == "en" and not text and (lang := from_isbn(isbn)):
+        return lang, ISBN_GROUP
+    if chosen or text:
+        return (chosen, kind) if chosen and not by_text else (text, f"{kind}_text")
+    for value, source in ((normalize(comicinfo), "comicinfo"), (from_name(name), "filename"),
+                          (from_folders(folders, library), "folder"), (from_text(pdf_text), "pdf_text")):
+        if value:
+            return value, source
+    fresh = [(lang, source) for lang, source in before
+             if source not in WEAK and not (source == "filename" and stale_label(name, lang))]
+    if fresh:
+        return fresh[0]
+    if lang := from_isbn(isbn):
+        return lang, ISBN_GROUP
+    if lang := from_publisher(publisher):
+        return lang, PUBLISHER
+    return next((e for e in before if e[1] in WEAK), None)
+
+
+def guess(db: Session, comic: Comic) -> Found | None:
+    """What is left when the pages were read by OCR and told nothing: the language of the book's other formats, else an
+    English-language publisher or an English ISBN. Better than the default language, never over anything else."""
+    if found := _other_format(db, comic):
+        return found
+    if lang := _listed_publisher(comic.publisher_name, "en"):
+        return lang, PUBLISHER
+    if lang := from_isbn(comic.isbn, sure=False):
+        return lang, ISBN_GROUP
+    return None
+
+
+def _other_format(db: Session, comic: Comic) -> Found | None:
+    """The language another format of the same book has (one book is in one language), the best known one."""
+    book = comic.book_id or comic.id
+    others = [c for c in db.scalars(select(Comic).where((Comic.id == book) | (Comic.book_id == book),
+                                                        Comic.id != comic.id, Comic.trashed.is_(False),
+                                                        Comic.file_role != ROLE_ATTACHMENT).order_by(Comic.id))
+              if known(c)]
+    best = min(others, key=lambda c: c.language_source in WEAK, default=None)
+    return (best.language, best.language_source) if best is not None else None
+
+
+def replaceable(comic: Comic) -> bool:
+    """A catalogue's language may be written: none known yet, only drawn from the publisher or the ISBN, or read from a
+    word of the title (``stale_label``)."""
+    return not known(comic) or comic.language_source in WEAK or comic.language_source == "filename" \
+        and stale_label(Path(comic.file_name or "").stem, comic.language)
 
 
 # --- OCR -----------------------------------------------------------------------------------
@@ -198,8 +408,9 @@ _JA_MEAN_CONF = 70  # mean confidence (per character) over every word with a Jap
 
 def japanese_reading(tsv: str) -> dict:
     """Japanese evidence in the Japanese model's word list (tesseract ``tsv`` output): Japanese characters in
-    confidently read words, their mean confidence, and the Latin letters the same pass read."""
-    sure = total = latin = 0
+    confidently read words, their mean confidence, the kana among them (``kana``) and among all it read
+    (``any_kana``), and the Latin letters the same pass read."""
+    sure = total = latin = kana = any_kana = 0
     conf_sum = 0.0
     for line in tsv.splitlines()[1:]:
         cols = line.split("\t")
@@ -214,24 +425,38 @@ def japanese_reading(tsv: str) -> dict:
         n = len(_JA_CHAR.findall(word))
         if n and conf >= 0:
             total += n
+            any_kana += len(_KANA.findall(word))
             conf_sum += conf * n
             if conf >= _JA_WORD_CONF:
                 sure += n
-    return {"sure": sure, "total": total, "mean": conf_sum / total if total else 0.0, "latin": latin}
+                kana += len(_KANA.findall(word))
+    return {"sure": sure, "total": total, "mean": conf_sum / total if total else 0.0, "latin": latin,
+            "kana": kana, "any_kana": any_kana}
+
+
+def _sure_reading(r: dict) -> bool:
+    return r["sure"] >= _JA_MIN_CHARS and r["mean"] >= _JA_MEAN_CONF and r["latin"] < r["total"]
 
 
 def is_japanese_reading(r: dict) -> bool:
-    return r["sure"] >= _JA_MIN_CHARS and r["mean"] >= _JA_MEAN_CONF and r["latin"] < r["total"]
+    """Ideographs without kana are Chinese: Japanese prose is about half kana."""
+    return _sure_reading(r) and r["kana"] * 10 >= r["sure"]
 
 
 def _latin_page(text: str) -> bool:
     return len(re.findall(r"[A-Za-z]", text)) >= _LATIN_PAGE or from_text(text) in ("en", "pl")
 
 
-def _osd_japanese(osd: str) -> bool:
+def _osd_script(osd: str, reading: dict | None) -> str | None:
+    """"ja" for a confident Japanese script. "Han" (ideographs) is Japanese too, often vertical text the Japanese model
+    cannot read, unless that model did read ideographs and no kana: "zh"."""
     script = re.search(r"Script:\s*(\w+)", osd)
     conf = re.search(r"Script confidence:\s*([\d.]+)", osd)
-    return bool(script and script.group(1) in _JA_SCRIPTS and conf and float(conf.group(1)) >= 2.0)
+    if not (script and script.group(1) in _JA_SCRIPTS and conf and float(conf.group(1)) >= 2.0):
+        return None
+    chinese = script.group(1) == "Han" and reading is not None and reading["total"] >= _JA_MIN_CHARS \
+        and reading["any_kana"] * 10 < reading["total"]
+    return "zh" if chinese else "ja"
 
 
 def from_page_images(pages: list[bytes]) -> str | None:
@@ -239,15 +464,16 @@ def from_page_images(pages: list[bytes]) -> str | None:
     English/Polish words. Otherwise it is Japanese only on real evidence: confidently read Japanese words from the
     Japanese model (``is_japanese_reading``), or a confident Japanese script from the script detector that the
     Japanese model does not contradict by reading Latin letters (0.41: sparse English lettering and sound effects
-    gave stray low-confidence kana and made English comics Japanese). Japanese wins only with more votes than the
-    Latin pages. Polish vs English then comes from letters and common words (``from_text``). None = not sure (the
-    caller may assume a default)."""
+    gave stray low-confidence kana and made English comics Japanese). Ideographs without kana are no Japanese page
+    (``_osd_script``). Japanese wins only with more votes than the Latin pages. Polish vs English then comes from
+    letters and common words (``from_text``). None = not sure (the caller may assume a default)."""
     langs = installed_langs()
     if not langs:
         return None
     latin_langs = "+".join(code for code in ("eng", "pol") if code in langs) or "eng"
     collected: list[str] = []
-    ja_votes = latin_pages = 0
+    votes = {"ja": 0, "zh": 0}
+    latin_pages = 0
     with tempfile.TemporaryDirectory() as tmp:
         for i, data in enumerate(pages):
             img = open_image(data).convert("L")
@@ -260,19 +486,18 @@ def from_page_images(pages: list[bytes]) -> str | None:
                 latin_pages += 1
                 collected.append(text)
                 continue
-            japanese = False
+            script, reading = None, None
             if "jpn" in langs:
                 reading = japanese_reading(_tesseract(path, ["-l", "jpn", "--psm", "3", "tsv"]))
-                japanese = is_japanese_reading(reading)
-                if not japanese and "osd" in langs and reading["latin"] <= reading["total"]:
-                    japanese = _osd_japanese(_tesseract(path, ["--psm", "0"]))
-            elif "osd" in langs:
-                japanese = _osd_japanese(_tesseract(path, ["--psm", "0"]))
-            if japanese:
-                ja_votes += 1
+                script = "ja" if is_japanese_reading(reading) else None
+            if script is None and "osd" in langs and (reading is None or reading["latin"] <= reading["total"]):
+                script = _osd_script(_tesseract(path, ["--psm", "0"]), reading)
+            if script:
+                votes[script] += 1
             else:
                 collected.append(text)
-    if ja_votes > latin_pages:
-        return "ja"
+    best = max(votes, key=votes.get)
+    if votes[best] > latin_pages:
+        return best
     lang = from_text("\n".join(collected))
-    return lang if lang != "ja" else None  # Latin-model text never decides Japanese
+    return lang if lang in ("en", "pl") else None  # Latin-model text never decides Japanese

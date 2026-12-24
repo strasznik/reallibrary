@@ -40,7 +40,7 @@ class Spec:
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
     # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
-    # (magazine_titles: titles with a flag, codes, publishers)
+    # (magazine_titles: titles with a flag, codes, publishers), "languages" (languages.json: services/language.py)
     shape: str = "words"
 
 
@@ -66,6 +66,8 @@ SPECS: dict[str, Spec] = {
     "collection_lines": Spec("collection_lines.json", None, "lower"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
+    # the names of languages in file names and the common words of a text (services/language.py)
+    "languages": Spec("languages.json", None, "lower", "languages"),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
@@ -118,6 +120,8 @@ def _parse(spec: Spec, data) -> object:
         return _publishers(spec, data.get("publishers"))
     if spec.shape == "magazines":
         return _magazines(spec, data)
+    if spec.shape == "languages":
+        return _languages(spec, data)
     if spec.shape == "universes":
         from .universe_tags import ListError, parse
 
@@ -179,6 +183,51 @@ def _magazines(spec: Spec, data: dict) -> MagazineTable:
             raise _problem(spec, f"code {code!r} must be 2 to 4 lower-case letters and name one of the titles")
     return MagazineTable(tuple((n, bool(item.get("specials"))) for n, item in zip(names, items)), dict(codes),
                          _strings(spec, data.get("publishers"), "publishers"))
+
+
+@dataclass(frozen=True)
+class LanguageWords:
+    """languages.json (what each part is for: its _about). A dict of words gives the language each is listed for."""
+    names: dict[str, str]
+    in_brackets: frozenset[str]
+    own_words: dict[str, str]
+    in_titles: dict[str, str]
+    before: frozenset[str]
+    after: frozenset[str]
+    media: frozenset[str]
+    characters: dict[str, str]
+    common: dict[str, frozenset[str]]  # language -> its words
+    publishers: dict[str, str]
+    publisher_words: dict[str, str]
+    countries: dict[str, str]
+    isbn_groups: dict[str, str]
+    isbn_guess: dict[str, str]
+
+
+def _languages(spec: Spec, data: dict) -> LanguageWords:
+    """The words of languages.json; no word of one part is listed for two languages."""
+    def table(key: str) -> dict[str, tuple[str, ...]]:
+        value = data.get(key)
+        if not isinstance(value, dict) or not value or not all(re.fullmatch(r"[a-z]{2}", code) for code in value):
+            raise _problem(spec, f"'{key}' must be an object (a two-letter language code: a list of words)")
+        return {code: _strings(spec, words, f"{key}.{code}") for code, words in value.items()}
+
+    def by_word(key: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for code, words in table(key).items():
+            for word in words:
+                if word in out:
+                    raise _problem(spec, f"'{key}': {word!r} is listed for {out[word]!r} and {code!r}")
+                out[word] = code
+        return out
+
+    words = {key: by_word(key) for key in ("names", "own_words", "in_titles", "characters", "publishers",
+                                           "publisher_words", "countries", "isbn_groups", "isbn_guess")}
+    lists = {key: frozenset(_strings(spec, data.get(key), key)) for key in ("in_brackets", "before", "after", "media")}
+    if unknown := sorted(lists["in_brackets"] - set(words["names"])):
+        raise _problem(spec, f"'in_brackets': {unknown[0]!r} is not one of the 'names'")
+    by_word("common")
+    return LanguageWords(common={code: frozenset(ws) for code, ws in table("common").items()}, **words, **lists)
 
 
 def _unique_keys(spec: Spec, values) -> tuple[str, ...]:

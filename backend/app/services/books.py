@@ -130,7 +130,7 @@ class BookInfo:
     # estimated from it (services/book_pages.py). None: not counted (a type without it); 0: nothing usable
     text_chars: int | None = None
     # 0.79: every language the metadata declares (EPUB dc:language, in order; ``language`` is the first) and the
-    # verdict of the body text (``language.from_book_text``, EPUB only, None: not clear or not read)
+    # verdict of the body text (``language.from_book_text``, EPUB and PDF, None: not clear or not read)
     languages: list[str] = field(default_factory=list)
     text_language: str | None = None
     # the year of the work's first publication when the metadata states it apart from the edition's date (EPUB 2
@@ -1366,7 +1366,24 @@ def read_pdf(path: Path) -> BookInfo:
             info.cover = container.render(0, 900)
         # 0.32: the ISBNs too, in this same open (the scan opened every PDF book a second time for them)
         info.isbns, info.text_isbns = isbn_svc.pdf_in(container, path)
+        info.text_language = _pdf_language(container)
     return info
+
+
+def _pdf_language(container) -> str | None:
+    """The language of a PDF's text layer (``language.from_book_text``; a PDF declares none) by a few inside pages. A
+    scan has no text: the OCR job reads it."""
+    from .book_pages import LANGUAGE_SAMPLE
+    from .language import from_book_text
+    from .text_pdf import sample_pages
+
+    texts = []
+    for index in sample_pages(container.page_count()):
+        try:
+            texts.append(container.page_text(index)[:LANGUAGE_SAMPLE])
+        except Exception:  # noqa: BLE001 - a broken page (PDFium errors): the others tell
+            continue
+    return from_book_text(" ".join(texts))
 
 
 # --- MOBI / AZW / AZW3 ------------------------------------------------------------------------
