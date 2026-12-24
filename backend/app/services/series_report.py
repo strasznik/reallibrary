@@ -105,6 +105,13 @@ def _json_set(text: str | None) -> set[str]:
     return set(value) if isinstance(value, list) else set()
 
 
+def _content(g: dict) -> tuple:
+    """What a group is, whatever its title and writer are keyed by: a skipped one stays skipped when only that changed."""
+    target = g["target"]
+    return (g["library_id"], g["action"], target.get("series_id"), target.get("run") if target.get("new") else None,
+            tuple(target.get("volumes") or ()), tuple(sorted(i["id"] for i in g["items"])))
+
+
 def build(db: Session, progress=None) -> dict:
     """The report of every comic library, stored for the page (``load``). Skipped groups stay skipped."""
     groups: list[dict] = []
@@ -128,10 +135,11 @@ def build(db: Session, progress=None) -> dict:
                                g["target"]["name"].lower()))
     with _lock:
         old = load()
-        ids = {g["id"] for g in groups}
+        hidden = set(old.get("skipped") or [])
+        same = {_content(g) for g in old.get("groups") or [] if g["id"] in hidden}
         data = {"generated_at": utcnow().isoformat(), "groups": groups, "owner": owner[:500],
                 "owner_count": len(owner), "stats": dict(stats), "creative_pairs": pairs,
-                "skipped": [i for i in old.get("skipped") or [] if i in ids]}
+                "skipped": [g["id"] for g in groups if g["id"] in hidden or _content(g) in same]}
         save(data)
     return data
 

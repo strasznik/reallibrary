@@ -776,8 +776,13 @@ A merge or a join stays until the user undoes it: no automatic path splits, rela
 comics out of a merged series, and the split/join hints do not show on it. A ComicVine match of one of its comics gives
 a series the user merged or named no other start year, and a merged one no volume either (`series_rules.merged`; a
 renamed series still gets its first link): the issue count and an empty description are only filled from the volume the
-series itself is linked to. Start years are never changed by themselves: `GET /series/{id}` sends a `year_hint` and the page offers "Set start year to YYYY". Series keys never
-change (except one migration for the "Dr." alias).
+series itself is linked to. Start years are never changed by themselves: `GET /series/{id}` sends a `year_hint` and the
+page offers "Set start year to YYYY".
+
+Series keys never change by themselves. When the rule of `series_key` changes, a migration brings the stored keys over
+(`migrations._doctor_keys`, `_masterworks_keys`, `_letter_keys`): `series.key`, and with it every key kept elsewhere -
+the rows an undo makes a series from, the renames, the magazines kept apart, the answers about creative runs
+(`services/stored_keys.py`). A new place that stores a series key belongs there.
 
 ### Library kinds
 
