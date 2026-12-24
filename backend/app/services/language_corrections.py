@@ -134,7 +134,7 @@ def _judge(db: Session, comic: Comic, texts: _Texts, pages: set[int],
 
 def _items(db: Session, *where) -> Iterator[Comic]:
     rows = select(Comic).where(Comic.missing.is_(False), Comic.trashed.is_(False), Comic.format != FMT_ATTACHMENT, *where)
-    yield from db.scalars(rows.options(joinedload(Comic.library)).order_by(Comic.id).execution_options(yield_per=500))
+    yield from corrections.in_portions(db, rows.options(joinedload(Comic.library)), Comic.id)
 
 
 def _languages(db: Session) -> Iterator[corrections.Fix]:

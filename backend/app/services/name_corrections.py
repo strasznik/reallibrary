@@ -44,9 +44,9 @@ def _rows(db: Session, *where) -> Iterator:
     kind = func.coalesce(select(Library.kind).join(OrganizeItem, OrganizeItem.library_id == Library.id)
                          .where(OrganizeItem.comic_id == Comic.id, Comic.library.has(Library.is_dump.is_(True)))
                          .correlate(Comic).limit(1).scalar_subquery(), Library.kind).label("kind")
-    return db.execute(select(*_COLUMNS, kind).join(Library, Library.id == Comic.library_id).where(
+    return corrections.in_portions(db, select(*_COLUMNS, kind).join(Library, Library.id == Comic.library_id).where(
         kind.in_((KIND_COMIC, KIND_MANGA)), Comic.missing.is_(False), Comic.trashed.is_(False),
-        Comic.book_id.is_(None), Comic.format.not_in((FMT_BOOK, FMT_ATTACHMENT)), *where).order_by(Comic.id))
+        Comic.book_id.is_(None), Comic.format.not_in((FMT_BOOK, FMT_ATTACHMENT)), *where), Comic.id)
 
 
 def _label(row) -> str:

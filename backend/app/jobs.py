@@ -391,6 +391,12 @@ def stop_requested(ctx) -> bool:
     return isinstance(ctx, JobContext) and stop_pending(ctx.job_id)
 
 
+def ending(ctx) -> bool:
+    """The app stops, maintenance begins or the user stopped this job: more than a more urgent job that waits (a
+    stand-in context: never)."""
+    return isinstance(ctx, JobContext) and (_stop.is_set() or maintenance_mode.paused() or stop_pending(ctx.job_id))
+
+
 def check_stop(ctx, message: str | None = None) -> None:
     """0.90: raises JobStopped when the user stopped the job (``message``: the result so far)."""
     if stop_requested(ctx):
@@ -523,11 +529,23 @@ class JobContext:
                 db.commit()
             if before is not None:
                 before()
-            carried = {**self.done_before, **self.tally(**(done or {}))}
             urgent = _media_queue.waiting_other(BACKGROUND_MEDIA_JOBS) if self.job_type in BACKGROUND_MEDIA_JOBS \
                 else _urgent_waiting(_lane_queue(self.job_type or ""), self.tier)
             why = PAUSED_STOP if _stop.is_set() else PAUSED if urgent else PAUSED_BACKGROUND
-            raise JobYielded({REST_IDS: list(rest_ids), **({DONE_BEFORE: carried} if carried else {})}, why)
+            raise JobYielded(self._left(rest_ids, done), why)
+
+    def _left(self, rest_ids: list, done: dict | None) -> dict:
+        carried = {**self.done_before, **self.tally(**(done or {}))}
+        return {REST_IDS: list(rest_ids), **({DONE_BEFORE: carried} if carried else {})}
+
+    def keep_rest(self, rest_ids: list, done: dict | None = None) -> None:
+        """Stores what is left while the job goes on (a commit of its own), for a job of a few long steps: when the
+        process is killed, the job that starts again (``AUTO_RESUME``) begins with these, not with the first step."""
+        with session_scope() as db:
+            job = db.get(Job, self.job_id)
+            if job is not None and job.status == "running":
+                job.params_json = json.dumps(json.loads(job.params_json or "{}") | self._left(rest_ids, done),
+                                             sort_keys=True)
 
     def update(self, progress: int | None = None, total: int | None = None, message: str | None = None) -> None:
         if progress is not None or total is not None:
@@ -3264,7 +3282,7 @@ def _series_report(ctx: JobContext, params: dict) -> str:
 @handler("corrections_scan")
 def _corrections_scan(ctx: JobContext, params: dict) -> str:
     """The list of the corrections review (services/corrections.py): database only. The user's "Look again", or once
-    after an update (tier 3); steps aside between two kinds."""
+    after an update (tier 3); steps aside between two kinds, and one that was cut off goes on with the kind it was at."""
     from .services import corrections
 
     out = corrections.scan(ctx, params)

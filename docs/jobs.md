@@ -54,8 +54,9 @@ while the handler's session holds a write transaction.
   `test_retry_failed_items.py` fails for a kind that is in no list. Add a preflight branch for a job that changes
   files; keep handlers idempotent. Only types that are harmless to run
   again belong in `jobs.AUTO_RESUME` (side-effect-free, or skipping what is written already, as `corrections_apply`);
-  `jobs.FILE_CHANGING` lists the ones that move, delete or rewrite files (a test keeps them apart). Waiting jobs
-  merge their lists (`MERGE_LISTS`).
+  `jobs.FILE_CHANGING` lists the ones that move, delete or rewrite files (a test keeps them apart). A job of a few
+  long steps calls `ctx.keep_rest(rest)` before each: killed, it starts again with these. Waiting jobs merge their
+  lists (`MERGE_LISTS`).
 - **Pause background work** (`services/background_pause.py`): main-lane tier 3 and the automatic AI jobs
   (`BACKGROUND_AI_JOBS`) are held; a new automatic AI job joins that set and checks `jobs.held_by_pause` between items.
 - **Stop.** On shutdown every job steps aside at its next yield point and the lanes are joined for 15 s. The user's

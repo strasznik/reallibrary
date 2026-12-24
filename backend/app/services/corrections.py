@@ -12,7 +12,8 @@ database (no file, no network, no AI). Its module is named in ``PROVIDERS``.
   should) and kept in the table ``corrections``: a row ``open`` until the administrator decides. ``scan`` replaces it:
   a proposal that did not change keeps its row, one no longer made goes, one the administrator refused ("Leave it", or
   undone) stays away until its new value is another one. The job runs on the administrator's "Look again" and once
-  after an update that changed the version or the kinds (``queue_if_new``).
+  after an update that changed the version or the kinds (``queue_if_new``). A provider that looks at every item reads
+  them with ``in_portions`` (or calls ``pause`` now and then when it needs all of them at once).
 * **Writing** (``apply``, ``undo``): one correction at a time under DUMP_LOCK, read again, checked, written, committed;
   then its sidecars. A value changed since, a field the user locked since, a row that is gone: skipped with the reason,
   the others go on. A kind's own ``apply`` / ``undo`` write it, else ``correction_writes``. A few are written in the
@@ -27,7 +28,7 @@ from __future__ import annotations
 import importlib
 import json
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 
 from sqlalchemy import case, delete, func, select, update
@@ -111,9 +112,12 @@ def load() -> dict[str, Kind]:
 JOB_SCAN, JOB_APPLY, JOB_UNDO = "corrections_scan", "corrections_apply", "corrections_undo"
 JOBS = (JOB_SCAN, JOB_APPLY, JOB_UNDO)
 OPEN, LEFT, APPLIED, UNDONE = "open", "left", "applied", "undone"
-STATE = "_corrections"  # setting: {"at": the last scan, "made_with": ``_signature`` of it, "errors": {kind: text}}
+# setting: {"at": the last scan, "made_with": ``_signature`` of it, "begun_with": that of the last one begun, "errors":
+# {kind: text}}
+STATE = "_corrections"
 INLINE_MAX = 20  # more corrections than this are written by a job
 CHUNK = 500  # rows read or written in one go
+BETWEEN = "corrections_between"  # Session.info: called between two portions of a kind's items (``pause``)
 MAX_NOTES = 100  # skipped corrections kept with a run
 SHOWN_RUNS = 10
 
@@ -169,23 +173,38 @@ def busy(db: Session, *types: str) -> bool:
 
 def scan(ctx=None, params: dict | None = None) -> dict:
     """Asks every kind and stores its answer. A kind that fails is logged, shown as failed and keeps the list it had.
-    Steps aside between two kinds. Returns {"open", "new", "failed"}."""
-    from ..jobs import rest_only, tally, yield_point
+    Steps aside between two kinds; inside one only when the app or the job is stopped, as that kind begins again. The
+    kinds left are kept with the job, for a run that was cut off. Returns {"open", "new", "failed"}."""
+    from ..jobs import JobContext, JobStopped, JobYielded, ending, rest_only, tally, yield_point
 
     kinds = load()
-    todo = rest_only(params or {}, list(kinds))
+    with session_scope() as db:
+        state, today = _state(db), _signature(kinds)
+        # what an update left of a run begun before it: every kind is asked again, by the rules of today
+        todo = rest_only(params or {}, list(kinds)) if state.get("begun_with") == today else list(kinds)
+        settings_store.set_setting(db, STATE, state | {"begun_with": today})
     new = 0
+
+    def between() -> None:
+        if ending(ctx):
+            yield_point(ctx, todo[i:], done={"new": new})
+
     for i, key in enumerate(todo):
         yield_point(ctx, todo[i:], done={"new": new})
+        if isinstance(ctx, JobContext):
+            ctx.keep_rest(todo[i:], {"new": new})
         if ctx is not None:
             ctx.update(progress=len(kinds) - len(todo) + i, total=len(kinds), message=kinds[key].label)
         error = None
         try:
             with session_scope() as db:
+                db.info[BETWEEN] = between
                 found = _proposals(db, kinds[key])
                 db.rollback()  # a provider only reads
             with session_scope() as db:
                 new += _store(db, key, found)
+        except (JobStopped, JobYielded):
+            raise
         except Exception as exc:  # noqa: BLE001 - one broken provider never hides the others
             log.exception("Corrections: %s failed", key)
             error = f"{type(exc).__name__}: {exc}"[:300]
@@ -207,6 +226,26 @@ def scan(ctx=None, params: dict | None = None) -> dict:
         failed = len(state.get("errors") or {})
     log.info("Corrections: %d waiting, %d new, %d kinds failed", waiting, new, failed)
     return {"open": waiting, "new": new, "failed": failed}
+
+
+def pause(db: Session) -> None:
+    """Between two portions of a kind's items: the read of the database ends (the write-ahead log grows for as long as
+    one is open) and a stop of the app or of the job is heard."""
+    db.commit()  # nothing to write: a provider only reads
+    db.info.get(BETWEEN, lambda: None)()
+
+
+def in_portions(db: Session, query, column) -> Iterator:
+    """The rows of ``query`` by ``column`` (an ``id`` it selects), ``CHUNK`` at a time with a ``pause`` after each,
+    for a provider that looks at every item: a search of minutes does not hold all of them in memory."""
+    last, read = 0, db.scalars if len(query.column_descriptions) == 1 else db.execute
+    while True:
+        part = read(query.where(column > last).order_by(None).order_by(column).limit(CHUNK)).all()
+        yield from part
+        if len(part) < CHUNK:
+            return
+        last = part[-1].id
+        pause(db)
 
 
 TASK = "corrections"  # its key in Admin -> Updates (``upgrades.TASKS``)
@@ -456,15 +495,16 @@ def _each(db: Session, run_id: int, ids: list[int], work, ctx, params: dict | No
     todo = jobs.rest_only(params or {}, ids)
     done, waiting, skipped = 0, set(), []
 
-    def finish() -> None:
-        _note(db, run_id, skipped, undo=work is _undo_one)
+    def finish(over: bool = True) -> None:
+        _note(db, run_id, skipped, undo=work is _undo_one, over=over)
         if done:
             _after(waiting)
 
     if ctx is not None:
         ctx.update(total=len(ids))
     for i, cid in enumerate(todo):
-        jobs.yield_point(ctx, todo[i:], db, finish, done={"done": done, "skipped": len(skipped)})
+        jobs.yield_point(ctx, todo[i:], db, lambda: finish(jobs.stop_requested(ctx)),
+                         done={"done": done, "skipped": len(skipped)})
         row = db.get(Correction, cid)
         label = row.label if row is not None else ""
         if ctx is not None:
@@ -521,8 +561,9 @@ def _write_one(db: Session, work, cid: int, run_id: int, wait: float | None) -> 
         DUMP_LOCK.release()
 
 
-def _note(db: Session, run_id: int, skipped: list[dict], *, undo: bool) -> None:
-    """The run remembers what was left out; a run without anything written or left out is no run."""
+def _note(db: Session, run_id: int, skipped: list[dict], *, undo: bool, over: bool) -> None:
+    """The run remembers what was left out; once it is ``over``, a run without anything written or left out is no run
+    (a job that steps aside before its first correction still needs it)."""
     run = db.get(CorrectionRun, run_id)
     if run is None:
         return
@@ -530,7 +571,7 @@ def _note(db: Session, run_id: int, skipped: list[dict], *, undo: bool) -> None:
         notes = json.loads(run.notes_json) + [{"label": s["label"], "reason": s["reason"], "undo": undo}
                                               for s in skipped]
         run.notes_json = json.dumps(notes[-MAX_NOTES:], ensure_ascii=False)
-    elif db.scalar(select(Correction.id).where(Correction.run_id == run_id).limit(1)) is None:
+    elif over and db.scalar(select(Correction.id).where(Correction.run_id == run_id).limit(1)) is None:
         db.delete(run)
     db.commit()
 
