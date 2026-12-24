@@ -33,6 +33,7 @@ BASE_URL = "https://comicvine.gamespot.com/api"
 USER_AGENT = f"{APP_NAME}/{APP_VERSION} (self-hosted comic library)"
 MIN_INTERVAL = 1.2  # seconds between requests
 
+MAX_ISSUES = 6000  # of one series: more than a hundred years of a weekly
 VOLUME_FIELDS = "id,name,start_year,publisher,count_of_issues,deck,image,site_detail_url"
 ISSUE_LIST_FIELDS = "id,name,issue_number,cover_date,store_date,volume,image,site_detail_url"
 
@@ -730,6 +731,7 @@ class ComicVine:
         return self._get(f"volume/4050-{int(volume_id)}", _volume_params())
 
     def volume_issues(self, volume_id: int) -> list[dict]:
+        """All issues of a series, the oldest first, at most ``MAX_ISSUES`` (one request per 100)."""
         out: list[dict] = []
         offset = 0
         while True:
@@ -740,9 +742,13 @@ class ComicVine:
                 ttl=timedelta(days=1),
             ) or []
             out.extend(page)
-            if len(page) < 100 or offset > 2000:
+            if len(page) < 100:
                 return out
             offset += 100
+            if offset >= MAX_ISSUES:
+                log.warning("ComicVine: series %s has more than %d issues; the newest ones are not listed", volume_id,
+                            MAX_ISSUES)
+                return out
 
     def find_issue(self, volume_id: int, number: str) -> dict | None:
         res = self._get(
