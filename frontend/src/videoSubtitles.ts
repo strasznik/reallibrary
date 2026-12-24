@@ -3,6 +3,8 @@
 
 export interface SubLike {
   lang: string;
+  /** the language the label names (the server's reading of "en-US", "English", "en.2"), "" when none */
+  code?: string;
   generated?: boolean;
 }
 
@@ -37,12 +39,12 @@ export function needsCreate(names: string[], value: string, proposedNew: string 
 }
 
 /** Whether a lesson would be skipped by the job without "overwrite existing" (the server decides; this is the hint):
- * a chosen language skips lessons with subtitles in it ("en.2" counts as "en"), automatic detection ("" or "auto")
+ * a chosen language skips lessons with subtitles in it ("en.2" and "en-US" count as "en"), automatic detection ("" or "auto")
  * any lesson with subtitles. */
 export function hasSubtitlesFor(subs: SubLike[], lang: string): boolean {
   const want = lang.toLowerCase();
   if (!want || want === AUTO_LANGUAGE) return subs.length > 0;
-  return subs.some((s) => s.lang.toLowerCase().split(".")[0] === want);
+  return subs.some((s) => (s.code || s.lang.toLowerCase().split(".")[0]) === want);
 }
 
 // the language select of both "Generate subtitles" dialogs

@@ -32,6 +32,9 @@ assert.equal(v.hasSubtitlesFor([{ lang: "PL" }], "pl"), true);
 assert.equal(v.hasSubtitlesFor([{ lang: "en" }], "auto"), true); // automatic: any subtitles
 assert.equal(v.hasSubtitlesFor([], "auto"), false);
 assert.equal(v.hasSubtitlesFor([{ lang: "en.2" }], "en"), true); // a second English stream
+assert.equal(v.hasSubtitlesFor([{ lang: "en-US", code: "en" }], "en"), true); // the server's reading of the label
+assert.equal(v.hasSubtitlesFor([{ lang: "English", code: "en" }], "pl"), false);
+assert.equal(v.hasSubtitlesFor([{ lang: "pt-BR", code: "" }], "pt-br"), true); // a label it cannot read stays as it is
 
 // the language asked for each time (later correction): preselection, choices, the live counter
 assert.equal(v.preselectLanguage("pl", "en"), "pl");

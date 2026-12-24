@@ -1,14 +1,14 @@
 // video course tools shared by the course page and the Videos library card: the Edit dialog (title,
 // author, description, category, "AI description"), "Mark the course as watched / not watched", the categories list.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, CircleCheck, Circle, GripVertical, LoaderCircle, RefreshCw, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, CircleCheck, Circle, GripVertical, LoaderCircle, Pencil, RefreshCw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { useUser } from "../App";
-import { api, ApiError, type VideoAiProposal, type VideoCategoriesInfo, type VideoDetail, type VideoSummary } from "../api";
+import { api, ApiError, type VideoAiProposal, type VideoCategoriesInfo, type VideoDetail, type VideoLesson, type VideoSummary } from "../api";
 import { addedName, canAdd } from "../bookTypeAdd";
 import { getLang, t, tn } from "../i18n";
 import { cx, LANGUAGES, languageLabel } from "../util";
-import { changedTexts, dropLesson, stepLesson } from "../videoCourse";
+import { changedTexts, dropLesson, lessonTitle, stepLesson } from "../videoCourse";
 import { isNewCategoryChoice, NEW_CATEGORY, needsCreate, onList } from "../videoSubtitles";
 import { coverHint, coverModeChanged, effectiveCoverMode, type CoverChoice } from "../videoThumbs";
 import { useAiProvider } from "./AiProviderChooser";
@@ -307,6 +307,50 @@ function OrderEditor({ course, order, onChange }: { course: VideoDetail; order: 
         );
       })}
     </div>
+  );
+}
+
+/** "Rename lesson" (admins): the title shown for one lesson; the file keeps its name, and a rescan keeps the title. */
+export function LessonRenameButton({ course, lesson }: { course: VideoDetail; lesson: VideoLesson }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button className="icon-btn video-lesson-rename" onClick={() => setOpen(true)} aria-label={t("Rename lesson")}
+              title={t("Rename lesson")} data-testid="lesson-rename"><Pencil size={15} /></button>
+      {open && <LessonRenameDialog key={lesson.key} course={course} lesson={lesson} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function LessonRenameDialog({ course, lesson, onClose }: { course: VideoDetail; lesson: VideoLesson; onClose: () => void }) {
+  const qc = useQueryClient();
+  const run = useRun();
+  const [title, setTitle] = useState(lessonTitle(lesson));
+  const save = async (value: string) => {
+    if (await run(() => api.patch(`/videos/${course.id}/lessons/${lesson.idx}`, { key: lesson.key, title: value }), t("Saved"))) {
+      invalidate(qc, course.id);
+      onClose();
+    }
+  };
+  const typed = title.trim();
+  return (
+    <Modal title={t("Rename lesson")} onClose={onClose} footer={
+      <>
+        {lesson.title_own && (
+          <button className="btn" onClick={() => void save("")} data-testid="lesson-title-auto">{t("Title from the file name")}</button>
+        )}
+        <button className="btn" onClick={onClose}>{t("Cancel")}</button>
+        <button className="btn btn-primary" onClick={() => (typed === lessonTitle(lesson) ? onClose() : void save(typed))}
+                disabled={!typed} data-testid="lesson-title-save">{t("Save")}</button>
+      </>
+    }>
+      <div className="form-grid">
+        <label className="field span-2"><span>{t("Title")}</span>
+          <input value={title} autoFocus maxLength={512} onChange={(e) => setTitle(e.target.value)} data-testid="lesson-title-input" /></label>
+        <div className="small muted span-2 video-lesson-file">{t("File: {name}", { name: lesson.name })}</div>
+        <div className="small muted span-2">{t("Only the title in the app changes: the file keeps its name, and a rescan keeps your title.")}</div>
+      </div>
+    </Modal>
   );
 }
 

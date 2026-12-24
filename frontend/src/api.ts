@@ -2235,6 +2235,8 @@ export interface VideoLesson {
   name: string;
   /** the file's path in the course (the manual lesson order is stored by it) */
   rel_path: string;
+  /** the title is the user's own, not the one from the file's name */
+  title_own?: boolean;
   url: string;
   /** the lesson's frame thumbnail (null: "cover from the name", not made yet, or the file is unreadable) */
   thumb_url?: string | null;
