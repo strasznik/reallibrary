@@ -328,6 +328,42 @@ def test_endpoints_queue_the_job_check_duplicates_and_the_switch(lib, monkeypatc
     shutil.rmtree(articles.incoming_dir(), ignore_errors=True)
 
 
+def test_the_browsers_page_survives_a_save_that_failed(lib, monkeypatch):
+    """The page of a member, sent by the bookmarklet: the server would get the login page at that address."""
+    import json
+
+    from app.services import retry
+
+    site = Site({("example.com", "/members/tides"): (200, HTML, b"<html><body><p>Please log in.</p></body></html>")})
+    monkeypatch.setattr(net_fetch, "Fetcher", lambda **kw: site.fetcher(**kw))
+    params = {"url": "https://example.com/members/tides", "incoming": articles.keep_incoming(PAGE), "bookmarklet": True}
+    kept = articles.incoming_dir() / params["incoming"]
+    with session_scope() as db:
+        job = Job(type="article_fetch", status="failed", params_json=json.dumps(params))
+        db.add(job)
+        db.commit()
+        with monkeypatch.context() as full:
+            def no_room(*a, **kw):
+                raise OSError(28, "No space left on device")
+
+            full.setattr(articles, "file_article", no_room)
+            with pytest.raises(OSError):
+                articles.run_fetch(db, Ctx(), params)
+        assert kept.is_file()
+        assert retry.preflight(db, job)["retryable"]
+        saved = articles.run_fetch(db, Ctx(), params)
+        assert "lighthouse" in saved.lower() and not kept.exists()
+
+        # once more (or after the page was cleared away): no visit to the address instead
+        with pytest.raises(ValueError, match="no longer kept"):
+            articles.run_fetch(db, Ctx(), params)
+        again = retry.preflight(db, job)
+        assert not again["items"] and again["skipped"][0]["reason"] == articles.PAGE_NOT_KEPT
+        assert "/members/tides" not in [r.url.path for r in site.seen]
+        db.delete(job)
+        db.commit()
+
+
 # --- redirects inside the page, the Referer of pictures, the job's answer -------------------------------------------
 
 def _refresh(target: str, delay: int = 0) -> tuple:

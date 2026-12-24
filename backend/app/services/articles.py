@@ -108,6 +108,7 @@ NO_LIBRARY = "There is no Articles library: an administrator adds one in Admin �
 FETCH_OFF = "Fetching pages is switched off (Admin → Libraries → Articles and YouTube)"
 NOT_YOURS = "Only an administrator or the person who saved it can do this"
 GONE = "The article is not on disk now (missing or in the trash)"
+PAGE_NOT_KEPT = "The page your browser sent is no longer kept here: open it in the browser and save it again"
 
 
 def fetch_allowed(db: Session) -> bool:
@@ -1106,7 +1107,7 @@ SAVE_SECONDS = 180  # one saving, the page and every picture
 PICTURE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
                  ".avif": "image/avif", ".svg": "image/svg+xml"}
 INCOMING = "incoming"  # <data>/articles/incoming: the page a bookmarklet sent, until its job has saved it
-INCOMING_DAYS = 2
+INCOMING_DAYS = 2  # after a save that failed the page waits this long for "Retry"
 
 
 def incoming_dir() -> Path:
@@ -1122,7 +1123,7 @@ def keep_incoming(html: str) -> str:
     folder = incoming_dir()
     folder.mkdir(parents=True, exist_ok=True)
     now = time.time()
-    for old in folder.glob("*.html"):  # left by a job that never ran
+    for old in folder.glob("*.html"):  # left by a job that never ran or failed
         try:
             if now - old.stat().st_mtime > INCOMING_DAYS * 86400:
                 old.unlink()
@@ -1133,7 +1134,7 @@ def keep_incoming(html: str) -> str:
     return name
 
 
-def _incoming(name: str | None) -> Path | None:
+def incoming_page(name: str | None) -> Path | None:
     if not name or "/" in name or "\\" in name or not name.endswith(".html"):
         return None
     return incoming_dir() / name
@@ -1258,13 +1259,13 @@ def run_fetch(db: Session, ctx, params: dict) -> str:
     if library is None:
         raise ValueError(NO_LIBRARY)
     url = str(params.get("url") or "")
-    incoming = _incoming(params.get("incoming"))
+    incoming = incoming_page(params.get("incoming"))
     html = None
     if incoming is not None:
         try:
             html = incoming.read_text(encoding="utf-8")
-        except OSError:
-            html = None  # gone (a retry after a success): the address alone
+        except FileNotFoundError:  # saved already, or too old. Never the address instead: the server gets another
+            raise ValueError(PAGE_NOT_KEPT) from None  # page than the browser showed (a login page, a paywall)
     ctx.update(total=1, progress=0, message=ah.site_of(url) or url[:80])
     try:
         a = save_page(db, library, url, html=html, title=params.get("title"),
@@ -1272,9 +1273,8 @@ def run_fetch(db: Session, ctx, params: dict) -> str:
     except (net_fetch.Refused, net_fetch.FetchError, ValueError, OSError) as exc:
         log.warning("Article from %s not saved: %s", ah.site_of(url) or "an address", exc)
         raise
-    finally:
-        if incoming is not None:
-            incoming.unlink(missing_ok=True)
+    if incoming is not None:
+        incoming.unlink(missing_ok=True)
     ctx.update(progress=1)
     log.info("Article saved: %s (id %s, %s, %d pictures)", a.title, a.id, a.site or "-", a.image_count)
     return f"Saved: {a.title}"

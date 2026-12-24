@@ -6093,6 +6093,7 @@ export const pl: Record<string, string> = {
   "The server fetches the pictures this article links and keeps them with it": "Serwer pobierze obrazki, do których odsyła ten artykuł, i zachowa je razem z nim",
   "Store the pictures": "Zachowaj obrazki",
   "The article is not on disk now (missing or in the trash)": "Artykułu nie ma teraz na dysku (brakuje go albo jest w koszu)",
+  "The page your browser sent is no longer kept here: open it in the browser and save it again": "Strona wysłana z przeglądarki nie jest już tu przechowywana: otwórz ją w przeglądarce i zapisz jeszcze raz",
   "My notes and files: this article": "Moje notatki i pliki: ten artykuł",
   "Delete the article": "Usuń artykuł",
   "“{title}” goes to the trash with its pictures, the saved page and its notes.": "„{title}” trafi do kosza razem z obrazkami, zapisaną stroną i notatkami.",
