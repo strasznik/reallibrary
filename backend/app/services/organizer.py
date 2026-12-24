@@ -17,7 +17,6 @@ from pathlib import Path
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, contains_eager
-from sqlalchemy.orm.attributes import flag_modified
 
 from .. import audit, iostats, settings_store
 from ..models import (
@@ -1189,13 +1188,10 @@ def _share_publisher(db: Session, item: OrganizeItem, comic: Comic, edited: set[
     if item.publisher:
         for sibling, _ in siblings:
             if not sibling.publisher and "publisher" not in json.loads(sibling.edited_json or "[]"):
-                last_edit = sibling.updated_at  # following is not an edit (series_lead orders by edit time)
                 sibling.publisher = item.publisher
                 _mark_ai_publisher(sibling, AI_PUBLISHER in edited_now(item),  # the AI's hint goes with it
                                    "publisher_web" in edited_now(item))
                 refresh_destination(db, sibling)
-                sibling.updated_at = last_edit
-                flag_modified(sibling, "updated_at")
 
 
 def comic_format(comic: Comic, library: Library) -> str:
@@ -1931,6 +1927,7 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
 
         run_match.forget_choice(item)
     item.edited_json = json.dumps(sorted(edited))
+    item.updated_at = utcnow()
     _follow_manga(db, item, item.comic, edited - {"format"} if "library_id" in changes else edited)
     if item.comic is not None:
         from . import run_match
@@ -1957,10 +1954,9 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
     shared = {k: getattr(item, k) for k in SHARED if k in changes}
     if not shared or not propagate:
         return
-    with db.no_autoflush:  # one write at the end, so the followers' edit time can be kept (below)
+    with db.no_autoflush:  # one write at the end
         for sibling, comic in frame:
             own = set(json.loads(sibling.edited_json or "[]"))
-            last_edit = sibling.updated_at
             was_title = _title_of(sibling)
             touched = False
             for key, value in shared.items():
@@ -1980,10 +1976,6 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
                 _follow_manga(db, sibling, comic, own)
                 _forget_reason(sibling)
                 refresh_destination(db, sibling)
-                # following is not an edit: the time of the sibling's own last edit stays (series_lead orders
-                # by it); the column is written explicitly so the onupdate default does not fire
-                sibling.updated_at = last_edit
-                flag_modified(sibling, "updated_at")
     db.flush()
 
 

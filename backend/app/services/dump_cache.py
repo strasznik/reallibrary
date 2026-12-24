@@ -16,7 +16,7 @@ path that changes the Dump (propose, edits, frame edits, accept, trash/restore, 
 language and format changes, series renames). A restored backup calls ``invalidate``.
 
 Safety nets for a write that bypasses the ORM: a snapshot is used for at most ``TTL`` seconds, and only while a
-cheap fingerprint (counts and newest ids of those tables, the proposals' newest ``updated_at``, the Dump's missing
+cheap fingerprint (counts and newest ids of those tables, the time of the newest edit of a proposal, the Dump's missing
 files; a few indexed queries) is the one it was made with.
 
 Single process: the app holds ``<data>/reallibrary.lock`` (``single_instance.py``, 0.27) and runs one uvicorn

@@ -56,3 +56,31 @@ def test_the_files_that_follow_a_new_name_lose_their_pick_too(libs):  # noqa: F8
         assert second.series == "Orgroup Team" and "series" not in json.loads(second.edited_json)
         for item in (first, second):
             assert "choice" not in run_match.load(item) and "/Orgroup Team/" in item.dest_path
+
+
+def test_only_the_user_makes_an_edit_newer(libs):  # noqa: F811
+    """The latest edit leads the files of a series nobody edited, whatever the app did to the cards since."""
+    with session_scope() as db:
+        items = [_item(db, libs, f"Orlead Hero {n:03} (2016)") for n in range(1, 5)]
+        db.flush()
+        organizer.update_item(db, items[1], {"publisher": "Older House"})
+        organizer.update_item(db, items[0], {"publisher": "Newer House"})
+        ids, edited_at = [i.id for i in items], [i.updated_at for i in items[:2]]
+        assert [i.publisher for i in items] == ["Newer House", "Older House", "Newer House", "Newer House"]
+    with session_scope() as db:
+        organizer.apply_item(db, db.get(OrganizeItem, ids[3]))  # (its series changes the others' run answers)
+    for order in ((0, 1, 2), (1, 0, 2)):
+        with session_scope() as db:
+            for n in order:
+                organizer.propose(db, db.get(OrganizeItem, ids[n]).comic)
+        with session_scope() as db:
+            items = [db.get(OrganizeItem, i) for i in ids[:3]]
+            assert [i.publisher for i in items] == ["Newer House", "Older House", "Newer House"]
+            assert [i.updated_at for i in items[:2]] == edited_at
+    with session_scope() as db:  # a failed accept is no edit either; the user's next change is one
+        item = db.get(OrganizeItem, ids[1])
+        item.status, item.message = "error", "Permission denied"
+        db.flush()
+        assert item.updated_at == edited_at[1]
+        organizer.update_item(db, item, {"title": "Typed Later"})
+        assert item.updated_at > edited_at[0]

@@ -682,8 +682,7 @@ def _merge_into_queued(db, job_type: str, params: dict) -> int | None:
 
 def _mark_queued(db, item_ids: list[int]) -> None:
     """Accepted Dump items leave the Dump list at once (in the transaction that queues their job): the list and
-    the count skip status "queued". Not an edit: the time of the user's last edit stays (series_lead orders by
-    it), so the column is set to itself and its onupdate default does not fire."""
+    the count skip status "queued"."""
     if item_ids:
         # never a file in the trash or gone (an accept would pull it out of the trash)
         live = select(Comic.id).where(Comic.trashed.is_(False), Comic.missing.is_(False))
@@ -694,7 +693,7 @@ def _mark_queued(db, item_ids: list[int]) -> None:
         db.execute(update(OrganizeItem).where(OrganizeItem.id.in_(item_ids),
                                               OrganizeItem.status.not_in(["applied", "trashed"]),
                                               OrganizeItem.comic_id.in_(live))
-                   .values(status="queued", message=None, updated_at=OrganizeItem.updated_at)
+                   .values(status="queued", message=None)
                    .execution_options(**dump_cache.described(ids=[r[0] for r in touched],
                                                              keys=[r[1] for r in touched if r[1]])))
 

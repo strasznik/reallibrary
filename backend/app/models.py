@@ -742,7 +742,8 @@ class OrganizeItem(Base):
     # the frame), written to the book series on accept (services/book_universes.apply_dump). None = none given
     universe: Mapped[str | None] = mapped_column(String(120))
     message: Mapped[str | None] = mapped_column(Text)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    # the user's last edit of the card (written by organizer.update_item only): the latest edit leads its series
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     comic: Mapped[Comic] = relationship(lazy="joined")
 
