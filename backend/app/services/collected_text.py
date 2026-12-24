@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 
 from .collected_names import Own, words
 
@@ -54,7 +55,7 @@ ACCEPT = 1.5  # a passage scored lower is no list
 CERTAIN = 5.0  # an opened list with a range of the book's own title: no further page can say it better
 SENTENCE = 600  # characters of the passage kept with the comic
 LONGEST = 900  # characters a list may run on after its opening words
-VERSION = 3  # of this reader; a higher one reads the kept page texts again (``contents_text``)
+VERSION = 4  # of this reader; a higher one reads the kept page texts again (``contents_text``)
 MAX_ISSUES = 300  # in one range; more is a misread number
 PROSE = 6  # words of running text before the first number that a list still may have
 COMMA, AND, AMPERSAND = "\u201a", "\u204a", "\uff06"  # inside a title of the book's own name (``_keep_title``)
@@ -62,7 +63,8 @@ COUNTDOWN = 40
 TITLE = 110  # characters a title may take
 
 _OPENERS = re.compile(
-    r"(?:contains?\s+)?(?:materials?\s+)?(?:originally\s+)?(?:published|serialis?z?ed|presented|printed)\s+(?:in\s+)?"
+    r"originally\s+published\s+by\s+[A-Z][\w.,&' ]{1,40}?\s+as\b"
+    r"|(?:contains?\s+)?(?:materials?\s+)?(?:originally\s+)?(?:published|serialis?z?ed|presented|printed)\s+(?:in\s+)?"
     r"(?:(?:single|digital)['’]?\s+)?(?:(?:magazine|comic(?:\s*book)?|issue)\s+for(?:m(?:at)?)?\s+)?(?:as|in)\b(?:\s+issues?\s+of)?"
     r"|\bcollect(?:s|ing|ed\s+in|ed)?\b(?:\s+(?:issues?|together)\b)?(?:\s+of\b)?"
     r"|\breprint(?:s|ing)\b"
@@ -74,6 +76,11 @@ _OPENERS = re.compile(
     r"|\b(?:opublikowan|wydan)\w*\s+(?:pierwotnie|oryginalnie)\b", re.IGNORECASE)
 # "COLLECTINGEXAMPLE HERO": the opening word and the title read as one word
 _GLUED = re.compile(r"\b(collecting|collects|reprinting)[\s:.]*(?=[A-Z][A-Z'\- ]{3,})", re.IGNORECASE)
+_OPENING = re.compile(r"(?<![\w@])[A-Za-z][A-Za-z@]{7,11}(?=\s+(?:The\s+)?[A-Z])")  # may be a misread "Collecting"
+_REAL_WORDS = {"connecting", "correcting", "selecting", "reflecting", "deflecting", "protecting", "projecting", "inspecting",
+               "expecting", "directing", "detecting", "objecting", "rejecting", "injecting", "infecting", "suspecting",
+               "respecting", "dissecting", "neglecting", "contesting", "interesting", "suggesting", "requesting",
+               "recollecting", "conflicting", "contracting", "collection"}
 _ONES = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
          "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
 _TENS = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
@@ -137,6 +144,7 @@ _LINE_ENDS = re.compile(r"(#\s?\d+(?:[-–—]#?\d+)?|\d[-–—]#?\d+|,\s*\d+)[
 _NO_ISSUES = re.compile(r"(?:.*\s)?(?:chapters?|parts?|pages?)$|(?:volumes?|vols?|books?|tomes?|strips?|episodes?|years?|ages?)$",
                         re.IGNORECASE)  # what "chapters 12-23" counts
 _SENTENCE = re.compile(r"(?:were|was|is|are|its?|their|has|have)\b", re.IGNORECASE)
+_VOLUMES = re.compile(r"\b(?:vols?\b\.?|volumes?)\s*$", re.IGNORECASE)  # "Example Hero Vols. 1-9": books, not issues
 _LINE_RANGE = re.compile(r"#?\s*(?<![\w.\-/])(\d{1,4})" + _DASH + r"#?\s*(\d{1,4})(?![\w-])")
 
 _LEAD = re.compile(
@@ -152,6 +160,9 @@ _FORM = re.compile(r"^.*\b(?:mag\w*|comic(?:\s*book)?|issue)\b[^#\d]{0,30}?\bfor
 _TOLD = re.compile(r"^.*(?:\bfrom|\b(?:19|20)\d\d's)\s+(?=[A-Z\d])")
 # "the award-winning Example", "the heart-wrenching Example"
 _PRAISE = re.compile(r"^(?:.*\b(?:nominated|winning|acclaimed|selling|smash|hit)|(?:the|an?)(?:\s+[a-z][\w-]*){1,3})\s+(?=[A-Z])")
+# "in two trade paperbacks! Collecting Example Hero", "a tale! Example Hero", "Example Hero #agavant and Sidekick"
+_BEFORE = re.compile(r"^.*\b(?i:collecting|collects)\b[\s:.]*(?=[A-Z])|^\s*[a-z][^!#]*!\s+(?=[A-Z])|^.*#\s?[a-z]{2,}\W+(?:and\s+)?(?=[A-Z])")
+_CREDITED = re.compile(r"^\W*[^()]*\((?=(?!vol)[A-Z][^()]*[a-z]{3}[^()]*$)")  # "Ann Writer (Example Hero #1-6)"
 _SCRAPS = re.compile(r"^(?:[a-z]{1,4}\s+)+(?=[A-Z][A-Z0-9' :&!?.,\-]{3,}$)")  # before a title in capitals
 # "the Some Press comic book Example", "the Some Press Comics series Example"
 _PRESS = re.compile(r"^\s*the\s+[\w' ]{2,30}?\s+(?:comic[\s-]book(?:\s+series)?|[Cc]omics?\s+series)\s+(?=[A-Z])")
@@ -210,18 +221,34 @@ def _in_digits(m: re.Match) -> str:
     return f"issues #{first}-{last}" if m.group(2).lower() != "and" or last == first + 1 else f"issues #{first} and #{last}"
 
 
+def _one_number(m: re.Match) -> str:
+    """"#1 46-153" -> "#146-153"."""
+    whole, last = m.group(1) + m.group(2), m.group(3)
+    return whole if len(whole) == len(last) and int(whole) < int(last) else m.group(0)
+
+
 def _year(m: re.Match) -> str:
     """"(20 | 3)", "(202 1)" and "(1961!)" -> the year, when it can be one."""
     year = re.sub(r"[|Il]", "1", re.sub(r"[\s.!,]", "", m.group(1)))
     return f"({year})" if 1930 <= int(year) <= 2049 else m.group(0)
 
 
+def _opening(m: re.Match) -> str:
+    """"Caifecting Example Hero", "G@ollecting Example Hero": the opening word of a list, misread."""
+    word = m.group(0).lower()
+    if not word.endswith(("cting", "sting")) or word in _REAL_WORDS or word == "collecting":
+        return m.group(0)
+    return "Collecting" if SequenceMatcher(None, word, "collecting", autojunk=False).ratio() >= 0.7 else m.group(0)
+
+
 def _repair(text: str) -> str:
     """The usual damage of a page reader undone, where only one reading makes sense."""
-    text = _REMARK.sub(" ", _ISSUES_IN_WORDS.sub(_in_digits, text))
+    text = _OPENING.sub(_opening, _REMARK.sub(" ", _ISSUES_IN_WORDS.sub(_in_digits, text)))
     text = re.sub(r"(?<=#\d)[°•·](?=\d)", "-", text)
     text = text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
     text = re.sub(r"\b1(?=\s+(?:Am|AM)\b)", "I", text)
+    text = re.sub(r"(?i)#\s?1\s+(?=(?:[\w-]+\s+){0,3}?best[\s-]?sell)", "", text)  # "the #1 bestselling series"
+    text = re.sub(r"(?<=#)(\d{1,2}) (\d{1,2})(?=\s?[-–—]\s?(\d{2,3})\b)", _one_number, text)
     text = re.sub(r"\(\s?([12][\s.]?[09][\s.]{0,2}[\d|Il][\s.]{0,2}[\d|Il])[\s!.,]*\)", _year, text)
     text = re.sub(r"(?<=[a-z]{3}) s (?=[A-Z])", "'s ", text)  # "Tomorrow s Heroes"
     text = re.sub(r"(?<=\d)\s*=\s*(?=\d)", "-", text)
@@ -282,7 +309,7 @@ def _runs_over(before: str, after: str) -> bool:
 
 def _passage(text: str, start: int) -> str:
     """The list opened before ``start``: to its end, over a paragraph break only when it plainly goes on."""
-    chunk = re.sub(r"^[.:;,_](?=\s)", "", text[start: start + LONGEST])
+    chunk = re.sub(r"^[.:;,_](?=\s)|^\s*[a-z]{1,3}\.\s+(?=[A-Z])", "", text[start: start + LONGEST])
     at = 0
     while (gap := _PARAGRAPH.search(chunk, at)) is not None:
         if not _runs_over(chunk[: gap.start()], chunk[gap.end():]):
@@ -314,7 +341,7 @@ def _plain(title: str) -> str:
 
 
 def _title(raw: str) -> str:
-    raw = _FORM.sub("", raw)
+    raw = _BEFORE.sub("", _LEAD.sub("", _FORM.sub("", _CREDITED.sub("", raw))))
     raw = _PRESS.sub("", _STORY.sub("", raw))
     raw = re.sub(r"^(?:[^\w(]|_)+", "", re.sub(r"\s+", " ", raw))
     raw = _SCRAPS.sub("", _LEAD.sub("", _PRAISE.sub("", raw)))
@@ -426,6 +453,10 @@ def ranges_in(chunk: str, *, typed: bool = False, own: Own | None = None, listed
             continue
         hits, done, first = _hits(seg, listed), 0, len(out)
         for n, (start, end, low, high, marked) in enumerate(hits):
+            if not marked and high and not typed and _VOLUMES.search(seg[done:start]) \
+                    and not (listed and len(own.series) > 2 and own.knows(_VOLUMES.sub("", _title(seg[done:start]))) == 1):
+                title, done = "", end
+                continue
             printed = _title(seg[done:start])
             head = _plain(own.spell(printed)) if not typed else printed
             letters = re.sub(r"[^A-Za-zÀ-ž0-9]", "", head)
@@ -472,8 +503,9 @@ def ranges_in(chunk: str, *, typed: bool = False, own: Own | None = None, listed
     return unique
 
 
-def _unopened(text: str) -> str | None:
-    """Neighbouring lines of titles followed by ranges, for a list that never says "collecting"."""
+def _unopened(text: str) -> tuple[str, bool] | None:
+    """Neighbouring lines of titles followed by ranges, for a list that never says "collecting", and whether credits
+    stand beside them (the head of one part of the book then, not the list of all of it)."""
     lines = [line.strip(" \t|_/\\") for line in text.split("\n")]
     hits = []
     for i, line in enumerate(lines):
@@ -481,6 +513,9 @@ def _unopened(text: str) -> str | None:
         if m is None or 1900 <= int(m.group(1)) <= 2050 or _ADVERT.search(line) or _CREDITS.search(line):
             continue
         head = _YEAR.sub(" ", line)[: m.start()]
+        # "Some Person (#1-3)" is a credit, "Example Hero Vols. 1-9" is the publisher's catalogue
+        if re.search(r"\([^()A-Za-z]*$", head) or "#" not in m.group(0) and _VOLUMES.search(head):
+            continue
         if re.search(r"\bcollect(?:s|ing|ed)\b", head, re.IGNORECASE):
             continue  # an opened list, whatever stands before the word
         capitals = re.search(r"[A-Z]{3,}", head) and not re.search(r"[a-z]{3,}", head)
@@ -500,7 +535,8 @@ def _unopened(text: str) -> str | None:
     if re.match(r"(?:of|the|and|in|for|to)\b", lines[first]):  # its title began on the line before
         first = next((i for i in range(first - 1, max(-1, first - 4), -1) if lines[i]), first)
     kept = [line for line in lines[first: block[-1] + 2] if not _CREDITS.search(line)]
-    return " ".join(kept)
+    around = [line for line in lines[: first] if line][-3:] + [line for line in lines[block[-1] + 1:] if line][:2]
+    return " ".join(kept), any(_CREDITS.search(line) for line in around)
 
 
 def _score(ranges: list[IssueRange], passage: str, own: Own, opened: bool) -> float:
@@ -527,18 +563,18 @@ def read(text: str | None, own: str = "") -> Reading:
     text, book = _keep_title(_repair(text), own), Own.of(own)
     catalogue = len(_ISBN.findall(text)) >= 3 and len(_PRICE.findall(text)) >= 2  # other books, each with its list
     best = Reading()
-    passages = [(m.group(0), _passage(text, m.end()), True, _RECORD.search(text, max(0, m.start() - 250), m.start()))
-                for m in _OPENERS.finditer(text)]
+    # a library's record may be that of the first volume: less than what the book itself says
+    passages = [(m.group(0), _passage(text, m.end()), True,
+                 2 if _RECORD.search(text, max(0, m.start() - 250), m.start()) else 0) for m in _OPENERS.finditer(text)]
     if (lines := _unopened(text)) is not None:
-        passages.append(("", lines, False, None))
-    for opener, chunk, opened, record in passages:
+        passages.append(("", lines[0], False, int(lines[1])))
+    for opener, chunk, opened, less in passages:
         listed = opened and (_numbered(chunk) or _FORM_OF.search(opener)) is not None
         issues = "issues " if re.search(r"issues?\W*$", opener, re.IGNORECASE) else ""
         ranges = ranges_in(issues + chunk, own=book, listed=listed)
         if not ranges or not opened and not any(r.end for r in ranges):
             continue
-        # a library's record may be that of the first volume: less than what the book itself says
-        score = _score(ranges, chunk, book, opened) - 3 * catalogue - 2 * (record is not None)
+        score = _score(ranges, chunk, book, opened) - 3 * catalogue - less
         got = Reading(ranges, _shown(re.sub(r"\s+", " ", opener + chunk).strip()[:SENTENCE]), score)
         if score >= ACCEPT and got.rank > best.rank:
             best = got

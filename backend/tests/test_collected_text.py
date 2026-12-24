@@ -177,6 +177,20 @@ def test_two_columns_read_as_one_are_no_certain_list():
     # damaged years
     ("Collecting Example Hero (20 | 3) #1-13, Hero Annual (201 4) #1, Villain (1961!) #48-50 and Sidekick (196%) #354",
      [("Example Hero", "1", "13", 2013), ("Hero Annual", "1", None, 2014), ("Villain", "48", "50", 1961), ("Sidekick", "354", None, None)]),
+    # "Originally published by ... as", a misread opening word, words between it and the title
+    ("Originally published by Some Press, Inc. as THE EXAMPLES Issues #39-50.", [("The Examples", "39", "50", None)]),
+    ("G@ollecting Example Hero #1-9, written by", [("Example Hero", "1", "9", None)]),
+    ("Coflecting Example Hero (2001) #2-7", [("Example Hero", "2", "7", 2001)]),
+    ("Protecting Example Hero #1-6", []),
+    ("The run is collected across three trade paperbacks! Collecting Example Hero 66-81, Villain #2",
+     [("Example Hero", "66", "81", None), ("Villain", "2", None, None)]),
+    ("Collecting ae. Example Hero #1-3 and Villain #1-4.", [("Example Hero", "1", "3", None), ("Villain", "1", "4", None)]),
+    # a digit apart from its number, and a "#1" that counts no issue
+    ("Collecting Example Factor #1 8-26, Hero #1 46-153 and Villain #2 4-6",
+     [("Example Factor", "18", "26", None), ("Hero", "146", "153", None), ("Villain", "2", None, None),
+      ("Villain", "4", "6", None)]),
+    ("the collected edition of the New York Times and #1 Some Shop bestselling series", []),
+    ("Collects trade paperback volumes 6-8.", []),
     ("Collecting Example Mice from Mars #1-3", [("Example Mice from Mars", "1", "3", None)]),
     ("Collecting Hero: On Trial #1-3 — by Ann Writer and Bob Painter — plus the classic Villain (1968) #182",
      [("Hero: On Trial", "1", "3", None), ("Villain", "182", None, 1968)]),
@@ -354,3 +368,43 @@ def test_the_parts_of_a_page_cover_it_and_come_in_two_tones():
     corner.paste((240, 240, 240), (120, 0, 200, 40))  # light print on a dark page
     light_first = [p.resize((1, 1)).getpixel((0, 0)) for p in collected._tiles(corner)]
     assert min(light_first[:6]) > max(light_first[6:])  # every part turned to dark on light, then every part as it is
+
+
+def test_the_publishers_catalogue_is_no_list():
+    page = ("THE LIBRARY OF THE WORLD'S GREATEST EXAMPLES\n\nTHE EXAMPLE TEAM VOLS. 1-22\nEXAMPLE HERO VOLS. 1-19\nVILLAIN VOL. 1\n"
+            "SIDEKICK VOLS. 1-4\nTHE EXAMPLE FAMILY VOLS. 1-26\n")
+    own = "Example Hero Library\nExample Hero Library v17 (2023)"
+    assert read(page, own).ranges == []
+    assert [(r.title, r.start, r.end) for r in read("EXAMPLE HERO Nos. 182-191", own).ranges] == [("Example Hero", "182", "191")]
+    # books of the series itself, numbered as its volumes
+    assert [(r.start, r.end) for r in read("Collects Example: Planet One Volumes 1-3", "Example - Planet One").ranges] == [("1", "3")]
+
+
+def test_the_list_of_the_book_outweighs_its_credits():
+    own = "All-New Hero - The Four Friends"
+    credits = "COLOR ARTISTS:\nAnn Painter (#1-10) and\nBob Painter (#11-12)\n\nALL-NEW HERO #13-14, #16 & #18\nWRITER:\nCid Writer\n"
+    cover = "ALL-NEW HERO #1-18 & ANNUAL #1"
+    assert read(cover, own).rank > read(credits, own).rank
+    assert read("WRITERS:\n\nAnn Hand (#76-81)\nBob Hand (#66-75)", own).ranges == []
+    # without another list the issues named beside the people are better than none
+    named = read("WRITERS:\n\nAnn Hand (All-New Hero #622-636)\nBob Hand (All-New Hero #626.1)", own)
+    assert [(r.title, r.start) for r in named.ranges] == [("All-New Hero", "622"), ("All-New Hero", "626.1")]
+
+
+def test_a_series_named_only_in_the_file_name():
+    own = "Journey Into Example\nJourney Into Example v06 - The End (with Mighty Hero) (2014)"
+    assert read("MIGHTY HERO #18-21\nWRITER ANN WRITER", own).score >= ACCEPT
+
+
+@pytest.mark.parametrize("own, title", [
+    ("Example Origins Collection\nExample Origins Collection v10", "Example"),
+    ("Example Hero By Ann Writer - The Complete Collection", "Example Hero"),
+    ("Example & Hero - Bound By Blood", "Example & Hero: Bound By Blood"),
+])
+def test_the_run_a_list_without_a_title_is_of(own, title):
+    assert [r.title for r in read("COLLECTING ISSUES 57-62", own).ranges] == [title]
+
+
+def test_versus_is_no_scrap():
+    ranges = read("Collecting Example: Hero vs. Villain #1-3", "Example: Hero/Villain").ranges
+    assert [r.title for r in ranges] == ["Example: Hero vs. Villain"]

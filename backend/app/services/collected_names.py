@@ -21,7 +21,9 @@ _FILE = re.compile(r"\.(?:cb[7rtz]|pdf|epub|zip|rar)$|\([^()]*\)|\[[^\[\]]*\]", 
 _VOLUME = re.compile(r"\s*[-–—:,]?\s*\b(?:v|vol|volume|book|tom)\b\.?\s*\d{1,3}\b|\s+v\d{1,3}\b", re.IGNORECASE)
 _EDITION = re.compile(r"[\s\-–—:,]+(?:the\s+)?(?:omnibus|compendium|tpb|book|vol(?:ume)?|deluxe(?:\s+edition)?|"
                       r"(?:(?:modern\s+era\s+)?epic|complete|ultimate)\s+collection)\s*$", re.IGNORECASE)
-_MAKER = re.compile(r"\s+by\s+[A-Z].*$")
+_MAKER = re.compile(r"\s+(?:by\s+[A-Z]|By\s+[A-Z][\w.]+\s+(?:&\s+)?[A-Z]).*$")
+_LINE = re.compile(r"(?<=\w)\s+(?:(?:Origins|Classics?|Archives?|Library|Masterworks|Marvel Knights)\s+)?Collection\s*$|"
+                   r"(?<=\w)\s+(?:Masterworks|Archives)\s*$", re.IGNORECASE)
 _PARTS = re.compile(r"\s*(?::|\s[-–—]|[-–—]\s)\s*")
 # one letter tells two titles apart: "Men" and "Man", a plural
 _KIND = re.compile(r"(?:(?:wo)?m[ae]n|girls?|boys?|s)$")
@@ -54,6 +56,7 @@ class Own:
     """The names of a book, one a line of ``text``, its series first."""
 
     names: tuple[str, ...] = ()
+    said: frozenset[str] = frozenset()  # every word of them, "(with Another Hero)" of a file name too
 
     @classmethod
     def of(cls, text: str) -> Own:
@@ -61,7 +64,7 @@ class Own:
         for line in text.split("\n"):
             volume = _VOLUME.search(line)  # "Example Hero v04 - Unlimited": the series stands before it
             names += [n for n in (_clean(line[: volume.start()] if volume else ""), _clean(line)) if n]
-        return cls(tuple(dict.fromkeys([*names, *(_MAKER.sub("", n) for n in names)])))
+        return cls(tuple(dict.fromkeys([*names, *(_MAKER.sub("", n) for n in names)])), frozenset(words(text)))
 
     @property
     def series(self) -> str:
@@ -69,13 +72,15 @@ class Own:
 
     @property
     def run(self) -> str:
-        """The series without the maker of the book in it ("Example Hero by Ann Writer")."""
-        return _MAKER.sub("", self.series)
+        """The series without what is the book's own in it ("Example Hero by Ann Writer", "Example Origins Collection")."""
+        return _LINE.sub("", _MAKER.sub("", self.series))
 
     def knows(self, title: str) -> float:
         """How much of a book's name a title is: 1 for the name, a part of it or the name with more words, 0.4 when
         both go on differently after a shared word ("Example: The Fall" in "Example - House of Glass"), 0 for another."""
         said = words(title)
+        if len(said) >= 2 and said <= self.said:
+            return 1.0
         best = 0.0
         for name in self.names:
             mine = words(name)
@@ -96,7 +101,8 @@ class Own:
 
     def spell(self, title: str) -> str:
         """``title`` as printed, where a name of the book shows how it was misread."""
-        if (rest := _SCRAP.sub("", title)) != title and any(words(n) and words(n) <= words(rest) for n in self.names):
+        if (rest := _SCRAP.sub("", title)) != title and any(
+                words(n) and words(n) <= words(rest) or _keys(n)[:1] == _keys(rest)[:1] for n in self.names):
             title = rest
         title = self._letters(title)
         for name in self.names:
@@ -169,7 +175,7 @@ def _respelt(title: str, name: str) -> str:
 def _uncovered(title: str, series: str) -> str:
     """The series with scraps before or inside it: "Somebody in Example: Falling", "Example: HM Falling"."""
     keys, real = _keys(title), _keys(series)
-    if keys == real:
+    if keys == real or "vs" in keys:
         return title
     if keys[-len(real):] == real:
         if keys[-len(real) - 1] == "in":

@@ -7,6 +7,10 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Fixes
+- Listy zebranych zeszytów: strona z katalogiem wydawcy („Example Hero Vols. 1-19”) nie jest już brana za listę książki, a stopka z autorami pojedynczych zeszytów nie wygrywa z listą całej książki. Wersja 1.14 mogła pokazać taką stronę zamiast właściwej listy. Panel administratora → Aktualizacje proponuje „Zebrane zeszyty: przeczytaj ponownie”: teksty są zachowane, więc trwa to kilka minut.
+- Więcej list jest odczytanych poprawnie: „Originally published by … as”, uszkodzone słowo otwierające („G@ollecting”) oraz rozerwany pierwszy numer („#1 46-153” to #146-153).
+
 ## 1.14 (2026-12-24)
 
 ### Fixes
