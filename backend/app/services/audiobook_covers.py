@@ -72,6 +72,7 @@ from ..models import KIND_AUDIOBOOK, Audiobook, Comic, Library, utcnow
 from . import audiobooks, isbn_lookup
 from .authors import author_key
 from .dump_search import fold
+from .person_names import given_first, is_given
 
 log = logging.getLogger(__name__)
 
@@ -235,8 +236,6 @@ def known_people(db: Session) -> set[str]:
 def likely_person(text: str, known: set[str]) -> bool:
     """A name of a person: known to the library, or 2-4 capitalised words without digits with a known given name
     first or last ("Jarosław Zornicki", "King Stephen")."""
-    from .books import GIVEN_NAMES
-
     text = (text or "").strip()
     if not text or re.search(r"\d", text):
         return False
@@ -245,8 +244,7 @@ def likely_person(text: str, known: set[str]) -> bool:
     words = [w for w in re.split(r"[\s,]+", text) if w]
     if not 2 <= len(words) <= 4 or not all(w[:1].isupper() for w in words):
         return False
-    given = {g.casefold() for g in GIVEN_NAMES}
-    return words[0].casefold().strip(".") in given or words[-1].casefold().strip(".") in given
+    return is_given(words[0], strict=True) or is_given(words[-1], strict=True)
 
 
 _DASH = re.compile(r"\s+[-–—]\s+")
@@ -302,8 +300,6 @@ def _folder_names(a: Audiobook) -> list[str]:
 
 def query_for(db: Session, a: Audiobook, known: set[str] | None = None) -> Query | None:
     """The cleaned parts of an audiobook to search for; None when there is no title to search."""
-    from .books import given_name_first
-
     known = known_people(db) if known is None else known
     author = audiobooks.one_line(a.author or "")
     series = None
@@ -346,7 +342,7 @@ def query_for(db: Session, a: Audiobook, known: set[str] | None = None) -> Query
             if likely_person(name, known):
                 author = name
                 break
-    authors = [given_name_first(author)] if author else []
+    authors = [given_first(author)] if author else []
     q = Query(title=search_title(title), key=key, authors=authors, keys=author_keys([author]) if author else set(),
               series=series)
     return q if q.key.main else None
@@ -384,9 +380,7 @@ def queries_for(db: Session, a: Audiobook, known: set[str] | None = None) -> lis
     name = folder_title(a, author, known)
     key = work_key(name)
     if key.main and not volume_only(name) and (not out or key.main != out[0].key.main):
-        from .books import given_name_first
-
-        out.append(Query(title=search_title(name), key=key, authors=[given_name_first(author)] if author else [],
+        out.append(Query(title=search_title(name), key=key, authors=[given_first(author)] if author else [],
                          keys=author_keys([author]) if author else set()))
     return out
 

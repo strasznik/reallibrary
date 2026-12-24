@@ -29,8 +29,13 @@ def _own_kinds(monkeypatch):
     monkeypatch.setattr(corrections, "PROVIDERS", ())
     monkeypatch.setattr(jobs, "queue_comicinfo", _no_archive)
     _empty()
+    with session_scope() as db:
+        before = set(db.scalars(select(Comic.id)))
     yield
     _empty()
+    with session_scope() as db:  # rows without a file: another test's search or duplicates would find them
+        for comic in db.scalars(select(Comic).where(Comic.id.not_in(before)).order_by(Comic.id.desc())).all():
+            db.delete(comic)
     with session_scope() as db:  # a video library that is not on disk would take the next file's Dump courses
         db.execute(delete(Library).where(Library.path.like("/nowhere/%")))
 

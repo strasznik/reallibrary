@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 from .. import settings_store
 from ..models import (FMT_BOOK, KIND_BOOK, AuthorAlias, BookRename, Comic, IsbnCache, Library, OrganizeItem, Series,
                       utcnow)
-from .books import (_annas_archive, clean_book_title, cycle_pattern, file_stem, fix_mojibake, fold_chars,
+from .books import (_annas_archive, clean_book_title, cycle_pattern, file_stem, fix_mojibake, fold_chars, fold_words,
                     junk_meta_title, parse_book_filename, read_slug, slug_cycle, slug_like, spelled_like)
 
 log = logging.getLogger(__name__)
@@ -46,7 +46,7 @@ JOB = "book_titles_ai"
 AI_ANSWERS = "_book_titles_ai"  # {comic id: {"stem", "title", "series", "number", "authors"}}
 PASS_KEY = "book_titles_2026_11_17"
 SEP = " -- "
-EMBEDDED = ("epub", "mobi", "fb2", "azw", "azw3", "docx", "odt")  # meta_source of a title from the file itself
+EMBEDDED = ("opf", "epub", "mobi", "fb2", "azw", "azw3", "docx", "odt")  # meta_source of a title from the file itself
 WAITING = ("proposed", "error", "new")  # a file still in the Dump
 MIN_CONFIDENCE = 0.6
 CHANGED = "The proposal changed since the list was shown; reload it"
@@ -265,7 +265,7 @@ def ai_cycle(db: Session, comic: Comic) -> dict | None:
 # --- cycles across books ------------------------------------------------------------------------------------------
 
 def _fold_key(name: str | None) -> str:
-    return re.sub(r"[^0-9a-z]+", " ", fold_chars(name or "")).strip()
+    return fold_words(name or "")
 
 
 def _author_key(comic: Comic) -> str:
@@ -295,6 +295,10 @@ CYCLE_STOP_WORDS = frozenset({
     "księga", "księgi", "tom", "tomy", "część", "cykl", "saga", "seria", "opowieść", "opowieści", "historia",
     "historie", "kroniki", "kronika", "nowy", "nowa", "nowe", "stary", "stara", "wielki", "wielka", "mały", "mała",
     "ostatni", "ostatnia", "pierwszy", "pierwsza", "der", "die", "das", "le", "la", "les", "el", "los",
+    # what a number is counted in: "Chapter 02 - Tides" names no cycle
+    "chapter", "lesson", "unit", "module", "section", "season", "year", "edition", "issue", "number", "rozdział", "lekcja",
+    "moduł", "sekcja", "sezon", "rok", "wydanie", "numer", "band", "buch", "teil", "kapitel", "chapitre", "tomo", "livre",
+    "libro", "capítulo",
 })
 
 
@@ -346,16 +350,26 @@ def established_cycles(db: Session, author_keys: set[str] | None = None) -> dict
     return out
 
 
+_OWN_YEAR = re.compile(r"(?<=\S)\s*[\[(](?:1[5-9]|2[01])\d\d[\])]$")  # "Sketchbook Vol. 2 (2019)"
+
+
 def evidence(comic: Comic) -> dict | None:
-    """What a book's title or file name says about a cycle (``books.cycle_pattern``, ``books.slug_cycle``), spelled as
-    its title writes it ("Mroczny_las_6._Krag_cieni" + title "Mroczny Las Krąg cieni" -> "Mroczny Las", 6,
-    "Krąg cieni"). {"series": None, "ai": True}: a volume number without a cycle name the app can trust ("Wiedzmin
-    Ostatnie zyczenie Opowiesci o wiedzminie Tom 1" with the title "Ostatnie życzenie")."""
-    title = clean_book_title(comic.title)[0] if comic.title else None
+    """What a book's title or file name says about a cycle (``books.cycle_pattern``, ``books.slug_cycle``,
+    ``book_readings``), spelled as its title writes it ("Mroczny_las_6._Krag_cieni" + title "Mroczny Las Krąg cieni" ->
+    "Mroczny Las", 6, "Krąg cieni"). {"series": None, "ai": True}: a volume number without a cycle name the app can trust
+    ("Wiedzmin Ostatnie zyczenie Opowiesci o wiedzminie Tom 1" with the title "Ostatnie życzenie")."""
+    from .book_authors import book_names
+    from .book_readings import Seen
+
+    title = _OWN_YEAR.sub("", clean_book_title(comic.title)[0]) if comic.title else None
     stem = base_stem(comic.file_name)
     found = cycle_pattern(title)
     if found is None and SEP not in stem:  # an Anna's Archive name's parts are no title
-        from_stem = slug_cycle(stem) or cycle_pattern(stem)
+        from_stem = slug_cycle(stem)
+        if from_stem is None:  # the name without its author
+            named = parse_book_filename(stem, seen=Seen(tuple(book_names(comic)), (title,) if title else ()))
+            from_stem = {"series": named["series"], "number": named["number"], "title": named["title"],
+                         "strong": not named.get("bare")} if named["series"] else cycle_pattern(named["title"])
         if from_stem is None or not from_stem.get("series"):
             return found
         found = dict(from_stem)
@@ -366,6 +380,8 @@ def evidence(comic: Comic) -> dict | None:
                 found["series"], found["title"] = spelled[0], spelled[1]
             elif _fold_key(title) and _fold_key(title) in _fold_key(found["series"]):
                 return {"series": None, "number": found["number"], "title": title, "strong": False, "ai": True}
+            elif f"{_fold_key(found['title'])} ".startswith(f"{_fold_key(title)} "):
+                found["title"] = title
             elif not found["strong"]:
                 return None  # a weak reading of a name the title does not confirm
             else:
@@ -417,16 +433,19 @@ def cycles(db: Session, comics: list[Comic], protected: set[int] = frozenset()) 
             ai.add(comic.id)
         elif found and found.get("series") and _fold_key(found["series"]):
             groups[(author_of[comic.id], _fold_key(found["series"]))].append((comic, found))
-    existing = {(_author_key_of(creators), _fold_key(name)) for name, creators in db.execute(
-        select(Series.name, Comic.creators_json).join(Comic, Comic.series_id == Series.id)
-        .join(Library, Library.id == Series.library_id)
-        .where(Library.kind == KIND_BOOK, Comic.number.is_not(None), Comic.trashed.is_(False)))}
+    existing: dict[tuple[str, str], set[str]] = defaultdict(set)  # the volumes each cycle has, Books and Dump
+    for name, stored, number, creators in db.execute(
+            select(Series.name, Comic.series_name, Comic.number, Comic.creators_json)
+            .outerjoin(Series, Series.id == Comic.series_id).join(Library, Library.id == Comic.library_id)
+            .where((Library.kind == KIND_BOOK) | Library.is_dump.is_(True), Comic.number.is_not(None),
+                   Comic.trashed.is_(False))):
+        existing[(_author_key_of(creators), _fold_key(name or stored))].add(number)
     out: dict[int, dict] = {}
     known_cycles: dict[str, dict[str, str]] = {}  # 0.79: the cycles each author has, for "<Cycle> <Title>"
     for (author, key), members in groups.items():
         # the formats of one book (same number) are one member: a weak reading needs two volumes
-        if not (any(f["strong"] for _, f in members) or len({f["number"] for _, f in members}) >= 2
-                or (author, key) in existing):
+        if not (any(f["strong"] for _, f in members)
+                or len({f["number"] for _, f in members} | existing.get((author, key), set())) >= 2):
             continue
         spelling = Counter(f["series"] for _, f in members).most_common(1)[0][0]
         known_cycles.setdefault(author, {})[key] = spelling
@@ -510,7 +529,7 @@ def scan_fix(db: Session, comic: Comic, file_name: str, values: dict, authors: l
         probe = Comic(id=comic.id, file_name=file_name, title=values.get("title"), format=FMT_BOOK,
                       creators_json=json.dumps({"author": authors}, ensure_ascii=False))
         found = evidence(probe)
-        if found and found.get("series") and (found["strong"] or _cycle_known(db, found["series"], authors, comic.id)):
+        if found and found.get("series") and (found["strong"] or _cycle_known(db, found, authors, comic.id)):
             values["series_name"] = found["series"]
             if "number" not in locked:
                 values["number"] = found.get("number")
@@ -546,12 +565,13 @@ def _author_cycle_prefix(db: Session, title: str | None, authors: list[str], own
     return cycle_prefix(title, list(spellings.values())) if spellings else None
 
 
-def _cycle_known(db: Session, series: str, authors: list[str], own_id: int | None) -> bool:
-    """A weak cycle reading ("Valdor 7. ...") holds when a book of the same author already sits in that cycle, or another
-    book of the author (Dump or Books) reads the same cycle name."""
+def _cycle_known(db: Session, read: dict, authors: list[str], own_id: int | None) -> bool:
+    """A weak cycle reading (``evidence``: "Valdor 7. ...") holds when a book of the same author already sits in that cycle,
+    or another book of the author (Dump or Books) reads the same cycle name with another number (the same one: the other
+    formats of this book)."""
     from .authors import author_key
 
-    key = _fold_key(series)
+    series, key = read["series"], _fold_key(read["series"])
     author = author_key(authors[0]) if authors else ""
     word = max(series.split(), key=len) if series.split() else series
     rows = db.scalars(select(Comic).join(Library, Library.id == Comic.library_id)
@@ -565,12 +585,58 @@ def _cycle_known(db: Session, series: str, authors: list[str], own_id: int | Non
         if real_cycle(other) and _fold_key(other.series_name) == key:
             return True
         found = evidence(other)
-        if found and found.get("series") and _fold_key(found["series"]) == key:
+        if found and found.get("series") and _fold_key(found["series"]) == key and found["number"] != read["number"]:
             return True
     return False
 
 
 # --- Dump --------------------------------------------------------------------------------------------------------
+
+def propose_cycle(db: Session, comic: Comic, auto: dict, edited: set[str]) -> None:
+    """A Dump book read before the others of its cycle ("Valdor 1. ..." came first, alone it is no cycle) is proposed in
+    it: ``auto`` (series, number, title) of ``organizer.propose`` changes, the comic's own fields stay. Never over the
+    user's edit or lock."""
+    from .book_authors import book_names
+    from .book_cycles import stand_in
+    from .library import locked_fields
+
+    locked = locked_fields(comic)
+    if comic.format != FMT_BOOK or comic.number or "series_name" in locked or "series" in edited \
+            or not stand_in(auto.get("series") or "", auto.get("title")):
+        return
+    found = evidence(comic)
+    if not found or not found.get("series") or not (found["strong"] or _cycle_known(db, found, book_names(comic), comic.id)):
+        return
+    auto["series"] = found["series"]
+    if "number" not in locked:
+        auto["number"] = found["number"]
+    if found.get("title") and "title" not in locked:
+        auto["title"] = found["title"]
+
+
+def cycle_mates(db: Session, dump: Library, comic_ids: list[int]) -> set[int]:
+    """Dump books waiting outside a cycle that one of ``comic_ids`` (files just read) may confirm (``propose_cycle``)."""
+    from .book_cycles import stand_in
+
+    waiting = OrganizeItem.status.in_(WAITING)
+    new: dict[tuple[str, str], str] = {}  # (author, folded cycle) -> the part of its name SQL can search without folding
+    for start in range(0, len(comic_ids), 500):
+        for comic in db.scalars(select(Comic).where(Comic.id.in_(comic_ids[start:start + 500]), Comic.format == FMT_BOOK,
+                                                    Comic.library_id == dump.id)):
+            read = comic.series_name if comic.number and not stand_in(comic.series_name or "", comic.title) \
+                else (evidence(comic) or {}).get("series")
+            if read and (key := _fold_key(read)):
+                new[(_author_key(comic), key)] = max(re.findall(r"[0-9A-Za-z]+", read), key=len, default="")
+    out: set[int] = set()
+    for (author, key), word in sorted(new.items())[:200]:  # a huge batch is left to the next full analysis
+        for comic in db.scalars(select(Comic).join(OrganizeItem, OrganizeItem.comic_id == Comic.id).where(
+                Comic.library_id == dump.id, Comic.format == FMT_BOOK, Comic.trashed.is_(False), Comic.missing.is_(False),
+                Comic.number.is_(None), waiting, Comic.title.like(f"%{word}%")).limit(200)):
+            found = evidence(comic) if _author_key(comic) == author else None
+            if found and _fold_key(found.get("series")) == key:
+                out.add(comic.id)
+    return out
+
 
 def _edited(item: OrganizeItem | None) -> set[str]:
     try:
@@ -699,7 +765,7 @@ def rename(db: Session, comic: Comic, new: dict, *, by: str | None, owner: bool 
             continue
         if other.title in (None, "", comic.title) or slug_like(other.title, base_stem(other.file_name)) \
                 or clean_book_title(other.title)[0] != other.title:
-            others.append([other.id, other.title])
+            others.append([other.id, other.title, other.edition])
             other.title = new["title"]
             other.edition = other.edition or new.get("edition")
     row.others_json = json.dumps(others, ensure_ascii=False)
@@ -746,7 +812,7 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
     The series row gets its old name and key back when it was renamed in place, the key is free and no other book
     joined it since (else the book goes back to the series of its old name, which gets back what the series it left
     held when that one was deleted). Locks the user set since stay; the old title and series name are locked (the
-    user chose them: no scan, pass or AI renames the book again). Other formats' old titles come back."""
+    user chose them: no scan, pass or AI renames the book again). Other formats' old titles and editions come back."""
     from .library import assign_series, cleanup_empty_series, lock, locked_fields, save_sidecar
 
     row = db.get(BookRename, rename_id)
@@ -778,16 +844,18 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
             cleanup_empty_series(db)
             _give_back(db, comic, row)
     lock(comic, "title", "series_name")  # the user's choice now (after the move); every other lock stays
-    for cid, old in json.loads(row.others_json or "[]"):
+    for cid, old, *edition in json.loads(row.others_json or "[]"):  # (older rows do not say the edition)
         other = db.get(Comic, cid)
         if other is not None and other.title == row.new_title:
             other.title = old
+            if edition and "edition" not in locked_fields(other):
+                other.edition = edition[0]
     row.undone_at = utcnow()
     db.flush()
     save_sidecar(db, comic)
     log.info("Book rename %s undone: book %s back to %r, by %s", row.id, comic.id, comic.title, by)
     return {"rename_id": row.id, "comic_id": comic.id, "title": comic.title, "series": comic.series_name,
-            "comic_ids": [comic.id] + [cid for cid, _ in json.loads(row.others_json or "[]")]}
+            "comic_ids": [comic.id] + [other[0] for other in json.loads(row.others_json or "[]")]}
 
 
 def _give_back(db: Session, comic: Comic, row: BookRename) -> None:
@@ -1033,7 +1101,7 @@ def apply_owner(db: Session, comic_id: int, title: str, series: str, *, by: str 
         raise error
     row = rename(db, comic, new, by=by, owner=True)
     return {"rename_id": row.id, "comic_id": comic.id, "title": comic.title, "series": comic.series_name,
-            "comic_ids": [comic.id] + [cid for cid, _ in json.loads(row.others_json or "[]")]}
+            "comic_ids": [comic.id] + [other[0] for other in json.loads(row.others_json or "[]")]}
 
 
 # --- the one-time pass as a job ------------------------------------------------------------------------------------

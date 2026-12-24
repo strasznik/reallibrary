@@ -229,7 +229,7 @@ def person_evidence(text: str, known: Known = NOBODY) -> int:
     """How sure it is that ``text`` names people: 2 = the library has them as authors, 1 = every one of them carries a
     known given name or initials, 0 = nothing says so."""
     from .authors import author_key
-    from .books import GIVEN_NAMES
+    from .person_names import is_given
 
     if _plain(text) in known.courses:
         return 2
@@ -244,8 +244,8 @@ def person_evidence(text: str, known: Known = NOBODY) -> int:
             continue
         sure = 1
         parts = person.split()
-        given = {parts[0].split("-")[0].casefold().strip("."), parts[-1].casefold()}
-        if not given & GIVEN_NAMES and not re.fullmatch(r"(?:[^\W\d_]\.){1,3}", parts[0]):
+        given = is_given(parts[0].split("-")[0], strict=True) or is_given(parts[-1], strict=True)
+        if not given and not re.fullmatch(r"(?:[^\W\d_]\.){1,3}", parts[0]):
             return 0
     return sure
 

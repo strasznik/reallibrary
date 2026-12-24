@@ -706,11 +706,11 @@ def sources_for(comic: Comic) -> tuple[str, ...]:
 
 
 def wanted(db: Session, comic: Comic) -> list[str]:
-    """The fields a lookup could still fill: empty and not locked by the user."""
+    """The fields a lookup could still fill: empty (authors: or a guess) and not locked by the user."""
     from .book_authors import book_names
     from .book_cycles import has_cycle
     from .book_types import has_themes
-    from .library import locked_fields
+    from .library import locked_fields, unsure_fields
 
     locked = locked_fields(comic)
     kind = item_kind(comic)
@@ -726,7 +726,7 @@ def wanted(db: Session, comic: Comic) -> list[str]:
             out.append(field)
     if "genres" not in locked and not has_themes(comic):  # 1.3: subjects are genres
         out.append("tags")
-    if not book_names(comic) and "creators" not in locked:
+    if "creators" not in locked and (not book_names(comic) or "creators" in unsure_fields(comic)):
         out.append("authors")
     if not has_cycle(comic) and "series_name" not in locked:
         out.append("series")
@@ -1277,7 +1277,7 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
     from .book_cycles import set_from_source
     from .book_types import add_ai_tags
     from .language import normalize
-    from .library import locked_fields
+    from .library import locked_fields, settle, unsure_fields
     from .publishers import canonical
 
     kind = item_kind(comic)
@@ -1287,6 +1287,7 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
         return _apply_magazine(db, comic, answer)
     locked = locked_fields(comic)
     want = set(wanted(db, comic))
+    guessed_title = "title" in unsure_fields(comic)
     values = merged(comic, answer["records"])
     filled: dict[str, str] = {}
     if "summary" in want and "summary" in values:
@@ -1316,13 +1317,13 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
         names = subject_tags(db, list(values["tags"][0]))
         if names and add_ai_tags(db, comic, names):
             filled["tags"] = values["tags"][1]
-    # a title that is only the file's shop slug (or junk metadata) takes the catalogue's (BN first for a
-    # Polish book: Polish letters), cleaned like every book title; the stand-in series follows
+    # a title that is only the file's shop slug (or junk metadata), or a guess of its name, takes the catalogue's (BN
+    # first for a Polish book: Polish letters), cleaned like every book title; the stand-in series follows
     from .book_titles import _catalogue_title
     from .books import clean_book_title, file_stem, junk_meta_title, slug_like
 
     stem = file_stem(comic.file_name or "")
-    if "title" not in locked and (slug_like(comic.title, stem) or junk_meta_title(comic.title, stem)):
+    if "title" not in locked and (guessed_title or slug_like(comic.title, stem) or junk_meta_title(comic.title, stem)):
         for source in order(comic, "series"):
             rec = answer["records"].get(source) or {}
             title, edition = clean_book_title(_catalogue_title(str(rec.get("title") or ""))) \
@@ -1340,6 +1341,7 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
                     comic.title, comic.series_name = title, series
                     if "edition" not in locked:  # 0.77: the user's edit (also "none") stays
                         comic.edition = comic.edition or edition
+                settle(comic, "title")
                 filled["title"] = source
                 break
     cover = answer.get("cover")

@@ -3,7 +3,7 @@
 Creators live per comic in ``Comic.creators_json`` ({role: [names]}). A person is matched by ``author_key``: the
 words of the name folded (case, diacritics, dots and commas) and sorted, so "Adam Zorn", "Zorn Adam",
 "DRAGAN, Andrzej" and "Andrzej Dragán" are one person, and so are "Brian K. Vaughan" and "Brian Vaughan" across comics, manga and books (books may write the
-surname first, ``books.given_name_first``). Database only, no file access."""
+surname first, ``person_names.given_first``). Database only, no file access."""
 
 import json
 import re

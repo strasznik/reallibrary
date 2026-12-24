@@ -51,6 +51,26 @@ def locked_fields(comic: Comic) -> set[str]:
 def lock(comic: Comic, *fields: str) -> None:
     current = locked_fields(comic) | set(fields)
     comic.locked_fields_json = json.dumps(sorted(current))
+    settle(comic, *fields)
+
+
+def unsure_fields(comic: Comic) -> set[str]:
+    """A book's names ("title", "creators") that only a guess of its file name gave (``book_readings``): a source that
+    knows more may replace them, also when they are not empty. Never a locked one."""
+    marked = getattr(comic, "unsure_fields_json", None)
+    return set(json.loads(marked)) - locked_fields(comic) if marked else set()
+
+
+def mark_unsure(comic: Comic, fields: set[str]) -> None:
+    """These names, and no others, are guesses."""
+    comic.unsure_fields_json = json.dumps(sorted(fields)) if fields else None
+
+
+def settle(comic: Comic, *fields: str) -> None:
+    """The user or a better source wrote or confirmed these: no guess any more."""
+    marked = getattr(comic, "unsure_fields_json", None)
+    if marked and set(json.loads(marked)) & set(fields):
+        mark_unsure(comic, set(json.loads(marked)) - set(fields))
 
 
 def note_rename(comic: Comic, old_name: str, new_name: str) -> None:

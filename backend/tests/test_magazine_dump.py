@@ -116,7 +116,7 @@ def test_an_issn_lets_the_name_of_an_unknown_title_decide(libs):  # noqa: F811
         ke.store(comic, issn="1234-5679")
         assert organizer.propose(db, comic).library_id == mags.id and magazines.HINT in _edited(item)
         assert (item.series, item.number, item.year) == ("Zz Example Herald", "8", 2021)
-        comic.isbn = "9780000000019"  # a book of a numbered series has both
+        comic.isbn = "9780000077110"  # a book of a numbered series has both
         assert organizer.propose(db, comic).library_id == books.id and magazines.MAYBE in _edited(item)
 
 
@@ -184,14 +184,14 @@ def test_an_isbn_record_of_a_book_argues_with_a_name_but_not_with_an_always_titl
     with session_scope() as db:
         mags = _mag_lib(db, libs)
         always, item = _dump(db, _pdf(libs / "Dump" / "Retro Gamer The 16-Bit Book [2016].pdf", shade=190))
-        always.isbn = "9780000000019"
+        always.isbn = "9780000077110"
         assert organizer.propose(db, always).library_id == mags.id and item.year == 2016
         isbn = next(v for v in ke.votes(db, always) if v.source == "isbn")
         assert isbn.strength == ke.WEAK and ke.decide(db, always).kind == "magazine"
 
         other, item = _dump(db, _pdf(libs / "Dump" / "CHIP 12.pdf", shade=180))
         assert item.library_id == mags.id and ke.decide(db, other).kind == "magazine"
-        other.isbn = "9780000000026"
+        other.isbn = "9780000077127"
         assert organizer.propose(db, other).library_id != mags.id and ke.decide(db, other).kind == "book"
 
 
@@ -207,7 +207,7 @@ def test_two_hints_of_a_periodical_decide_and_one_does_not(libs):  # noqa: F811
         decision = ke.decide(db, comic)
         assert decision.kind == "magazine" and decision.certainty == 1
         assert organizer.propose(db, comic).library_id == mags.id and comic.issn == "1234-5679"
-        comic.isbn = "9780000000019"  # a book of a numbered series has both
+        comic.isbn = "9780000077110"  # a book of a numbered series has both
         assert ke.ISSN not in [v.reason for v in ke.magazine_votes(comic, libs / "Dump" / "x.pdf")]
 
 

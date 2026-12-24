@@ -167,7 +167,7 @@ def _apply_comic(db: Session, comic: Comic, new: dict, by: str | None) -> tuple[
     if _library_book(comic) and new.get("title", comic.title) and {"title", "series_name"} & set(new):
         renamed = _rename_book(db, comic, new, by)
         kept["rename"] = renamed.id
-        touched.update(cid for cid, _ in json.loads(renamed.others_json or "[]"))
+        touched.update(cid for cid, *_ in json.loads(renamed.others_json or "[]"))
     before = {name: getattr(comic, name) for name in FOLLOWING}
     left = _series_of(db, comic)
     moves = "series_name" in new and comic.series_name != new["series_name"]

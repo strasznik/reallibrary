@@ -26,6 +26,7 @@ import httpx
 from ..models import Comic
 from . import images, pages
 from .book_types import ORDER_RULE
+from .library import unsure_fields
 
 log = logging.getLogger(__name__)
 
@@ -402,6 +403,7 @@ def _context(comic: Comic) -> str:
         "collected": [c.get("label") for c in json.loads(comic.collected_json or "[]")],
         "creators": json.loads(comic.creators_json or "{}"),
         "comicvine_match": comic.meta_status,
+        "guesses": sorted(unsure_fields(comic)),  # a book's names only a guess of its file name gave
     }
     return json.dumps({
         "file_name": comic.file_name,
@@ -927,7 +929,9 @@ _BOOK_PROMPT_HEAD = (
     "'isbn' in your answer only from known_metadata.isbn_candidates, never another number). "
     "Put the author(s) in 'writer' (full names, given name first; when the file name wrote a surname first, "
     "reorder it only when the book's metadata or what you reliably know confirms which part is the given name, "
-    "else keep it as written). Give the full title when the file name cut it "
+    "else keep it as written). known_metadata.guesses lists fields ('title', 'creators') the app only guessed from the "
+    "file name, which may have them the wrong way round: decide yourself which part is the title and which the author. "
+    "Give the full title when the file name cut it "
     "short. 'series' and 'number' only for a real book series (a cycle: 'Wiedźmin', number 3); when the book belongs "
     "to one of existing_cycles (the owner's library), write that name exactly as there; 'cycle_total': how many "
     "volumes that series has in all when you reliably know it, else null. "

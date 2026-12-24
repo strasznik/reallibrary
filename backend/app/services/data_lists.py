@@ -84,6 +84,11 @@ SPECS: dict[str, Spec] = {
         "disc", "part", "of", "chapter", "front_track", "back_track", "reader", "reader_nobody", "reader_cast",
         "audiobook", "edition_note", "nobody", "company", "speech_synthesis", "no_title", "front_cover", "back_cover",
         "episode", "season", "bonus_episode", "first_episode")),
+    # names of people and what programs write in their place (services/person_names.py)
+    "given_names": Spec("given_names.json", None, "lower", "groups", ("names", "surnames", "words")),
+    "author_words": Spec("author_words.json", None, "lower", "groups",
+                         ("placeholders", "logins", "collectives", "degrees", "honorifics", "articles", "function_words")),
+    "junk_titles": Spec("junk_titles.json", None, "lower"),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")

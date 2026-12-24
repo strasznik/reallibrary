@@ -1,0 +1,46 @@
+{
+  "_about": "Words around the names of a book's authors, in the main languages of metadata and file names (services/person_names.py). 'placeholders': a whole value that stands for 'nobody known'; such an author is dropped. 'logins': a whole value that only names a computer account or a program's default; dropped too, but a book's title may be such a word, so inside a file name it means nothing. 'collectives': a whole value that stands for many people; it is the author when a file name gives it in the author's place. 'degrees': academic degrees and titles written after a name, without dots and spaces ('md' is also 'M.D.'); they are taken off. 'honorifics': words before a single given name ('Mother Teresa'): such a name is never turned round. Words that are common family names ('King') do not belong here. 'articles': words a title may start with and a name does not. 'function_words': words no person's name holds, wherever they stand; a part of a file name with one of them is a title. Lower case, whole words. To propose an addition, open a pull request that changes only this file and say where the entry occurs (see docs/DEVELOPMENT.md, Contributing data). There is no overlay setting: an author field that holds something else can be corrected in the book's editor.",
+  "placeholders": [
+    "anthology", "antologia", "anthologie", "antología",
+    "unknown", "unknown author", "author unknown", "unknown authors", "no author", "not specified", "undefined",
+    "none", "null", "n/a", "nieznany", "nieznany autor", "autor nieznany", "brak autora", "brak", "b.a.",
+    "unbekannt", "unbekannter autor", "autor unbekannt", "inconnu", "auteur inconnu", "desconocido",
+    "autor desconocido", "desconhecido", "autor desconhecido", "sconosciuto", "autore sconosciuto", "neznámý",
+    "neznámý autor", "onbekend", "неизвестный", "неизвестный автор", "автор неизвестен", "невідомий автор", "未知", "佚名",
+    "[n.p.]", "[s.l.]", "[b.m.]"
+  ],
+  "logins": [
+    "user", "username", "windows user", "admin", "administrator", "owner", "guest", "root", "default", "test", "pc",
+    "home", "komputer", "użytkownik", "użytkownik systemu windows", "właściciel", "benutzer", "utilisateur",
+    "usuario", "utente", "пользователь", "author", "autor", "auteur", "autore", "xx", "xxx", "acer", "asus", "dell",
+    "hp", "lenovo", "toshiba", "dtp"
+  ],
+  "collectives": [
+    "various", "various authors", "anonymous", "praca zbiorowa", "opracowanie zbiorowe", "różni",
+    "różni autorzy", "różni autorzy, antologia", "anonim", "diverse", "verschiedene autoren", "collectif",
+    "autores varios", "varios autores", "vários autores", "autori vari", "aa. vv.", "aa.vv.", "kolektiv", "kolektiv autorů",
+    "авторский коллектив", "сборник"
+  ],
+  "degrees": [
+    "phd", "dphil", "md", "ma", "msc", "ba", "bsc", "mba", "llm", "jd", "edd", "psyd", "dds", "rn", "lcsw", "cfa", "cpa", "pmp",
+    "esq", "obe", "mbe", "cbe"
+  ],
+  "honorifics": [
+    "mother", "father", "brother", "sister", "saint", "st", "sir", "lady", "queen", "prince", "princess", "pope",
+    "święty", "święta", "św", "matka", "ojciec", "brat", "siostra", "papież", "królowa", "książę", "ks", "sankt",
+    "papst", "königin", "bruder", "schwester", "père", "frère", "soeur", "sœur", "pape", "san", "santa", "santo",
+    "papa", "doña", "fra", "suor", "svatý"
+  ],
+  "articles": ["the", "a", "an", "der", "die", "das", "ein", "eine", "les", "un", "une", "los", "las", "una", "il", "gli"],
+  "function_words": [
+    "the", "an", "of", "and", "or", "in", "on", "at", "to", "for", "from", "with", "by", "is", "are", "how",
+    "what", "why", "your", "my", "our", "its", "not", "no",
+    "ze", "we", "na", "do", "od", "po", "za", "dla", "czy", "jak", "nie", "co", "jest", "oraz",
+    "lub", "albo", "czyli", "przez", "pod", "nad", "przed", "bez", "się",
+    "das", "die", "ein", "eine", "und", "im", "am", "zum", "zur", "für", "mit", "vom", "dem", "ist", "wie",
+    "les", "un", "une", "et", "des", "aux", "dans", "pour", "sur", "avec", "est",
+    "los", "las", "una", "en", "con", "por", "para",
+    "gli", "uno", "nel", "nella", "che",
+    "на", "не", "от", "до", "для", "как", "по", "из"
+  ]
+}

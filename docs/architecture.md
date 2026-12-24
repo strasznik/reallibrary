@@ -198,12 +198,20 @@ Books:
   `people` (the ONE rule for a book's authors: split on ";", "&", "/", " and ", ", " between full names; "Family,
   Given" turned round; translators, roles and life years out). Comic archives in a Books library are read like comics
   with book naming.
+- `services/book_readings.py` - the names of a book from everything the scan holds: which side of "A - B" is the author
+  (metadata, folder, the library's authors, the given-name list), titles that name no book, folders. A name only the
+  shape of the file name gave is marked in `comics.unsure_fields_json` (`library.unsure_fields`): the AI, a catalogue and
+  better metadata may replace it, the user's edit settles it. `person_names.py` - what is a person's name, its order, two
+  people written as one, degrees (text and `app/data` only). `book_opf.py` - the `metadata.opf` a library manager keeps
+  beside a book, read once with a new or changed book file; the best source after the sidecar and the user's locks.
 - `services/book_files.py` (one book, several files: other formats and attachments point at the book's row via
   `Comic.book_id`), `book_versions.py` + `book_quality.py` (quality versions per format family; the served version
   is the user's pick, else the best score), `book_duplicates.py` (ISBN / title / edition groups; editions are never
   one book), `book_pages.py` (real pages vs EPUB chapters vs estimated pages from the text length; never compare
   them with each other), `book_titles.py` (clean titles from shop slugs, `SHOP_SUFFIXES`, Anna's-Archive-style names;
-  cycles), `book_file_names.py` (tidy also renames Books files, logged with undo), `book_authors.py` +
+  cycles, also the first volume that came before the others), `book_corrections.py` (books' part of the corrections
+  review: authors, titles and cycles that today's rules read better),
+  `book_file_names.py` (tidy also renames Books files, logged with undo), `book_authors.py` +
   `book_author_names.py` (authors as entities, aliases, merge proposals, undo), `book_cycles.py` (a cycle IS the Books
   series; totals and gaps), `book_universes.py`, `book_types.py` (one type per book from the admin's list, the AI
   picks only from it), `shelves.py` + `reading_log.py` + `reading_stats.py` (statuses, shelves, reading days, goals),

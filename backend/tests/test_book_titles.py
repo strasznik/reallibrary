@@ -34,7 +34,7 @@ def p(stem: str, known: set | None = None) -> dict:
 def test_shop_slug_deterministic_reading():
     assert p("botanika-zqogolna-notatki-wedrowca-izabela-zorn-ebookpoint") == {
         "title": "Botanika zqogolna notatki wedrowca", "author": "Izabela Zorn", "authors": ["Izabela Zorn"],
-        "slug": True}
+        "slug": True, "unsure": True}  # a listed given name says where the author begins, nothing confirms it
     got = p("47-dni-na-zqtratwie-pieszo-wokol-wyspy-wydanie-2-tomasz-zorn-ebookpoint")
     assert (got["title"], got["edition"], got["authors"]) == ("47 dni na zqtratwie pieszo wokol wyspy",
                                                               "Wydanie 2", ["Tomasz Zorn"])
@@ -617,10 +617,11 @@ def test_a_locked_slug_title_with_an_ebook_tail_gets_the_cleaned_proposal(rows, 
 
 def test_a_series_name_loses_its_own_year_in_brackets(dump_books):
     """A name like "Sketchbook Vol. 2 (2019).pdf" (that name as its PDF title too) became the series
-    "Sketchbook Vol. 2 (2019)" with the year 2019: the Dump showed "New series: ... (2019) (2019)"."""
+    "Sketchbook Vol. 2 (2019)" with the year 2019: the Dump showed "New series: ... (2019) (2019)". It is the second
+    volume of "Sketchbook", as without the year."""
     folder, _ = dump_books
     with session_scope() as db:
         comic = import_file(db, _pdf(folder / "Zqdoodlebook Vol. 2 (2019).pdf"))
-        assert (comic.series_name, comic.year) == ("Zqdoodlebook Vol. 2", 2019)
+        assert (comic.series_name, comic.number, comic.year) == ("Zqdoodlebook", "2", 2019)
         item = organizer.propose(db, comic)
-        assert item.series == "Zqdoodlebook Vol. 2"
+        assert (item.series, item.number) == ("Zqdoodlebook", "2")

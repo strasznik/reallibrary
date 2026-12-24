@@ -222,13 +222,14 @@ def _completes(current: str | None, proposed: str | None) -> bool:
 
 def apply_book(comic: Comic, data: dict, provider_id: str) -> list[str]:
     """A book: fills what is empty and not edited by hand (title, author, series and number, year, publisher,
-    language, description, tags); a title cut short by the file name may be completed. Never overwrites a field
-    the user edited (locked). The file name's values were applied by the scan already."""
+    language, description, tags); a title cut short by the file name may be completed, a title or authors that only a
+    guess of the file name gave (``library.unsure_fields``) are replaced or confirmed. Never overwrites a field the user
+    edited (locked). The file name's values were applied by the scan already."""
     from .filename_parser import number_value
     from .language import normalize
-    from .library import locked_fields
+    from .library import locked_fields, settle, unsure_fields
 
-    locked = locked_fields(comic)
+    locked, guesses = locked_fields(comic), unsure_fields(comic)
     try:
         confidence = float(data.get("confidence") or 0)
     except (TypeError, ValueError):
@@ -249,7 +250,10 @@ def apply_book(comic: Comic, data: dict, provider_id: str) -> list[str]:
     stem = file_stem(comic.file_name or "")
     # a title that is only the file's shop slug (or junk metadata) is no title: the AI's replaces it
     weak = slug_like(comic.title, stem) or junk_meta_title(comic.title, stem)
-    if title and "title" not in locked and (_empty(comic.title) or _completes(comic.title, title) or weak):
+    weak = weak or "title" in guesses
+    if title == comic.title:
+        settle(comic, "title")  # the guess was right
+    elif title and "title" not in locked and (_empty(comic.title) or _completes(comic.title, title) or weak):
         defaulted_series = (comic.series_name or "").strip() == (comic.title or "").strip()
         comic.title = title
         filled.append("title")
@@ -290,7 +294,11 @@ def apply_book(comic: Comic, data: dict, provider_id: str) -> list[str]:
         session = object_session(comic)  # the one rule for a book's authors
         names = (clean_names(session, names, publisher=comic.publisher_name) if session is not None
                  else people(names, publisher=comic.publisher_name))[:4]
-        if names and not creators.get("author") and not creators.get("writer"):
+        guess = "creators" in guesses
+        if names and guess:
+            settle(comic, "creators")
+        if names and ((not creators.get("author") and not creators.get("writer"))
+                      or (guess and names != creators.get("author"))):
             creators["author"] = names
             comic.creators_json = json.dumps(creators, ensure_ascii=False)
             filled.append("author")
@@ -325,11 +333,13 @@ def share_with_formats(db: Session, book: Comic) -> list[Comic]:
     """All formats of one book share the AI's result: its other formats get the book's values where theirs
     are EMPTY and the user did not lock them (0.46: a value of their own is never overwritten; a series that
     is only the stand-in, the format's own title, counts as empty, and a title the file name cut short may be
-    completed, like in ``apply_book``), and the book's status when something was filled or they were still waiting. Attachments keep their own (never asked). Returns them."""
+    completed, like in ``apply_book``; a guess gives way to a name that is none), and the book's status when something
+    was filled or they were still waiting. Attachments keep their own (never asked). Returns them."""
     from ..models import ROLE_FORMAT
-    from .library import locked_fields
+    from .library import locked_fields, mark_unsure, unsure_fields
 
     out = []
+    guessed = unsure_fields(book)
     for other in db.scalars(select(Comic).where(Comic.book_id == book.id, Comic.file_role == ROLE_FORMAT,
                                                 Comic.trashed.is_(False))):
         locked = locked_fields(other)
@@ -344,9 +354,12 @@ def share_with_formats(db: Session, book: Comic) -> list[Comic]:
                 may = _empty(other.title) or _completes(other.title, value)
             else:
                 may = stand_in if field == "series_name" else _open(other, field)
+            may = may or (key in unsure_fields(other) and key not in guessed)
             if key in locked or _blank(value) or not may:
                 continue
             setattr(other, field, value)
+            if key in guessed:
+                mark_unsure(other, unsure_fields(other) | {key})
             if field == "number":
                 other.number_value = book.number_value
             filled = True

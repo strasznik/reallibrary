@@ -22,7 +22,9 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import unicodedata
 import zipfile
+from collections.abc import Container
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -32,9 +34,11 @@ from xml.etree import ElementTree as ET
 from PIL import Image, ImageDraw, ImageFont
 
 from .. import iostats
+from . import person_names
 from .archive import MAX_PAGE_BYTES, ArchiveError, zip_read_capped
 
 if TYPE_CHECKING:
+    from .book_readings import Seen
     from .isbn_pages import Own
 
 BOOK_EXTS = {".epub", ".kepub", ".pdf", ".mobi", ".azw", ".azw3", ".prc", ".pdb", ".fb2", ".fb2.zip", ".djvu", ".djv",
@@ -147,8 +151,13 @@ TEXT_MAX = 512  # = the title column; an EPUB dc:title can be megabytes, a PDF T
 
 def read_book(path: Path) -> BookInfo:
     """The e-book's metadata, its names capped (``TEXT_MAX``): what follows (title clean-up, cycle and magazine
-    patterns) never works on megabytes of untrusted text."""
-    info = _read_any(path)
+    patterns) never works on megabytes of untrusted text. Their letters are composed and mojibake is undone
+    (``clean_text``), as in the file name."""
+    return clean_info(_read_any(path))
+
+
+def clean_info(info: BookInfo) -> BookInfo:
+    """``info`` with its names capped and cleaned (``read_book``), in place."""
     info.title = _cap(info.title)
     info.series = _cap(info.series, 255)
     info.publisher = _cap(info.publisher, 255)
@@ -159,7 +168,7 @@ def read_book(path: Path) -> BookInfo:
 def _cap(text: str | None, size: int = TEXT_MAX) -> str | None:
     if not isinstance(text, str):
         return text
-    return text[:size].strip() or None
+    return clean_text(text[:size]).strip() or None
 
 
 def _read_any(path: Path) -> BookInfo:
@@ -246,12 +255,27 @@ _EMPTY = {"none", "null", "unknown", "n/a", "[n.p.]", "[s.l.]", "[b.m.]"}
 _CORPORATE = re.compile(r"\b(?:inc|ltd|llc|publishing|publishers?|press|books|wydawnictwo|verlag|editions?|media|"
                         r"company|corporation|group)\b\.?", re.I)
 _ROLE = re.compile(r"^(?:author|editor|ed\.|illustrator|translator|translated|introduction|foreword|and|with)$", re.I)
-_TAG = re.compile(r"\s*[\[\(](?:ksi[^\]\)]{0,8}ka|ebook|e-book|pdf|epub|mobi|retail|polish|pl)[\]\)]\s*", re.I)
+# what shops, sites and converters add in brackets: "[KSIĄŻKA]", "(Z-Library)", "(v5.0)", "(300dpi)", "[2019, EPUB]"
+_TAG = re.compile(r"\s*[\[\(](?:ksi[^\]\)]{0,8}ka|e-?book|pdf|epub|mobi|azw3?|retail|scan|skan|polish|pl|pol|en|eng|de|ger|fr|es|ru|"
+                  r"v\d{1,2}\.\d{1,3}|\d{2,4}\s?dpi|\d{4},\s*(?:epub|pdf|mobi|azw3)|"
+                  r"(?:z-?lib(?:rary)?|1lib|libgen)\b[^\]\)]{0,60})[\]\)]\s*", re.I)
+# the sites that name a file "Title (Author)" or "Title by Author"
+_SITE_TAG = re.compile(r"[\[\(](?:z-?lib(?:rary)?|1lib|libgen)\b", re.I)
+# a second copy of a file: "Title (1)", "Title (kopia)", "Title - Copy", "Title - Kopie (2)"
+_COPY_MARK = re.compile(r"(?:\s+-\s+(?:copy|kopia|kopie)(?:\s*\(\d{1,2}\))?|\s+\((?:\d{1,2}|copy|kopia|kopie)\))$", re.I)
+# the end of a release name, its dots already spaces: "Title 2019 Retail EPUB-GROUP"
+_RELEASE_TAIL = re.compile(r"(?:\s+(?:retail|e-?book|epub|mobi|pdf|azw3|scan|polish|pl))+(?:-\w+)?$", re.I)
+
+
+def clean_text(text: str) -> str:
+    """A name with its letters composed (a file from a Mac writes "ó" as two characters) and its mojibake undone."""
+    return fix_mojibake(unicodedata.normalize("NFC", text))
 
 
 def fix_mojibake(text: str) -> str:
-    """UTF-8 read as Windows-1250/1252 ("MichaĹ‚" -> "Michał"); left as it is when it does not decode."""
-    if not re.search(r"[ĹÄĂĹÃ][\x80-\u02ff\u2010-\u203a]?", text):
+    """UTF-8 read as Windows-1250/1252 ("MichaĹ‚" -> "Michał", "donâ€™t" -> "don’t"); left as it is when it does not
+    decode."""
+    if not re.search(r"[ĹÄĂÃÅÂâ]", text):
         return text
     for enc in ("cp1250", "cp1252"):
         try:
@@ -304,6 +328,7 @@ def _publisher(text: str | None) -> str | None:
     # " _ " between two parts is the catalogue's ":" ("Munich ; New York _ Prestel"): kept as ":", so
     # clean_name sees "Place : Publisher" and keeps "Prestel" (it was dropped: "Munich ; New York Prestel")
     text = re.sub(r"\s_\s+(?=\S)", " : ", text)
+    text = re.sub(r"(?<=\w)_(com|net|org|info|pl|co_uk|io)$", lambda m: "." + m.group(1).replace("_", "."), text.strip())
     text = _dots(text)
     if re.match(r"(?i)lightning source\b", text):  # the print-on-demand printer the edition part names
         return None
@@ -336,7 +361,8 @@ _LABEL = re.compile(r"^\s*[^:,;]{1,40}:\s+(?=\S)")  # any other "label: Name"
 _ROLE_TAIL = re.compile(r"^[\d\s,?–-]*\b(?:author|autor|autorka|editor|ed\.|red\.|illustrator|ilustrator)\.?\s*$",
                         re.I)
 _LIFE_YEARS = re.compile(r"^(?:ca\.?\s*)?\d{3,4}\s*[-–]?\s*(?:\d{2,4})?\s*\??$")
-_NAME_SUFFIX = re.compile(r"^(?:jr|sr|ii|iii|iv|phd|ph\.d|md)\.?$", re.I)  # "Jan Nowak, Jr.": one person
+_MAIL = re.compile(r"\s*<[^<>\s]*@[^<>\s]*>")
+_NAME_SUFFIX = re.compile(r"^(?:jr|sr|ii|iii|iv)\.?$", re.I)  # "Jan Nowak, Jr.": one person
 # a whole entry that stands for several people, never split or turned round ("Opracowanie zbiorowe")
 _COLLECTIVE = re.compile(r"^(?:opracowanie\s+zbiorowe|praca\s+zbiorowa|polscy\s+fani\b|various(?:\s+authors)?\b|"
                          r"różni\s+autorzy|anonim\b|anonymous\b)", re.I)
@@ -410,7 +436,8 @@ def _pairs(tokens: list[str], hint: str = "", listed: bool = False) -> list[str]
             return None  # "Jan Nowak, Anna Kowalska": two people
         # the hint names both apart ("Zorn and Brandt - ..."): two people; it names them together, or not at all
         # (a list cut from a longer name): one person
-        if listed and not (_side_by_side(hint, family, given) or (_given(given.split()[0]) and not _given(family))) \
+        clear = person_names.is_given(given.split()[0]) and not person_names.is_given(family)
+        if listed and not (_side_by_side(hint, family, given) or clear) \
                 and _in_hint(hint, family) and _in_hint(hint, given):
             return None
         if listed and (not _one_word(family) or len(given.split()) > 2) and not _side_by_side(hint, family, given):
@@ -428,7 +455,7 @@ def _turned(family: str, given: str) -> str:
     """"Given Family"; a suffix joined to the given part goes after the family name ("King", "Martin Luther Jr." ->
     "Martin Luther King Jr.")."""
     words = given.split()
-    if len(words) >= 2 and _NAME_SUFFIX.match(words[-1]):
+    if len(words) >= 2 and (_NAME_SUFFIX.match(words[-1]) or person_names.is_degree(words[-1])):
         return f"{' '.join(words[:-1])} {family} {words[-1]}"
     return f"{given} {family}"
 
@@ -504,19 +531,20 @@ def _without_translators(piece: str) -> str:
     return ""
 
 
-def _entry_names(entry: str) -> list[tuple[str, bool, bool]]:
-    """One stored or read author entry -> [(name, contributor, organisation)]."""
+def _entry_names(entry: str, typed: bool = False) -> list[tuple[str, bool, bool, bool]]:
+    """One stored or read author entry -> [(name, contributor, organisation, written "Family, Given")]. A degree after a
+    name ("Jan Nowak, M.D.") is no person: it goes, or stays behind the name when the user ``typed`` it."""
     text = _WS.sub(" ", entry).strip()
     if not text or text.casefold() in _EMPTY:
         return []
     if _COLLECTIVE.match(text):
-        return [(text.strip(" ,;"), False, True)]
+        return [(text.strip(" ,;"), False, True, False)]
     pieces = [p for p in re.split(r"\s*;\s*", text) if p.strip(" ,")]
     # Anna's Archive cut the list mid-name: "Moreland, Ellen Grace; Hayashi, Kenjirō; Ogawa"
     if len(pieces) >= 2 and _one_word(pieces[-1].strip(" ,")) and all("," in p for p in pieces[:-1]) \
             and not _body(pieces[-1].strip(" ,")):
         pieces = pieces[:-1]
-    out: list[tuple[str, bool, bool]] = []
+    out: list[tuple[str, bool, bool, bool]] = []
     for piece in pieces:
         piece = _without_translators(piece)
         if not piece:
@@ -527,32 +555,51 @@ def _entry_names(entry: str) -> list[tuple[str, bool, bool]]:
             for name, contributor, named in (_token(t, as_names) for t in sub.split(",")):
                 if not name:
                     continue
-                if _NAME_SUFFIX.match(name) and tokens:  # "Jan Nowak, Jr."
+                # behind a whole name or a "Family, Given" pair; after a family name alone it is initials ("Nowak, M.A.")
+                degree = bool(tokens) and person_names.is_degree(name) \
+                    and (not _one_word(tokens[-1][0]) or len(tokens) % 2 == 0)
+                if (_NAME_SUFFIX.match(name) and tokens) or (degree and typed):  # "Jan Nowak, Jr."
                     tokens[-1] = (f"{tokens[-1][0]} {name}", tokens[-1][1], tokens[-1][2])
+                    continue
+                if degree:
                     continue
                 tokens.append((name, contributor, named))
             persons = [t for t in tokens if not _body(t[0])]
             paired = _pairs([t[0] for t in persons]) if len(persons) >= 2 and not any(t[2] for t in persons) else None
             if paired:
                 contributor = any(t[1] for t in persons)
-                out += [(n, contributor, False) for n in paired]
+                out += [(n, contributor, False, True) for n in paired]
             else:
-                out += [(n, c, False) for n, c, _ in persons]
-            out += [(n, c, True) for n, c, _ in tokens if _body(n)]
+                out += [(n, c, False, False) for n, c, _ in persons]
+            out += [(n, c, True, False) for n, c, _ in tokens if _body(n)]
     return out
+
+
+#: "JRR" of "JRR Zorn": the initials of three given names written without dots.
+_GLUED_INITIALS = re.compile(r"[BCDFGHJKLMNPQRSTVWXZ]{3}")
 
 
 def _caps_words(name: str) -> str:
     """"NOWAK JAN" -> "Nowak Jan", "SAPKOWSKI Andrzej" -> "Sapkowski Andrzej": a catalogue's capitals,
-    no word order changed (the author entities decide that, ``book_authors.clean_names``). "JQ Zorn" stays."""
+    no word order changed. Initials stay: "JQ Zorn", and "JRR Zorn" (three capitals without a vowel) when another word is
+    not in capitals; "JAN Zorn" is a name."""
     words = name.split()
     if len(words) < 2:
         return name
-    return " ".join(w.capitalize() if len(w) > 2 and w.isupper() and w.isalpha() else w for w in words)
+    mixed = any(not w.isupper() and any(ch.islower() for ch in w[1:]) for w in words)
+    return " ".join(w.capitalize() if len(w) > 2 and w.isupper() and w.isalpha() and not person_names.is_degree(w)
+                    and not (mixed and _GLUED_INITIALS.fullmatch(w)) else w for w in words)
+
+
+def _person_entries(name: str, known: Container[str]) -> list[str]:
+    """One person's name as metadata or a file name wrote it -> the clean name(s): its degree gone, capitals made
+    normal, two people written as one apart, the given name first (``person_names``)."""
+    names = person_names.two_people(_caps_words(person_names.drop_degrees(name)), known)
+    return [person_names.given_first(n) for n in names]
 
 
 def people(names: list[str] | None, *, publisher: str | None = None, hint: str | None = None,
-           publishers: set[str] | None = None, typed: bool = False) -> list[str]:
+           publishers: set[str] | None = None, typed: bool = False, known: Container[str] = frozenset()) -> list[str]:
     """A book's authors as a list of people, each "Given Family", always the same way, whatever
     wrote them (file name, EPUB/PDF/MOBI metadata, sidecar, AI, ISBN catalogue, the user's Author field, data of
     older builds):
@@ -565,24 +612,34 @@ def people(names: list[str] | None, *, publisher: str | None = None, hint: str |
     * a company, the book's ``publisher`` or a known publisher (``publishers``: their ``author_key``, only for a name
       that does not read as a person) goes when a person is named; acronyms ("ACME") and collective names
       ("Opracowanie zbiorowe") stay;
-    * a catalogue's capitals made normal case, no word order changed.
-    ``typed``: the user's own field: split, turned round and cleaned, nobody dropped."""
+    * a catalogue's capitals made normal case; degrees, placeholders ("Unknown author"), computer accounts and addresses
+      go; two people written as one are two; the given name first where the words say which it is (``person_names``;
+      ``known``: ``author_key`` of the library's authors).
+    ``typed``: the user's own field: split, "Family, Given" turned round and cleaned, nobody dropped, no other order
+    changed."""
     from .authors import author_key
 
-    entries = [" ".join(n.split()) for n in names or [] if isinstance(n, str) and n.strip()]
+    entries = [" ".join(n.split()) for n in names or [] if isinstance(n, str)]
+    if not typed:  # "Mara Ellwood <mara@example.org>", "<MARA>"
+        entries = [_MAIL.sub("", n).strip(" <>") for n in entries]
+    entries = [n for n in entries if n]
     # a list an older build split on its commas: plain words (a bracket with words is a role of a real list:
     # "Sun-Zq (Author)", "Qralph Zqsaw (Translator)")
     if len(entries) >= 2 and not any("," in e or ";" in e or re.search(r"\([^)]*[^\W\d_]", e) for e in entries):
         pub = author_key(publisher or "")
-        cleaned = [n for n in (_token(e)[0] for e in entries) if n and (typed or not pub or author_key(n) != pub)]
+        cleaned = [n for n in (_token(e)[0] for e in entries) if n and (typed or not pub or author_key(n) != pub)
+                   and (typed or person_names.is_initial(n) or not person_names.no_person(n))]
         paired = _pairs([e for e in cleaned if not _body(e)], _hint_words(hint), listed=True)
         if paired:
             entries = paired + [e for e in cleaned if _body(e)]
-    found: list[tuple[str, bool, bool]] = []
+    read: list[tuple[str, bool, bool, bool]] = []
     for entry in entries:
-        found += _entry_names(entry)
-    found = [(n if body else _caps_words(n), c, body) for n, c, body in found]
-    if not typed:
+        read += _entry_names(entry, typed)
+    if typed:
+        found = [(n if body else _caps_words(n), c, body) for n, c, body, _ in read]
+    else:
+        found = [(n, c, body) for name, c, body, ordered in read if not person_names.no_person(name)
+                 for n in ([name] if body else [_caps_words(name)] if ordered else _person_entries(name, known))]
         if any(not body and not c for _, c, body in found):
             found = [f for f in found if not f[1]]
         if any(not body for _, _, body in found) and len(found) > 1:
@@ -636,7 +693,9 @@ def _annas_authors(text: str) -> list[str]:
             if not people:
                 names += [(", ".join(tokens), True)] if tokens else []
                 continue
-            if len(people) % 2 == 0 and all(" " not in t for t in people[::2]):  # "Surname, Given[, Surname, Given]"
+            if (len(people) % 2 == 0 and all(" " not in t for t in people[::2])) or (  # "Surname, Given[, Surname, Given]"
+                    len(people) == 2 and person_names.is_given(people[1])  # "Moreland Tanaka, Ellen"
+                    and not person_names.is_given(people[0].split()[0])):
                 found = [f"{people[i + 1]} {people[i]}" for i in range(0, len(people), 2)]
             else:  # "William Scott Wilson, Steven Heine"
                 found = people
@@ -646,13 +705,13 @@ def _annas_authors(text: str) -> list[str]:
     if any(not c for _, c in names):
         names = [(n, c) for n, c in names if not c]
     out = [n for n, _ in names]
-    if len(out) >= 2 and " " not in out[-1] and _given(out[-1]) and all(" " in n for n in out[:-1]):
+    if len(out) >= 2 and " " not in out[-1] and person_names.is_given(out[-1]) and all(" " in n for n in out[:-1]):
         out = out[:-1]  # "...; Zane Quill; Mike": a given name cut by the length limit
     return list(dict.fromkeys(out))
 
 
 def _annas_archive(text: str) -> dict | None:
-    """An Anna's Archive name -> {authors, title, year, publisher, isbn}; None for any other shape (an "Author -
+    """An Anna's Archive name -> {authors, title, year, publisher, isbn, edition}; None for any other shape (an "Author -
     Title" name never has " -- " parts ending in the tag, an md5 or an ISBN)."""
     if " -- " not in text:
         return None
@@ -675,18 +734,19 @@ def _annas_archive(text: str) -> dict | None:
     elif middle:  # "Third Edition, None -- Pixel Press", "Penguin Random House LLC, [N_p_],"
         publisher = _publisher(middle[-1])
     isbn = isbn or find_isbn(" ".join(parts[1:]))
+    # "Second Edition, London, 2020", "2nd ed_, 2019": the edition part starts with it
+    editions = (read_edition(chunk.replace("_", ".")) for part in middle for chunk in re.split(r"[,;]", part)[:2])
+    edition = next((label for found, label in editions if found), None)
     return {"authors": _annas_authors(author_part or ""), "title": title, "year": year, "publisher": publisher,
-            "isbn": isbn}
+            "isbn": isbn, "edition": edition}
 
 
 _PARTICLES = {"de", "da", "di", "del", "van", "von", "der", "den", "la", "le", "du", "y", "bin", "ibn"}
-_SERIES_NO = re.compile(r"^(?P<series>.*?\S)\s*(?:#|[Vv]ol\.?\s*|[Tt]om\s*|[Tt]\.\s*|[Bb]ook\s*|[Kk]sięga\s*)?"
-                        r"(?P<number>\d{1,3}(?:\.\d)?(?:\s?[-–]\s?\d{1,3})?)$")  # 0.56: a range ("Diuna 1-6")
-# 0.56: a cycle in brackets after the title, with a word or "#" before the volume: "Krew elfów (Wiedźmin #3)",
-# "Krew elfów [Wiedźmin, tom 3]", "Dune (Dune Chronicles, Book 1)"; never a bare "(2001)"
-_CYCLE_TAIL = re.compile(r"^(?P<title>.*?\S)\s*[\(\[](?P<series>[^()\[\]]*?[^\s,])\s*,?\s*(?:#\s*|[Vv]ol\.?\s*|[Tt]om\s+|"
-                         r"[Tt]\.\s*|[Bb]ook\s+|[Kk]sięga\s+|[Cc]zęść\s+|[Cc]z\.\s*)(?P<number>\d{1,3}(?:\.\d)?"
-                         r"(?:\s?[-–]\s?\d{1,3})?)\s*[\)\]]$")
+# 0.56: a cycle in brackets after the title, with a word, "#" or a comma before the volume: "Krew elfów (Wiedźmin #3)",
+# "Krew elfów [Wiedźmin, tom 3]", "Dune (Dune Chronicles, Book 1)", "(Wiedźmin, 3)"; never a bare "(2001)"
+CYCLE_TAIL = re.compile(r"^(?P<title>.*?\S)\s*[\(\[](?P<series>[^()\[\]]*?[^\s,])\s*(?:,\s*|,?\s*(?:#\s*|vol\.?\s*|tome?\s+|tomo\s+|"
+                        r"t\.\s*|book\s+|band\s+|buch\s+|libro\s+|livre\s+|księga\s+|część\s+|cz\.\s*|том\s+|книга\s+))"
+                        r"(?P<number>\d{1,3}(?:\.\d)?(?:\s?[-–]\s?\d{1,3})?)\s*[\)\]]$", re.I)
 
 
 def looks_like_name(text: str) -> bool:
@@ -701,45 +761,6 @@ def looks_like_name(text: str) -> bool:
         return False
     return all(w[0].isupper() and (len(w) == 1 or w[1:].replace(".", "").replace("-", "").replace("'", "").islower()
                                    or re.fullmatch(r"(?:[A-ZĄĆĘŁŃÓŚŹŻ]\.)+", w)) for w in real)
-
-
-# Common given names (Polish and English, with diacritics; folded): enough to tell "Zalewski Marek" (surname first) from
-# "Marek Zalewski". A name both of whose parts are here (or neither) is ambiguous and stays as written.
-GIVEN_NAMES = frozenset("""
-adam adrian agata agnieszka aleksander aleksandra alicja andrzej aneta angelika anna antoni antonina arkadiusz
-artur barbara bartłomiej bartosz beata bogdan bogusław bożena cezary czesław damian daniel danuta dariusz dawid
-dominik dominika dorota edward elżbieta emil emilia ewa ewelina filip franciszek gabriela grażyna grzegorz halina
-hanna helena henryk hubert igor irena iwona izabela jacek jadwiga jakub jan janina janusz jarosław jerzy joanna
-józef julia julian justyna kamil kamila karol karolina katarzyna kazimierz kinga klaudia konrad kornelia krystian
-krystyna krzysztof leszek lucyna ludwik łucja łukasz maciej magdalena maja małgorzata marcin marek maria marian
-mariusz marta mateusz michał mikołaj milena mirosław monika natalia nikola norbert olga oliwia patrycja paulina
-paweł piotr przemysław radosław rafał renata robert roman ryszard sebastian stanisław stefan sylwia szymon tadeusz
-teresa tomasz urszula wacław waldemar weronika wiesław wiktor wiktoria witold władysław włodzimierz wojciech
-zbigniew zdzisław zofia zuzanna zygmunt
-abigail alan albert alexander alice amanda amy andrew angela ann anne anthony arthur barbara benjamin betty brian
-carol caroline catherine charles charlotte christopher daniel david deborah donald dorothy douglas edward elizabeth
-emily emma eric frank george gregory harry helen henry isaac jack james jane jason jeffrey jennifer jessica john
-jonathan joseph joshua julia karen kathleen kenneth kevin larry laura linda lisa margaret maria mark mary matthew
-melissa michael michelle nancy neil nicholas pamela patricia patrick paul peter philip rachel raymond rebecca
-richard robert ronald ruth ryan mike tom bob jim joe ben dan sam nick chris steve dave matt alex tony morgan taylor jordan lee kelly grant samuel sandra sarah scott sharon stephen steven susan terry thomas timothy ursula
-victoria walter william
-""".split())
-
-
-def _given(word: str) -> bool:
-    return word.casefold().strip(".") in GIVEN_NAMES
-
-
-def given_name_first(author: str) -> str:
-    """"Zalewski Marek" -> "Marek Zalewski" when it is clear which word is the given name (only the second is a
-    known given name); "Marek Zalewski", names with initials or particles, and ambiguous names stay as written."""
-    words = author.split()
-    if len(words) != 2 or any(len(w.strip(".")) < 2 for w in words):
-        return author
-    first, second = words
-    if _given(second) and not _given(first):
-        return f"{second} {first}"
-    return author
 
 
 def _isbn13_check(first12: str) -> str:
@@ -774,6 +795,7 @@ def normalize_isbn(value: str | None) -> str | None:
 _ISBN_CANDIDATE = r"(?:ISBN(?:-1[03])?[:\s]*)?(?P<isbn>\d[\d-]{8,15}[\dXx])"
 _ISBN_BRACKETED = re.compile(r"\s*[\(\[]\s*" + _ISBN_CANDIDATE + r"\s*[\)\]]", re.IGNORECASE)
 _ISBN_TRAILING = re.compile(r"(?:\s+-\s+|\s+|_)" + _ISBN_CANDIDATE + r"\s*$", re.IGNORECASE)
+_ISBN_LEADING = re.compile(_ISBN_CANDIDATE + r"(?=[\s_]|$)", re.IGNORECASE)
 
 
 def strip_isbn(text: str, trailing: bool = True) -> tuple[str, str | None]:
@@ -807,20 +829,47 @@ def find_isbn(text: str) -> str | None:
     return None
 
 
-def parse_book_filename(stem: str, known_authors: set[str] | None = None) -> dict:
+def _leading_isbn(text: str) -> tuple[str, str | None]:
+    """"9780306406157 - Quiet Rooms" -> ("Quiet Rooms", ISBN); a name that is only an ISBN stays its own title."""
+    m = _ISBN_LEADING.match(text)
+    isbn = normalize_isbn(m.group("isbn")) if m else None
+    return (text[m.end():].strip(" -_,") or text, isbn) if isbn else (text, None)
+
+
+def _dots_to_spaces(stem: str) -> str | None:
+    """A release name with its spaces back and its tail off ("Mara.Ellwood.-.Quiet.Rooms.2019.EPUB" -> "Mara Ellwood -
+    Quiet Rooms"); None when the dots of a name are no spaces."""
+    if " " in stem or stem.count(".") < (4 if re.search(r"\d\.\d", stem) else 3):
+        return None
+    text = stem.replace(".-.", " - ")
+    text = re.sub(r"(?<=[^\W\d_]{2})\.(?=\S)|(?<=\d)\.(?=[^\W\d_])|(?<=[#+])\.(?=\w)", " ", text)
+    text = re.sub(r"(?<=\b[^\W\d_])\.(?=[^\W\d_]{2})", ". ", text)
+    if " " not in text:
+        return None
+    return re.sub(r"(?<=\w)\s+(?:19|20)\d\d$", "", _RELEASE_TAIL.sub("", text))
+
+
+def parse_book_filename(stem: str, known_authors: Container[str] | None = None, *,
+                        seen: "Seen | None" = None) -> dict:
     """What a book's file name says (0.29, "by name and AI"): {author, authors, title, series, number, year, isbn,
-    publisher}, None (authors: []) when the name does not say; "author" is the first of "authors". Handles "Author - Title (2001)", "Title - Author" ("Cyfrowy umysł 2.0, czyli granica n -
-    Marek Zalewski"), "Surname Name - Title" ("Zalewski Marek - Nowy wIek"), "Author - Series NN - Title", names
-    from Anna's Archive (every author, the publisher, the year of the edition part and the ISBN, also
-    from names cut by the length limit), tags such as "[KSIĄŻKA]" and UTF-8 shown as Windows-1250. A title cut short by the file
-    name ("granica n") is kept as written: the AI may complete it. 0.30: an ISBN in the name ("Title
-    (9780000000019)") is taken out of the title and returned as "isbn" (check digit verified). A shop
-    slug ("historia-sztuki-dla-kazdego-anna-zielinska-ebookpoint") is read by ``slug_reading`` ("slug":
-    True, "edition"; ``known_authors``: ``authors.author_key`` of names that may end the slug)."""
-    stem = fix_mojibake(stem)
+    publisher}, None (authors: []) when the name does not say; "author" is the first of "authors". "unsure": True when only
+    the shape of the name says who the author is, "volume": a volume number without a cycle ("02 - Title"). Which side of
+    "A - B" is the author, "Author - Series NN - Title" and the like: ``book_readings``, with what else is known about
+    the book (``seen``; ``known_authors``: only the ``authors.author_key`` of the library's authors).
+
+    Also read: names from Anna's Archive (every author, the publisher, the year of the edition part and the ISBN, also
+    from names cut by the length limit), tags such as "[KSIĄŻKA]", copy marks, release names with dots for spaces and
+    UTF-8 shown as Windows-1250. A title cut short by the file name ("granica n") is kept as written: the AI may complete
+    it. An ISBN in the name ("Title (9780000000019)", "9780000000019 - Title") is taken out of the title and returned as
+    "isbn" (check digit verified). A shop slug ("historia-sztuki-dla-kazdego-anna-zielinska-ebookpoint") is read by
+    ``slug_reading`` ("slug": True, "edition"), its last words as authors when they are known."""
+    from .book_readings import Seen, read_text
+
+    seen = seen or Seen(known=known_authors or frozenset())
+    stem = clean_text(stem)
     if (slug := read_slug(stem)) is not None:
-        return slug_reading(slug, known_authors)
-    stem = _TAG.sub(" ", stem).strip()
+        return slug_reading(slug, seen)
+    whole, stem = stem, _TAG.sub(" ", stem).strip()
     out = {"author": None, "authors": [], "title": stem, "series": None, "number": None, "year": None,
            "isbn": None, "publisher": None}
     if (annas := _annas_archive(stem)) is not None:  # its fields read apart ("_" means "." in an author's name)
@@ -834,28 +883,21 @@ def parse_book_filename(stem: str, known_authors: set[str] | None = None) -> dic
         out["authors"], out["year"], out["publisher"] = annas["authors"], annas["year"], annas["publisher"]
         out["author"] = out["authors"][0] if out["authors"] else None
         out["isbn"] = annas["isbn"] or isbn
-        return out
+        return {**out, "edition": annas["edition"]} if annas["edition"] else out
+    dotted = _dots_to_spaces(stem)
+    stem = _COPY_MARK.sub("", dotted or stem).strip() or stem
     stem = re.sub(r"(?<=\w)\s?_\s(?=\S)", ": ", stem)  # "_" written for ":" ("Jan Kowalski _ portret")
     stem, out["isbn"] = strip_isbn(stem)
-    out["title"] = stem
-    out["year"] = _year(stem)
+    if out["isbn"] is None:
+        stem, out["isbn"] = _leading_isbn(stem)
+    out["year"] = _year(whole)
     text = re.sub(r"[\(\[]\s*(1[5-9]\d\d|2[01]\d\d)\s*[\)\]]", " ", stem)
     text = _WS.sub(" ", text.replace("_", " ")).strip(" -")
-    out["title"] = text or stem
-    parts = [p.strip() for p in text.split(" - ") if p.strip()]
-    if len(parts) < 2:
-        return _cycle_in_title(out)
-    first, last = parts[0], parts[-1]
-    if looks_like_name(first):
-        out["author"], rest = given_name_first(first), parts[1:]
-    elif len(parts) == 2 and looks_like_name(last):
-        out["author"], rest = given_name_first(last), parts[:-1]  # "Title - Author"
-    else:
-        return _cycle_in_title(out)  # "Vol 3 - Something": no author in it, the whole name is the title
-    if len(rest) >= 2 and (m := _SERIES_NO.match(rest[0])):  # "Author - Series 02 - Title"
-        out["series"], out["number"] = m.group("series").strip(" -,"), _index(m.group("number"))
-        rest = rest[1:]
-    out["title"] = " - ".join(rest)
+    read = read_text(text or stem, seen, tagged=bool(_SITE_TAG.search(whole)), dotted=dotted is not None)
+    out["title"], out["series"], out["number"] = read["title"] or text or stem, read["series"], read["number"]
+    out["authors"] = [person_names.given_first(_caps_words(n)) for n in read["authors"]]
+    out["author"] = out["authors"][0] if out["authors"] else None
+    out.update({key: read[key] for key in ("unsure", "volume", "bare") if read[key]})
     return _cycle_in_title(out)
 
 
@@ -900,6 +942,10 @@ def palm_book(path: Path) -> bool:
 
 
 _SLUG = re.compile(r"^(?P<body>[a-z0-9]+(?:[-_][a-z0-9]+)+)(?:\s*\((?P<copy>\d{1,3})\))?$")
+# the same with the shop's address before or after it: "quiet-rooms-mara-ellwood-Shop.pl", "Shop.pl-quiet-rooms"
+_SHOP_ADDRESS = r"[A-Za-z][A-Za-z0-9]{2,30}\.(?:pl|com|net|org|eu|de|at|ch|fr|es|it|pt|cz|sk|ru|ua|nl|be|se|no|dk|fi|co\.uk)"
+_ADDRESS_SLUG = re.compile(rf"^(?:(?P<shop1>{_SHOP_ADDRESS})-)?(?P<body>[a-z0-9]+(?:[-_][a-z0-9]+)+?)(?:-(?P<shop2>{_SHOP_ADDRESS}))?"
+                           r"(?:\s*\((?P<copy>\d{1,3})\))?$")
 _EDITION_WORD = re.compile(r"^(?:\d{1,2}|[ivx]{1,5}|rozszerzone|poprawione|uzupelnione|zaktualizowane|"
                            r"kolekcjonerskie|specjalne|jubileuszowe)$")
 _SMALL = {"i", "a", "w", "z", "o", "u", "na", "do", "od", "po", "za", "ze", "we", "dla", "czy", "jak", "the", "of",
@@ -910,52 +956,79 @@ _SMALL = {"i", "a", "w", "z", "o", "u", "na", "do", "od", "po", "za", "ze", "we"
 _EBOOK_FORMAT = r"[\s.,;:–-]+(?:e-?pub|pdf|mobi|azw3?)"
 _EBOOK_TAIL = re.compile(r"(?:\s*[.,;:]\s*|\s+[–-]\s*)e-?book(?:" + _EBOOK_FORMAT + r")?[\s.]*$"
                          r"|\s+e-?book" + _EBOOK_FORMAT + r"[\s.]*$", re.I)
-_EDITION_TAIL = re.compile(r"[\s.,;:–-]+(?P<ed>wydanie\s+(?:[ivxlc]{1,6}|\d{1,2}|rozszerzone|poprawione|"
-                           r"uzupełnione|zaktualizowane|poprawione\s+i\s+rozszerzone)|edycja\s+polska)\.?\s*$", re.I)
-_GIVEN_FOLDED: frozenset[str] = frozenset()
+# an edition as titles, file names and catalogues write it, a whole text
+_EDITION = re.compile(
+    # "Wydanie II", "Wydanie.VI", "wyd. 2", "Wydanie II rozszerzone i uzupełnione", "Wydanie poprawione"
+    r"(?P<pl>(?:wydanie|wyd\.?)[\s.]*(?P<pl_no>[ivxlc]{1,6}(?![^\W\d_])|\d{1,2}(?!\d))?"
+    r"(?P<pl_more>(?:[\s.,]*(?<![^\W\d_])(?:i|rozszerzone|poprawione|uzupe[łl]nione|zaktualizowane|"
+    r"zmienione|kolekcjonerskie|specjalne|jubileuszowe)(?![^\W\d_]))*))"
+    r"|(?P<pl_name>edycja\s+polska)"
+    # "2nd ed.", "Second Edition", "3rd revised edition", "Revised Edition"
+    r"|(?:(?P<en_no>\d{1,2})(?:st|nd|rd|th)|(?P<en_word>first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth))?"
+    r"\s*(?P<en_more>(?:(?:revised|updated|expanded|enlarged|extended|international|and|&)\s+)*)(?P<en>edition|edn?\.?)"
+    # "2. Auflage", "2., überarbeitete Auflage", "2e édition", "3ª edición", "2-е издание"
+    r"|(?P<no>\d{1,2})(?:\.|re|e|ère|ème|[ªaº]\.?|-?[её]|-?ое)?,?\s*(?:(?:überarbeitete|erweiterte|aktualisierte|korrigierte|und)\s+)*"
+    r"(?P<word>auflage|aufl\.?|édition|edición|edizione|edição|vydání|uitgave|druk|издание|изд\.?)", re.I)
+_EDITION_TAIL = re.compile(r"[\s.,;:–\-(\[]+(?P<ed>" + re.sub(r"\?P<\w+>", "", _EDITION.pattern) + r")[\s.)\]]*$", re.I)
+_TAIL_MAX = 120  # how much of a title's end is searched for such a tail: long separators cost no time
+_ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+
+
+def read_edition(text: str) -> tuple[bool, str | None]:
+    """(is an edition, its label): "wyd. ii" -> "Wydanie II", "Second Edition" and "2nd ed." -> "2nd Edition", "2. Auflage"
+    as written. A first edition is one, but says nothing: no label (only a Polish shop's "Wydanie 1" is kept)."""
+    m = _EDITION.fullmatch(" ".join(text.split()).strip(" .,;:"))
+    if m is None:
+        return False, None
+    if m.group("pl_name"):
+        return True, "Edycja polska"
+    if m.group("pl"):
+        number, more = m.group("pl_no") or "", " ".join(re.findall(r"[^\W\d_]+", m.group("pl_more") or "")).lower()
+        label = " ".join(x for x in ("Wydanie", number.upper(), more) if x)
+        return (True, label) if number or len(more) > 1 else (False, None)
+    if m.group("en"):
+        word = (m.group("en_word") or "").casefold()
+        number = int(m.group("en_no") or (_ORDINALS.index(word) + 1 if word else 0))
+        more = " ".join(m.group("en_more").split()).title()
+        if not number and not more:
+            return False, None  # "Edition" alone
+        nth = f"{number}{'th' if 10 < number < 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(number % 10, 'th')}" if number else ""
+        return True, " ".join(x for x in (nth if number != 1 or more else "", more, "Edition") if x) \
+            if number != 1 or more else None
+    return True, None if int(m.group("no")) == 1 else m.group(0)
 
 
 def read_slug(stem: str) -> dict | None:
     """A shop slug -> {"words", "shop", "copy"}; None for any other name. A name ending in a known shop
-    (``shop_suffixes``) is one; without a shop it needs three or more hyphen-separated parts ("opowiastki-z-dalekich-
-    stron"), so "title_2" or "abc-1" are not."""
-    m = _SLUG.match((stem or "").strip())
+    (``shop_suffixes``) or with a shop's address on one end ("...-Shop.pl") is one; without a shop it needs three or more
+    hyphen-separated parts ("opowiastki-z-dalekich-stron"), so "title_2" or "abc-1" are not."""
+    stem = (stem or "").strip()
+    m = _SLUG.match(stem)
+    address = None
+    if not m and (m := _ADDRESS_SLUG.match(stem)) and (address := m.group("shop1") or m.group("shop2")) is None:
+        return None
     if not m:
         return None
     tokens = m.group("body").split("-")
-    shop = tokens.pop() if len(tokens) > 1 and tokens[-1] in shop_suffixes() else None
+    if address:
+        shop = address.split(".")[0].lower()
+        tokens = [t for t in tokens if t != "ebook"]
+    else:
+        shop = tokens.pop() if len(tokens) > 1 and tokens[-1] in shop_suffixes() else None
     words = [w for t in tokens for w in t.split("_") if w]
-    if shop is None and (len(tokens) < 3 or len(words) < 3):
-        return None
-    if not any(len(w) >= 3 and w.isalpha() for w in words):
+    if (shop is None and (len(tokens) < 3 or len(words) < 3)) or not any(len(w) >= 3 and w.isalpha() for w in words):
         return None
     return {"words": words, "shop": shop, "copy": int(m.group("copy")) if m.group("copy") else None}
-
-
-def _given_folded(word: str) -> bool:
-    global _GIVEN_FOLDED
-    if not _GIVEN_FOLDED:
-        from .authors import _fold
-
-        _GIVEN_FOLDED = frozenset(_fold(g) for g in GIVEN_NAMES)
-    return word in _GIVEN_FOLDED
-
-
-def _edition_label(words: list[str]) -> str:
-    if words[0].casefold() == "edycja":
-        return "Edycja polska"
-    rest = " ".join(words[1:]).replace("_", " ")
-    return "Wydanie " + (rest.upper() if re.fullmatch(r"[ivxlc]+", rest, re.I) else rest.lower())
 
 
 def _person(words: list[str]) -> str:
     return " ".join(w.upper() + "." if len(w) == 1 else w.capitalize() for w in words)
 
 
-def _trailing_authors(words: list[str], known: set[str]) -> tuple[list[str], list[str]]:
+def _trailing_authors(words: list[str], known: Container[str]) -> tuple[list[str], list[str]]:
     """Authors at the end of a slug's words -> (rest, authors in name order). A span of 2-4 words is an author when its
     ``authors.author_key`` is in ``known`` (the library's authors, the book's own metadata), or when it reads "given
-    surname" / "given initial surname" with a known given name (``GIVEN_NAMES``). Two words of the title always stay."""
+    surname" / "given initial surname" with a listed given name (``person_names``). Two words of the title always stay."""
     from .authors import author_key
 
     authors: list[str] = []
@@ -966,9 +1039,12 @@ def _trailing_authors(words: list[str], known: set[str]) -> tuple[list[str], lis
             last = words[end - 1]
             if last in _SMALL or not last.isalpha() or len(last) < 2:
                 break
-            if _given_folded(words[end - 2]) and words[end - 2] not in _SMALL:
+            if person_names.is_given(words[end - 2], strict=True) and words[end - 2] not in _SMALL:
                 size = 2
-            elif end >= 5 and len(words[end - 2]) == 1 and words[end - 2].isalpha() and _given_folded(words[end - 3]):
+                if end >= 6 and _given_name(words[end - 3]) and not _given_name(words[end - 4]):
+                    size = 3  # "... Jan Adam Nowak", not "... Jan Adam, Piotr Nowak"
+            elif end >= 5 and len(words[end - 2]) == 1 and words[end - 2].isalpha() \
+                    and person_names.is_given(words[end - 3], strict=True):
                 size = 3
         if not size:
             break
@@ -977,24 +1053,32 @@ def _trailing_authors(words: list[str], known: set[str]) -> tuple[list[str], lis
     return words[:end], authors
 
 
+def _given_name(word: str) -> bool:
+    return person_names.is_given(word, strict=True) and not person_names.is_family_too(word) and word not in _SMALL
+
+
 def _sentence(words: list[str]) -> str:
     text = " ".join(words)
     return text[:1].upper() + text[1:]
 
 
-def slug_reading(slug: dict, known: set[str] | None = None) -> dict:
+def slug_reading(slug: dict, known: Container[str] = frozenset()) -> dict:
     """The deterministic reading of a slug (``read_slug``): the edition ("wydanie-2", "wydanie-ii", "edycja-polska")
     and a volume ("tom-2") taken out, trailing authors cut off (``_trailing_authors``), hyphens to spaces, the first
     letter a capital. No Polish letters come back: metadata, a sibling, the catalogue or the AI must do better."""
+    from .authors import author_key
+
     words = list(slug["words"])
     edition = None
     for i, w in enumerate(words[:-1]):
         if (w == "wydanie" and _EDITION_WORD.match(words[i + 1])) or (w == "edycja" and words[i + 1] == "polska"):
-            edition, words = _edition_label(words[i:i + 2]), words[:i] + words[i + 2:]
+            edition, words = read_edition(" ".join(words[i:i + 2]))[1], words[:i] + words[i + 2:]
             break
-    words, authors = _trailing_authors(words, known or set())
+    words, authors = _trailing_authors(words, known)
     out = {"author": authors[0] if authors else None, "authors": authors, "title": _sentence(words), "series": None,
            "number": None, "year": None, "isbn": None, "publisher": None, "edition": edition, "slug": True}
+    if any(author_key(a) not in known for a in authors):
+        out["unsure"] = True  # a listed given name says where the author begins, not whether another stands before it
     if "tom" in words[1:]:
         at = words.index("tom", 1)
         if at + 1 < len(words) and words[at + 1].isdecimal():
@@ -1005,16 +1089,19 @@ def slug_reading(slug: dict, known: set[str] | None = None) -> dict:
 
 def clean_book_title(title: str | None) -> tuple[str | None, str | None]:
     """A book title from metadata, the AI or a catalogue -> (title, edition): Helion's ". eBook. ePub" / ". eBook. Pdf"
-    / ". eBook" tail goes, a trailing "Wydanie II" / "Wydanie 2." / "Edycja polska" becomes the edition. Books only:
-    in a comic's name "eBook" is a release tag the comic parsers handle. A title that would be empty stays."""
+    / ". eBook" tail goes, a trailing "Wydanie II" / "2nd Edition" / "2. Auflage" becomes the edition (``read_edition``).
+    Books only: in a comic's name "eBook" is a release tag the comic parsers handle. A title that would be empty stays."""
     if not title:
         return title, None
     text = title.strip()
-    text = _EBOOK_TAIL.sub("", text).strip(" .,;:-–") or text
+    m = _EBOOK_TAIL.search(text, max(0, len(text) - _TAIL_MAX))
+    text = (text[:m.start()] if m else text).strip(" .,;:-–") or text
     edition = None
-    if (m := _EDITION_TAIL.search(text)) and text[:m.start()].strip(" .,;:-–"):
-        edition = _edition_label(m.group("ed").split())
-        text = text[:m.start()].strip(" .,;:-–")
+    m = _EDITION_TAIL.search(text, max(0, len(text) - _TAIL_MAX))
+    rest = text[:m.start()].strip(" .,;:-–([") if m else ""
+    if rest and rest.casefold() not in ("the", "a", "an"):
+        found, edition = read_edition(m.group("ed"))
+        text = rest if found else text
     return text, edition
 
 
@@ -1048,13 +1135,14 @@ def junk_meta_title(title: str | None, stem: str) -> bool:
 
 
 # --- cycles in a title (the series name of a book in a cycle is often left empty) ------------------------
-# "<Cycle> tom|t.|część|# N <Title>" and "<Title> (t.N)" say it alone (``strong``); "<Cycle> N. <Title>", a slug's
-# "<cycle> N <title>" and "<Cycle> N" / "<Cycle> III" only together with another book of the same cycle
-# (services/book_titles.py ``cycles``): "Python 3. Podstawy" or "Kotlin 2. Receptury" are no cycles.
-_VOL_MARK = r"(?:tom|t\.|część|czesc|cz\.|#|vol\.?|volume|księga|ksiega)"
+# "<Cycle> tom|t.|część|# N <Title>", "<Title> (t.N)" and a leading zero ("<Cycle> 02 - <Title>", "<Cycle> 02 <Title>") say
+# it alone (``strong``); "<Cycle> N. <Title>", "<Cycle> N - <Title>", "<Cycle> II <Title>", a slug's "<cycle> N <title>" and
+# "<Cycle> N" / "<Cycle> III" only together with another book of the same cycle (services/book_titles.py ``cycles``):
+# "Python 3. Podstawy" or "Windows 10 - Guide" are no cycles.
+_VOL_MARK = r"(?:tom[eo]?|t\.|część|czesc|cz\.|#|vol\.?|volume|księga|ksiega|том|т\.|книга)"
 # "Book N" is a volume mark only after a separator ("Xanth. Book 2") or in brackets ("(Book 2)"):
 # "The Jungle Book 2" and "The Little Book 2 of Calm" are titles
-_BOOK_MARK = r"(?:\s*[.,:;]\s*|\s+-\s+)book"
+_BOOK_MARK = r"(?:\s*[.,:;]\s*|\s+-\s+)(?:book|buch|band|bd\.?|libro|livre)"
 _ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
 _STRONG_MID = re.compile(r"^(?P<series>.*?\w.*?)(?:[\s.,:;-]+(?<!\w)" + _VOL_MARK + "|" + _BOOK_MARK + r")"
                          r"\s*(?P<n>\d{1,3}|[ivxlc]{1,6})(?![\w])\.?[\s.,:;-]+(?P<title>\w.*)$", re.I)
@@ -1062,10 +1150,19 @@ _STRONG_TAIL = re.compile(r"^(?P<title>.*?\w.*?)\s*[\(\[]\s*(?:" + _VOL_MARK + r
                           r"\s*[\)\]]$", re.I)
 _MARK_END = re.compile(r"^(?P<series>.*?\w.*?)(?:(?:\s*[.,:;]\s*|\s+-\s+|\s+)(?<!\w)" + _VOL_MARK + "|" + _BOOK_MARK
                        + r")\s*(?P<n>\d{1,3}|[ivxlc]{1,6})\.?$", re.I)
+# a volume at the end of one part of a file name ("Valdor 02", "Valdor, Band 2", "Valdor T02", "Valdor#2"); ``soft``: a word
+# that a title may hold too ("The Jungle Book 2") unless a separator stands before it
+PART_CYCLE = re.compile(r"(?:(?P<sep>[\s.,:;(\[-]+)(?:(?P<mark>" + _VOL_MARK + r"|t(?=\d))|(?P<soft>book|buch|band|bd\.?|libro|livre))"
+                        r"\s*|(?P<hash>\s*#\s*)|\s+|(?<=[^\W\d])\.(?=0\d$))(?P<n>\d{1,3}(?:[.,]\d)?(?:\s?[-–]\s?\d{1,3})?|[ivxlc]{1,6})$", re.I)
 # the text a cycle is looked for in is capped (an EPUB title can be megabytes; the patterns above
 # backtrack quadratically): the database keeps 512 characters of a title anyway
 CYCLE_TEXT_MAX = 512
 _WEAK_DOT = re.compile(r"^(?P<series>[^\d.:;]*[^\W\d][^\d.:;]*?)\s+(?P<n>\d{1,2})\.\s+(?P<title>\w.*)$")
+_PADDED = re.compile(r"^(?P<series>[^\d]*[^\W\d][^\d]*?)(?:\s+|(?<=[^\W\d])\.)(?P<n>0\d)(?![\d.,]\d|\d)[\s.,:;–-]+(?P<title>\w.*)$")
+_WEAK_DASH = re.compile(r"^(?P<series>[^\d]*[^\W\d][^\d]*?)\s+(?P<n>\d{1,2})(?:\s+[-–]|\s*:)\s+(?P<title>\w.*)$")
+_WEAK_ROMAN = re.compile(r"^(?P<series>[^\d]*[^\W\d]{3}[^\d]*?)\s+(?P<n>[IVX]{1,5})[.:]?\s+(?:[-–]\s+)?(?P<title>[^\W\d_].*)$")
+_JOINING = re.compile(r"(?:and|i|und|et|y|e|a|и|en)\s")  # "<Cycle> 02 and the <Rest>": the cycle's name opens the title
+_NUMBERED = frozenset(("war", "wojna", "wojny", "krieg", "guerre", "guerra"))  # "World War II", like "Henry IV", is no volume
 _WEAK_TAIL = re.compile(r"^(?P<series>[^\d]*[^\W\d][^\d]*?)\s+(?P<n>\d{1,2}|[IVX]{1,5})$")
 _TITLE_SPLIT = re.compile(r"\s*(?:\.|:|\s-)\s+")
 
@@ -1086,14 +1183,17 @@ def roman_or_int(text: str) -> int | None:
 def fold_chars(text: str) -> str:
     """Folds letter by letter, keeping the length ("Złoty" -> "zloty"): a prefix found in the folded text is the same
     prefix of the original."""
-    import unicodedata
-
     out = []
     for ch in text:
         low = ch.lower()
         base = {"ł": "l", "ø": "o", "đ": "d"}.get(low) or unicodedata.normalize("NFKD", low)[:1] or low
         out.append(base if len(base) == 1 else low)
     return "".join(out)
+
+
+def fold_words(text: str) -> str:
+    """The words of a title or cycle name, folded, one space between them: "Dziady, cz. III" == "dziady cz iii"."""
+    return re.sub(r"[\W_]+", " ", fold_chars(text)).strip()
 
 
 def _plain(text: str) -> str:
@@ -1113,15 +1213,25 @@ def cycle_pattern(text: str | None) -> dict | None:
                 "strong": True}
     if (m := _STRONG_TAIL.match(plain)) and (n := roman_or_int(m.group("n"))):
         parts = _TITLE_SPLIT.split(m.group("title").strip(), maxsplit=1)
-        if len(parts) == 2 and parts[0] and parts[1]:
+        if len(parts) == 2 and parts[0] and parts[1] and not re.search(r"(?<!\w)" + _VOL_MARK + "$", parts[0], re.I):
             return {"series": parts[0], "number": str(n), "title": parts[1], "strong": True}
         return {"series": None, "number": str(n), "title": m.group("title").strip(), "strong": True}
-    if (m := _WEAK_DOT.match(plain)):
+    from .book_titles import distinctive_cycle
+
+    if (m := _PADDED.match(plain)) and re.search(r"[^\W\d_]{2}", m.group("title")) and distinctive_cycle(m.group("series")):
+        series, title = m.group("series").strip(" .,;:-–"), m.group("title").strip(" .,;:-")
+        return {"series": series, "number": str(int(m.group("n"))), "strong": True,
+                "title": f"{series} {title}" if _JOINING.match(title) else title}
+    if (m := _WEAK_DOT.match(plain) or _WEAK_DASH.match(plain)) and distinctive_cycle(m.group("series")):
         return {"series": m.group("series").strip(" .,;:-"), "number": str(int(m.group("n"))),
                 "title": m.group("title").strip(" .,;:-"), "strong": False}
     if (m := _WEAK_TAIL.match(plain)) and (n := roman_or_int(m.group("n"))) \
             and not re.search(r"(?<!\w)" + _VOL_MARK + r"$", m.group("series"), re.I):  # "... Opowieści Tom 1": AI
         return {"series": m.group("series").strip(" .,;:-"), "number": str(n), "title": None, "strong": False}
+    if (m := _WEAK_ROMAN.match(plain)) and (n := roman_or_int(m.group("n"))) and distinctive_cycle(m.group("series")) \
+            and not (person_names.is_given(last := m.group("series").split()[-1]) or last.casefold() in _NUMBERED):
+        return {"series": m.group("series").strip(" .,;:-"), "number": str(n), "title": m.group("title").strip(" .,;:-"),
+                "strong": False}
     return None
 
 
@@ -1161,7 +1271,7 @@ def _cycle_in_title(out: dict) -> dict:
         out["authors"] = [out["author"]]
     if out.get("series") or not out.get("title"):
         return out
-    m = _CYCLE_TAIL.match(out["title"])
+    m = CYCLE_TAIL.match(out["title"])
     if m:
         out["title"], out["series"] = m.group("title").strip(" -"), m.group("series").strip(" -,")
         out["number"] = _index(re.sub(r"\s", "", m.group("number")).replace("–", "-"))
@@ -1198,7 +1308,7 @@ def read_epub(path: Path) -> BookInfo:
         except (ET.ParseError, ArchiveError) as exc:
             raise BookError(f"EPUB package document is broken: {exc}") from exc
         base = PurePosixPath(opf_path).parent
-        meta = opf.find("opf:metadata", _NS)
+        meta = opf.find("{*}metadata")
         manifest = {item.get("id"): item for item in opf.findall("opf:manifest/opf:item", _NS)}
 
         def href(item) -> str | None:
@@ -1248,7 +1358,36 @@ def read_epub(path: Path) -> BookInfo:
     return info
 
 
+def _flat_metadata(meta) -> None:
+    """Old packages (OEB 1) wrap the fields in ``<dc-metadata>`` / ``<x-metadata>``, write "dc:Title" and use another
+    version of the namespace: brought to the shape of today's, in place."""
+    for wrapper in [e for e in meta if isinstance(e.tag, str) and e.tag.rpartition("}")[2].lower() in ("dc-metadata", "x-metadata")]:
+        meta.extend(list(wrapper))
+        meta.remove(wrapper)
+    for e in meta:
+        space, _, name = e.tag.rpartition("}") if isinstance(e.tag, str) else ("", "", "")
+        if space.startswith("{http://purl.org/dc/elements/") or space.lower() == "{http://purl.org/metadata/dublin_core":
+            e.tag = f"{{{_NS['dc']}}}{name.lower()}"
+        elif name.lower() == "meta":
+            e.tag = f"{{{_NS['opf']}}}meta"
+
+
+def _filed_name(name: str, filed: str | None) -> str:
+    """A creator with the given name first, when ``file-as`` ("Ellwood, Mara") holds the same words and so says which is the
+    family name ("Ellwood Mara" -> "Mara Ellwood"); else the name as written. "Family, Given" where the name lists would
+    turn the right order round."""
+    from .authors import name_words
+
+    if not filed or filed.count(",") != 1 or "," in name or sorted(name_words(filed)) != sorted(name_words(name)):
+        return name
+    family, given = (" ".join(part.split()) for part in filed.split(","))
+    right = f"{given} {family}"
+    return right if person_names.given_first(right) == right else f"{family}, {given}"
+
+
 def _epub_metadata(meta, info: BookInfo) -> None:
+    _flat_metadata(meta)
+
     def texts(tag: str) -> list[str]:
         return [_clean(e.text) for e in meta.findall(f"dc:{tag}", _NS) if _clean(e.text)]
 
@@ -1271,7 +1410,8 @@ def _epub_metadata(meta, info: BookInfo) -> None:
         own = set(roles.get(c.get("id") or "", ()))
         if (attr := (c.get(f"{{{_NS['opf']}}}role") or "").strip().lower()):
             own.add(attr)
-        name = _clean(c.text)
+        filed = c.get(f"{{{_NS['opf']}}}file-as") or c.get("file-as") or refines.get(c.get("id") or "", {}).get("file-as")
+        name = _filed_name(_clean(c.text) or "", _clean(filed))
         if name and (not own or "aut" in own) and name not in info.authors:
             info.authors.append(name)
     info.publisher = (texts("publisher") or [None])[0]
@@ -1360,8 +1500,7 @@ def read_pdf(path: Path) -> BookInfo:
     with PdfContainer(path) as container:
         meta = container.metadata()
         info = BookInfo(source="pdf", page_count=container.page_count())
-        title = meta.get("Title", "")
-        if title and len(title) > 2 and not re.match(r"^(untitled|microsoft word|document|\d+|[\w-]+\.(indd|docx?|pdf))", title, re.I):
+        if len(title := meta.get("Title") or "") > 2:  # what is no title goes with the file name (book_readings.junk_title)
             info.title = _clean(title)
         if meta.get("Author"):  # 0.79: "Moreland, Ellen Grace; Hayashi, Kenjirō" is two people, not five
             # never split on every comma ("Kowalska, Anna, Nowak, Jan" was four people)

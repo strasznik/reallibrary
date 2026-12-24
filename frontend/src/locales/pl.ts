@@ -6631,4 +6631,24 @@ export const pl: Record<string, string> = {
   "The file name says that several volumes are bound in one": "Nazwa pliku mówi, że to kilka tomów w jednym",
   "The title only repeats the number": "Tytuł tylko powtarza numer",
   "The pages are strips of a webtoon, which reads left to right": "Strony to paski webtoona, który czyta się od lewej do prawej",
+
+
+  // a guess of a book's file name (components/ComicDialogs.tsx, backend services/book_readings.py)
+  "(a guess)": "(domysł)",
+  "The file name does not say which part is the title and which the author. A catalogue or the AI may correct this; what you type here stays.": "Nazwa pliku nie mówi, która część to tytuł, a która autor. Katalog albo AI może to poprawić; to, co tu wpiszesz, zostaje.",
+  // corrections of books' authors and titles (backend services/book_corrections.py)
+  "Authors and titles of books": "Autorzy i tytuły książek",
+  "Books whose file name or stored names today's rules read better: a title in the author's place, two people written as one, the family name first, “Unknown author”, a cycle and its volume left in the title.": "Książki, których nazwę pliku lub zapisane dane dzisiejsze reguły odczytują lepiej: tytuł w miejscu autora, dwie osoby zapisane jako jedna, nazwisko na początku, „Nieznany autor”, cykl i numer tomu w tytule.",
+  "The stored author names nobody": "Zapisany autor nikogo nie wskazuje",
+  "Author and title changed places": "Autor i tytuł są zamienione miejscami",
+  "Only the file name names the author": "Autora podaje tylko nazwa pliku",
+  "Two people are written as one": "Dwie osoby zapisane jako jedna",
+  "The family name stands first": "Nazwisko stoi na początku",
+  "The author field holds more than the name": "W polu autora jest coś więcej niż nazwisko",
+  "The title is one a program or a website put there": "Tytuł wstawił program albo strona internetowa",
+  "The title names a cycle and a volume": "W tytule jest cykl i numer tomu",
+  "The volume of this cycle is known": "Numer tomu w tym cyklu jest znany",
+  "The title names the edition": "W tytule jest wydanie",
+  "The title holds the author's name": "W tytule jest autor",
+  "The title is the name of the file": "Tytuł to nazwa pliku",
 };
