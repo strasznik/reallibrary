@@ -28,6 +28,7 @@ import { t } from "../i18n";
 import * as offline from "../offline";
 import { resumes } from "../placeKeeper";
 import { Settle } from "../settle";
+import { pageOf, spreadsOf } from "../spreads";
 import { UserScroll, watchUserScroll } from "../userScroll";
 
 type Mode = "single" | "double" | "vertical";
@@ -253,26 +254,10 @@ export default function Reader() {
   }, [nextComic, page, count]);
 
   // --- spreads (double page mode) ----------------------------------------------------
-  const spreads = useMemo(() => {
-    const out: number[][] = [];
-    if (mode !== "double") {
-      for (let i = 0; i < count; i++) out.push([i]);
-      return out;
-    }
-    const wide = (n: number) => (aspects[n] ?? 0.7) > 1;
-    if (count > 0) out.push([0]); // cover alone
-    let k = 1;
-    while (k < count) {
-      if (wide(k) || k + 1 >= count || wide(k + 1)) {
-        out.push([k]);
-        k += 1;
-      } else {
-        out.push([k, k + 1]);
-        k += 2;
-      }
-    }
-    return out;
-  }, [mode, count, aspects]);
+  const spreads = useMemo(
+    () => spreadsOf(count, mode === "double", (n) => (aspects[n] ?? 0.7) > 1),
+    [mode, count, aspects],
+  );
 
   const spreadIndex = useMemo(() => {
     if (page === null) return 0;
@@ -328,7 +313,7 @@ export default function Reader() {
   const aimOn = (delta: 1 | -1, held: boolean) => {
     if (aim === null && !(held && comic?.file_ext === ".pdf" && !local)) return false;
     const to = spreads[spreads.findIndex((s) => s.includes(aim ?? page ?? 0)) + delta];
-    if (to) aimAt(to[0]);
+    if (to) aimAt(pageOf(to, delta));
     return true;
   };
   const go = useCallback(
@@ -341,7 +326,7 @@ export default function Reader() {
         return;
       }
       if (delta < 0 && spreadIndex <= 0) return;
-      turnTo(spreads[spreadIndex + delta][0]);
+      turnTo(pageOf(spreads[spreadIndex + delta], delta));
     },
     [page, spreadIndex, spreads, count, moved, keeper, turnTo],
   );
