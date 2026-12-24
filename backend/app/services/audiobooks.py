@@ -1520,23 +1520,26 @@ class Move:
     kind: str = "audiobook"  # whose move: the journal folder "<kind>-moves" and the id key "<kind>_id"
 
     def write_journal(self, audiobook_id: int | None) -> None:
+        """Written again (a step more) it keeps its file."""
         from . import atomic
 
-        folder = _journal_dir(self.kind)
-        folder.mkdir(parents=True, exist_ok=True)
-        self.journal = folder / f"{int(time.time() * 1000)}-{secrets.token_hex(4)}.json"
+        if self.journal is None:
+            folder = _journal_dir(self.kind)
+            folder.mkdir(parents=True, exist_ok=True)
+            self.journal = folder / f"{int(time.time() * 1000)}-{secrets.token_hex(4)}.json"
         atomic.write_bytes(self.journal, json.dumps({
             f"{self.kind}_id": audiobook_id, "target": str(self.target), "claimed": [str(c) for c in self.claimed],
             "plan": [[str(a), str(b)] for a, b in self.plan]}, ensure_ascii=False).encode("utf-8"), fsync=True)
 
-    def _keep_journal(self, stuck: list[tuple[Path, Path]]) -> None:
-        """An undo that could not put every file back: the journal stays (a move of one file gets one now), so a later
-        scan or start puts them back."""
+    def keep_journal(self, stuck: list[tuple[Path, Path]]) -> None:
+        """An undo that could not put every file back: the journal stays (a move of one file gets one now) with those
+        steps, so a later scan or start puts them back."""
         try:
             if self.journal is None:
                 self.plan = stuck
                 self.write_journal(None)
-            _write_journal(self.journal, json.loads(self.journal.read_text(encoding="utf-8")) | {"forward": False})
+            data = json.loads(self.journal.read_text(encoding="utf-8"))
+            _write_journal(self.journal, data | {"left": [[str(a), str(b)] for a, b in stuck], "forward": False})
         except (OSError, ValueError) as exc:
             log.error("Audiobook move: no record of the files that could not go back: %s", exc)
         if self.journal is not None:
@@ -1564,7 +1567,7 @@ class Move:
         for folder in sorted(self.claimed, key=lambda p: -len(str(p))):
             _prune(folder)
         if stuck:
-            self._keep_journal(stuck)
+            self.keep_journal(stuck[::-1])
         else:
             self.finish()
 
@@ -1690,10 +1693,11 @@ def pending_moves(kind: str = "audiobook") -> list[Path]:
     return sorted(folder.glob("*.json")) if folder.is_dir() else []
 
 
-def recover_moves(db: Session, *, done: Callable[[dict], bool] | None = None, kind: str = "audiobook") -> int:
+def recover_moves(db: Session, *, done: Callable[[dict], bool | None] | None = None, kind: str = "audiobook") -> int:
     """At startup: moves a crash left half done. When the database already names the move's target (the commit
     happened) the move is finished, else it is undone (the files go back where the database says they are).
-    ``kind`` "video" with its own ``done``: the video courses' journals (services/videos.py). A move whose files are at
+    ``kind`` "video" with its own ``done``: the video courses' journals (services/videos.py); None from it: every step
+    was made and the database has them, nothing to finish (services/replace.py). A move whose files are at
     neither end now (the library is not mounted yet) or would not move keeps its journal and is tried again."""
     count = 0
     for journal in pending_moves(kind):
@@ -1704,6 +1708,10 @@ def recover_moves(db: Session, *, done: Callable[[dict], bool] | None = None, ki
             forward = data["forward"]
         elif done is not None:
             forward = done(data)
+            if forward is None:
+                journal.unlink(missing_ok=True)
+                count += 1
+                continue
         else:
             a = db.get(Audiobook, data["audiobook_id"]) if data.get("audiobook_id") else None
             forward = a is not None and a.path == data.get("target")
@@ -1747,9 +1755,10 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
     def there(path: Path) -> bool:
         return path.exists() or path.is_symlink()
 
-    plan = [(Path(a), Path(b)) for a, b in data["plan"]]
+    plan = [(Path(a), Path(b)) for a, b in data.get("left") or data["plan"]]
     left = []
-    for src, dest in plan if forward else [(b, a) for a, b in reversed(plan)]:
+    steps = plan if forward else [(b, a) for a, b in reversed(plan)]
+    for i, (src, dest) in enumerate(steps):
         if there(dest) and not there(src):
             continue
         if there(src) and not there(dest):
@@ -1759,18 +1768,42 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
             except OSError as exc:
                 log.log(logging.ERROR if start else logging.DEBUG, "Audiobook move recovery: %s -> %s failed: %s",
                         src, dest, exc)
+        elif there(src) and _one_copy(src, dest):  # stopped between a copy to another disk and the end of its source
+            continue
+        elif not there(src) and any(dest == a for a, _b in steps[i + 1:]):
+            continue  # a place in between: a later step takes the file on from there
         left.append((src, dest))
     if not forward:
         for folder in sorted((Path(c) for c in data.get("claimed") or []), key=lambda p: -len(str(p))):
             _prune(folder)
     if left:
-        _keep(db, journal, data | {"forward": forward}, left, start=start)
+        # "left": a step that is done must not be judged again by files that came to its places since
+        todo = left if forward else [(b, a) for a, b in reversed(left)]
+        _keep(db, journal, data | {"forward": forward, "left": [[str(a), str(b)] for a, b in todo]}, left, start=start)
         return False
     log.warning("Audiobook move interrupted before: %s (%d steps) %s", data.get("target"), len(plan),
                 "finished" if forward else "undone")
     journal.unlink(missing_ok=True)
     _unsettled.discard(journal)
     return True
+
+
+def _one_copy(src: Path, dest: Path) -> bool:
+    """Two files with the same bytes: ``src`` goes. False when they differ (both stay)."""
+    import filecmp
+
+    from .safe_move import same_entry
+    from .write_guard import writes_allowed
+
+    try:
+        if src.is_symlink() or dest.is_symlink() or not (src.is_file() and dest.is_file()) or same_entry(src, dest) \
+                or not writes_allowed(src) or not filecmp.cmp(src, dest, shallow=False):
+            return False
+        src.unlink()
+        return True
+    except OSError as exc:
+        log.warning("Audiobook move recovery: %s and %s not compared: %s", src, dest, exc)
+        return False
 
 
 def _keep(db: Session, journal: Path, data: dict, left: list[tuple[Path, Path]], *, start: bool) -> None:

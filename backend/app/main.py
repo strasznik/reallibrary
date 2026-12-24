@@ -137,6 +137,9 @@ def bootstrap() -> None:
         from .services.safe_move import RESPELL
 
         recover_moves(db, kind=RESPELL, done=lambda _data: False)  # a name caught between two spellings goes back
+        from .services.replace import recover as recover_replaces
+
+        recover_replaces(db)  # a file on its way to replace another goes back, and so does the old one
         from .services.videos import recover_moves as recover_video_moves
 
         recover_video_moves(db)  # the same for a video course's move
