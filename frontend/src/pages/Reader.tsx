@@ -869,7 +869,9 @@ export default function Reader() {
                   src={src(n)}
                   alt={t("Page {n}", { n: n + 1 })}
                   loading={Math.abs(n - page) < 3 ? "eager" : "lazy"}
-                  style={aspects[n] ? undefined : { minHeight: "60vh" }}
+                  // a page keeps its box while its picture is let go: a browser that does not hold the scroll place
+                  // itself would run on through the shrinking pages
+                  style={aspects[n] ? { aspectRatio: aspects[n] } : { minHeight: "60vh" }}
                   onLoad={(e) => onImageLoad(n, e.currentTarget)}
                   onError={() => onImageError(n)}
                   draggable={false}
