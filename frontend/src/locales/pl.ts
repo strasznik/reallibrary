@@ -4133,6 +4133,18 @@ export const pl: Record<string, string> = {
   "The name looks like a magazine issue's.": "Nazwa wygląda jak numer czasopisma.",
   "It is a magazine": "To czasopismo",
   "The title reads like a special of “{name}”: choose “Special” to file it there.": "Tytuł wygląda na wydanie specjalne „{name}”: wybierz „Wydanie specjalne”, aby trafiło tam.",
+  // corrections of magazine issues (backend services/magazine_corrections.py)
+  "Numbers, dates and titles of magazine issues": "Numery, daty i tytuły numerów czasopism",
+  "What the file names and folders of your magazines say today: months by name, volumes with numbers, double issues, specials. Your own edits stay.": "To, co dziś aplikacja czyta z nazw plików i folderów czasopism: miesiące słownie, roczniki z numerami, numery podwójne, wydania specjalne. Twoje zmiany zostają.",
+  "The file name says that this is a special of the magazine": "Nazwa pliku mówi, że to wydanie specjalne czasopisma",
+  "The file name says that this is an issue of the magazine": "Nazwa pliku mówi, że to zwykły numer czasopisma",
+  "The file name says the issue number": "Nazwa pliku podaje numer wydania",
+  "The file name says the cover date": "Nazwa pliku podaje datę z okładki",
+  "The folders name the magazine": "Foldery podają tytuł czasopisma",
+  "The file name says the topic": "Nazwa pliku podaje temat numeru",
+  "The title only repeats the file name or names a website": "Tytuł tylko powtarza nazwę pliku albo podaje stronę internetową",
+  "The publisher is the name of the magazine's folder": "Wydawca to nazwa folderu czasopisma",
+  "No name says this year: it may be the year the PDF was made": "Żadna nazwa nie podaje tego roku: to może być rok utworzenia pliku PDF",
   // 0.77: job results, piece by piece (src/jobMessages.ts)
   "{n} file(s) still being copied": "{n} plik jeszcze się kopiuje|{n} pliki jeszcze się kopiują|{n} plików jeszcze się kopiuje",
   "{n} audiobook(s) still being copied": "{n} audiobook jeszcze się kopiuje|{n} audiobooki jeszcze się kopiują|{n} audiobooków jeszcze się kopiuje",

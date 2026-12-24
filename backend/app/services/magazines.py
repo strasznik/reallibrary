@@ -1376,12 +1376,14 @@ _REREAD_FIELDS = ("special", "title", "number", "number_value", "number_kind", "
                   "locked_fields_json")
 
 
-def _says_nothing(text: str | None, magazine: str) -> bool:
-    """A title that is only the file's name or a site tag: "Example Weekly The Book of Bikes 2023", "example.net"."""
-    if not text or is_site_tag(text):
-        return True
-    m = _title_pattern(magazine).match(fold(text))
-    return m is not None
+def no_topic(text: str | None) -> bool:
+    """No title at all: empty, a site tag ("example.net") or the filler of an e-book program ("Nieznany")."""
+    return not text or is_site_tag(text) or _NO_AUTHOR.fullmatch(f" - {text}") is not None
+
+
+def says_nothing(text: str | None, magazine: str) -> bool:
+    """A title that is only the file's name or no title: "Example Weekly The Book of Bikes 2023", "example.net"."""
+    return no_topic(text) or _title_pattern(magazine).match(fold(text)) is not None
 
 
 def reread(comic: Comic, magazine: str, topic: str) -> dict:
@@ -1402,7 +1404,7 @@ def reread(comic: Comic, magazine: str, topic: str) -> dict:
     special = bool(topic) if guess is None else guess.special
     if "special" in locked:
         special = bool(comic.special)
-    own_title = comic.title if "title" in locked or not _says_nothing(comic.title, magazine) else None
+    own_title = comic.title if "title" in locked or not says_nothing(comic.title, magazine) else None
     new: dict = {"special": special}
     if special:
         name = (guess.topic if guess and guess.special else None) or topic
