@@ -15,7 +15,7 @@ from app.services.magazines import Known
 
 SECTIONS: dict[str, list[tuple]] = {}
 for line in (Path(__file__).parent / "fixtures" / "magazine_names.txt").read_text(encoding="utf-8").splitlines():
-    if line.startswith("["):
+    if line.startswith("[") and "|" not in line:
         rows = SECTIONS.setdefault(line.strip("[]"), [])
     else:
         name, title, number, year, month = (v.strip() for v in line.split("|"))

@@ -152,7 +152,8 @@ _YEAR_PAIR = re.compile(rf"{_SINCE}(?P<y>{_Y})\s*[-/. ]\s*(?P<n>\d{{1,3}})\s*[-/
 _NUMBER_YEAR = re.compile(rf"{_SINCE}(?P<n>\d{{1,4}})(?P<s>\s*[-/.,]\s*|\s*[(\[]\s*|\s+)(?P<y>{_Y}){_END}")
 _YEAR_NUMBER = re.compile(rf"{_SINCE}(?P<y>{_Y})(?P<s>\s*[-/.]\s*|\s+)(?P<n>\d{{1,3}}){_END}")
 _YEAR = re.compile(rf"[(\[]\s*(?P<old>{_OLD_Y})\s*[)\]]|{_SINCE}(?P<y>{_LONE_Y}){_END}")
-_LONE_NUMBER = re.compile(r"(?<![\w.])(?P<n>\d{1,4})(?P<letter>[a-z])?(?!\w)")
+_LONE_NUMBER = re.compile(r"(?<![\w.])(?P<n>\d{1,4})(?P<letter>[a-rt-z])?(?!\w)")  # "12a", not "90s"
+_SECOND_NUMBER = re.compile(r"-(?P<n>\d{1,4})(?!\w)")  # "511-512"
 APART = re.compile(r"[\s,.:()\[\]-]*")  # nothing but separators
 
 
@@ -262,16 +263,20 @@ def read(marked: str, *, titled: bool = False) -> Facts | None:
         out.year, out.month, out.season, out.dated = (said.get(k) for k in ("year", "month", "season", "dated"))
         dates_number = said.get("number")
         take(m.span())
-    elif out.number is None and (m := _beside_a_year(marked, out)):
-        if out.month and out.number == str(out.month):  # "2024.05": a date, the number may stand beside it
-            dates_number, out.number = out.number, None
-        take(m.span())
+    elif m := _beside_a_year(marked, beside := Facts()):
+        if out.number is None or beside.month:  # after "Issue 12" only a month: "Issue 12 (04.2021)"
+            out.year, out.month, out.dated = beside.year, beside.month, beside.dated
+            if beside.number == str(beside.month):  # "2024.05": a date, the number may stand beside it
+                dates_number = beside.number
+            else:
+                out.number = out.number or beside.number
+            take(m.span())
     if (found := _lone_year(marked)) and out.year in (None, found[0]):  # "2023 254 (2023)" says it twice
         out.year = found[0]
         take(found[1])
-    if out.number is None and (m := _lone_number(marked, out, titled)):
-        out.number, out.at = str(int(m["n"])) + (m["letter"] or ""), m.span()
-        take(m.span())
+    if out.number is None and (found := _lone_number(marked, out, titled)):
+        out.number, out.at = found
+        take(out.at)
     out.number = out.number or dates_number
     return out if out.spans else None
 
@@ -299,28 +304,32 @@ def _beside_a_year(marked: str, out: Facts) -> re.Match | None:
     m = next((m for m in found if m["s"].strip() in ("-", "/", ".")), found[-1])
     n, sign = int(m["n"]), m["s"].strip()
     joined = m["s"] in ("-", "/", ".") or (m.re is _YEAR_NUMBER and len(m["n"]) == 2)
-    out.number, out.year, out.month = str(n), int(m["y"]), n if n <= 12 and joined else None
+    out.number, out.year, out.month = str(n), int(m["y"]), n if n <= 12 and joined and len(m["n"]) < 3 else None
     out.dated = "slash" if sign in ("/", ".") else "dash" if sign == "-" else None
     return m
 
 
-def _lone_number(marked: str, facts: Facts, titled: bool) -> re.Match | None:
+def _lone_number(marked: str, facts: Facts, titled: bool) -> tuple[str, tuple[int, int]] | None:
     """A number no word explains: straight after the title, beside the date, at the end of the name ("<Title> 512") or
     at its start before a dash ("512 - <Title>"). One or two digits before a date of digits end the title instead
-    ("Example 11 2024.05"), and so does a year ("Example 2000 - March 2004")."""
+    ("Example 11 2024.05"), and so does a year ("Example 2000 - March 2004"). Returns it and its place."""
     for m in _LONE_NUMBER.finditer(marked):
-        before, after = marked[:m.start()], marked[m.end():]
+        second = _SECOND_NUMBER.match(marked, m.end())
+        pair = _pair(m["n"], second["n"]) if second else None
+        end = second.end() if pair else m.end()
+        found = (pair or str(int(m["n"])) + (m["letter"] or "")), (m.start(), end)
+        before, after = marked[:m.start()], marked[end:]
         if titled and APART.fullmatch(before):
-            return m
+            return found
         if not before.strip():
             if re.match(r"\s*-\s", after):
-                return m
+                return found
             continue
         if not titled and facts.spans and m.start() < facts.start and (
                 (len(m["n"]) < 3 and facts.dated in ("slash", "dash")) or re.fullmatch(_LONE_Y, m["n"])):
             continue
         if APART.fullmatch(after) or re.match(r"\s*(?:[(\[]|-\s)", after) \
-                or any(APART.fullmatch(marked[m.end():a]) for a, _ in facts.spans if a >= m.end()) \
+                or any(APART.fullmatch(marked[end:a]) for a, _ in facts.spans if a >= end) \
                 or any(APART.fullmatch(marked[b:m.start()]) for _, b in facts.spans if b <= m.start()):
-            return m
+            return found
     return None

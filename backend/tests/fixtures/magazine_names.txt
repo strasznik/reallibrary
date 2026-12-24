@@ -211,6 +211,8 @@ Example World 07_08_2024 | Example World | 2024-08-07 | 2024 | 8
 Example World Issue 7-8 2024 | Example World | 7-8 | 2024 |
 Example World - Issue 511-512 - 2024 | Example World | 511-512 | 2024 |
 Example World 511-512 (2024) | Example World | 511-512 | 2024 |
+Example World 511-512 March 2024 | Example World | 511-512 | 2024 | 3
+Example World 007-008 (2024-07) | Example World | 7-8 | 2024 | 7
 Example World January-February 2024 | Example World | 1-2 | 2024 | 1
 Example World - January & February 2024 | Example World | 1-2 | 2024 | 1
 Example World Dec 2023 - Jan 2024 | Example World | 12 | 2023 | 12
@@ -446,3 +448,122 @@ Example World Issue 512 The Cover Story | Example World | 512 |  |
 The Complete Guide to Trains 5th Edition 2024 | The Complete Guide to Trains 5th Edition |  | 2024 |
 The Trains Book 2023 | The Trains Book |  | 2023 |
 Trains for Beginners - 4th Edition 2023 | Trains for Beginners - 4th Edition |  | 2023 |
+[names of archives]
+harbour-model-news-1983-09 | Harbour Model News | 9 | 1983 | 9
+harbour-model-news-issue-12 | Harbour Model News | 12 | |
+harbour-model-news-012-1983 | Harbour Model News | 12 | 1983 |
+harbour_model_news_1983-09 | Harbour Model News | 9 | 1983 | 9
+HarbourModelNews198309 | HarbourModelNews | 9 | 1983 | 9
+1983-09 Harbour Model News | Harbour Model News | 9 | 1983 | 9
+Harbour Model News v03n07 (1983-07) | Harbour Model News | 7 | 1983 | 7
+Harbour Model News v03 n07 (Jul 1983) | Harbour Model News | 7 | 1983 | 7
+Harbour Model News Vol 3 Num 7 1983-07 | Harbour Model News | 7 | 1983 | 7
+Harbour Model News - Vol. 03 - No. 07 - July 1983 | Harbour Model News | 7 | 1983 | 7
+Harbour Model News (1983) #07 | Harbour Model News | 7 | 1983 |
+Harbour Model News 012 (Sep 1983) | Harbour Model News | 12 | 1983 | 9
+Harbour Model News 1983 09 Sep | Harbour Model News | 9 | 1983 | 9
+Harbour Model News 1983-09 (Issue 12) | Harbour Model News | 12 | 1983 | 9
+Harbour Model News No.012 1983.09 | Harbour Model News | 12 | 1983 | 9
+Harbour.Model.News.012.1983 | Harbour Model News | 12 | 1983 |
+Harbour Model News - 012 - 1983-09 | Harbour Model News | 12 | 1983 | 9
+[names of news-stand apps]
+Beekeeper Digest - April 01, 2021 | Beekeeper Digest | 2021-04-01 | 2021 | 4
+Beekeeper Digest - April 1st, 2021 | Beekeeper Digest | 2021-04-01 | 2021 | 4
+Beekeeper Digest Magazine April 2021 | Beekeeper Digest Magazine | 4 | 2021 | 4
+Beekeeper Digest_2021-04 | Beekeeper Digest | 4 | 2021 | 4
+Beekeeper Digest Issue 212 - 2021-04-01 | Beekeeper Digest | 212 | 2021 | 4
+Beekeeper Digest, Issue 212, 2021 | Beekeeper Digest | 212 | 2021 |
+Beekeeper Digest International - April 2021 | Beekeeper Digest International | 4 | 2021 | 4
+Beekeeper Digest (April - May 2021) | Beekeeper Digest | 4-5 | 2021 | 4
+Beekeeper Digest April and May 2021 | Beekeeper Digest | 4-5 | 2021 | 4
+Beekeeper Digest: April 2021 | Beekeeper Digest | 4 | 2021 | 4
+Beekeeper Digest • Issue 212 • April 2021 | Beekeeper Digest | 212 | 2021 | 4
+Beekeeper Digest April 2021 Issue No 212 | Beekeeper Digest | 212 | 2021 | 4
+Beekeeper Digest [Issue 212] [April 2021] | Beekeeper Digest | 212 | 2021 | 4
+Beekeeper Digest - Issue 212 (04.2021) | Beekeeper Digest | 212 | 2021 | 4
+Beekeeper Digest Apr.2021 | Beekeeper Digest | 4 | 2021 | 4
+Beekeeper Digest APRIL 2021 (ENG) | Beekeeper Digest | 4 | 2021 | 4
+Beekeeper Digest 2021 - April | Beekeeper Digest | 4 | 2021 | 4
+Beekeeper Digest - 2021 - 04 April | Beekeeper Digest | 4 | 2021 | 4
+Beekeeper Digest - Spring 2021 (Issue 212) | Beekeeper Digest | 212 | 2021 |
+Beekeeper Digest Issue 212 - The Queen Issue - April 2021 | Beekeeper Digest | 212 | 2021 | 4
+[days]
+Daily Lantern 14.02.2020 | Daily Lantern | 2020-02-14 | 2020 | 2
+Daily Lantern - 2020.02.14 | Daily Lantern | 2020-02-14 | 2020 | 2
+Daily Lantern Fri 14 Feb 2020 | Daily Lantern | 2020-02-14 | 2020 | 2
+Daily Lantern - Friday 14 February 2020 | Daily Lantern | 2020-02-14 | 2020 | 2
+Daily Lantern - February 14 2020 USA | Daily Lantern | 2020-02-14 | 2020 | 2
+DailyLantern_14-02-2020 | DailyLantern | 2020-02-14 | 2020 | 2
+Daily Lantern 14 Feb 2020 [UK] | Daily Lantern | 2020-02-14 | 2020 | 2
+Daily Lantern No 4021 14 February 2020 | Daily Lantern | 4021 | 2020 | 2
+Daily Lantern 2020-02-14 to 2020-02-20 | Daily Lantern | 2020-02-14 | 2020 | 2
+Daily Lantern February 14-20, 2020 | Daily Lantern | 2020-02-14 | 2020 | 2
+Daily Lantern 14-20 Feb 2020 | Daily Lantern | 2020-02-14 | 2020 | 2
+2020.02.14 Daily Lantern | Daily Lantern | 2020-02-14 | 2020 | 2
+Daily Lantern Week 7 2020 | Daily Lantern | 7 | 2020 |
+Daily Lantern #7 2020 | Daily Lantern | 7 | 2020 |
+Daily Lantern 7-2020 | Daily Lantern | 7 | 2020 | 7
+Daily Lantern 32-33 2020 | Daily Lantern | 32-33 | 2020 |
+[more languages]
+Segeln Heute Muster - Oktober 2020 | Segeln Heute Muster | 10 | 2020 | 10
+Segeln Heute Muster Nr. 10 - Oktober 2020 | Segeln Heute Muster | 10 | 2020 | 10
+Segeln Heute Muster 10-2020 | Segeln Heute Muster | 10 | 2020 | 10
+Segeln Heute Muster Ausgabe Nr 10 2020 | Segeln Heute Muster | 10 | 2020 |
+Segeln Heute Muster Jänner 2020 | Segeln Heute Muster | 1 | 2020 | 1
+Segeln Heute Muster 2020-10-05 | Segeln Heute Muster | 2020-10-05 | 2020 | 10
+Segeln Heute Muster 5. Oktober 2020 | Segeln Heute Muster | 2020-10-05 | 2020 | 10
+Segeln Heute Muster Heft 40 vom 05.10.2020 | Segeln Heute Muster | 40 | 2020 | 10
+Segeln.Heute.Muster.Oktober.2020.GERMAN.eBook-GRP | Segeln Heute Muster | 10 | 2020 | 10
+Segeln Heute Muster Winter 2020/2021 | Segeln Heute Muster | | 2020 |
+Cuisine Exemple - Janvier/Février 2020 | Cuisine Exemple | 1-2 | 2020 | 1
+Cuisine Exemple N° 88 Janvier-Février 2020 | Cuisine Exemple | 88 | 2020 | 1
+Cuisine Exemple - 8 au 14 Février 2020 | Cuisine Exemple | 2020-02-08 | 2020 | 2
+Cuisine Exemple Numéro 88 - Août 2020 | Cuisine Exemple | 88 | 2020 | 8
+Cuisine Exemple - Hiver 2020 | Cuisine Exemple | | 2020 |
+Cuisine Exemple - 1er Mars 2020 | Cuisine Exemple | 2020-03-01 | 2020 | 3
+Jardín Ejemplo - Abril 2020 | Jardín Ejemplo | 4 | 2020 | 4
+Jardín Ejemplo nº 88 abril 2020 | Jardín Ejemplo | 88 | 2020 | 4
+Jardín Ejemplo - 8 de febrero 2020 | Jardín Ejemplo | 2020-02-08 | 2020 | 2
+Jardín Ejemplo Octubre-Noviembre 2020 | Jardín Ejemplo | 10-11 | 2020 | 10
+Le Scienze Esempio - Dicembre 2020 | Le Scienze Esempio | 12 | 2020 | 12
+Le Scienze Esempio n.88 Dicembre 2020 | Le Scienze Esempio | 88 | 2020 | 12
+Le Scienze Esempio Novembre 2020 N. 88 | Le Scienze Esempio | 88 | 2020 | 11
+Revista Exemplo - Fevereiro 2020 | Revista Exemplo | 2 | 2020 | 2
+Revista Exemplo Edição 88 Dezembro 2020 | Revista Exemplo | 88 | 2020 | 12
+Tuin Voorbeeld - Mei 2020 | Tuin Voorbeeld | 5 | 2020 | 5
+Tuin Voorbeeld nr. 5 Mei 2020 | Tuin Voorbeeld | 5 | 2020 | 5
+Tuin Voorbeeld Augustus 2020 | Tuin Voorbeeld | 8 | 2020 | 8
+Łódka i Morze 5/2020 | Łódka i Morze | 5 | 2020 | 5
+Łódka i Morze maj 2020 | Łódka i Morze | 5 | 2020 | 5
+Łódka i Morze nr 5 (88) maj 2020 | Łódka i Morze | 5 | 2020 | 5
+Łódka i Morze nr 5/2020 (88) | Łódka i Morze | 5 | 2020 |
+Łódka i Morze 05-2020 | Łódka i Morze | 5 | 2020 | 5
+Łódka i Morze - wrzesień 2020 | Łódka i Morze | 9 | 2020 | 9
+Łódka i Morze 2020 nr 05-06 | Łódka i Morze | 5-6 | 2020 |
+Łódka i Morze 8 lutego 2020 | Łódka i Morze | 2020-02-08 | 2020 | 2
+Łódka i Morze nr 6 z 8.02.2020 | Łódka i Morze | 6 | 2020 | 2
+Lodka_i_Morze_2020_05 | Lodka i Morze | 5 | 2020 | 5
+Łódka i Morze zima 2020 | Łódka i Morze | | 2020 |
+Łódka i Morze NR 5 MAJ 2020 | Łódka i Morze | 5 | 2020 | 5
+Časopis Vzor 05/2020 | Časopis Vzor | 5 | 2020 | 5
+Časopis Vzor - květen 2020 | Časopis Vzor | 5 | 2020 | 5
+Časopis Vzor č. 5 2020 | Časopis Vzor | 5 | 2020 |
+Пример Науки май 2020 | Пример Науки | 5 | 2020 | 5
+Пример Науки №5 2020 | Пример Науки | 5 | 2020 |
+Пример Науки 05/2020 | Пример Науки | 5 | 2020 | 5
+Пример Науки № 5-6 (май-июнь) 2020 | Пример Науки | 5-6 | 2020 | 5
+[more titles]
+The Fall Review - May 2020 | The Fall Review | 5 | 2020 | 5
+March Hare Monthly 45 | March Hare Monthly | 45 | |
+Route 66 News - May 2020 | Route 66 News | 5 | 2020 | 5
+Real Estate Sample - May 2020 | Real Estate Sample | 5 | 2020 | 5
+100 Sample Ideas Issue 5 | 100 Sample Ideas | 5 | |
+Net & Sample - Issue 5 - May 2020 | Net & Sample | 5 | 2020 | 5
+Next Gen Sample May 2020 | Next Gen Sample | 5 | 2020 | 5
+No Name Weekly 5 | No Name Weekly | 5 | |
+The Sample's Own May 2020 | The Sample's Own | 5 | 2020 | 5
+S.A.M. Models - May 2020 | S.A.M. Models | 5 | 2020 | 5
+Number Nine Quarterly - Winter 2020 | Number Nine Quarterly | | 2020 |
+Vol Libre Exemple N°5 | Vol Libre Exemple | 5 | |
+I Sample 5/2020 | I Sample | 5 | 2020 | 5
+Sample 90s - May 2020 | Sample 90s | 5 | 2020 | 5

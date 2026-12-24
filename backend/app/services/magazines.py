@@ -4,7 +4,8 @@ covers, progress and marks like books and comics); only the naming differs:
 
 * series = the magazine's title ("Linux Magazine"), number = the issue number, year + month = the cover date,
   title = the issue's topic (optional). A name with only a cover date ("GameOn 2025.12", "CHIP 05/2024") takes the
-  month as its number (monthlies number their issues within the year). One series per title: never runs by start year (``series_of``).
+  month as its number (monthlies number their issues within the year), a dated weekly its day ("2024-11-16"). One
+  series per title: never runs by start year (``series_of``).
 * specials and bookazines ("Retro Gamer 100 Games to Play Before You Die") are ``Comic.special`` items of the
   magazine's series, without a number.
 * library layout: ``<Title>/<Year>/<Title> <NNN> (<YYYY-MM>).<ext>``, specials in ``<Title>/Specials/``, an issue
@@ -452,10 +453,11 @@ def _topic(name: _Name, facts: Facts, begin: int = 0) -> str | None:
     return _nice(name.text[slice(*facts.season)]) if facts.season else None
 
 
-def _issue(k: Known, name: _Name, start: int, end: int) -> Guess | None:
+def _issue(k: Known, name: _Name, start: int, end: int, *, sure: bool) -> Guess | None:
     """An issue of the known title at ``start``:``end``: its number and date stand straight after the title, or before
     it ("512 - <Title> March 2024"). A bare number that begins a phrase makes a special ("100 Games to Play Before You
-    Die"), and so does a special's word after a bare number and a year ("12 2018 Annual")."""
+    Die"; after a title of one word only where the file is known to be a magazine: "CHIP 8 Emulator Guide"), and so does
+    a special's word after a bare number and a year ("12 2018 Annual")."""
     at, publisher = _after_title(name, start, end)
     first = re.search(rf"\d|{MARK}", name.marked[:start]) and not re.search(r"[^\W\d_]", name.marked[:start])
     marked = (name.marked[:start] + TAKEN * (at - start) if first else " " * at) + name.marked[at:]
@@ -466,10 +468,10 @@ def _issue(k: Known, name: _Name, start: int, end: int) -> Guess | None:
         return None  # a year alone (``_known_special``)
     if facts.said is None and facts.volume is None:
         rest = name.folded[at:].strip()
-        if (facts.at and _WORDS_NEXT.match(marked, _past_region(name.text, name.marked, facts.at[1]))) \
-                or (facts.month is None and facts.season is None
-                    and (words().special.search(rest) or words().extra.search(rest))):
+        if facts.month is None and facts.season is None and (words().special.search(rest) or words().extra.search(rest)):
             return _special(k, name.text[at:], name.meta_year)
+        if facts.at and _WORDS_NEXT.match(marked, _past_region(name.text, name.marked, facts.at[1])):
+            return _special(k, name.text[at:], name.meta_year) if sure or k.always or not _one_word(k.title) else None
     return Guess(k.title, facts.number, facts.year or name.meta_year, facts.month, _topic(name, facts, at), False,
                  "title", facts.volume, always=k.always, known=True, publisher=publisher)
 
@@ -510,6 +512,8 @@ def _own_title(name: _Name, a: int, b: int) -> str | None:
     text = name.text[a:tail.start() if tail else b].strip(_EDGE + "#/")
     if text.count("(") != text.count(")") or text.count("[") != text.count("]"):
         text = re.sub(r"\s*[(\[][^)\]]*$", "", text).strip(_EDGE + "#)]")
+    if " " not in name.text and text == text.lower():  # "example-model-news-2024-05"
+        text = text.replace("-", " ")
     title = canonical_title(text)
     return title if title and re.search(r"[^\W\d_]{2}", title) else None
 
@@ -561,7 +565,8 @@ def _says_periodical(name: _Name, title: str, written: str, facts: Facts, pictur
     and a number, a cover date with nothing after it, "nr 7" with a year. "nr 7" alone ("Room No. 13"), "#7" (a comic,
     a book's place in its cycle) and "May 2024" only after a title that says it is a periodical, and "#7" never in a
     file of pictures (``pictures``). A title cut inside a bracket ("The Last Moon (Star Saga") is none."""
-    if written.count("(") > written.count(")") + (facts.at is None) or written.count("[") > written.count("]") + (facts.at is None):
+    dates = facts.at is None  # "<Title> (May 2024)": the bracket of the date itself is open before it
+    if any(written.count(a) > written.count(b) + dates for a, b in ("()", "[]")):
         return False
     if facts.volume is not None:
         return facts.said is not None
@@ -638,8 +643,9 @@ def parse(text: str | None, *, generic: bool = False, bare: bool = False, known:
                     return None
                 facts = read(name.marked) or Facts()
                 return Guess(k.title, None, facts.year or meta_year, facts.month, _nice(raw), True, "title", known=True)
-            found = _issue(k, name, start, end) or _known_special(k, name, place, start, end, special_words=special_words,
-                                                                  generic=generic, sure=sure or bare)
+            found = _issue(k, name, start, end, sure=sure or bare) \
+                or _known_special(k, name, place, start, end, special_words=special_words, generic=generic,
+                                  sure=sure or bare)
             if found is not None:
                 return found
     return _of_any_title(name, bare=bare, pictures=pictures) if generic or bare else None
@@ -836,7 +842,7 @@ def _own_name(title: str, stem: str, special: bool) -> Guess | None:
         if m is None:
             return None
         topic, edition = _take_edition(m["t"])
-        return Guess(title, None, int(m["y"]) if m["y"] else None, None, topic, True, "folder", edition=edition)
+        return Guess(title, None, int(m["y"]) if m["y"] else None, None, topic or None, True, "folder", edition=edition)
     m = _OWN_NAME.fullmatch(stem, at)
     if m is None or not (m["y"] or (m["n"] and not YEAR_FOLDER.fullmatch(m["n"]))) or (m["m"] and not 1 <= int(m["m"]) <= 12):
         return None

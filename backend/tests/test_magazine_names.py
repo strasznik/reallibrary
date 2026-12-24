@@ -115,6 +115,7 @@ NAMES = [
     ("Zz Hero by Chip Example 12", BOOK, None),
     ("Zz Hero by Chip Example 012 (2019) (Digital)", ARCHIVE, None),
     ("Micro Chip 12 Projects", BOOK, None),
+    ("CHIP 8 Zzemulator Guide", BOOK, None),  # one word and a number: not enough outside the intake folder
     ("The Retro Gamers 12", ARCHIVE, None),
     ("Metal Hammer of Zz (2019)", ARCHIVE, None),
     ("Newsweekly Zz 5", ARCHIVE, None),
