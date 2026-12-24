@@ -584,7 +584,8 @@ How a comic gets its run (comic libraries only):
     for collected editions; `organizer.accept_target` returns that series (`("series", id)`) or the new run
     (`("year", start)`), and the destination folder is the run's.
   - *Uncertain* (`abstain`): no automatic proposal. The card lists the candidates in the matcher's order; the user
-    picks one (`run_choice`: `s:<series id>` / `y:<start year>`) or types a start year. `POST /dump/apply` leaves
+    picks one (`run_choice`: `s:<series id>` / `y:<start year>`) or types a start year. The last edit wins: another
+    series name or library typed later drops the pick (`run_match.forget_choice`). `POST /dump/apply` leaves
     such files out (`{"uncertain": n}`) and `apply_item` refuses them (`run_match.CHOOSE`). A collected list that has
     not been read yet is a reason to ask when several runs are candidates.
   - *Nothing to say* (one known run and nothing against it, the first files of a title, or a question with one

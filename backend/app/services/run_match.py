@@ -551,6 +551,15 @@ def set_choice(db: Session, item: OrganizeItem, value: str | None) -> None:
     _store(item, data)
 
 
+def forget_choice(item: OrganizeItem) -> None:
+    """The proposal is about another title now (the user typed another series name, picked another library, matched the
+    file by hand): a run picked among those of the old one says nothing about it. ``refresh`` answers anew."""
+    data = load(item)
+    if data.pop("choice", None) is not None:
+        data.pop("target", None)
+        _store(item, data)
+
+
 def new_series_name(item: OrganizeItem | None) -> str | None:
     """The name of the run series a decided "new run" starts: the head title of the edition's line."""
     target = stored_target(item)

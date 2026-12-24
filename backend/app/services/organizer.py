@@ -1812,6 +1812,11 @@ def accept_target(db: Session, item: OrganizeItem, comic: Comic) -> tuple[str, i
     return label_target(run_label(groups.get(comic.id)))
 
 
+def _title_of(item: OrganizeItem) -> tuple[int | None, str]:
+    """What the runs of a proposal are the runs of: its library and its series, whatever the spelling."""
+    return item.library_id, series_key(item.series or "") or ""
+
+
 def restore_marks(item: OrganizeItem, changes: dict, before: list[str]) -> None:
     """An undo of the AI's edit: the marks ("the user typed this") of the fields it put back are again those from
     ``before``; the marks of everything else, what the user typed since included, stay."""
@@ -1837,6 +1842,7 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
     frame = frame_siblings(db, item, item.comic) if propagate and any(k in changes for k in SHARED) else []
     was_book = _joins_library_book(db, item, item.comic) if {"title", "author"} & set(changes) else False
     edited = set(json.loads(item.edited_json or "[]"))
+    was_title = _title_of(item)
     for key in EDITABLE:
         if key in changes:
             setattr(item, key, changes[key])
@@ -1890,6 +1896,10 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
         from . import run_match
 
         run_match.set_choice(db, item, changes["run_choice"])
+    elif _title_of(item) != was_title:  # the last edit wins over an earlier pick of a run of the other title
+        from . import run_match
+
+        run_match.forget_choice(item)
     item.edited_json = json.dumps(sorted(edited))
     _follow_manga(db, item, item.comic, edited - {"format"} if "library_id" in changes else edited)
     if item.comic is not None:
@@ -1921,6 +1931,7 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
         for sibling, comic in frame:
             own = set(json.loads(sibling.edited_json or "[]"))
             last_edit = sibling.updated_at
+            was_title = _title_of(sibling)
             touched = False
             for key, value in shared.items():
                 if key == "format" and keeps_own_format(comic, value, chosen=True):
@@ -1931,6 +1942,11 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
                     if key == "publisher":
                         _mark_ai_publisher(sibling, False)  # the user's publisher followed: no AI hint
             if touched:
+                if _title_of(sibling) != was_title:
+                    from . import run_match
+
+                    run_match.forget_choice(sibling)
+                    run_match.refresh(db, sibling, comic)
                 _follow_manga(db, sibling, comic, own)
                 _forget_reason(sibling)
                 refresh_destination(db, sibling)
