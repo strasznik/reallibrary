@@ -685,8 +685,13 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
                 note_copying(path, st)
             stats["copying_units"] = stats.get("copying_units", 0) + 1  # named in the scan's result
             continue
-        stamp = unit_stamp(unit)
         row = known.get(str(unit.path))
+        try:
+            stamp = unit_stamp(unit)
+        except Exception as exc:  # noqa: BLE001 - one name that cannot be ordered never stops the scan
+            log.warning("Podcast %s skipped: %s", unit.path, exc)
+            stats["errors"] += 1
+            continue
         if row is not None and row.stamp == stamp and not row.missing and not force:
             continue
         if row is None:  # moved or renamed outside the app: the same files under a missing row keep its id
