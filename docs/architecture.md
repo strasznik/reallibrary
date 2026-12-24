@@ -237,6 +237,8 @@ Books:
   saved views of a library page (`saved_views`: user, library, name, position, the page's checked URL parameters):
   a query, not a list of items, so a table of its own and no kind of shelf; per user, only libraries the user may
   open, removed with the library or the user (`ON DELETE CASCADE`).
+- `services/browse_filter.py` - the tag and language filters of the library page, the same in `GET /comics`, `/series`,
+  `/titles` (their cards then count only the comics that match) and `POST /comics/series-read`.
 - `services/item_search.py` + `services/search_index.py` - the one search behind every search box: `GET /comics`,
   `/series`, `/titles`, OPDS, MCP and the dialogs that pick an item or a series ask `item_search.find(db, text)`; the
   article list and any other short list use `search_index.among`. The words of the items (columns only) are kept in

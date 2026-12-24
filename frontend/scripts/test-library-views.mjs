@@ -46,10 +46,10 @@ assert.equal(toggleFormat("omnibus", "omnibus", order), "");
 assert.equal(toggleFormat("book", "tpb", order), "tpb,book"); // an unknown one is kept, after the known ones
 assert.deepEqual(parseFormats(" tpb,,omnibus,tpb "), ["tpb", "omnibus"]);
 
-// the saved-view part of the URL: only the kept keys, the layout filled in, no language in the Series layout
+// the saved-view part of the URL: only the kept keys, the layout filled in
 const p = new URLSearchParams("view=comics&format=omnibus,tpb&q=night%20owl&sort=release_asc&tag=x&language=en&shelf=1");
 assert.deepEqual(viewParams(p), { view: "comics", format: "omnibus,tpb", q: "night owl", sort: "release_asc", language: "en" });
-assert.deepEqual(viewParams(new URLSearchParams("q=x&language=en")), { view: "series", q: "x" });
+assert.deepEqual(viewParams(new URLSearchParams("q=x&language=en")), { view: "series", q: "x", language: "en" });
 assert.deepEqual(viewParams(new URLSearchParams("q=x"), "comics"), { view: "comics", q: "x" }); // the remembered layout
 
 // the chip of the view the page shows: formats in any order, the default layout, nothing else may differ
@@ -57,7 +57,7 @@ assert.ok(sameView({ view: "comics", format: "omnibus,tpb" }, { view: "comics", 
 assert.ok(sameView({ view: "series", q: "x" }, { q: "x" }));
 assert.ok(!sameView({ view: "comics", format: "tpb" }, { view: "comics", format: "tpb", q: "x" }));
 assert.ok(!sameView({ view: "series", format: "tpb" }, { view: "comics", format: "tpb" }));
-assert.ok(sameView({ view: "series", language: "en" }, { view: "series" }));
+assert.ok(!sameView({ view: "series", language: "en" }, { view: "series" })); // every layout filters by language
 
 assert.equal(viewLink(4, { view: "comics", format: "tpb,omnibus", q: "night owl", junk: "x" }),
   "/library/4?view=comics&format=tpb%2Comnibus&q=night+owl");

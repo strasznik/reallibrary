@@ -710,13 +710,17 @@ class SeriesReadIn(BaseModel):
     series_ids: IdList
     completed: bool
     format: str | None = None  # 0.61: only the comics of that format ("omnibus", "tpb,omnibus", ...)
+    tag: str | None = None  # only what the cards count with the page's tag and language filters on
+    language: str | None = None
 
 
 @router.post("/series-read")
 def mark_many_series(body: SeriesReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """0.61: the series ticked in the library's series view marked as read (or unread) at once; with the
-    view's format filter on, only their comics of that format."""
-    q = select(Comic).where(Comic.series_id.in_(body.series_ids), Comic.trashed.is_(False))
+    view's format, tag or language filter on, only the comics it shows."""
+    from ..services.browse_filter import narrowed
+
+    q = narrowed(select(Comic).where(Comic.series_id.in_(body.series_ids), Comic.trashed.is_(False)), body.tag, body.language)
     if body.format:
         q = q.where(Comic.format.in_(body.format.split(",")))
     comics = [c for c in db.scalars(q) if user.is_admin or readable_by_all(c)]

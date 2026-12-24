@@ -80,7 +80,7 @@ def clean_params(params: dict, kind: str) -> dict[str, str]:
             raise ViewError("Unknown reading status")
         out["status"] = status
     language = str(params.get("language") or "")
-    if language and view == "comics":
+    if language:
         if not _LANGUAGE.match(language):
             raise ViewError("Unknown language")
         out["language"] = language

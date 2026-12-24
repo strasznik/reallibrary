@@ -59,9 +59,9 @@ def test_a_view_keeps_the_layout_and_the_checked_filters(libs):  # noqa: F811
                               "status": "unread", "language": "en"}
     listed = client.get("/api/saved-views", params={"library_id": lib}, headers=H).json()
     assert [v["name"] for v in listed] == ["Night Owl · TPB"]
-    # the series layout keeps no language (the Series layout has no such filter) and takes its own sorts
+    # the series layout filters by language too and takes its own sorts
     res = _save(client, lib, "Series", view="series", sort="year_asc", language="en", format="omnibus")
-    assert res.json()["params"] == {"view": "series", "sort": "year_asc", "format": "omnibus"}
+    assert res.json()["params"] == {"view": "series", "sort": "year_asc", "format": "omnibus", "language": "en"}
 
 
 def test_wrong_values_are_refused(libs):  # noqa: F811

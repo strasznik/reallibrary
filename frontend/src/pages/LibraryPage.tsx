@@ -227,6 +227,8 @@ function ComicLibraryPage() {
   if (shelf && isBooks) filterQs.set("shelf", shelf);
   if (universe && isBooks) filterQs.set("universe", universe);
   if (format) filterQs.set("format", format); // 0.58: the series view filters by format too
+  if (tag) filterQs.set("tag", tag); // the cards of series and titles then count the comics of that tag and language
+  if (language) filterQs.set("language", language);
 
   const titlesQuery = useQuery({
     queryKey: ["series", "titles", filterQs.toString()],
@@ -258,9 +260,6 @@ function ComicLibraryPage() {
   });
 
   const comicQs = new URLSearchParams(filterQs);
-  if (format) comicQs.set("format", format);
-  if (tag) comicQs.set("tag", tag);
-  if (language) comicQs.set("language", language);
   for (const [k] of AI_FILTERS) if (aiFilters[k]) comicQs.set(k, aiFilters[k]);
   const comicsQuery = useInfiniteQuery({
     queryKey: ["comics", comicQs.toString()],
@@ -355,6 +354,8 @@ function ComicLibraryPage() {
         series_ids: pickedSeries.map((s) => s.id),
         completed,
         ...(format ? { format } : {}),
+        ...(tag ? { tag } : {}),
+        ...(language ? { language } : {}),
       });
       count = res.count;
     });
@@ -364,12 +365,13 @@ function ComicLibraryPage() {
     qc.invalidateQueries();
     select.stop();
   };
-  const seriesPreset = selectionPreset(pickedSeries.map((s) => ({ id: s.id, comics: s.count, library_id: s.library_id })));
+  const markHint = tag || language ? t("Only the comics that the filters show") : format ? t("Only their comics of the chosen format") : undefined;
+  const seriesPreset = selectionPreset(pickedSeries.map((s) => ({ id: s.id, comics: s.count_all ?? s.count, library_id: s.library_id })));
   const mergeRows: MergeTarget[] = pickedSeries.map((s) => ({
     id: s.id,
     name: s.name,
     year: s.year,
-    comics: s.count,
+    comics: s.count_all ?? s.count, // merging takes whole series, whatever the filters show of them
     authors: s.writers?.slice(0, 2),
     authors_all: s.writers,
     key: "",
@@ -525,7 +527,7 @@ function ComicLibraryPage() {
             <TextSearch size={16} /> {t("Search inside books")}
           </Link>
         )}
-        {view === "comics" && (
+        {view !== "publishers" && (
           <select value={language} onChange={(e) => set({ language: e.target.value })} aria-label={t("Language")}>
             <option value="">{t("Any language")}</option>
             {LANGUAGES.map(([code, label]) => (
@@ -603,7 +605,7 @@ function ComicLibraryPage() {
           </button>
         </p>
       )}
-      {(title || publisherName || tag || (view === "comics" && anyAiFilter)) && (
+      {(title || publisherName || (tag && view !== "publishers") || (view === "comics" && anyAiFilter)) && (
         <div className="chips">
           {view === "comics" &&
             AI_FILTERS.filter(([k]) => aiFilters[k]).map(([k, label]) => (
@@ -619,7 +621,7 @@ function ComicLibraryPage() {
               {t("Publisher")}: {publisherName} <X size={12} />
             </button>
           )}
-          {tag && (
+          {tag && view !== "publishers" && (
             <button className="chip active" onClick={() => set({ tag: null })}>
               {t("Tag")}: {tag} <X size={12} />
             </button>
@@ -694,11 +696,11 @@ function ComicLibraryPage() {
         <div className="bulk-bar" role="toolbar" aria-label={t("Selected series")}>
           <span className="strong">{t("{n} selected", { n: pickedSeries.length })}</span>
           <button className="btn btn-small" disabled={!pickedSeries.length || markingSeries} onClick={() => markSeries(true)}
-            title={format ? t("Only their comics of the chosen format") : undefined}>
+            title={markHint}>
             <CircleCheck size={14} /> {format ? t("Mark this format as read") : t("Mark as read")}
           </button>
           <button className="btn btn-small" disabled={!pickedSeries.length || markingSeries} onClick={() => markSeries(false)}
-            title={format ? t("Only their comics of the chosen format") : undefined}>
+            title={markHint}>
             <Circle size={14} /> {format ? t("Mark this format as unread") : t("Mark as unread")}
           </button>
           <BulkListButtons kind="series" ids={pickedSeries.map((s) => s.id)} disabled={markingSeries} onDone={select.stop} />

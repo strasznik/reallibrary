@@ -101,7 +101,8 @@ def test_series_list_equals_the_old_implementation(made):
     cases += [{"library_id": lib_ids[0], "status": st} for st in ("unread", "reading", "read")]
     cases += [{"library_id": lib_ids[0], "format": "omnibus,story_arc", "status": st} for st in ("unread", "read")]
     cases += [{"format": "tpb"}, {"q": "twin"}, {"q": "rel manga"}, {"publisher_id": 0},
-              {"publisher_id": pub_id, "sort": "added_desc"}]
+              {"publisher_id": pub_id, "sort": "added_desc"}, {"language": "pl", "status": "unread"},
+              {"language": "unknown", "format": "tpb", "status": "read"}, {"tag": "Rel Twin"}]
     compared = 0
     for user_id in user_ids:
         for case in cases:

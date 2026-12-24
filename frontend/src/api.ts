@@ -610,6 +610,8 @@ export interface SeriesSummary {
   end_year?: number | null;
   ongoing?: boolean;
   count: number;
+  /** all its comics, when a tag or language filter narrows what the card counts */
+  count_all?: number;
   /** specials among them (a magazine's card: "12 issues, 3 specials") */
   special_count?: number;
   read_count: number;

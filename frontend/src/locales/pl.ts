@@ -283,6 +283,7 @@ export const pl: Record<string, string> = {
   "Tick several series to merge them or mark them as read": "Zaznacz kilka serii, by je połączyć albo oznaczyć jako przeczytane",
   "Tick several series to mark them as read": "Zaznacz kilka serii, by oznaczyć je jako przeczytane",
   "Only their comics of the chosen format": "Tylko ich komiksy w wybranym formacie",
+  "Only the comics that the filters show": "Tylko komiksy, które pokazują filtry",
   "Mark this format as read": "Oznacz ten format jako przeczytany",
   "Mark this format as unread": "Oznacz ten format jako nieprzeczytany",
   "Mark as read": "Oznacz jako przeczytane",
