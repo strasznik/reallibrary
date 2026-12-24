@@ -209,8 +209,10 @@ def _odd(book: _Book, file: Comic) -> str | None:
     from .dump_book_frames import name_info, same_name
 
     own = tuple(name_info(name) for name in _names_of(file))
-    place = replace(place_of(file), names=own)
-    if place.volume is not None and other_volume(place, place_of(book.main)):
+    place, main = replace(place_of(file), names=own), place_of(book.main)
+    # next to a book without a number only the file's name can say that it is a volume of it
+    if place.volume is not None and (main.volume is not None or any(n.volume is not None for n in own)) \
+            and other_volume(place, main):
         return VOLUME
     alone, rest = _book(file), _book(book.main, [f for f in book.files[1:] if f is not file])
     if alone.isbns & rest.isbns or alone.names & rest.names \

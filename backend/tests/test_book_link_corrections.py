@@ -132,6 +132,17 @@ def test_a_file_that_is_another_book(shelf, came, title, author, cols, reason):
         [(file.id, {"part_of": _said(main)}, {"part_of": None}, reason)] if reason else [])
 
 
+@pytest.mark.parametrize("came, cols, reason", [
+    ("Night Lamp - Tom II.mobi", {}, links.VOLUME),
+    ("Zorvo Saga 3 - Night Lamp.mobi", {"number": "3"}, None),  # the book just does not say its number
+    ("Zorvo Saga 3 - Night Lamp.mobi", {}, None),
+])
+def test_a_volume_next_to_a_book_without_a_number(shelf, came, cols, reason):
+    main = shelf.put("Night Lamp.epub", "Night Lamp")
+    shelf.put("Night Lamp.mobi", "Night Lamp", of=main, original_name=came, **cols)
+    assert [f.reason for f in shelf.found("book_apart")] == ([reason] if reason else [])
+
+
 def test_a_file_that_is_another_book_of_the_library(shelf):
     one = shelf.put(f"{LAMP}.epub", "Night Lamp", cycle="Zorvo Saga", number="1")
     two = shelf.put("Zorvo Saga 02 - Glass Harbour.epub", "Glass Harbour", cycle="Zorvo Saga", number="2")
