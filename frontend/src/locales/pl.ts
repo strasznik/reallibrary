@@ -5886,7 +5886,10 @@ export const pl: Record<string, string> = {
   "Merged into their universe": "Scalone w swoje uniwersum",
   "Added from series names": "Dodane z nazw serii",
   "Removed: no universe": "Usunięte: bez uniwersum",
-  "Removed: markers, issue and scan names, editions": "Usunięte: znaczniki, nazwy zeszytów i skanów, wydania",
+  "Removed: markers, issue and scan names, editions, a book's own title or author":
+    "Usunięte: znaczniki, nazwy zeszytów i skanów, wydania, własny tytuł lub autor książki",
+  "Genres written in two ways: one spelling": "Gatunki pisane na dwa sposoby: jedna pisownia",
+  "one genre under several names": "jeden gatunek pod kilkoma nazwami",
   "Moved to the genres: book subjects": "Przeniesione do gatunków: tematy książek",
   "Kept: book subjects": "Zostają: tematy książek",
   "Kept: written by you": "Zostają: wpisane przez Ciebie",
@@ -5909,6 +5912,9 @@ export const pl: Record<string, string> = {
   "Show all ({n})": "Pokaż wszystkie ({n})",
   "Names the shared list of universes does not know. Tick the ones that are a universe or a franchise for you: they stay as your tags, spelled like their series.": "Nazwy, których nie zna wspólna lista uniwersów. Zaznacz te, które są dla Ciebie uniwersum albo marką: zostaną jako Twoje tagi, zapisane jak ich seria.",
   "Kept as your tags: {n}": "Zachowane jako Twoje tagi: {n}",
+  "; {a} genres joined that differed only in case": "; połączone gatunki różniące się tylko wielkością liter: {a}",
+  "; {a} genres under several names wait in Admin → Updates":
+    "; gatunki pod kilkoma nazwami do potwierdzenia w Admin → Uzupełnienia: {a}",
   "Tag cleanup taken back ({a} comics)": "Porządki w tagach cofnięte (komiksy: {a})",
   // 1.4: an EPUB copy of a book's PDF (components/EpubCopy.tsx, services/pdf_epub.py)
   "Make an EPUB copy": "Zrób kopię w EPUB",

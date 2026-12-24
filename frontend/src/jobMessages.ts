@@ -83,6 +83,8 @@ export const JOB_MESSAGE_PATTERNS = [
   "split applied", // series_run_check
   "Tags deleted: {a} ({b} comics changed)", // tag_cleanup_apply
   "Tags tidied: {a} merged into universes, {b} kept as your tags, {c} removed from comics, {d} over the limit trimmed, {e} universe tags added, {f} moved to the genres, {g} suggestions dismissed ({h} comics)", // tag_universe_cleanup
+  "; {a} genres joined that differed only in case", // tag_universe_cleanup
+  "; {a} genres under several names wait in Admin → Updates", // tag_universe_cleanup
   "Tag cleanup taken back ({a} comics)", // tag_universe_undo
   "; the AI step for {a} editions follows (job {b})", // coverage_recalc
   "applied to {a} file(s)", // dump_frame_ai

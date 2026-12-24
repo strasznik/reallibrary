@@ -552,14 +552,16 @@ def run_cleanup(db: Session, ctx, provider: str | None, lang: str | None) -> str
     """The ``tag_cleanup`` job: one AI call per batch (provider chain with fallback, usage recorded), proposals
     committed per batch; no comic changes."""
     from .. import settings_store
+    from . import genre_names
     from .ai import AIError, ProviderChain
 
+    found = genre_names.propose(db)  # the ones the app knows itself: several names of one genre
     parts = batches(db)
     db.commit()
     chain = ProviderChain(settings_store.provider_chain(db, provider, lang))
     batch_id = f"job-{getattr(ctx, 'job_id', '')}"
     taken = pending_keys(db)
-    found = failed = 0
+    failed = 0
     ctx.update(total=len(parts), progress=0)
     for i, (kind, part) in enumerate(parts):
         ctx.update(progress=i, message=f"{part[0][0]} … {part[-1][0]}")

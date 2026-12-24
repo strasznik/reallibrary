@@ -8,8 +8,9 @@ made before that rule carries many other user tags (kind "tag"): slugs of every 
 * merge: it names universes of the shared list in another spelling ("amazing-spider-man" -> "Spider-Man"; a name of
   two universes -> the first, the others added to its comics): ``tag_merge.merge(kind="tag", new_aliases=False)``, so
   each is a "Recent merges" row with its own Undo;
-* remove: it names no universe: a tool's marker, an issue or scan slug, a collected edition (``tag_filter.junk_reason``,
-  reason "junk") or any other name (reason "other"). It leaves the comics and the tag goes; it is not put on the
+* remove: it names no universe: a tool's marker, an issue or scan slug, a collected edition (``tag_filter.junk_reason``),
+  a slug older versions made of a book's own title or author (``_own_title``; all of reason "junk") or any other name
+  (reason "other"). It leaves the comics and the tag goes; it is not put on the
   ignored list (automatic sources bring universes only since 1.3);
 * keep: a universe already written as this install writes it ("ok"); the user's own ("owner": the target of a merge
   the user made, or a name written with capitals outside Books libraries, which only a person or another tool's
@@ -18,6 +19,10 @@ made before that rule carries many other user tags (kind "tag"): slugs of every 
   library, e.g. "Fantasy" from the book AI; moved to the genres with ``books_to_genre``, on by default, a change of
   kind, nothing lost); a name the rules would remove but the user decided to keep on every comic it is on ("user",
   below);
+* genres: spellings of one genre that differ only in case ("travel", "Travel"), the moved subjects included, become
+  one (``Plan.genres``; the spelling is ``genre_names.best_spelling``'s; a genre on an item whose genres the user
+  edited stays). Several names of one genre, English and Polish ones too, are only proposed (``genre_names.propose``),
+  the user merges them;
 * names merged before (the alias list): with ``owner_too`` a kept tag that spells a universe is read as that universe
   too, so a default tag of a merged name is the tag the same run makes and a second run finds nothing left to do;
 * rename: a name to remove the user ticked to keep as a tag (``Options.keep``: a universe the shared list does not
@@ -39,7 +44,7 @@ tag any more are dismissed.
 logged (``TagCleanupRun`` + ``TagCleanupChange``, the merges as ``TagMerge``), the sidecars of the changed comics are
 rewritten after the commits (ComicInfo.xml inside the archives is not: the files keep their own metadata), and
 ``undo`` (job ``tag_universe_undo``) takes one run back. Characters, teams, places, story arcs, concepts and genres
-from ComicVine and ComicInfo.xml are details, not tags: never touched here.
+from ComicVine and ComicInfo.xml are details, not tags: never touched here, but for the case of the genres.
 """
 
 from __future__ import annotations
@@ -49,7 +54,7 @@ import logging
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, insert, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -62,6 +67,7 @@ from ..models import (
     TagCleanupChange,
     TagCleanupRun,
     TagMerge,
+    TagMergeEntry,
     TagSuggestion,
     comic_tags,
     utcnow,
@@ -121,12 +127,13 @@ class Plan:
     after_names: dict[int, set[str]] = field(default_factory=dict)  # ... after the plan
     trims: list[tuple[int, str]] = field(default_factory=list)  # (comic id, tag name) over the limit, removed
     over_limit: dict = field(default_factory=dict)  # comics with more automatic tags than the limit, before / after
+    genres: list[Decision] = field(default_factory=list)  # genres re-spelled like another one of the same name
     aliases: dict[str, str] = field(default_factory=dict)  # merged names whose kept tag becomes a universe of the list
 
 
-def _locked(raw: str | None) -> bool:
+def _locked(raw: str | None, fields: tuple[str, ...] = LOCKS) -> bool:
     try:
-        return bool(set(json.loads(raw or "[]")) & set(LOCKS))
+        return bool(set(json.loads(raw or "[]")) & set(fields))
     except ValueError:
         return False
 
@@ -147,6 +154,53 @@ def proper_name(name: str, series_names: dict[str, str]) -> str:
     if own_tag_name(name):
         return name
     return series_names.get(fold(name)) or title_case(name)
+
+
+def _own_title(db: Session, name: str, comic_ids: list[int]) -> bool:
+    """A slug of several words that only repeats the title, the series, the file name or the author of every book that
+    carries it ("example-anna", "the-example-book"): older versions made such tags. A genre of the shared table
+    ("self-help") is one also when a book is called so."""
+    from .genre_names import known
+    from .tag_filter import is_slug, words
+
+    parts = set(words(name))
+    if len(parts) < 2 or not is_slug(name) or known(name):
+        return False
+    return all(parts <= set(words(" ".join(text for text in row if text))) for row in db.execute(
+        select(Comic.title, Comic.series_name, Comic.file_name, Comic.original_name, Comic.creators_json)
+        .where(Comic.id.in_(comic_ids))))
+
+
+def _genre_plan(db: Session, moved: list[Decision], comics: dict) -> list[Decision]:
+    """The genres that differ from another one only in case, with the spelling to keep (``genre_names.best_spelling``).
+    A genre on an item whose genres the user edited stays as it is. ``moved``: the subjects that become genres; their
+    target is set here."""
+    from .genre_names import GENRE, best_spelling
+    from .tags import tag_key
+
+    links: dict[int, list[int]] = defaultdict(list)
+    for tag_id, comic_id in db.execute(select(comic_tags.c.tag_id, comic_tags.c.comic_id).join(
+            Tag, Tag.id == comic_tags.c.tag_id).where(Tag.kind == GENRE)):
+        links[tag_id].append(comic_id)
+    names = {i: name for i, name in db.execute(select(Tag.id, Tag.name).where(Tag.kind == GENRE)) if i in links}
+    spellings: dict[str, Counter] = defaultdict(Counter)
+    locked: set[int] = set()  # genres on an item whose genres the user edited
+    for tag_id, name in names.items():
+        spellings[tag_key(name)][name] += len(links[tag_id])
+        if any(i in comics and _locked(comics[i].locked_fields_json, (GENRE + "s",)) for i in links[tag_id]):
+            locked.add(tag_id)
+    for d in moved:
+        spellings[tag_key(d.name)][d.name] += len(d.links)
+
+    best = {key: best_spelling(rows.items()) for key, rows in spellings.items()}
+    out = []
+    for d in moved:
+        d.targets = [best[tag_key(d.name)]]
+    for tag_id, name in names.items():
+        if (target := best[tag_key(name)]) != name and tag_id not in locked:
+            shown = sum(1 for i in links[tag_id] if i in comics and not comics[i].missing)
+            out.append(Decision(tag_id, name, "merge", "case", [target], shown, links[tag_id]))
+    return out
 
 
 def _universe_aliases(table: dict[str, str], ignored: set[str]) -> dict[str, str]:
@@ -195,7 +249,10 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
         per_comic[comic_id].append(tag_id)
         if source != AUTO:
             manual.add((comic_id, tag_id))
-    owner_targets = {tag_key(m.target) for m in db.scalars(select(TagMerge).where(TagMerge.undone_at.is_(None)))
+    about_tags = or_(TagMerge.target_kind == "tag", TagMerge.id.in_(select(TagMergeEntry.merge_id).where(
+        TagMergeEntry.kind == "tag")))  # a merge of genres or characters says nothing about a tag of that name
+    owner_targets = {tag_key(m.target) for m in db.scalars(select(TagMerge).where(TagMerge.undone_at.is_(None),
+                                                                                  about_tags))
                      if not (m.by or "").startswith(APP_MERGES)}
     accepted = {(s.comic_id, s.tag_key) for s in db.scalars(
         select(TagSuggestion).where(TagSuggestion.status == "accepted"))}
@@ -232,6 +289,8 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
             d.action, d.reason = "remove", "junk"
         elif owner:
             d.action, d.reason = "keep", "owner"
+        elif books_only and _own_title(db, tag.name, ids):
+            d.action, d.reason = "remove", "junk"
         elif books_only:
             d.action, d.reason = ("genre" if options.books_to_genre else "keep"), "book_subject"
         else:
@@ -336,7 +395,7 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     before_names = shown({i: {tags[t].name for t in ids} for i, ids in per_comic.items()})
     after_names = shown(after)
     return Plan(options, decisions, adds, suggestions, counts(before_names), counts(after_names), before_names,
-                after_names, trims, over, moved)
+                after_names, trims, over, _genre_plan(db, [d for d in decisions if d.action == "genre"], comics), moved)
 
 
 def preview(db: Session, options: Options | None = None, top: int = TOP) -> dict:
@@ -376,6 +435,9 @@ def preview(db: Session, options: Options | None = None, top: int = TOP) -> dict
         "books": {**total("genre:book_subject" if plan.options.books_to_genre else "keep:book_subject"),
                   "rows": rows("genre:book_subject" if plan.options.books_to_genre else "keep:book_subject"),
                   "to_genre": plan.options.books_to_genre},
+        "genres": {"tags": len(plan.genres), "comics": sum(d.comics for d in plan.genres),
+                   "rows": [{"name": d.name, "targets": d.targets, "comics": d.comics}
+                            for d in sorted(plan.genres, key=lambda d: (-d.comics, d.name.casefold()))[:top]]},
         "kept_on_comics": sum(len(d.kept_on) for d in plan.decisions),
         "add": {"links": len(plan.adds), "comics": len({i for i, _ in plan.adds}),
                 "rows": [{"name": n, "comics": c} for n, c in added.most_common(top)]},
@@ -454,7 +516,7 @@ def run(db: Session, ctx, params: dict) -> str:
     """The job: the plan made now, done step by step (merges, removals, moves to the genres, default tags, suggestions),
     committed in chunks under the Dump lock, logged for ``undo``; then the sidecars of the changed comics."""
     from .. import locks
-    from . import tag_merge
+    from . import genre_names, tag_merge
     from .tag_links import AUTO, MANUAL
 
     options = Options.from_raw(params)
@@ -520,9 +582,9 @@ def run(db: Session, ctx, params: dict) -> str:
                     change("removed", comic_id, "tag", d.name, source=source)
                     counts["removed" if action == "remove" else "to_genre"] += 1
                     if action == "genre":
-                        genre = _tag(db, "genre", d.name)
+                        genre = _tag(db, "genre", d.targets[0])
                         if _link(db, comic_id, genre.id):
-                            change("added", comic_id, "genre", d.name)
+                            change("added", comic_id, "genre", d.targets[0])
                 _drop_unused(db, [d.tag_id for d, _ in part])
                 db.commit()
             ctx.update(progress=min(len(work), (n + 1) * CHUNK))
@@ -551,6 +613,26 @@ def run(db: Session, ctx, params: dict) -> str:
             db.commit()
         ctx.update(progress=min(len(plan.adds), (n + 1) * CHUNK))
 
+    ctx.update(total=len(plan.genres), progress=0, message="Joining genres that differ only in case")
+    for i, d in enumerate(plan.genres):
+        with locks.background_hold():
+            try:
+                out = tag_merge.merge(db, d.targets[0], [d.name], by=params.get("by"), kind="genre", new_aliases=False,
+                                      sidecars_now=False)
+            except ValueError as exc:
+                db.rollback()
+                ctx.fail_item(d.name, str(exc))
+                continue
+            merge_ids.append(out["merge_id"])
+            run_row.merge_ids_json = json.dumps(merge_ids)
+            changed.update(out["comic_ids"])
+            counts["genres"] += 1
+            db.commit()
+        ctx.update(progress=i + 1)
+    if pairs := genre_names.propose(db):  # several names of one genre: the user merges them
+        counts["genre_pairs"] = pairs
+    db.commit()
+
     if plan.suggestions:
         with locks.background_hold():
             for sug in db.scalars(select(TagSuggestion).where(TagSuggestion.id.in_(plan.suggestions),
@@ -571,7 +653,10 @@ def run(db: Session, ctx, params: dict) -> str:
             f"{counts['removed']} removed from comics, {counts['trimmed']} over the limit trimmed, "
             f"{counts['added']} universe tags added, "
             f"{counts['to_genre']} moved to the genres, {counts['dismissed']} suggestions dismissed "
-            f"({len(changed)} comics)")
+            f"({len(changed)} comics)"
+            + (f"; {counts['genres']} genres joined that differed only in case" if counts["genres"] else "")
+            + (f"; {counts['genre_pairs']} genres under several names wait in Admin → Updates"
+               if counts["genre_pairs"] else ""))
 
 
 def undo(db: Session, ctx, params: dict) -> str:

@@ -83,6 +83,7 @@ def _broken(tmp_path: Path, name: str, content: str) -> Path:
     ("tag_markers", json.dumps({"_about": "x", "items": ["A", "a"]}), "twice"),
     ("scan_words", json.dumps({"_about": "x", "items": ["ok", 3]}), "entry 2"),
     ("edition_words", json.dumps({"_about": "x", "collection": ["omnibus"]}), "'behind' must be a list"),
+    ("genre_names", json.dumps({"_about": "x", "genres": [{"en": ["History"]}]}), "needs its names in each language"),
     ("source_tags", json.dumps({"_about": "x", "groups": [], "sites": [], "editions": [],
                                 "patterns": [{"regex": "(", "meaning": "m"}]}), "regular expression"),
     ("source_tags", json.dumps({"_about": "x", "groups": []}), "'patterns' is missing"),

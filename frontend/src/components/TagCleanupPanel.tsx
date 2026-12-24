@@ -142,7 +142,10 @@ export default function TagCleanupPanel() {
                 </div>
                 {(p.kind !== "tag" || p.notes) && (
                   <p className="muted small">
-                    {[p.kind !== "tag" && t(TAG_KIND_LABELS[p.kind] ?? p.kind), p.notes].filter(Boolean).join(" · ")}
+                    {[
+                      p.kind !== "tag" && t(TAG_KIND_LABELS[p.kind] ?? p.kind),
+                      p.source === "genre-names" ? t("one genre under several names") : p.notes,
+                    ].filter(Boolean).join(" · ")}
                   </p>
                 )}
                 <div className="row gap-s wrap">

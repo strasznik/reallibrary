@@ -40,7 +40,8 @@ class Spec:
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
     # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
-    # (magazine_titles: titles with a flag, codes, publishers), "editions" (edition_words: two sets of words)
+    # (magazine_titles: titles with a flag, codes, publishers), "editions" (edition_words: two sets of words),
+    # "genres" (genre_names: the names of one genre per language)
     shape: str = "words"
 
 
@@ -64,6 +65,8 @@ SPECS: dict[str, Spec] = {
     "universe_tags": Spec("universe_tags.json", None, "keep", "universes"),
     # lines of thick paperbacks (services/formats.py ``collection_line``)
     "collection_lines": Spec("collection_lines.json", None, "lower"),
+    # the English and Polish names of genres (services/genre_names.py)
+    "genre_names": Spec("genre_names.json", None, "keep", "genres"),
     # words of an edition (services/tag_filter.py, services/universe_tags.py)
     "edition_words": Spec("edition_words.json", None, "lower", "editions"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
@@ -123,6 +126,13 @@ def _parse(spec: Spec, data) -> object:
         return {key: frozenset(_strings(spec, data.get(key), key)) for key in EDITION_KEYS}
     if spec.shape == "magazines":
         return _magazines(spec, data)
+    if spec.shape == "genres":
+        from .genre_names import TableError, parse
+
+        try:
+            return parse(data.get("genres"))
+        except TableError as exc:
+            raise _problem(spec, str(exc)) from None
     if spec.shape == "universes":
         from .universe_tags import ListError, parse
 

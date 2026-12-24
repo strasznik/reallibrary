@@ -152,6 +152,7 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
     before = set(existing)
     listed: list[Tag] = []  # the tags (kind "tag") the list names, also ones the item carries already
     have = {(t.kind, tag_key(t.name)) for t in existing.values()}
+    from .genre_names import spelling as genre_spelling
     from .tag_filter import junk_reason
     from .universe_tags import find as universe_find
 
@@ -192,6 +193,10 @@ def set_tags(db: Session, comic: Comic, tags: dict[str, list[str]], *, replace: 
                         listed += [t for t in existing.values() if t.kind == "tag" and tag_key(t.name) == tag_key(alias)]
                     continue  # the comic carries the merged tag already (a character of that name is no tag)
                 name, cv_id = alias, None
+            if kind == "genre" and not manual and not curated and name and (kind, name) not in existing:
+                plain = split_cv_id(name)[0]
+                if (written := genre_spelling(db, plain)) != plain:
+                    name = written  # "fantasy" where the library writes "Fantasy"
             if name and name.strip() and (kind, split_cv_id(name)[0]) not in existing:
                 tag = get_or_create_tag(db, kind, name, cv_id)
                 existing[(kind, tag.name)] = tag

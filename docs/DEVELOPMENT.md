@@ -158,6 +158,10 @@ that ordinary series names use.
 an edition, `behind` ("Classic", "Master") says so only after a name. A plain-word universe is read in front of both
 ("Invincible Compendium"). Leave out words that also belong to names.
 
+`genre_names.json` holds the English and Polish names of one genre per entry, the main name of each language first (the
+starter genres use the same names: a test ties them together). A library that uses several names of an entry gets them
+as a merge to confirm. Only names that mean the same: "Crime" and "Kryminał", not "Crime" and "Thriller".
+
 ### Magazine titles
 
 `magazine_titles.json` holds the periodicals the Dump knows (`services/magazines.py`). A title there needs an issue
@@ -306,7 +310,10 @@ an undone "Tidy tags" run is not redone by a scan.
 **A book's themes are genres.** The AI's themes and the catalogues' subjects (`book_types.add_ai_tags`,
 `isbn_lookup.subject_tags`) are tags of kind `genre`, edited in the item editor (lock `genres`: no automatic source
 adds or replaces genres then). A book counts as having its themes when it has a genre or (an older book, not tidied
-yet) a tag naming no universe (`book_types.has_themes`), so it is not asked again.
+yet) a tag naming no universe (`book_types.has_themes`), so it is not asked again. An automatic genre takes the
+spelling the library uses already ("fantasy" -> "Fantasy", `genre_names.spelling`); "Tidy tags" joins genres that differ
+only in case, but for those of an item whose genres the user edited, and offers several names of one genre ("History",
+"Historia") as merges. The user confirms those.
 
 ## Product rules
 
