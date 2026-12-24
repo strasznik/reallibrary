@@ -27,6 +27,7 @@ import { comicTitle, cx } from "../util";
 import { t } from "../i18n";
 import * as offline from "../offline";
 import { resumes } from "../placeKeeper";
+import { Settle } from "../settle";
 import { UserScroll, watchUserScroll } from "../userScroll";
 
 type Mode = "single" | "double" | "vertical";
@@ -300,11 +301,36 @@ export default function Reader() {
   );
   const turnTo = useCallback(
     (n: number) => {
+      setAim(null);
       moved();
       showPage(n);
+      if (mode !== "vertical") return;
+      vScrollTo(n);
+      keeper.at({ page: n });
     },
-    [moved, showPage],
+    [moved, showPage, mode, keeper],
   );
+  // The page the slider, or an arrow key held down in a PDF, points at while it moves. The pages passed are not shown:
+  // the server draws a PDF's pages one after another, and the one the user stops at would come last.
+  const [aim, setAim] = useState<number | null>(null);
+  const turnLatest = useRef(turnTo);
+  turnLatest.current = turnTo;
+  const settle = useMemo(() => new Settle<number>((n) => turnLatest.current(n), 150), []);
+  const aimAt = (n: number) => {
+    setAim(n);
+    settle.at(n);
+  };
+  useEffect(() => {
+    setAim(null);
+    return () => settle.drop();
+  }, [comicId, settle]);
+  /** one step of a key; false: an ordinary turn of the page */
+  const aimOn = (delta: 1 | -1, held: boolean) => {
+    if (aim === null && !(held && comic?.file_ext === ".pdf" && !local)) return false;
+    const to = spreads[spreads.findIndex((s) => s.includes(aim ?? page ?? 0)) + delta];
+    if (to) aimAt(to[0]);
+    return true;
+  };
   const go = useCallback(
     (delta: 1 | -1) => {
       if (page === null) return;
@@ -343,15 +369,18 @@ export default function Reader() {
     }
   }, [local, page, mode, wantLocal]);
 
-  // preload neighbours
+  // preload neighbours, once the reader stays on a page: those of the pages leafed through are not needed
   useEffect(() => {
     if (!comic || mode === "vertical" || local) return;
-    for (const s of [spreads[spreadIndex + 1], spreads[spreadIndex + 2], spreads[spreadIndex - 1]]) {
-      for (const n of s ?? []) {
-        const img = new Image();
-        img.src = pageUrl(comic, n, renderWidth);
+    const timer = setTimeout(() => {
+      for (const s of [spreads[spreadIndex + 1], spreads[spreadIndex + 2], spreads[spreadIndex - 1]]) {
+        for (const n of s ?? []) {
+          const img = new Image();
+          img.src = pageUrl(comic, n, renderWidth);
+        }
       }
-    }
+    }, 250);
+    return () => clearTimeout(timer);
   }, [comic, spreads, spreadIndex, mode, local]);
 
   // --- zoom / pan geometry -----------------------------------------------------------
@@ -637,21 +666,21 @@ export default function Reader() {
       if (mode === "vertical" && ["ArrowUp", "ArrowDown", " ", "PageUp", "PageDown"].includes(e.key)) return;
       switch (e.key) {
         case "ArrowRight":
-          right();
+          if (!aimOn(dir === "rtl" ? -1 : 1, e.repeat)) right();
           break;
         case "ArrowLeft":
-          left();
+          if (!aimOn(dir === "rtl" ? 1 : -1, e.repeat)) left();
           break;
         case " ":
         case "PageDown":
         case "ArrowDown":
           e.preventDefault();
-          next();
+          if (!aimOn(1, e.repeat)) next();
           break;
         case "PageUp":
         case "ArrowUp":
           e.preventDefault();
-          prev();
+          if (!aimOn(-1, e.repeat)) prev();
           break;
         case "Home":
           turnTo(0);
@@ -823,7 +852,7 @@ export default function Reader() {
   }
 
   const shown = dir === "rtl" ? [...current].reverse() : current;
-  const pageLabel = current.length > 1 ? `${Math.min(...current) + 1}–${Math.max(...current) + 1}` : `${page + 1}`;
+  const pageLabel = aim !== null ? `${aim + 1}` : current.length > 1 ? `${Math.min(...current) + 1}–${Math.max(...current) + 1}` : `${page + 1}`;
   const nextModes: Record<Mode, Mode> = { single: "double", double: "vertical", vertical: "single" };
   const nextFits: Record<Fit, Fit> = { screen: "width", width: "original", original: "screen" };
   const ModeIcon = mode === "single" ? RectangleVertical : mode === "double" ? Columns2 : GalleryVertical;
@@ -969,9 +998,9 @@ export default function Reader() {
             type="range"
             min={0}
             max={count - 1}
-            value={page}
+            value={aim ?? page}
             dir={dir}
-            onChange={(e) => turnTo(Number(e.target.value))}
+            onChange={(e) => aimAt(Number(e.target.value))}
             aria-label={t("Page")}
           />
           <span className="small mono">{count}</span>
