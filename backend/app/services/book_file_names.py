@@ -236,13 +236,14 @@ def held(path: Path, db: Session | None) -> bool:
 def free_name(folder: Path, wanted: str, taken: set[str], own: str | None, db: Session | None = None) -> str:
     """``wanted``, or "<stem> (n)<ext>" when another file holds it (``taken``: paths the plan already gives; with
     ``db`` also what ``safe_move.move_file`` would skip: files on disk, missing rows, trash items, variant covers);
-    the file's own current path counts as free. A file already named "<wanted stem> (n)" in that folder keeps its
-    name while the plain name is held (no "(2)" -> "(3)" -> "(2)" on every run)."""
-    from .safe_move import file_name_limit, fit_name
+    the file's own current path counts as free, also in another spelling on a disk that ignores case. A file already
+    named "<wanted stem> (n)" in that folder keeps its name while the plain name is held (no "(2)" -> "(3)" -> "(2)"
+    on every run)."""
+    from .safe_move import file_name_limit, fit_name, same_entry
 
     def free(name: str) -> bool:
         path = folder / name
-        if str(path) == own:
+        if own is not None and same_entry(own, path):
             return True
         return str(path) not in taken and not held(path, db)
 

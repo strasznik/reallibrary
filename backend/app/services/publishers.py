@@ -272,29 +272,17 @@ def _move_folder(db: Session, comic: Comic, new_top: str, moves: list) -> bool:
         return False
     if len(rel.parts) < 2 or rel.parts[0] == new_top or not src.exists():
         return False
-    if _same_place(Path(comic.library.path, rel.parts[0]), Path(comic.library.path, new_top)):
-        return False  # "MARVEL" and "Marvel" are one folder here (case-insensitive disk): the file stays
+    dest = Path(comic.library.path, new_top, *rel.parts[1:])
+    if safe_move.same_entry(src, dest):  # "MARVEL" and "Marvel" are one folder here (a disk that ignores case): the
+        return False  # file stays; Tidy up spells a folder anew when all its files agree
     before = safe_move.stamp(src)
-    # never over a file that took the name meanwhile
-    dest = safe_move.move_file(src, Path(comic.library.path, new_top, *rel.parts[1:]), db=db)
+    dest = safe_move.move_file(src, dest, db=db)  # never over a file that took the name meanwhile
     safe_move.move_sidecar(src, dest)
     iostats.record("file_move")
     comic.path, comic.file_name = str(dest), dest.name
     moves.append((src, dest, before))
     _remove_empty(src.parent, Path(comic.library.path))
     return True
-
-
-def _same_place(old: Path, new: Path) -> bool:
-    """The two folder names lead to one folder (a case-insensitive disk: macOS, some NAS shares, where
-    "Comics/MARVEL" is "Comics/Marvel"). Moving a file "into" it would only find its own name taken and give it a
-    " (1)" name, so the merge leaves such a file where it is (the publisher is renamed all the same)."""
-    import os
-
-    try:
-        return new.exists() and os.path.samefile(old, new)
-    except OSError:
-        return False
 
 
 def _remove_empty(folder: Path, root: Path) -> None:

@@ -265,7 +265,7 @@ def _replace_file(db: Session, comic: Comic, new_file: Path, reason: str, new_sh
         target = old_path.with_suffix(new_file.suffix.lower())
     else:  # e-books know double extensions: "Title.epub" -> "Title.fb2.zip", not "Title.fb2.zip.epub"
         target = old_path.with_name(file_stem(old_path.name) + file_ext(new_file.name))
-    if target != old_path and target.exists():
+    if target.exists() and not safe_move.same_entry(target, old_path):
         raise ArchiveError(f"A different file already uses that name: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
     # Order matters on network storage: first bring the new file next to the target (the slow,

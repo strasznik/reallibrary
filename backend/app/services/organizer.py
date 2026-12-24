@@ -1900,10 +1900,11 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
 def _path_taken(path: Path, db: Session | None) -> bool:
     """A path is taken when a file is there, or when the database already points a comic or a trash item at it
     (a missing comic keeps its path; a trash item recorded for a file that was already gone holds its slot)."""
-    if path.exists():
-        return True
-    if db is None:
-        return False
+    return path.exists() or db is not None and path_in_database(path, db)
+
+
+def path_in_database(path: Path, db: Session) -> bool:
+    """A comic (a missing one too), a trash item or a variant cover has this path."""
     from ..models import TrashItem, VariantCover
 
     with db.no_autoflush:
@@ -2388,7 +2389,7 @@ def restore_original_name(db: Session, comic: Comic) -> Path:
     original_ext = library_file_ext(comic.library, original)
     dest = src.with_name(original[:len(original) - len(original_ext)] + comic.file_ext)
     if dest != src:
-        if dest.exists():
+        if dest.exists() and not safe_move.same_entry(src, dest):
             raise FileExistsError("A different file already uses the original name")
         try:
             safe_move.move_file(src, dest, db=db, unique=False)  # never over a file that took the name meanwhile

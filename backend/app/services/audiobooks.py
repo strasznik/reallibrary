@@ -1485,7 +1485,10 @@ def _put(src: Path, dest: Path) -> None:
     guard_tree(dest, "move a folder")
     dest.parent.mkdir(parents=True, exist_ok=True)
     if src.is_dir() and not src.is_symlink():
-        _rename_dir(src, dest)
+        if safe_move.same_entry(src, dest):  # another spelling only, on a disk that ignores case
+            safe_move.respell(src, dest)
+        else:
+            _rename_dir(src, dest)
     else:
         safe_move.move_file(src, dest, unique=False)
 
@@ -1618,6 +1621,11 @@ def move_folder(src: Path, dest: Path, *, db: Session | None = None, files: list
     if files is None:
         every = sorted(Path(dirpath, name) for dirpath, _d, names in os.walk(src) for name in names)
         rels = [f.relative_to(src).as_posix() for f in every]
+        if src != dest and safe_move.same_entry(src, dest):  # its own folder is not in the way
+            move = Move(dest, [(src, dest)], files=rels, kind=kind)
+            move.write_journal(audiobook_id)
+            move.run()
+            return move
         for cand in candidates(dest, db, taken):
             if safe_move._renameat2() is not None:
                 move = Move(cand, [(src, cand)], claimed=made, files=rels, kind=kind)

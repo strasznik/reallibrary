@@ -7,16 +7,19 @@ behind: a publisher learned afterwards (comics filed in "Unknown Publisher"), a 
 removes the folders left empty. A book's other formats and attachments go with the book. 0.70: Books libraries by
 author (services/book_folders.py). Book files also get the book's name ("<Title>.<ext>",
 "<Cycle> <NN> - <Title>.<ext>", services/book_file_names.py), logged for an undo; other libraries keep their names.
+On a disk that ignores case a folder that is only spelled otherwise is spelled anew instead (services/folder_case.py).
 """
 
 import logging
 from pathlib import Path
+from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_BOOK, KIND_MAGAZINE, Comic, Library
+from . import folder_case
 
 log = logging.getLogger(__name__)
 
@@ -47,14 +50,52 @@ def _folder_parts(db: Session, comic: Comic, template: str) -> list[str]:
     return [_safe_component(p) for p in folder.split("/") if p.strip()]
 
 
-def plan(db: Session, library_id: int | None = None) -> list[dict]:
-    """Files whose folder is not the template's, or book files whose name is not the book's
-    (services/book_file_names.py): [{comic_id, library, from, to, rename}] (paths relative to the library). Database
-    only. The plan never sends two files to one path: a taken name gets " (n)" here already."""
-    from . import book_file_names
+class _Folders(NamedTuple):
+    of: dict[int, Path]  # comic id -> the folder its file belongs in
+    blind: set[int]  # libraries on a disk that ignores case
+
+
+def _folders(db: Session, libs: dict[int, Library], comics: list[Comic], by_id: dict[int, Comic]) -> _Folders:
+    """Where the template puts every file, spelled the way its disk can hold it."""
     from .book_folders import for_comic
+    from .magazines import folder_parts
 
     template = settings_store.get_setting(db, "folder_template") or "{publisher}/{series}"
+    parts: dict[int, dict[int, tuple[str, ...]]] = {lib_id: {} for lib_id in libs}
+    for c in comics:
+        owner = by_id.get(c.book_id) if c.book_id else c  # a book's other formats follow the book's folder
+        if owner is None:
+            continue
+        lib = libs[c.library_id]
+        # 0.70: a Books library by author ("{author}/{series}", "{author}/{title}"); its other formats and
+        # attachments follow the book's row
+        if lib.kind == KIND_BOOK:
+            found = for_comic(db, owner)
+        elif lib.kind == KIND_MAGAZINE:  # the magazine layout of the Dump accept, never the comic template
+            found = folder_parts(owner)
+        else:
+            found = _folder_parts(db, owner, template)
+        parts[lib.id][c.id] = tuple(found)
+    of: dict[int, Path] = {}
+    blind: set[int] = set()
+    for lib_id, wanted in parts.items():
+        root = Path(libs[lib_id].path)
+        paths = [c.path for c in comics if c.library_id == lib_id]
+        spelled: dict[tuple[str, ...], tuple[str, ...]] = {}
+        if folder_case.ignored_by(paths):
+            blind.add(lib_id)
+            spelled = folder_case.agreed(root, paths, wanted.values())
+        of.update((comic_id, Path(root, *spelled.get(p, p))) for comic_id, p in wanted.items())
+    return _Folders(of, blind)
+
+
+def plan(db: Session, library_id: int | None = None) -> list[dict]:
+    """Files whose folder is not the template's, or book files whose name is not the book's
+    (services/book_file_names.py): [{comic_id, library, from, to, rename}] (paths relative to the library). Reads the
+    database, and the disk only for the names files would get. The plan never sends two files to one path: a taken name
+    gets " (n)" here already."""
+    from . import book_file_names
+
     libs = {lib.id: lib for lib in db.scalars(select(Library).where(Library.is_dump.is_(False),
                                                                     Library.enabled.is_(True)))
             if not lib.in_place}  # an in-place library is never tidied (its files stay where they are)
@@ -72,34 +113,28 @@ def plan(db: Session, library_id: int | None = None) -> list[dict]:
             members.setdefault(c.book_id, []).append(c)
     old_stems = book_file_names.former_stems(
         db, [c.id for c in comics if c.book_id is None and libs[c.library_id].kind == KIND_BOOK]) if book_lib else {}
+    folders = _folders(db, libs, comics, by_id)
+    # every current path (a file moving away too: a swap takes two runs)
+    taken = {lib_id: folder_case.Names((c.path for c in comics if c.library_id == lib_id), fold=lib_id in folders.blind)
+             for lib_id in libs}
     names: dict[int, str] = {}
-    taken = {c.path for c in comics}  # every current path (a file moving away too: a swap takes two runs)
     out = []
     # 0.90: a book's own row first, then its files: they are named after the name the book's file really gets
     # (its " (n)" included), so a second book of one title never splits its formats over two stems
     for c in sorted(comics, key=lambda c: (c.book_id or c.id, c.book_id is not None, c.id)):
-        owner = by_id.get(c.book_id) if c.book_id else c  # a book's other formats follow the book's folder
-        if owner is None:
+        target_dir = folders.of.get(c.id)
+        if target_dir is None:
             continue
         lib = libs[c.library_id]
         main_book = c.book_id is None and lib.kind == KIND_BOOK
-        # 0.70: a Books library by author ("{author}/{series}", "{author}/{title}"); its other formats and
-        # attachments follow the book's row
-        if lib.kind == KIND_BOOK:
-            parts = for_comic(db, owner)
-        elif lib.kind == KIND_MAGAZINE:  # the magazine layout of the Dump accept, never the comic template
-            from .magazines import folder_parts
-
-            parts = folder_parts(owner)
-        else:
-            parts = _folder_parts(db, owner, template)
-        target_dir = Path(lib.path, *parts)
         current = Path(c.path)
         wanted = book_file_names.main_name(c, pending=pending) if main_book else names.get(c.id, current.name)
+        if lib.id in folders.blind and folder_case.composed(wanted) == folder_case.composed(current.name):
+            wanted = current.name  # the same name to this disk: it keeps the Unicode form it has
         name = current.name
         if current.parent != target_dir or wanted != current.name:
             # 0.90: what the move would skip counts here too (a file on disk, a missing row, a trash item)
-            name = book_file_names.free_name(target_dir, wanted, taken, c.path, db)
+            name = book_file_names.free_name(target_dir, wanted, taken[lib.id], c.path, db)
         if main_book:
             names.update(book_file_names.member_names(c, members.get(c.id, []), book_file_names.stem_of(name),
                                                       old_stems=old_stems.get(c.id, ())))
@@ -109,7 +144,7 @@ def plan(db: Session, library_id: int | None = None) -> list[dict]:
             rel_from = current.relative_to(lib.path)
         except ValueError:
             continue
-        taken.add(str(target_dir / name))
+        taken[lib.id].add(str(target_dir / name))
         out.append({"comic_id": c.id, "library": lib.name, "from": str(rel_from),
                     "to": str((target_dir / name).relative_to(lib.path)), "rename": name != current.name})
     out.sort(key=lambda x: (x["library"], x["to"].lower()))
@@ -146,6 +181,8 @@ def apply(db: Session, library_id: int | None = None, progress=None) -> dict:
     stuck: set[int] = set()  # books whose own file did not move: their files wait for the next run
     done: list[tuple[int, str, str]] = []
     renamed_rows: list[Comic] = []
+    blind: dict[int, bool] = {}  # library id -> its disk ignores case
+    spelled: dict[Path, Path] = {}  # its folders looked at in this run (folder_case.spell_way)
     for i, item in enumerate(items):
         if progress:
             progress(i, len(items), item["from"])
@@ -165,6 +202,16 @@ def apply(db: Session, library_id: int | None = None, progress=None) -> dict:
             if not src.exists():
                 stuck.add(comic.id)
                 continue
+            if lib.id not in blind:
+                blind[lib.id] = safe_move.ignores_case(src)
+            if blind[lib.id]:
+                dest = folder_case.spell_way(db, Path(lib.path), dest.parent, spelled) / dest.name
+                src, was = Path(comic.path), Path(lib.path, item["from"])
+                if src == dest:  # only a folder on the way was spelled otherwise (or could not be spelled anew)
+                    moved += src != was
+                    failed += src == was
+                    done.append((comic.id, str(was), str(dest)))
+                    continue
             before = safe_move.stamp(src)
             dest = safe_move.move_file(src, dest, db=db)  # never over a file that took the name meanwhile
             moves.append((src, dest, before))

@@ -46,11 +46,13 @@ _APP_TEMP = re.compile(
 _MOVE_TEMP = re.compile(r"^\.rc-move-[0-9a-f]{12}")
 
 
-_REVIEW = re.compile(r"^\.rc-new-\d+")  # a replace's staged new file (services/replace.py): the user's, never deleted
+# a replace's staged new file (services/replace.py) and a file being given another spelling of its name
+# (safe_move.respell): the user's, never deleted
+_REVIEW = re.compile(r"^\.(rc-new-\d+|rc-name-[0-9a-f]{12}$)")
 
 
 def is_review(name: str) -> bool:
-    """A working file that may be the only copy of a user's file (a replace stopped between its moves): listed in
+    """A working file that may be the only copy of a user's file (a replace or a rename stopped halfway): listed in
     Admin -> Diagnostics as a leftover to review, never removed by the cleanup."""
     return bool(_REVIEW.match(name))
 

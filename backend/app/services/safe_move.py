@@ -14,7 +14,9 @@ the move itself:
   final name the same way; the source goes only once the copy is in place and only while it is still the file that
   was copied (``unchanged``, also asked by a library move): a file somebody wrote to meanwhile stays, its copy goes.
 
-A taken name moves on to "<stem> (n)<ext>" (``unique=True``) or raises FileExistsError (``unique=False``).
+A taken name moves on to "<stem> (n)<ext>" (``unique=True``) or raises FileExistsError (``unique=False``). A name is
+not taken by the file itself: on a disk that ignores upper and lower case (or the Unicode form of a name) "Dc" and "DC"
+are one entry (``same_entry``), and a move to another spelling gives the file its new spelling (``respell``).
 ``move_back`` undoes a move only when the file at the new place is still the one that was moved (``Stamp``),
 and never over a file that took the old place meanwhile.
 """
@@ -26,6 +28,7 @@ import errno
 import logging
 import os
 import shutil
+import stat as stat_mod
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -208,6 +211,62 @@ def candidates(dest: Path, db=None, *, unique: bool = True) -> Iterator[Path]:
             yield candidate
 
 
+def same_entry(a: str | Path, b: str | Path) -> bool:
+    """``a`` and ``b`` are one entry on the disk: the same path, or two spellings of it where the disk ignores upper and
+    lower case or the Unicode form of a name (exFAT, macOS, Windows, many shares), be it the name itself or a folder on
+    the way. The disk answers, not the text. A hard link is another entry of the same file, so is a symlink to it."""
+    a, b = Path(a), Path(b)
+    if a == b:
+        return True
+    try:
+        one, two = os.lstat(a), os.lstat(b)
+        if not one.st_ino or (one.st_dev, one.st_ino, one.st_size, one.st_mtime_ns) != \
+                (two.st_dev, two.st_ino, two.st_size, two.st_mtime_ns):
+            return False
+        if one.st_nlink < 2 or stat_mod.S_ISDIR(one.st_mode):
+            return True
+        # a file with several links: two of them, unless the folder lists one name only
+        return same_entry(a.parent, b.parent) and (a.name == b.name or not {a.name, b.name} <= set(os.listdir(a.parent)))
+    except OSError:
+        return False
+
+
+def ignores_case(path: str | Path) -> bool:
+    """The disk finds this file (or folder) under its name in the other case too."""
+    path = Path(path)
+    other = path.name.swapcase()
+    return other != path.name and same_entry(path, path.with_name(other))
+
+
+RESPELL_TEMP = ".rc-name-"  # the hidden name in between: the user's only copy, never cleaned up (disk_cleanup)
+RESPELL = "respell"  # the kind of the journals of an interrupted ``respell`` (audiobooks.recover_moves)
+
+
+def respell(src: Path, dest: Path) -> None:
+    """One entry (``same_entry``; a file or a folder) gets its own name in the spelling of ``dest``; the folders above it
+    keep theirs. Linux takes such a rename for nothing to do, so the folder is looked at and, when the name is still
+    the old one, the entry goes through a hidden name; a journal puts it back at the next start or scan should the app
+    be killed in between."""
+    if src.name == dest.name:
+        return
+    dest = src.with_name(dest.name)
+    os.rename(src, dest)
+    if dest.name in os.listdir(dest.parent):
+        return
+    from .audiobooks import Move, _put
+
+    hidden = dest.with_name(f"{RESPELL_TEMP}{uuid.uuid4().hex[:12]}")
+    step = Move(dest, [(src, hidden)], kind=RESPELL)
+    step.write_journal(None)
+    step.run()
+    try:
+        _put(hidden, dest)
+    except BaseException:
+        step.undo()
+        raise
+    step.finish()
+
+
 def _fsync_dir(folder: Path) -> None:
     try:
         fd = os.open(folder, os.O_RDONLY)
@@ -263,6 +322,13 @@ def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True
     src, dest = Path(src), Path(dest)
     guard_write(src, "move a file")  # an in-place library: nothing moves in, out or inside it (raises before any write)
     guard_write(dest, "move a file")
+    if os.path.lexists(src) and same_entry(src, dest):  # there already, at most spelled otherwise: no " (n)" for that
+        from .organizer import path_in_database
+
+        if db is not None and dest != src and path_in_database(dest, db):
+            raise FileExistsError(errno.EEXIST, "Another entry in the library has this path", str(dest))
+        respell(src, dest)
+        return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     temp: Path | None = None
     before: os.stat_result | None = None  # what the source was when it was copied
