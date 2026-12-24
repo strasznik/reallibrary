@@ -26,7 +26,7 @@ from ..library_access import bind_user
 from ..db import get_db
 from ..models import (FMT_ATTACHMENT, KEY_SCOPE_OPDS, ROLE_ATTACHMENT, ROLE_FORMAT, ApiKey, Comic, Library, ReadProgress,
                       Series, User, utcnow)
-from ..security import current_user, current_user_optional
+from ..security import accounts, current_user, current_user_optional, name_key
 from ..services import images, pages
 from ..services.archive import ArchiveError
 from ..services.books import is_page_archive
@@ -84,11 +84,8 @@ def lan_key_user(db: Session, username: str, password: str, request: Request) ->
 
     if not username or not (LAN_MIN <= len(password) <= LAN_MAX):
         return None
-    user = db.scalar(select(User).where(func.lower(User.username) == username.strip().lower()))
-    if user is None:
-        return None
-    row = db.scalar(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.lan_only.is_(True), reading_app_key(),
-                                         ApiKey.key_hash == lan_hash(user.id, password)))
+    hashes = [lan_hash(user.id, password) for user in accounts(db, username)]
+    row = db.scalar(select(ApiKey).where(ApiKey.lan_only.is_(True), reading_app_key(), ApiKey.key_hash.in_(hashes)))
     if row is None or not is_lan(request):
         return None
     request.state.opds_exts = {e for e in (row.formats or "").split(",") if e} or None
@@ -96,7 +93,7 @@ def lan_key_user(db: Session, username: str, password: str, request: Request) ->
     if row.last_used_at is None or now - row.last_used_at > timedelta(minutes=15):
         row.last_used_at = now
         db.commit()
-    return bind_user(db, user)
+    return bind_user(db, row.user)
 
 
 def _user_for_key(db: Session, key: str, request: Request | None = None) -> User | None:
@@ -143,7 +140,7 @@ def device_user(request: Request, db: Session, session_user: User | None, keys: 
         except (ValueError, UnicodeDecodeError):
             username, password = "", ""
         user = _user_for_key(db, password, request)
-        if user and (not username or username.lower() == user.username.lower()):
+        if user and (not username or name_key(username) == name_key(user.username)):
             return user
         if throttle.blocked(request):
             raise HTTPException(429, TOO_MANY_WRONG)

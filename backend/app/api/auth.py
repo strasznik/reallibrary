@@ -11,12 +11,14 @@ from ..db import get_db
 from ..models import User
 from ..security import (
     COOKIE_NAME,
+    accounts,
     create_session,
     current_user,
     current_user_optional,
     destroy_session,
     end_other_sessions,
     hash_password,
+    name_key,
     validate_password,
     verify_password,
 )
@@ -216,7 +218,7 @@ def create_account(db: Session, body: Credentials, request: Request, response: R
             raise HTTPException(status.HTTP_409_CONFLICT, "The administrator account exists already; sign in.")
         if has_users and not get_setting(db, "allow_registration"):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Registration is disabled.")
-        if db.scalar(select(User).where(func.lower(User.username) == username.lower())):
+        if accounts(db, username):
             raise HTTPException(status.HTTP_409_CONFLICT, "This username is already taken.")
         validate_password(body.password)
         # a new account has nothing to catch up on: "What's new" shows from the next update on
@@ -237,14 +239,15 @@ def register(body: Credentials, request: Request, response: Response, db: Sessio
 def login(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)):
     from ..services.client_ip import login_throttle
 
-    wait = login_throttle.retry_after(request, body.username)  # 0.74: before the password is checked
+    name = name_key(body.username)
+    wait = login_throttle.retry_after(request, name)  # 0.74: before the password is checked
     if wait:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY_SIGN_INS, headers={"Retry-After": str(wait)})
-    user = db.scalar(select(User).where(func.lower(User.username) == body.username.strip().lower()))
-    if user is None or not verify_password(user.password_hash, body.password):
-        login_throttle.failed(request, body.username)
+    user = next((u for u in accounts(db, body.username) if verify_password(u.password_hash, body.password)), None)
+    if user is None:
+        login_throttle.failed(request, name)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid username or password.")
-    login_throttle.succeeded(request, body.username)
+    login_throttle.succeeded(request, name)
     create_session(db, user, response, request.headers.get("user-agent"), https=request.url.scheme == "https")
     return user_dict(user)
 

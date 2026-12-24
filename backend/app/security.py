@@ -1,10 +1,12 @@
 import hashlib
 import secrets
+import unicodedata
 from datetime import timedelta
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import Depends, HTTPException, Request, Response, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import get_config
@@ -29,6 +31,22 @@ def verify_password(password_hash: str, password: str) -> bool:
 def validate_password(password: str) -> None:
     if len(password) < 8:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at least 8 characters long.")
+
+
+def name_key(username: str) -> str:
+    """A user name for comparing: capital letters do not count, in any alphabet (SQLite's own ``lower()`` knows a-z
+    only), nor does the way an accented letter was typed (one character, or a letter and its mark)."""
+    return unicodedata.normalize("NFC", username).strip().lower()
+
+
+def accounts(db: Session, username: str) -> list[User]:
+    """The accounts this user name means, the one written exactly like that first. Names are unique this way, so
+    there is one; two accounts made while only a-z counted may differ in the case of another letter."""
+    key = name_key(username)
+    names = db.execute(select(User.id, User.username).order_by(User.id)).all()
+    ids = [id_ for id_, name in sorted(names, key=lambda row: row.username != username.strip())
+           if name_key(name) == key] if key else []
+    return [user for user in (db.get(User, id_) for id_ in ids) if user is not None]
 
 
 def _token_hash(token: str) -> str:
