@@ -54,13 +54,13 @@ def test_scan_skips_files_being_written_and_reads_them_when_done(libs, quiet60, 
         assert _row(db, empty) is None and _row(db, partial) is None  # no row, no error
     assert {str(empty), str(partial)} <= set(scanner._copying)
 
-    # the copy goes on: nothing is done yet
-    assert scanner.copies_done() == []
+    # the copy goes on: nothing is done yet (the Dump may hold files of other tests)
+    assert [p for p in scanner.copies_done() if p.startswith(str(folder))] == []
     # the partial file is complete now and quiet; the first look sees the new size, the second one confirms it
     shutil.copyfile(whole, partial)
     _age(partial, 120)
     assert str(partial) not in scanner.copies_done()
-    done = scanner.copies_done()
+    done = [p for p in scanner.copies_done() if p.startswith(str(folder))]
     assert done == [str(partial)] and str(empty) in scanner._copying  # the empty one keeps waiting
 
     # the scheduler hands it to a scan_paths job
@@ -68,7 +68,7 @@ def test_scan_skips_files_being_written_and_reads_them_when_done(libs, quiet60, 
     monkeypatch.setattr(jobs, "enqueue", lambda kind, params=None, **kw: queued.append((kind, params)) or 1)
     scanner.note_copying(partial, partial.stat())  # noted with its final size: done at the next look
     jobs._read_finished_copies()
-    assert queued == [("scan_paths", {"paths": [str(partial)]})]
+    assert [kind for kind, _ in queued] == ["scan_paths"] and str(partial) in queued[0][1]["paths"]
     with session_scope() as db:
         scanner.scan_paths(db, list(db.scalars(select(Library))), [partial])
         row = _row(db, partial)
