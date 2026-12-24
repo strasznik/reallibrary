@@ -179,7 +179,7 @@ def test_the_series_page_of_a_magazine_numbered_by_year(libs):  # noqa: F811
     with session_scope() as db:
         sid = _filed(db, _mag_lib(db, libs), "Zz Order World", ("2", 2013, 2), ("1", 2012, 1), ("4", 2012, 4),
                      ("1", 2013, 1), ("2", 2012, 2)).id
-    client = _client(app)
+    client = _client(app, "magorder-admin", admin=True)
     try:
         page = client.get(f"/api/series/{sid}", headers=H).json()
         assert [(c["number"], c["year"]) for c in page["comics"]] == [

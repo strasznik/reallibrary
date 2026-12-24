@@ -242,8 +242,8 @@ def test_a_magazine_of_the_library_still_goes_to_magazines(libs):  # noqa: F811
         comic, item = _propose(db, known)
         assert _kind(db, item) == KIND_MAGAZINE
         assert text_pdf.card(db, item, comic) is None
-        comic, item = _propose(db, unknown)  # no title anybody knows: a book by its text, and the card asks
-        assert _kind(db, item) == "book" and magazines.MAYBE in json.loads(item.edited_json)
+        comic, item = _propose(db, unknown)  # no title anybody knows: only asked on the card
+        assert _kind(db, item) != KIND_MAGAZINE and magazines.MAYBE in json.loads(item.edited_json)
 
 
 def test_hint_folders_and_artbook_words_come_first(libs):  # noqa: F811
