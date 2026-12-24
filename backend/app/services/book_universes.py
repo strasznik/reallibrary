@@ -18,13 +18,13 @@ editions use them); a typed name that folds to a built-in one takes the built-in
 
 The other names of a built-in universe ("Discworld" / "Świat Dysku", "Gwiezdne wojny") are its spellings in the
 shared list of universes (``universe_tags``): a proposal in one of them takes the name the library uses, else the
-install's own (``proposed_name``); a name the user typed is only changed into its translation when the library writes
-that one already. A name that so far is only proposed never decides how another one is spelled.
+install's own (``proposed_name``); a name the user typed is only changed into its translation when another series of the
+library has that one already. A name that so far is only proposed never decides how another one is spelled.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -92,19 +92,20 @@ def _book_series(db: Session, *, everything: bool = True):
     return q if everything else q.where(Library.enabled.is_(True))
 
 
-def known(db: Session, *, proposals: bool = True) -> list[str]:
+def known(db: Session, *, proposals: bool = True, but: Collection[int] = (), but_items: Collection[int] = ()) -> list[str]:
     """The universes of book series (most series first), then the AI's pending proposals (``proposals``), then the
-    ones typed on Dump cards: one spelling per folded name."""
+    ones typed on Dump cards: one spelling per folded name. Without the names the series ``but`` and the cards
+    ``but_items`` have."""
     out: dict[str, str] = {}
     rows = db.execute(_book_series(db).with_only_columns(Series.universe, func.count())
-                      .where(Series.universe.is_not(None)).group_by(Series.universe)
+                      .where(Series.universe.is_not(None), Series.id.not_in(but)).group_by(Series.universe)
                       .order_by(func.count().desc(), Series.universe)).all()
     names = [name for name, _ in rows]
     if proposals:
         names += list(db.scalars(_book_series(db).with_only_columns(Series.universe_ai)
                                  .where(Series.universe_ai.is_not(None)).distinct()))
-    names += list(db.scalars(select(OrganizeItem.universe).where(OrganizeItem.universe.is_not(None),
-                                                               OrganizeItem.status != "applied").distinct()))
+    names += list(db.scalars(select(OrganizeItem.universe).where(
+        OrganizeItem.universe.is_not(None), OrganizeItem.status != "applied", OrganizeItem.id.not_in(but_items)).distinct()))
     for name in names:
         name = clean(name)
         if name and fold(name) and fold(name) not in out:
@@ -142,15 +143,16 @@ def _translations(name: str) -> set[str]:
     return names if fold(name) in names else {fold(name)}
 
 
-def canonical(db: Session, value) -> str | None:
+def canonical(db: Session, value, *, but: Collection[int] = (), but_items: Collection[int] = ()) -> str | None:
     """The library's spelling of a universe ("uniwersum metro 2033" -> "Uniwersum Metro 2033"; "Discworld" when the
-    library writes "Świat Dysku"), else the built-in one ("wiedzmin" -> "Wiedźmin"), else the value."""
+    library writes "Świat Dysku"), else the built-in one ("wiedzmin" -> "Wiedźmin"), else the value. The series ``but``
+    and the cards ``but_items``, which the name is written to, do not hold it back in another language."""
     name = clean(value)
     if name is None:
         return None
-    key, used = fold(name), known(db, proposals=False)
-    same = _translations(name)
-    return next((k for k in used if fold(k) == key), None) or next((k for k in used if fold(k) in same), None) \
+    key, same = fold(name), _translations(name)
+    return next((k for k in known(db, proposals=False) if fold(k) == key), None) \
+        or next((k for k in known(db, proposals=False, but=but, but_items=but_items) if fold(k) in same), None) \
         or next((k for k in BUILT_IN if fold(k) == key), None) or next((k for k in known(db) if fold(k) == key), name)
 
 
@@ -182,10 +184,10 @@ def namer(db: Session) -> Callable[[str | None], str | None]:
     return named
 
 
-def set_for_series(db: Session, series: Series, value) -> bool:
-    """The user's universe for a series ("" / None removes it); that choice settles the AI's proposal. True when
-    something changed."""
-    name = canonical(db, value)
+def set_for_series(db: Session, series: Series, value, *, but: Collection[int] = ()) -> bool:
+    """The user's universe for a series ("" / None removes it), or for each of ``but``; that choice settles the AI's
+    proposal. True when something changed."""
+    name = canonical(db, value, but=but or (series.id,))
     changed = series.universe != name or series.universe_ai is not None
     series.universe, series.universe_ai = name, None
     return changed

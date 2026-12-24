@@ -588,7 +588,7 @@ def edit_item(item_id: PathId, body: ItemEdit, alone: bool = False, db: Session 
     if item is None:
         raise HTTPException(404, "Proposal not found")
     _refuse_accepted(item)
-    changes = _clean_changes(body.model_dump(exclude_unset=True), db)
+    changes = _clean_changes(body.model_dump(exclude_unset=True), db, [item_id])
     _check_edit(db, item, changes)
     action = dump_actions.record(db, dump_actions.EDIT, item.comic_id, item.id, {"changes": changes, "alone": alone})
     applied, error, _ = dump_actions.run_now_or_queue(db, action)
@@ -628,7 +628,7 @@ def _book_fields(item: OrganizeItem | None, comic: Comic) -> dict:
             else series}
 
 
-def _clean_changes(changes: dict, db: Session | None = None) -> dict:
+def _clean_changes(changes: dict, db: Session | None = None, item_ids: list[int] = ()) -> dict:
     for key in ("publisher", "series", "number", "title"):
         if isinstance(changes.get(key), str):
             changes[key] = changes[key].strip() or None
@@ -639,7 +639,7 @@ def _clean_changes(changes: dict, db: Session | None = None) -> dict:
     if "universe" in changes:  # 0.79: one line, in the spelling the library already uses
         from ..services.book_universes import canonical
 
-        changes["universe"] = canonical(db, changes["universe"]) if db is not None else \
+        changes["universe"] = canonical(db, changes["universe"], but_items=item_ids) if db is not None else \
             " ".join(str(changes["universe"] or "").split())[:120] or None
     if changes.get("series") is None and "series" in changes:
         raise HTTPException(400, "Series cannot be empty")
@@ -686,7 +686,7 @@ def edit_frame(body: FrameEdit, db: Session = Depends(get_db), user: User = Depe
     member without ``alone`` carried over to the other-language copies of the series). Files accepted or gone
     meanwhile are skipped. Applied at once when the Dump is free within locks.OWNER_INLINE_WAIT, else stored for
     the dump_actions job (``applied`` false)."""
-    changes = _clean_changes(body.changes.model_dump(exclude_unset=True), db)
+    changes = _clean_changes(body.changes.model_dump(exclude_unset=True), db, body.item_ids)
     if not changes:
         raise HTTPException(400, "Nothing to change")
     ids = list(dict.fromkeys(body.item_ids))
