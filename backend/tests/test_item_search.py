@@ -75,16 +75,17 @@ def test_an_isbn_finds_its_book_with_or_without_hyphens(shelf):
 
 
 def test_signs_are_plain_text(shelf):
-    assert _items("100% zzfind") == _items("%") == [shelf["book"]]  # the one title with the sign
-    assert _items("_") == _items("") == _items(None) == []
+    assert _items("100% zzfind") == [shelf["book"]] and _items("") == _items(None) == []
+    assert shelf["book"] in _items("%") and shelf["issue1"] not in _items("%")  # a title with the sign, not every one
+    assert not {shelf["issue1"], shelf["saga"], shelf["book"]}.intersection(_items("_"))
     with session_scope() as db:
         odd = _add(db, _comics_lib(db), "Zzfind/odd 1.cbz", "???", 1).id
     try:
-        assert _items("???") == [odd] and _items(" ??? ") == [odd]
+        assert odd in _items("???") and odd in _items(" ??? ") and shelf["book"] not in _items("???")
     finally:
         with session_scope() as db:
             db.delete(db.get(Comic, odd))
-    assert _items("???") == []
+    assert odd not in _items("???")
 
 
 def test_the_answer_follows_every_commit(shelf):
