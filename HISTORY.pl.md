@@ -7,6 +7,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.14 (2026-12-24)
+
 ### Fixes
 - Listy zebranych zeszytów częściej podają właściwe tytuły. Tytuły wydrukowane jeden po drugim bez przecinka zachowują swoje zeszyty, tytuł ucięty na końcu wiersza lub z błędem przejmuje pisownię z nazwy książki, a słowa wokół tytułu („award-winning”, „story from”) nie są już jego częścią.
 - Więcej list jest kompletnych: zeszyty wydrukowane bez „#”, numery zapisane słowami („issues one through four”), dodatkowe zeszyty wymienione za autorami oraz listy, które podają tylko numery własnej serii książki. Strona z reklamą innych książek nie jest już brana za listę tej książki.

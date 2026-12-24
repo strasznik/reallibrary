@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.14 (2026-12-24)
+
 ### Fixes
 - Lists of collected issues name the right titles more often. Titles printed one after another without a comma keep their own issues, a title cut at the end of a line or misspelt takes the spelling of the book's own name, and words around a title ("award-winning", "story from") are no longer part of it.
 - More lists are complete: issues printed without "#", numbers in words ("issues one through four"), bonus issues named after the authors, and lists that give only the numbers of the book's own series. A page that advertises other books is no longer taken for the list of this one.
