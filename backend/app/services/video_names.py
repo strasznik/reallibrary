@@ -394,7 +394,7 @@ _LEAD_NUMBER = re.compile(r"^\s*\d+(?:\.\d+)*\s*[-–—._:)]*\s*")
 _LAST_SEP = re.compile(r"\s+[-–—|]\s+|\s*\|\s+")
 _FIRST_SEP = re.compile(r"\s+[-–—|]\s+|:\s+")
 _LENGTH = re.compile(r"\s*\((?:(\d{1,2})[ :_.])?(\d{1,2})[ :_.](\d{2})\)\s*$")
-_COUNTER = re.compile(r"(?:\s?[\[(](\d{1,2})[\])]|\s(\d{1,2}))$")
+_COUNTER = re.compile(r"(?:[\s_]?[\[(](\d{1,2})[\])]|[\s_](\d{1,2}))$")
 _GENERIC = re.compile(r"(?i)(?:video|lesson|lecture|index|media|movie|output|\d+)")
 SHARED_LEAST = 3  # a text repeated on fewer lessons is no site or course name
 SHARED_PART = 0.6
@@ -408,11 +408,13 @@ def file_title(stem: str) -> str:
 def _base_title(stem: str) -> tuple[str, str]:
     """One name cleaned on its own (signs, dots between words, the technical end, a YouTube id), and the copy counter
     " (2)" that stood behind the part taken off: twins of a lesson stay apart."""
-    text = file_title(tidy(stem))
+    text = " ".join(tidy(stem).split())
     counter = ""
     m = _COUNTER.search(text)
     if m and strip_tail(text[:m.start()]) != text[:m.start()]:
         text, counter = text[:m.start()], f" ({m.group(1) or m.group(2)})"
+    found = split_id(text)  # before the underscores go: an id may hold one
+    text = file_title(found[0] if found is not None and found[0] else text)
     if " " not in text and len(re.findall(r"(?<=[^\W\d_])\.(?=\w)", text)) >= 2 \
             or len(re.findall(r"(?<=[^\W\d_])\.(?=[A-Z][a-z])", text)) >= 2:  # "01.Example.Course.Basics"
         text = re.sub(r"^(\d+(?:\.\d+)*)\.(?=[^\W\d_])", r"\1. ", text)

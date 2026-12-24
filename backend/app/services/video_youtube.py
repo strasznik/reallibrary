@@ -210,11 +210,12 @@ def rank(results: list[dict], lesson_s: float) -> tuple[list[dict], str | None]:
 def clean_title(text: str) -> str:
     """A lesson's title as search words: without a YouTube id, the technical end of a file's name and the number that
     orders it; "" when nothing else is left."""
-    t = video_names.file_title(video_names.tidy(str(text or "")))
+    t = " ".join(video_names.tidy(str(text or "")).split())
     if video_names.id_like(t):
         return ""
     t = re.sub(r"\[([A-Za-z0-9_-]{11})\]", lambda m: " " if video_names.id_like(m.group(1)) else m.group(0), t)
-    return " ".join(video_names.without_order_number(video_names.strip_tail(t)).split())[:MAX_QUERY]
+    t = video_names.file_title(video_names.strip_tail(t))
+    return " ".join(video_names.without_order_number(t).split())[:MAX_QUERY]
 
 
 def queries(course_title: str, lesson_title: str) -> list[str]:

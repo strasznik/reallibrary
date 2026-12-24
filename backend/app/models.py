@@ -1761,7 +1761,8 @@ class VideoCourse(Base):
     title: Mapped[str] = mapped_column(String(512), default="")
     author: Mapped[str | None] = mapped_column(String(512))
     description: Mapped[str | None] = mapped_column(Text)
-    # fields the user typed (title, author, description, category): never overwritten by a rescan
+    # fields the user typed (title, author, description, category): never overwritten by a rescan. A course with any
+    # lock is always exactly one course, whatever its folders are called (services/video_anchors.py)
     locked_fields_json: Mapped[str] = mapped_column(Text, default="[]")
     # ONE category of the user's list (setting ``video_categories``, services/video_categories.py);
     # the user's choice locks "category" (the AI's proposal only fills the Edit dialog, never the row)
@@ -1774,6 +1775,10 @@ class VideoCourse(Base):
     # across rescans); "manual" follows ``lesson_order_json`` (lesson rel_paths in order; new files at their chapter's end)
     lesson_order: Mapped[str | None] = mapped_column(String(16))
     lesson_order_json: Mapped[str | None] = mapped_column(Text)
+    # the user's own lesson titles: {lesson rel_path: title} (locks "lesson_titles"; services/videos.rename_lesson)
+    lesson_titles_json: Mapped[str | None] = mapped_column(Text)
+    # the version of the reading rules this row was read with (services/videos.READ_RULES): an older one is read again
+    read_rules: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # the language subtitles of this course are made in (services/video_subtitles.py; ISO 639-1,
     # None = the Whisper setting's default, which may be automatic detection); the user's choice locks "subtitle_language"
     subtitle_language: Mapped[str | None] = mapped_column(String(8))

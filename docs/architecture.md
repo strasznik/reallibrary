@@ -232,7 +232,13 @@ Audiobooks, videos, magazines, notes:
 - `services/videos.py` - library kind `video` (training courses): recognition of courses, chapters and attachments;
   lesson lengths read from container headers (MP4, Matroska, AVI, FLV, ASF; ffprobe for MPEG streams); progress per
   lesson; "watched" only on the user's answer; signed URLs for players and the attachment folder (HTML/SVG
-  attachments served sandboxed). `video_subtitles.py` (a LOCAL Whisper server only - private, loopback or link-local
+  attachments served sandboxed). `video_names.py` (chapters, lesson titles, their order, author and title of a Dump
+  course, all from names; words in `app/data/video_words.json`), `video_sub_files.py` (which subtitle file belongs to
+  which lesson), `video_anchors.py` (a course the user accepted, edited, watched or listed is one course at every scan;
+  one an older version took apart is put together again only on exact evidence). A change of these rules raises
+  `videos.READ_RULES`: the next scan reads every course once more; stored titles and authors stay and are proposed in
+  the corrections review (`video_corrections.py`). A lesson's own title (`lesson_titles_json`, lock `lesson_titles`)
+  wins over the file's name. `video_subtitles.py` (a LOCAL Whisper server only - private, loopback or link-local
   addresses, checked on every request - and embedded text subtitle streams via ffprobe/ffmpeg; only on the user's
   request; generated files tracked so "overwrite" never replaces a file the app did not write), `video_youtube.py`
   (EXPERIMENTAL "Subtitles from YouTube": yt-dlp as a subprocess with `--ignore-config --no-cache-dir

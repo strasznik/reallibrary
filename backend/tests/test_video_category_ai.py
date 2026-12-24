@@ -104,7 +104,7 @@ def test_a_new_dump_course_is_queued_and_gets_a_proposal_from_the_list(libs, set
     monkeypatch.setattr(video_category_ai, "ask", _answers(
         {"Keyrunner": {"category": "pianino", "confidence": 0.82, "reason": "Ćwiczenia gam."}}, asked))
     with session_scope() as db:
-        cid = _dump_course(db, libs, f"Zed Teacher - {PREFIX} Keyrunner Basics")
+        cid = _dump_course(db, libs, f"Anna Teacher - {PREFIX} Keyrunner Basics")
         assert video_category_ai.state(_course(db, cid)) == video_category_ai.QUEUED
     assert [q[0] for q in setup] == [video_category_ai.JOB] and setup[0][2] == {}  # background (tier 3)
     with session_scope() as db:
@@ -112,8 +112,8 @@ def test_a_new_dump_course_is_queued_and_gets_a_proposal_from_the_list(libs, set
     assert out.startswith("Video categories: 1 courses asked, 1 got a proposal")
     data = asked[0]
     # names only: title, folder, author, chapters, lessons, attachments, the list
-    assert data["title"] == f"{PREFIX} Keyrunner Basics" and data["author_or_platform"] == "Zed Teacher"
-    assert data["folder_name"] == f"Zed Teacher - {PREFIX} Keyrunner Basics"
+    assert data["title"] == f"{PREFIX} Keyrunner Basics" and data["author_or_platform"] == "Anna Teacher"
+    assert data["folder_name"] == f"Anna Teacher - {PREFIX} Keyrunner Basics"
     assert data["lessons"] == ["1 Hello", "2 World"] and data["attachments"] == ["scales.pdf"]
     assert data["video_categories"] == CATS and data["chapters"][0]["folder"] == "01 - Start"
     with session_scope() as db:

@@ -174,14 +174,16 @@ player and an honest picture of what you own, *without ever taking anything away
 - **Player in the browser:** subtitles, playback speed, keyboard shortcuts, full screen, controls on the lock screen,
   next lesson, the position saved per lesson and *watched* marks per user. Formats the browser cannot play (FLV,
   WMV, MPG, ...) open in VLC through an M3U playlist of the course or a chapter.
-- **Subtitles:** SRT/VTT files next to a lesson are picked up; text subtitles inside the video files can be
+- **Subtitles:** SRT/VTT files next to a lesson, in a subtitles folder ("Subs") or in a language's folder ("English")
+  are picked up; text subtitles inside the video files can be
   extracted; new ones are made only on request by a **Whisper server on your own network** (the app refuses public
   addresses). Optional and **experimental**: the author's subtitles from YouTube for lessons whose video you
   confirmed (subtitles only, never videos). Download all subtitles of a course as a ZIP.
 - **Attachments and notes:** open, download, upload and move a course's files (ZIP attachments are listed without
   unpacking), and keep your own notes and files per course, chapter or lesson.
-- **Order and covers:** lessons by name, by file date or by hand (drag and drop); a cover from the course folder, a
-  frame of the first lesson or one drawn from the title.
+- **Titles, order and covers:** lesson titles without the clutter of file names, or your own; lessons by name, by file
+  date or by hand (drag and drop); a cover from the course folder, a frame of the first lesson or one drawn from the
+  title.
 - **Categories** from your own list, with AI proposals you accept or reject; an AI-written course description on
   request; a link to a matching book.
 - **Intake through the Dump** (`Dump/Videos`), and Home shelves for watching now and recently added.

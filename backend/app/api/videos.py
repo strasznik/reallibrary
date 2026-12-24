@@ -134,7 +134,7 @@ def files_base(db: Session, c: VideoCourse, user: User) -> str:
 def detail(db: Session, c: VideoCourse, user: User) -> dict:
     import json
 
-    from ..services import video_subtitles, video_thumbs
+    from ..services import video_sub_files, video_subtitles, video_thumbs
 
     rows = _rows(db, user.id, [c.id]).get(c.id, [])
     cover_default = video_thumbs.default_mode(db)
@@ -143,6 +143,7 @@ def detail(db: Session, c: VideoCourse, user: User) -> dict:
     yt_auto = video_subtitles.auto_paths(db, c)  # "YT auto" / "YT translation" tracks, for every viewer
     thumbs = video_thumbs.state(c)  # 0.90: parsed once, not once per lesson
     embedded = video_subtitles.embedded_map(c)
+    own_titles = svc.own_titles(c)
     lessons = []
     for x in c.lessons:
         key = _lesson_key(x)
@@ -155,6 +156,7 @@ def detail(db: Session, c: VideoCourse, user: User) -> dict:
             "idx": x.idx, "chapter": x.chapter, "title": x.title, "duration_s": x.duration_s, "size": x.size,
             "ext": svc.ext_of(x.rel_path), "mime": svc.mime_of(x.rel_path), "key": key,
             "name": Path(x.rel_path).name, "rel_path": x.rel_path,
+            "title_own": x.rel_path in own_titles,  # the user's title, else the one from the file's name
             "url": f"/api/videos/{c.id}/lessons/{x.idx}?v={key}",
             # the frame thumbnail (null: "name" mode, not made yet, or the file could not be read)
             "thumb_url": f"/api/videos/{c.id}/lessons/{x.idx}/thumb?v={key}"
@@ -162,6 +164,8 @@ def detail(db: Session, c: VideoCourse, user: User) -> dict:
             # 0.90: the thumbnail job found no video stream in the file (an audio lesson)
             "audio_only": svc.is_audio(x.rel_path) or video_thumbs.audio_only(c, x, thumbs),
             "subtitles": [{"n": i, "lang": s.get("lang") or "", "name": Path(s.get("rel_path") or "").name,
+                           # the language the label names ("en" for "en-US", "English" or "en.2"), "" when none
+                           "code": video_sub_files.language_of(s.get("lang") or ""),
                            "url": f"/api/videos/{c.id}/lessons/{x.idx}/subtitles/{i}.vtt?v={key}",
                            "srt_url": f"/api/videos/{c.id}/lessons/{x.idx}/subtitles/{i}.srt?v={key}",
                            "generated": (s.get("rel_path") or "") in generated,
@@ -618,6 +622,22 @@ def edit_course(course_id: PathId, body: EditIn, db: Session = Depends(get_db), 
         except ValueError as exc:
             db.rollback()
             raise HTTPException(400, str(exc)) from None
+    return detail(db, c, user)
+
+
+class LessonIn(BaseModel):
+    key: str | None = Field(default=None, max_length=32)
+    title: str = Field(default="", max_length=512)  # "" = the title from the file's name again
+
+
+@router.patch("/videos/{course_id}/lessons/{idx}")
+def edit_lesson(course_id: PathId, idx: int, body: LessonIn, db: Session = Depends(get_db),
+                user: User = Depends(require_admin)):
+    """The user's title of one lesson (kept across rescans); the file on disk keeps its name."""
+    c = _get(db, course_id, user)
+    lesson = _pick(c, idx, key=body.key)
+    svc.rename_lesson(c, lesson.rel_path, body.title)
+    db.commit()
     return detail(db, c, user)
 
 

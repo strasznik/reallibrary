@@ -158,6 +158,8 @@ def test_lesson_titles_without_what_a_download_adds():
                    "Zed Conf 2030： Jan Zorn - Third") == ["Ann Zorn - Talk?", "Ola Zorn - Other", "Jan Zorn - Third"]
     assert _titles("01.Example.Course.Basics", "Plain_name") == ["01. Example Course Basics", "Plain name"]
     assert _titles(f"Topic-{ID_A}") == ["Topic"]
+    # an id may hold an underscore
+    assert _titles(f"01 Topic-{ID_B}", f"02_Other_thing [{ID_B}]", "03_Third_720p") == ["01 Topic", "02 Other thing", "03 Third"]
 
 
 def test_the_length_a_site_writes_into_a_name():
@@ -169,6 +171,7 @@ def test_the_length_a_site_writes_into_a_name():
 def test_lesson_titles_never_lose_what_tells_lessons_apart():
     # a counter behind the part taken off stays; two sources of one lesson keep their whole names
     assert _titles("Topic - 1920x1080 700K", "Topic - 1920x1080 700K 2") == ["Topic", "Topic (2)"]
+    assert _titles("Topic - 1920x1080 700K", "Topic - 1920x1080 700K_2") == ["Topic", "Topic (2)"]
     assert _titles("Talk - 1280x720 240K", "Talk - 1920x1080 900K") == ["Talk - 1280x720 240K", "Talk - 1920x1080 900K"]
     # a shared part that numbers the lessons, or that only two lessons share, stays
     assert _titles("Orbit - Part 1", "Rover - Part 1", "Probe - Part 1") == ["Orbit - Part 1", "Rover - Part 1",

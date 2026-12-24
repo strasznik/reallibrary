@@ -165,6 +165,8 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("video_courses", "category", "VARCHAR(64)"),  # a course's category (services/video_categories.py)
     ("video_courses", "lesson_order", "VARCHAR(16)"),  # the chosen lesson order mode (services/videos.py)
     ("video_courses", "lesson_order_json", "TEXT"),  # a manual lesson order (rel_paths)
+    ("video_courses", "lesson_titles_json", "TEXT"),  # the user's own lesson titles by path (services/videos.py)
+    ("video_courses", "read_rules", "INTEGER NOT NULL DEFAULT 0"),  # the rules a course was read with (READ_RULES)
     ("video_courses", "subtitle_language", "VARCHAR(8)"),  # the course's subtitle language (Whisper)
     ("video_courses", "embedded_subs_json", "TEXT"),  # subtitle streams inside lesson files (probe)
     ("video_subtitle_files", "source", "VARCHAR(16) DEFAULT 'whisper'"),  # whisper | embedded

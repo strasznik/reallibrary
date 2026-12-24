@@ -221,7 +221,7 @@ def test_search_words():
     assert yt.queries("Zpython Course", "03 Variables and Loops") == ["Zpython Course Variables and Loops",
                                                                       "Variables and Loops"]
     assert yt.queries("Zcourse", "07") == ["Zcourse"]
-    assert yt.clean_title(f"02 Setup-{ID_B}") == "Setup" and yt.clean_title(ID_B) == ""
+    assert yt.clean_title(f"02 Setup_it-{ID_B}") == "Setup it" and yt.clean_title(ID_B) == ""
     assert yt.clean_title(f"1. Big_Talk [{ID_A}]") == "Big Talk" and yt.clean_title("x.y Plain") == "x.y Plain"
     assert yt.clean_title("10 Ways to Fail 1080p") == "10 Ways to Fail"  # a number that is part of the title stays
 
