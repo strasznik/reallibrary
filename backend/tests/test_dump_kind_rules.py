@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 
 from app.db import session_scope
 from app.models import Comic, Library, OrganizeItem, Series
-from app.services import books, dump_kind_check, kind_evidence as ke, organizer, scanner, text_pdf
+from app.services import books, dump_kind_check, kind_evidence as ke, magazines, organizer, scanner, text_pdf
 from app.services.archive import PdfContainer
 from app.services.formats import collection_line, detect_format
 from tests.test_dump_format_evidence import make_issue
@@ -165,6 +165,30 @@ def test_a_scan_with_recognised_text_is_asked_for_its_name_and_its_paper_too(lib
 def test_white_pages_of_a_file_named_like_an_issue_of_a_magazine_decide_nothing(tmp_path):
     with PdfContainer(_paper(tmp_path / "a.pdf")) as pdf:
         assert "white" not in text_pdf.look(pdf, "Northwind Weekly nr 12 (2023).pdf", text_pdf.sample(pdf))
+
+
+def test_a_text_pdf_named_like_an_issue_of_an_unknown_title_is_a_book(libs):  # noqa: F811
+    """Not a comic: nothing else claims it, and whether it is a magazine is asked on the card. A scan of that name stays
+    what it was, and a title of the user's Magazines library goes there."""
+    from tests.test_publisher_of_the_run import _library
+
+    text, scan = _novel(_dump(libs, "Zq Southwind nr 12 (2023).pdf")), _paper(_dump(libs, "Zq Southwind nr 13 (2023).pdf"))
+    with session_scope() as db:
+        mags = _library(db, libs, "magazine")
+        comic, _item = _propose(db, text)
+        assert text_pdf.book_sign(comic, comic.file_name) == text_pdf.REASON_TEXT
+        assert organizer.proposed_kind(db, comic) == "book"
+        assert ke.Vote("name", "magazine", ke.WEAK, ke.NAME_MAGAZINE) in ke.votes(db, comic)
+        comic, _item = _propose(db, scan)
+        assert text_pdf.book_sign(comic, comic.file_name) is None and organizer.proposed_kind(db, comic) == "comic"
+
+        db.add(series := Series(library_id=mags.id, name="Zq Southwind", key="zq southwind"))
+        db.flush()
+        magazines.forget_titles(db)
+        comic, item = _propose(db, _novel(_dump(libs, "Zq Southwind nr 14 (2023).pdf")))
+        assert text_pdf.book_sign(comic, comic.file_name) is None
+        assert _kind(db, item) == "magazine" and item.series == "Zq Southwind"
+        db.delete(series)
 
 
 # --- a comic numbered like a magazine's issue ---------------------------------------------------------------------------

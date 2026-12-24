@@ -134,7 +134,9 @@ def test_measure_reads_text_and_pictures(tmp_path):
     (1500, 6, "Plain Name.pdf", True),  # pictures between the text: a textbook, a cookbook
     (0, 1, "Plain Name.pdf", False),  # a scanned comic
     (text_pdf.TEXT_PAGE_CHARS - 1, 0, "Jane Doe - A Quiet Book.pdf", False),  # a name alone tips nothing
-    (1500, 0, "Northwind Weekly nr 12 (2023).pdf", False),  # a magazine issue's name
+    (1500, 0, "Linux Magazine nr 249 (2024).pdf", False),  # an issue of a known magazine
+    (1500, 0, "Northwind Weekly nr 12 (2023).pdf", True),  # a title nobody knows: a book of a series is named so too
+    (0, 1, "Northwind Weekly nr 12 (2023).pdf", False),
     (None, None, "Plain Name.pdf", False),  # not sampled: as before
 ])
 def test_the_text_layer_makes_a_book(chars, images, name, book):
