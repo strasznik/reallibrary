@@ -175,7 +175,7 @@ interface PendingAccept {
   ids: number[]; // proposal ids (given back to the selection on undo)
   hide: number[]; // comic ids hidden from the list
   url: string;
-  body: object;
+  body: { shown?: Record<number, string>; [field: string]: unknown }; // shown: what the accepted cards said (dumpShown.ts)
   until: number;
 }
 
@@ -502,7 +502,7 @@ export default function DumpPage() {
     }
     setUndoingSplit(null);
     qc.invalidateQueries({ queryKey: ["dump-ai-splits"] });
-    dumpEdited(qc);
+    edited();
   };
   const askFrameAi = async (members: DumpItem[]) => {
     const ids = members.filter((m) => !analysing(m)).map((m) => m.id);
@@ -516,7 +516,7 @@ export default function DumpPage() {
       const res = await api.post<FrameAiSuggestion>("/dump/frame/ai", { item_ids: ids, provider, lang: getLang() });
       if (res.status === "pending") toast(t("The AI is looking at this frame — progress in the jobs panel"));
       else if (res.payload?._auto) toast(t("AI proposal applied to the frame"), "success");  // 0.51: a stored answer
-      dumpEdited(qc);
+      edited();
     } catch (err) {
       toast(err instanceof ApiError ? serverText(err.message) : t("Error"), "error");
     }
@@ -540,9 +540,14 @@ export default function DumpPage() {
     qc.invalidateQueries({ queryKey: ["dump"] });
     qc.invalidateQueries({ queryKey: ["dump-count"] });
   };
-  /** after something the user changed here */
-  const refresh = () => {
+  /** After something the user changed here: the marks of the old list count no more, nor those of an accept that waits
+   *  for its undo (a value typed right before "Accept" is saved after the click). */
+  const edited = () => {
     dumpEdited(qc);
+    for (const p of pendingRef.current) if (p.body.shown) p.body = { ...p.body, shown: {} };
+  };
+  const refresh = () => {
+    edited();
     qc.invalidateQueries({ queryKey: ["dump-count"] });
   };
 
@@ -595,7 +600,7 @@ export default function DumpPage() {
     try {
       const updated = await api.patch<DumpItem>(`/dump/items/${item.id}${alone ? "?alone=true" : ""}`, changes);
       qc.setQueryData<DumpData>(listKey, (d) => d && { ...d, items: d.items.map((x) => (x.id === item.id ? updated : x)) });
-      dumpEdited(qc); // the other volumes of the series follow the edit (server side)
+      edited(); // the other volumes of the series follow the edit (server side)
       return true;
     } catch (err) {
       if (err instanceof ApiError && err.status === 428) {
@@ -647,7 +652,7 @@ export default function DumpPage() {
       } else toast(err instanceof ApiError ? err.message : t("Save failed"), "error");
     }
     setSavingGroup(null);
-    dumpEdited(qc);
+    edited();
     return ok;
   };
 
@@ -700,7 +705,7 @@ export default function DumpPage() {
     setSending((s) => s.filter((id) => !gone.has(id)));
     if (!ok) {
       if (before) qc.setQueryData<DumpData>(listKey, before);
-      refresh();
+      poll();
       return;
     }
     if (p.kind === "trash") {
@@ -840,14 +845,14 @@ export default function DumpPage() {
     const res = await api.post<{ queued?: boolean }>(`/dump/items/${item.comic.id}/trash`);
     // queued: another job holds the Dump; the file leaves the list now and goes to the trash once it is free
     toast(res?.queued ? t("Will be moved to the trash in a moment") : t("Moved to trash"), "success");
-    refresh();
+    poll();
   };
 
   // called from Confirm, which reports a failure and keeps the dialog open
   const replaceExisting = async (item: DumpItem, targetId: number) => {
     const res = await api.post<{ comic_id: number }>(`/dump/items/${item.comic.id}/replace`, { target_id: targetId });
     toast(t("Replaced — progress and metadata kept, the old file is in the trash"), "success");
-    refresh();
+    poll();
     qc.invalidateQueries({ queryKey: ["comic", String(res.comic_id)] });
   };
 
@@ -1266,7 +1271,7 @@ export default function DumpPage() {
             <UnpackNote item={item} onRetry={() => run(async () => {
               await api.post(`/dump/items/${item.comic.id}/unpack`);
               toast(t("Unpacking started"), "success");
-              dumpEdited(qc);
+              edited();
             })} />
           ) : item.unreadable ? (
             <UnreadableBadge reason={item.unreadable.reason} />
@@ -1592,7 +1597,7 @@ export default function DumpPage() {
                     <span className="small dump-member-warn">
                       <UnpackNote item={m} onRetry={() => run(async () => {
                         await api.post(`/dump/items/${m.comic.id}/unpack`);
-                        dumpEdited(qc);
+                        edited();
                       })} />
                     </span>
                   )}

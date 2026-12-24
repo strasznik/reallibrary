@@ -593,8 +593,9 @@ How a comic gets its run (comic libraries only):
     answer, `run_match._nothing_to_choose`): the older rules below file it.
   - *What the card showed* (`organizer.shown_stamp`): every card carries a mark of the values an accept files; the page
     sends it back with the accept (`shown`), and a file whose proposal a background job changed since stays in the Dump
-    (`{"changed": [ids]}`) with a note on its card. The user's own edit drops the marks until the next list
-    (`frontend/src/dumpShown.ts`); a file without a mark is not compared.
+    (`{"changed": [ids]}`) with a note on its card. The user's own edit drops the marks until the next list,
+    also those of an accept waiting for its undo (a value typed right before the click is saved after it;
+    `frontend/src/dumpShown.ts`); a file without a mark is not compared.
   - *The accept check* (`series_match.check`, `run_match.before_accept`): the answer is asked again against the
     library as it is now; a run the file cannot belong to raises `RunMismatch` unless the user confirmed "accept
     anyway" (`allow_runs`); what merely speaks against the run is a warning on the card. A decided run that changed
