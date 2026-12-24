@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, jobs, locks
@@ -668,19 +668,23 @@ class ReadIn(BaseModel):
 
 
 def mark_read(db: Session, user: User, comics: list[Comic], completed: bool) -> None:
-    for comic in comics:
-        p = db.get(ReadProgress, (user.id, comic.id))
-        if completed:
+    """A book read in one of its files is read, so "unread" takes the reading of all its files back."""
+    if completed:
+        for comic in comics:
+            p = db.get(ReadProgress, (user.id, comic.id))
             if p is None:
                 p = ReadProgress(user_id=user.id, comic_id=comic.id, page=0)
                 db.add(p)
             p.completed, p.completed_at, p.updated_at = True, utcnow(), utcnow()
-        elif p is not None:
-            db.delete(p)
-    if completed:
         from ..services import queue
 
         queue.settle(db, user.id)  # finished items leave the read-later queue
+    else:
+        books = sorted({comic.book_id or comic.id for comic in comics})
+        for i in range(0, len(books), 500):
+            part = books[i:i + 500]
+            files = select(Comic.id).where(Comic.id.in_(part) | Comic.book_id.in_(part))
+            db.execute(delete(ReadProgress).where(ReadProgress.user_id == user.id, ReadProgress.comic_id.in_(files)))
     db.commit()
 
 

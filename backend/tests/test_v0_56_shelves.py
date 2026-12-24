@@ -251,3 +251,40 @@ def test_goal_and_finished_per_month(libs):  # noqa: F811
         assert client.get("/api/reading/stats?kind=nonsense").status_code == 400
         assert client.put("/api/reading/goal", json={"year": 2027, "books": 0}, headers=H).status_code == 200
         assert client.get("/api/reading/stats?year=2027").json()["goal"] is None
+
+
+def test_unread_takes_back_the_reading_of_every_file(libs):  # noqa: F811
+    from app.main import app
+
+    uid = _user("shelf-unread", "shelf-pass-7")
+    other = _user("shelf-unread-2", "shelf-pass-8")
+    with session_scope() as db:
+        book = _epub(db, libs, "Unread Book")
+        pdf = _pdf(db, libs, "Unread Book", ["one", "two", "three"])
+        alone = _epub(db, libs, "Unread Alone")
+        assert pdf.book_id == book.id
+        ids = book.id, pdf.id, alone.id
+        for cid in ids:
+            db.add(ReadProgress(user_id=other, comic_id=cid, page=1))
+    book_id, pdf_id, alone_id = ids
+
+    def status():
+        with session_scope() as db:
+            return shelves.status_map(db, uid).get(book_id)
+
+    def rows():
+        with session_scope() as db:
+            return set(db.scalars(select(ReadProgress.comic_id).where(ReadProgress.user_id == uid)))
+
+    with TestClient(app) as client:
+        _signed_in(client, "shelf-unread", "shelf-pass-7")
+        done = {"page": 2, "completed": True}
+        for path, body in ((f"/api/comics/{book_id}/read", {}), (f"/api/comics/{pdf_id}/read", {}),
+                           ("/api/comics/read", {"comic_ids": [book_id, alone_id]})):
+            assert client.post(f"/api/comics/{pdf_id}/progress", headers=H, json=done).status_code == 200
+            assert client.post(f"/api/comics/{alone_id}/progress", headers=H, json=done).status_code == 200
+            assert status() == "read" and rows() == {book_id, pdf_id, alone_id}
+            assert client.post(path, headers=H, json=body | {"completed": False}).status_code == 200
+            assert status() is None and rows() == (set() if "comic_ids" in body else {alone_id})
+    with session_scope() as db:  # nobody else's
+        assert len(db.scalars(select(ReadProgress).where(ReadProgress.user_id == other)).all()) == 3
