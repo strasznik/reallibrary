@@ -1,6 +1,10 @@
 """How a search text finds items (services/search_index.py). Table tests over a small made-up shelf; the few real
 names are well-known ones used as examples of a spelling. No database, no files."""
 
+import gc
+import random
+import tracemalloc
+
 import pytest
 
 from app.services.search_index import Hits, Item, Query, WordIndex, among, slips, tokens
@@ -201,6 +205,72 @@ def test_an_item_is_changed_and_taken_away():
     assert index.search("emberfall") == Hits() and len(index) == 1
     index.drop(1)
     assert not index._words and not index._together and not index._numbers  # nothing is left behind
+
+
+QUESTIONS = ["quillfeather", "quillfeather 2", "ember", "starwarden", "falkner", "wyprawy rozane", "2", "1993", "a", "death",
+             "gardener press", "図書", "quilfeather", "zuraw", "ender"]
+
+
+def _answers(index):
+    return {q: index.search(q, similar=True) for q in QUESTIONS}
+
+
+def test_items_that_come_and_go_leave_the_same_index():
+    """Items put, changed and dropped in any order, with searches between: the answers of an index made at once."""
+    draw = random.Random(4)
+    index, here = WordIndex(), {}
+    for n in range(300):
+        item = draw.choice(SHELF)
+        if item.id in here and draw.random() < 0.5:
+            index.drop(item.id)
+            del here[item.id]
+        else:
+            here[item.id] = item._replace(title=draw.choice([item.title, "Ember of Death", "Quillfeather"]), stamp=n)
+            index.put(here[item.id])
+        if n % 20 == 0:
+            made = WordIndex()
+            for other in here.values():
+                made.put(other)
+            assert _answers(index) == _answers(made)
+            tidy = index.tidied()
+            assert _answers(tidy) == _answers(made)
+            assert (tidy._words.keys(), tidy._names.keys()) == (made._words.keys(), made._names.keys())
+            assert {i: tidy.stamp(i) for i in tidy} == {i: item.stamp for i, item in here.items()}
+
+
+def test_what_changed_items_leave_behind_is_tidied_away():
+    index = WordIndex()
+    for n in range(1500):
+        index.put(Item(id=n % 40, library_id=1, title=f"Emberfall {n}"))
+    assert index.worn and len(index) == 40
+    index = index.tidied()
+    assert not index.worn and len(index._words) == 41 and index.search("emberfall 1470").items == (30,)
+    assert index.search("emberfall 3").items == ()
+
+
+def test_an_item_costs_about_a_kilobyte():
+    """A small machine keeps a hundred thousand of them. Rows as a scan makes them: a series, a title, two people."""
+    draw = random.Random(9)
+    syllables = [a + b for a in "bdfgklmnprstvz" for b in ("a", "e", "i", "o", "u", "ar", "en", "is")]
+    words = ["".join(draw.choices(syllables, k=3)) for _ in range(3000)]
+    names = [" ".join(draw.choices(words, k=2)).title() for _ in range(1500)]
+    rows = []
+    for n in range(4000):
+        name = draw.choice(names)
+        rows.append((n + 1, name, " ".join(draw.choices(words, k=3)), tuple(draw.choices(names, k=2)), draw.randint(1, 60)))
+    WordIndex().put(Item(id=1, library_id=1, title="warm"))
+    gc.collect()
+    tracemalloc.start()
+    index = WordIndex()
+    for n, name, title, people, number in rows:
+        index.put(Item(id=n, library_id=1, series_id=n % 1500, series=(name,), title=title, people=people,
+                       other=("Lantern Press", f"{name} {number:03d} ({title}).cbz"), numbers=(float(number),),
+                       number=float(number), year=2001, start=1999))
+    index.search(names[0])
+    index.search("qzxw", similar=True)  # what is only made for slips of the keys
+    size = tracemalloc.get_traced_memory()[0] / len(rows)
+    tracemalloc.stop()
+    assert size < 1500, size
 
 
 def test_a_short_list_is_searched_the_same_way():

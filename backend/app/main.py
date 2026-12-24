@@ -229,6 +229,7 @@ def bootstrap() -> None:
     _run_choices_once()  # 1.7: before any job runs (an accept reads the answers)
     # With watching on, one startup pass catches changes made while the app was down.
     jobs.start(initial_scan=bool(watch) and not pending and not scheduled_scan)
+    _read_search_index()
     _move_thumbs_out_of_data(cfg, thumbs_value)
     _index_content_once()
     _fill_after_ban_once()
@@ -248,6 +249,16 @@ def bootstrap() -> None:
     _dump_book_attachments()
     _issn_read()
     _corrections_after_update()
+
+
+def _read_search_index() -> None:
+    """The search index of a large library is read in the background, not by the first search."""
+    from .services import item_search
+
+    try:
+        item_search.warm()
+    except Exception:  # never stops the app: the first search tries again
+        log.exception("Cannot read the library into the search index")
 
 
 def _corrections_after_update() -> None:
