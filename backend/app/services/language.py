@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterable
+from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy import select
@@ -29,7 +30,10 @@ from .publisher_places import fold
 DEFAULT = "default"  # ``language_source`` of the language assumed when nothing told it: not known
 PUBLISHER, ISBN_GROUP = "publisher", "isbn_group"
 WEAK = frozenset({DEFAULT, PUBLISHER, ISBN_GROUP})  # drawn from something else than the file's own words
+FORMAT = "format"  # taken from another format of the book (services/language_corrections.py)
 MANUAL = "manual"
+# answers that looked at the book itself, or at a record of it
+_CHECKED = frozenset({"epub_text", "mobi_text", "fb2_text", "pdf_text", "ocr", "ai", "isbn", FORMAT})
 
 _MAX_NAME = 512  # characters of a file or folder name that are looked at
 _PL_CHARS = re.compile(r"[ąćęłńśźżĄĆĘŁŃŚŹŻ]")
@@ -218,10 +222,13 @@ def from_publisher(publisher: str | None) -> str | None:
     return _listed_publisher(publisher, "pl")
 
 
+@lru_cache(maxsize=1)
+def _publisher_languages() -> dict[str, str]:
+    return {publisher_key(name): lang for name, lang in _words().publishers.items()}
+
+
 def _listed_publisher(publisher: str | None, language: str) -> str | None:
-    key = publisher_key(publisher)
-    return language if key and any(lang == language and publisher_key(name) == key
-                                   for name, lang in _words().publishers.items()) else None
+    return language if _publisher_languages().get(publisher_key(publisher)) == language else None
 
 
 def from_isbn(isbn: str | None, *, sure: bool = True) -> str | None:
@@ -332,8 +339,9 @@ def decide(*, declared: Iterable[str | None] = (), kind: str = "file", text: str
         return by_hand
     chosen, by_text = declared_choice([d for d in declared if d], text)
     drawn = _drawn(title, isbn, publisher)
-    if chosen == "en" and not text and drawn:  # what tools write when nobody chose a language, and no text to check it
-        return drawn
+    if chosen == "en" and not text:  # what tools write when nobody chose a language, and no text to check it
+        if better := next((e for e in before if e[1] in _CHECKED), drawn):
+            return better
     if chosen or text:
         return (chosen, kind) if chosen and not by_text else (text, f"{kind}_text")
     for value, source in ((normalize(comicinfo), "comicinfo"), (from_name(name), "filename"),

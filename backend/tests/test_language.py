@@ -217,6 +217,8 @@ PL_ISBN, EN_ISBN = "9788300000000", "9780000000000"
     ({"declared": ["en"], "kind": "mobi", "title": "Żółte noce"}, ("pl", "title")),
     ({"declared": ["en"], "kind": "mobi", "title": "Example", "publisher": "Egmont Polska"}, ("pl", "publisher")),
     ({"declared": ["en"], "kind": "mobi", "title": "The Art of Jan Żółciński"}, ("en", "mobi")),
+    ({"declared": ["en"], "kind": "mobi", "earlier": [("pl", "format")]}, ("pl", "format")),
+    ({"declared": ["en"], "kind": "mobi", "earlier": [("pl", "filename")]}, ("en", "mobi")),
     ({"declared": ["en"], "kind": "epub", "text": "en", "isbn": PL_ISBN, "title": "Żółte noce"}, ("en", "epub")),
     ({"declared": ["de"], "kind": "mobi", "isbn": PL_ISBN}, ("de", "mobi")),
     # what the file says before what was stored
