@@ -5,6 +5,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from app.api.common import file_version
 from app.db import session_scope
 from app.models import Comic, TrashItem
 from tests.test_file_safety_0_26 import H
@@ -40,9 +41,11 @@ def test_book_is_one_row_with_every_format_its_size_and_pages(libs):  # noqa: F8
         epub = db.get(Comic, epub_id)
         assert book["book_formats"] == [
             # "pages" of the EPUB are its chapters: the table shows its estimated pages (services/book_pages.py)
-            {"type": "EPUB", "comic_id": epub_id, "size": epub.file_size, "pages": epub.page_count,
+            {"type": "EPUB", "comic_id": epub_id, "size": epub.file_size, "file_version": file_version(epub),
+             "pages": epub.page_count,
              "pages_kind": "chapters", "est_pages": round(epub.text_chars / 1800)},
-            {"type": "PDF", "comic_id": pdf_id, "size": pdf.file_size, "pages": pdf.page_count,
+            {"type": "PDF", "comic_id": pdf_id, "size": pdf.file_size, "file_version": file_version(pdf),
+             "pages": pdf.page_count,
              "pages_kind": "pages", "est_pages": None},
         ]
 
