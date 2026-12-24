@@ -362,7 +362,8 @@ Audiobooks, videos, magazines, notes:
   `services/mhtml.py` reads and writes MHTML with the standard library. Saving a page (`POST /api/articles`, the
   bookmarklet's `POST /api/articles/capture` with the page the browser shows, a `BIG_BODIES` entry of 9 MB, the page
   kept in `<data>/articles/incoming/` until it is saved: a retry reads it again and never fetches the address instead,
-  which may show a sign-in page) runs the job `article_fetch` (media lane, the user's tier, never
+  which may show a sign-in page; refused while 20 of the user's wait, `jobs.many_waiting`, and both when the data
+  folder's disk has less than 1 GB free) runs the job `article_fetch` (media lane, the user's tier, never
   resumed by itself, not `FILE_CHANGING`: it only adds a folder): `save_page` fetches through
   `services/net_fetch.py` (the SSRF guard: http/https, every DNS answer public, the connection to the checked IP with
   the name in `Host` and as the TLS server name, redirects (and a `<meta>` refresh of at most 10 s) followed by hand
@@ -478,7 +479,9 @@ Reading and devices:
   may limit file types); `/odps*` redirects. `api/kosync.py` + `services/kosync.py` - KOReader sync server;
   `api/crosspoint.py` + `services/crosspoint.py` - the CrossPoint Sync API (progress per device, bookmarks,
   clippings, stats). A "home network only" short device password works only from private addresses
-  (`services/client_ip.is_lan`), with throttling.
+  (`services/client_ip.is_lan`), with the user's name (`opds.lan_key_user`); its row is never found as a key.
+  Wrong passwords and wrong keys, in the address or a header, count per address (`client_ip.throttle`); a generated
+  key is looked up before that, so a device with a right one is never refused for another's mistakes.
 - `api/now_reading.py` - read-only "now reading" API for home displays (DB + stored covers only;
   [NOW_READING.md](NOW_READING.md)).
 - `api/mcp.py` + `services/mcp_tools.py` - the MCP endpoint for AI clients (`POST /mcp`, off by default: setting

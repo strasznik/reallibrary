@@ -13,14 +13,15 @@ from datetime import UTC, timedelta
 
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..library_access import bind_user
 from ..db import get_db
 from ..models import ApiKey, Comic, KoSyncProgress, ReadProgress, User, utcnow
+from ..security import accounts
 from ..services.kosync import find_comic, usable
-from .opds import reading_app_key
+from .opds import TOO_MANY_WRONG, reading_app_key
 
 log = logging.getLogger(__name__)
 
@@ -60,27 +61,37 @@ def check_document(document: str | None) -> str:
     return document.lower()
 
 
+def _user_name(header: str) -> str:
+    """A header arrives read as Latin-1; the reading apps send a name with accented letters as UTF-8."""
+    try:
+        return header.encode("latin-1").decode()
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return header
+
+
 def sync_user(request: Request, db: Session = Depends(get_db)) -> User:
     """x-auth-user + x-auth-key (MD5 of the password: a device key, or 0.70 a LAN-only password from the home
-    network). 0.70: repeated wrong passwords from one address answer 429 for a while (client_ip.throttle)."""
+    network). 0.70: repeated wrong passwords from one address answer 429 for a while (client_ip.throttle); a
+    generated key, which nobody guesses, still counts then."""
     from ..services.client_ip import is_lan, throttle
 
-    name = (request.headers.get("x-auth-user") or "").strip().lower()
+    name = _user_name(request.headers.get("x-auth-user") or "").strip()
     key_md5 = (request.headers.get("x-auth-key") or "").strip().lower()
-    if throttle.blocked(request):
-        raise KoError(429, 2001, "Too many wrong passwords; try again in a few minutes")
+    blocked = throttle.blocked(request)
     if name and key_md5:
-        rows = db.scalars(select(ApiKey).join(User, User.id == ApiKey.user_id)
-                          .where(ApiKey.sync_md5 == key_md5, func.lower(User.username) == name,
-                                 reading_app_key()))  # 1.7: never an AI client's key (api/mcp.py)
+        rows = db.scalars(select(ApiKey).where(ApiKey.sync_md5 == key_md5,
+                                               ApiKey.user_id.in_([u.id for u in accounts(db, name)]),
+                                               reading_app_key()))  # 1.7: never an AI client's key (api/mcp.py)
         for row in rows:
-            if row.lan_only and not is_lan(request):
+            if row.lan_only and (blocked or not is_lan(request)):
                 continue  # 0.70: a short password works only at home
             now = utcnow()
             if row.last_used_at is None or now - row.last_used_at > timedelta(minutes=15):
                 row.last_used_at = now
                 db.commit()
             return bind_user(db, row.user)
+    if blocked:
+        raise KoError(429, 2001, TOO_MANY_WRONG)
     if name or key_md5:
         throttle.failed(request)
     raise UNAUTHORIZED

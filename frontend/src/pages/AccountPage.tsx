@@ -1,9 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { bookmarklet } from "../articleBookmarklet";
 import { api, ApiError, type Library } from "../api";
 import { useUser } from "../App";
 import DeviceKeys from "../components/DeviceKeys";
+import KeysToo from "../components/KeysToo";
 import McpKeys from "../components/McpKeys";
 import HighlightsPanel from "../components/HighlightsPanel";
 import ReaderDelivery from "../components/ReaderDelivery";
@@ -16,6 +17,11 @@ import { startTour } from "../components/Tour";
 
 export function PasswordForm() {
   const toast = useToast();
+  const qc = useQueryClient();
+  // the same lists as in the sections below (DeviceKeys, McpKeys)
+  const { data: deviceKeys } = useQuery({ queryKey: ["api-keys"], queryFn: () => api.get<unknown[]>("/keys") });
+  const { data: aiKeys } = useQuery({ queryKey: ["mcp-keys"], queryFn: () => api.get<{ enabled: boolean; keys: unknown[] }>("/mcp-keys") });
+  const [keysToo, setKeysToo] = useState(false);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [next2, setNext2] = useState("");
@@ -26,8 +32,10 @@ export function PasswordForm() {
     if (next !== next2) return toast(t("New passwords do not match"), "error");
     setBusy(true);
     try {
-      await api.post("/auth/password", { current_password: current, new_password: next });
+      await api.post("/auth/password", { current_password: current, new_password: next, remove_keys: keysToo });
       toast(t("Password changed"), "success");
+      if (keysToo) for (const key of ["api-keys", "mcp-keys", "users"]) qc.invalidateQueries({ queryKey: [key] });
+      setKeysToo(false);
       setCurrent("");
       setNext("");
       setNext2("");
@@ -52,6 +60,7 @@ export function PasswordForm() {
         <span>{t("Repeat new password")}</span>
         <input type="password" value={next2} onChange={(e) => setNext2(e.target.value)} autoComplete="new-password" required />
       </label>
+      <KeysToo devices={deviceKeys?.length ?? 0} ai={aiKeys?.keys.length ?? 0} checked={keysToo} onChange={setKeysToo} />
       <button className="btn btn-primary" disabled={busy}>
         {t("Change password")}
       </button>

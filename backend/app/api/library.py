@@ -40,7 +40,7 @@ from ..services import book_pages, browse_sort, item_search, run_info
 from ..services import magazine_order, magazines, series_cover, title_groups, variants
 from ..services.missing import missing_numbers
 from .common import (
-    MAX_ID, comic_summary, cover_url, DbId, dir_exists, IdList, next_to_read, PathId, numbering, progress_map,
+    MAX_ID, comic_summary, cover_url, DbId, dir_exists, IdList, next_to_read, open_library, PathId, numbering, progress_map,
     series_order, Year,
 )
 
@@ -91,8 +91,8 @@ def list_libraries(db: Session = Depends(get_db), user: User = Depends(current_u
     all_counts = library_counts(db)
     series_counts = dict(db.execute(select(Series.library_id, func.count(Series.id)).group_by(Series.library_id)).all())
     audio_counts, video_counts, podcast_counts = all_counts["audiobook"], all_counts["video"], all_counts["podcast"]
-    libs = db.scalars(select(Library).where(Library.enabled.is_(True))
-                      .order_by(Library.is_dump, Library.sort_order, Library.id))
+    q = select(Library).where(Library.enabled.is_(True)).order_by(Library.is_dump, Library.sort_order, Library.id)
+    libs = db.scalars(q if user.is_admin else q.where(Library.is_dump.is_(False)))
     return [
         {
             "id": lib.id, "name": lib.name, "kind": lib.kind, "is_dump": lib.is_dump,
@@ -113,6 +113,8 @@ def list_libraries(db: Session = Depends(get_db), user: User = Depends(current_u
 
 @router.get("/libraries/{library_id}/publishers")
 def list_publishers(library_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if not user.is_admin and not open_library(db.get(Library, library_id)):
+        raise HTTPException(404, "Library not found")
     rows = db.execute(
         select(Series.publisher_id, func.count(func.distinct(Series.id)), func.count(Comic.id), func.max(Comic.id))
         .join(Comic, Comic.series_id == Series.id)
@@ -366,6 +368,8 @@ def _list_series(db: Session, user: User, *, library_id: int | None = None, publ
     if light:
         query = query.options(load_only(Series.id, Series.name, Series.library_id, Series.publisher_id, Series.year,
                                         Series.cover_comic_id))
+    if not user.is_admin:
+        query = query.where(Series.library_id.not_in(hidden_library_ids()))
     if format:
         query = query.where(Series.id.in_(select(Comic.series_id).where(
             Comic.format.in_(format.split(",")), Comic.trashed.is_(False), Comic.series_id.is_not(None))))
@@ -468,11 +472,17 @@ def _join_runs(db: Session, s: Series) -> dict | None:
     return run_join.plan(db, s)
 
 
+def _series_for(db: Session, series_id: int, user: User) -> Series:
+    """The series, 404 without one; one of the Dump or of a switched-off library is the administrators'."""
+    s = db.get(Series, series_id)
+    if s is None or (not user.is_admin and not open_library(s.library)):
+        raise HTTPException(404, "Series not found")
+    return s
+
+
 @router.get("/series/{series_id}")
 def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    s = db.get(Series, series_id)
-    if s is None:
-        raise HTTPException(404, "Series not found")
+    s = _series_for(db, series_id, user)
     every = series_order(list(db.scalars(_visible(select(Comic).options(*series_page_load())
                                                   .where(Comic.series_id == s.id)))))
     # 0.29: specials are listed apart and stay out of the numbering (gaps, coverage, "next")
@@ -972,6 +982,8 @@ def author_works(name: str = Query("", max_length=200), author_id: int | None = 
     from ..models import Author
 
     entity = db.get(Author, author_id) if author_id else book_authors.of_name(db, name)
+    if entity is not None and not user.is_admin and not book_authors.has_open_book(db, entity):
+        entity = None
     if entity is None and not name.strip():
         raise HTTPException(404, book_authors.NOT_FOUND)
     names = [name] if name.strip() else []
@@ -1075,6 +1087,8 @@ def get_arc(tag_id: PathId, db: Session = Depends(get_db), user: User = Depends(
     if tag is None or tag.kind != "arc":
         raise HTTPException(404, "Story arc not found")
     groups = _arc_groups(db, tag_id)
+    if tag_id not in groups and not user.is_admin:  # only in the Dump or in a switched-off library
+        raise HTTPException(404, "Story arc not found")
     comics = arc_order(groups[tag_id][1]) if tag_id in groups else []
     progress = progress_map(db, user.id, [c.id for c in comics])
     nxt = next_to_read(comics, progress)
@@ -1090,7 +1104,7 @@ def get_arc(tag_id: PathId, db: Session = Depends(get_db), user: User = Depends(
 def arc_missing(tag_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """The whole arc according to ComicVine, with what you own ticked (on demand, cached 7 days)."""
     tag = db.get(Tag, tag_id)
-    if tag is None or tag.kind != "arc":
+    if tag is None or tag.kind != "arc" or (not user.is_admin and not _arc_groups(db, tag_id)):
         raise HTTPException(404, "Story arc not found")
     empty = {"total": 0, "owned": 0, "issues": []}
     if not tag.cv_id:
@@ -1110,7 +1124,8 @@ def arc_missing(tag_id: PathId, db: Session = Depends(get_db), user: User = Depe
     except ComicVineError as exc:
         return {"status": "error", "message": str(exc)} | empty
     ids = [i["id"] for i in issues if i.get("id")]
-    owned = set(db.scalars(select(Comic.cv_issue_id).where(Comic.cv_issue_id.in_(ids), Comic.missing.is_(False))))
+    have = select(Comic.cv_issue_id).where(Comic.cv_issue_id.in_(ids), Comic.missing.is_(False))
+    owned = set(db.scalars(have if user.is_admin else have.where(Comic.library_id.not_in(hidden_library_ids()))))
     items = [{
         "id": i.get("id"), "number": i.get("issue_number"), "name": i.get("name"),
         "series": (i.get("volume") or {}).get("name"), "date": i.get("cover_date") or i.get("store_date"),
@@ -2026,9 +2041,7 @@ def search_links(db: Session = Depends(get_db), user: User = Depends(current_use
 @router.get("/series/{series_id}/releases")
 def series_releases(series_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Compares the issues we have with ComicVine's issue list of the matched volume(s)."""
-    s = db.get(Series, series_id)
-    if s is None:
-        raise HTTPException(404, "Series not found")
+    s = _series_for(db, series_id, user)
     _refuse_books_series(db, s)  # 0.29: no ComicVine for books, the check included
     comics = list(db.scalars(_visible(select(Comic).where(Comic.series_id == s.id))))
     volume_ids = sorted({c.cv_volume_id for c in comics if c.cv_volume_id} | ({s.cv_volume_id} if s.cv_volume_id else set()))
@@ -2191,9 +2204,10 @@ def dismiss_suggestions(body: SuggestionDecision, db: Session = Depends(get_db),
 
 # --- values to pick from in edit fields (publisher, series, universe) ---------------------------------------
 
-def _series_runs(db: Session, library_id: int | None) -> list[dict]:
+def _series_runs(db: Session, library_id: int | None, *, everything: bool = True) -> list[dict]:
     """The series picker's rows: one per series (same-name runs are separate rows), with the years it ran and what
-    it holds ("Example Hero (2011-2014) - 36 issues, 7 editions"), most files first. Database only."""
+    it holds ("Example Hero (2011-2014) - 36 issues, 7 editions"), most files first. ``everything`` False: only
+    libraries every user may see. Database only."""
     from sqlalchemy import case
 
     from ..models import COLLECTED_FORMATS
@@ -2205,6 +2219,8 @@ def _series_runs(db: Session, library_id: int | None) -> list[dict]:
         .join(Comic, (Comic.series_id == Series.id) & Comic.missing.is_(False) & Comic.trashed.is_(False), isouter=True)
     if library_id:
         q = q.where(Series.library_id == library_id)
+    if not everything:
+        q = q.where(Series.library_id.not_in(hidden_library_ids()))
     kinds = dict(db.execute(select(Library.id, Library.kind)).all())
     rows = []
     for sid, name, year, lib, count, editions, last in db.execute(q.group_by(Series.id)):
@@ -2226,15 +2242,23 @@ def suggest_values(field: str, library_id: int | None = None, db: Session = Depe
     a book before its library is a Books one)."""
     from ..services.library import UNIVERSES
 
+    everything = user.is_admin  # others: nothing of the Dump and of switched-off libraries
+    if library_id and not everything and not open_library(db.get(Library, library_id)):
+        raise HTTPException(404, "Library not found")
     counts: Counter = Counter()
     if field == "publisher":
         q = select(Comic.publisher_name, func.count()).where(Comic.publisher_name.is_not(None), Comic.missing.is_(False))
+        names = select(Publisher.name)
+        if not everything:
+            q = q.where(Comic.library_id.not_in(hidden_library_ids()))
+            names = names.where(Publisher.id.in_(select(Series.publisher_id).where(
+                Series.library_id.not_in(hidden_library_ids()))))
         for name, n in db.execute(q.group_by(Comic.publisher_name)):
             counts[name] += n
-        for name in db.scalars(select(Publisher.name)):
+        for name in db.scalars(names):
             counts[name] += 0
     elif field == "series":
-        return _series_runs(db, library_id)
+        return _series_runs(db, library_id, everything=everything)
     elif field == "title_group":  # the characters and titles of a comic library, then the known universes
         from ..services import universe_tags
 
@@ -2246,12 +2270,13 @@ def suggest_values(field: str, library_id: int | None = None, db: Session = Depe
     elif field == "author":  # 0.56: book authors (display names), most books first
         from ..services import book_authors
 
-        for row in book_authors.listing(db):
+        for row in book_authors.listing(db, everything=everything):
             counts[row["name"]] += row["books"]
     elif field == "cycle":  # 0.56: book cycles of the Books library (or the one asked)
         from ..services import book_cycles
 
-        for i, name in enumerate(reversed(book_cycles.cycle_names(db, library_id, limit=2000))):
+        for i, name in enumerate(reversed(book_cycles.cycle_names(db, library_id, limit=2000,
+                                                                          everything=everything))):
             counts[name] = max(counts[name], i + 1)
     elif field == "universe" and (kind == KIND_BOOK or (
             library_id and getattr(db.get(Library, library_id), "kind", None) == KIND_BOOK)):
@@ -2259,11 +2284,12 @@ def suggest_values(field: str, library_id: int | None = None, db: Session = Depe
         # universes the library does not use yet, never the comic ones (Marvel, DC)
         from ..services import book_universes
 
-        names = book_universes.suggestions(db)
+        names = book_universes.suggestions(db, everything=everything)
         for i, name in enumerate(names):
             counts[name] = len(names) - i
     elif field == "universe":
-        for name in db.scalars(select(Series.universe).where(Series.universe.is_not(None))):
+        used = select(Series.universe).where(Series.universe.is_not(None))
+        for name in db.scalars(used if everything else used.where(Series.library_id.not_in(hidden_library_ids()))):
             counts[name] += 1
         for name in set(UNIVERSES.values()):
             counts[name] += 0

@@ -7,6 +7,21 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.16 (2026-12-24)
+
+### Fixes
+- Bezpieczeństwo: hasła sieci domowej (Moje konto → Aplikacje do czytania) są sprawdzane dokładniej. Jeśli Twoja aplikacja jest dostępna z internetu, usuń dotychczasowe i dodaj nowe.
+- Logowanie działa stabilniej, gdy naraz przychodzi wiele błędnych haseł: są sprawdzane po dwa i wszystkie liczą się do przerwy po zbyt wielu próbach, także w aplikacjach do czytania.
+- Użytkownicy bez uprawnień administratora nie widzą już nazw z wyłączonych bibliotek i z Dumpa (serii, wydawców, autorów, uniwersów, story arców) na listach i w podpowiedziach, a takie pozycje nie pokazują się już w planach czytania, w katalogu aplikacji do czytania ani jako pozycja czytana teraz.
+- Przy zmianie hasła aplikacja mówi, ile kluczy aplikacji do czytania i klientów AI będzie nadal działać, a „Usuń je też” je usuwa. Jest to w Moim koncie oraz w Panel administratora → Użytkownicy → „Ustaw hasło”.
+- Hasło ma najwyżej 256 znaków, tyle, ile przyjmuje formularz logowania. Wcześniej dało się ustawić dłuższe i potem nie można było się nim zalogować.
+- Nazwy użytkowników: „Żaneta” i „żaneta” to teraz ta sama nazwa, tak jak „Anna” i „anna” od zawsze, także w aplikacjach do czytania. Nazwa z samych spacji jest odrzucana.
+- Import zaznaczeń: bardzo duży plik nie wstrzymuje już aplikacji, a uszkodzony daje komunikat zamiast błędu. Notatka z Kindle'a trafia do właściwego zaznaczenia, gdy obok siebie stoi kilka notatek.
+- Zapisane artykuły: strona z bardzo długim lub uszkodzonym kodem nie wstrzymuje już aplikacji, a strona, która odpowiada skrajnie wolno, jest porzucana po upływie swojego czasu.
+- Zapisane artykuły: na zapisanie czeka najwyżej 20 stron jednego użytkownika, a gdy na dysku z danymi jest mniej niż 1 GB wolnego miejsca, żadna nowa nie jest przyjmowana. Na wysłanie na Kindle czeka najwyżej 20 książek jednego użytkownika.
+- Synchronizacja z KOReaderem: urządzenie, które pyta o książkę spoza biblioteki, nie wstrzymuje już innych zapisów.
+- Gdy pliku nie da się odczytać, czytnik pokazuje powód bez folderów serwera. Pełny komunikat jest w logu.
+
 ## 1.15 (2026-12-24)
 
 ### Fixes

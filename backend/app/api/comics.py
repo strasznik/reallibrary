@@ -512,7 +512,7 @@ def get_page(comic_id: PathId, index: int, w: int = 1800, db: Session = Depends(
     except IndexError:
         raise HTTPException(404, "Page not found")
     except (ArchiveError, OSError) as exc:
-        raise HTTPException(500, f"Cannot read page: {exc}")
+        raise HTTPException(500, f"Cannot read page: {pages.shown_error(comic, exc)}")
     return _image_response(data, ext, DAY)
 
 
@@ -562,7 +562,7 @@ def get_thumb(comic_id: PathId, index: int, w: int = 300, db: Session = Depends(
     try:
         data = pages.page_thumbnail(comic, index, max(100, min(w, 600)))
     except (ArchiveError, OSError) as exc:
-        raise HTTPException(500, f"Cannot read page: {exc}")
+        raise HTTPException(500, f"Cannot read page: {pages.shown_error(comic, exc)}")
     return Response(content=data, media_type="image/webp", headers=DAY)
 
 
@@ -686,7 +686,8 @@ def mark_read(db: Session, user: User, comics: list[Comic], completed: bool) -> 
 
 @router.post("/read")
 def mark_many(body: ReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    comics = list(db.scalars(select(Comic).where(Comic.id.in_(body.comic_ids or []))))
+    comics = [c for c in db.scalars(select(Comic).where(Comic.id.in_(body.comic_ids or [])))
+              if user.is_admin or readable_by_all(c)]
     mark_read(db, user, comics, body.completed)
     return {"ok": True, "count": len(comics)}
 
@@ -699,7 +700,8 @@ def mark_one(comic_id: PathId, body: ReadIn, db: Session = Depends(get_db), user
 
 @router.post("/series/{series_id}/read")
 def mark_series(series_id: PathId, body: ReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    comics = list(db.scalars(select(Comic).where(Comic.series_id == series_id)))
+    comics = [c for c in db.scalars(select(Comic).where(Comic.series_id == series_id))
+              if user.is_admin or readable_by_all(c)]
     mark_read(db, user, comics, body.completed)
     return {"ok": True, "count": len(comics)}
 

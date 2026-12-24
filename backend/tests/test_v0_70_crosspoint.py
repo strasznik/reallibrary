@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, func, select
 
-from app.db import session_scope
-from app.models import Highlight, Library, ReadProgress, User
+from app.db import get_engine, session_scope
+from app.models import Comic, Highlight, Library, ReadProgress, User
 from app.services import client_ip
 from app.services.kosync import partial_md5
 from tests.test_regressions_0_04 import H, _signed_in, _user
@@ -211,6 +211,48 @@ def _bitmap(days: list[int]) -> str:
     for n in days:
         raw[n // 8] |= 1 << (n % 8)
     return base64.b64encode(bytes(raw)).decode()
+
+
+def test_a_document_the_library_does_not_have_is_looked_for_before_anything_is_written(client, reader, monkeypatch):
+    """The search goes over the names of all e-books: it reads no whole rows, and others can save meanwhile."""
+    from app.services import kosync
+
+    loaded, asked = [], []
+
+    def name_md5(name):
+        asked.append(name)
+        with get_engine().connect() as other:  # raises "database is locked" when the request holds the write lock
+            other.exec_driver_sql("PRAGMA busy_timeout = 0")
+            other.exec_driver_sql("BEGIN IMMEDIATE")
+            other.rollback()
+            other.exec_driver_sql("PRAGMA busy_timeout = 30000")
+        return hashlib.md5(name.encode()).hexdigest()
+
+    monkeypatch.setattr(kosync, "name_md5", name_md5)
+
+    def on_load(comic, _):
+        loaded.append(comic)
+
+    event.listen(Comic, "load", on_load)
+    h = reader["headers"]
+    docs = [f"{n:032x}" for n in (0xabc1, 0xabc2)]
+    progress = {"document": docs[0], "percentage": 0.2, "progress": "", "device": "e", "device_id": "e",
+                "metadata": {"title": "Side-loaded"}}
+    clip = {"id": "clip-nowhere", "text": "A line", "start_offset": 1, "end_offset": 2}
+    for path, body in (("progress", progress), ("progress/batch", {"items": [progress | {"document": d} for d in docs]}),
+                       ("documents", {"items": [{"document": d, "title": "Side-loaded"} for d in docs]}),
+                       (f"clippings/{docs[1]}", {"items": [clip, clip | {"id": "clip-nowhere-2"}]})):
+        asked.clear()
+        res = client.put(f"/kosync/api/v1/{path}", json=body, headers=h)
+        assert res.status_code == 200, (path, res.text)
+        with session_scope() as db:
+            names = db.scalar(select(func.count(Comic.id)))
+        assert asked and len(asked) <= 2 * names + 2, path  # once for all documents of the request
+    assert client.get(f"/kosync/syncs/progress/{docs[0]}", headers=h).json()["percentage"] == 0.2
+    event.remove(Comic, "load", on_load)
+    assert not loaded
+    with session_scope() as db:
+        assert db.scalar(select(func.count(Highlight.id)).where(Highlight.book_title == "Side-loaded")) == 2
 
 
 def test_stats_snapshots_and_summary(client, reader):

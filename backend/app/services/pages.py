@@ -8,7 +8,9 @@ read. The cache is trimmed LRU-style to ``extract_cache_mb``.
 """
 
 import json
+import logging
 import os
+import re
 import shutil
 import threading
 import time
@@ -23,6 +25,8 @@ from ..config import get_config
 from ..models import Comic
 from . import atomic, images
 from .archive import ArchiveError, PdfContainer, open_container, rmtree_quiet
+
+log = logging.getLogger(__name__)
 
 _locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
 _locks_guard = threading.Lock()
@@ -138,6 +142,18 @@ def read_page(comic: Comic, index: int, pdf_width: int = 1800) -> tuple[bytes, s
     if local.resolve() not in target.parents:
         raise ArchiveError("Illegal path inside the archive")
     return target.read_bytes(), _ext(name)
+
+
+# what comes before the first absolute path in an error's text ("... No such file or directory: '/data/...'")
+_BEFORE_A_PATH = re.compile(r"""^(.*?)(?:[\s:('"]*(?<![\w.])/|\Z)""", re.DOTALL)
+
+
+def shown_error(comic, exc: BaseException) -> str:
+    """Why a file cannot be read, as every signed-in user may see it: without the folders of the server, which
+    only administrators know. The log keeps the full text."""
+    log.warning("Comic %s cannot be read: %s", comic.id, exc)
+    text = (exc.strerror or "") if isinstance(exc, OSError) else str(exc)
+    return _BEFORE_A_PATH.match(text[:1000]).group(1)[:300] or "The file could not be read."
 
 
 def _ensure_local(comic: Comic, names: list[str], progress: dict | None = None, *,
@@ -272,7 +288,7 @@ def prepare(comic: Comic, preload: bool = False) -> dict:
                     this["state"] = "ready"
                     this["done"] = this.get("total", 0)
                 except Exception as exc:  # noqa: BLE001 - reported to the reader
-                    this.update(state="error", error=str(exc)[:300])
+                    this.update(state="error", error=shown_error(snapshot, exc))
                 finally:
                     if preload:
                         _preloading.release()

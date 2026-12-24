@@ -11,12 +11,18 @@ from ..db import get_db
 from ..models import User
 from ..security import (
     COOKIE_NAME,
+    PASSWORD_MAX,
+    accounts,
     create_session,
     current_user,
     current_user_optional,
     destroy_session,
     end_other_sessions,
     hash_password,
+    name_key,
+    nobodys_hash,
+    password_turn,
+    remove_keys,
     validate_password,
     verify_password,
 )
@@ -25,16 +31,18 @@ from ..setup_state import TOUR_PENDING
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 TOO_MANY_SIGN_INS = "Too many failed sign-in attempts; try again in a few minutes."
+NAME_MIN = 2
 
 
 class Credentials(BaseModel):
-    username: str = Field(min_length=2, max_length=64)
-    password: str = Field(min_length=1, max_length=256)
+    username: str = Field(min_length=NAME_MIN, max_length=64)
+    password: str = Field(min_length=1, max_length=PASSWORD_MAX)
 
 
 class PasswordChange(BaseModel):
     current_password: str
     new_password: str
+    remove_keys: bool = False  # the keys of this user's reading apps and AI clients go too
 
 
 def user_dict(u: User) -> dict:
@@ -212,13 +220,15 @@ def create_account(db: Session, body: Credentials, request: Request, response: R
                    first_only: bool = False) -> User:
     """Registers an account and signs it in. ``first_only`` (the setup wizard): only the first account (the admin)."""
     username = body.username.strip()
+    if len(username) < NAME_MIN:  # the length the form asks for, without the spaces around the name
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The user name must be at least 2 characters long.")
     with _REGISTER_LOCK:
         has_users = (db.scalar(select(func.count(User.id))) or 0) > 0
         if has_users and first_only:
             raise HTTPException(status.HTTP_409_CONFLICT, "The administrator account exists already; sign in.")
         if has_users and not get_setting(db, "allow_registration"):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Registration is disabled.")
-        if db.scalar(select(User).where(func.lower(User.username) == username.lower())):
+        if accounts(db, username):
             raise HTTPException(status.HTTP_409_CONFLICT, "This username is already taken.")
         validate_password(body.password)
         # a new account has nothing to catch up on: "What's new" shows from the next update on
@@ -239,14 +249,25 @@ def register(body: Credentials, request: Request, response: Response, db: Sessio
 def login(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)):
     from ..services.client_ip import login_throttle
 
-    wait = login_throttle.retry_after(request, body.username)  # 0.74: before the password is checked
-    if wait:
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY_SIGN_INS, headers={"Retry-After": str(wait)})
-    user = db.scalar(select(User).where(func.lower(User.username) == body.username.strip().lower()))
-    if user is None or not verify_password(user.password_hash, body.password):
-        login_throttle.failed(request, body.username)
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid username or password.")
-    login_throttle.succeeded(request, body.username)
+    name = name_key(body.username)
+
+    def brake() -> None:
+        wait = login_throttle.retry_after(request, name)  # 0.74: before the password is checked
+        if wait:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY_SIGN_INS,
+                                headers={"Retry-After": str(wait)})
+
+    brake()
+    with password_turn(may_refuse=True):
+        brake()  # again: the ones that came at the same moment and were checked first count too
+        found = accounts(db, body.username)
+        user = next((u for u in found if verify_password(u.password_hash, body.password)), None)
+        if user is None:
+            if not found:
+                verify_password(nobodys_hash(), body.password)
+            login_throttle.failed(request, name)
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid username or password.")
+        login_throttle.succeeded(request, name)
     create_session(db, user, response, request.headers.get("user-agent"), https=request.url.scheme == "https")
     return user_dict(user)
 
@@ -271,5 +292,7 @@ def change_password(body: PasswordChange, request: Request, db: Session = Depend
     db_user = db.get(User, user.id)
     db_user.password_hash = hash_password(body.new_password)
     end_other_sessions(db, user.id, keep_token=request.cookies.get(COOKIE_NAME))  # this device stays signed in
+    if body.remove_keys:
+        remove_keys(db, user.id)
     db.commit()
     return {"ok": True}

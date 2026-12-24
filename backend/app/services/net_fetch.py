@@ -29,6 +29,7 @@ import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import httpcore
 import httpx
 
 log = logging.getLogger(__name__)
@@ -156,6 +157,38 @@ class Fetched:
         return decode_html(self.body, self.charset)
 
 
+class _TimedStream(httpcore.NetworkStream):
+    """A connection whose every step ends when the request's time is up. httpx's own time limits start again with
+    every byte that arrives, so a site that sends its header a byte at a time would never meet them."""
+
+    def __init__(self, stream: httpcore.NetworkStream, left: Callable[[float | None], float]):
+        self._stream, self._left = stream, left
+
+    def read(self, max_bytes, timeout=None):
+        return self._stream.read(max_bytes, self._left(timeout))
+
+    def write(self, buffer, timeout=None):
+        self._stream.write(buffer, self._left(timeout))
+
+    def close(self):
+        self._stream.close()
+
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        return _TimedStream(self._stream.start_tls(ssl_context, server_hostname, self._left(timeout)), self._left)
+
+    def get_extra_info(self, info):
+        return self._stream.get_extra_info(info)
+
+
+class _TimedBackend(httpcore.SyncBackend):
+    def __init__(self, left: Callable[[float | None], float]):
+        self._left = left
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        return _TimedStream(super().connect_tcp(host, port, self._left(timeout), local_address, socket_options),
+                            self._left)
+
+
 class Fetcher:
     """One saving's requests (a page and its pictures). ``resolver`` and ``transport``: tests pass their own (no
     network); ``deadline``: when the whole saving must end (time.monotonic)."""
@@ -165,7 +198,12 @@ class Fetcher:
         self.resolver = resolver or default_resolver
         self.deadline = deadline
         self.requests = 0
-        self.client = httpx.Client(transport=transport or httpx.HTTPTransport(retries=0), trust_env=False,
+        self._until = float("inf")  # when the request under way must end (``get``)
+        if transport is None:
+            transport = httpx.HTTPTransport(retries=0)
+            transport._pool = httpcore.ConnectionPool(ssl_context=httpx.create_ssl_context(),
+                                                      network_backend=_TimedBackend(self._left))
+        self.client = httpx.Client(transport=transport, trust_env=False,
                                    follow_redirects=False, timeout=httpx.Timeout(READ_TIMEOUT, connect=CONNECT_TIMEOUT))
 
     def close(self) -> None:
@@ -192,9 +230,11 @@ class Fetcher:
         """GET ``url`` (``kind`` "page": HTML only, a ``<meta>`` refresh of at most ``REFRESH_MAX_DELAY`` seconds
         followed like a redirect; "image": an image type) through the checks above. ``referer``: sent as the Referer
         (a page's pictures: ``referer_for``), never to http from https (as browsers do)."""
-        started = time.monotonic()
+        self._until = time.monotonic() + REQUEST_SECONDS
+        if self.deadline is not None:
+            self._until = min(self._until, self.deadline)
         for _hop in range(MAX_REDIRECTS + 1):
-            self._check_time(started)
+            self._check_time()
             target = check_url(url)
             ip = self._resolve(target)
             netloc = f"[{ip}]" if ":" in ip else ip
@@ -239,7 +279,7 @@ class Fetcher:
                         body += chunk
                         if len(body) > max_bytes:
                             raise FetchError("The page is too big" if kind == "page" else "The picture is too big")
-                        self._check_time(started)
+                        self._check_time()
                     got = Fetched(url=target.url, content_type=ctype, charset=resp.charset_encoding,
                                   body=bytes(body))
             except httpx.TimeoutException as exc:
@@ -258,7 +298,13 @@ class Fetcher:
             return got
         raise FetchError("Too many redirects")
 
-    def _check_time(self, started: float) -> None:
-        now = time.monotonic()
-        if now - started > REQUEST_SECONDS or (self.deadline is not None and now > self.deadline):
+    def _check_time(self) -> None:
+        if time.monotonic() > self._until:
             raise FetchError("The site did not answer in time")
+
+    def _left(self, timeout: float | None) -> float:
+        """How long one step of the connection may take: ``timeout``, or what is left of the request's time."""
+        left = self._until - time.monotonic()
+        if left <= 0:
+            raise httpcore.ReadTimeout("The request's time is up")
+        return left if timeout is None else min(timeout, left)

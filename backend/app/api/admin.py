@@ -22,7 +22,15 @@ from ..env_values import public_ports
 from ..models import (CHANGE_DETECTION, FMT_MANGA, FMT_TPB, KIND_AUDIOBOOK, KIND_BOOK, KIND_COMIC, KIND_MANGA,
                       LIBRARY_IN_PLACE, LIBRARY_KINDS, LIBRARY_MANAGED, LIBRARY_MODES, Comic, Job,
                       Library, LibraryGrant, Series, User)
-from ..security import COOKIE_NAME, end_other_sessions, hash_password, require_admin, validate_password
+from ..security import (
+    COOKIE_NAME,
+    end_other_sessions,
+    hash_password,
+    key_counts,
+    remove_keys,
+    require_admin,
+    validate_password,
+)
 from ..services import backup, library_disk
 from ..services.comicvine import ComicVine, ComicVineError
 from ..services.library import cleanup_empty_series, default_direction
@@ -1367,15 +1375,17 @@ class UserEdit(BaseModel):
     library_ids: IdList | None = None  # omitted = keep, null = all, [] = none
     is_admin: bool | None = None
     password: str | None = None
+    remove_keys: bool = False  # with ``password``: the keys of their reading apps and AI clients go too
 
 
 @router.get("/users")
 def list_users(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    grants = {}
+    grants, keys = {}, key_counts(db)
     for grant in db.scalars(select(LibraryGrant)):
         grants.setdefault(grant.user_id, []).append(grant.library_id)
     return [user_dict(u) | {"created_at": u.created_at.isoformat() + "Z",
                             "library_ids": sorted(grants.get(u.id, [])) if u.limited_libraries else None}
+            | keys.get(u.id, {"device_keys": 0, "ai_keys": 0})
             for u in db.scalars(select(User).order_by(User.id))]
 
 
@@ -1408,6 +1418,8 @@ def edit_user(user_id: PathId, body: UserEdit, request: Request, db: Session = D
         # a reset signs the account out everywhere (a lost phone keeps no access); an admin resetting their own
         # password stays signed in on this device
         end_other_sessions(db, target.id, request.cookies.get(COOKIE_NAME) if target.id == user.id else None)
+        if body.remove_keys:
+            remove_keys(db, target.id)
     db.commit()
     if changed or body.is_admin is not None:
         from ..services import home_cache

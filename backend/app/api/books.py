@@ -30,12 +30,15 @@ def _author(db: Session, author_id: int) -> Author:
 def list_authors(q: str | None = Query(None, max_length=100), db: Session = Depends(get_db),
                  user: User = Depends(current_user)):
     """Book authors with their number of books (the Books library's author filter), by name."""
-    return book_authors.listing(db, q)
+    return book_authors.listing(db, q, everything=user.is_admin)
 
 
 @router.get("/authors/{author_id}")
 def get_author(author_id: PathId, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    return book_authors.view(db, _author(db, author_id))
+    author = _author(db, author_id)
+    if not user.is_admin and not book_authors.has_open_book(db, author):
+        raise HTTPException(404, book_authors.NOT_FOUND)
+    return book_authors.view(db, author)
 
 
 class AuthorEdit(BaseModel):
@@ -172,7 +175,7 @@ def list_universes(db: Session = Depends(get_db), user: User = Depends(current_u
     """The universes of the Books libraries with their number of series and books (the library's filter)."""
     from ..services import book_universes
 
-    return book_universes.listing(db)
+    return book_universes.listing(db, everything=user.is_admin)
 
 
 @router.get("/universes/proposals")

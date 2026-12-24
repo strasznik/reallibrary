@@ -1,6 +1,10 @@
 """0.74, security hardening: POST /api/auth/login has a brake: backoff per address + user name, a limit per address, and a per-user-name limit that never refuses the
 addresses that signed in as that user before (no hard account lock an attacker could trigger)."""
 
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 from fastapi.testclient import TestClient
 
 from app.api.auth import TOO_MANY_SIGN_INS
@@ -68,3 +72,59 @@ def test_a_guesser_on_many_addresses_never_locks_out_the_owners_device():
     with TestClient(app, client=("198.51.100.201", 1)) as other:  # another user name is not affected
         _user("sec2-other", "sec2-other-pass-1")
         assert _login(other, "sec2-other", "sec2-other-pass-1").status_code == 200
+
+
+def test_sign_ins_sent_at_once_are_checked_two_at_a_time_and_stopped_by_the_brake(monkeypatch):
+    """A password check takes 64 MiB: the brake counts the ones that came at the same moment too."""
+    from app.api import auth
+    from app.main import app
+
+    _user("sec2-burst", "sec2-burst-pass-1")
+    lock, running, most, checked = threading.Lock(), [0], [0], [0]
+
+    def slow_check(password_hash, password):
+        with lock:
+            running[0] += 1
+            checked[0] += 1
+            most[0] = max(most[0], running[0])
+        time.sleep(0.1)
+        with lock:
+            running[0] -= 1
+        return False
+
+    monkeypatch.setattr(auth, "verify_password", slow_check)
+    with TestClient(app, client=("203.0.113.21", 1)) as client, ThreadPoolExecutor(24) as pool:
+        codes = list(pool.map(lambda _: _login(client, "sec2-burst", "wrong-pass-1").status_code, range(24)))
+    assert most[0] <= 2 and checked[0] <= LT.FREE + 1
+    assert codes.count(401) == checked[0] and codes.count(429) == 24 - checked[0]
+
+
+def test_an_unknown_name_is_checked_like_a_known_one(monkeypatch):
+    from app.api import auth
+    from app.main import app
+
+    checked = []
+    monkeypatch.setattr(auth, "verify_password", lambda password_hash, _: checked.append(password_hash))
+    with TestClient(app, client=("203.0.113.22", 1)) as client:
+        assert _login(client, "sec2-nobody-of-that-name", "wrong-pass-1").status_code == 401
+    assert len(checked) == 1 and checked[0].startswith("$argon2")
+
+
+def test_when_many_wait_the_next_one_is_asked_to_come_back(monkeypatch):
+    from app import security
+    from app.main import app
+
+    _user("sec2-queue", "sec2-queue-pass-1")
+    with TestClient(app, client=("192.168.1.63", 1)) as client:
+        monkeypatch.setattr(security, "_waiting", threading.BoundedSemaphore(1))
+        security._waiting.acquire()
+        with security.password_turn():
+            assert _login(client, "sec2-queue", "sec2-queue-pass-1").status_code == 200  # one turn is free
+            security._turns.acquire()
+            try:
+                res = _login(client, "sec2-queue", "sec2-queue-pass-1")
+            finally:
+                security._turns.release()
+        assert res.status_code == 429 and res.json()["detail"] == security.SIGN_INS_BUSY
+        assert res.headers["retry-after"] == "5"
+        assert _login(client, "sec2-queue", "sec2-queue-pass-1").status_code == 200

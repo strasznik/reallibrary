@@ -109,7 +109,7 @@ def _world(libs) -> dict:  # noqa: F811
         series = db.get(Series, linked.series_id)
         series.cv_volume_id, series.description = 4601, None
         tag = Tag(name="Switch Arc", kind="arc", cv_id=77)
-        db.add(tag)
+        linked.tags.append(tag)  # an arc without a comic in the library is none of an ordinary user's
         db.commit()
         return {"new": new.id, "linked": linked.id, "series": series.id, "tag": tag.id,
                 "user": db.scalar(select(User)).id}

@@ -13,7 +13,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import KIND_MAGAZINE, KIND_MANGA, VOLUME_FORMATS, Comic, ReadProgress
+from ..models import KIND_MAGAZINE, KIND_MANGA, VOLUME_FORMATS, Comic, Library, ReadProgress
 from ..services import book_pages, magazine_order, previews
 from ..services.fan_made import fan_made
 from ..services.filename_parser import natural_key
@@ -207,10 +207,15 @@ def _isbn_lookup(c: Comic) -> dict:
     return detail(c)
 
 
+def open_library(library: Library | None) -> bool:
+    """A library every signed-in user may see: switched on and not the Dump. The rest is the admin's."""
+    return library is not None and not library.is_dump and bool(library.enabled)
+
+
 def readable_by_all(c: Comic) -> bool:
     """0.46: a comic every signed-in user may open (detail, pages, download): not in the Dump, not in a
     switched-off library. The rest is the admin's."""
-    return c.library is not None and not c.library.is_dump and bool(c.library.enabled)
+    return open_library(c.library)
 
 
 def _caps(library) -> dict:

@@ -448,6 +448,9 @@ export const pl: Record<string, string> = {
   "Password changed": "Hasło zmienione",
   "Current password": "Obecne hasło",
   "New password (min. 8 characters)": "Nowe hasło (min. 8 znaków)",
+  "These keys keep working after the change: reading apps {devices}, AI clients {ai}.":
+    "Te klucze będą działać także po zmianie: aplikacje do czytania {devices}, klienci AI {ai}.",
+  "Remove them too: every app then needs a new key": "Usuń je też: każda aplikacja będzie potrzebować nowego klucza",
   "Repeat new password": "Powtórz nowe hasło",
   "Change password": "Zmiana hasła",
   "My account": "Moje konto",
@@ -1249,9 +1252,11 @@ export const pl: Record<string, string> = {
   // server messages
   "Registration is disabled.": "Rejestracja jest wyłączona.",
   "This username is already taken.": "Taki użytkownik już istnieje.",
+  "The user name must be at least 2 characters long.": "Nazwa użytkownika musi mieć co najmniej 2 znaki.",
   "Invalid username or password.": "Nieprawidłowy login lub hasło.",
   "Current password is incorrect.": "Obecne hasło jest nieprawidłowe.",
   "Password must be at least 8 characters long.": "Hasło musi mieć co najmniej 8 znaków.",
+  "Password must be at most 256 characters long.": "Hasło może mieć najwyżej 256 znaków.",
   "Please sign in.": "Zaloguj się.",
   "Administrator rights required.": "Wymagane uprawnienia administratora.",
   "Comic not found": "Nie ma takiego komiksu",
@@ -3192,6 +3197,8 @@ export const pl: Record<string, string> = {
   "Converted to EPUB, then sent by e-mail to your Kindle address": "Przekonwertowana do EPUB i wysłana e-mailem na Twój adres Kindle",
   "Sent as {type} by e-mail to your Kindle address": "Wysyłana jako {type} e-mailem na Twój adres Kindle",
   "E-mail is not set up yet (an administrator does it in Admin → System → E-mail)": "E-mail nie jest jeszcze skonfigurowany (robi to administrator w Admin → System → E-mail)",
+  "20 of your books are still waiting to be sent. Try again when some of them are out.":
+    "20 Twoich książek wciąż czeka na wysłanie. Spróbuj ponownie, gdy część z nich wyjdzie.",
   "Add your Kindle address in My account first": "Najpierw dodaj swój adres Kindle w Moim koncie",
   "The file is {size} MB; e-mail delivery takes at most {max} MB. Copy it over USB or use Amazon's Send to Kindle website.": "Plik ma {size} MB; e-mailem można wysłać najwyżej {max} MB. Skopiuj go przez USB albo użyj strony Send to Kindle Amazona.",
   "Download for Kobo": "Pobierz na Kobo",
@@ -3284,6 +3291,7 @@ export const pl: Record<string, string> = {
   "The mail server cannot be reached (check the server name and port)": "Nie można połączyć się z serwerem poczty (sprawdź nazwę serwera i port)",
   "Sending failed:": "Wysyłanie nie powiodło się:",
   "Not a KOReader sidecar:": "To nie jest plik metadanych KOReadera:",
+  "The file is damaged:": "Plik jest uszkodzony:",
   "Not a KOReader JSON export:": "To nie jest eksport JSON z KOReadera:",
   "Not a KOReader Markdown export (no '# Title' with '### Page' entries)": "To nie jest eksport Markdown z KOReadera (brak „# Tytuł” z wpisami „### Page”)",
   "Not a Kindle 'My Clippings.txt' (no '==========' entries)": "To nie jest plik „My Clippings.txt” z Kindle (brak wpisów „==========”)",
@@ -3661,6 +3669,7 @@ export const pl: Record<string, string> = {
   // 0.74: sign-in brake; request body limit
   "Request body too large": "Za duże żądanie (treść ponad limit)",
   "Too many failed sign-in attempts; try again in a few minutes.": "Za dużo nieudanych prób logowania; spróbuj ponownie za kilka minut.",
+  "Many people are signing in right now; try again in a moment.": "W tej chwili loguje się wiele osób; spróbuj za moment.",
   "Trusted proxies: IP addresses only, e.g. 192.168.1.10": "Zaufane proxy: tylko adresy IP, np. 192.168.1.10",
   "This comic's format changed since: nothing to undo": "Format tego komiksu zmienił się od tego czasu: nie ma czego cofać",
   // 0.70: book folders by author (Admin -> Libraries -> Naming)
@@ -6317,6 +6326,10 @@ export const pl: Record<string, string> = {
   "Only the address arrived: the server fetches the page itself.": "Dotarł tylko adres: serwer sam pobierze stronę.",
   "This page is saved already (saved {date}).": "Ta strona jest już zapisana (zapisano {date}).",
   "This page is saved already": "Ta strona jest już zapisana",
+  "20 of your pages are still waiting to be saved. Try again when some of them are done.":
+    "20 Twoich stron wciąż czeka na zapisanie. Spróbuj ponownie, gdy część z nich będzie gotowa.",
+  "Not enough free space in the app's data folder to save a page (1 GB always stays free)":
+    "Za mało wolnego miejsca w folderze danych aplikacji, by zapisać stronę (1 GB zawsze zostaje wolny)",
   "Sign in to save this page.": "Zaloguj się, aby zapisać tę stronę.",
   "Turn on Articles?": "Włączyć artykuły?",
   "A read-later section for web pages: save a page (by its address, with a button in your browser, or by dropping a Markdown or MHTML file into its folder), read it here, download it as EPUB, send it to a Kindle or read it on an e-reader.": "Dział „przeczytaj później” na strony internetowe: zapisz stronę (po adresie, przyciskiem w przeglądarce albo wrzucając plik Markdown lub MHTML do jego folderu), czytaj ją tutaj, pobierz jako EPUB, wyślij na Kindle albo czytaj na czytniku.",

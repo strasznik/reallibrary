@@ -1,34 +1,104 @@
 import hashlib
+import logging
 import secrets
+import threading
+import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
+from functools import lru_cache
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import Depends, HTTPException, Request, Response, status
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import get_config
 from .db import get_db
-from .models import AuthSession, User, utcnow
+from .models import KEY_SCOPE_MCP, ApiKey, AuthSession, User, utcnow
+
+log = logging.getLogger(__name__)
 
 COOKIE_NAME = "rc_session"
 _hasher = PasswordHasher()
 
+# Making or checking a password hash takes 64 MiB of memory and a processor for a moment (argon2), on purpose. Two at a
+# time are enough for a home; the others wait, at the sign-in form at most eight (a waiting request holds one of the
+# threads that answer everybody), and more than that are asked to come back.
+_turns = threading.BoundedSemaphore(2)
+_waiting = threading.BoundedSemaphore(8)
+_own = threading.local()
+SIGN_INS_BUSY = "Many people are signing in right now; try again in a moment."
+
+
+@contextmanager
+def password_turn(*, may_refuse: bool = False) -> Iterator[None]:
+    """This thread's turn to work on passwords; one taken around several checks counts once. ``may_refuse``: 429 when
+    too many wait already."""
+    if getattr(_own, "turn", False):
+        yield
+        return
+    if not _turns.acquire(blocking=False):
+        if may_refuse and not _waiting.acquire(blocking=False):
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, SIGN_INS_BUSY, headers={"Retry-After": "5"})
+        try:
+            _turns.acquire()
+        finally:
+            if may_refuse:
+                _waiting.release()
+    _own.turn = True
+    try:
+        yield
+    finally:
+        _own.turn = False
+        _turns.release()
+
 
 def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+    with password_turn():
+        return _hasher.hash(password)
 
 
 def verify_password(password_hash: str, password: str) -> bool:
     try:
-        return _hasher.verify(password_hash, password)
+        with password_turn():
+            return _hasher.verify(password_hash, password)
     except (VerificationError, InvalidHashError):
         return False
 
 
+@lru_cache(maxsize=1)
+def nobodys_hash() -> str:
+    """A hash no password fits. An unknown user name is checked against it, so the answer takes as long as for a known
+    one and does not tell which names exist."""
+    return hash_password(secrets.token_urlsafe(32))
+
+
+PASSWORD_MIN, PASSWORD_MAX = 8, 256  # the sign-in form takes no longer one
+
+
 def validate_password(password: str) -> None:
-    if len(password) < 8:
+    if len(password) < PASSWORD_MIN:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at least 8 characters long.")
+    if len(password) > PASSWORD_MAX:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at most 256 characters long.")
+
+
+def name_key(username: str) -> str:
+    """A user name for comparing: capital letters do not count, in any alphabet (SQLite's own ``lower()`` knows a-z
+    only), nor does the way an accented letter was typed (one character, or a letter and its mark)."""
+    return unicodedata.normalize("NFC", username).strip().lower()
+
+
+def accounts(db: Session, username: str) -> list[User]:
+    """The accounts this user name means, the one written exactly like that first. Names are unique this way, so
+    there is one; two accounts made while only a-z counted may differ in the case of another letter."""
+    key = name_key(username)
+    names = db.execute(select(User.id, User.username).order_by(User.id)).all()
+    ids = [id_ for id_, name in sorted(names, key=lambda row: row.username != username.strip())
+           if name_key(name) == key] if key else []
+    return [user for user in (db.get(User, id_) for id_ in ids) if user is not None]
 
 
 def _token_hash(token: str) -> str:
@@ -81,6 +151,24 @@ def end_other_sessions(db: Session, user_id: int, keep_token: str | None = None)
     if keep_token:
         q = q.filter(AuthSession.token_hash != _token_hash(keep_token))
     return q.delete(synchronize_session=False)
+
+
+def key_counts(db: Session) -> dict[int, dict[str, int]]:
+    """The keys of each user that has some: of reading apps ("device_keys") and of AI clients ("ai_keys"). They are
+    no sessions: they go on working after a new password."""
+    out: dict[int, dict[str, int]] = {}
+    for user_id, scope, n in db.execute(select(ApiKey.user_id, ApiKey.scope, func.count(ApiKey.id))
+                                        .group_by(ApiKey.user_id, ApiKey.scope)):
+        row = out.setdefault(user_id, {"device_keys": 0, "ai_keys": 0})
+        row["ai_keys" if scope == KEY_SCOPE_MCP else "device_keys"] += n
+    return out
+
+
+def remove_keys(db: Session, user_id: int) -> int:
+    """Every key of a user, asked for together with a new password: each reading app and AI client needs a new one."""
+    n = db.query(ApiKey).filter(ApiKey.user_id == user_id).delete(synchronize_session=False)
+    log.info("%d keys of user %d removed with the password change", n, user_id)
+    return n
 
 
 def current_user_optional(request: Request, db: Session = Depends(get_db)) -> User | None:

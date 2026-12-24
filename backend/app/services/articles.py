@@ -1408,9 +1408,10 @@ def find_by_ko_hash(db: Session, document: str) -> Article | None:
     hit = db.scalar(q.where(Article.ko_hash == document).order_by(Article.id).limit(1))
     if hit is not None:
         return hit
-    for a in db.scalars(q.where(Article.epub_name.is_not(None))):
-        if name_md5(a.epub_name) == document:
-            return a
+    names = q.with_only_columns(Article.id, Article.epub_name).where(Article.epub_name.is_not(None))
+    for article_id, name in db.execute(names):  # names only: this runs for every book the library does not have
+        if name_md5(name) == document:
+            return db.get(Article, article_id)
     return None
 
 

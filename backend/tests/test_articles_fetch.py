@@ -6,7 +6,10 @@ No test touches the network: names are resolved by a fake resolver and requests 
 a real connection attempt fails the test."""
 
 import gzip
+import shutil
 import socket
+import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -16,7 +19,7 @@ from sqlalchemy import select
 from app import settings_store
 from app.db import session_scope
 from app.models import Article, Job, Library
-from app.services import articles, mhtml, net_fetch
+from app.services import article_html, articles, mhtml, net_fetch
 from tests.test_articles import PAGE, Ctx, article_library, png
 from tests.test_duplicates_bulk import _client
 from tests.test_file_safety_0_26 import H
@@ -64,6 +67,7 @@ class Site:
 
 HTML = {"content-type": "text/html; charset=utf-8"}
 REAL_FETCHER = net_fetch.Fetcher
+REAL_NETWORK = socket.socket.connect, socket.getaddrinfo
 
 
 # --- the guard ------------------------------------------------------------------------------------------------------
@@ -164,6 +168,40 @@ def test_size_is_capped_after_decompression_and_types_are_checked():
         with pytest.raises(net_fetch.FetchError, match="404"):
             f.get("https://example.com/missing", max_bytes=1000)
     assert len(bomb) < 1024 * 1024  # the cap counts the bytes after decompression
+
+
+def _dripping_site(first: bytes):
+    """A server that sends ``first`` and then a byte every tenth of a second, for four seconds."""
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(4096)
+            try:
+                conn.sendall(first)
+                for _ in range(40):
+                    time.sleep(0.1)
+                    conn.sendall(b"a")
+            except OSError:
+                pass  # the app hung up
+
+    threading.Thread(target=serve, daemon=True).start()
+    return server
+
+
+@pytest.mark.parametrize("first", [b"", b"HTTP/1.1 200 OK\r\nX-Long: ",
+                                   b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 5000\r\n\r\n"])
+def test_a_site_that_sends_a_byte_at_a_time_is_left_when_the_time_is_up(first, monkeypatch):
+    monkeypatch.setattr(net_fetch, "REQUEST_SECONDS", 0.6)
+    monkeypatch.setattr(net_fetch, "check_ip", lambda ip: None)  # the test's server is this machine
+    monkeypatch.setattr(socket.socket, "connect", REAL_NETWORK[0])
+    monkeypatch.setattr(socket, "getaddrinfo", REAL_NETWORK[1])
+    with _dripping_site(first) as server, REAL_FETCHER() as f:
+        started = time.monotonic()
+        with pytest.raises(net_fetch.FetchError, match="did not answer in time"):
+            f.get(f"http://127.0.0.1:{server.getsockname()[1]}/", max_bytes=100_000)
+        assert time.monotonic() - started < 2.5
 
 
 @pytest.mark.parametrize("encoding", ["br", "zstd", "gzip, gzip", "gzip, br", "deflate, gzip"])
@@ -364,6 +402,43 @@ def test_the_browsers_page_survives_a_save_that_failed(lib, monkeypatch):
         db.commit()
 
 
+def test_pages_wait_in_a_limited_number_and_never_fill_the_disk(lib, monkeypatch):
+    from app.api import articles as api
+    from app.main import app
+    from app.services import upload_guard
+
+    client, other = (_client(app, name, admin=False) for name in ("many-pages", "few-pages"))
+
+    def capture(who, n):
+        return who.post("/api/articles/capture", json={"url": f"https://example.com/many/{n}", "html": PAGE}, headers=H)
+
+    def kept():
+        return len(list(articles.incoming_dir().glob("*.html")))
+
+    try:
+        assert [capture(client, n).status_code for n in range(20)] == [200] * 20
+        waiting = kept()
+        r = capture(client, 20)
+        assert r.status_code == 429 and r.json()["detail"] == api.MANY_WAITING and kept() == waiting
+        assert capture(other, 21).status_code == 200  # another user's do not count
+        # an address for the server to fetch keeps no page
+        assert client.post("/api/articles", json={"url": "https://example.com/many/22"}, headers=H).status_code == 200
+        with session_scope() as db:
+            db.scalar(select(Job).where(Job.type == "article_fetch", Job.status == "queued")).status = "done"
+        assert capture(client, 23).status_code == 200
+        waiting = kept()
+        monkeypatch.setattr(upload_guard, "free_bytes", lambda folder: 1024 ** 3 - 1)
+        for r in (capture(other, 24),
+                  other.post("/api/articles", json={"url": "https://example.com/many/25"}, headers=H)):
+            assert r.status_code == 507 and r.json()["detail"] == api.NO_SPACE
+        assert kept() == waiting
+    finally:
+        with session_scope() as db:
+            for job in db.scalars(select(Job).where(Job.type == "article_fetch", Job.status == "queued")):
+                job.status = "done"
+        shutil.rmtree(articles.incoming_dir(), ignore_errors=True)
+
+
 # --- redirects inside the page, the Referer of pictures, the job's answer -------------------------------------------
 
 def _refresh(target: str, delay: int = 0) -> tuple:
@@ -387,6 +462,37 @@ def test_a_meta_refresh_is_followed_like_a_redirect_and_checked_the_same_way():
         slow = f.get("https://example.com/slow", max_bytes=10_000)  # a long refresh is no redirect
         assert slow.url == "https://example.com/slow"
     assert "10.0.0.1" not in [r.url.host for r in site.seen]
+
+
+def test_refresh_targets_as_pages_write_them():
+    def tag(content):
+        return article_html.meta_refresh(f"<html><head><META HTTP-EQUIV='Refresh' content={content}></head>")
+
+    for content in ('"0; url=/next"', '"0;URL=/next"', '"0, /next"', '" 0 ;  url = /next  "', '"0;url=\'/next\'"',
+                    '"0;url=\'/next\'; x"', '"0;url=/next\'"', "'0;url=\"/next\"'"):
+        assert tag(content) == (0.0, "/next"), content
+    assert tag('"2.5; url=/a?b=1&amp;c=2"') == (2.5, "/a?b=1&c=2")
+    for content in ('"5"', '"5;"', '"5; url="', '"5; url=\'\'"', '"soon; url=/next"', '""'):
+        assert tag(content) is None, content
+
+
+@pytest.mark.parametrize("read, text", [
+    (article_html.meta_refresh, '<meta http-equiv="refresh" content="0;' + " " * 110 + "'a'b\">"),
+    (article_html.meta_refresh, "<meta " + "a" * 16_000 + ">"),
+    (article_html.words, "(" * 25_000),
+    (article_html.first_heading, "# a" + " " * 1000 + "b"),
+])
+def test_odd_text_in_a_page_is_read_once_not_over_and_over(read, text):
+    start = time.thread_time()
+    read(text)
+    assert time.thread_time() - start < 0.5
+
+
+def test_words_and_the_first_heading():
+    assert article_html.words("One [two three](https://example.com/a_(b)) ![four](images/a-b.png) five (six)") == 5
+    assert article_html.words("") == article_html.words("()") == 0
+    assert article_html.first_heading("text\n### Small\n##  The Lighthouse  ##  \n# Later") == "The Lighthouse"
+    assert article_html.first_heading("#\n#Tag\n") is None
 
 
 def test_a_page_that_is_still_a_redirect_stub_is_not_saved(lib):

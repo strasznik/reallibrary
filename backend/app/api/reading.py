@@ -148,7 +148,8 @@ def reading_stats_view(year: int | None = Query(None, ge=1900, le=9999), kind: s
     if kind not in reading_stats.KINDS:
         raise HTTPException(400, "Unknown library kind")
     out = reading_stats.summary(db, user.id, year or date.today().year, kind)
-    books = {c.id: c for c in db.scalars(select(Comic).where(Comic.id.in_([b["id"] for b in out["finished_books"]])))}
+    books = {c.id: c for c in db.scalars(select(Comic).where(Comic.id.in_([b["id"] for b in out["finished_books"]])))
+             if user.is_admin or readable_by_all(c)}
     progress = progress_map(db, user.id, list(books))
     out["finished_books"] = [{**comic_summary(books[b["id"]], progress.get(b["id"])), "finished_on": b["at"]}
                              for b in out["finished_books"] if b["id"] in books][::-1]  # newest first

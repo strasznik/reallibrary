@@ -26,12 +26,12 @@ from ..library_access import bind_user
 from ..db import get_db
 from ..models import (FMT_ATTACHMENT, KEY_SCOPE_OPDS, ROLE_ATTACHMENT, ROLE_FORMAT, VOLUME_FORMATS, ApiKey, Comic, Library,
                       ReadProgress, Series, User, utcnow)
-from ..security import current_user, current_user_optional
+from ..security import accounts, current_user, current_user_optional, name_key
 from ..services import images, pages
 from ..services.archive import ArchiveError
 from ..services.books import is_page_archive
 from ..services.browse_sort import by_name, ignores_articles
-from .common import PathId, progress_map, series_order
+from .common import PathId, open_library, progress_map, series_order
 
 router = APIRouter(tags=["opds"])
 keys_router = APIRouter(prefix="/api/keys", tags=["api-keys"])
@@ -65,7 +65,8 @@ def hash_key(key: str) -> str:
 
 
 def lan_hash(user_id: int, password: str) -> str:
-    """0.70: a LAN-only password is stored per user (two users may pick the same short one)."""
+    """0.70: a LAN-only password is stored per user (two users may pick the same short one). Its row is found by
+    ``lan_key_user`` only: ``_user_for_key`` leaves these rows out."""
     return hashlib.sha256(f"lan:{user_id}:{password}".encode()).hexdigest()
 
 
@@ -84,11 +85,8 @@ def lan_key_user(db: Session, username: str, password: str, request: Request) ->
 
     if not username or not (LAN_MIN <= len(password) <= LAN_MAX):
         return None
-    user = db.scalar(select(User).where(func.lower(User.username) == username.strip().lower()))
-    if user is None:
-        return None
-    row = db.scalar(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.lan_only.is_(True), reading_app_key(),
-                                         ApiKey.key_hash == lan_hash(user.id, password)))
+    hashes = [lan_hash(user.id, password) for user in accounts(db, username)]
+    row = db.scalar(select(ApiKey).where(ApiKey.lan_only.is_(True), reading_app_key(), ApiKey.key_hash.in_(hashes)))
     if row is None or not is_lan(request):
         return None
     request.state.opds_exts = {e for e in (row.formats or "").split(",") if e} or None
@@ -96,11 +94,14 @@ def lan_key_user(db: Session, username: str, password: str, request: Request) ->
     if row.last_used_at is None or now - row.last_used_at > timedelta(minutes=15):
         row.last_used_at = now
         db.commit()
-    return bind_user(db, user)
+    return bind_user(db, row.user)
 
 
 def _user_for_key(db: Session, key: str, request: Request | None = None) -> User | None:
-    row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(key.strip()), reading_app_key()))
+    """The user of a generated key. Never of a home-network password: that one counts with the user's name, from a
+    private address (``lan_key_user``)."""
+    row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(key.strip()), ApiKey.lan_only.is_not(True),
+                                         reading_app_key()))
     if row is None:
         return None
     if request is not None:  # a key for an e-paper reader opens only the file types it reads (".epub")
@@ -113,34 +114,53 @@ def _user_for_key(db: Session, key: str, request: Request | None = None) -> User
     return bind_user(db, row.user)
 
 
-def opds_user(request: Request, key: str | None = None, db: Session = Depends(get_db),
-              session_user: User | None = Depends(current_user_optional)) -> User:
-    request.state.opds_exts = None
-    if key:
-        user = _user_for_key(db, key, request)
-        if user:
-            return user
+TOO_MANY_WRONG = "Too many wrong passwords; try again in a few minutes"
+
+
+def device_user(request: Request, db: Session, session_user: User | None, keys: list[str | None]) -> User:
+    """The user of a reading app's request: a generated key (one of ``keys``: from the address or a header, or the
+    password of HTTP Basic), a home-network password (HTTP Basic), or the browser's session.
+
+    0.70: an address with repeated wrong passwords or keys is refused for a while (services/client_ip.py). A
+    generated key is looked up before that: it cannot be guessed, so a device that has one is never refused for the
+    mistakes of another one behind the same address."""
     from ..services.client_ip import throttle
 
+    request.state.opds_exts = None
+    wrong = False
+    for key in keys:
+        if key:
+            user = _user_for_key(db, key, request)
+            if user:
+                return user
+            wrong = True
     header = request.headers.get("authorization", "")
     if header.lower().startswith("basic "):
-        if throttle.blocked(request):  # 0.70: repeated wrong passwords from this address
-            raise HTTPException(429, "Too many wrong passwords; try again in a few minutes")
         try:
             username, _, password = base64.b64decode(header[6:]).decode().partition(":")
         except (ValueError, UnicodeDecodeError):
             username, password = "", ""
         user = _user_for_key(db, password, request)
-        if user and (not username or username.lower() == user.username.lower()):
+        if user and (not username or name_key(username) == name_key(user.username)):
             return user
+        if throttle.blocked(request):
+            raise HTTPException(429, TOO_MANY_WRONG)
         user = lan_key_user(db, username, password, request)  # 0.70: a short password, home network only
         if user:
             return user
-        if password and not session_user:
-            throttle.failed(request)
+        wrong = wrong or bool(password)
     if session_user:  # opened in a logged-in browser
         return bind_user(db, session_user)
+    if wrong:
+        if throttle.blocked(request):
+            raise HTTPException(429, TOO_MANY_WRONG)
+        throttle.failed(request)
     raise HTTPException(401, "API key required", headers={"WWW-Authenticate": f'Basic realm="{APP_NAME} OPDS"'})
+
+
+def opds_user(request: Request, key: str | None = None, db: Session = Depends(get_db),
+              session_user: User | None = Depends(current_user_optional)) -> User:
+    return device_user(request, db, session_user, [key])
 
 
 def base(key: str | None) -> str:
@@ -403,7 +423,7 @@ def library_feed(request: Request, library_id: PathId, key: str | None = None, p
                  db: Session = Depends(get_db), user: User = Depends(opds_user)):
     exts = _exts(request)
     lib = db.get(Library, library_id)
-    if lib is None or lib.is_dump:
+    if not open_library(lib):
         raise HTTPException(404, "Library not found")
     b = base(key)
     q = select(Series).where(Series.library_id == lib.id)
@@ -436,7 +456,7 @@ def series_feed(request: Request, series_id: PathId, key: str | None = None, db:
                 user: User = Depends(opds_user)):
     exts = _exts(request)
     s = db.get(Series, series_id)
-    if s is None:
+    if s is None or not open_library(s.library):
         raise HTTPException(404, "Series not found")
     comics = series_order(list(db.scalars(_visible(select(Comic), exts).where(Comic.series_id == s.id))))
     b = base(key)
@@ -614,7 +634,7 @@ def page(request: Request, comic_id: PathId, index: int, width: int | None = Non
     except IndexError:
         raise HTTPException(404, "Page not found")
     except (ArchiveError, OSError) as exc:
-        raise HTTPException(500, f"Cannot read page: {exc}")
+        raise HTTPException(500, f"Cannot read page: {pages.shown_error(comic, exc)}")
     if ext not in (".jpg", ".jpeg") or (width and width > 0):
         data = _jpeg(data, width if width and width > 0 else None)
     progress = db.get(ReadProgress, (user.id, comic.id))

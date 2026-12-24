@@ -5,6 +5,7 @@ import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, type User, type AdminLibrary } from "../../api";
 import { useUser } from "../../App";
+import KeysToo from "../../components/KeysToo";
 import Modal, { Confirm } from "../../components/Modal";
 import { useRun } from "../../components/Toast";
 import { t } from "../../i18n";
@@ -43,7 +44,7 @@ function Registration() {
   );
 }
 
-type Account = User & { created_at: string; library_ids: number[] | null };
+type Account = User & { created_at: string; library_ids: number[] | null; device_keys: number; ai_keys: number };
 
 function LibraryAccess({ user, close }: { user: Account; close: () => void }) {
   const qc = useQueryClient();
@@ -88,8 +89,9 @@ function Users() {
   const { data: users } = useQuery({ queryKey: ["users"], queryFn: () => api.get<Account[]>("/admin/users") });
   const [access, setAccess] = useState<Account | null>(null);
   const [removing, setRemoving] = useState<User | null>(null);
-  const [resetting, setResetting] = useState<User | null>(null);
+  const [resetting, setResetting] = useState<Account | null>(null);
   const [newPassword, setNewPassword] = useState("");
+  const [keysToo, setKeysToo] = useState(false);
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     const done = await runRequest(fn, ok);
@@ -99,6 +101,7 @@ function Users() {
   const closeReset = () => {
     setResetting(null);
     setNewPassword("");
+    setKeysToo(false);
   };
 
   return (
@@ -162,7 +165,11 @@ function Users() {
                 className="btn btn-primary"
                 disabled={newPassword.length < 8}
                 onClick={async () => {
-                  if (await run(() => api.patch(`/admin/users/${resetting.id}`, { password: newPassword }), t("Password changed"))) closeReset();
+                  if (await run(() => api.patch(`/admin/users/${resetting.id}`, { password: newPassword, remove_keys: keysToo }), t("Password changed"))) {
+                    // the administrator's own keys are listed in My account and in the form below
+                    for (const key of ["api-keys", "mcp-keys"]) qc.invalidateQueries({ queryKey: [key] });
+                    closeReset();
+                  }
                 }}
               >
                 {t("Set password")}
@@ -174,6 +181,7 @@ function Users() {
             <span>{t("New password (min. 8 characters)")}</span>
             <input type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoFocus />
           </label>
+          <KeysToo devices={resetting.device_keys} ai={resetting.ai_keys} checked={keysToo} onChange={setKeysToo} />
         </Modal>
       )}
       {removing && (

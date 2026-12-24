@@ -14,7 +14,7 @@ from ..db import get_db
 from ..models import Comic, ReadingPlan, User
 from ..security import current_user, require_admin
 from ..services import reading_plans
-from .common import IdList, PathId, comic_summary, progress_map
+from .common import IdList, PathId, comic_summary, progress_map, readable_by_all
 
 router = APIRouter(prefix="/api/plans", tags=["plans"])
 
@@ -66,7 +66,8 @@ def get_plan(plan_id: PathId, db: Session = Depends(get_db), user: User = Depend
         raise HTTPException(404, "Reading plan not found")
     data = json.loads(p.plan_json or "{}")
     ids = [i for n in data.get("nodes") or [] for i in n.get("comic_ids") or []]
-    comics = {c.id: c for c in db.scalars(select(Comic).where(Comic.id.in_(ids)))} if ids else {}
+    comics = {c.id: c for c in db.scalars(select(Comic).where(Comic.id.in_(ids)))
+              if user.is_admin or readable_by_all(c)} if ids else {}
     progress = progress_map(db, user.id, list(comics))
     nodes = []
     for n in data.get("nodes") or []:

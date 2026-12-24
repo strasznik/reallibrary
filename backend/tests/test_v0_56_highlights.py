@@ -4,6 +4,7 @@ per user, searchable, exported as Markdown, and never doubled by a re-import."""
 
 import hashlib
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -413,6 +414,52 @@ def test_highlights_api_search_export_delete(libs):  # noqa: F811
         _signed_in(client, "hl-api", "reader-pass-0056")
         assert client.delete(f"/api/highlights/{hid}", headers=H).status_code == 200
         assert client.get(f"/api/highlights?comic_id={book_id}").json()["total"] == 2
+
+
+def _clipping(kind: str, location, text: str) -> str:
+    return (f"The Lighthouse (Ann Author)\n- Your {kind} | Location {location} | Added on Monday, January 3, 2022 "
+            f"10:00:00 PM\n\n{text}\n==========\n")
+
+
+@pytest.mark.parametrize("name, text, entries", [
+    ("metadata.epub.lua", "return {annotations = {" + '{text = "a \\1 line", pageno = 3},' * 40_000 + "}}", 40_000),
+    ("metadata.epub.lua", "return {annotations = {" + "".join(f'[{n}] = {{text = "a"}},' for n in range(2, 20_000))
+     + "}}", 19_998),
+    ("export.md", "# The Lighthouse\n### Page 1" + " " * 80_000 + "b\nA line", 1),
+    ("My Clippings.txt", " \n" * 100_000 + _clipping("Highlight", "1-2", "A line"), 1),
+    ("My Clippings.txt", "".join(_clipping("Highlight", f"{n}-{n + 2}", f"text {n}") for n in range(0, 9000, 3))
+     + "".join(_clipping("Note", n, f"note {n}") for n in range(0, 9000, 3)), 3000),
+])
+def test_a_large_file_is_read_in_a_moment(name, text, entries):
+    start = time.thread_time()
+    books = hp.parse(name, text)
+    assert time.thread_time() - start < 1.5
+    assert [len(b.entries) for b in books] == [entries]
+
+
+@pytest.mark.parametrize("name, text", [
+    ("metadata.epub.lua", "return " + "{" * 5000),
+    ("metadata.epub.lua", 'return {"\\xzz"}'),
+    ("metadata.epub.lua", 'return {"\\u{ffffffff}"}'),
+    ("metadata.epub.lua", "return {[{}] = 1}"),
+    ("metadata.epub.lua", "return {stats = {title = 0x" + "f" * 6000 + "}}"),
+    ("export.json", "[" * 100_000),
+])
+def test_a_damaged_file_is_refused_with_a_message(name, text):
+    with pytest.raises(hp.ParseError):
+        hp.parse(name, text)
+
+
+def test_a_note_goes_to_the_last_highlight_that_holds_its_place():
+    text = "".join((_clipping("Highlight", "10-20", "first"), _clipping("Highlight", "15-30", "second"),
+                    _clipping("Highlight", "40-41", "third"), _clipping("Note", 12, "to the first"),
+                    _clipping("Note", 18, "to the second"), _clipping("Note", 35, "to none"),
+                    _clipping("Note", 41, "to the third"), _clipping("Note", 40, "the third has one"),
+                    _clipping("Note", "9" * 5000, "nowhere")))
+    [book] = hp.parse("My Clippings.txt", text)
+    assert [(e.text, e.note) for e in book.entries] == [
+        ("first", "to the first"), ("second", "to the second"), ("third", "to the third"), ("", "to none"),
+        ("", "the third has one"), ("", "nowhere")]
 
 
 def test_fingerprint_is_per_book_and_text():

@@ -23,8 +23,10 @@ echo 'new-password' | docker exec -i reallibrary python -m app.manage set-passwo
 docker exec reallibrary python -m app.manage make-admin <user>
 ```
 
-- A new password signs the account out on every device.
-- Passwords need at least 8 characters; a shorter one, or an unknown user name, changes nothing.
+- A new password signs the account out on every device. The keys of its reading apps and AI clients keep working: they
+  are removed one by one in My account, or all at once with the tick "Remove them too" when the password is changed in
+  the app.
+- Passwords have 8 to 256 characters; another length, or an unknown user name, changes nothing.
 - No account yet? Open the web UI: the first account registered becomes the administrator. After that the login
   page offers no registration unless `RC_ALLOW_REGISTRATION=true` or Admin -> Users -> "Allow new accounts" is on.
 
