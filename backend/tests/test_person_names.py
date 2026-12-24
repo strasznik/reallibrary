@@ -49,6 +49,9 @@ def test_the_name_lists_hold_what_their_text_says():
     # not every last letter is an initial of a given name
     ("Adam Z.", "Adam Z."), ("Adam Z", "Adam Z"), ("Zqbor S", "Zqbor S"), ("Malcolm X", "Malcolm X"),
     ("Adam Zornicki J.", "Adam Zornicki J."), ("H. G.", "H. G."), ("J.R.R. Tolkien", "J.R.R. Tolkien"),
+    # three initials without dots; a name in capitals has a vowel or stands in a line of capitals
+    ("JRR Zornicki", "JRR Zornicki"), ("Zornicki JRR", "Zornicki JRR"), ("JAN Zornicki", "Jan Zornicki"),
+    ("ZORNICKI JAN", "Jan Zornicki"), ("JRR ZORNICKI", "Jrr Zornicki"), ("JQ Zornicki", "JQ Zornicki"),
     # the second word is the given name
     ("Zornicki Adam", "Adam Zornicki"), ("King Stephen", "Stephen King"), ("Zornicki Jan Maria", "Jan Maria Zornicki"),
     ("Зорницкий Иван", "Иван Зорницкий"), ("Nagy László", "László Nagy"),

@@ -574,14 +574,20 @@ def _entry_names(entry: str, typed: bool = False) -> list[tuple[str, bool, bool,
     return out
 
 
+#: "JRR" of "JRR Zorn": the initials of three given names written without dots.
+_GLUED_INITIALS = re.compile(r"[BCDFGHJKLMNPQRSTVWXZ]{3}")
+
+
 def _caps_words(name: str) -> str:
     """"NOWAK JAN" -> "Nowak Jan", "SAPKOWSKI Andrzej" -> "Sapkowski Andrzej": a catalogue's capitals,
-    no word order changed. "JQ Zorn" stays."""
+    no word order changed. Initials stay: "JQ Zorn", and "JRR Zorn" (three capitals without a vowel) when another word is
+    not in capitals; "JAN Zorn" is a name."""
     words = name.split()
     if len(words) < 2:
         return name
-    return " ".join(w.capitalize() if len(w) > 2 and w.isupper() and w.isalpha() and not person_names.is_degree(w) else w
-                    for w in words)
+    mixed = any(not w.isupper() and any(ch.islower() for ch in w[1:]) for w in words)
+    return " ".join(w.capitalize() if len(w) > 2 and w.isupper() and w.isalpha() and not person_names.is_degree(w)
+                    and not (mixed and _GLUED_INITIALS.fullmatch(w)) else w for w in words)
 
 
 def _person_entries(name: str, known: Container[str]) -> list[str]:
