@@ -1635,7 +1635,8 @@ def move_folder(src: Path, dest: Path, *, db: Session | None = None, files: list
     src, dest = Path(src), Path(dest)
     made = _make_parents(dest.parent)  # an author folder made for this move goes again on undo
     if files is None:
-        every = sorted(Path(dirpath, name) for dirpath, _d, names in os.walk(src) for name in names)
+        every = sorted(Path(dirpath, name) for dirpath, dirs, names in os.walk(src)
+                       for name in [*names, *(d for d in dirs if os.path.islink(os.path.join(dirpath, d)))])
         rels = [f.relative_to(src).as_posix() for f in every]
         if src != dest and safe_move.same_entry(src, dest):  # its own folder is not in the way
             move = Move(dest, [(src, dest)], files=rels, kind=kind)

@@ -73,12 +73,15 @@ def test_a_folder_moved_file_by_file_keeps_its_inner_links(tmp_path, monkeypatch
     (tmp_path / "disk" / "jingle.mp3").write_bytes(b"jingle")
     _link(old / "CD 2" / "01.mp3", "../CD 1/01.mp3")
     _link(old / "CD 2" / "00.mp3", "../../../jingle.mp3")
+    _link(old / "Bonus", "CD 1")  # a linked folder
     monkeypatch.setattr(safe_move, "_renameat2", lambda: None)
     another_disk(monkeypatch, tmp_path / "bin")
     move = audiobooks.move_folder(old, new)
     assert os.readlink(new / "CD 2" / "01.mp3") == "../CD 1/01.mp3"
+    assert os.readlink(new / "Bonus") == "CD 1" and (new / "Bonus" / "01.mp3").is_file() and not old.exists()
     assert (new / "CD 2" / "01.mp3").read_bytes() == b"one" and (new / "CD 2" / "00.mp3").read_bytes() == b"jingle"
     move.undo()
+    assert os.readlink(old / "Bonus") == "CD 1" and not new.exists()
     assert (old / "CD 2" / "01.mp3").read_bytes() == b"one" and (old / "CD 2" / "00.mp3").read_bytes() == b"jingle"
 
 
