@@ -1,6 +1,6 @@
 """0.43: the best version of a book (services/quality.py): pages first (within 3% equal), then page resolution,
-then the source in the file name (Digital > web-rip > scan, a fix mark wins inside one source), then the file
-size; never across languages or format families, never a book's other formats; the Dump frame, the series page
+then the source in the file name (Digital > web-rip > scan, a fix mark wins inside one source), then the exact page
+count, then the file size; never across languages or format families, never a book's other formats; the Dump frame, the series page
 and the Duplicates page show it from stored data only (no file is read on a GET). Made-up names only."""
 
 import pytest
@@ -68,6 +68,36 @@ def test_ties_fall_through_rule_by_rule():
     a = _c(1, "X.cbz", 100, 10, page=(3000, 4000), cover=(1000, 1500))
     b = _c(2, "X.cbz", 100, 20, cover=(2000, 3000))
     assert quality.best_of([a, b])[2]["best"]
+
+
+@pytest.mark.parametrize("blurry_pages, sharp_pages, best, why", [
+    (24, 23, 2, "1988×3056"),  # one page (a second cover, a scanner's page) is no more complete issue
+    (25, 23, 2, "1988×3056"),
+    (49, 47, 2, "1988×3056"),
+    (26, 23, 1, quality.MOST_PAGES),  # three pages of an issue are pages of the story
+    (100, 97, 2, "1988×3056"),  # 3% as before
+    (100, 96, 1, quality.MOST_PAGES),
+    (10, 9, 1, quality.MOST_PAGES),  # a short file: one page is a tenth of it
+])
+def test_a_page_or_two_more_never_beats_the_sharper_scan(blurry_pages, sharp_pages, best, why):
+    blurry = _c(1, "Lantern Reborn 001.cbz", blurry_pages, 40, page=(988, 1500))
+    sharp = _c(2, "Lantern Reborn 001 (digital).cbz", sharp_pages, 90, page=(1988, 3056))
+    for pair in ([blurry, sharp], [sharp, blurry]):
+        marks = quality.best_of(pair)
+        assert marks[best]["best"] and why in marks[best]["quality_reason"]
+        assert marks[3 - best]["lower_quality"]
+        assert quality.ranked(pair)[0][0].id == best
+    a, b = quality.score(blurry), quality.score(sharp)
+    assert (quality.compare(a, b)[0] > 0) == (best == 1)
+
+
+def test_the_page_count_breaks_a_tie_before_the_size():
+    a = _c(1, "X (Digital).cbz", 24, 10, page=(1988, 3056))
+    b = _c(2, "X (Digital).cbz", 23, 99, page=(1988, 3056))
+    out = quality.best_of([a, b])
+    assert out[1]["best"] and quality.MOST_PAGES in out[1]["quality_reason"]
+    assert not out[2]["lower_quality"]  # as good: one page is no clear loss
+    assert quality.compare(quality.score(a), quality.score(b)) == (1, 4)
 
 
 def test_languages_formats_and_books_are_never_versions():

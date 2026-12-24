@@ -19,14 +19,17 @@ The score (``score``), compared rule by rule in this order (``compare``), each r
 difference is clear (0.45: each against one reference, so the order is the same whatever the input order):
 
 1. completeness: more pages; counts within ``PAGES_EQUAL`` (3%) of the most pages are equal (covers and ads
-   differ), the rest are lower (and layered the same way among themselves);
+   differ), the rest are lower (and layered the same way among themselves). 3% of a single issue is less than one
+   page, so from ``PAGES_SLACK_FROM`` pages on a difference of up to ``PAGES_SLACK`` is always equal: one variant
+   cover or a scanner's own page must not beat a scan of twice the resolution;
 2. page resolution: median width x height of up to 5 sampled inside pages (``Comic.page_width``/``page_height``,
    read by the ``page_sizes`` job from the image headers), else the cover size (``cover_width``/``cover_height``,
    the ``cover_sizes`` job) when every version has that one only; within ``RESOLUTION_EQUAL`` (3%) of the
    sharpest of the equally complete ones equal;
 3. source, from the file name (``SOURCES``, one ordered table): Digital > web-rip > scan (c2c) > unknown; a fix
    mark "(F)", "(F2)" wins inside the same source;
-4. file size: bigger wins (the last tie-break only).
+4. the exact page count: more pages wins (what rule 1 took as equal; never an e-book's estimate);
+5. file size: bigger wins (the last tie-break only).
 
 A reflowable e-book in such a set (EPUB, MOBI, FB2: copies with the same bytes, or of one series number) has no
 pages and no page resolution: its ``page_count`` is a chapter count (or 1) and its cover's pixels say nothing about
@@ -38,6 +41,7 @@ Everything comes from stored columns: no file is read on a request.
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..models import FMT_ATTACHMENT, FMT_BOOK, ROLE_ATTACHMENT, ROLE_FORMAT, VOLUME_FORMATS, Comic
@@ -45,6 +49,8 @@ from . import book_pages
 from .formats import own_format
 
 PAGES_EQUAL = 0.03
+PAGES_SLACK = 2  # pages: a cover, an ad or a scanner's page more is no more complete copy ...
+PAGES_SLACK_FROM = 16  # ... unless the file is so short that two pages are a real part of it
 RESOLUTION_EQUAL = 0.03
 # (label, pattern, rank): the first match decides; higher rank is better
 SOURCES: list[tuple[str, re.Pattern, int]] = [
@@ -136,9 +142,23 @@ def book_version_key(comic: Comic, book: int | None) -> tuple | None:
     return ("book", book, family(comic), (comic.language or "").lower())
 
 
-def _close(a: float, b: float, tolerance: float) -> bool:
+def _close(a: float, b: float, allowed: Callable[[float], float]) -> bool:
+    """Whether two values differ by no more than ``allowed(the larger one)``."""
     top = max(a, b)
-    return top == 0 or abs(a - b) <= tolerance * top
+    return top == 0 or abs(a - b) <= allowed(top)
+
+
+def _pages_allowed(top: float) -> float:
+    return max(PAGES_EQUAL * top, PAGES_SLACK) if top >= PAGES_SLACK_FROM else PAGES_EQUAL * top
+
+
+def _pixels_allowed(top: float) -> float:
+    return RESOLUTION_EQUAL * top
+
+
+def _exact(s: Score) -> int:
+    """The page count as a tie-break; an estimate from the text length is too rough to be one."""
+    return s.pages if s.unit == "pages" else 0
 
 
 def _pixels(s: Score) -> int:
@@ -146,15 +166,17 @@ def _pixels(s: Score) -> int:
 
 
 def compare(a: Score, b: Score, *, use_resolution: bool = True) -> tuple[int, int]:
-    """(sign, rule): sign > 0 when ``a`` is better, the rule (1-4) that decided it, (0, 0) when equal."""
-    if not _close(a.pages, b.pages, PAGES_EQUAL):
+    """(sign, rule): sign > 0 when ``a`` is better, the rule (1-5) that decided it, (0, 0) when equal."""
+    if not _close(a.pages, b.pages, _pages_allowed):
         return (1 if a.pages > b.pages else -1), 1
-    if use_resolution and a.resolution and b.resolution and not _close(_pixels(a), _pixels(b), RESOLUTION_EQUAL):
+    if use_resolution and a.resolution and b.resolution and not _close(_pixels(a), _pixels(b), _pixels_allowed):
         return (1 if _pixels(a) > _pixels(b) else -1), 2
     if (a.source_rank, a.fix) != (b.source_rank, b.fix):
         return (1 if (a.source_rank, a.fix) > (b.source_rank, b.fix) else -1), 3
+    if _exact(a) != _exact(b):
+        return (1 if _exact(a) > _exact(b) else -1), 4
     if a.size != b.size:
-        return (1 if a.size > b.size else -1), 4
+        return (1 if a.size > b.size else -1), 5
     return 0, 0
 
 
@@ -169,16 +191,16 @@ def _resolution_comparable(scores: list[Score]) -> list[Score]:
     return []
 
 
-def _layers(values: list[float], tolerance: float) -> list[int]:
-    """0.45: per value its layer against one reference: layer 0 = within ``tolerance`` of the largest value, layer 1
-    = within it of the largest of the rest, ... Unlike pairwise "close" (non-transitive: 100 ~ 102 ~ 104 but not
+def _layers(values: list[float], allowed: Callable[[float], float]) -> list[int]:
+    """0.45: per value its layer against one reference: layer 0 = within ``allowed(largest)`` of the largest value,
+    layer 1 = within it of the largest of the rest, ... Unlike pairwise "close" (non-transitive: 100 ~ 102 ~ 104 but not
     100 ~ 104), every value gets one layer whatever the order of the input."""
     out = [-1] * len(values)
     left = sorted(range(len(values)), key=lambda i: -values[i])
     layer = 0
     while left:
         top = values[left[0]]
-        same = [i for i in left if _close(values[i], top, tolerance)]
+        same = [i for i in left if _close(values[i], top, allowed)]
         for i in same:
             out[i] = layer
         left = [i for i in left if out[i] < 0]
@@ -188,22 +210,22 @@ def _layers(values: list[float], tolerance: float) -> list[int]:
 
 def _keys(scores: list[Score], use_resolution: bool) -> list[tuple]:
     """A sortable key per score (bigger = better), rule by rule: the pages layer against the most pages, inside the
-    complete ones the resolution layer against the sharpest, then source and fix mark, then file size."""
-    pages = _layers([s.pages for s in scores], PAGES_EQUAL)
+    complete ones the resolution layer against the sharpest, then source and fix mark, the exact pages, the size."""
+    pages = _layers([s.pages for s in scores], _pages_allowed)
     res = [0] * len(scores)
     if use_resolution:
         for layer in set(pages):  # sharpest among the versions equally complete
             members = [i for i, p in enumerate(pages) if p == layer]
-            for i, r in zip(members, _layers([_pixels(scores[i]) for i in members], RESOLUTION_EQUAL)):
+            for i, r in zip(members, _layers([_pixels(scores[i]) for i in members], _pixels_allowed)):
                 res[i] = r
-    return [(-pages[i], -res[i], s.source_rank, s.fix, s.size) for i, s in enumerate(scores)]
+    return [(-pages[i], -res[i], s.source_rank, s.fix, _exact(s), s.size) for i, s in enumerate(scores)]
 
 
-_RULE_OF = (1, 2, 3, 3, 4)  # which rule each part of a key is
+_RULE_OF = (1, 2, 3, 3, 4, 5)  # which rule each part of a key is
 
 
 def _rule(better: tuple, worse: tuple) -> int:
-    """The rule (1-4) by which ``better`` beats ``worse`` (0: equal)."""
+    """The rule (1-5) by which ``better`` beats ``worse`` (0: equal)."""
     for n, (a, b) in enumerate(zip(better, worse)):
         if a != b:
             return _RULE_OF[n] if a > b else 0
@@ -231,7 +253,7 @@ def _ranked_keys(comics: list[Comic]) -> tuple[list[tuple[Comic, Score, tuple]],
 
 
 def ranked(comics: list[Comic]) -> list[tuple[Comic, Score]]:
-    """Best first (rules 1-4, each against one reference so the order never depends on the input order)."""
+    """Best first (rules 1-5, each against one reference so the order never depends on the input order)."""
     return [(c, s) for c, s, _ in _ranked_keys(comics)[0]]
 
 
@@ -246,15 +268,18 @@ def reason(best: Score, others: list[Score], use_resolution: bool, rules: set[in
         parts.append(f"{best.resolution[0]}×{best.resolution[1]}")
     if best.source:
         parts.append(best.source + (" (F)" if best.fix else ""))
-    if 4 in rules and not rules & {1, 2, 3}:
-        parts.append(LARGEST)
+    if not rules & {1, 2, 3}:  # decided by a tie-break
+        if 4 in rules:
+            parts.append(MOST_PAGES)
+        if 5 in rules:
+            parts.append(LARGEST)
     return parts
 
 
 def best_of(comics: list[Comic], *, by_size: bool = False) -> dict[int, dict]:
     """For one set of versions: per comic id {"best": bool, "lower_quality": bool, "quality_reason": [...]}.
     The best one only when it beats at least one other (a full tie names none); "lower_quality" only for a version
-    that loses by rule 1-3 (pages, resolution, source), not by file size alone. ``by_size`` (e-book
+    that loses by rule 1-3 (pages, resolution, source), not by a page or two or file size alone. ``by_size`` (e-book
     versions of one book: the 0.59 size labels' rule): a clearly smaller file (more than
     ``book_versions.SIZE_SAME``) is a lower quality too."""
     out: dict[int, dict] = {c.id: {"best": False, "lower_quality": False, "quality_reason": None} for c in comics}
@@ -268,7 +293,7 @@ def best_of(comics: list[Comic], *, by_size: bool = False) -> dict[int, dict]:
     out[best.id] = {"best": True, "lower_quality": False,
                     "quality_reason": reason(top, [s for _, s, _ in beaten], use_res, {r for _, _, r in beaten})}
     for c, s, rule in beaten:
-        out[c.id]["lower_quality"] = rule in (1, 2, 3) or (by_size and rule == 4 and _smaller(s, top))
+        out[c.id]["lower_quality"] = rule in (1, 2, 3) or (by_size and rule in (4, 5) and _smaller(s, top))
     return out
 
 
