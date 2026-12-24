@@ -1411,7 +1411,8 @@ class BookRename(Base):
     """One book (e.g. a shop-slug or ". eBook. Pdf" name) renamed by services/book_titles.py (the
     one-time pass, the AI's answer or the user's click in Admin -> Tools -> Book names), so it can be undone once: the
     book's old title, series name and edition, its series' old name and key (a series renamed in place) or None (the
-    book moved to another series), and the other formats whose title followed (``others_json``: [[id, old title]])."""
+    book moved to another series), and the other formats whose title followed (``others_json``: [[id, old title, old
+    edition]])."""
 
     __tablename__ = "book_renames"
 

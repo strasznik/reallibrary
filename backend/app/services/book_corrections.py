@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from ..models import Author, AuthorAlias, BookAuthor, Comic
 from . import book_titles, person_names
 from .authors import author_key, name_words
-from .book_authors import AUTO, book_names, clean_names, link
+from .book_authors import AUTO, book_names, clean_names
 from .book_cycles import has_cycle, stand_in
 from .book_readings import Seen, cut_author, cut_known_cycle, junk_title, no_names, real_part
 from .books import clean_book_title, fold_words, parse_book_filename, read_slug
@@ -164,12 +164,12 @@ def current(db: Session, fix: Fix) -> dict:
     return {f: book_names(comic) if f == "creators" else getattr(comic, f) for f in fix.old} if comic is not None else {}
 
 
-def _write_authors(db: Session, row: Comic, names: list[str]) -> None:
+def _write_authors(row: Comic, names: list[str]) -> None:
+    """The authors of one file; their links follow after the run (``Comic.authors_dirty``)."""
     creators = json.loads(row.creators_json or "{}")
     creators = {role: people for role, people in creators.items() if role not in ("author", "writer")} \
         if isinstance(creators, dict) else {}
     row.creators_json = json.dumps(({"author": names} if names else {}) | creators, ensure_ascii=False)
-    link(db, row)
 
 
 def _write_number(comic: Comic, number: str | None) -> None:
@@ -191,7 +191,7 @@ def apply(db: Session, fix: Fix) -> dict:
                    and [author_key(n) for n in book_names(c)] == before]
         for row in (comic, *formats):
             kept["authors"][str(row.id)] = [row.creators_json, row.unsure_fields_json]
-            _write_authors(db, row, fix.new["creators"])
+            _write_authors(row, fix.new["creators"])
         kept["comic_ids"] += [c.id for c in formats]
     if any(field in fix.new for field in NAME_FIELDS):
         want = {field: fix.new.get(field, getattr(comic, field)) for field in NAME_FIELDS}
@@ -205,7 +205,7 @@ def apply(db: Session, fix: Fix) -> dict:
         if "edition" in fix.new:
             comic.edition = fix.new["edition"]
         kept["rename"] = row.id
-        kept["comic_ids"] += [cid for cid, _ in json.loads(row.others_json or "[]")]
+        kept["comic_ids"] += [other[0] for other in json.loads(row.others_json or "[]")]
     return kept
 
 
@@ -220,7 +220,6 @@ def undo(db: Session, fix: Fix) -> None:
         if row is not None and book_names(row) == fix.new["creators"]:
             row.creators_json = creators
             row.unsure_fields_json = unsure
-            link(db, row)
 
 
 register(Kind(

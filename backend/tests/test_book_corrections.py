@@ -121,6 +121,7 @@ def test_author_and_title_that_changed_places(shelf):
         assert fix.reason == book_corrections.SWAPPED and fix.sure
         kept = _applied(db, fix)
         assert book.series_name == "Zqviet Rooms of Glass" == db.get(Series, book.series_id).name  # the stand-in follows
+        book_authors.sync(db)  # after a run, by the review
         assert [a["name"] for a in book_authors.authors_of_books(db, [book.id])[book.id]] == ["Adam Zqverrill"]
         _taken_back(db, fix, kept)
         assert book.series_name == "Adam Zqverrill"
@@ -192,6 +193,18 @@ def test_the_other_formats_follow_unless_they_differ(shelf):
         assert "creators" not in locked_fields(book) and unsure_fields(book) == set()
         _taken_back(db, fix, kept)
         assert book_authors.book_names(same) == ["Zqellwood Adam"] and unsure_fields(book) == {"creators"}
+
+
+def test_the_edition_of_the_other_formats_comes_and_goes(shelf):
+    with session_scope() as db:
+        title = "Zqserwer. Kompendium. Wydanie II"
+        book = shelf(db, "Zqserwer.pdf", title, ["Adam Zqverrill"])
+        same = shelf(db, "Zqserwer.epub", title, ["Adam Zqverrill"], book_id=book.id, file_role="format")
+        [fix] = book_corrections.propose(db)
+        kept = _applied(db, fix)
+        assert (same.title, same.edition) == ("Zqserwer. Kompendium", "Wydanie II")
+        _taken_back(db, fix, kept)
+        assert (same.title, same.edition) == (title, None) == (book.title, book.edition)
 
 
 def test_a_value_changed_since_is_not_taken_back(shelf):

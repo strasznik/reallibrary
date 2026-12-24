@@ -760,7 +760,7 @@ def rename(db: Session, comic: Comic, new: dict, *, by: str | None, owner: bool 
             continue
         if other.title in (None, "", comic.title) or slug_like(other.title, base_stem(other.file_name)) \
                 or clean_book_title(other.title)[0] != other.title:
-            others.append([other.id, other.title])
+            others.append([other.id, other.title, other.edition])
             other.title = new["title"]
             other.edition = other.edition or new.get("edition")
     row.others_json = json.dumps(others, ensure_ascii=False)
@@ -807,7 +807,7 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
     The series row gets its old name and key back when it was renamed in place, the key is free and no other book
     joined it since (else the book goes back to the series of its old name, which gets back what the series it left
     held when that one was deleted). Locks the user set since stay; the old title and series name are locked (the
-    user chose them: no scan, pass or AI renames the book again). Other formats' old titles come back."""
+    user chose them: no scan, pass or AI renames the book again). Other formats' old titles and editions come back."""
     from .library import assign_series, cleanup_empty_series, lock, locked_fields, save_sidecar
 
     row = db.get(BookRename, rename_id)
@@ -839,16 +839,18 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
             cleanup_empty_series(db)
             _give_back(db, comic, row)
     lock(comic, "title", "series_name")  # the user's choice now (after the move); every other lock stays
-    for cid, old in json.loads(row.others_json or "[]"):
+    for cid, old, *edition in json.loads(row.others_json or "[]"):  # (older rows do not say the edition)
         other = db.get(Comic, cid)
         if other is not None and other.title == row.new_title:
             other.title = old
+            if edition and "edition" not in locked_fields(other):
+                other.edition = edition[0]
     row.undone_at = utcnow()
     db.flush()
     save_sidecar(db, comic)
     log.info("Book rename %s undone: book %s back to %r, by %s", row.id, comic.id, comic.title, by)
     return {"rename_id": row.id, "comic_id": comic.id, "title": comic.title, "series": comic.series_name,
-            "comic_ids": [comic.id] + [cid for cid, _ in json.loads(row.others_json or "[]")]}
+            "comic_ids": [comic.id] + [other[0] for other in json.loads(row.others_json or "[]")]}
 
 
 def _give_back(db: Session, comic: Comic, row: BookRename) -> None:
@@ -1094,7 +1096,7 @@ def apply_owner(db: Session, comic_id: int, title: str, series: str, *, by: str 
         raise error
     row = rename(db, comic, new, by=by, owner=True)
     return {"rename_id": row.id, "comic_id": comic.id, "title": comic.title, "series": comic.series_name,
-            "comic_ids": [comic.id] + [cid for cid, _ in json.loads(row.others_json or "[]")]}
+            "comic_ids": [comic.id] + [other[0] for other in json.loads(row.others_json or "[]")]}
 
 
 # --- the one-time pass as a job ------------------------------------------------------------------------------------

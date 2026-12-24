@@ -45,7 +45,7 @@ def test_a_number_that_is_no_volume(text):
 
 @pytest.fixture
 def dump(libs):  # noqa: F811
-    folder = libs / "Dump" / "Books" / "zqorder"
+    folder = libs / "Dump" / "Books"  # no folder of its own: that one would name the cycle
     folder.mkdir(parents=True, exist_ok=True)
     yield folder
     with session_scope() as db:
