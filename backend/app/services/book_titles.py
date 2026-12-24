@@ -739,11 +739,39 @@ def _live_others(db: Session, series_id: int | None, comic_id: int) -> bool:
                                             Comic.book_id.is_(None), Comic.trashed.is_(False)).limit(1)) is not None
 
 
+def _others_follow(db: Session, comic: Comic, row: BookRename, edition: str | None) -> list[list]:
+    """The book's other formats take its new title where they had the old one, and its series and number where they had
+    the old series or only their title for one: a file with the old name for a series would take the book out of its
+    cycle when it becomes the main one. Returns what they had (``BookRename.others_json``)."""
+    from .library import locked_fields
+
+    others = []
+    for other in db.scalars(select(Comic).where(Comic.book_id == comic.id, Comic.trashed.is_(False))):
+        if other.format == "attachment":
+            continue
+        locked = locked_fields(other)
+        named = "title" not in locked and (other.title in (None, "", row.old_title) or slug_like(
+            other.title, base_stem(other.file_name)) or clean_book_title(other.title)[0] != other.title)
+        filed = "series_name" not in locked and other.series_name != comic.series_name and (
+            other.series_name == row.old_series_name or named and other.series_name == other.title)
+        if named or filed:
+            others.append([other.id, other.title, other.edition])
+        if named:
+            other.title = comic.title
+            other.edition = other.edition or edition
+        if filed:
+            others[-1] += [other.series_name, other.number, other.number_value, other.number_kind]
+            other.series_name = comic.series_name
+            if comic.number and "number" not in locked:
+                other.number, other.number_value, other.number_kind = comic.number, comic.number_value, comic.number_kind
+    return others
+
+
 def rename(db: Session, comic: Comic, new: dict, *, by: str | None, owner: bool = False,
            sidecar: bool = True) -> BookRename:
     """Renames a library book: title, edition, series (the series row in place when it holds only this book and the
     new key is free in the library and the series is not pinned, else the book moves to the series of the new name),
-    authors when it names nobody; its other formats' titles follow where they were the old one. ``owner``: the
+    authors when it names nobody; its other formats follow (``_others_follow``). ``owner``: the
     user's click, the new name is locked like an edit in the book editor. Logged in ``BookRename`` for the undo.
     ``sidecar`` False: the caller writes the sidecar after its commit (the one-time pass)."""
     from .book_authors import set_book_authors
@@ -755,16 +783,6 @@ def rename(db: Session, comic: Comic, new: dict, *, by: str | None, owner: bool 
                      old_number=comic.number, old_number_value=comic.number_value, old_number_kind=comic.number_kind,
                      old_locks_json=comic.locked_fields_json, new_title=new["title"], new_series_name=new["series"],
                      source=new.get("source"), by=by)
-    others = []
-    for other in db.scalars(select(Comic).where(Comic.book_id == comic.id, Comic.trashed.is_(False))):
-        if other.format == "attachment" or "title" in locked_fields(other):
-            continue
-        if other.title in (None, "", comic.title) or slug_like(other.title, base_stem(other.file_name)) \
-                or clean_book_title(other.title)[0] != other.title:
-            others.append([other.id, other.title, other.edition])
-            other.title = new["title"]
-            other.edition = other.edition or new.get("edition")
-    row.others_json = json.dumps(others, ensure_ascii=False)
     comic.title = new["title"]
     if "edition" not in locked_fields(comic):  # 0.77: the user's edit (also "none") stays
         comic.edition = comic.edition or new.get("edition")
@@ -789,6 +807,7 @@ def rename(db: Session, comic: Comic, new: dict, *, by: str | None, owner: bool 
             assign_series(db, comic, comic.library)
             db.flush()
             cleanup_empty_series(db)
+    row.others_json = json.dumps(_others_follow(db, comic, row, new.get("edition")), ensure_ascii=False)
     if new.get("authors"):
         set_book_authors(db, comic, new["authors"], new.get("source") or "filename")
     if owner:
@@ -807,7 +826,7 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
     The series row gets its old name and key back when it was renamed in place, the key is free and no other book
     joined it since (else the book goes back to the series of its old name, the very one it left when that one was
     deleted: ``series_row.whole``). Locks the user set since stay; the old title and series name are locked (the
-    user chose them: no scan, pass or AI renames the book again). Other formats' old titles and editions come back."""
+    user chose them: no scan, pass or AI renames the book again). What its other formats had comes back."""
     from .library import assign_series, cleanup_empty_series, lock, locked_fields, save_sidecar
 
     row = db.get(BookRename, rename_id)
@@ -833,7 +852,8 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
         if series is not None and row.new_series_key and series.key == row.new_series_key and free \
                 and not _live_others(db, series.id, comic.id):
             series.name, series.key = row.old_series_row_name, row.old_series_key
-        elif (left := json.loads(row.old_series_json or "{}")).get("library_id") == comic.library_id:
+        elif (left := json.loads(row.old_series_json or "{}")).get("library_id") == comic.library_id \
+                and comic.book_id is None:
             comic.series_id = series_row.bring_back(db, left, comic.series_id).id
             db.flush()
             cleanup_empty_series(db)
@@ -843,12 +863,17 @@ def undo(db: Session, rename_id: int, *, by: str | None = None) -> dict:
             cleanup_empty_series(db)
             _give_back(db, comic, left)
     lock(comic, "title", "series_name")  # the user's choice now (after the move); every other lock stays
-    for cid, old, *edition in json.loads(row.others_json or "[]"):  # (older rows do not say the edition)
+    for cid, old, *more in json.loads(row.others_json or "[]"):  # (older rows do not say the edition and the series)
         other = db.get(Comic, cid)
         if other is not None and other.title == row.new_title:
             other.title = old
-            if edition and "edition" not in locked_fields(other):
-                other.edition = edition[0]
+            if more and "edition" not in locked_fields(other):
+                other.edition = more[0]
+        if len(more) > 1 and other is not None and other.book_id == comic.id and other.series_name == row.new_series_name \
+                and "series_name" not in locked_fields(other):
+            other.series_name = more[1]
+            if "number" not in locked_fields(other):
+                other.number, other.number_value, other.number_kind = more[2:]
     row.undone_at = utcnow()
     db.flush()
     save_sidecar(db, comic)
