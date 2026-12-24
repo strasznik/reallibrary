@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -2589,13 +2589,23 @@ class SeriesReportSkip(BaseModel):
 
 @router.get("/series-report")
 def series_report_view(db: Session = Depends(get_db), user=Depends(require_admin)):
-    """The stored report: groups to accept or skip, what the user decided before (information), the applied log."""
+    """The stored report: groups to accept or skip, what the user decided before (information)."""
     from ..services import series_report
 
     out = series_report.view(db)
     out["running"] = db.scalar(select(Job.id).where(Job.type == "series_report",
                                                     Job.status.in_(("queued", "running"))).limit(1)) is not None
     return out
+
+
+@router.get("/series-report/log")
+def series_report_log(before: int = Query(default=0, ge=0, le=MAX_ID), db: Session = Depends(get_db),
+                      user=Depends(require_admin)):
+    """The accepted groups, a portion at a time (``before``: the id of the last one shown): each can be taken back,
+    however old."""
+    from ..services import series_report
+
+    return series_report.log_page(db, before)
 
 
 class SeriesReportRun(BaseModel):

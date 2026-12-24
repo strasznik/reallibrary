@@ -6955,4 +6955,6 @@ export const pl: Record<string, string> = {
   "Forget {n} missing files?": "Usunąć z bazy brakujące pliki: {n}?",
   "With an entry go, for every user, its reading progress and status and its places in lists, the queue and the favourites. Highlights stay. A file that comes back later is a new item; in an in-place library its tags and corrections are gone too. If a disk is only disconnected, reconnect it and run a scan instead.": "Z wpisem znikną, u każdego użytkownika, jego postęp i status czytania oraz miejsca na listach, w kolejce i w ulubionych. Zakreślenia zostają. Plik, który wróci później, będzie nową pozycją; w bibliotece na miejscu znikną też jego tagi i poprawki. Jeśli dysk jest tylko odłączony, podłącz go i uruchom skanowanie.",
   "More files are missing by now: {n}. Nothing was removed; look at the list again.": "Brakuje już większej liczby plików: {n}. Niczego nie usunięto; sprawdź listę jeszcze raz.",
+  // the logs of what was applied (components/useLog.tsx)
+  "Show older ({n} of {total})": "Pokaż starsze ({n} z {total})",
 };

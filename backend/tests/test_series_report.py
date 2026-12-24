@@ -2,7 +2,7 @@
 
 import json
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 
 from app.db import session_scope
 from app.models import Comic, OrganizeItem, Series, SeriesFix
@@ -81,7 +81,9 @@ def test_report_merges_a_line_starts_a_missing_run_and_undoes(libs):  # noqa: F8
         assert comic.series_id == run_id
         fix_id = merge_fix.id
     page = client.get("/api/admin/series-report", headers=H).json()
-    assert merge_id not in {g["id"] for g in page["groups"]} and page["log"][0]["can_undo"]
+    assert merge_id not in {g["id"] for g in page["groups"]}
+    log = client.get("/api/admin/series-report/log", headers=H).json()
+    assert log["items"][0]["id"] == max(e["id"] for e in log["items"]) and log["items"][0]["can_undo"]
     assert client.post(f"/api/admin/series-report/undo/{fix_id}", headers=H).status_code == 200
     with session_scope() as db:
         back = db.scalar(select(Series).where(Series.key.like("srherobyannwriter%")))
@@ -169,3 +171,22 @@ def test_a_run_picked_on_the_dump_card_is_a_decision(libs):  # noqa: F811
         assert not any(book.id in [i["id"] for i in g["items"]] for g in _groups(db, "Srpick"))
         row = next(r for r in series_report.load()["owner"] if r["comic_id"] == book.id)
         assert row["decision"] == ["run picked in the Dump"] and row["run"] == 2011
+
+
+def test_every_accepted_group_can_be_reached_however_many_there_are(libs):  # noqa: F811
+    from app.main import app
+
+    with session_scope() as db:
+        rows = [SeriesFix(library_id=1, action=series_report.MERGE, summary=f"Group {n}", comics=1)
+                for n in range(series_report.LOG_SHOWN + 5)]
+        db.add_all(rows)
+        db.flush()
+        ids = [r.id for r in rows]
+        total = db.scalar(select(func.count(SeriesFix.id)))
+    client = _admin_client(app)
+    first = client.get("/api/admin/series-report/log").json()
+    assert first["total"] == total and [e["id"] for e in first["items"]] == ids[:4:-1]
+    older = client.get("/api/admin/series-report/log", params={"before": first["items"][-1]["id"]}).json()["items"]
+    assert [e["id"] for e in older][:5] == ids[4::-1] and older[0]["can_undo"]
+    with session_scope() as db:
+        db.execute(delete(SeriesFix).where(SeriesFix.id.in_(ids)))

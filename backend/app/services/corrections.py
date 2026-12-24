@@ -120,7 +120,7 @@ INLINE_MAX = 20  # more corrections than this are written by a job
 CHUNK = 500  # rows read or written in one go
 BETWEEN = "corrections_between"  # Session.info: called between two portions of a kind's items (``pause``)
 MAX_NOTES = 100  # skipped corrections kept with a run
-SHOWN_RUNS = 10
+SHOWN_RUNS = 10  # a portion of the runs, newest first; "Show older" asks for the next
 
 NOT_STORED = "It names a field that is not stored this way: {name}"
 DIFFERENT = "It names other fields before than after"
@@ -351,7 +351,7 @@ def _store(db: Session, key: str, found: list[dict]) -> int:
 # --- what the page shows --------------------------------------------------------------------------------------------
 
 def overview(db: Session) -> dict:
-    """The kinds with their counts, when the list was made, what is under way, the last runs."""
+    """The kinds with their counts, when the list was made, what is under way."""
     kinds, state = load(), _state(db)
     errors = state.get("errors") or {}
     waiting = {row.kind: row for row in db.execute(
@@ -368,7 +368,7 @@ def overview(db: Session) -> dict:
                     "sure": int(row.sure) if row else 0, "locked": int(row.locked) if row else 0,
                     "newest": row.newest if row else 0, "left": left.get(key, 0), "error": errors.get(key)})
     return {"kinds": out, "at": state.get("at"), "scanning": busy(db, JOB_SCAN),
-            "writing": busy(db, JOB_APPLY, JOB_UNDO), "runs": runs(db)}
+            "writing": busy(db, JOB_APPLY, JOB_UNDO)}
 
 
 def _row(row: Correction) -> dict:
@@ -389,10 +389,11 @@ def listing(db: Session, key: str, state: str, offset: int, limit: int) -> dict:
     return _page(db, query, (Correction.label, Correction.id), offset, limit)
 
 
-def runs(db: Session, limit: int = SHOWN_RUNS) -> list[dict]:
-    """The last runs, newest first."""
+def runs(db: Session, before: int | None = None, limit: int = SHOWN_RUNS) -> list[dict]:
+    """The last runs, newest first; with ``before`` (the id of the last one shown) those older than it."""
     kinds = load()
-    rows = list(db.scalars(select(CorrectionRun).order_by(CorrectionRun.id.desc()).limit(limit)))
+    query = select(CorrectionRun).order_by(CorrectionRun.id.desc()).limit(limit)
+    rows = list(db.scalars(query.where(CorrectionRun.id < before) if before else query))
     counts: dict[int, dict[str, int]] = {}
     for run_id, status, n in db.execute(select(Correction.run_id, Correction.status, func.count(Correction.id)).where(
             Correction.run_id.in_([r.id for r in rows])).group_by(Correction.run_id, Correction.status)):

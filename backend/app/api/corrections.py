@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import jobs
@@ -107,6 +108,13 @@ def leave(body: LeaveIn, db: Session = Depends(get_db), user: User = Depends(req
 @router.post("/offer-again")
 def offer_again(body: Ids, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     return {"offered": svc.offer_again(db, body.ids)}
+
+
+@router.get("/runs")
+def runs(before: Offset = 0, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """What was applied, newest first, a portion at a time (``before``: the id of the last run shown): every run can be
+    undone, however old."""
+    return {"total": db.scalar(select(func.count(CorrectionRun.id))) or 0, "items": svc.runs(db, before)}
 
 
 @router.get("/runs/{run_id}")

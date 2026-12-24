@@ -9,6 +9,7 @@ import { useAiProvider } from "./AiProviderChooser";
 import FoldedList from "./FoldedList";
 import { Confirm } from "./Modal";
 import { useToast } from "./Toast";
+import { useLog } from "./useLog";
 
 interface MergeProposal {
   id: number;
@@ -42,7 +43,7 @@ export default function TagCleanupPanel() {
   const pickAi = useAiProvider();
   const aiCap = useCapability("ai");
   const { data: proposals } = useQuery({ queryKey: ["tag-merge-proposals"], queryFn: () => api.get<MergeProposal[]>("/tags/merge-proposals") });
-  const { data: merges } = useQuery({ queryKey: ["tag-merges"], queryFn: () => api.get<MergeLog[]>("/tags/merges") });
+  const merges = useLog<MergeLog>(["tag-merges"], "/tags/merges");
   const [targets, setTargets] = useState<Record<number, string>>({});
   const [dropped, setDropped] = useState<Record<number, Set<string>>>({});
   const [busy, setBusy] = useState<number | null>(null);
@@ -172,12 +173,12 @@ export default function TagCleanupPanel() {
         </FoldedList>
       )}
       {proposals && !proposals.length && <p className="muted small">{t("No duplicate tags waiting for review.")}</p>}
-      {!!merges?.length && (
+      {merges.total > 0 && (
         <>
           <div className="strong small mt">{t("Recent merges")}</div>
-          <FoldedList id="tag-merges" count={merges.length}>
+          <FoldedList id="tag-merges" count={merges.total}>
             <ul className="tag-merge-log small">
-              {merges.map((m) => (
+              {merges.rows.map((m) => (
                 <li key={m.id} className={m.undone_at ? "muted" : undefined}>
                   <span className="grow">
                     {m.members.join(", ")} → <span className="strong">{m.target}</span> · {t("{n} comics", { n: m.comics })}
@@ -191,6 +192,7 @@ export default function TagCleanupPanel() {
                 </li>
               ))}
             </ul>
+            {merges.foot}
           </FoldedList>
         </>
       )}

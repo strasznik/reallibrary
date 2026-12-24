@@ -15,6 +15,7 @@ import { refreshLikeJob } from "../jobRefresh";
 import { CREATOR_LABELS, cx, dateTime, formatLabel, languageLabel } from "../util";
 import FoldedList from "./FoldedList";
 import { useRun, useToast } from "./Toast";
+import { useLog } from "./useLog";
 
 const URL = "/admin/corrections";
 const PAGE = 50;
@@ -265,6 +266,7 @@ export default function Corrections() {
   useEffect(() => {
     if (hash === "#corrections") setOpen(true); // the notice after an update and the settings search lead here
   }, [hash]);
+  const runs = useLog<CorrectionRun>(["corrections", "runs"], `${URL}/runs`);
   const total = data?.kinds.reduce((sum, k) => sum + k.count, 0) ?? 0;
   const shown = data?.kinds.filter((k) => k.count || k.left || k.error) ?? [];
   return (
@@ -289,13 +291,14 @@ export default function Corrections() {
       </div>
       {data?.at && !total && !data.scanning && <p className="strong">{t("Nothing to correct.")}</p>}
       {shown.map((k) => <KindSection key={k.key} kind={k} at={data!.at} busy={data!.writing || data!.scanning} />)}
-      {!!data?.runs.length && (
+      {runs.total > 0 && (
         <>
           <div className="panel-subtitle small strong">{t("Last runs")}</div>
-          <FoldedList id="corrections-runs" count={data.runs.length}>
+          <FoldedList id="corrections-runs" count={runs.total}>
             <ul className="correction-runs">
-              {data.runs.map((r) => <RunRow key={r.id} run={r} busy={data.writing} />)}
+              {runs.rows.map((r) => <RunRow key={r.id} run={r} busy={!!data?.writing} />)}
             </ul>
+            {runs.foot}
           </FoldedList>
         </>
       )}

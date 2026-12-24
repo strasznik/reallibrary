@@ -38,7 +38,7 @@ import logging
 import threading
 from collections import Counter, defaultdict
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..config import get_config
@@ -757,7 +757,7 @@ def _owner_row(r, series: Series, own: list[str], year: int | None, why: list[st
 
 
 def view(db: Session) -> dict:
-    """The stored report for the page: the groups still to decide, the skipped ones, and the applied log."""
+    """The stored report for the page: the groups still to decide and the skipped ones."""
     data = load()
     skipped = set(data.get("skipped") or [])
     groups = data.get("groups") or []
@@ -770,16 +770,24 @@ def view(db: Session) -> dict:
         shown["items"] = g["items"][:MAX_ITEMS]
         shown.pop("shadow", None)
         out.append(shown)
-    log_rows = db.scalars(select(SeriesFix).order_by(SeriesFix.id.desc()).limit(40))
     return {"generated_at": data.get("generated_at"), "groups": out, "stats": data.get("stats") or {},
             "owner": data.get("owner") or [], "owner_count": data.get("owner_count") or 0,
             # creative runs: the pairs of volumes the AI could be asked about (never asked by itself), and
             # whether an AI is switched on
-            "ai_pairs": len(data.get("creative_pairs") or []), "ai_on": bool(_ai_on(db)),
-            "log": [{"id": f.id, "action": f.action, "summary": f.summary, "comics": f.comics, "by": f.by,
-                     "created_at": f.created_at.isoformat() if f.created_at else None,
-                     "undone": f.undone_at is not None, "can_undo": f.action != BACK and f.undone_at is None}
-                    for f in log_rows]}
+            "ai_pairs": len(data.get("creative_pairs") or []), "ai_on": bool(_ai_on(db))}
+
+
+LOG_SHOWN = 40  # a portion of the log; "Show older" asks for the next
+
+
+def log_page(db: Session, before: int | None = None, limit: int = LOG_SHOWN) -> dict:
+    """The accepted groups, newest first; with ``before`` (the id of the last one shown) those older than it."""
+    query = select(SeriesFix).order_by(SeriesFix.id.desc()).limit(limit)
+    return {"total": db.scalar(select(func.count(SeriesFix.id))) or 0, "items": [
+        {"id": f.id, "action": f.action, "summary": f.summary, "comics": f.comics, "by": f.by,
+         "created_at": f.created_at.isoformat() if f.created_at else None,
+         "undone": f.undone_at is not None, "can_undo": f.action != BACK and f.undone_at is None}
+        for f in db.scalars(query.where(SeriesFix.id < before) if before else query)]}
 
 
 def _ai_on(db: Session) -> bool:
