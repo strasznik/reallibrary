@@ -168,8 +168,10 @@ def decode_html(data: bytes, charset: str | None = None) -> str:
 
 REFRESH_MAX_DELAY = 10  # seconds: a refresh this soon is a redirect (a longer one reloads a live page)
 _META = re.compile(r"<meta\b[^>]*>", re.I)
-_ATTR = re.compile(r"""([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
-_REFRESH = re.compile(r"""^\s*(\d+(?:\.\d+)?)\s*(?:[;,]\s*(?:url\s*=\s*)?['"]?\s*([^'"]*?)\s*['"]?\s*)?$""", re.I)
+# a page may hold any text here: each pattern reads it once from left to right (a long run of blanks or letters must
+# not be tried again from every place in it)
+_ATTR = re.compile(r"""(?<![a-zA-Z-])([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
+_REFRESH = re.compile(r"\s*(\d+(?:\.\d+)?)\s*(?:[;,]\s*(?:url\s*=\s*)?(.*))?", re.I | re.S)
 _JS_LOCATION = re.compile(r"""(?:window\.|document\.|top\.|self\.)?location(?:\.href)?\s*=\s*['"]|"""
                           r"""location\.(?:replace|assign)\s*\(""", re.I)
 
@@ -177,15 +179,20 @@ _JS_LOCATION = re.compile(r"""(?:window\.|document\.|top\.|self\.)?location(?:\.
 def meta_refresh(page_html: str) -> tuple[float, str] | None:
     """A ``<meta http-equiv="refresh" content="N; url=...">`` of the page (the first 64 KB): (delay, target address
     as written), None without one (or one without a target: a plain reload)."""
-    for tag in _META.findall(page_html[:65536]):
+    head = page_html[:65536]
+    for tag in _META.findall(head[:head.rfind(">") + 1]):
         attrs = {m[0].lower(): (m[1] or m[2] or m[3]) for m in _ATTR.findall(tag)}
         if attrs.get("http-equiv", "").strip().lower() != "refresh":
             continue
-        m = _REFRESH.match(attrs.get("content") or "")
-        if m and m[2]:
+        m = _REFRESH.fullmatch(attrs.get("content") or "")
+        target = (m[2] or "").strip() if m else ""
+        if target[:1] in ("'", '"'):
+            target = target[1:].partition(target[0])[0]
+        target = target.strip(" \t\r\n\f'\"")
+        if target:
             import html as entities
 
-            return float(m[1]), entities.unescape(m[2]).strip()
+            return float(m[1]), entities.unescape(target).strip()
     return None
 
 
@@ -495,7 +502,12 @@ def text_of(fragment: str) -> str:
 
 
 def words(markdown: str) -> int:
-    return len(re.findall(r"\w+", re.sub(r"\(\S+\)|!\[|\]", " ", markdown or "")))
+    """The number of words, without the addresses of links and pictures."""
+    out = []
+    for part in (markdown or "").split():
+        start, end = part.find("("), part.rfind(")")
+        out.append(part if start < 0 or end < start + 2 else f"{part[:start]} {part[end + 1:]}")
+    return len(re.findall(r"\w+", re.sub(r"!\[|\]", " ", " ".join(out))))
 
 
 # --- pictures -------------------------------------------------------------------------------------------------------
@@ -698,9 +710,10 @@ def markdown_html(markdown: str) -> str:
 
 def first_heading(markdown: str) -> str | None:
     for line in (markdown or "").splitlines():
-        m = re.match(r"^#{1,2}\s+(.+?)\s*#*\s*$", line)
-        if m:
-            return m[1].strip()
+        m = re.match(r"#{1,2}\s+(\S.*)", line)
+        title = m[1].rstrip().rstrip("#").rstrip() if m else ""
+        if title:
+            return title
     return None
 
 

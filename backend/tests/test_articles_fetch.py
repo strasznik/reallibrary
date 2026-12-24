@@ -7,6 +7,7 @@ a real connection attempt fails the test."""
 
 import gzip
 import socket
+import time
 from pathlib import Path
 
 import httpx
@@ -16,7 +17,7 @@ from sqlalchemy import select
 from app import settings_store
 from app.db import session_scope
 from app.models import Article, Job, Library
-from app.services import articles, mhtml, net_fetch
+from app.services import article_html, articles, mhtml, net_fetch
 from tests.test_articles import PAGE, Ctx, article_library, png
 from tests.test_duplicates_bulk import _client
 from tests.test_file_safety_0_26 import H
@@ -351,6 +352,37 @@ def test_a_meta_refresh_is_followed_like_a_redirect_and_checked_the_same_way():
         slow = f.get("https://example.com/slow", max_bytes=10_000)  # a long refresh is no redirect
         assert slow.url == "https://example.com/slow"
     assert "10.0.0.1" not in [r.url.host for r in site.seen]
+
+
+def test_refresh_targets_as_pages_write_them():
+    def tag(content):
+        return article_html.meta_refresh(f"<html><head><META HTTP-EQUIV='Refresh' content={content}></head>")
+
+    for content in ('"0; url=/next"', '"0;URL=/next"', '"0, /next"', '" 0 ;  url = /next  "', '"0;url=\'/next\'"',
+                    '"0;url=\'/next\'; x"', '"0;url=/next\'"', "'0;url=\"/next\"'"):
+        assert tag(content) == (0.0, "/next"), content
+    assert tag('"2.5; url=/a?b=1&amp;c=2"') == (2.5, "/a?b=1&c=2")
+    for content in ('"5"', '"5;"', '"5; url="', '"5; url=\'\'"', '"soon; url=/next"', '""'):
+        assert tag(content) is None, content
+
+
+@pytest.mark.parametrize("read, text", [
+    (article_html.meta_refresh, '<meta http-equiv="refresh" content="0;' + " " * 110 + "'a'b\">"),
+    (article_html.meta_refresh, "<meta " + "a" * 16_000 + ">"),
+    (article_html.words, "(" * 25_000),
+    (article_html.first_heading, "# a" + " " * 1000 + "b"),
+])
+def test_odd_text_in_a_page_is_read_once_not_over_and_over(read, text):
+    start = time.thread_time()
+    read(text)
+    assert time.thread_time() - start < 0.5
+
+
+def test_words_and_the_first_heading():
+    assert article_html.words("One [two three](https://example.com/a_(b)) ![four](images/a-b.png) five (six)") == 5
+    assert article_html.words("") == article_html.words("()") == 0
+    assert article_html.first_heading("text\n### Small\n##  The Lighthouse  ##  \n# Later") == "The Lighthouse"
+    assert article_html.first_heading("#\n#Tag\n") is None
 
 
 def test_a_page_that_is_still_a_redirect_stub_is_not_saved(lib):
