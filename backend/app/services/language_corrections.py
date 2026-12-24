@@ -55,6 +55,7 @@ def label(comic: Comic) -> str:
 class _Texts:
     """The language of the books' text in the full-text index, a verdict per file and per book."""
 
+    @fulltext.renews
     def __init__(self, formats: dict[int, int]):
         self.found: dict[int, str] = {}
         self.books: dict[int, str] = {}

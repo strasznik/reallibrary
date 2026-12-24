@@ -345,3 +345,68 @@ def test_books_noted_as_failed_while_their_disk_was_away_are_read_again(libs):  
         assert {away_id, noted_id} <= {t.comic_id for t in fulltext.pending(db)[0]}
         db.get(Comic, broken_id).trashed = True
         db.commit()
+
+
+def _damage(how: str) -> None:
+    path = fulltext.db_path()
+    conn = fulltext.connect()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.close()
+    raw = bytearray(path.read_bytes())
+    if how == "header":
+        raw[:200] = bytes(200)
+    else:  # the first page, which lists the tables, is still good: the damage shows with the first row read
+        raw[4096:] = b"\xa5" * (len(raw) - 4096)
+    path.write_bytes(raw)
+
+
+@pytest.mark.parametrize("how", ["header", "rows"])
+@pytest.mark.parametrize("first", ["search", "status", "chars", "pending", "follow", "languages", "job"])
+def test_a_damaged_index_is_emptied_and_filled_again(libs, how, first):  # noqa: F811
+    from app.services.language_corrections import _Texts
+
+    with session_scope() as db:
+        book = _epub(db, libs, f"Damp Paper {how} {first}", ["Opowieść o zardzewiałym barometrze."])
+        db.commit()
+        cid, path = book.id, book.path
+    _run()
+    assert _ids(_hits("barometrze")) >= {cid}
+    _damage(how)
+    if first == "search":
+        assert _hits("barometrze")["books"] == []
+    elif first == "status":
+        assert fulltext.status()["indexed"] == 0
+    elif first == "chars":
+        assert fulltext.chars_of([cid]) == {}
+    elif first == "pending":
+        with session_scope() as db:
+            assert cid in {t.comic_id for t in fulltext.pending(db)[0]}
+    elif first == "follow":
+        assert fulltext.follow_moves([(cid, path, path + ".new")]) == 0
+    elif first == "languages":
+        assert _Texts({}).books == {}
+    _run()
+    assert _ids(_hits("barometrze")) >= {cid} and fulltext.chars_of([cid])[cid] > 0
+    assert not [p.name for p in fulltext.db_path().parent.glob("fulltext.db*")
+                if p.name not in ("fulltext.db", "fulltext.db-wal", "fulltext.db-shm")]
+
+
+def test_only_damage_empties_the_index_and_only_once(libs, monkeypatch):  # noqa: F811
+    import sqlite3
+
+    with session_scope() as db:
+        cid = _epub(db, libs, "Dry Paper", ["Opowieść o suchym higrometrze."]).id
+        db.commit()
+    _run()
+
+    @fulltext.renews
+    def busy():
+        raise sqlite3.OperationalError("database is locked")
+
+    with pytest.raises(sqlite3.OperationalError):
+        busy()
+    assert _ids(_hits("higrometrze")) >= {cid}
+    damage = sqlite3.DatabaseError("malformed")
+    damage.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+    fulltext._renew(fulltext._renewed - 1, damage)  # another thread emptied it since: what was read again stays
+    assert _ids(_hits("higrometrze")) >= {cid}

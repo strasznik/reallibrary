@@ -253,7 +253,8 @@ Books:
   PDF breaks at the end of a line are joined; Japanese and Chinese text gets an invisible break around every character.
   A change of the stored text raises `TEXT_VERSION` (the index renews its rows itself), a change of the tables
   `SCHEMA_VERSION` (every book is read again). A book that is not on the disk now is no failure and no unreadable file:
-  nothing is stored about it and it is asked again after `AWAY_PAUSE`.
+  nothing is stored about it and it is asked again after `AWAY_PAUSE`. Every function that opens the index carries
+  `@renews`: a damaged file is emptied in place and filled again by the next pass.
 - `services/send_reader.py` - "Send to Kindle" through the admin's SMTP server; "Download for Kobo" via kepubify;
   calibre's `ebook-convert` only when it is on PATH. `services/highlights.py` + `highlight_parsers.py` - highlights
   from KOReader and Kindle "My Clippings" (a data-only Lua reader, nothing executed).

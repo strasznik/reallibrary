@@ -26,11 +26,15 @@ move changes it, a trashed or deleted book drops out of ``candidates`` and its r
 databases only (no disk), so the scheduler and the follow-up of a scan ask it freely. A file that is not there when its
 turn comes (a disk or share that is away, a book moved a moment ago) was not read, so nothing is noted about it: a
 later pass tries again (``AWAY_PAUSE``).
+
+A damaged file (a power cut, a full disk) is emptied where it lies as soon as a statement meets the damage, and what
+was asked is asked again of the empty index (``renews``); the next pass of the job reads the books again.
 """
 
 from __future__ import annotations
 
 import errno
+import functools
 import html
 import json
 import logging
@@ -82,6 +86,7 @@ _LINE_END_HYPHEN = re.compile("(?<=([^\\W\\d_]))(?:\x02|[-\u2010\u00ad][ \t]*\n[
 
 _write_lock = threading.Lock()  # one writer at a time (the job; tests)
 _schema_ready: set[str] = set()
+_renewed = 0  # how many times a damaged index was emptied since the start (``renews``)
 AWAY_PAUSE = 3600.0  # seconds
 _away: dict[str, float] = {}  # path -> when it was looked for and not there (``time.monotonic``)
 
@@ -110,12 +115,62 @@ def connect() -> sqlite3.Connection:
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=30, check_same_thread=False)
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    if str(path) not in _schema_ready:
-        _schema(conn)
-        _schema_ready.add(str(path))
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        if str(path) not in _schema_ready:
+            _schema(conn)
+            _schema_ready.add(str(path))
+    except BaseException:
+        conn.close()
+        raise
     return conn
+
+
+def _damaged(exc: sqlite3.DatabaseError) -> bool:
+    return (getattr(exc, "sqlite_errorcode", 0) & 0xFF) in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def _renew(seen: int, exc: sqlite3.DatabaseError) -> None:
+    """Empties the damaged file in place (SQLite's own way, safe while other connections have it open), unless another
+    thread did since ``seen``. Nothing is lost but the time to read the books again."""
+    global _renewed
+    with _write_lock:
+        if _renewed != seen:
+            return
+        path = db_path()
+        conn = sqlite3.connect(str(path), timeout=30)
+        try:
+            try:
+                conn.execute("PRAGMA user_version").fetchone()  # opens the file; the reset needs that tried first
+            except sqlite3.DatabaseError:
+                pass
+            conn.setconfig(sqlite3.SQLITE_DBCONFIG_RESET_DATABASE, True)
+            try:
+                conn.execute("VACUUM")
+            finally:
+                conn.setconfig(sqlite3.SQLITE_DBCONFIG_RESET_DATABASE, False)
+        finally:
+            conn.close()
+        _schema_ready.discard(str(path))
+        _renewed += 1
+    log.warning("Full-text index: %s was damaged (%s): it is empty now and the books are read again", path, exc)
+
+
+def renews(fn):
+    """For everything that uses the index: a damaged one is emptied and ``fn`` called once more. Every other error is
+    the caller's (a busy or full disk is no damage)."""
+    @functools.wraps(fn)
+    def call(*args, **kwargs):
+        seen = _renewed
+        try:
+            return fn(*args, **kwargs)
+        except sqlite3.DatabaseError as exc:
+            if not _damaged(exc):
+                raise
+            _renew(seen, exc)
+        return fn(*args, **kwargs)
+    return call
 
 
 def _schema(conn: sqlite3.Connection) -> None:
@@ -194,6 +249,7 @@ def _docs(conn: sqlite3.Connection) -> dict[int, tuple[str, str]]:
     return {cid: (stamp, status) for cid, stamp, status in conn.execute("SELECT comic_id, stamp, status FROM docs")}
 
 
+@renews
 def pending(db: Session) -> tuple[list[Target], list[int]]:
     """(files to read, ids whose rows go). Both databases only, no disk."""
     want = candidates(db)
@@ -463,6 +519,7 @@ def _replace(conn: sqlite3.Connection, target: Target, units: list[tuple[int, st
                   len(units), note, utcnow().isoformat()))
 
 
+@renews
 def _old_rows() -> bool:
     """Whether the index may hold text of before ``TEXT_VERSION``."""
     conn = connect()
@@ -473,6 +530,7 @@ def _old_rows() -> bool:
         conn.close()
 
 
+@renews
 def renew_old_rows() -> int:
     """Once per ``TEXT_VERSION``: older rows get the breaks new ones have (``spaced``), from the text kept in the index
     - no file is read. Returns how many changed. (The words a PDF broke cannot be told from two words there.)"""
@@ -498,6 +556,7 @@ def renew_old_rows() -> int:
     return changed
 
 
+@renews
 def index_one(target: Target) -> str:
     """Read one file and put its text into the index (one transaction). Returns the status ("ok", "no_text").
     A read failure is raised for the caller (it records it); the index is left as it was."""
@@ -518,6 +577,7 @@ def index_one(target: Target) -> str:
     return status
 
 
+@renews
 def record_failure(target: Target, error: BaseException) -> None:
     """A file that could not be read for a reason other than a broken file: kept with its stamp, so it is not read
     again until it changes (never retried on every pass)."""
@@ -530,6 +590,7 @@ def record_failure(target: Target, error: BaseException) -> None:
             conn.close()
 
 
+@renews
 def forget(comic_ids: list[int]) -> int:
     if not comic_ids:
         return 0
@@ -544,6 +605,7 @@ def forget(comic_ids: list[int]) -> int:
     return len(comic_ids)
 
 
+@renews
 def follow_moves(moves: list[tuple[int, str, str]]) -> int:
     """Files renamed or moved by the app ((comic id, old path, new path)): an indexed file keeps its rows,
     its stamp names the new path (same bytes: no second read). Nothing when there is no index yet."""
@@ -690,6 +752,7 @@ def _readable(conn: sqlite3.Connection, readable_ids) -> list[int]:
     return [cid for i in range(0, len(ids), 900) for cid in sorted(readable_ids(ids[i:i + 900]))]
 
 
+@renews
 def search(db: Session, text: str, *, readable_ids, limit: int = 30) -> dict:
     """Books whose text matches, best first, with up to ``HITS_PER_BOOK`` places each: the chapter (EPUB spine index)
     or page (PDF), its name, and a snippet. ``readable_ids(ids)`` keeps the files the user may see now (switched-off
@@ -726,6 +789,7 @@ def search(db: Session, text: str, *, readable_ids, limit: int = 30) -> dict:
     return {"query": text, "books": ordered[:limit], "total_books": len(ordered), "capped": len(rows) >= MAX_HITS}
 
 
+@renews
 def status(readable_ids=None) -> dict:
     """What is indexed; with ``readable_ids`` (``search``) only the books the user may see are counted."""
     conn = connect()
@@ -744,6 +808,7 @@ def status(readable_ids=None) -> dict:
             "chars": chars, "size": size}
 
 
+@renews
 def chars_of(comic_ids: list[int]) -> dict[int, int]:
     """Characters of text per indexed file (the stats page estimates an e-book's pages from them)."""
     if not comic_ids or not db_path().exists():
