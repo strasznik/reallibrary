@@ -5,7 +5,8 @@ split them in the first place), with the target's name. The target keeps its nam
 and becomes pinned (``Series.name_locked``), so scans, ComicVine and the Dump do not split it again. A target
 without a ComicVine link does not take the source's: two runs the user merged must not inherit a one-book
 ComicVine series. Database and sidecars only: no file moves (the folder follows on the next tidy-up), reading
-progress untouched. The merge is logged (``SeriesMerge``) and can be undone once: the source comes back as it was, under
+progress untouched. Files of the source's name that come later go to the target as well (``merged_names``).
+The merge is logged (``SeriesMerge``) and can be undone once: the source comes back as it was, under
 its old id and key, with the comics that are still in the target."""
 
 import json
@@ -16,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Comic, Series, SeriesMerge, VariantCover, utcnow
-from . import series_row, series_rules
+from . import merged_names, series_row, series_rules
 
 log = logging.getLogger(__name__)
 
@@ -175,6 +176,7 @@ def merge(db: Session, source: Series, target: Series, *, by: str | None = None,
     db.flush()
     cleanup_empty_series(db)
     db.flush()
+    merged_names.ask_again(db, row.library_id, merged_names.leading_to(db, target.id))
     log.info("Series merged: %s (id %s, key %s) into %s (id %s, key %s), %d comics, %d variant covers, merge %s, by %s",
              snapshot["name"], source.id, snapshot["key"], target.name, target.id, target.key, len(comics),
              len(variants), row.id, by)
@@ -293,6 +295,7 @@ def undo(db: Session, merge_id: int, *, by: str | None = None) -> dict:
     db.add(source)
     db.flush()
     queue.give_places(db, {source.id: snapshot.get(queue.PLACES)}, row.target_id, undone=row)
+    named = merged_names.leading_to(db, row.target_id)  # (the merge still among them)
     names = dict(entries)
     for comic in back:
         comic.series_id = source.id
@@ -321,6 +324,7 @@ def undo(db: Session, merge_id: int, *, by: str | None = None) -> dict:
             setattr(target, field, None)
     row.undone_at = utcnow()
     db.flush()
+    merged_names.ask_again(db, row.library_id, named)
     log.info("Series merge %s undone: %s (id %s) back with %d comics, by %s", row.id, source.name, source.id,
              len(back), by)
     return {"merge_id": row.id, "source_id": source.id, "target_id": row.target_id, "moved": len(back),

@@ -1021,7 +1021,7 @@ export interface DumpItem {
   /** the library series this file joins on accept; joins=false: a series of another name linked to the same
    *  ComicVine volume (the Dump page offers its name) */
   /** 0.45: with the series' "#id · N comics", main authors and marks (SeriesBrief) */
-  existing_series: (SeriesBrief & { count: number; joins: boolean; book?: boolean }) | null;
+  existing_series: (SeriesBrief & { count: number; joins: boolean; book?: boolean; merged?: string }) | null; // merged: why it goes to a series of another name
   /** 0.44: the start year of the series run the user set (null = automatic), the year the app would use (the
    *  field's suggestion), and the start year of a new series this frame makes on accept */
   run_year?: number | null;

@@ -29,6 +29,8 @@ export const SERVER_MESSAGE_PATTERNS = [
   "it collects {title} #{numbers} ({year})",
   "it collects {title} #{numbers}",
   "it already holds {volumes} of the same name",
+  // a file of a series merged into another (backend services/merged_names.py)
+  "\"{name}\" was merged into this series",
   "#{n} is beyond its {count} issues",
   "ComicInfo volume {year}",
   "its number and year fit the {year} run",

@@ -773,7 +773,11 @@ or stronger decider (`lock_name`, `lock_year`) and removed only by who set it (`
 | User: rename series / edit a comic's series name | user pin / leaves any series | - | any |
 
 A merge or a join stays until the user undoes it: no automatic path splits, relabels, re-years, re-keys or moves
-comics out of a merged series, and the split/join hints do not show on it. A ComicVine match of one of its comics gives
+comics out of a merged series, and the split/join hints do not show on it. It also covers the files that come later
+(`services/merged_names.py`): a file named like the merged series goes to the target while the merge is active, when the
+years fit the merged series as they would between runs of one name; it is then one of the merge's comics, so the undo
+gives it back. The Dump proposes the target and says why. A series name typed on a comic and a start year typed in the
+Dump are the user's own and win. A ComicVine match of one of its comics gives
 a series the user merged or named no other start year, and a merged one no volume either (`series_rules.merged`; a
 renamed series still gets its first link): the issue count and an empty description are only filled from the volume the
 series itself is linked to. A description the user cleared stays empty (`wants_description`: every automatic writer

@@ -205,6 +205,8 @@ function ExistingSeries({ item, onTakeName }: { item: DumpItem; onTakeName?: (na
           {t("This collection is already in the library:")} <SeriesRef s={s} /> —{" "}
           {/* 0.77: a magazine issue joins its magazine as an issue, not a volume */}
           {item.magazine ? t("this issue will be added to it.") : t("this volume will be added to it.")}
+          {/* a comic's card says it with its run (RunMatch) */}
+          {s.merged && !item.match?.target && <span className="muted"> · {serverText(s.merged)}</span>}
         </span>
       ) : (
         <span>

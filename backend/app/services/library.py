@@ -738,13 +738,13 @@ def _own_volume_run(db: Session, series: Series) -> bool:
     return bool(series.year_locked) and not holds_issues(db, series)
 
 
-def issue_fits(db: Session, series: Series, comic) -> bool:
+def issue_fits(db: Session, series: Series, comic, *, among: set[int] | None = None) -> bool:
     """0.44 (old runs are kept apart from new ones by the year): may a single issue that knows
     only its own year join this run? Not when the file is dated more than EARLY_SLACK years before the run
     started (a 1992 annual never joins "Star Wardens (2019)"); not a #1 dated more than EARLY_SLACK years after the
     run started (a run's #1 is in its first year: a 2019 #1 never joins "Star Wardens (1991)"); not when the run
     holds this number (same format, not a special) only from years more than EARLY_SLACK away (#8 of 2014 next
-    to #8 of 1992)."""
+    to #8 of 1992). ``among``: only these of its comics count (``merged_names``: a merged series' own)."""
     if not comic.year or not series.year:
         return True
     if series.year - comic.year > EARLY_SLACK:
@@ -755,7 +755,8 @@ def issue_fits(db: Session, series: Series, comic) -> bool:
         return True
     held = [c for c in db.scalars(select(Comic).where(
         Comic.series_id == series.id, Comic.id != comic.id, Comic.format == comic.format,
-        Comic.number_value == comic.number_value, Comic.special.is_(False))) if not other_language(c, comic)]
+        Comic.number_value == comic.number_value, Comic.special.is_(False)))
+            if not other_language(c, comic) and (among is None or c.id in among)]
     # the same number dated EARLY_SLACK years apart is one issue twice (cover vs on-sale date), not another run
     return not held or any(not c.year or abs(c.year - comic.year) <= EARLY_SLACK for c in held)
 
@@ -933,6 +934,25 @@ def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series |
 REPRINT_SPAN = 10  # 1.3: years between issues and the collected edition that reprints them, for number evidence
 
 
+def _own_ranges(db: Session, comic, library_id: int) -> list[dict]:
+    """The collected ranges of an edition that are its own title's."""
+    from .coverage import _belongs, other_titles
+
+    try:
+        ranges = [r for r in json.loads(getattr(comic, "collected_json", None) or "[]") if isinstance(r, dict)]
+    except ValueError:
+        ranges = []
+    name = getattr(comic, "series_name", None) or ""
+    others = other_titles(db, library_id, name) if ranges else ()
+    return [r for r in ranges if r.get("start") is not None and _belongs(r.get("title"), name, others=others)]
+
+
+def reprinted_years(db: Session, comic, library_id: int, own: list[dict] | None = None) -> set[int]:
+    """The start years of the runs its collected ranges name ("Example Hero (1995) #1-6")."""
+    return {r["year"] for r in (_own_ranges(db, comic, library_id) if own is None else own)
+            if isinstance(r.get("year"), int) and r["year"] >= 1930}
+
+
 def _reprinted_run(db: Session, comic, runs: list[Series]) -> Series | None:
     """1.3: the run a collected edition reprints, by the evidence it carries, in this order: the years of its
     collected ranges ("Example Hero (1995) #1-6": the run that started then, ``EARLY_SLACK``), the issue numbers it
@@ -940,21 +960,14 @@ def _reprinted_run(db: Session, comic, runs: list[Series]) -> Series | None:
     ``REPRINT_SPAN`` years older than it, do not count), the start year its ComicInfo ``<Volume>`` names.
     None: no evidence (often while the collected list is still to be read; "Split by runs" / the series clean-up
     proposals fix a guess later)."""
-    from .coverage import _belongs, _range_numbers, other_titles
+    from .coverage import _range_numbers
 
     if getattr(comic, "id", None) is not None:
         runs = [s for s in runs if not _only_comic(db, s, comic)]  # a series made of this file alone is no evidence
     if not runs:
         return None
-    try:
-        ranges = [r for r in json.loads(getattr(comic, "collected_json", None) or "[]") if isinstance(r, dict)]
-    except ValueError:
-        ranges = []
-    name = getattr(comic, "series_name", None) or ""
-    others = other_titles(db, runs[0].library_id, name) if ranges else ()
-    own = [r for r in ranges if r.get("start") is not None and _belongs(r.get("title"), name, others=others)]
-    years = {r["year"] for r in own if isinstance(r.get("year"), int) and r["year"] >= 1930}
-    if years:
+    own = _own_ranges(db, comic, runs[0].library_id)
+    if years := reprinted_years(db, comic, runs[0].library_id, own):
         near = [(min(abs(s.year - y) for y in years), s) for s in runs if s.year]
         near = [(d, s) for d, s in near if d <= EARLY_SLACK]
         # the list names the run's year: that run or none (another run's equal numbers are no evidence then)
@@ -1152,7 +1165,10 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
         # the run rule's own series) keeps its comics against automatic paths (ComicVine, rescans, file names,
         # AI); so does a special (0.29) and a comic whose series name the user typed
         return
+    from . import merged_names
+
     start: int | None = None
+    merged = None  # a merge of a series of this name takes the file along (never over the name the user types)
     if target is not None and not manual:
         # 0.44: the run the Dump frame showed (the run rule): a library series, or the run of this name that
         # starts in that year, else a new one starting then
@@ -1164,11 +1180,18 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
             start = target[1]
         elif series is None:
             series = _pick_run(db, comic, library, key)
+        if series is not None and target[0] == "series":
+            merged = merged_names.home(db, library, comic, key)
+            if merged is not None and merged.target.id != series.id:
+                merged = None
     elif not manual and current is not None and (
             (back and (current.key == key or current.key.startswith(key + "@"))) or _stays(db, comic, current, key)):
         series = current
     else:
-        series = _pick_run(db, comic, library, key)
+        merged = None if manual else merged_names.home(db, library, comic, key)
+        series = merged.target if merged is not None else _pick_run(db, comic, library, key)
+    if merged is not None:
+        merged_names.take(db, merged, comic)
     if series is None and start is None and comic.special and not manual:
         # a special never starts a run of its own (its year or number say nothing about the run): the oldest run
         runs = list(db.scalars(select(Series).where(Series.library_id == library.id,

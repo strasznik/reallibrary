@@ -856,6 +856,19 @@ def _stand_in(db: Session, item: OrganizeItem, comic: Comic):
         file_name=comic.file_name, original_name=comic.original_name)
 
 
+def merged_home(db: Session, item: OrganizeItem, comic: Comic, stand_in=None):
+    """The series an active merge leads the file to (``merged_names.home`` of the proposal), or None; never over the
+    start year the user typed."""
+    from .merged_names import home, names
+
+    library, key = _library(db, item.library_id), series_key(item.series or "")
+    if library is None or item.run_year or (library.id, key) not in names(db):
+        return None
+    stand_in = _stand_in(db, item, comic) if stand_in is None else stand_in
+    stand_in.special = comic.special
+    return home(db, library, stand_in, key)
+
+
 def _accept_run(db: Session, item: OrganizeItem, comic: Comic, key: str) -> Series | None:
     """The library series (run) the file joins on accept: the same choice assign_series makes
     (library._pick_run); None = it becomes a series of its own (another year's edition, a new run)."""
@@ -939,7 +952,8 @@ def existing_series(db: Session, item: OrganizeItem | None, comic: Comic, *,
     """The library series a Dump file joins on accept ("Amazing Spider-Man Epic Collection", 12 volumes), from the
     proposal's library and series name, the way assign_series picks it (library._pick_run: runs, ComicVine
     volume, volume numbers, another year's edition of an unnumbered book). ``joins`` False: no series of that name, but one linked to the
-    same ComicVine volume under another name; the Dump page offers to take its name. Database only."""
+    same ComicVine volume under another name; the Dump page offers to take its name. ``merged``: why it goes to a series
+    of another name (``merged_names``). Database only."""
     if item is None or not item.library_id or not (item.series or "").strip():
         return None
     if (item.format or comic.format) == FMT_BOOK:  # 0.64: a library book's other format: the book's series
@@ -949,7 +963,8 @@ def existing_series(db: Session, item: OrganizeItem | None, comic: Comic, *,
             return book_series
     key = series_key(item.series)
     runs = _library_runs(db, item.library_id, key)
-    joins = bool(runs)
+    merged = merged_home(db, item, comic)
+    joins = bool(runs) or merged is not None
     if target is not None:  # 0.44: the frame's run (the run rule, the user's start year)
         series = run_target_series(db, item.library_id, key, target,
                                    issues=(item.format or comic.format) not in VOLUME_FORMATS,
@@ -958,6 +973,8 @@ def existing_series(db: Session, item: OrganizeItem | None, comic: Comic, *,
         if series is None and comic.cv_volume_id:
             series = db.scalar(select(Series).where(Series.library_id == item.library_id,
                                                     Series.cv_volume_id == comic.cv_volume_id).limit(1))
+    elif merged is not None:
+        series = merged.target
     elif runs:
         series = _accept_run(db, item, comic, key)
     elif comic.cv_volume_id:
@@ -971,7 +988,8 @@ def existing_series(db: Session, item: OrganizeItem | None, comic: Comic, *,
         Comic.series_id == series.id, Comic.missing.is_(False), Comic.trashed.is_(False), Comic.book_id.is_(None)))
     if not count:
         return None
-    return {"id": series.id, "name": series.name, "year": series.year, "count": count, "joins": joins}
+    return {"id": series.id, "name": series.name, "year": series.year, "count": count, "joins": joins,
+            **({"merged": merged.reason} if merged is not None and merged.target.id == series.id else {})}
 
 
 def canonical(db: Session, name: str | None, *, book: bool = False, listed: bool = True) -> str | None:
@@ -1612,6 +1630,9 @@ def _dump_runs(db: Session, members: list[tuple[OrganizeItem | None, Comic]]) ->
         library = _library(db, item.library_id)
         if library is None or library.kind in (KIND_MANGA, KIND_BOOK):
             continue  # one numbering (a book cycle is one series whatever its years, ``library._pick_run``): no runs
+        if (merged := merged_home(db, item, comic, stand_in)) is not None:
+            runs[comic.id] = f"run{merged.target.id}"  # a merged series' file: where the merge leads it
+            continue
         if comic.special:  # an extra (special) says nothing about the run: it joins the only one
             unknown.append(comic.id)
             continue
