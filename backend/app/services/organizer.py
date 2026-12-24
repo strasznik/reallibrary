@@ -281,6 +281,13 @@ def _safe_component(text: str, reserve: int = 0) -> str:
     return fit_name(text, "", limit=NAME_MAX_BYTES - reserve) if text else "_"
 
 
+def safe_folder(text: str) -> str:
+    """One folder name (``_safe_component``) the scans go into (``scanner.seen_folder``)."""
+    from .scanner import seen_folder
+
+    return seen_folder(_safe_component(text))
+
+
 def safe_file_name(stem: str, ext: str) -> str:
     """A file name from a template: the stem fits with the extension, a " (n)" for a taken name and the sidecar's
     suffix in NAME_MAX_BYTES."""
@@ -367,7 +374,7 @@ def build_destination(db: Session, item: OrganizeItem, comic: Comic) -> Path | N
         "title": _safe_component(item.title) if item.title else "",
     }
     folder = render_template(s["folder_template"], values)
-    folder_parts = [_safe_component(p) for p in folder.split("/") if p.strip()]
+    folder_parts = [safe_folder(p) for p in folder.split("/") if p.strip()]
     if s.get("rename_files"):
         template = s["file_template_manga"] if library.kind == KIND_MANGA else s["file_template_comic"]
         name = safe_file_name(render_template(template, values), comic.file_ext)
@@ -1906,10 +1913,11 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
 def _path_taken(path: Path, db: Session | None) -> bool:
     """A path is taken when a file is there, or when the database already points a comic or a trash item at it
     (a missing comic keeps its path; a trash item recorded for a file that was already gone holds its slot)."""
-    if path.exists():
-        return True
-    if db is None:
-        return False
+    return path.exists() or db is not None and path_in_database(path, db)
+
+
+def path_in_database(path: Path, db: Session) -> bool:
+    """A comic (a missing one too), a trash item or a variant cover has this path."""
     from ..models import TrashItem, VariantCover
 
     with db.no_autoflush:
@@ -2080,8 +2088,9 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
 
 def _after_book_accept(db: Session, comic: Comic, library: Library, src: Path, carried: list[int]) -> None:
     """The accepted book's Dump attachments follow it, and one accepted before it is linked now
-    (services/dump_attachments.py). Each its own commit; never fails the accept."""
-    from . import dump_attachments
+    (services/dump_attachments.py); so do its ``metadata.opf`` and ``cover.jpg`` once they are all that is left of its
+    Dump folder (services/book_opf.py). Each its own commit; never fails the accept."""
+    from . import book_opf, dump_attachments
 
     db.commit()  # the book is filed as it is (what the caller commits next): what follows has its own commits
     try:
@@ -2092,6 +2101,12 @@ def _after_book_accept(db: Session, comic: Comic, library: Library, src: Path, c
     except Exception:  # never fails the accept: the attachments stay in the Dump
         db.rollback()
         log.exception("Accept of %s: its attachments could not follow", comic.file_name)
+    try:
+        if book_opf.follow_accepted(db, comic, src.parent, src.name):
+            _remove_empty_parents(db, src.parent)
+    except Exception:
+        db.rollback()
+        log.exception("Accept of %s: the record beside it could not follow", comic.file_name)
 
 
 class AppliedWithError(RuntimeError):
@@ -2376,11 +2391,15 @@ def books_outside_books(db: Session) -> list[Comic]:
     return sorted(by_book.values(), key=lambda c: c.path)
 
 
+NAME_HELD = "The entry of a missing file has the original name"
+
+
 def restore_original_name(db: Session, comic: Comic) -> Path:
     """Undoes a rename made by the app: the file (with its sidecar) gets back the name it arrived
     with, in its current folder. The current extension stays, since a CBR -> CBZ conversion may
-    have changed it on purpose. Raises FileExistsError when another file holds that name. A book file's
-    name is locked then (``book_file_names.LOCK``)."""
+    have changed it on purpose. Raises FileExistsError when another file, or the entry of a missing one, holds that
+    name. A book file's name is locked then (``book_file_names.LOCK``). Whatever fails after the rename gives the
+    file its name back before it is raised: the caller only rolls back."""
     from .write_guard import refuse_in_place
 
     refuse_in_place(comic.library)
@@ -2396,14 +2415,31 @@ def restore_original_name(db: Session, comic: Comic) -> Path:
     original = Path(comic.original_name).name
     original_ext = library_file_ext(comic.library, original)
     dest = src.with_name(original[:len(original) - len(original_ext)] + comic.file_ext)
-    if dest != src:
-        if dest.exists():
-            raise FileExistsError("A different file already uses the original name")
-        try:
-            safe_move.move_file(src, dest, db=db, unique=False)  # never over a file that took the name meanwhile
-        except FileExistsError:
-            raise FileExistsError("A different file already uses the original name") from None
+    if dest == src:
+        _original_name_back(db, comic, src, dest)
+        return dest
+    if dest.exists() and not safe_move.same_entry(src, dest):
+        raise FileExistsError("A different file already uses the original name")
+    if path_in_database(dest, db):
+        raise FileExistsError(NAME_HELD)
+    before = safe_move.stamp(src)
+    try:
+        safe_move.move_file(src, dest, db=db, unique=False)  # never over a file that took the name meanwhile
+    except FileExistsError:
+        raise FileExistsError("A different file already uses the original name") from None
+    try:
         safe_move.move_sidecar(src, dest)
+        _original_name_back(db, comic, src, dest)
+    except BaseException:
+        if _move_back(src, dest, before):
+            audit.record("restore name undone", comic.id, src.name, dest, src)
+        raise
+    return dest
+
+
+def _original_name_back(db: Session, comic: Comic, src: Path, dest: Path) -> None:
+    """The database's side of ``restore_original_name``: the file is at ``dest`` now."""
+    if dest != src:
         iostats.record("file_move")
         audit.record("restore name", comic.id, src.name, src, dest)
         comic.path, comic.file_name = str(dest), dest.name
@@ -2418,7 +2454,6 @@ def restore_original_name(db: Session, comic: Comic) -> Path:
         for child in db.scalars(select(Comic).where(Comic.book_id == comic.id, Comic.missing.is_(False),
                                                     Comic.trashed.is_(False))):
             save_sidecar(db, child)
-    return dest
 
 
 def _remove_empty_parents(db: Session, folder: Path) -> None:

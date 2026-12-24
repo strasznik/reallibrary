@@ -383,7 +383,7 @@ def follow(db: Session, series: Series) -> int:
     target_dir = variant_folder(db, series)
     for v in of_series(db, series.id):
         src = Path(v.path)
-        if src.parent == target_dir or not src.is_file():
+        if safe_move.same_entry(src, target_dir / src.name) or not src.is_file():
             continue
         before = safe_move.stamp(src)
         try:

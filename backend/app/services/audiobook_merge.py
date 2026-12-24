@@ -156,7 +156,7 @@ def plan(db: Session, ids: list[int], *, natural: bool = True, title: str | None
     natural order of their paths (the dialog's default), else in the order of ``ids`` (the user's)."""
     from .audiobook_covers import known_people
     from .filename_parser import natural_key
-    from .organizer import _safe_component
+    from .organizer import safe_folder
 
     rows = _rows(db, ids)
     dump = rows[0].library
@@ -211,7 +211,7 @@ def plan(db: Session, ids: list[int], *, natural: bool = True, title: str | None
     title = ab.one_line(title if title is not None else d_title)
     author = ab.one_line(author if author is not None else d_author)
     if mode == "moved":
-        folder = intake / (_safe_component(title) or "Audiobook")
+        folder = intake / (safe_folder(title) or "Audiobook")
     return Plan(mode, dump, intake, folder, parts, title, author)
 
 

@@ -225,6 +225,27 @@ def test_a_locked_name_and_a_slug_waiting_for_the_names_pass_stay(lib):
         assert slug.id not in _plan(db, lib)  # the pass still reads the slug
 
 
+def test_the_files_of_a_book_keep_its_long_name_whole(lib):
+    """The book's own file keeps a name longer than a name made from a title may be: so do its files."""
+    from app.services.dump_attachments import attachment_name
+
+    long = "A Very Long Handbook " * 7 + "End"  # 150 characters
+    with session_scope() as db:
+        folder = "Long Writer/Handbook"
+        epub = _book(db, lib, f"{folder}/{long}.epub", "Handbook", "Long Writer")
+        pdf = _book(db, lib, f"{folder}/{long}.pdf", "Handbook", "Long Writer", pdf=True)
+        maps = _zip(db, lib, f"{folder}/{long} - maps.zip")
+        lock(epub, book_file_names.LOCK)
+        book_files.link(db, pdf, epub, "format")
+        book_files.link(db, maps, epub, ROLE_ATTACHMENT)
+        db.commit()
+        assert not {epub.id, pdf.id, maps.id} & set(_plan(db, lib))
+    assert attachment_name("x - maps.zip", "x.epub", long) == f"{long} - maps.zip"
+    japanese = "\u672c" * 74  # 222 bytes: with the ending and the sidecar's suffix just under what a name may take
+    assert book_file_names.beside(japanese, " - maps", ".zip").startswith("\u672c" * 70)
+    assert len(book_file_names.beside(japanese, " - maps", ".zip").encode()) <= safe_move.file_name_limit()
+
+
 def test_comics_are_never_renamed(lib, libs):  # noqa: F811
     from tests.test_trash_and_dump import make_cbz
 

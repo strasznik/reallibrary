@@ -68,7 +68,8 @@ Files, scanning and caches:
 - `services/disk_cleanup.py` - junk (AppleDouble `._*` only when it really is one), old `.rc-*` working files, empty
   folders; never anything else in the trash folder.
 - `services/reorganize.py` - "Tidy up folders" (plan from the DB, moves as a job); `services/folders.prune_empty`
-  after every move out of a folder; `services/book_folders.py` - Books filed by author / cycle templates.
+  after every move out of a folder; `services/book_folders.py` - Books filed by author / cycle templates;
+  `services/book_opf.py` - the `metadata.opf` and `cover.jpg` beside a book, which go along with it.
 - `services/library_move.py` + `api/library_moves.py` - moving a library to another folder or disk (see *Moving a
   library* in [the job guide](jobs.md#moving-a-library) and the user guide [MOVING.md](MOVING.md)).
 - `services/maintenance.py` (forget missing, DB cleanup), `services/health.py` (diagnostics), `services/backup.py`

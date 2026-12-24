@@ -1422,6 +1422,9 @@ def delete_trash(item_id: PathId, db: Session = Depends(get_db), user: User = De
         raise HTTPException(404, str(exc)) from None
     except (DumpBusy, FilesBusy) as exc:  # FilesBusy while a job moves files (e.g. into the trash)
         raise HTTPException(409, str(exc)) from None
+    except trash_service.TrashAway as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
     except OSError as exc:
         raise HTTPException(500, f"Cannot delete the file: {exc}")
     db.commit()
@@ -1435,7 +1438,7 @@ def empty_trash(db: Session = Depends(get_db), user: User = Depends(require_admi
     try:
         with audit.actor(user.username):
             count, freed = trash_service.empty(db)
-    except (DumpBusy, FilesBusy) as exc:  # 0.45: item by item under the Dump lock; and FILES_LOCK
+    except (DumpBusy, FilesBusy, trash_service.TrashAway) as exc:  # 0.45: item by item under the Dump lock; and FILES_LOCK
         raise HTTPException(409, str(exc)) from None
     return {"deleted": count, "freed": freed}
 

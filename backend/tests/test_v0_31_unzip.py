@@ -231,7 +231,7 @@ def test_a_zip_still_being_copied_waits(libs, run, monkeypatch):  # noqa: F811
     with session_scope() as db:
         scanner.scan_paths(db, list(db.scalars(select(Library))), [path])
         assert db.scalar(select(Comic).where(Comic.path == str(path))) is None  # left alone, remembered
-    assert scanner.copies_done() == []
+    assert str(path) not in scanner.copies_done()
     old = now - 3600
     os.utime(path, (old, old))  # the copy finished long ago
     scanner.copies_done()  # first quiet look

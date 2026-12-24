@@ -518,7 +518,10 @@ def prune_empty(db: Session, folder: Path) -> None:
 def _join_notes(dest: Path, src: Path) -> None:
     """Two notes meet (a merge, a move onto a place that already has one): one note with both texts."""
     from . import atomic
+    from .safe_move import same_entry
 
+    if same_entry(src, dest):  # one note under two spellings (a disk that ignores case): nothing meets
+        return
     a = dest.read_bytes().rstrip()
     b = src.read_bytes().strip()
     if b and b not in a:
@@ -584,10 +587,13 @@ def _copy_tree(src: Path, dest: Path, whole: bool) -> int:
                 if b and b not in a:
                     atomic.write_bytes(d, a + b"\n\n---\n\n" + b + b"\n", fsync=True)
             elif not d.exists():
-                d.parent.mkdir(parents=True, exist_ok=True)
                 import shutil
 
-                shutil.copy2(s, d)
+                from .safe_move import keep_stat
+
+                d.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(s, d)
+                keep_stat(s, d)
             iostats.record("file_read")
             copied += 1
     return copied
@@ -596,8 +602,11 @@ def _copy_tree(src: Path, dest: Path, whole: bool) -> int:
 def _move_place(db: Session, kind: str, obj, old: Path, target: Path) -> None:
     """Everything of one remembered folder into ``target`` (notes joined), the emptied folders pruned. OSError up.
     A folder under an in-place library is copied instead (nothing there is moved or removed)."""
+    from .safe_move import same_entry
     from .write_guard import writes_allowed
 
+    if same_entry(old, target):  # the same folder in another spelling (a disk that ignores case)
+        return
     if not writes_allowed(old):
         if _copy_tree(old, target, _whole(kind, old)):
             audit.record("copy own files", None, title_of(kind, obj), old, target, own=kind, own_id=obj.id)
@@ -951,8 +960,7 @@ def rename_file(root: Path, rel: str, name: str) -> Path:
         raise ValueError("Not a usable file name")
     if new == src.name:
         return src
-    dest = src.with_name(new)
-    safe_move.rename_noreplace(src, dest)
+    dest = safe_move.move_file(src, src.with_name(new), unique=False)
     iostats.record("file_move")
     audit.record("rename own file", None, new, src, dest)
     return dest

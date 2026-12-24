@@ -34,6 +34,8 @@ interface TidyItem {
   from: string;
   to: string;
   rename?: boolean; // the file also gets a new name (a book file named after its book)
+  along?: string[]; // the metadata.opf and cover.jpg that go with the book
+  stay?: string[]; // the same files when they stay in the old folder
 }
 
 /** Library files into the folders the template gives today (a publisher learned later, a merged publisher, a
@@ -99,6 +101,12 @@ function TidyFolders() {
                           <td className="break">
                             {i.to}
                             {i.rename && <div className="muted small">{t("New file name")}</div>}
+                            {i.along && <div className="muted small">{t("With it: {files}", { files: i.along.join(", ") })}</div>}
+                            {i.stay && (
+                              <div className="muted small">
+                                {t("Stays in the old folder, because one of the two folders holds other files too: {files}", { files: i.stay.join(", ") })}
+                              </div>
+                            )}
                           </td>
                         </tr>
                       ))}

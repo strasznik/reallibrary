@@ -11,9 +11,14 @@ the move itself:
   exists); where neither works, the name is reserved with ``O_EXCL`` and the file renamed over its own empty
   placeholder;
 * another file system: a copy into a hidden temp file in the target folder, flushed to disk, then put at the
-  final name the same way; the source goes only once the copy is in place.
+  final name the same way; the source goes only once the copy is in place and only while it is still the file that
+  was copied (``unchanged``, also asked by a library move): a file somebody wrote to meanwhile stays, its copy goes.
+  A disk that refuses the date or the permissions (``keep_stat``) gets the file all the same;
+* a symlink: a link at the new place that leads to the same file (``_move_link``), never the file itself.
 
-A taken name moves on to "<stem> (n)<ext>" (``unique=True``) or raises FileExistsError (``unique=False``).
+A taken name moves on to "<stem> (n)<ext>" (``unique=True``) or raises FileExistsError (``unique=False``). A name is
+not taken by the file itself: on a disk that ignores upper and lower case (or the Unicode form of a name) "Dc" and "DC"
+are one entry (``same_entry``), and a move to another spelling gives the file its new spelling (``respell``).
 ``move_back`` undoes a move only when the file at the new place is still the one that was moved (``Stamp``),
 and never over a file that took the old place meanwhile.
 """
@@ -25,8 +30,11 @@ import errno
 import logging
 import os
 import shutil
+import stat as stat_mod
 import uuid
+from collections import deque
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -140,7 +148,54 @@ def same_file(path: str | Path, before: Stamp | None) -> bool:
         # A file system may give a deleted file's inode to the next new file at once, so the same inode with
         # another size or time is another file (or one changed meanwhile): never treat it as ours.
         return now.size == before.size and now.mtime_ns == before.mtime_ns
-    return now.size == before.size and abs(now.mtime_ns - before.mtime_ns) < 2_000_000_000
+    return now.size == before.size and (_same_date(now.mtime_ns, before.mtime_ns) or any(
+        (size, source) == (now.size, before.mtime_ns) and _same_date(now.mtime_ns, got)
+        for size, got, source in tuple(_undated)))
+
+
+# The copies whose disk did not take the date of their source (size, the date the copy got, the source's): the file moved
+# is still known by them when its move has to be undone.
+_undated: deque[tuple[int, int, int]] = deque(maxlen=5000)
+
+
+def _same_date(a: int, b: int) -> bool:
+    return abs(a - b) < 2_000_000_000  # FAT keeps even seconds only
+
+
+def keep_stat(src: str | Path, copy: str | Path) -> None:
+    """The copy gets the date, permissions and extended attributes of ``src``, as far as its disk takes them: a share
+    mounted for another user lets the app write a file and refuses its date and permissions. Never fails for that; the
+    database keeps the date a file came in with (``Comic.original_mtime``)."""
+    before = os.stat(src)
+    try:
+        shutil.copystat(src, copy)
+    except OSError as exc:  # it stops at the first refusal: the others one by one
+        log.debug("Date or permissions of %s not kept on this disk: %s", copy, exc)
+        for keep in (lambda: os.utime(copy, ns=(before.st_atime_ns, before.st_mtime_ns)),
+                     lambda: os.chmod(copy, stat_mod.S_IMODE(before.st_mode))):
+            with suppress(OSError):
+                keep()
+    now = os.stat(copy)
+    if not _same_date(now.st_mtime_ns, before.st_mtime_ns):
+        _undated.append((now.st_size, now.st_mtime_ns, before.st_mtime_ns))
+
+
+CHANGED = "The file changed while it was being moved, try again"
+
+
+class SourceChanged(OSError):
+    """The file was written to, or another one took its place, while it was copied to another disk: it stays where it
+    is with what it holds now, the copy is gone."""
+
+    def __init__(self) -> None:
+        super().__init__(CHANGED)
+
+
+def unchanged(before: os.stat_result, now: os.stat_result) -> bool:
+    """What is there now holds the bytes read under ``before``: size, date and status change time are what they were.
+    The last one gives away a program that sets the date back after writing and a file that took the name (the inode
+    number would not do: some network file systems hand out a new one at every look)."""
+    return (now.st_size, now.st_mtime_ns, now.st_ctime_ns) == (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
 
 
 NAME_MAX_BYTES = 255  # file-name limit of the usual filesystems (ext4, btrfs), in bytes, not characters
@@ -189,6 +244,62 @@ def candidates(dest: Path, db=None, *, unique: bool = True) -> Iterator[Path]:
             yield candidate
 
 
+def same_entry(a: str | Path, b: str | Path) -> bool:
+    """``a`` and ``b`` are one entry on the disk: the same path, or two spellings of it where the disk ignores upper and
+    lower case or the Unicode form of a name (exFAT, macOS, Windows, many shares), be it the name itself or a folder on
+    the way. The disk answers, not the text. A hard link is another entry of the same file, so is a symlink to it."""
+    a, b = Path(a), Path(b)
+    if a == b:
+        return True
+    try:
+        one, two = os.lstat(a), os.lstat(b)
+        if not one.st_ino or (one.st_dev, one.st_ino, one.st_size, one.st_mtime_ns) != \
+                (two.st_dev, two.st_ino, two.st_size, two.st_mtime_ns):
+            return False
+        if one.st_nlink < 2 or stat_mod.S_ISDIR(one.st_mode):
+            return True
+        # a file with several links: two of them, unless the folder lists one name only
+        return same_entry(a.parent, b.parent) and (a.name == b.name or not {a.name, b.name} <= set(os.listdir(a.parent)))
+    except OSError:
+        return False
+
+
+def ignores_case(path: str | Path) -> bool:
+    """The disk finds this file (or folder) under its name in the other case too."""
+    path = Path(path)
+    other = path.name.swapcase()
+    return other != path.name and same_entry(path, path.with_name(other))
+
+
+RESPELL_TEMP = ".rc-name-"  # the hidden name in between: the user's only copy, never cleaned up (disk_cleanup)
+RESPELL = "respell"  # the kind of the journals of an interrupted ``respell`` (audiobooks.recover_moves)
+
+
+def respell(src: Path, dest: Path) -> None:
+    """One entry (``same_entry``; a file or a folder) gets its own name in the spelling of ``dest``; the folders above it
+    keep theirs. Linux takes such a rename for nothing to do, so the folder is looked at and, when the name is still
+    the old one, the entry goes through a hidden name; a journal puts it back at the next start or scan should the app
+    be killed in between."""
+    if src.name == dest.name:
+        return
+    dest = src.with_name(dest.name)
+    os.rename(src, dest)
+    if dest.name in os.listdir(dest.parent):
+        return
+    from .audiobooks import Move, _put
+
+    hidden = dest.with_name(f"{RESPELL_TEMP}{uuid.uuid4().hex[:12]}")
+    step = Move(dest, [(src, hidden)], kind=RESPELL)
+    step.write_journal(None)
+    step.run()
+    try:
+        _put(hidden, dest)
+    except BaseException:
+        step.undo()
+        raise
+    step.finish()
+
+
 def _fsync_dir(folder: Path) -> None:
     try:
         fd = os.open(folder, os.O_RDONLY)
@@ -202,31 +313,95 @@ def _fsync_dir(folder: Path) -> None:
         os.close(fd)
 
 
-def _copy_to_temp(src: Path, folder: Path) -> Path:
+def _copy_to_temp(src: Path, folder: Path) -> tuple[Path, os.stat_result]:
+    """A complete copy of ``src`` under a hidden name in ``folder``, and what ``src`` was when it was read."""
     temp = folder / f".rc-move-{uuid.uuid4().hex[:12]}{''.join(src.suffixes[-1:])}"
     try:
         with open(src, "rb") as fin, open(temp, "xb") as fout:
+            before = os.fstat(fin.fileno())
             shutil.copyfileobj(fin, fout, 1024 * 1024)
             fout.flush()
             os.fsync(fout.fileno())
-        shutil.copystat(src, temp)
+            if fout.tell() != before.st_size or not unchanged(before, os.fstat(fin.fileno())):
+                raise SourceChanged()
+        keep_stat(src, temp)
     except BaseException:
         temp.unlink(missing_ok=True)
         raise
-    return temp
+    return temp, before
 
 
-def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True) -> Path:
+def _drop_source(src: Path, before: os.stat_result, copy: Path) -> None:
+    """The copy is in place: the source goes, when it is still what was copied. Otherwise it stays and our own copy
+    goes. A source that vanished meanwhile leaves the copy: it is the only one now."""
+    try:
+        if not unchanged(before, os.stat(src)):
+            raise SourceChanged()
+        os.unlink(src)
+    except FileNotFoundError:
+        log.warning("%s was gone before its copy could replace it; the copy stays: %s", src, copy)
+    except OSError:
+        os.unlink(copy)
+        raise
+
+
+def _link_text(src: Path, dest: Path, along: tuple[Path, Path] | None) -> str:
+    """What the link ``src`` has to say at ``dest`` to lead to the same file."""
+    text = os.readlink(src)
+    if os.path.isabs(text):
+        return text
+    head, name = os.path.split(text)
+    at = Path(os.path.realpath(src.parent / head), name) if name not in ("", ".", "..") \
+        else Path(os.path.realpath(src.parent / text))
+    if along is not None and Path(os.path.realpath(along[0])) in at.parents:
+        return text  # the file it leads to moves with it
+    return os.path.relpath(at, os.path.realpath(dest.parent))
+
+
+def _move_link(src: Path, dest: Path, db, unique: bool, along: tuple[Path, Path] | None) -> Path:
+    """A symlink moves as a link: a new one at ``dest``, then the old one goes. The file it leads to is never touched
+    (nor copied to another disk); a disk that cannot hold links refuses (OSError), the link stays."""
+    text = _link_text(src, dest, along)
+    for candidate in candidates(dest, db, unique=unique):
+        try:
+            os.symlink(text, candidate)
+        except FileExistsError:
+            if not unique:
+                raise
+            continue
+        try:
+            os.unlink(src)
+        except OSError:
+            os.unlink(candidate)
+            raise
+        return candidate
+    raise OSError(f"Cannot find a free file name for {dest}")
+
+
+def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True,
+              along: tuple[Path, Path] | None = None) -> Path:
     """Moves src to dest (creating its folder) without replacing any file; returns where the file went.
     unique: a taken name moves on to "<stem> (n)<ext>"; else FileExistsError. db: names the database gives
-    another comic or trash item count as taken too."""
+    another comic or trash item count as taken too. SourceChanged when the file was written to while it was copied to
+    another disk. A symlink still leads to the same file afterwards; ``along``: the folder (from, to) that moves with it,
+    file by file, so a link inside it goes on leading inside it."""
     from .write_guard import guard_write
 
     src, dest = Path(src), Path(dest)
     guard_write(src, "move a file")  # an in-place library: nothing moves in, out or inside it (raises before any write)
     guard_write(dest, "move a file")
+    if os.path.lexists(src) and same_entry(src, dest):  # there already, at most spelled otherwise: no " (n)" for that
+        from .organizer import path_in_database
+
+        if db is not None and dest != src and path_in_database(dest, db):
+            raise FileExistsError(errno.EEXIST, "Another entry in the library has this path", str(dest))
+        respell(src, dest)
+        return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_symlink():
+        return _move_link(src, dest, db, unique, along)
     temp: Path | None = None
+    before: os.stat_result | None = None  # what the source was when it was copied
     source = src
     try:
         for candidate in candidates(dest, db, unique=unique):
@@ -239,7 +414,8 @@ def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True
             except OSError as exc:
                 if exc.errno != errno.EXDEV or temp is not None:
                     raise
-                temp = source = _copy_to_temp(src, candidate.parent)  # another disk: copy next to the target first
+                temp, before = _copy_to_temp(src, candidate.parent)  # another disk: copy next to the target first
+                source = temp
                 try:
                     rename_noreplace(source, candidate)
                 except FileExistsError:
@@ -249,11 +425,7 @@ def move_file(src: str | Path, dest: str | Path, *, db=None, unique: bool = True
             if temp is not None:
                 temp = None  # the copy is the file at candidate now
                 _fsync_dir(candidate.parent)
-                try:
-                    os.unlink(src)
-                except OSError:
-                    os.unlink(candidate)  # our own copy: the original stays where it was
-                    raise
+                _drop_source(src, before, candidate)
             return candidate
         raise OSError(f"Cannot find a free file name for {dest}")
     finally:

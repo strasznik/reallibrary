@@ -1489,8 +1489,9 @@ def _rename_dir(src: Path, dest: Path) -> None:
     os.rename(src, dest)
 
 
-def _put(src: Path, dest: Path) -> None:
-    """One step of a move or of its undo: a file (``safe_move.move_file``, never over anything) or a folder."""
+def _put(src: Path, dest: Path, along: tuple[Path, Path] | None = None) -> None:
+    """One step of a move or of its undo: a file (``safe_move.move_file``, never over anything) or a folder. ``along``:
+    the folders the file moves with (``_folders_of``)."""
     from . import safe_move
     from .write_guard import guard_tree
 
@@ -1498,9 +1499,24 @@ def _put(src: Path, dest: Path) -> None:
     guard_tree(dest, "move a folder")
     dest.parent.mkdir(parents=True, exist_ok=True)
     if src.is_dir() and not src.is_symlink():
-        _rename_dir(src, dest)
+        if safe_move.same_entry(src, dest):  # another spelling only, on a disk that ignores case
+            safe_move.respell(src, dest)
+        else:
+            _rename_dir(src, dest)
     else:
-        safe_move.move_file(src, dest, unique=False)
+        safe_move.move_file(src, dest, unique=False, along=along)
+
+
+def _folders_of(src: Path, dest: Path, target: Path) -> tuple[Path, Path] | None:
+    """The folders (from, to) of a step of the move of a folder to ``target``: ("/a/Old", "/b/New") for
+    "/a/Old/CD 1/01.mp3" on its way to "/b/New/CD 1/01.mp3", or back. None for any other step."""
+    for there, other in ((dest, src), (src, dest)):
+        if target in there.parents:
+            rel = there.relative_to(target).parts
+            if other.parts[-len(rel):] == rel:
+                home = other.parents[len(rel) - 1]
+                return (home, target) if there is dest else (target, home)
+    return None
 
 
 def _prune(folder: Path, stop: Path | None = None) -> None:
@@ -1534,24 +1550,27 @@ class Move:
     drop: list[Path] = field(default_factory=list)
 
     def write_journal(self, audiobook_id: int | None) -> None:
+        """Written again (a step more) it keeps its file."""
         from . import atomic
 
-        folder = _journal_dir(self.kind)
-        folder.mkdir(parents=True, exist_ok=True)
-        self.journal = folder / f"{int(time.time() * 1000)}-{secrets.token_hex(4)}.json"
+        if self.journal is None:
+            folder = _journal_dir(self.kind)
+            folder.mkdir(parents=True, exist_ok=True)
+            self.journal = folder / f"{int(time.time() * 1000)}-{secrets.token_hex(4)}.json"
         atomic.write_bytes(self.journal, json.dumps({
             f"{self.kind}_id": audiobook_id, "target": str(self.target), "claimed": [str(c) for c in self.claimed],
             "made": [str(p) for p in self.made], "drop": [str(p) for p in self.drop],
             "plan": [[str(a), str(b)] for a, b in self.plan]}, ensure_ascii=False).encode("utf-8"), fsync=True)
 
-    def _keep_journal(self, stuck: list[tuple[Path, Path]], forward: bool = False) -> None:
+    def keep_journal(self, stuck: list[tuple[Path, Path]], forward: bool = False) -> None:
         """An undo that could not put every file back (``forward``: a finished move whose ``drop`` would not go): the
-        journal stays (a move of one file gets one now), so a later scan or start does it."""
+        journal stays (a move of one file gets one now) with those steps, so a later scan or start does them."""
         try:
             if self.journal is None:
                 self.plan = stuck
                 self.write_journal(None)
-            _write_journal(self.journal, json.loads(self.journal.read_text(encoding="utf-8")) | {"forward": forward})
+            data = json.loads(self.journal.read_text(encoding="utf-8"))
+            _write_journal(self.journal, data | {"left": _steps_left(stuck), "forward": forward})
         except (OSError, ValueError) as exc:
             log.error("Audiobook move: no record of the files that could not go back: %s", exc)
         if self.journal is not None:
@@ -1561,7 +1580,7 @@ class Move:
     def run(self) -> None:
         try:
             for src, dest in self.plan:
-                _put(src, dest)
+                _put(src, dest, _folders_of(src, dest, self.target))
                 self.done.append((src, dest))
         except BaseException:
             self.undo()
@@ -1571,7 +1590,7 @@ class Move:
         stuck = []
         for src, dest in reversed(self.done):
             try:
-                _put(dest, src)
+                _put(dest, src, _folders_of(dest, src, self.target))
             except OSError as exc:
                 log.error("Audiobook move: %s could not go back to %s: %s", dest, src, exc)
                 stuck.append((src, dest))
@@ -1580,13 +1599,13 @@ class Move:
         for folder in sorted(self.claimed, key=lambda p: -len(str(p))):
             _prune(folder)
         if stuck:
-            self._keep_journal(stuck)
+            self.keep_journal(stuck[::-1])
         else:
             self._forget_journal()
 
     def finish(self) -> None:
         if stuck := _unlink_all(self.drop):
-            self._keep_journal(stuck, forward=True)
+            self.keep_journal(stuck, forward=True)
         else:
             self._forget_journal()
 
@@ -1594,6 +1613,11 @@ class Move:
         if self.journal is not None:
             self.journal.unlink(missing_ok=True)
             self.journal = None
+
+
+def _steps_left(steps: Iterable[tuple[Path, Path]]) -> list[list[str]]:
+    """The moves among ``steps`` for a journal's "left"; the app's own files (``_unlink_all``) are in "made" and "drop"."""
+    return [[str(a), str(b)] for a, b in steps if a != b]
 
 
 def _unlink_all(paths: Iterable[Path]) -> list[tuple[Path, Path]]:
@@ -1651,8 +1675,14 @@ def move_folder(src: Path, dest: Path, *, db: Session | None = None, files: list
     src, dest = Path(src), Path(dest)
     made = _make_parents(dest.parent)  # an author folder made for this move goes again on undo
     if files is None:
-        every = sorted(Path(dirpath, name) for dirpath, _d, names in os.walk(src) for name in names)
+        every = sorted(Path(dirpath, name) for dirpath, dirs, names in os.walk(src)
+                       for name in [*names, *(d for d in dirs if os.path.islink(os.path.join(dirpath, d)))])
         rels = [f.relative_to(src).as_posix() for f in every]
+        if src != dest and safe_move.same_entry(src, dest):  # its own folder is not in the way
+            move = Move(dest, [(src, dest)], files=rels, kind=kind)
+            move.write_journal(audiobook_id)
+            move.run()
+            return move
         for cand in candidates(dest, db, taken):
             if safe_move._renameat2() is not None:
                 move = Move(cand, [(src, cand)], claimed=made, files=rels, kind=kind)
@@ -1717,10 +1747,11 @@ def pending_moves(kind: str = "audiobook") -> list[Path]:
     return sorted(folder.glob("*.json")) if folder.is_dir() else []
 
 
-def recover_moves(db: Session, *, done: Callable[[dict], bool] | None = None, kind: str = "audiobook") -> int:
+def recover_moves(db: Session, *, done: Callable[[dict], bool | None] | None = None, kind: str = "audiobook") -> int:
     """At startup: moves a crash left half done. When the database already names the move's target (the commit
     happened) the move is finished, else it is undone (the files go back where the database says they are).
-    ``kind`` "video" with its own ``done``: the video courses' journals (services/videos.py). A move whose files are at
+    ``kind`` "video" with its own ``done``: the video courses' journals (services/videos.py); None from it: every step
+    was made and the database has them, nothing to finish (services/replace.py). A move whose files are at
     neither end now (the library is not mounted yet) or would not move keeps its journal and is tried again."""
     count = 0
     for journal in pending_moves(kind):
@@ -1731,6 +1762,10 @@ def recover_moves(db: Session, *, done: Callable[[dict], bool] | None = None, ki
             forward = data["forward"]
         elif done is not None:
             forward = done(data)
+            if forward is None:
+                journal.unlink(missing_ok=True)
+                count += 1
+                continue
         else:
             a = db.get(Audiobook, data["audiobook_id"]) if data.get("audiobook_id") else None
             forward = a is not None and a.path == data.get("target")
@@ -1774,18 +1809,23 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
     def there(path: Path) -> bool:
         return path.exists() or path.is_symlink()
 
-    plan = [(Path(a), Path(b)) for a, b in data["plan"]]
+    plan = [(Path(a), Path(b)) for a, b in (data["left"] if "left" in data else data["plan"])]
     left = []
-    for src, dest in plan if forward else [(b, a) for a, b in reversed(plan)]:
+    steps = plan if forward else [(b, a) for a, b in reversed(plan)]
+    for i, (src, dest) in enumerate(steps):
         if there(dest) and not there(src):
             continue
         if there(src) and not there(dest):
             try:
-                _put(src, dest)
+                _put(src, dest, _folders_of(src, dest, Path(data.get("target") or "/")))
                 continue
             except OSError as exc:
                 log.log(logging.ERROR if start else logging.DEBUG, "Audiobook move recovery: %s -> %s failed: %s",
                         src, dest, exc)
+        elif there(src) and _one_copy(src, dest):  # stopped between a copy to another disk and the end of its source
+            continue
+        elif not there(src) and any(dest == a for a, _b in steps[i + 1:]):
+            continue  # a place in between: a later step takes the file on from there
         left.append((src, dest))
     own = [Path(p) for p in data.get("drop" if forward else "made") or []]
     left += [(p, p) for p in own if not there(p) and _away(db, p)] + _unlink_all(own)
@@ -1793,13 +1833,33 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
         for folder in sorted((Path(c) for c in data.get("claimed") or []), key=lambda p: -len(str(p))):
             _prune(folder)
     if left:
-        _keep(db, journal, data | {"forward": forward}, left, start=start)
+        # "left": a step that is done must not be judged again by files that came to its places since
+        todo = left if forward else [(b, a) for a, b in reversed(left)]
+        _keep(db, journal, data | {"forward": forward, "left": _steps_left(todo)}, left, start=start)
         return False
     log.warning("Audiobook move interrupted before: %s (%d steps) %s", data.get("target"), len(plan),
                 "finished" if forward else "undone")
     journal.unlink(missing_ok=True)
     _unsettled.discard(journal)
     return True
+
+
+def _one_copy(src: Path, dest: Path) -> bool:
+    """Two files with the same bytes: ``src`` goes. False when they differ (both stay)."""
+    import filecmp
+
+    from .safe_move import same_entry
+    from .write_guard import writes_allowed
+
+    try:
+        if src.is_symlink() or dest.is_symlink() or not (src.is_file() and dest.is_file()) or same_entry(src, dest) \
+                or not writes_allowed(src) or not filecmp.cmp(src, dest, shallow=False):
+            return False
+        src.unlink()
+        return True
+    except OSError as exc:
+        log.warning("Audiobook move recovery: %s and %s not compared: %s", src, dest, exc)
+        return False
 
 
 def _keep(db: Session, journal: Path, data: dict, left: list[tuple[Path, Path]], *, start: bool) -> None:
@@ -1893,12 +1953,12 @@ def _move_unit(db: Session, a: Audiobook, unit: Unit, dest: Path) -> Move:
 # --- Dump accept ---------------------------------------------------------------------------------------------
 
 def destination(db: Session, a: Audiobook, author: str | None = None, title: str | None = None) -> Path | None:
-    from .organizer import _safe_component
+    from .organizer import safe_folder
 
     lib = audiobook_library(db)
     if lib is None:
         return None
-    return Path(lib.path) / _safe_component(author or a.author or UNKNOWN_AUTHOR) / _safe_component(
+    return Path(lib.path) / safe_folder(author or a.author or UNKNOWN_AUTHOR) / safe_folder(
         title or a.title or Path(a.path).stem or "Untitled")
 
 

@@ -42,16 +42,28 @@ def _entity_name(db: Session, spelling: str) -> str:
     return spelling
 
 
-def first_author(db: Session, comic: Comic | None, typed: str | None = None) -> str:
+def linked_authors(db: Session) -> dict[int, str]:
+    """{comic id: the name of its first linked author entity} of every book, for a pass over a whole library."""
+    out: dict[int, str] = {}
+    for comic_id, name in db.execute(select(BookAuthor.comic_id, Author.name)
+                                     .join(Author, BookAuthor.author_id == Author.id)
+                                     .order_by(BookAuthor.comic_id, BookAuthor.position, Author.id)):
+        out.setdefault(comic_id, name)
+    return out
+
+
+def first_author(db: Session, comic: Comic | None, typed: str | None = None,
+                 linked: dict[int, str] | None = None) -> str:
     """The first author of a book: ``typed`` (a Dump card's "Author", ";" between people) first, then the book's
-    linked author entity, then its creators."""
+    linked author entity (``linked``: ``linked_authors`` read before), then its creators."""
     from .book_authors import split_names
 
     if typed and (names := split_names(typed)):
         return _entity_name(db, names[0])
     if comic is not None and comic.id:
-        name = db.scalar(select(Author.name).join(BookAuthor, BookAuthor.author_id == Author.id)
-                         .where(BookAuthor.comic_id == comic.id).order_by(BookAuthor.position, Author.id).limit(1))
+        name = linked.get(comic.id) if linked is not None else db.scalar(
+            select(Author.name).join(BookAuthor, BookAuthor.author_id == Author.id)
+            .where(BookAuthor.comic_id == comic.id).order_by(BookAuthor.position, Author.id).limit(1))
         if name:
             return (split_names(name) or [name])[0]  # an entity named "A; B; C" (read that way): the first person
     if comic is not None:
@@ -67,7 +79,7 @@ def folder_parts(db: Session, *, author: str, series: str | None, title: str | N
                  publisher: str | None = None) -> list[str]:
     """The folders below the library for a book (``series`` empty or only the title: the single template)."""
     from .book_cycles import stand_in
-    from .organizer import _safe_component, render_template
+    from .organizer import _safe_component, render_template, safe_folder
 
     cycle, single = templates(db)
     in_cycle = bool((series or "").strip()) and not stand_in(series, title)
@@ -82,14 +94,14 @@ def folder_parts(db: Session, *, author: str, series: str | None, title: str | N
         "publisher": _safe_component(publisher) if publisher else "",
     }
     folder = render_template(template, values)
-    return [_safe_component(p) for p in folder.split("/") if p.strip()] or [values["author"]]
+    return [safe_folder(p) for p in folder.split("/") if p.strip()] or [safe_folder(values["author"])]
 
 
-def for_comic(db: Session, comic: Comic) -> list[str]:
-    """Where a library book's own row belongs (its series name, title, first author)."""
+def for_comic(db: Session, comic: Comic, linked: dict[int, str] | None = None) -> list[str]:
+    """Where a library book's own row belongs (its series name, title, first author; ``linked``: ``first_author``)."""
     series = comic.series.name if comic.series is not None else comic.series_name
-    return folder_parts(db, author=first_author(db, comic), series=series, title=comic.title or comic.series_name,
-                        year=comic.year, publisher=comic.publisher_name)
+    return folder_parts(db, author=first_author(db, comic, linked=linked), series=series,
+                        title=comic.title or comic.series_name, year=comic.year, publisher=comic.publisher_name)
 
 
 def same_title_folder(db: Session, library_id: int, series: str | None, title: str | None, author: str):

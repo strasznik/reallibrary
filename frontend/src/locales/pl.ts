@@ -1546,7 +1546,10 @@ export const pl: Record<string, string> = {
     "Aplikacja zmieniła nazwę tego pliku przy porządkowaniu. Przywróć nazwę, z jaką plik trafił do biblioteki.",
   "The file still has the name it arrived with": "Plik ma nadal nazwę, z jaką trafił do biblioteki",
   "A different file already uses the original name": "Inny plik używa już oryginalnej nazwy",
+  "The entry of a missing file has the original name": "Oryginalną nazwę ma wpis brakującego pliku",
+  "The trash folder is not there (is its disk connected?)": "Folderu kosza nie ma (czy jego dysk jest podłączony?)",
   "The file is missing from disk": "Pliku nie ma na dysku",
+  "The file changed while it was being moved, try again": "Plik zmienił się w trakcie przenoszenia, spróbuj ponownie",
   "Removed files go here first and stay until you delete them or empty the trash. An optional retention period deletes them on its own.":
     "Usunięte pliki trafiają najpierw tutaj i zostają, dopóki ich nie skasujesz albo nie opróżnisz kosza. Opcjonalny okres przechowywania kasuje je samoczynnie.",
   "0 = never on its own (only “Delete now” or “Empty trash”)": "0 = nigdy samoczynnie (tylko „Usuń teraz” lub „Opróżnij kosz”)",
@@ -4433,6 +4436,9 @@ export const pl: Record<string, string> = {
   "Illustrations": "Ilustracje",
   // book file names follow the cleaned names (Tidy up folders), "Run again" for book names
   "New file name": "Nowa nazwa pliku",
+  "With it: {files}": "Razem z nim: {files}",
+  "Stays in the old folder, because one of the two folders holds other files too: {files}":
+    "Zostaje w starym folderze, bo w jednym z tych dwóch folderów są też inne pliki: {files}",
   "Show renamed files": "Pokaż pliki ze zmienioną nazwą",
   "No renamed files to undo.": "Brak zmienionych nazw plików do cofnięcia.",
   "1 file kept its name (renamed, moved or taken since)": "1 plik zachował nazwę (od tego czasu przemianowany, przeniesiony albo nazwa zajęta)",

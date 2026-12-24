@@ -7,12 +7,15 @@ the old file's place and name stem; only the extension follows the new file.
 What may replace what follows the kind of the file: a comic takes a comic archive or PDF with pages, an
 e-book takes an e-book the app can read, a book's attachment (extras ZIP, audio, pictures) takes another
 attachment-type file, never opened.
+
+The three moves of a replace (the new file next to its place, the old one to the trash, the new one to its name) are
+in a journal (audiobooks.Move) until the database has them: ``recover`` undoes a replace the app was stopped in.
 """
 
 import json
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -24,6 +27,7 @@ from ..locks import DUMP_LOCK
 from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library, OrganizeItem, ReadProgress, Series, TrashItem, utcnow
 from . import fan_made, hashes, images, pages, safe_move, sidecar
 from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
+from .audiobooks import Move, recover_moves
 from .books import ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, BookInfo, file_ext, file_stem, placeholder_cover, read_book
 from .filename_parser import number_value, series_key
 from .formats import own_format
@@ -83,7 +87,53 @@ def validate_replacement(comic: Comic, path: Path) -> BookInfo | None:
         raise BookError(f"Cannot read the e-book: {exc}") from exc
 
 
-def _trash_old_file(db: Session, comic: Comic, old_path: Path, reason: str = "replaced") -> Path:
+JOURNAL = "replace"  # the kind of a replace's journals (audiobooks.Move)
+
+
+def _step(move: Move, comic: Comic, src: Path, dests: Iterable[Path]) -> Path:
+    """One move of a replace to the first free name, in the journal before it is made. Never over another file."""
+    for dest in dests:
+        move.plan.append((src, dest))
+        move.write_journal(comic.id)
+        try:
+            safe_move.move_file(src, dest, unique=False)
+        except FileExistsError:  # taken in this instant
+            move.plan.pop()
+            continue
+        move.done.append((src, dest))
+        return dest
+    raise FileExistsError(f"No free name for {src}")
+
+
+def _old_list_too(move: Move, comic: Comic, old_path: Path, trashed: Path) -> None:
+    """The old file's story arc list stays with it. Best effort, like ``safe_move.move_companion``."""
+    from .story_arc import companion_for, companion_txt
+
+    src = companion_txt(old_path)
+    if src is not None:
+        try:
+            _step(move, comic, src, [companion_for(trashed, src)])
+        except OSError as exc:
+            log.warning("Story arc list %s not moved to the trash: %s", src, exc)
+
+
+def recover(db: Session) -> int:
+    """At startup: a replace the app was stopped in. Its files go back where they were, unless the database has the
+    replace already."""
+    def undo(data: dict) -> bool | None:
+        plan, staged = data["plan"], data["plan"][0][1]
+        aside = [b for a, b in plan if staged not in (a, b)]  # the old file on its way to the trash
+        if aside:
+            recorded = db.scalar(select(TrashItem.id).where(TrashItem.trash_path.in_(aside)).limit(1)) is not None
+        else:  # a missing file got a new one: nothing went to the trash
+            comic = db.get(Comic, data.get("replace_id"))
+            recorded = comic is not None and comic.path == plan[-1][1] and not Path(staged).exists()
+        return None if recorded else False
+
+    return recover_moves(db, kind=JOURNAL, done=undo)
+
+
+def _trash_old_file(db: Session, comic: Comic, old_path: Path, reason: str, move: Move) -> Path:
     """Moves the old file into the trash and records it. Returns the trash path."""
     from .trash import _safe_component
     from .. import settings_store
@@ -95,7 +145,7 @@ def _trash_old_file(db: Session, comic: Comic, old_path: Path, reason: str = "re
             dest = trash_root / _safe_component(comic.library.name) / rel
         except ValueError:
             dest = trash_root / old_path.name
-        dest = safe_move.move_file(old_path, dest, db=db)  # never over a file already in the trash
+        dest = _step(move, comic, old_path, safe_move.candidates(dest, db))  # never over a file already in the trash
     audit.record("trash", comic.id, old_path.name, old_path, dest, reason=reason)
     db.add(TrashItem(
         original_path=str(old_path), trash_path=str(dest), file_name=old_path.name,
@@ -265,7 +315,7 @@ def _replace_file(db: Session, comic: Comic, new_file: Path, reason: str, new_sh
         target = old_path.with_suffix(new_file.suffix.lower())
     else:  # e-books know double extensions: "Title.epub" -> "Title.fb2.zip", not "Title.fb2.zip.epub"
         target = old_path.with_name(file_stem(old_path.name) + file_ext(new_file.name))
-    if target != old_path and target.exists():
+    if target.exists() and not safe_move.same_entry(target, old_path):
         raise ArchiveError(f"A different file already uses that name: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
     # Order matters on network storage: first bring the new file next to the target (the slow,
@@ -278,21 +328,27 @@ def _replace_file(db: Session, comic: Comic, new_file: Path, reason: str, new_sh
     new_stamp = safe_move.stamp(new_file)
     old_stamp = safe_move.stamp(old_path)
     # a hidden working name next to the target ("(n)" when a stale one from a stop halfway is still there)
-    staged = safe_move.move_file(new_file, target.with_name(f".rc-new-{comic.id}{target.suffix}"))
+    move = Move(target, [], kind=JOURNAL)  # every step is written down first: a start after a crash undoes them
+    try:
+        staged = _step(move, comic, new_file,
+                       safe_move.candidates(target.with_name(f".rc-new-{comic.id}{target.suffix}")))
+    except BaseException:
+        move.finish()  # the new file is where it was
+        raise
     trashed = None
     try:
         if old_path.exists():
-            trashed = _trash_old_file(db, comic, old_path, reason)
+            trashed = _trash_old_file(db, comic, old_path, reason, move)
             if new_list is not None:
-                safe_move.move_companion(old_path, trashed)  # the old list stays with the old file
-        safe_move.move_file(staged, target, unique=False)  # never over a file that took the name meanwhile
+                _old_list_too(move, comic, old_path, trashed)
+        _step(move, comic, staged, [target])  # never over a file that took the name meanwhile
         iostats.record("file_move")
     except BaseException:
         # Whatever stopped it (an OSError, a database error recording the trash item, a stop of the job): the new
         # file is the user's (a Dump file) or a temp file its caller cleans up, so it goes back where it came
         # from, never deleted here; the old file comes back from the trash; never over another file.
         db.rollback()  # first: a leftover is recorded in a session of its own (note_leftover)
-        _undo(new_file, staged, new_stamp, old_path, trashed, old_stamp)
+        _undo(move, new_file, staged, new_stamp, old_path, trashed, old_stamp)
         raise
     audit.record("replace", comic.id, target.name, new_file, target, old=str(old_path),
                  old_in_trash=str(trashed) if trashed else None)
@@ -315,17 +371,20 @@ def _replace_file(db: Session, comic: Comic, new_file: Path, reason: str, new_sh
     except BaseException:
         db.rollback()
         # nothing was recorded: the disk goes back to what the database still says
-        if _undo(new_file, target, new_stamp, old_path, trashed, old_stamp):
+        if _undo(move, new_file, target, new_stamp, old_path, trashed, old_stamp):
             audit.record("replace undone", comic.id, target.name, target, new_file)
         raise
-    _after_replace(db, comic, old_path, target, kind, info, reason, new_sha256, new_list)
+    move.finish()
+    _after_replace(db, comic, old_path, target, kind, info, reason, new_sha256, new_list,
+                   came_with=new_stamp.mtime_ns / 1e9 if new_stamp else None)
     return comic
 
 
-def _undo(new_file: Path, at: Path, new_stamp, old_path: Path, trashed: Path | None, old_stamp) -> bool:
+def _undo(move: Move, new_file: Path, at: Path, new_stamp, old_path: Path, trashed: Path | None, old_stamp) -> bool:
     """Puts both files back: the new one from ``at`` to where it came from, the old one out of the trash. Verified
     moves only (safe_move.move_back); a new file that cannot go back stays as a hidden ``.rc-new-*`` leftover
-    that Diagnostics lists for review (never deleted on its own). True when everything went back."""
+    that Diagnostics lists for review (never deleted on its own), and the journal stays, so a scan or a start tries
+    again. True when everything went back."""
     ok = True
     try:
         if at.exists() and not safe_move.move_back(new_file, at, new_stamp, sidecar=False):
@@ -341,6 +400,13 @@ def _undo(new_file: Path, at: Path, new_stamp, old_path: Path, trashed: Path | N
         except Exception:  # noqa: BLE001
             log.exception("Replace: the old file could not come back from the trash: %s", trashed)
             ok = False
+    stuck = [(old_path, trashed)] if trashed is not None and trashed.exists() else []
+    if at.exists() and not new_file.exists():
+        stuck.append((new_file, at))
+    if stuck:
+        move.keep_journal(stuck)
+    else:
+        move.finish()
     return ok
 
 
@@ -363,9 +429,11 @@ def note_leftover(path: Path) -> None:
 
 
 def _after_replace(db: Session, comic: Comic, old_path: Path, target: Path, kind: str, info: BookInfo | None,
-                   reason: str, new_sha256: str | None = None, new_list: Path | None = None) -> None:
+                   reason: str, new_sha256: str | None = None, new_list: Path | None = None,
+                   came_with: float | None = None) -> None:
     """The steps after the checkpoint, each best effort and committed on its own: a failure is logged and never
-    rolls back what the checkpoint recorded (the file is already in its new place)."""
+    rolls back what the checkpoint recorded (the file is already in its new place). ``came_with``: the new file's own
+    date, read before its move (the target's disk may not have taken it)."""
     from . import book_files
     from .library import save_sidecar
 
@@ -397,7 +465,7 @@ def _after_replace(db: Session, comic: Comic, old_path: Path, target: Path, kind
         if new_sha256:  # moved, not rewritten: the known hash stays true (the layer clears it for others)
             comic.full_hash = new_sha256
         if reason != "converted":  # another file (moved, so its date is its own); a conversion keeps the original's
-            comic.original_mtime = comic.file_mtime
+            comic.original_mtime = came_with or comic.file_mtime
         last = max(comic.page_count - 1, 0)  # the new version may have a different page count
         for p in db.scalars(select(ReadProgress).where(ReadProgress.comic_id == comic.id)):
             p.page = min(p.page, last)

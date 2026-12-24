@@ -72,6 +72,12 @@ SKIP_DIRS = {"@eaDir", "#recycle", "#snapshot", ".@__thumb", "@Recycle", "$RECYC
 IN_PLACE_SKIP_DIRS = frozenset(SKIP_DIRS - OWN_DIRS - {"Variant covers"})
 
 
+def seen_folder(name: str) -> str:
+    """The name for a folder the app makes for library files: never one the scans pass by, so a series called "My notes"
+    or "Variant covers" does not vanish in a folder of that name."""
+    return name + "_" if name in SKIP_DIRS else name
+
+
 def skip_dirs_for(library) -> frozenset[str] | set[str]:
     return IN_PLACE_SKIP_DIRS if getattr(library, "in_place", False) else SKIP_DIRS
 

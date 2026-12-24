@@ -30,6 +30,7 @@ import stat
 import time
 import uuid
 import zipfile
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 
 from sqlalchemy import select
@@ -218,6 +219,7 @@ def waiting(db: Session) -> bool:
 
 def _plan(zf: zipfile.ZipFile, folder: Path) -> tuple[list[tuple[zipfile.ZipInfo, list[str]]], int]:
     """The members to write and their place inside the new folder; UnzipError when the ZIP must not be unpacked."""
+    from .scanner import seen_folder
     from .upload_guard import MIN_FREE, free_bytes
 
     infos = zf.infolist()
@@ -237,7 +239,7 @@ def _plan(zf: zipfile.ZipFile, folder: Path) -> tuple[list[tuple[zipfile.ZipInfo
             continue
         if any(p.startswith(".") for p in parts):  # hidden files would never be scanned anyway
             continue
-        members.append((info, parts))
+        members.append((info, [*(seen_folder(p) for p in parts[:-1]), parts[-1]]))
     if not members:
         raise UnzipError("Nothing to unpack")
     total = sum(i.file_size for i, _ in members)
@@ -291,7 +293,8 @@ def extract(path: Path, comic_id: int | None = None) -> Path:
                     out.flush()
                     os.fsync(out.fileno())
                 stamp = time.mktime((*info.date_time, 0, 0, -1))
-                os.utime(dest, (stamp, stamp))
+                with suppress(OSError):  # a share of another user refuses dates
+                    os.utime(dest, (stamp, stamp))
             iostats.record("extract")
             (temp / MARKER).write_text(json.dumps({"zip": str(path), "size": st.st_size, "mtime_ns": st.st_mtime_ns,
                                                    "comic_id": comic_id}), encoding="utf-8")
@@ -309,8 +312,9 @@ def publish(temp: Path, path: Path) -> Path:
     an empty folder (atomic), then the hidden folder is renamed over that empty one; " (2)", " (3)" ... when
     taken."""
     from .safe_move import NAME_MAX_BYTES, fit_name
+    from .scanner import seen_folder
 
-    stem = file_stem(path.name).strip() or "ZIP"
+    stem = seen_folder(file_stem(path.name).strip() or "ZIP")
     for i in range(1, 1000):
         name = fit_name(stem, "", f" ({i})" if i > 1 else "", limit=NAME_MAX_BYTES)
         target = path.parent / name

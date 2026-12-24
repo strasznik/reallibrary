@@ -98,7 +98,7 @@ from ..config import get_config
 from ..models import (Audiobook, AudioTrack, Comic, Job, Library, LibraryMove, LibraryMoveFile, Podcast,
                       PodcastEpisode, PodcastExtract, VariantCover, VideoCourse, VideoLesson, utcnow)
 from .atomic import fsync_dir
-from .safe_move import rename_noreplace
+from .safe_move import rename_noreplace, unchanged
 
 log = logging.getLogger(__name__)
 
@@ -1209,8 +1209,9 @@ def _write_all(fd: int, data: bytes) -> None:
 
 def copy_file(src: Path, temp: Path, progress=None) -> tuple[str, os.stat_result]:
     """Copies ``src`` into the new file ``temp`` (never an existing one), hashing what is read; flushes it, gives it
-    the source's mtime and permissions, reads it back from the disk and compares. Returns (sha256, source stat).
-    Raises _Changed when the source changed meanwhile; OSError for read/write errors (``temp`` removed)."""
+    the source's mtime and permissions (as far as the target's disk takes them), reads it back from the disk and
+    compares. Returns (sha256, source stat). Raises _Changed when the source changed meanwhile; OSError for read/write
+    errors (``temp`` removed)."""
     fd_in = os.open(src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     try:
         before = os.fstat(fd_in)
@@ -1230,15 +1231,14 @@ def copy_file(src: Path, temp: Path, progress=None) -> tuple[str, os.stat_result
                 os.fsync(fd_out)
             finally:
                 os.close(fd_out)
-            after = os.fstat(fd_in)
-            if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != \
-                    (before.st_size, before.st_mtime_ns, before.st_ctime_ns):
+            if not unchanged(before, os.fstat(fd_in)):
                 raise _Changed()
-            os.utime(temp, ns=(before.st_atime_ns, before.st_mtime_ns))
-            try:
-                os.chmod(temp, stat.S_IMODE(before.st_mode))
-            except OSError:  # a file system without Unix permissions: the target's defaults
-                pass
+            for keep in (lambda: os.utime(temp, ns=(before.st_atime_ns, before.st_mtime_ns)),
+                         lambda: os.chmod(temp, stat.S_IMODE(before.st_mode))):
+                try:
+                    keep()
+                except OSError:  # a file system without Unix permissions, a share of another user: what it gives
+                    pass
             sha = h.hexdigest()
             if _sha_of(temp) != sha:
                 raise OSError(errno.EIO, "The copy reads back different from the original")

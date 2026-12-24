@@ -205,6 +205,9 @@ def _set_link(db: Session, comic: Comic, book: Comic, role: str, label: str | No
         comic.attachment_label = label or None
         changed = True
     if comic.suggested_book_id is not None or comic.book_ref is not None:
+        if comic.book_ref is not None and comic.book_ref != book.file_name:  # it waited for another book
+            comic.version_default = False
+            comic.attachment_label = label or None
         comic.suggested_book_id = comic.book_ref = None
         changed = True
     if comic.series_id is not None:
@@ -230,12 +233,16 @@ def _carry_type(comic: Comic, book: Comic) -> bool:
     return True
 
 
-def _set_loose(db: Session, comic: Comic) -> None:
+def _set_loose(db: Session, comic: Comic, *, waits_for: Comic | None = None) -> None:
+    """The file is a book (or a loose attachment) of its own. ``waits_for``: until that book is back from the trash:
+    ``regroup`` links them again then (``book_ref``), and the file is what it was in it (attachment, label, default)."""
     comic.book_id = None
-    comic.version_default = False  # 0.59: the default version of a book it no longer belongs to
-    comic.file_role = loose_role(comic)
-    comic.attachment_label = None
-    comic.book_ref = None
+    comic.book_ref = waits_for.file_name[:512] if waits_for is not None else None
+    if comic.book_ref is None:
+        comic.version_default = False  # 0.59: the default version of a book it no longer belongs to
+        comic.attachment_label = None
+    if comic.book_ref is None or comic.file_role != ROLE_ATTACHMENT:
+        comic.file_role = loose_role(comic)
     if comic.library is not None:
         assign_series(db, comic, comic.library)  # back in the lists as a book (or a loose attachment) of its own
 
@@ -261,6 +268,8 @@ def link(db: Session, comic: Comic, book: Comic, role: str, label: str | None = 
         from .book_versions import check_room, files_of
 
         check_room([c for c in files_of(db, book) if c.id != comic.id], comic.file_ext)
+    if comic.book_id != book.id:
+        comic.version_default = False  # that was the choice for the book it belonged to
     _set_link(db, comic, book, role, label)
     lock(comic, LOCK)
     db.flush()
@@ -441,10 +450,10 @@ def regroup(db: Session, library: Library, folder: Path) -> list[Comic]:
     by_name = {c.file_name: c for c in members}
     by_id = {c.id for c in members}
 
-    # 0. a file restored from the trash may still point at a book that is gone meanwhile
+    # 0. a file restored from the trash may still point at a book that is gone meanwhile, or still in the trash
     for c in members:
-        if c.book_id and not _alive(db.get(Comic, c.book_id)):
-            _set_loose(db, c)
+        if c.book_id and not _alive(book := db.get(Comic, c.book_id)):
+            _set_loose(db, c, waits_for=book if book is not None and book.trashed else None)
             changed[c.id] = c
 
     # 1. links restored from sidecars ("book": the book's file name), waiting for the book to be scanned
