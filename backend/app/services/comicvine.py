@@ -907,6 +907,7 @@ _COLLECTED_RUN = re.compile(r"\btpb\b|trade paperback|\btrades?\b|collect|omnibu
                             r"compendium|graphic novel|epic collection", re.I)
 # a collected edition matched to an issue of a run: the issue must be from about the book's year
 COLLECTED_YEAR_SLACK = 3
+SINGLE_YEAR_SLACK = 2  # the same for a single issue, unless the file is named by the year its series began
 
 
 def _name_score(a: str, b: str) -> float:
@@ -997,7 +998,9 @@ def auto_match(cv: ComicVine, *, series: str, number: str | None, year: int | No
     tankobon volumes. ``prefer_volume``: the ComicVine series the other volumes of this series matched (a
     small bonus). ``pin_volume``: the ComicVine series the series already accepted into a library is linked to
     (its first accepted comic): used as it is, no search, when its name fits - volumes added later join the
-    same edition (later volumes of a manga stay with its English publisher, not a translated run of the same name)."""
+    same edition (later volumes of a manga stay with its English publisher, not a translated run of the same name).
+    A single issue is matched only where its year fits (SINGLE_YEAR_SLACK), and without a year only when one series
+    fits better than the others: the rest waits for the AI's pick or a match by hand."""
     if known_issue_id:
         issue = cv.issue(known_issue_id)
         vol_id = (issue.get("volume") or {}).get("id")
@@ -1007,6 +1010,7 @@ def auto_match(cv: ComicVine, *, series: str, number: str | None, year: int | No
     if not series:
         return None
     collected = fmt in ("tpb", "omnibus", "story_arc")
+    single = not collected and fmt != "manga"
     best = None
     if pin_volume:
         pinned = cv.volume(pin_volume)
@@ -1015,7 +1019,8 @@ def auto_match(cv: ComicVine, *, series: str, number: str | None, year: int | No
                 and (pin_fits_run(pinned, year=year, number=number, fmt=fmt)
                      or _pinned_issue_fits(cv, pinned, number=number, year=year)):
             best = pinned
-    if best is None:
+    found = best is None  # by the search, on the name: nobody has confirmed the series
+    if found:
         candidates = cv.search_volumes(series)
         scored = sorted(
             ((score_volume(v, series=series, year=year, publisher=publisher, number=number, collected=collected,
@@ -1029,6 +1034,9 @@ def auto_match(cv: ComicVine, *, series: str, number: str | None, year: int | No
         best_score, best = scored[0]
         if best_score < 0.85 or _name_score(series, best.get("name") or "") < 0.8:
             log.info("ComicVine: no confident volume for %r (best %.2f %r)", series, best_score, best.get("name"))
+            return None
+        if single and not year and len(scored) > 1 and best_score - scored[1][0] < 0.001:
+            log.info("ComicVine: %r without a year fits several series equally", series)
             return None
 
     wanted = number or ("1" if fmt == "one_shot" else None)
@@ -1050,6 +1058,13 @@ def auto_match(cv: ComicVine, *, series: str, number: str | None, year: int | No
                 log.info("ComicVine: %r %s (%s) does not fit issue #%s of %r (%s)", series, wanted, year, wanted,
                          best.get("name"), issue_year)
                 return None
+            if single and found and year and issue_year and abs(issue_year - year) > SINGLE_YEAR_SLACK \
+                    and _int(best.get("start_year")) != year:
+                log.info("ComicVine: %r %s (%s) is not issue #%s of %r (%s)", series, wanted, year, wanted,
+                         best.get("name"), issue_year)
+                return None
             return metadata_from_issue(issue, cv.volume(best["id"]))
+        if single and found and not pin_fits_run(best, year=year, number=wanted, fmt=fmt):
+            return None  # the series does not have this issue, and its years do not fit either
     # Collected editions without a matching issue -> volume-level info is still useful.
     return metadata_from_volume(cv.volume(best["id"]))
