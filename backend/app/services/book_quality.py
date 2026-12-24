@@ -41,6 +41,8 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
+from .archive import ArchiveError, zip_read_capped
+
 log = logging.getLogger(__name__)
 
 SAMPLES = 5
@@ -63,10 +65,10 @@ _OCR_MARK = re.compile(rb"abbyy|finereader|tesseract|omnipage|readiris|ocrmypdf"
 _SPLIT_FILE = re.compile(r"_split_\d+\.x?html?$", re.I)
 _CALIBRE_CLASS = re.compile(rb"class=\"calibre\d*\b", re.I)
 _PDF_COPY = re.compile(rb'<meta name="generator" content="RealLibrary PDF to EPUB"')
-_TAGS = re.compile(r"<[^>]+>")
-_PARA = re.compile(rb"<p\b[^>]*>(.*?)</p>", re.I | re.S)
+_TAGS = re.compile(r"<[^<>]+>")
+_PARA_TAG = re.compile(rb"<(/?)p\b[^<>]*>", re.I)
 _WORD = re.compile(r"\w+", re.U)
-_HYPHEN_BREAK = re.compile(r"[a-ząćęłńóśźż]{2,}- [a-ząćęłńóśźż]{2,}")
+_HYPHEN_BREAK = re.compile(r"(?<![a-ząćęłńóśźż])[a-ząćęłńóśźż]{2,}- [a-ząćęłńóśźż]{2,}")
 _DIGIT_MIX = re.compile(r"\b(?=\w*\d)(?=\w*[^\W\d_])[^\W_]{3,}\b", re.U)
 _ORDINAL = re.compile(r"^\d+(st|nd|rd|th|s|d|x|p|k|m|km|kg|cm|mm|ml|mp3|mp4|r|v|b)?$|^[a-z]{1,3}\d{1,4}$", re.I)
 _SENTENCE_END = tuple('.!?…:;"”»)\'’—–-')
@@ -193,6 +195,15 @@ def _image_size(data: bytes) -> tuple[int, int] | None:
         return None
 
 
+def _paragraphs(raw: bytes):
+    """The paragraphs of a document as they are written, tags and all; one that is never closed ends at the next."""
+    start = None
+    for tag in _PARA_TAG.finditer(raw):
+        if start is not None:
+            yield raw[start:tag.start()]
+        start = None if tag.group(1) else tag.end()
+
+
 def measure_epub(path: Path) -> tuple[str | None, dict]:
     try:
         zf = zipfile.ZipFile(path)
@@ -202,12 +213,12 @@ def measure_epub(path: Path) -> tuple[str | None, dict]:
         names = zf.namelist()
         name_set = set(names)
         try:
-            container = ET.fromstring(zf.read("META-INF/container.xml"))
+            container = ET.fromstring(zip_read_capped(zf, "META-INF/container.xml"))
             rootfile = container.find(".//c:rootfile", _NS)
             opf_path = rootfile.get("full-path") if rootfile is not None else None
-            raw_opf = zf.read(opf_path) if opf_path in name_set else b""
+            raw_opf = zip_read_capped(zf, opf_path) if opf_path in name_set else b""
             opf = ET.fromstring(raw_opf) if raw_opf else None
-        except (KeyError, ET.ParseError) as exc:
+        except (KeyError, ET.ParseError, ArchiveError) as exc:
             raise OSError(f"EPUB without a readable package document: {exc}") from exc
         if opf is None:
             raise OSError("EPUB without a package document (OPF)")
@@ -262,7 +273,7 @@ def measure_epub(path: Path) -> tuple[str | None, dict]:
             if not ocr_marker and _OCR_MARK.search(raw[:4000]):
                 ocr_marker = True
             if total < TEXT_SAMPLE:
-                for p in _PARA.findall(raw):
+                for p in _paragraphs(raw):
                     text = re.sub(r"\s+", " ", _TAGS.sub(" ", p.decode("utf-8", "replace"))).strip()
                     if text:
                         paragraphs.append(text)
@@ -303,8 +314,8 @@ def _toc_entries(zf: zipfile.ZipFile, items, member) -> int:
         name = member(item.get("href")) if item is not None else None
         if name:
             try:
-                count = len(re.findall(pattern, zf.read(name), re.I))
-            except KeyError:
+                count = len(re.findall(pattern, zip_read_capped(zf, name), re.I))
+            except (KeyError, ArchiveError):
                 continue
             if count:
                 return count

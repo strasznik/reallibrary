@@ -26,7 +26,7 @@ from .pdf_reflow import Block, Document, Run
 
 GENERATOR = "RealLibrary PDF to EPUB"
 SPLIT_CHARS = 120_000  # characters of text per file at most (a long chapter is continued in the next file)
-_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
+_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")
 
 CSS = """body { margin: 0 4%; line-height: 1.45; text-align: left; hyphens: auto; -webkit-hyphens: auto; }
 p { margin: 0; text-indent: 1.4em; orphans: 2; widows: 2; }

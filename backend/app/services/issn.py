@@ -26,6 +26,7 @@ from pathlib import Path
 from posixpath import dirname, join, normpath
 
 from ..models import Comic
+from .archive import ArchiveError, zip_read_capped
 
 # "ISSN 1425-1698", "ISSN: 1425 1698", "e-ISSN 2299-3398", "pISSN", "ISSN (online) ...", "ISSN-L ...", "ISSN nr ...",
 # "ISSN Print: ...", "issn=..."
@@ -75,10 +76,23 @@ def find_all(text: str | None) -> list[str]:
 
 # --- reading the files ------------------------------------------------------------------------------------------
 
-_XMP = re.compile(rb"<x:xmpmeta.*?</x:xmpmeta>", re.DOTALL)
-_XMP_ISSN = re.compile(r"<[^>]*issn[^>]*>\s*([^<]{8,20})<|issn\s*=\s*\"([^\"]{8,20})\"", re.IGNORECASE)
+_XMP_START, _XMP_END = b"<x:xmpmeta", b"</x:xmpmeta>"
+_XMP_ISSN = re.compile(r"<([^<>]*)>\s*([^<\s][^<]{7,19})(?=<)|issn\s*=\s*\"([^\"]{8,20})\"", re.IGNORECASE)
 _XMP_WINDOW = 1024 * 1024
 PDF_TEXT_PAGES = 4
+
+
+def _packets(data: bytes) -> list[str]:
+    out, at = [], data.find(_XMP_START)
+    while at >= 0 and (end := data.find(_XMP_END, at)) >= 0:
+        out.append(data[at:end].decode("utf-8", "ignore"))
+        at = data.find(_XMP_START, end)
+    return out
+
+
+def _said_in(packet: str) -> list[str | None]:
+    """The values of the packet's ISSN elements and attributes."""
+    return [normalize_issn(m[3] or m[2]) for m in _XMP_ISSN.finditer(packet) if m[3] or "issn" in m[1].lower()]
 
 
 def xmp(path: Path) -> list[str]:
@@ -95,10 +109,8 @@ def xmp(path: Path) -> list[str]:
     except OSError:
         return []
     out: list[str] = []
-    for packet in _XMP.findall(head) + _XMP.findall(tail):
-        text = packet.decode("utf-8", "ignore")
-        values = [normalize_issn(next(g for g in m.groups() if g)) for m in _XMP_ISSN.finditer(text)]
-        for issn in values + find_all(text):
+    for text in _packets(head) + _packets(tail):
+        for issn in _said_in(text) + find_all(text):
             if issn and issn not in out:
                 out.append(issn)
     return out
@@ -146,13 +158,14 @@ def pdf(path: Path) -> list[str]:
 _PAGE_NAMES = re.compile(r"copyright|colophon|imprint|impressum|masthead|stopka|redakc|wydawc|spis|contents|toc|"
                          r"legal|info|title|front", re.IGNORECASE)
 _MAX_MEMBER = 512 * 1024
-_IDENTIFIER = re.compile(r"<dc:identifier([^>]*)>([^<]*)<", re.IGNORECASE)
+_IDENTIFIER = re.compile(r"<dc:identifier([^<>]*)>([^<]*)<", re.IGNORECASE)
+_ATTRIBUTE = re.compile(r"(?<![\w:-])([\w:-]+)\s*=\s*\"([^\"]*)\"")
 
 
 def _opf(zf: zipfile.ZipFile) -> tuple[str | None, str]:
     try:
-        container = zf.read("META-INF/container.xml").decode("utf-8", "ignore")
-    except KeyError:
+        container = zip_read_capped(zf, "META-INF/container.xml", _MAX_MEMBER).decode("utf-8", "ignore")
+    except (KeyError, ArchiveError):
         return None, ""
     m = re.search(r"full-path\s*=\s*\"([^\"]+)\"", container)
     if not m:
@@ -168,12 +181,13 @@ def _opf(zf: zipfile.ZipFile) -> tuple[str | None, str]:
 
 def _spine(opf_path: str, opf: str) -> list[str]:
     manifest = {}
-    for item in re.finditer(r"<item\b([^>]*)/?>", opf, re.IGNORECASE):
-        attrs = dict(re.findall(r"([\w:-]+)\s*=\s*\"([^\"]*)\"", item.group(1)))
+    for item in re.finditer(r"<item\b([^<>]*)>", opf, re.IGNORECASE):
+        attrs = dict(_ATTRIBUTE.findall(item.group(1)))
         if attrs.get("id") and attrs.get("href"):
             manifest[attrs["id"]] = normpath(join(dirname(opf_path), attrs["href"].split("#")[0]))
-    return [manifest[i] for i in re.findall(r"<itemref\b[^>]*idref\s*=\s*\"([^\"]+)\"", opf, re.IGNORECASE)
-            if i in manifest]
+    refs = [dict(_ATTRIBUTE.findall(ref)).get("idref") for ref in
+            re.findall(r"<itemref\b([^<>]*)>", opf, re.IGNORECASE)]
+    return [manifest[i] for i in refs if i in manifest]
 
 
 def epub(path: Path) -> list[str]:

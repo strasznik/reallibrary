@@ -367,7 +367,7 @@ def record(db: Session, source: str, isbn: str, *, fresh: bool = False) -> dict 
 # --- normalising the answers -------------------------------------------------------------------------------------
 
 _YEAR = re.compile(r"(1[5-9]\d\d|20\d\d)")
-_TAGS = re.compile(r"<[^>]+>")
+_TAGS = re.compile(r"<[^<>]+>")
 MAX_SERIES = 300  # characters of a series statement that are read
 
 

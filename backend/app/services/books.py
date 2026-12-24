@@ -17,6 +17,7 @@ a bounded number of text records, the EPUB reader pulls the package, the cover a
 import base64
 import hashlib
 import io
+import logging
 import re
 import shutil
 import struct
@@ -34,12 +35,14 @@ from xml.etree import ElementTree as ET
 from PIL import Image, ImageDraw, ImageFont
 
 from .. import iostats
-from . import person_names
-from .archive import MAX_PAGE_BYTES, ArchiveError, zip_read_capped
+from . import images, person_names
+from .archive import MAX_PAGE_BYTES, ArchiveError, check_member_size, zip_read_capped
 
 if TYPE_CHECKING:
     from .book_readings import Seen
     from .isbn_pages import Own
+
+log = logging.getLogger(__name__)
 
 BOOK_EXTS = {".epub", ".kepub", ".pdf", ".mobi", ".azw", ".azw3", ".prc", ".pdb", ".fb2", ".fb2.zip", ".djvu", ".djv",
              ".txt", ".rtf", ".docx", ".odt", ".html", ".htm"}
@@ -106,8 +109,9 @@ _NS = {
     "xl": "http://www.w3.org/1999/xlink",
 }
 _IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG", b"GIF8", b"RIFF", b"BM")
-_TAGS = re.compile(r"<[^>]+>")
+_TAGS = re.compile(r"<[^<>]+>")  # without "<" inside: text full of "<" is read once, not once per "<"
 _WS = re.compile(r"\s+")
+MAX_TEXT = 100_000  # characters of one value of a file's metadata that are looked at
 
 
 class BookError(Exception):
@@ -153,8 +157,13 @@ TEXT_MAX = 512  # = the title column; an EPUB dc:title can be megabytes, a PDF T
 def read_book(path: Path) -> BookInfo:
     """The e-book's metadata, its names capped (``TEXT_MAX``): what follows (title clean-up, cycle and magazine
     patterns) never works on megabytes of untrusted text. Their letters are composed and mojibake is undone
-    (``clean_text``), as in the file name."""
-    return clean_info(_read_any(path))
+    (``clean_text``), as in the file name. A cover that cannot be shown (cut short, no picture, too large) is no cover:
+    the rest of the book is whole."""
+    info = clean_info(_read_any(path))
+    if info.cover and not images.whole(info.cover):
+        log.warning("The cover inside %s is damaged; a drawn one is used", Path(path).name)
+        info.cover = None
+    return info
 
 
 def clean_info(info: BookInfo) -> BookInfo:
@@ -205,7 +214,7 @@ def _read_any(path: Path) -> BookInfo:
 def _clean(text: str | None) -> str | None:
     if not text:
         return None
-    text = _WS.sub(" ", _TAGS.sub(" ", text)).strip()
+    text = _WS.sub(" ", _TAGS.sub(" ", text[:MAX_TEXT])).strip()
     return text or None
 
 
@@ -1624,20 +1633,107 @@ def read_mobi(path: Path) -> BookInfo:
 
 # --- FB2 --------------------------------------------------------------------------------------
 
+MAX_FB2_BYTES = 300 * 1024 ** 2  # an unpacked FB2 with pictures
+MAX_FB2_ELEMENTS = 3_000_000  # a long novel has some 100,000
+MAX_FB2_HELD = 64 * 1024 ** 2  # characters of the description or of the cover kept while the file is read
+
+
+class _Fb2:
+    """What ``read_fb2`` needs of a FictionBook, taken while it is parsed (the target of an XMLParser): the description
+    as a tree, the length of the text, the cover's picture. The text and the other pictures are dropped as they come, so
+    a file of any size takes little memory."""
+
+    def __init__(self) -> None:
+        from .book_pages import TextLength
+
+        self.namespace = ""
+        self.description = None
+        self.text = TextLength()
+        self.cover: list[str] = []
+        self._cover_id: str | None = None
+        self._tree: ET.TreeBuilder | None = None
+        self._part = ""  # the child of the root the parser is in; "cover" = the wanted picture
+        self._depth = self._elements = self._held = 0
+
+    def start(self, tag: str, attrs: dict) -> None:
+        self._depth += 1
+        self._elements += 1
+        if self._elements > MAX_FB2_ELEMENTS:
+            raise BookError("The FB2 file is too large to read")
+        if self._depth == 1:
+            self.namespace = tag[1:].split("}")[0] if tag.startswith("{") else ""
+        elif self._depth == 2:
+            self._part = tag.rsplit("}", 1)[-1]
+            if self._part == "description" and self.description is None:
+                self._tree = ET.TreeBuilder()
+            elif self._part == "binary" and self._cover_id and attrs.get("id") == self._cover_id and not self.cover:
+                self._part = "cover"
+        if self._tree is not None:
+            self._hold(100)
+            self._tree.start(tag, attrs)
+        elif self._part == "body":
+            self.text.split()
+
+    def end(self, tag: str) -> None:
+        if self._tree is not None:
+            self._tree.end(tag)
+            if self._depth == 2:
+                self.description, self._tree = self._tree.close(), None
+                self._cover_id = self._cover_of(self.description)
+        elif self._part == "body":
+            self.text.split()
+        self._depth -= 1
+        if self._depth == 1:
+            self._part, self._held = "", 0
+
+    def data(self, text: str) -> None:
+        if self._tree is not None:
+            self._hold(len(text))
+            self._tree.data(text)
+        elif self._part == "body":
+            self.text.add(text)
+        elif self._part == "cover":
+            self._hold(len(text))
+            self.cover.append(text)
+
+    def close(self) -> "_Fb2":
+        return self
+
+    def _hold(self, size: int) -> None:
+        self._held += size
+        if self._held > MAX_FB2_HELD:
+            raise BookError("The FB2 file is too large to read")
+
+    def _cover_of(self, description) -> str | None:
+        image = description.find("fb:title-info/fb:coverpage/fb:image", {"fb": self.namespace})
+        ref = (image.get(f"{{{_NS['xl']}}}href") or image.get("href") or "") if image is not None else ""
+        return ref[1:] if ref.startswith("#") else None
+
+
+def _parse_fb2(fh) -> _Fb2:
+    parser = ET.XMLParser(target=_Fb2())
+    try:
+        while piece := fh.read(1 << 16):
+            parser.feed(piece)
+        return parser.close()
+    except (ET.ParseError, OSError, ValueError, LookupError) as exc:  # the last two: an encoding the parser lacks
+        raise BookError(f"Cannot read FB2: {exc}") from exc
+
+
 def read_fb2(path) -> BookInfo:
     """``path`` is a file path or an open binary file (the member of a .fb2.zip)."""
     info = BookInfo(source="fb2", page_count=1)
-    try:
-        tree = ET.parse(path)
-    except (ET.ParseError, OSError) as exc:
-        raise BookError(f"Cannot read FB2: {exc}") from exc
-    root = tree.getroot()
-    from . import book_pages
-
-    info.text_chars = book_pages.fb2_chars(root)  # the estimated pages
-    ns = {"fb": root.tag[1:].split("}")[0]} if root.tag.startswith("{") else {"fb": ""}
-    ns["xl"] = _NS["xl"]
-    t = root.find("fb:description/fb:title-info", ns)
+    if hasattr(path, "read"):
+        book = _parse_fb2(path)
+    else:
+        try:
+            with open(path, "rb") as fh:
+                book = _parse_fb2(fh)
+        except OSError as exc:
+            raise BookError(f"Cannot read FB2: {exc}") from exc
+    info.text_chars = book.text.chars  # the estimated pages
+    ns = {"fb": book.namespace}
+    t = book.description.find("fb:title-info", ns) if book.description is not None else None
     if t is None:
         raise BookError("FB2 without a title-info block")
     info.title = _clean((t.findtext("fb:book-title", default="", namespaces=ns)))
@@ -1658,23 +1754,17 @@ def read_fb2(path) -> BookInfo:
     date = t.find("fb:date", ns)
     if date is not None:
         info.year = _year(date.get("value") or date.text)
-    p = root.find("fb:description/fb:publish-info", ns)
+    p = book.description.find("fb:publish-info", ns)
     if p is not None:
         info.publisher = _clean(p.findtext("fb:publisher", default="", namespaces=ns))
         info.year = info.year or _year(p.findtext("fb:year", default="", namespaces=ns))
         info.isbn = _clean(p.findtext("fb:isbn", default="", namespaces=ns))
-    img = t.find("fb:coverpage/fb:image", ns)
-    ref = (img.get(f"{{{_NS['xl']}}}href") or img.get("href") or "") if img is not None else ""
-    if ref.startswith("#"):
-        for binary in root.findall("fb:binary", ns):
-            if binary.get("id") == ref[1:]:
-                try:
-                    data = base64.b64decode("".join((binary.text or "").split()))
-                except ValueError:
-                    data = b""
-                if _is_image(data):
-                    info.cover = data
-                break
+    try:
+        data = base64.b64decode("".join("".join(book.cover).split()))
+    except ValueError:
+        data = b""
+    if _is_image(data):
+        info.cover = data
     return info
 
 
@@ -1685,9 +1775,10 @@ def read_fb2_zip(path: Path) -> BookInfo:
             member = next((n for n in zf.namelist() if n.lower().endswith(".fb2")), None)
             if member is None:
                 raise BookError("FB2.ZIP without an .fb2 file inside")
+            check_member_size(member, zf.getinfo(member).file_size, MAX_FB2_BYTES)
             with zf.open(member) as fh:
                 return read_fb2(fh)
-    except (zipfile.BadZipFile, OSError) as exc:
+    except (zipfile.BadZipFile, OSError, ArchiveError) as exc:
         raise BookError(f"Cannot open FB2.ZIP: {exc}") from exc
 
 
@@ -1763,7 +1854,8 @@ def read_office(path: Path) -> BookInfo:
     return info
 
 
-_HTML_TITLE = re.compile(rb"<title[^>]*>(.*?)</title>", re.I | re.S)
+_HTML_TITLE = re.compile(rb"<title[^<>]*>", re.I)
+_HTML_TITLE_END = re.compile(rb"</title", re.I)
 
 
 def read_html(path: Path) -> BookInfo:
@@ -1775,10 +1867,11 @@ def read_html(path: Path) -> BookInfo:
     except OSError:
         return info
     m = _HTML_TITLE.search(head)
-    if m:
+    end = _HTML_TITLE_END.search(head, m.end()) if m else None
+    if end:
         import html
 
-        info.title = _clean(html.unescape(_TAGS.sub(" ", m.group(1).decode("utf-8", "replace"))))
+        info.title = _clean(html.unescape(_TAGS.sub(" ", head[m.end():end.start()].decode("utf-8", "replace"))))
         info.source = "html" if info.title else info.source
     return info
 
