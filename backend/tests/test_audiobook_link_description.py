@@ -36,6 +36,18 @@ def _comment(path: Path, text: str) -> None:
     ("   ", False),
     ("A traveller builds a machine and goes far into the future.", True),
     ("Read by a volunteer. More at https://example.org/zz", True),
+    ("A short story about a long journey", True),
+    ("First text.", True),
+    # a signature or a note about the recording
+    ("by-NightOwl", False),
+    ("Ripped by NightOwl", False),
+    ("example.org/shop", False),
+    ("FULL CAST", False),
+    ("zespół lektorów", False),
+    ("Czyta: Jan Zewski", False),
+    ("czyta Jan Zewski.", False),
+    ("Read by Ann Vale", False),
+    ("...", False),
 ])
 def test_only_a_link_is_no_description(text, real):
     assert real_description(text) is real

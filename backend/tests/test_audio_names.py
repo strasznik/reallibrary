@@ -119,10 +119,12 @@ def test_places_of_tracks_without_numbers():
     ("Winter_Ferry_czyta_Jan_Kowalski", "Jan Kowalski", "Winter Ferry"),
     ("Winter Ferry (czyta zespół lektorów)", "zespół lektorów", "Winter Ferry"),
     ("Winter Ferry (read by the author)", "", "Winter Ferry"),
+    ("Winter Ferry (audiobook) czyta Jan", "Jan", "Winter Ferry"),
     # titles that only look like a note
     ("Dziewczyna, która czyta w metrze", "", "Dziewczyna, która czyta w metrze"),
     ("The Lektor Affair", "", "The Lektor Affair"),
     ("Ona czyta Prousta nocą", "", "Ona czyta Prousta nocą"),
+    ("Kto czyta Prousta", "", "Kto czyta Prousta"),
     ("Winter Ferry (read by candlelight)", "", "Winter Ferry"),
 ])
 def test_the_reader_named_in_a_name(name, reader, title):
@@ -155,6 +157,7 @@ def test_the_reader_in_a_comment_tag():
     assert names.narrator_in_comment("Czyta: Jan Kowalski") == "Jan Kowalski"
     assert names.narrator_in_comment("Winter Ferry\nLektor: Ewa Nowak.\n") == "Ewa Nowak"
     assert names.narrator_in_comment("Czyta zespół lektorów") == "zespół lektorów"
+    assert names.narrator_in_comment("Full Cast") == "Full Cast"
     for text in ("", None, "Read by the author", "She reads by the window. Then she leaves.",
                  "Narrator Jan meets 3 people. They sail.", "Ripped by nobody"):
         assert names.narrator_in_comment(text) == "", text

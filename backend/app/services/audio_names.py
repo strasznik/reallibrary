@@ -131,6 +131,11 @@ def _common_lead(names: Sequence[str]) -> str:
     return _LEAD_MARK.sub("", lead[:cut + 1])
 
 
+def is_piece(stem: str) -> bool:
+    """A file name that begins with a part, chapter or credits mark: "Chapter 1", "03 - Part 2", "Epilogue"."""
+    return bool(_PIECE.match(text_of(stem)))
+
+
 def pieces_of_one(stems: Sequence[str]) -> bool:
     """File names that say they are the pieces of ONE book: the same words, then a part or chapter mark each ("X -
     Part 1", "X (2 of 3)", "X - 01 - Chapter 1", "01 - Chapter 1", "Opening Credits"). "Series 1 - Title" is not."""
@@ -211,8 +216,9 @@ _READS = rf"(?:{words('reader')})(?:\s*:\s*|\s+)"
 _READER = r"(?P<n>[^\W\d_][^()\[\]{}]*?)"
 _READER_NOTE = (re.compile(rf"[(\[]\s*{_READS}{_READER}\s*[)\]]", re.I),
                 re.compile(rf"\s[-–]\s+{_READS}{_READER}\s*(?=$|\s[-–]\s|[(\[])", re.I))
-# a bare "czyta" ends a name only before a capitalised person: "Dziewczyna, która czyta w metrze" is a title
-_READER_TAIL = re.compile(r"(?:^|\s)czyta:?\s+(?P<n>[^\W\d_][\w.'’-]*(?:\s+[^\W\d_][\w.'’-]*){1,3})$")
+# a bare "czyta" ends a name only before a capitalised person (one word only after a bracket: "(mp3) czyta Jan"):
+# "Dziewczyna, która czyta w metrze" and "Kto czyta Prousta" are titles
+_READER_TAIL = re.compile(r"(?:^|\s|(?<=[)\]]))czyta:?\s+(?P<n>[^\W\d_][\w.'’-]*(?:\s+[^\W\d_][\w.'’-]*){0,3})$")
 _READER_LINE = re.compile(rf"\s*{_READS}(?P<n>[^\W\d_].{{2,80}}?)\s*\.?\s*", re.I)
 _CAST = re.compile(rf"(?:{words('reader_cast')}){_AFTER}", re.I)
 _NOBODY_READS = re.compile(rf"(?:{words('reader_nobody')}){_AFTER}", re.I)
@@ -244,16 +250,20 @@ def narrator(name: str) -> tuple[str, str]:
     text = text_of(name)
     for rx in (*_READER_NOTE, _READER_TAIL):
         for m in rx.finditer(text):
-            reader = _reader_name(m["n"])
-            if reader is None or rx is _READER_TAIL and not all(w[0].isupper() for w in m["n"].split()):
+            reader, named = _reader_name(m["n"]), m["n"].split()
+            if reader is None or rx is _READER_TAIL and not (
+                    all(w[0].isupper() for w in named)
+                    and (len(named) > 1 or text[:m.start()].rstrip().endswith((")", "]")))):
                 continue
             return reader, f"{text[:m.start()]} {text[m.end():]}"
     return "", text
 
 
 def narrator_in_comment(comment: str | None) -> str:
-    """The reader of a comment tag with a line that says only that ("Czyta: Jan Kowal")."""
+    """The reader of a comment tag with a line that says only that ("Czyta: Jan Kowal", "full cast")."""
     for line in (comment or "")[:2000].splitlines()[:5]:
+        if _CAST.fullmatch(line.strip()):
+            return line.strip()
         m = _READER_LINE.fullmatch(line)
         if m and not re.search(r"\d|[.!?]\s", m["n"]) and len(m["n"].split()) <= 8:
             if reader := _reader_name(m["n"]):
