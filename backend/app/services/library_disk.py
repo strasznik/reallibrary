@@ -177,6 +177,11 @@ def require(db: Session, library: Library) -> None:
         raise LibraryAway(library.path)
 
 
+def why_gone(db: Session, library: Library, error: str) -> str:
+    """What to say about a file of the library that is not there: the disk, or ``error`` when the disk is there."""
+    return REASON if away(db, library) else error
+
+
 def refuse(path: str | Path) -> None:
     """LibraryAway when ``path`` is in a library whose disk is not there (asked before every write, see
     ``write_guard``). In a session of its own: the caller may hold unwritten changes."""

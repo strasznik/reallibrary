@@ -56,8 +56,10 @@ while the handler's session holds a write transaction.
   files; keep handlers idempotent. Only types that are harmless to run
   again belong in `jobs.AUTO_RESUME` (side-effect-free, or skipping what is written already, as `corrections_apply`);
   `jobs.FILE_CHANGING` lists the ones that move, delete or rewrite files (a test keeps them apart). A job of a few
-  long steps calls `ctx.keep_rest(rest)` before each: killed, it starts again with these. Waiting jobs merge their
-  lists (`MERGE_LISTS`).
+  long steps calls `ctx.keep_rest(rest)` before each: killed, it starts again with these. A step of minutes or hours
+  (ffmpeg, a request to Whisper) asks `jobs.ending(ctx)` while it runs - the user's Stop, a stop of the app or
+  maintenance - and is cut off then with `jobs.cut_off(ctx, rest)`: stopped for good only by the user, else back in the
+  queue with that item first. Waiting jobs merge their lists (`MERGE_LISTS`).
 - **Pause background work** (`services/background_pause.py`): main-lane tier 3 and the automatic AI jobs
   (`BACKGROUND_AI_JOBS`) are held; a new automatic AI job joins that set and checks `jobs.held_by_pause` between items.
 - **Stop.** On shutdown every job steps aside at its next yield point and the lanes are joined for 15 s. The user's

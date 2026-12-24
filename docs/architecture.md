@@ -340,7 +340,8 @@ Audiobooks, videos, magazines, notes:
   audio" (`trash_video`) only while that row is verified and the audio file still has its recorded size and mtime;
   the video goes to the trash as a `TrashItem` with `podcast_id` and snapshot `episode_file` (restorable; deleting it
   for good drops the pair's row). Trash, accept and delete-video wait while an extract job of the podcast is queued
-  or running (409). Not done (yet): offline copies, own notes, lists/favourites, links to books.
+  or running (409). An application stop cuts ffmpeg off; the job goes on with that episode after the restart. Not done
+  (yet): offline copies, own notes, lists/favourites, links to books.
 - `services/articles.py` + `api/articles.py` - library kind `article` (optional, one per install, always managed;
   the setup wizard asks about it), rows `Article` / `ArticleState` (read state and progress per user). ONE FOLDER = ONE
   ARTICLE: `<library>/<year>/<YYYY-MM-DD> <title>/` with `article.md` (YAML front matter + the text, pictures as

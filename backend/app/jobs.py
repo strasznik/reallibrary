@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import NoReturn
 
 from sqlalchemy import bindparam, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, InvalidRequestError, OperationalError
@@ -401,6 +402,13 @@ def check_stop(ctx, message: str | None = None) -> None:
     """0.90: raises JobStopped when the user stopped the job (``message``: the result so far)."""
     if stop_requested(ctx):
         raise JobStopped(message or STOPPED_BY_OWNER)
+
+
+def cut_off(ctx, rest_ids: list, done: dict | None = None) -> NoReturn:
+    """A long step (ffmpeg, a download) was cut off because the job is ``ending``: the user's Stop ends the job, anything
+    else puts it back into the queue with ``rest_ids``, the item that was cut off first."""
+    check_stop(ctx)
+    raise JobYielded(ctx._left(rest_ids, done), PAUSED_STOP)
 
 
 class JobRefused(Exception):

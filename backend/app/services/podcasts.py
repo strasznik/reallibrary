@@ -1395,9 +1395,10 @@ def queue_extract(db: Session, p: Podcast, keys: list[str] | None = None) -> int
 
 def run_extract(db: Session, ctx, params: dict) -> str:
     """The extract job: one episode after another, each verified before it gets its name; the user's Stop ends it
-    between two episodes or kills ffmpeg (the temp file goes). Per-episode failures are recorded on the job."""
+    between two episodes or kills ffmpeg (the temp file goes). An application stop kills ffmpeg too, and the job goes
+    on with that episode after the restart. Per-episode failures are recorded on the job."""
     from .. import jobs
-    from . import library_move
+    from . import library_disk, library_move
 
     p = db.get(Podcast, int(params.get("podcast_id") or 0))
     if p is None or p.trashed or p.missing:
@@ -1408,11 +1409,6 @@ def run_extract(db: Session, ctx, params: dict) -> str:
     todo = [by_key[k] for k in keys if k in by_key and by_key[k].video_rel and not by_key[k].audio_rel]
     total = int(sum(e.video_duration or e.duration_s or 1 for e in todo)) or 1
     ctx.update(progress=0, total=total)
-    job_id = getattr(ctx, "job_id", None)
-
-    def should_stop() -> bool:
-        return jobs._stop.is_set() or (job_id is not None and jobs.stop_pending(job_id))
-
     made = failed = 0
     base = 0.0
     for i, e in enumerate(todo):
@@ -1427,14 +1423,21 @@ def run_extract(db: Session, ctx, params: dict) -> str:
         video = Path(p.path) / (e.video_rel or "")
         ctx.update(progress=int(base), message=f"{p.title}: {e.title}")
         length = e.video_duration or e.duration_s or 1
+        if not video.is_file():
+            ctx.fail_item(e.id, library_disk.why_gone(db, p.library, jobs.FILE_NOT_THERE))
+            failed += 1
+            base += length
+            continue
 
         def seconds(s: float, base=base, length=length) -> None:
             ctx.update(progress=int(base + min(s, length)))
 
         try:
-            got = extract_episode(video, should_stop=should_stop, on_seconds=seconds, dest_dir=extras_dir(p))
+            got = extract_episode(video, should_stop=lambda: jobs.ending(ctx), on_seconds=seconds,
+                                  dest_dir=extras_dir(p))
         except _Stopped:
-            raise jobs.JobStopped(f"{jobs.STOPPED_BY_OWNER} ({made} made)") from None
+            jobs.check_stop(ctx, f"{jobs.STOPPED_BY_OWNER} ({_extracted(ctx, made, failed)})")
+            jobs.cut_off(ctx, [x.key for x in todo[i:]], {"made": made, "failed": failed})
         except (ExtractError, RuntimeError, OSError) as exc:
             log.info("Podcast %s: audio of %s not extracted: %s", p.path, e.video_rel, exc)
             ctx.fail_item(e.id, str(exc))
@@ -1456,5 +1459,11 @@ def run_extract(db: Session, ctx, params: dict) -> str:
         if not p.trashed and not p.missing:
             refresh(db, p)
             by_key = {x.key: x for x in p.episodes}
+    return _extracted(ctx, made, failed)
+
+
+def _extracted(ctx, made: int, failed: int) -> str:
+    from .. import jobs
+
     counts = jobs.tally(ctx, made=made, failed=failed)
     return f"Extracted the audio of {counts['made']} episode(s), {counts['failed']} failed"
