@@ -337,8 +337,12 @@ def copies(a: Comic, b: Comic) -> bool:
 
 def same_book_sets(members: list[Comic]) -> list[list[Comic]]:
     """``members`` (one series, format, number, ...) split into the sets of copies of one book: files linked by
-    ``copies``, directly or through another copy."""
+    ``copies``, directly or through another copy. A file of a few pages next to a whole one (``_covers_only``) is not
+    linked to it through a third of a length between the two."""
     parent = list(range(len(members)))
+    pages = [getattr(m, "page_count", None) or 0 for m in members]
+    few = [any(p > pages[i] and _covers_only(c, o) and same_book(c, o) for o, p in zip(members, pages))
+           for i, c in enumerate(members)]
 
     def root(i: int) -> int:
         while parent[i] != i:
@@ -348,7 +352,7 @@ def same_book_sets(members: list[Comic]) -> list[list[Comic]]:
 
     for i, a in enumerate(members):
         for j in range(i + 1, len(members)):
-            if copies(a, members[j]):
+            if few[i] == few[j] and copies(a, members[j]):
                 parent[root(j)] = root(i)
     sets: dict[int, list[Comic]] = defaultdict(list)
     for i, c in enumerate(members):
