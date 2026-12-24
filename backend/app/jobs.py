@@ -3623,12 +3623,25 @@ def _with_retry(action, path: Path, ctx: JobContext | None = None):
             _stop.wait(delay)
 
 
+def _why_not_rewritten(db, comic: Comic, exc: Exception, away: dict[int, bool]) -> str:
+    """The reason of a file that was not rewritten, for the list of failed items (its "Retry" does them): a library
+    whose disk is not there is named instead of "No such file". ``away``: the answers of this run, one per library."""
+    from .services import library_disk
+
+    if os.path.exists(comic.path):
+        return str(exc)
+    if comic.library_id not in away:
+        away[comic.library_id] = library_disk.away(db, comic.library)
+    return library_disk.REASON if away[comic.library_id] else FILE_NOT_THERE
+
+
 @handler("write_comicinfo")
 def _write_comicinfo(ctx: JobContext, params: dict) -> str:
     from .services.comicinfo_writer import (CONVERTIBLE, WRITABLE, comic_archive_clause, convert_to_cbz,
                                             write_into_cbz)
 
     counts = {"written": 0, "unchanged": 0, "unsupported": 0, "converted": 0, "failed": 0}
+    away: dict[int, bool] = {}
     with session_scope() as db:
         convert = params.get("convert", settings_store.get_setting(db, "comicinfo_convert"))
         # e-books and the files that go with them (an extras ZIP) are never rewritten
@@ -3659,7 +3672,7 @@ def _write_comicinfo(ctx: JobContext, params: dict) -> str:
             except Exception as exc:  # noqa: BLE001 - BadZipFile, encrypted or Deflate64 members, ... must not stop the batch
                 db.rollback()
                 log.warning("ComicInfo.xml write failed for %s: %s", comic.path, exc)
-                ctx.fail_item(comic.id, str(exc))
+                ctx.fail_item(comic.id, _why_not_rewritten(db, comic, exc, away))
                 counts["failed"] += 1
             db.commit()
         ctx.update(progress=len(ids))
@@ -3686,6 +3699,7 @@ def _convert_cbz(ctx: JobContext, params: dict) -> str:
     from .services.comicinfo_writer import CONVERTIBLE, convert_to_cbz, is_comic_archive
 
     done = failed = 0
+    away: dict[int, bool] = {}
     with session_scope() as db:
         ids = rest_only(params, list(db.scalars(select(Comic.id).where(Comic.id.in_(params.get("comic_ids", []))))))
         ctx.update(total=len(ids))
@@ -3704,7 +3718,7 @@ def _convert_cbz(ctx: JobContext, params: dict) -> str:
             except Exception as exc:  # noqa: BLE001 - one broken archive must not stop the batch
                 db.rollback()
                 log.warning("CBZ conversion failed for %s: %s", comic.path, exc)
-                ctx.fail_item(comic.id, str(exc))
+                ctx.fail_item(comic.id, _why_not_rewritten(db, comic, exc, away))
                 failed += 1
         ctx.update(progress=len(ids))
     n = tally(ctx, done=done, failed=failed)
