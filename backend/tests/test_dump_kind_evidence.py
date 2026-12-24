@@ -33,7 +33,6 @@ def _forget_rows(libs):  # noqa: F811
     with session_scope() as db:
         last = db.scalar(select(func.max(Comic.id))) or 0
         last_of = {model: db.scalar(select(func.max(model.id))) or 0 for model in (Series, Library)}
-        last_job = db.scalar(select(func.max(Job.id))) or 0
         before = {k: (settings_store.get_setting(db, k) if settings_store.is_stored(db, k) else NOT_STORED)
                   for k in ("ai_kind_vote", "ai_providers", "comicvine_api_key", "comicvine_auto", "manga_publishers",
                             "auto_ai_fill", dump_kind_check.USED, dump_kind_check.AT)}
@@ -50,8 +49,8 @@ def _forget_rows(libs):  # noqa: F811
             db.flush()
             for row in db.scalars(select(model).where(model.id > last_id)):
                 db.delete(row)
-        for job in db.scalars(select(Job).where(Job.id > last_job, Job.type == "dump_analyze", Job.status == "queued")):
-            job.status = "done"  # never run in tests: its files are gone and their ids come back for others
+        for job in db.scalars(select(Job).where(Job.type == "dump_analyze", Job.status == "queued")):
+            job.status = "done"  # never run in tests, and the ids of the files that go come back for others
         for row in db.scalars(select(IsbnCache).where(IsbnCache.key.like(f"%:{ISBN}"))):
             db.delete(row)
         for key, value in before.items():
