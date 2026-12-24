@@ -10,6 +10,7 @@
  */
 import { api, type AudiobookDetail } from "./api";
 import * as local from "./audioLocal";
+import type { KeeperOptions, Known } from "./placeKeeper";
 
 export interface StoredTrack {
   idx: number;
@@ -166,12 +167,30 @@ export async function coverUrl(id: number): Promise<string | null> {
 // --- listening position (audioLocal.ts: per user, server-stamped live saves, queued saves sent with their age) ---
 
 const post: local.Post = (path, body) => api.post(path, body);
-export type { LocalPosition } from "./audioLocal";
-export const { localPosition, pendingPositions, startPosition, setPositionsUser, copyState } = local;
+export type { AudioPlace, LocalPosition, ServerPosition } from "./audioLocal";
+export const { knownPosition, pendingPositions, rememberPosition, startPosition, setPositionsUser, copyState } = local;
 
-/** Saves where the player is: here at once, on the server when it answers (else queued and sent later). */
-export function savePosition(id: number, track: number, position: number, completed?: boolean): Promise<void> {
-  return local.savePosition(post, id, track, position, completed);
+/** what the player needs to know of the place in what it plays (an audiobook, a podcast's episode) */
+export interface AudioPlaces extends Known<local.AudioPlace>, Pick<KeeperOptions<local.AudioPlace>, "keep" | "send"> {
+  /** names the item: another name is another place */
+  item: string;
+  start: local.AudioPlace;
+}
+
+/** The place an audiobook is played at: where to start, and where the next ones go (this browser at once, and the
+ *  server). `onSaved` gets the server's answer. */
+export function audiobookPlaces(detail: AudiobookDetail, onSaved: (answer: local.ServerPosition) => void): AudioPlaces {
+  return {
+    item: `audiobook:${detail.id}`,
+    ...local.startPosition(detail),
+    keep: (place, from) => local.keepPosition(detail.id, place, from),
+    send: async (place, from) => {
+      const p = await local.sendPosition(api.save, detail.id, place, from);
+      if (!p) return null;
+      onSaved(p);
+      return { ...local.knownPosition(p)!, elsewhere: p.elsewhere };
+    },
+  };
 }
 
 /** Sends this user's positions saved without a connection. Returns how many went. */

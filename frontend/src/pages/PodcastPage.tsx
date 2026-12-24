@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, uploadFile, type PodcastDetail, type PodcastEpisode } from "../api";
 import { useUser } from "../App";
+import type { AudioPlaces } from "../audioOffline";
 import AudiobookPlayer from "../components/AudiobookPlayer";
 import { Cover, LoadFailed } from "../components/Cards";
 import Modal, { Confirm, TrashNote } from "../components/Modal";
@@ -17,7 +18,7 @@ import {
   canDeleteVideo, canExtract, extractCount, pickMedia, resumeAt, shownOrder, startEpisode, withProgress, type Media,
 } from "../podcast";
 import { bytes, clock, cx, fileDate, hms } from "../util";
-import type { ProgressAnswer, SentProgress } from "../videoCourse";
+import { knownPlayed, placeOf, type ProgressAnswer, type SaveReason, type SentProgress } from "../videoCourse";
 
 const MEDIA_KEY = "rl-podcast-media"; // "audio" | "video": the file picked last for an episode that has both
 
@@ -43,8 +44,9 @@ function asLesson(e: PodcastEpisode, media: Media) {
 export default function PodcastPage() {
   const id = Number(useParams().id);
   const qc = useQueryClient();
-  const { data: pod, isLoading, error } = useQuery({
+  const { data: pod, isLoading, error, isFetchedAfterMount } = useQuery({
     queryKey: ["podcast", id],
+    staleTime: 0, // the player starts at the newest place: it waits for this answer, not for one cached earlier
     queryFn: () => api.get<PodcastDetail>(`/podcasts/${id}`),
     // while its audio is being extracted the page follows the job (the jobs dock shows the progress)
     refetchInterval: (q) => (q.state.data?.extract_job ? 5000 : false),
@@ -57,6 +59,11 @@ export default function PodcastPage() {
     if (!pod) return null;
     return pod.episodes.find((e) => e.key === currentKey) ?? startEpisode(shown);
   }, [pod, currentKey, shown]);
+  // the episode the page opened on stays, also when another one is listened to on another device meanwhile
+  const opened = isFetchedAfterMount ? current?.key : undefined;
+  useEffect(() => {
+    if (opened) setCurrentKey((key) => key ?? opened);
+  }, [opened]);
   const media: Media | null = current ? pickMedia(current, wanted) : null;
 
   const play = useCallback((e: PodcastEpisode, start = true) => {
@@ -75,7 +82,7 @@ export default function PodcastPage() {
   // a saved position goes into the cached podcast; a finished episode fetches it again (Home, the list ticks)
   const saved = useCallback((idx: number, answer: ProgressAnswer, refetch: boolean) => {
     const cached = qc.getQueryData<PodcastDetail>(["podcast", id]);
-    if (cached) qc.setQueryData(["podcast", id], withProgress(cached, idx, answer.position, answer.completed, new Date().toISOString()));
+    if (cached) qc.setQueryData(["podcast", id], withProgress(cached, idx, (old) => placeOf(answer, old)));
     if (refetch) qc.invalidateQueries({ queryKey: ["podcast", id] });
     qc.invalidateQueries({ queryKey: ["podcasts", "home"] });
   }, [qc, id]);
@@ -105,7 +112,8 @@ export default function PodcastPage() {
           </div>
           {pod.error && <div className="alert alert-error">{t(pod.error)}</div>}
           {pod.missing && <div className="alert alert-error">{t("The files are missing from disk")}</div>}
-          {current && media && (
+          {current && media && !isFetchedAfterMount && <div className="audio-player is-loading" aria-busy="true" />}
+          {current && media && isFetchedAfterMount && (
             <Player key={`${current.key}-${media}`} pod={pod} episode={current} media={media} shown={shown} autoplay={autoplay}
                     onChoose={choose} onPick={play} onSaved={saved} />
           )}
@@ -138,19 +146,32 @@ function Player({ pod, episode, media, shown, autoplay, onChoose, onPick, onSave
     if (!f) return null;
     const length = f.duration_s || episode.duration_s;
     return {
-      id: pod.id, title: episode.title, author: pod.title, cover_url: pod.cover_url, duration_s: length, progress: null,
+      id: pod.id, title: episode.title, author: pod.title, cover_url: pod.cover_url, duration_s: length,
       tracks: [{ idx: 0, title: episode.title, duration_s: length, size: f.size, mime: f.mime, start: 0, url: f.url }],
     };
   }, [pod, episode]);
   const start = useMemo(() => ({ track: 0, position: resumeAt(episode) }), [episode.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the episode's place, as the audio player's only track
+  const known = (p: Parameters<typeof knownPlayed>[0]) => {
+    const { place, stamp } = knownPlayed(p);
+    return { place: place && { track: 0, position: place.position }, stamp };
+  };
+  const audioPlaces: AudioPlaces = {
+    item: `podcast:${pod.id}:${episode.key}`,
+    ...known(episode.progress),
+    start,
+    keep: ({ position, completed }, from) => onSaved(episode.idx, { position, completed, from }, false),
+    send: async ({ position, completed }, from) => {
+      const body = { lesson: episode.idx, key: episode.key, position, ...(completed !== undefined ? { completed } : {}), based_on: from };
+      const answer = await api.save<ProgressAnswer>(`/podcasts/${pod.id}/progress`, body);
+      onSaved(episode.idx, answer, !!completed);
+      return { ...known(answer), elsewhere: answer.elsewhere };
+    },
+  };
   const seekTo = useMemo(() => (autoplay ? { at: start.position } : null), [autoplay, start]);
   const [seeked, setSeeked] = useState(false);
-  const saveAudio = useCallback((_track: number, position: number, completed?: boolean) => {
-    const body = { lesson: episode.idx, key: episode.key, position, ...(completed !== undefined ? { completed } : {}) };
-    api.post<ProgressAnswer>(`/podcasts/${pod.id}/progress`, body).then((a) => onSaved(episode.idx, a, !!completed), () => undefined);
-  }, [pod.id, episode.idx, episode.key, onSaved]);
-  const savedVideo = useCallback((sent: SentProgress, answer: ProgressAnswer) => {
-    onSaved(sent.lesson, answer, sent.completed === true);
+  const savedVideo = useCallback((sent: SentProgress, answer: ProgressAnswer, reason: SaveReason | null) => {
+    onSaved(sent.lesson, answer, reason !== null && sent.completed === true);
   }, [onSaved]);
   return (
     <div className="podcast-player" data-testid="podcast-player">
@@ -171,7 +192,7 @@ function Player({ pod, episode, media, shown, autoplay, onChoose, onPick, onSave
         )}
       </div>
       {media === "audio" && audioBook ? (
-        <AudiobookPlayer book={audioBook} stored={false} chapters={[]} start={start} onSave={saveAudio}
+        <AudiobookPlayer book={audioBook} stored={false} chapters={[]} places={audioPlaces} latest={known(episode.progress)}
                          seekTo={seeked ? null : seekTo} onSeekDone={() => setSeeked(true)} />
       ) : (
         <VideoPlayer base="podcasts" course={course} lesson={asLesson(episode, media)} autoplay={autoplay} startPosition={null}

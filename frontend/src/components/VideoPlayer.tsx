@@ -1,13 +1,15 @@
 import { Captions, ExternalLink, Maximize, MonitorX, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, sendOnLeave, type VideoDetail, type VideoLesson } from "../api";
+import { api, type VideoDetail, type VideoLesson } from "../api";
 import { locale, t } from "../i18n";
+import { usePlace } from "../usePlace";
 import { clock, cx } from "../util";
 import {
-  keyAction, neighbour, nextOffer, playable, resumeFrom, lessonTitle, SPEEDS, stepSpeed, subtitleTrack,
-  type ProgressAnswer, type SaveReason, type SentProgress,
+  keyAction, knownPlayed, neighbour, nextOffer, playable, resumeFrom, lessonTitle, SPEEDS, stepSpeed, subtitleTrack,
+  type ProgressAnswer, type SaveReason, type SentProgress, type VideoPlace,
 } from "../videoCourse";
 import { trackName } from "../videoYoutube"; // "YT auto" / "YT translation" on YouTube's tracks
+import ElsewhereNote from "./ElsewhereNote";
 
 const SPEED_KEY = "rl-video-speed";
 const SUBS_KEY = "rl-video-subtitles"; // "off" or the language picked last ("" = the unnamed track)
@@ -63,21 +65,21 @@ export function subtitleLabel(lang: string, n: number): string {
  * picture) plus a bar of its own: previous / next lesson, back / forward 10 s, speed, subtitles, fullscreen; keyboard
  * shortcuts (videoCourse.keyAction). A lesson the browser cannot play (MKV, AVI: canPlayType) shows "Open in VLC"
  * instead of a broken player, with "Try anyway". The position is saved per lesson on the server every 10 s while
- * playing, at every pause, lesson change and when the page goes. nothing happens on its own at a
+ * playing, at every pause, jump and lesson change, and when the page goes after it moved (placeKeeper.ts). Nothing happens on its own at a
  * lesson's end: a card over the player asks "Mark as watched?" and "Start the next lesson?" (hidden after the course's
  * last lesson; names the next chapter when it opens one) and waits for the user's answers (buttons, keyboard, touch).
  * 0.90: `onSaved` gets each save's answer with the reason (the page writes it into the cached course and fetches the
- * course only when it matters); `onLeft` gets the position sent when the player leaves a lesson (no answer comes).
+ * course only when it matters), and before that the place itself with the reason null, so a page opened again before the
+ * answer came starts there too.
  */
-export default function VideoPlayer({ course, lesson, autoplay, startPosition, onLesson, onSaved, onLeft, base = "videos" }: {
+export default function VideoPlayer({ course, lesson, autoplay, startPosition, onLesson, onSaved, base = "videos" }: {
   course: PlayerCourse;
   lesson: VideoLesson;
   autoplay: boolean;
   /** seconds to start from (the saved position), null = the lesson's own saved position */
   startPosition: number | null;
   onLesson: (idx: number, autoplay: boolean) => void;
-  onSaved: (sent: SentProgress, answer: ProgressAnswer, reason: SaveReason) => void;
-  onLeft?: (sent: SentProgress) => void;
+  onSaved: (sent: SentProgress, answer: ProgressAnswer, reason: SaveReason | null) => void;
   /** "podcasts": a podcast's episode (its progress and playlist addresses, "episode" in the words) */
   base?: PlayerBase;
 }) {
@@ -100,9 +102,39 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
   const [picked, setPicked] = useState<{ key: string; n: number } | null>(null);
   const subs = subtitleTrack(lesson.subtitles, subsPref, picked?.key === lesson.key ? picked.n : null);
   const lastSave = useRef(0);
-  const lessonRef = useRef(lesson);
-  lessonRef.current = lesson;
   const pending = useRef<number | null>(startPosition ?? resumeFrom(lesson));
+  const savedRef = useRef(onSaved);
+  savedRef.current = onSaved;
+  const why = useRef<SaveReason>("tick");
+  const sentOf = (p: VideoPlace): SentProgress => ({ lesson: lesson.idx, key: lesson.key, ...p });
+  const { keeper, elsewhere } = usePlace<VideoPlace>(`${base}:${course.id}:${lesson.key}`, {
+    same: (a, b) => Math.abs(a.position - b.position) < 1,
+    keep: (p, from) => savedRef.current(sentOf(p), { position: p.position, completed: p.completed, from }, null),
+    send: async (p, from) => {
+      const reason = why.current;
+      why.current = "tick";
+      const answer = await api.save<ProgressAnswer>(`/${base}/${course.id}/progress`, { ...sentOf(p), based_on: from });
+      savedRef.current(sentOf(p), answer, reason);
+      return { ...knownPlayed(answer), elsewhere: answer.elsewhere };
+    },
+  });
+  useEffect(() => {
+    keeper.open(knownPlayed(lesson.progress));
+  }, [keeper]); // eslint-disable-line react-hooks/exhaustive-deps
+  const latest = knownPlayed(lesson.progress);
+  useEffect(() => {
+    keeper.heard(latest);
+  }, [keeper, latest.stamp]); // eslint-disable-line react-hooks/exhaustive-deps
+  const jumped = useRef<number | null>(null); // where the player itself goes (the saved place): no move of the user
+  const jumpTo = (position: number) => {
+    const player = el.current!;
+    jumped.current = Math.min(position, Math.max((player.duration || 0) - 0.5, 0));
+    player.currentTime = jumped.current;
+  };
+  const goElsewhere = () => {
+    const there = keeper.goThere();
+    if (there && el.current) jumpTo(there.position);
+  };
   const prev = neighbour(course.lessons, lesson.idx, -1);
   const next = neighbour(course.lessons, lesson.idx, 1);
   const blocked = (can === "no" && !force) || failed;
@@ -111,7 +143,7 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
   const answer = (part: "watched" | "next", yes: boolean) => {
     if (!ended) return;
     const now = { ...ended, [part]: yes };
-    if (part === "watched" && yes) save(true, "completed");
+    if (part === "watched" && yes) note("now", "completed", true);
     if (part === "next" && yes && offer) {
       setEnded(null);
       onLesson(offer.idx, true);
@@ -120,19 +152,16 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
     setEnded(now.watched !== null && now.next !== null ? null : now);
   };
 
-  const body = useCallback((completed?: boolean): SentProgress => {
+  /** Notes where it plays: saved "now", "soon", or only on leaving ("leave"). */
+  const note = useCallback((when: "now" | "soon" | "leave", reason: SaveReason = "tick", completed?: boolean) => {
     const player = el.current;
-    const x = lessonRef.current;
-    const duration = player && Number.isFinite(player.duration) ? player.duration : undefined;
-    return { lesson: x.idx, key: x.key, position: player?.currentTime ?? 0, ...(duration ? { duration } : {}),
-             ...(completed !== undefined ? { completed } : {}) };
-  }, []);
-  const save = useCallback((completed?: boolean, reason: SaveReason = "tick") => {
-    if (!el.current) return;
-    lastSave.current = Date.now();
-    const sent = body(completed);
-    api.post<ProgressAnswer>(`/${base}/${course.id}/progress`, sent).then((answer) => onSaved(sent, answer, reason), () => undefined);
-  }, [course.id, body, onSaved, base]);
+    if (!player) return;
+    if (when === "now") lastSave.current = Date.now();
+    if (reason !== "tick") why.current = reason;
+    keeper.touch();
+    keeper.at({ position: player.currentTime, ...(player.duration && Number.isFinite(player.duration) ? { duration: player.duration } : {}),
+                ...(completed ? { completed } : {}) }, when);
+  }, [keeper]);
 
   // a new lesson: forget the "try anyway" and the error of the one before
   useEffect(() => {
@@ -169,30 +198,6 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
     store(SUBS_KEY, pref);
   };
 
-  // save when the tab hides or the page goes (the request outlives the page: keepalive). 0.90: runs again when the
-  // player appears ("Try anyway" on an MKV/AVI lesson): the element is taken when the effect runs, never in the cleanup
-  // (by then a lesson change has put the NEXT lesson's element into the ref)
-  useEffect(() => {
-    const player = el.current;
-    const mine = lesson; // this effect's lesson: when the lesson changes, its position is saved under ITS name
-    const hide = () => {
-      if (document.visibilityState === "hidden" && el.current && el.current.currentTime > 0) {
-        sendOnLeave(`/${base}/${course.id}/progress`, body());
-      }
-    };
-    document.addEventListener("visibilitychange", hide);
-    window.addEventListener("pagehide", hide);
-    return () => {
-      document.removeEventListener("visibilitychange", hide);
-      window.removeEventListener("pagehide", hide);
-      if (player && player.currentTime > 0 && !player.ended) {
-        const sent = { lesson: mine.idx, key: mine.key, position: player.currentTime };
-        sendOnLeave(`/${base}/${course.id}/progress`, sent);
-        onLeft?.(sent);
-      }
-    };
-  }, [course.id, body, lesson.idx, blocked, base]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const toggle = useCallback(() => {
     const player = el.current;
     if (!player) return;
@@ -206,9 +211,9 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
   }, []);
   const go = useCallback((idx: number | null, play = true) => {
     if (idx === null) return;
-    if (el.current && el.current.currentTime > 0) save(undefined, "lesson");
+    if (el.current && el.current.currentTime > 0) note("now", "lesson");
     onLesson(idx, play);
-  }, [onLesson, save]);
+  }, [onLesson, note]);
   const fullscreen = useCallback(() => {
     const player = el.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
     if (!player) return;
@@ -313,10 +318,9 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
             onLoadedMetadata={() => {
               const player = el.current!;
               player.playbackRate = speed;
-              if (pending.current) {
-                player.currentTime = Math.min(pending.current, Math.max((player.duration || 0) - 0.5, 0));
-                pending.current = null;
-              }
+              if (pending.current) jumpTo(pending.current);
+              pending.current = null;
+              keeper.reached();
             }}
             onPlay={() => {
               setPlaying(true);
@@ -324,14 +328,19 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
             }}
             onPause={() => {
               setPlaying(false);
-              if (el.current && !el.current.ended) save(undefined, "pause");
+              if (el.current && !el.current.ended) note("now", "pause");
             }}
             onTimeUpdate={() => {
-              if (el.current && !el.current.paused && Date.now() - lastSave.current > SAVE_EVERY_MS) save();
+              if (el.current && !el.current.paused) note(Date.now() - lastSave.current > SAVE_EVERY_MS ? "now" : "leave");
+            }}
+            onSeeking={() => {
+              const own = jumped.current;
+              jumped.current = null;
+              if (el.current?.paused && (own === null || Math.abs(el.current.currentTime - own) > 1)) note("soon");
             }}
             onEnded={() => {
               setPlaying(false);
-              save(undefined, "end"); // the end position only: watched is the user's answer on the card
+              note("now", "end"); // the end position only: watched is the user's answer on the card
               setEnded({ watched: lesson.progress?.completed ? true : null, next: offer ? null : false });
             }}
             onError={() => {
@@ -391,6 +400,10 @@ export default function VideoPlayer({ course, lesson, autoplay, startPosition, o
           <Maximize size={20} />
         </button>
       </div>
+      {elsewhere && (
+        <ElsewhereNote inPage onGo={goElsewhere} onStay={() => keeper.stay()}
+                       text={t("You watched on to {time} on another device", { time: clock(elsewhere.position) })} />
+      )}
       <div className="small muted video-hint">
         {lesson.duration_s ? `${clock(lesson.duration_s)} · ` : ""}
         {single

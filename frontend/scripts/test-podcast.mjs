@@ -57,7 +57,7 @@ console.log("podcast: all checks passed");
 
 // a saved position written into the cached podcast (only that episode changes)
 const cached = { id: 1, episodes: [ep(0), ep(1)] };
-const next = p.withProgress(cached, 1, 12.5, false, "2024-05-01T10:00:00Z");
+const next = p.withProgress(cached, 1, () => ({ position: 12.5, completed: false, updated_at: "2024-05-01T10:00:00Z" }));
 assert.equal(next.episodes[1].progress.position, 12.5);
 assert.equal(next.episodes[0], cached.episodes[0]);
 assert.equal(cached.episodes[1].progress, null);

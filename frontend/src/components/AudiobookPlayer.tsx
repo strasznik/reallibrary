@@ -3,7 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AudiobookDetail, AudioTrackInfo } from "../api";
 import * as audio from "../audioOffline";
 import { t } from "../i18n";
+import type { Known } from "../placeKeeper";
+import { usePlace } from "../usePlace";
 import { clock, cx } from "../util";
+import ElsewhereNote from "./ElsewhereNote";
 
 const SPEEDS = [0.75, 1, 1.1, 1.25, 1.5, 1.75, 2];
 const SPEED_KEY = "rl-audio-speed";
@@ -21,7 +24,7 @@ function readSpeed(): number {
 }
 
 /** what the player needs of an audiobook (a podcast's audio episode passes itself as a one-track book) */
-export type PlayerBook = Pick<AudiobookDetail, "id" | "title" | "author" | "cover_url" | "duration_s" | "progress"> & {
+export type PlayerBook = Pick<AudiobookDetail, "id" | "title" | "author" | "cover_url" | "duration_s"> & {
   tracks: AudioTrackInfo[];
 };
 
@@ -34,11 +37,15 @@ export interface PlayerChapter {
 /**
  * The built-in player: play/pause, back/forward 30 s, speed, previous/next track or chapter, a sleep
  * timer, a scrubber over the whole book, lock-screen controls (Media Session). Plays the copy stored in this browser
- * when there is one (no network needed), else streams the tracks. Remembers the position locally and on the server
- * (audioOffline.savePosition), every 15 s while playing and at every pause, track change and when the page goes.
+ * when there is one (no network needed), else streams the tracks. The position is saved every 15 s while playing, at
+ * every jump, pause and track change, and when the page goes or hides after it moved (placeKeeper.ts).
  */
-export default function AudiobookPlayer({ book, stored, chapters, seekTo, onSeekDone, start: startAt, onSave, onEnded }: {
+export default function AudiobookPlayer({ book, places, latest, stored, chapters, seekTo, onSeekDone }: {
   book: PlayerBook;
+  /** the place it starts at and where the next ones go; read once per item (audioOffline.audiobookPlaces) */
+  places: audio.AudioPlaces;
+  /** the place the server tells now (another device may have moved it) */
+  latest: Known<audio.AudioPlace> | null;
   /** this browser holds the whole audiobook */
   stored: boolean;
   chapters: PlayerChapter[];
@@ -46,19 +53,16 @@ export default function AudiobookPlayer({ book, stored, chapters, seekTo, onSeek
   seekTo: { at: number } | null;
   /** the chapter jump was done: the page forgets it, so a remount (e.g. after a download) never repeats it */
   onSeekDone?: () => void;
-  /** where to start (a podcast episode's saved position); default: the audiobook's position in this browser */
-  start?: { track: number; position: number };
-  /** where the position goes (a podcast episode's own progress); default: the audiobook's (audioOffline) */
-  onSave?: (track: number, position: number, completed?: boolean) => void;
-  /** the last track played to its end (after the position was saved) */
-  onEnded?: () => void;
 }) {
   const el = useRef<HTMLAudioElement>(null);
-  const start = useMemo(() => startAt ?? audio.startPosition(book as AudiobookDetail), [book]); // eslint-disable-line react-hooks/exhaustive-deps
-  const keep = useCallback((idx: number, position: number, completed?: boolean) => {
-    if (onSave) onSave(idx, position, completed);
-    else void audio.savePosition(book.id, idx, position, completed);
-  }, [onSave, book.id]);
+  const { start } = useMemo(() => places, [places.item]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { keeper, elsewhere } = usePlace<audio.AudioPlace>(places.item, { same: samePlace, keep: places.keep, send: places.send });
+  useEffect(() => {
+    keeper.open({ place: places.place, stamp: places.stamp });
+  }, [keeper]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (latest) keeper.heard(latest);
+  }, [keeper, latest?.stamp]); // eslint-disable-line react-hooks/exhaustive-deps
   const [track, setTrack] = useState(Math.min(start.track, Math.max(book.tracks.length - 1, 0)));
   const [time, setTime] = useState(start.position);
   const [playing, setPlaying] = useState(false);
@@ -73,18 +77,19 @@ export default function AudiobookPlayer({ book, stored, chapters, seekTo, onSeek
   const lastSave = useRef(0);
   const trackRef = useRef(track);
   trackRef.current = track;
-  const playingRef = useRef(false); // set by the element's own play/pause events, readable after it is gone
 
   const current = book.tracks[track];
   const total = book.duration_s || book.tracks.reduce((n, x) => n + x.duration_s, 0);
   const elapsed = (current?.start ?? 0) + time;
 
-  const save = useCallback((completed?: boolean) => {
+  /** Notes where it plays (`now`: saved at once, else on leaving). While a track loads its place is not known yet. */
+  const note = useCallback((now: boolean, completed?: boolean) => {
     const player = el.current;
-    if (!player || !book.tracks.length) return;
-    lastSave.current = Date.now();
-    keep(trackRef.current, player.currentTime || 0, completed);
-  }, [keep, book.tracks.length]);
+    if (!player || pendingSeek.current != null) return;
+    if (now) lastSave.current = Date.now();
+    keeper.touch();
+    keeper.at({ track: trackRef.current, position: player.currentTime, ...(completed ? { completed } : {}) }, now ? "now" : "leave");
+  }, [keeper]);
 
   // the track's source: the stored copy when this browser has it, else the server's stream
   useEffect(() => {
@@ -108,28 +113,7 @@ export default function AudiobookPlayer({ book, stored, chapters, seekTo, onSeek
     }
   }, [speed, src]);
 
-  // save when leaving the page or hiding the tab (a phone locking the screen). The element is taken while it is
-  // there: when the page goes, React clears `el` before this cleanup runs
-  useEffect(() => {
-    const player = el.current;
-    const hide = () => document.visibilityState === "hidden" && save();
-    document.addEventListener("visibilitychange", hide);
-    window.addEventListener("pagehide", hide);
-    return () => {
-      document.removeEventListener("visibilitychange", hide);
-      window.removeEventListener("pagehide", hide);
-      if (player && (playingRef.current || !player.paused) && book.tracks.length) {
-        playingRef.current = false;
-        keep(trackRef.current, player.currentTime || 0);
-      }
-    };
-  }, [save, keep, book.tracks.length]);
-
-  const seekBook = useCallback((at: number, play?: boolean) => {
-    const target = Math.max(0, Math.min(at, Math.max(total - 0.5, 0)));
-    let idx = book.tracks.findIndex((x, i) => target < x.start + x.duration_s || i === book.tracks.length - 1);
-    if (idx < 0) idx = 0;
-    const offset = Math.max(0, target - book.tracks[idx].start);
+  const jump = useCallback((idx: number, offset: number, play?: boolean) => {
     if (play !== undefined) autoplay.current = play;
     if (idx === trackRef.current && el.current && el.current.readyState > 0) {
       el.current.currentTime = offset;
@@ -141,7 +125,21 @@ export default function AudiobookPlayer({ book, stored, chapters, seekTo, onSeek
       setTime(offset);
       setTrack(idx);
     }
-  }, [book.tracks, total]);
+  }, []);
+  /** the user's jump, in seconds from the start of the book */
+  const seekBook = useCallback((at: number, play?: boolean) => {
+    const target = Math.max(0, Math.min(at, Math.max(total - 0.5, 0)));
+    let idx = book.tracks.findIndex((x, i) => target < x.start + x.duration_s || i === book.tracks.length - 1);
+    if (idx < 0) idx = 0;
+    const offset = Math.max(0, target - book.tracks[idx].start);
+    keeper.touch();
+    keeper.at({ track: idx, position: offset });
+    jump(idx, offset, play);
+  }, [book.tracks, total, jump, keeper]);
+  const goElsewhere = () => {
+    const there = keeper.goThere();
+    if (there) jump(Math.min(there.track, book.tracks.length - 1), there.position);
+  };
 
   useEffect(() => {
     if (!seekTo) return;
@@ -225,6 +223,7 @@ export default function AudiobookPlayer({ book, stored, chapters, seekTo, onSeek
             player.currentTime = Math.min(pendingSeek.current, Math.max((player.duration || 0) - 0.25, 0));
             pendingSeek.current = null;
           }
+          keeper.reached();
           if (autoplay.current) {
             autoplay.current = false;
             void player.play().catch(() => undefined);
@@ -234,24 +233,18 @@ export default function AudiobookPlayer({ book, stored, chapters, seekTo, onSeek
         onPlaying={() => {
           setLoading(false);
           setPlaying(true);
-          playingRef.current = true;
         }}
-        onPlay={() => {
-          setPlaying(true);
-          playingRef.current = true;
-        }}
+        onPlay={() => setPlaying(true)}
         onPause={() => {
           setPlaying(false);
-          playingRef.current = false;
-          save();
+          note(true);
         }}
         onTimeUpdate={() => {
           const player = el.current!;
           setTime(player.currentTime);
-          if (!player.paused && Date.now() - lastSave.current > SAVE_EVERY_MS) save();
+          if (!player.paused) note(Date.now() - lastSave.current > SAVE_EVERY_MS);
         }}
         onEnded={() => {
-          playingRef.current = false;
           const stopHere = sleep === END_OF_TRACK;
           if (stopHere) setSleep(0);
           if (track + 1 < book.tracks.length) {
@@ -260,11 +253,10 @@ export default function AudiobookPlayer({ book, stored, chapters, seekTo, onSeek
             pendingSeek.current = 0;
             setTime(0);
             setTrack(track + 1);
-            keep(track + 1, 0);
+            keeper.at({ track: track + 1, position: 0 }, "now");
           } else {
             setPlaying(false);
-            keep(track, el.current?.currentTime ?? 0, true);
-            onEnded?.();
+            note(true, true);
           }
         }}
         onError={() => setError(stored ? t("The stored copy cannot be played") : t("The track cannot be played"))}
@@ -337,6 +329,15 @@ export default function AudiobookPlayer({ book, stored, chapters, seekTo, onSeek
         </label>
       </div>
       {error && <div className="alert alert-error small">{error}</div>}
+      {elsewhere && (
+        <ElsewhereNote inPage onGo={goElsewhere} onStay={() => keeper.stay()}
+                       text={t("You listened on to {time} on another device", {
+                         time: clock((book.tracks[elsewhere.track]?.start ?? 0) + elsewhere.position),
+                       })} />
+      )}
     </div>
   );
 }
+
+/** two saves of one place: the seconds come back rounded, or a moment later */
+const samePlace = (a: audio.AudioPlace, b: audio.AudioPlace) => a.track === b.track && Math.abs(a.position - b.position) < 1;
