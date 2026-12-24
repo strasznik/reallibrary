@@ -1,9 +1,9 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBookTypes } from "../bookTypes";
 import { Circle, CircleCheck, Combine, Globe, Pencil, RefreshCw, Sparkles, SquareCheck, TextSearch, X } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { api, ApiError, type BookUniverse, type ComicSummary, type Library, type PublisherSummary, type SeriesSummary, type TitleSummary } from "../api";
+import { api, ApiError, type BookUniverse, type Library, type PublisherSummary, type SeriesSummary, type TitleSummary } from "../api";
 import { universePath } from "../bookUniverses";
 import { useUser } from "../App";
 import { useAiProvider } from "../components/AiProviderChooser";
@@ -18,14 +18,18 @@ import { VideoLibrary } from "../components/Videos";
 import { PodcastLibrary } from "../components/Podcasts";
 import { ArticleLibrary } from "../components/Articles";
 import { WatchLaterLibrary } from "../components/WatchLater";
-import { ComicCard, Empty, Grid, PublisherCard, SeriesCard, SimilarNote, TitleCard } from "../components/Cards";
+import { Empty, Grid, PublisherCard, SimilarNote } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
 import MagazinesToJoin from "../components/MagazinesToJoin";
 import SearchBox from "../components/SearchBox";
 import { useShelves } from "../components/Shelves";
+import { ComicTile, SeriesTile, TitleTile } from "../components/Tiles";
 import { useRun, useToast } from "../components/Toast";
+import { useCoverPages } from "../components/useCoverPages";
+import { useEndMark, usePortion } from "../components/usePortion";
 import { SHELF_STATUSES, STATUS_LABELS } from "../reading";
 import { createLatest } from "../latest";
+import { firstOf } from "../portions";
 import { cx, KIND_LABELS, LANGUAGES } from "../util";
 import { getLang, t, tn } from "../i18n";
 import { useCapability } from "../components/useCapability";
@@ -60,7 +64,7 @@ const COMIC_SORTS = [
   ["pages_desc", "Page count"],
 ] as const;
 
-const PAGE = 60;
+const PORTION = 200; // cards of series and titles drawn at a time
 
 // 0.37: filters the AI search fills (POST /search/ai), each shown as a chip the user can change or remove
 const AI_FILTERS = [
@@ -262,31 +266,12 @@ function ComicLibraryPage() {
 
   const comicQs = new URLSearchParams(filterQs);
   for (const [k] of AI_FILTERS) if (aiFilters[k]) comicQs.set(k, aiFilters[k]);
-  const comicsQuery = useInfiniteQuery({
-    queryKey: ["comics", comicQs.toString()],
-    queryFn: ({ pageParam }) =>
-      api.get<{ total: number; items: ComicSummary[]; similar?: boolean }>(`/comics?${comicQs}&offset=${pageParam}&limit=${PAGE}`),
-    initialPageParam: 0,
-    getNextPageParam: (last, pages) => {
-      const loaded = pages.reduce((n, p) => n + p.items.length, 0);
-      return loaded < last.total ? loaded : undefined;
-    },
-    enabled: view === "comics",
-  });
-
-  // infinite scroll
-  const sentinel = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = comicsQuery;
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || view !== "comics") return;
-    const io = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting && hasNextPage && !isFetchingNextPage) fetchNextPage();
-    }, { rootMargin: "800px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [view, hasNextPage, isFetchingNextPage, fetchNextPage]);
-
+  const covers = useCoverPages(comicQs.toString(), view === "comics");
+  const coversEnd = useEndMark(covers.hasMore, covers.grow, covers.shown);
+  // the series and titles come all at once (their number, "Select all"); their cards are drawn in portions
+  const cards = usePortion(view, PORTION);
+  const listLength = (view === "series" ? seriesQuery.data : view === "titles" ? titlesQuery.data : undefined)?.length ?? 0;
+  const listEnd = useEndMark(listLength > cards.shown, cards.grow, cards.shown);
 
   const rescan = async () => {
     if (await run(() => api.post("/jobs", { type: "scan", params: { library_id: libraryId } }))) toast(t("Scanning the library for changes…"));
@@ -341,8 +326,7 @@ function ComicLibraryPage() {
   const seriesParts: [string, SeriesSummary[]][] = title
     ? ([["Runs", sections.runs], ["Collection lines", sections.lines], ["Single books", sections.books]] as [string, SeriesSummary[]][]).filter(([, part]) => part.length)
     : [["", seriesQuery.data ?? []]];
-  const comics = comicsQuery.data?.pages.flatMap((p) => p.items) ?? [];
-  const total = comicsQuery.data?.pages[0]?.total;
+  const { items: comics, total } = covers;
   // 0.49: the selected series in the grid's order, as the Merge dialog names them
   const pickedSeries = view === "series" ? (seriesQuery.data ?? []).filter((s) => select.ids.has(s.id)) : [];
   // 0.61: the ticked series marked as read / unread; with the format filter on, only that format
@@ -549,7 +533,7 @@ function ComicLibraryPage() {
               <SquareCheck size={16} /> {select.active ? t("Done selecting") : t("Select")}
             </button>
             {select.active && (
-              <button className="btn btn-ghost" onClick={() => select.selectAll(comics.map((c) => c.id))}>
+              <button className="btn btn-ghost" onClick={async () => select.selectAll((await covers.upToDate()).map((c) => c.id))}>
                 {t("Select all (loaded)")}
               </button>
             )}
@@ -651,7 +635,7 @@ function ComicLibraryPage() {
 
       <SimilarNote on={view === "titles" ? titlesQuery.data?.[0]?.similar
         : view === "series" ? seriesQuery.data?.[0]?.similar
-        : view === "comics" ? comicsQuery.data?.pages[0]?.similar : false} />
+        : view === "comics" ? covers.similar : false} />
       {view === "titles" &&
         (titlesQuery.isLoading ? (
           <div className="page-loading" />
@@ -661,8 +645,8 @@ function ComicLibraryPage() {
           <Empty>{q ? t("No series match your search.") : t("No series yet.")}</Empty>
         ) : (
           <Grid>
-            {titlesQuery.data.map((x) => (
-              <TitleCard key={x.key} title={x} to={titleLink(x.key)} />
+            {titlesQuery.data.slice(0, cards.shown).map((x) => (
+              <TitleTile key={x.key} title={x} to={titleLink(x.key)} lang={getLang()} />
             ))}
           </Grid>
         ))}
@@ -676,23 +660,27 @@ function ComicLibraryPage() {
         ) : !seriesQuery.data?.length ? (
           <Empty>{q ? t("No series match your search.") : t("No series yet.")}</Empty>
         ) : (
-          seriesParts.map(([label, part]) => (
+          firstOf(seriesParts, cards.shown).map(([label, part], i) => (
             <Fragment key={label || "all"}>
-              {label && <h2 className="title-section">{t(label)} <span className="muted">({part.length})</span></h2>}
+              {label && <h2 className="title-section">{t(label)} <span className="muted">({seriesParts[i][1].length})</span></h2>}
               <Grid>
                 {part.map((s) => (
-                  <SeriesCard
+                  <SeriesTile
                     key={s.id}
                     series={s}
                     noWriters={library?.kind === "magazine"}
-                    select={select.active ? { selected: select.ids.has(s.id), onToggle: () => select.toggle(s.id) } : undefined}
-                    onLongPress={() => select.startWith(s.id)}
+                    selecting={select.active}
+                    picked={select.ids.has(s.id)}
+                    onToggle={select.toggle}
+                    onHold={select.startWith}
+                    lang={getLang()}
                   />
                 ))}
               </Grid>
             </Fragment>
           ))
         ))}
+      {listLength > 0 && <div ref={listEnd} style={{ height: 1 }} />}
       {view === "series" && select.active && (
         <div className="bulk-bar" role="toolbar" aria-label={t("Selected series")}>
           <span className="strong">{t("{n} selected", { n: pickedSeries.length })}</span>
@@ -742,25 +730,29 @@ function ComicLibraryPage() {
       {view === "comics" && (
         <>
           {total !== undefined && <div className="muted small mb">{tn(total, "{n} file", "{n} files")}</div>}
-          {comicsQuery.isLoading ? (
+          {covers.isLoading ? (
             <div className="page-loading" />
-          ) : comicsQuery.error && !comicsQuery.data ? (
-            <LoadError error={comicsQuery.error} onRetry={comicsQuery.refetch} busy={comicsQuery.isFetching} />
-          ) : comics.length === 0 ? (
-            <Empty>{t("Nothing found.")}</Empty>
+          ) : comics.length > 0 ? (
+            <div ref={covers.box}>
+              <Grid>
+                {comics.map((c) => (
+                  <ComicTile
+                    key={c.id}
+                    comic={c}
+                    selecting={select.active}
+                    picked={select.ids.has(c.id)}
+                    onToggle={select.toggle}
+                    onHold={user.is_admin || isBooks ? select.startWith : undefined}
+                    lang={getLang()}
+                  />
+                ))}
+              </Grid>
+            </div>
           ) : (
-            <Grid>
-              {comics.map((c) => (
-                <ComicCard
-                  key={c.id}
-                  comic={c}
-                  select={select.active ? { selected: select.ids.has(c.id), onToggle: () => select.toggle(c.id) } : undefined}
-                  onLongPress={user.is_admin || isBooks ? () => select.startWith(c.id) : undefined}
-                />
-              ))}
-            </Grid>
+            !covers.failed && <Empty>{t("Nothing found.")}</Empty>
           )}
-          <div ref={sentinel} style={{ height: 1 }} />
+          {covers.failed && <LoadError error={covers.failed.error} onRetry={covers.failed.refetch} busy={covers.failed.isFetching} />}
+          <div ref={coversEnd} style={{ height: 1 }} />
           {select.active && <BulkBar ids={select.ids} onDone={select.stop} shelves={isBooks} books={isBooks} hides={library?.capabilities?.mode === "in_place"}
                                       toDump={!!library && canGoBackToDump({ is_dump: library.is_dump, library_kind: library.kind }, (library.capabilities ?? MANAGED).can_move_files)} />}
         </>
