@@ -39,6 +39,9 @@ def _schema():
 
     scanner.COPY_QUIET_SECONDS = 0  # the same for scans: a file written by the test is complete (0 bytes still waits)
     jobs.LOCKED_RETRY_DELAYS = (0, 0)
+    from app.services import item_search
+
+    item_search.INLINE = 10 ** 9  # the search index is read at once whatever other tests left in the library
 
 
 @pytest.fixture(autouse=True)

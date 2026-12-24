@@ -101,5 +101,6 @@ def test_a_pass_over_the_whole_library_leaves_the_long_texts(shelf, whole_librar
         with session_scope() as db:
             db.execute(delete(TagSuggestion).where(TagSuggestion.tag_name == "Lamplight"))
             db.execute(delete(Tag).where(Tag.name == "Lamplight"))
-    whole = [q for q in asked if "duplicate_members" not in q]  # the copies found before are a handful of items
+    # the copies found before and the files of one book are a handful of items
+    whole = [q for q in asked if "duplicate_members" not in q and "comics.book_id = ?" not in q]
     assert any("comics.series_id" in q for q in whole) and not [q for q in whole if "pages_json" in q]

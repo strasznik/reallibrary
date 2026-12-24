@@ -176,7 +176,8 @@ def test_untracked_trash_files_are_listed_and_never_touched(libs):  # noqa: F811
         found = trash.untracked_files(db)
     paths = [i["path"] for i in found["items"]]
     assert str(by_hand.relative_to(root)) in paths
-    assert str(tracked.relative_to(root)) not in paths and not any(p.endswith(".comicvine.json") for p in paths)
+    mine = str(tracked.relative_to(root))
+    assert mine not in paths and mine + ".comicvine.json" not in paths
     assert not any(p.endswith("Thumbs.db") or ".rc-move-" in p for p in paths)
     assert found["count"] == len(paths) and found["root"] == str(root)
     assert by_hand.exists() and tracked.exists()

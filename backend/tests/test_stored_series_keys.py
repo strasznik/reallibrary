@@ -176,7 +176,8 @@ def test_a_magazine_kept_apart_and_the_answers_about_creative_runs_stay(lib):
             creative_runs.pair_key(lib, OLD, 2011, 2014, "a writer"): no,
             creative_runs.pair_key(lib, "plain", 2011, 2014, "a writer"): yes,
             creative_runs.pair_key(lib, "plain", 2014, 2018, "m osiecki"): no})
-        comic = db.scalar(select(Comic).join(Series, Comic.series_id == Series.id).where(Series.key == "plain"))
+        comic = db.scalar(select(Comic).join(Series, Comic.series_id == Series.id).where(
+            Series.key == "plain", Series.library_id == lib))
         comic.creators_json = json.dumps({"writer": ["Marek Łosiecki", "Ann Writer"]})
         sid = s.id
     _migrate()
