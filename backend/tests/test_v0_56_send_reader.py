@@ -312,7 +312,16 @@ def test_send_to_kindle_api_and_size_limit(libs, smtp, monkeypatch):  # noqa: F8
             db.commit()
         r = client.post(f"/api/comics/{book_id}/send/kindle", headers=H)
         assert r.status_code == 413 and "at most 1 MB" in r.json()["detail"]
-        assert client.get(f"/api/comics/{book_id}/send-info").json()["kindle"]["too_big"] is True
+        kindle = client.get(f"/api/comics/{book_id}/send-info").json()["kindle"]
+        assert kindle["too_big"] is True and kindle["max_mb"] == 1
+        # the limit is about the e-mail, in which a file takes a third more
+        with session_scope() as db:
+            db.get(Comic, book_id).file_size = 800_000
+        kindle = client.get(f"/api/comics/{book_id}/send-info").json()["kindle"]
+        assert kindle["too_big"] is True and kindle["size"] == 800_000 and kindle["mailed"] > 1024 * 1024
+        with session_scope() as db:
+            db.get(Comic, book_id).file_size = 760_000
+        assert client.get(f"/api/comics/{book_id}/send-info").json()["kindle"]["ok"] is True
     # and in the job (the file may have grown since)
     with session_scope() as db:
         path = Path(db.get(Comic, book_id).path)
@@ -320,6 +329,19 @@ def test_send_to_kindle_api_and_size_limit(libs, smtp, monkeypatch):  # noqa: F8
     path.write_bytes(big)
     with pytest.raises(send_reader.SendError, match="at most 1 MB"):
         jobs.HANDLERS["send_to_kindle"](Ctx(), {"comic_id": book_id, "user_id": uid})
+
+
+@pytest.mark.parametrize("size", [1, 56, 57, 58, 1000, 100_001])
+def test_the_size_of_a_file_in_an_e_mail(size):
+    encoded = len(base64.encodebytes(b"x" * size).replace(b"\n", b"\r\n"))
+    assert 0 <= encoded - send_reader._mailed(size) <= 6  # the last line
+
+
+def test_a_title_with_a_line_break_is_sent(smtp):
+    with session_scope() as db:
+        cfg = send_reader.smtp_settings(db)
+    send_reader.send_mail(cfg, "reader@example.org", "A Title\nIn Two\r\n Lines", "body")
+    assert email.message_from_bytes(smtp.messages[-1][1], policy=policy.default)["Subject"] == "A Title In Two Lines"
 
 
 def test_kindle_takes_epub_then_pdf_and_says_why_not(libs):  # noqa: F811
@@ -432,11 +454,17 @@ def test_conversion_cache_prunes_old_and_oversized(monkeypatch, tmp_path):
     leftover = root / ".rc-999003-1-1.kepub.epub"
     leftover.write_bytes(b"z")
     os.utime(leftover, (stale, stale))
+    cut_off, running = root / ".rc-convert-999004", root / ".rc-convert-999005"
+    for folder in (cut_off, running):
+        folder.mkdir()
+        (folder / "book.epub").write_bytes(b"w")
+    os.utime(cut_off, (stale, stale))
     outside = root.parent / "keep-me.txt"
     outside.write_text("not ours")
     monkeypatch.setattr(send_reader, "CACHE_MAX_BYTES", 250)
     send_reader.prune()
-    assert not old.exists() and not leftover.exists()
+    assert not old.exists() and not leftover.exists() and not cut_off.exists()
+    assert (running / "book.epub").exists()  # a conversion of today
     assert not fresh[0].exists() and fresh[1].exists() and fresh[2].exists()  # the oldest went first
     assert outside.exists()
 

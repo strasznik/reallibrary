@@ -9,6 +9,8 @@ export interface KindleInfo {
   too_big?: boolean;
   ext?: string;
   size?: number;
+  /** the file's size inside an e-mail, what the limit is about */
+  mailed?: number;
   convert?: string | null;
   max_mb?: number;
 }
@@ -121,8 +123,9 @@ export function kindleState(info: KindleInfo | undefined, t: T): { enabled: bool
   if (info.too_big && info.size != null)
     return {
       enabled: false,
-      hint: t("The file is {size} MB; e-mail delivery takes at most {max} MB. Copy it over USB or use Amazon's Send to Kindle website.", {
+      hint: t("The file is {size} MB, {mailed} MB in an e-mail; an e-mail may have at most {max} MB. Copy it over USB or use Amazon's Send to Kindle website.", {
         size: megabytes(info.size),
+        mailed: megabytes(info.mailed ?? info.size),
         max: info.max_mb ?? "?",
       }),
     };

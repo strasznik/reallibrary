@@ -7,8 +7,8 @@ goes), and for e-mail "a total size of 50 MB or less" and up to 25 attachments. 
 PDF (another format of the same book counts); a MOBI/AZW3/FB2-only book is converted to EPUB first, only when
 calibre's ``ebook-convert`` is installed (it is not in the image: ~800 MB). The mail is sent through the SMTP server
 the admin set up (setting ``send_smtp``, its own endpoints; the password never leaves the server); ``max_mb``
-(default 25: what common mail servers accept, Amazon's 50 at most) is checked before the job is queued and again
-before the mail goes.
+(default 25: what common mail servers accept, Amazon's 50 at most) is the size of the whole e-mail, a third more than the
+file; it is checked before the job is queued and again before the mail goes.
 
 Kobo: no e-mail delivery. "Download for Kobo" converts the EPUB to KEPUB (Kobo's own reader: page numbers,
 statistics) with kepubify (a static binary pinned in the Dockerfile); without it the plain EPUB is offered. A Kobo
@@ -265,6 +265,9 @@ def prune(now: float | None = None) -> int:
         except OSError:
             continue
         if not path.is_file():
+            if path.name.startswith(".rc-convert-") and st.st_mtime < now - 86400 and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)  # the work folder of a conversion that was cut off
+                removed += 1
             continue
         if path.name.startswith(".rc-") and st.st_mtime < now - 86400 or \
                 not path.name.startswith(".rc-") and st.st_atime < now - CACHE_DAYS * 86400 and st.st_mtime < now - CACHE_DAYS * 86400:
@@ -394,7 +397,7 @@ def send_mail(cfg: dict, to: str, subject: str, body: str, attachment: Path | No
     msg = EmailMessage()
     msg["From"] = formataddr(("RealLibrary", cfg["from_addr"]))
     msg["To"] = to
-    msg["Subject"] = subject
+    msg["Subject"] = " ".join(subject.split())  # a header is one line, a title may hold a line break
     msg["Message-ID"] = make_msgid(domain=cfg["from_addr"].split("@", 1)[1])
     msg.set_content(body)
     if attachment is not None:
@@ -440,16 +443,23 @@ def kindle_check(db: Session, comic: Comic, user: User) -> dict:
         return {"ok": False, "reason": plan["reason"]}
     file: Comic = plan["file"]
     limit = int(cfg.get("max_mb") or DEFAULT_SMTP["max_mb"])
-    if not plan["convert"] and file.file_size > limit * 1024 * 1024:
+    if not plan["convert"] and _mailed(file.file_size) > limit * 1024 * 1024:
         return {"ok": False, "reason": too_big(file.file_size, limit), "too_big": True,
-                "ext": file.file_ext, "size": file.file_size}
+                "ext": file.file_ext, "size": file.file_size, "mailed": _mailed(file.file_size),
+                "max_mb": limit}
     return {"ok": True, "ext": ".epub" if plan["convert"] else file.file_ext, "size": file.file_size,
             "convert": plan["convert"], "max_mb": limit}
 
 
+def _mailed(size: int) -> int:
+    """The size of a file in an e-mail, where three bytes are written as four characters in lines of 76 and a line
+    break of two: what a mail server compares with its limit."""
+    return size * 4 // 3 * 78 // 76
+
+
 def too_big(size: int, limit_mb: int) -> str:
-    """"<reason>: <numbers>" (the UI translates the part before ": ")."""
-    return f"Too big for e-mail delivery: {size / 1024 / 1024:.1f} MB, at most {limit_mb} MB"
+    """"<reason>: <numbers>" (the UI translates the part before ": "); the sizes are those of the e-mail."""
+    return f"Too big for e-mail delivery: {_mailed(size) / 1024 / 1024:.1f} MB, at most {limit_mb} MB"
 
 
 def kobo_check(db: Session, comic: Comic) -> dict:
@@ -492,7 +502,7 @@ def _send_article(db: Session, ctx, params: dict) -> str:
     path = articles.epub_for(db, a)
     size = path.stat().st_size
     limit = int(cfg.get("max_mb") or DEFAULT_SMTP["max_mb"])
-    if size > limit * 1024 * 1024:
+    if _mailed(size) > limit * 1024 * 1024:
         raise SendError(too_big(size, limit))
     ctx.update(progress=1, message="Sending the e-mail")
     send_mail(cfg, address, a.title, f"{a.title}\n\nSent from RealLibrary.\n", path, a.epub_name or "article.epub",
@@ -535,7 +545,7 @@ def run_send_kindle(db: Session, ctx, params: dict) -> str:
         iostats.record("file_read", read=file.file_size)
     size = path.stat().st_size
     limit = int(cfg.get("max_mb") or DEFAULT_SMTP["max_mb"])
-    if size > limit * 1024 * 1024:
+    if _mailed(size) > limit * 1024 * 1024:
         raise SendError(too_big(size, limit))
     ctx.update(progress=2, message="Sending the e-mail")
     title = comic.title or comic.series_name or file.file_name
