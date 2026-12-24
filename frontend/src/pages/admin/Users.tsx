@@ -187,7 +187,12 @@ function Users() {
       {removing && (
         <Confirm
           title={t("Delete account {name}?", { name: removing.username })}
-          text={t("The account and its reading progress will be deleted.")}
+          text={
+            <>
+              <p>{t("What goes, for good: how far this account read, listened and watched, its statuses, goals and reading history, its shelves, favourites and queue, its highlights and the notes on them, its saved views, and the keys of its devices and AI clients with what those devices sent.")}</p>
+              <p>{t("What stays: the whole collection, also the articles and videos this account saved, and the notes in “My notes”.")}</p>
+            </>
+          }
           confirmLabel="Delete"
           danger
           onConfirm={() => run(() => api.del(`/admin/users/${removing.id}`), t("Deleted"))}

@@ -506,8 +506,6 @@ export const pl: Record<string, string> = {
   "Library added — scanning": "Dodano bibliotekę — skanuję",
   Trash: "Kosz",
   "Remove library “{name}”?": "Usunąć bibliotekę „{name}”?",
-  "The library disappears from the app together with reading progress of its comics. Files on disk are NOT deleted.":
-    "Biblioteka zniknie z aplikacji razem z postępem czytania jej komiksów. Pliki na dysku NIE są usuwane.",
   "Remove from app": "Usuń z aplikacji",
   "Manga: right-to-left reading": "Manga: czytanie od prawej do lewej",
   "folder does not exist": "folder nie istnieje",
@@ -607,7 +605,6 @@ export const pl: Record<string, string> = {
   "Set password": "Ustaw hasło",
   "New password for {name}": "Nowe hasło dla {name}",
   "Delete account {name}?": "Usunąć konto {name}?",
-  "The account and its reading progress will be deleted.": "Konto i jego postęp czytania zostaną usunięte.",
   "Job queued": "Dodano zadanie do kolejki",
   "Job history": "Historia zadań",
   Job: "Zadanie",
@@ -6962,4 +6959,9 @@ export const pl: Record<string, string> = {
   "The backup was not restored.": "Kopia zapasowa nie została odtworzona.",
   // the jobs dock (components/JobsDock.tsx)
   "and {n} more waiting": "i {n} więcej w kolejce",
+  // what goes with a deleted account and a removed library
+  "What goes, for good: how far this account read, listened and watched, its statuses, goals and reading history, its shelves, favourites and queue, its highlights and the notes on them, its saved views, and the keys of its devices and AI clients with what those devices sent.": "Co zniknie, na zawsze: miejsca tego konta w czytaniu, słuchaniu i oglądaniu, statusy, cele i historia czytania, półki, ulubione i kolejka, zakreślenia razem z notatkami do nich, zapisane widoki oraz klucze jego urządzeń i klientów AI razem z tym, co te urządzenia przysłały.",
+  "What stays: the whole collection, also the articles and videos this account saved, and the notes in “My notes”.": "Co zostaje: cała kolekcja, także artykuły i filmy zapisane z tego konta, oraz notatki z „Moje notatki”.",
+  "What goes, for every user: everything this library shows, with how far it was read, listened to and watched, the statuses, the places on shelves, in favourites and in the queue, the variant covers (the images stay on disk, but a library added again does not show them) and the corrections that are not written in the files.": "Co zniknie, dla wszystkich użytkowników: wszystko, co ta biblioteka pokazuje, razem z postępem czytania, słuchania i oglądania, statusami, miejscami na półkach, w ulubionych i w kolejce, okładkami wariantowymi (obrazki zostają na dysku, ale po ponownym dodaniu biblioteki nie będą widoczne) i poprawkami, których nie ma w plikach.",
+  "What stays: files on disk are NOT deleted. Your notes return to their items when you add the folder again. The year's goal and the reading statistics keep what was read, and imported highlights stay.": "Co zostaje: pliki na dysku NIE są usuwane. Notatki wracają do swoich pozycji, gdy dodasz ten folder jeszcze raz. Cel roku i statystyki czytania zachowują to, co przeczytane, a zaimportowane zakreślenia zostają.",
 };

@@ -239,7 +239,12 @@ function Libraries() {
       {removing && (
         <Confirm
           title={t("Remove library “{name}”?", { name: removing.name })}
-          text={t("The library disappears from the app together with reading progress of its comics. Files on disk are NOT deleted.")}
+          text={
+            <>
+              <p>{t("What goes, for every user: everything this library shows, with how far it was read, listened to and watched, the statuses, the places on shelves, in favourites and in the queue, the variant covers (the images stay on disk, but a library added again does not show them) and the corrections that are not written in the files.")}</p>
+              <p>{t("What stays: files on disk are NOT deleted. Your notes return to their items when you add the folder again. The year's goal and the reading statistics keep what was read, and imported highlights stay.")}</p>
+            </>
+          }
           confirmLabel="Remove from app"
           danger
           onConfirm={() => run(() => api.del(`/admin/libraries/${removing.id}`), t("Removed"))}
