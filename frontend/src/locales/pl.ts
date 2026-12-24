@@ -370,6 +370,15 @@ export const pl: Record<string, string> = {
   "The end": "Koniec",
   "Next in the series": "Następny w serii",
   "This is the last item in the series.": "To ostatnia pozycja w tej serii.",
+  "Finding the place where you stopped…": "Szukam miejsca, w którym przerwano czytanie…",
+  // read, listened to or watched on another device while the page was open (components/ElsewhereNote.tsx)
+  "You read on to page {n} on another device": "Na innym urządzeniu czytasz już stronę {n}",
+  "You read on to chapter {n} on another device": "Na innym urządzeniu czytasz już rozdział {n}",
+  "You read on to {p}% on another device": "Na innym urządzeniu przeczytano już {p}%",
+  "You listened on to {time} on another device": "Na innym urządzeniu odsłuchano już do {time}",
+  "You watched on to {time} on another device": "Na innym urządzeniu obejrzano już do {time}",
+  "Go there": "Przejdź tam",
+  "Stay here": "Zostań tutaj",
   Stay: "Zostań",
   "Go to series": "Do serii",
 

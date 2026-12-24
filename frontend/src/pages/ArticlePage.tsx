@@ -10,16 +10,19 @@ import { api, ApiError, articleApi, serverText, type ArticleDetail } from "../ap
 import { useUser } from "../App";
 import { siteOf } from "../articleBookmarklet";
 import { LoadFailed } from "../components/Cards";
+import ElsewhereNote from "../components/ElsewhereNote";
 import Modal, { Confirm, TrashNote } from "../components/Modal";
 import { OwnPanel } from "../components/OwnNotes";
 import { useRun, useToast } from "../components/Toast";
 import { t, tn } from "../i18n";
+import { resumes } from "../placeKeeper";
 import { kindleState, type ReaderJob } from "../sendToReader";
+import { usePlace, type OpenPlace } from "../usePlace";
+import { UserScroll, watchUserScroll } from "../userScroll";
 import { fileDate } from "../util";
 
-/** progress is sent at most this often, and only when it moved on by STEP */
+/** the place is saved this long after the scrolling came to rest */
 const SAVE_MS = 2500;
-const STEP = 0.05;
 const FINISHED = 0.98;
 
 export default function ArticlePage() {
@@ -30,8 +33,9 @@ export default function ArticlePage() {
   const navigate = useNavigate();
   const toast = useToast();
   const run = useRun();
-  const { data: a, isLoading, error } = useQuery({
+  const { data: a, isLoading, error, isFetchedAfterMount } = useQuery({
     queryKey: ["article", articleId],
+    staleTime: 0, // the text opens at the newest place: it waits for this answer, not for one cached earlier
     queryFn: () => articleApi.get(articleId),
     enabled: articleId > 0,
   });
@@ -48,7 +52,11 @@ export default function ArticlePage() {
     void qc.invalidateQueries({ queryKey: ["articles"] });
   };
 
-  useReadingProgress(a, !!content.data, refresh);
+  const { keeper, elsewhere } = useReadingProgress(articleId, a, !!content.data && isFetchedAfterMount, refresh);
+  const goElsewhere = () => {
+    const there = keeper.goThere();
+    if (there) scrollToShare(there.share);
+  };
 
   if (isLoading) return <div className="page-loading" />;
   if (!a) return <div className="page"><LoadFailed error={error} /></div>;
@@ -57,7 +65,7 @@ export default function ArticlePage() {
 
   const setRead = (read: boolean) =>
     run(async () => {
-      await articleApi.setState(a.id, { read });
+      await articleApi.setRead(a.id, read);
       refresh();
     }, read ? t("Marked as read") : t("Marked as unread"));
 
@@ -150,6 +158,12 @@ export default function ArticlePage() {
           dangerouslySetInnerHTML={{ __html: content.data?.html ?? "" }}
         />
       )}
+      {elsewhere && (
+        <div className="article-elsewhere">
+          <ElsewhereNote text={t("You read on to {p}% on another device", { p: Math.round(elsewhere.share * 100) })}
+                         onGo={goElsewhere} onStay={() => keeper.stay()} />
+        </div>
+      )}
       {(a.images_skipped > 0 || remote > 0) && (
         <div className="small muted article-notes">
           {a.images_skipped > 0 && <p>{tn(a.images_skipped, "{n} picture was left out (too big, too many or not a picture).", "{n} pictures were left out (too big, too many or not pictures).")}</p>}
@@ -183,55 +197,74 @@ export default function ArticlePage() {
   );
 }
 
-/** How far the reader scrolled through the text, sent now and then (never backwards); the end marks it read. The
- *  first time an unfinished article opens, it scrolls back to where the reader stopped. */
-function useReadingProgress(a: ArticleDetail | undefined, ready: boolean, onRead: () => void) {
-  const sent = useRef<number>(0);
-  const restored = useRef<number | null>(null);
-  const id = a?.id ?? 0;
-  const startAt = a && !a.read ? a.percentage ?? 0 : 0;
-  const wasRead = !!a?.read;
+interface SharePlace {
+  /** how much of the text was on the screen or above it (0..1) */
+  share: number;
+  completed?: boolean;
+}
+
+const textOf = () => document.querySelector<HTMLElement>(".article-body");
+
+function shownShare(): number {
+  const body = textOf();
+  if (!body || body.offsetHeight <= 0) return 0;
+  const r = body.getBoundingClientRect();
+  return Math.round(Math.max(0, Math.min(1, (window.innerHeight - r.top) / r.height)) * 1000) / 1000;
+}
+
+function scrollToShare(share: number) {
+  const body = textOf();
+  if (!body) return;
+  const top = body.getBoundingClientRect().top + window.scrollY;
+  window.scrollTo({ top: top + body.offsetHeight * share - window.innerHeight * 0.8 });
+}
+
+/** the article's saved place; one only marked as read has none */
+const knownShare = (a: Pick<ArticleDetail, "percentage" | "place_at" | "from">) =>
+  ({ place: a.percentage ? { share: a.percentage } : null, stamp: a.from ?? a.place_at ?? "" });
+
+/** How far the user scrolled through the text (never backwards), saved when the scrolling rests and on leaving
+ *  (placeKeeper.ts); the end marks it read. The article opens where the reader stopped. */
+function useReadingProgress(id: number, a: ArticleDetail | undefined, ready: boolean, onRead: () => void): OpenPlace<SharePlace> {
+  const qc = useQueryClient();
+  const read = useRef(onRead);
+  read.current = onRead;
+  const furthest = useRef(0);
+  const patch = (values: Partial<ArticleDetail>) =>
+    qc.setQueryData<ArticleDetail>(["article", id], (d) => d && { ...d, ...values });
+  const place = usePlace<SharePlace>(`article:${id}`, {
+    same: (x, y) => Math.abs(x.share - y.share) < 0.001,
+    delayMs: SAVE_MS,
+    keep: ({ share }, from) => patch({ percentage: share, from }),
+    send: async ({ share }, from) => {
+      const answer = await articleApi.savePlace(id, { percentage: share, based_on: from });
+      patch({ percentage: answer.percentage, place_at: answer.place_at, again: answer.again, from: undefined });
+      if (answer.read && share >= FINISHED) read.current();
+      return { ...knownShare(answer), elsewhere: answer.elsewhere };
+    },
+  });
+  const { keeper } = place;
   useEffect(() => {
-    if (!id || !ready) return;
-    sent.current = Math.max(sent.current, startAt);
-    if (restored.current !== id) {
-      restored.current = id;
-      const body = document.querySelector<HTMLElement>(".article-body");
-      if (body && startAt > 0.02 && startAt < FINISHED) {
-        const top = body.getBoundingClientRect().top + window.scrollY;
-        window.scrollTo({ top: top + body.offsetHeight * startAt - window.innerHeight * 0.8 });
-      }
-    }
-    let timer: number | null = null;
-    let finished = wasRead;
-    const measure = () => {
-      const body = document.querySelector<HTMLElement>(".article-body");
-      if (!body || body.offsetHeight <= 0) return 0;
-      const r = body.getBoundingClientRect();
-      return Math.max(0, Math.min(1, (window.innerHeight - r.top) / r.height));
-    };
-    const send = () => {
-      timer = null;
-      const share = measure();
-      if (share < sent.current + STEP && !(share >= FINISHED && !finished)) return;
-      sent.current = share;
-      void articleApi.setState(id, { percentage: Math.round(share * 1000) / 1000 }).then(() => {
-        if (share >= FINISHED && !finished) {
-          finished = true;
-          onRead();
-        }
-      }).catch(() => undefined); // offline or gone: the next scroll tries again
-    };
-    const onScroll = () => {
-      if (timer === null) timer = window.setTimeout(send, SAVE_MS);
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      if (timer !== null) window.clearTimeout(timer);
-    };
-    // onRead only refreshes queries; the effect follows the article and its text
-  }, [id, ready]);
+    if (!a || !ready) return;
+    const start = resumes(a.percentage ? { completed: a.read, again: a.again, from: a.from } : null, a.percentage ?? 0) ? a.percentage! : 0;
+    keeper.open(knownShare(a));
+    furthest.current = start;
+    if (start > 0.02 && start < FINISHED) scrollToShare(start);
+    keeper.reached();
+    return watchUserScroll(window, new UserScroll(), () => {
+      const share = shownShare();
+      if (share <= furthest.current) return;
+      furthest.current = share;
+      keeper.touch();
+      keeper.at(share >= FINISHED ? { share, completed: true } : { share });
+    });
+    // the article opens once, when its text is there
+  }, [id, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  const latest = a ? knownShare(a) : null;
+  useEffect(() => {
+    if (latest) keeper.heard(latest);
+  }, [keeper, latest?.stamp]); // eslint-disable-line react-hooks/exhaustive-deps
+  return place;
 }
 
 function RenameDialog({ article, onClose, onDone }: { article: ArticleDetail; onClose: () => void; onDone: () => void }) {
