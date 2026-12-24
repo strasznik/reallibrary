@@ -65,6 +65,20 @@ def locked(entity: str, row, names) -> list[str]:
     return sorted(n for n in names if held & {n, LOCKED_AS.get(n, n)})
 
 
+def locks(row) -> set[str]:
+    """The names in the row's list of locked fields (a series has none)."""
+    return set(json.loads(getattr(row, "locked_fields_json", None) or "[]"))
+
+
+def keep_only(row, held: set[str]) -> None:
+    """Taking a correction back decides nothing about the old value: a lock set on the way goes again, only those in
+    ``held`` stay. The book names tool sets one (``book_titles.undo``); the automatic renames leave such a book alone
+    without it (``book_titles.declined``)."""
+    now = locks(row)
+    if now - held:
+        row.locked_fields_json = json.dumps(sorted(now & held))
+
+
 def _series_held(series: Series) -> set[str]:
     from . import series_rules
 
