@@ -5,6 +5,7 @@ list / detail / stream / subtitles API, watched states per user, the trash, the 
 ``watch.json``, cookies kept private, the AI summary over the whole transcript (map-reduce). Every video, id and
 channel here is invented; nothing touches the network."""
 
+import errno
 import io
 import json
 import os
@@ -20,7 +21,7 @@ from sqlalchemy import select
 from app import jobs, settings_store
 from app.db import session_scope
 from app.models import KIND_WATCH, Job, Library, TrashItem, User, WatchState, WatchVideo
-from app.services import trash
+from app.services import library_disk, trash
 from app.services import video_youtube as vy
 from app.services import watch_later as wl
 from tests.test_duplicates_bulk import _client
@@ -638,6 +639,44 @@ def test_summary_map_reduce_covers_every_part(lib, fake, monkeypatch):
     assert md.text.startswith("# How Tide Clocks Work") and "All of it." in md.text
     assert admin.get("/api/watch-later-prompt", headers=H).json()["prompt"] == "My own prompt"
     assert _user().post(f"/api/watch-later/{got['id']}/summary", json={"prompt": "x"}, headers=H).status_code == 403
+
+
+def test_a_summary_is_kept_when_the_folder_cannot_be_written_to(lib, fake, monkeypatch):
+    """The AI was paid for its answer; the file next to the video is the copy."""
+    from app.services import ai, atomic
+
+    got = _save(_admin())
+    _run(got["id"])
+    monkeypatch.setattr(ai, "_ask", lambda *_a, **_kw: {"summary": "## Overview\nAll of it."})
+    monkeypatch.setattr(settings_store, "provider_chain", lambda db, p=None, lang="en": [{"ai_provider": "anthropic"}])
+    monkeypatch.setattr(atomic, "write_bytes", _no_space)
+    with session_scope() as db:
+        assert wl.run_summary(db, Ctx(), {"watch_id": got["id"]}) == "Summary: How Tide Clocks Work"
+    with session_scope() as db:
+        v = db.get(WatchVideo, got["id"])
+        assert v.summary_md == "## Overview\nAll of it." and not (Path(v.path) / "summary.md").exists()
+
+
+def _no_space(*_a, **_kw):
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_a_disk_that_is_away_is_named(lib, fake):
+    """It was "no subtitles to summarise", and for a download "see the log"."""
+    got = _save(_admin())
+    _run(got["id"])
+    other = _save(_admin(), f"https://youtu.be/{VID2}")
+    disk = lib.rename(lib.with_name(lib.name + " (disk)"))
+    try:
+        with session_scope() as db, pytest.raises(jobs.JobRefused, match="disk of this library is not there"):
+            wl.run_summary(db, Ctx(), {"watch_id": got["id"]})
+        with pytest.raises(jobs.JobRefused, match="disk of this library is not there"):
+            _run(other["id"])
+        with session_scope() as db:
+            v = db.get(WatchVideo, other["id"])
+            assert (v.status, v.error) == ("failed", library_disk.REASON)
+    finally:
+        disk.rename(lib)
 
 
 def test_job_rules():
