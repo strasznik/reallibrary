@@ -504,6 +504,9 @@ def reproposal_ids(db: Session, comic_ids, *, changed: bool = False) -> list[int
         from .dump_book_folders import folder_mates
 
         out |= folder_mates(db, dump, paths)
+        from .book_titles import cycle_mates
+
+        out |= cycle_mates(db, dump, ids)
     out -= set(ids)
     if changed:  # the changed Dump files themselves (a file copied over keeps its row and its old proposal)
         for chunk in _chunks(ids):
@@ -925,8 +928,11 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     from .magazines import propose as propose_magazine
 
     propose_magazine(db, item, comic, auto)  # Dump/Magazines, or a name that looks like an issue
+    from .book_titles import propose_cycle
     from .dump_book_folders import propose_folder_cycle
 
+    if target is not None and target.kind == KIND_BOOK:
+        propose_cycle(db, comic, auto, edited)  # "Valdor 1. ..." read before its cycle's other volumes
     # a Dump book in a folder of its own: the folder's name as its cycle (none better)
     propose_folder_cycle(db, item, comic, auto, edited)
     for key, value in auto.items():
