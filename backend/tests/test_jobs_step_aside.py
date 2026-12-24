@@ -1,0 +1,160 @@
+"""Long background jobs that ask ComicVine or the AI, or read unreadable files again, step aside between two items for a
+more urgent job, for "Pause background work" and for a stop of the app: every item is done once, the result counts all
+of them. They kept the lane until their last item before. Made-up names only."""
+
+import json
+
+import pytest
+from sqlalchemy import delete, select
+
+from app import jobs, settings_store
+from app.db import session_scope
+from app.models import Comic, Job, Proposal, Series
+from app.services import ai, comicvine, proposals, releases
+from tests.test_library_disk import shelf  # noqa: F401 (fixture)
+from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
+
+
+class Lane:
+    """Runs a job in two goes: something more urgent waits as soon as the job has done its first item."""
+
+    def __init__(self, ids: list[int], series: str):
+        self.ids, self.series, self.asked, self.urgent = ids, series, [], False
+
+    def note(self, item) -> None:
+        self.asked.append(item)
+        self.urgent = True
+
+    def run(self, kind: str, params: dict) -> str:
+        with session_scope() as db:
+            db.execute(delete(Job).where(Job.type == kind))
+        job_id = jobs.enqueue(kind, params, dedupe=False)
+        jobs._run(job_id)
+        with session_scope() as db:
+            row = db.get(Job, job_id)
+            assert row.status == "queued" and len(self.asked) == 1, (row.status, row.message, self.asked)
+            assert len(json.loads(row.params_json)[jobs.REST_IDS]) >= 2
+        self.note, self.urgent = self.asked.append, False
+        jobs._run(job_id)
+        with session_scope() as db:
+            row = db.get(Job, job_id)
+            assert row.status == "done", row.message
+            return row.message
+
+
+@pytest.fixture
+def lane(shelf, monkeypatch):  # noqa: F811
+    keys = ("comicvine_api_key", "comicvine_auto")
+    with session_scope() as db:
+        kept = {k: settings_store.get_setting(db, k) for k in keys}
+        settings_store.set_setting(db, "comicvine_api_key", "step-aside-key-1")
+        settings_store.set_setting(db, "comicvine_auto", True)
+    s = shelf("Step aside", files=3)
+    with session_scope() as db:
+        rows = list(db.scalars(select(Comic).where(Comic.library_id == s.id).order_by(Comic.path)))
+        for i, comic in enumerate(rows):
+            comic.series_name, comic.number, comic.format, comic.meta_status = "Lamplight", str(i + 1), "issue", "pending"
+            comic.creators_json, comic.summary, comic.cv_issue_id = "{}", None, 7000 + i
+        made = Lane([c.id for c in rows], "Lamplight")
+    monkeypatch.setattr(jobs.JobContext, "should_yield", lambda _ctx: made.urgent)
+    yield made
+    with session_scope() as db:
+        db.execute(delete(Proposal).where(Proposal.comic_id.in_(made.ids)))
+        for k, v in kept.items():
+            settings_store.set_setting(db, k, v)
+
+
+def test_the_comicvine_match(lane, monkeypatch):
+    """The comic asked before the pause is asked again at the end: its siblings found their ComicVine series after it."""
+    def match(_cv, *, number, prefer_volume=None, **_kw):
+        lane.note((number, prefer_volume))
+        if len(lane.asked) == 1:
+            return None  # nothing found for the first comic, and its siblings point nowhere yet
+        return comicvine.CvMetadata(cv_issue_id=7100 + int(number), cv_volume_id=71, series="Lamplight", number=number)
+
+    monkeypatch.setattr(comicvine, "auto_match", match)
+    assert lane.run("metadata", {"comic_ids": lane.ids}) == "Matched 3 of 3"
+    first = lane.asked[0][0]
+    assert sorted(n for n, _ in lane.asked[:3]) == ["1", "2", "3"]
+    assert lane.asked[3:] == [(first, 71)]
+    with session_scope() as db:
+        assert {db.get(Comic, i).meta_status for i in lane.ids} == {"matched"}
+
+
+def _creators(lane, **more) -> dict:  # noqa: ANN001
+    return {"comic_ids": lane.ids, **more}
+
+
+def test_creators_from_comicvine(lane, monkeypatch):
+    class Cv:
+        def __init__(self, *_a): ...
+
+        def issue(self, issue_id):
+            lane.note(issue_id)
+            return {"id": issue_id, "person_credits": [{"name": "Ada Zorn", "role": "writer"}]}
+
+    monkeypatch.setattr(comicvine, "ComicVine", Cv)
+    assert lane.run("fill_creators", _creators(lane)).startswith("Found writers for 3 of 3")
+    assert sorted(lane.asked) == [7000, 7001, 7002]
+
+
+@pytest.fixture
+def one_provider(monkeypatch):
+    monkeypatch.setattr(settings_store, "provider_chain",
+                        lambda *_a, **_kw: [{"_provider_id": "p1", "_language": "English", "_name": "P"}])
+
+
+def test_creators_from_the_ai(lane, one_provider, monkeypatch):
+    monkeypatch.setattr(ai, "refine_proposal", lambda _s, comic, *_a: lane.note(comic.id) or {"writer": ["Ada Zorn"]})
+    assert lane.run("fill_creators", _creators(lane, source="ai")).startswith("The AI found writers for 3 of 3")
+    assert sorted(lane.asked) == lane.ids
+
+
+def test_descriptions(lane, one_provider, monkeypatch):
+    monkeypatch.setattr(ai, "describe", lambda *_a, **_kw: lane.note(1) or "A long night at the lighthouse by the sea.")
+    message = lane.run("fill_descriptions", _creators(lane, source="ai"))
+    assert message.startswith("Found 3 descriptions from the AI, 0 had no text, 0 failed")
+    with session_scope() as db:
+        assert {p["comic_id"] for p in proposals.listing(db, "description")} >= set(lane.ids)
+
+
+def test_new_volumes(lane, monkeypatch):
+    with session_scope() as db:
+        series = [Series(library_id=db.get(Comic, lane.ids[0]).library_id, name=f"Lamplight {i}", key=f"lamplight {i}")
+                  for i in range(3)]
+        db.add_all(series)
+        db.flush()
+        ids = [s.id for s in series]
+    try:
+        monkeypatch.setattr(releases, "due_series", lambda db, force=False: [db.get(Series, i) for i in ids])
+        monkeypatch.setattr(releases, "check_series", lambda _db, _cv, s: lane.note(s.id) or True)
+        assert lane.run("check_new_volumes", {"force": True}) == "Checked 3 manga series, 3 with new volumes"
+        assert lane.asked == ids
+    finally:
+        with session_scope() as db:
+            db.execute(delete(Series).where(Series.id.in_(ids)))
+
+
+def test_unreadable_files(lane, monkeypatch):
+    with session_scope() as db:
+        for i in lane.ids:
+            db.get(Comic, i).read_stamp = "1:1"
+    monkeypatch.setattr(jobs, "_retry_one", lambda _ctx, _db, comic_id, *_a: lane.note(comic_id) or "still")
+    assert lane.run("read_retry", {"comic_ids": lane.ids}) == "Readable now: 0, still unreadable: 3"
+    assert lane.asked == lane.ids
+
+
+def test_the_series_texts_wait_for_the_next_run(lane, monkeypatch):
+    """The texts come at the end of the match, up to fifty requests: none is sent any more once the job should go."""
+    monkeypatch.setattr(jobs, "_series_without_description", lambda _db: [81, 82, 83])
+    monkeypatch.setattr(comicvine, "cached_series_summary", lambda _db, _vol: None)
+    monkeypatch.setattr(comicvine, "series_summary", lambda _volume: "")
+    monkeypatch.setattr(jobs._current, "ctx", jobs.JobContext(0, "metadata"), raising=False)
+
+    class Cv:
+        def volume(self, vol):
+            lane.note(vol)
+
+    with session_scope() as db:
+        jobs._fill_series_descriptions(db, Cv())
+    assert lane.asked == [81]

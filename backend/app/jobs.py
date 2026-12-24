@@ -2366,10 +2366,12 @@ def _read_retry(ctx: JobContext, params: dict) -> str:
         q = select(Comic.id).where(*unreadable.listed())
         if not params.get("all"):
             q = q.where(Comic.id.in_(params.get("comic_ids") or []))
-        ids = list(db.scalars(q.order_by(Comic.path)))
+        ids = rest_only(params, list(db.scalars(q.order_by(Comic.path))))
         ctx.update(total=len(ids))
         readable = still = 0
         for i, comic_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, lambda: _follow_up(db) if readable else None,
+                        {"readable": readable, "still": still})
             try:
                 outcome = _retry_one(ctx, db, comic_id, i, unreadable, refresh_destination, drop_caches, process_file)
             except Exception as exc:
@@ -2385,7 +2387,8 @@ def _read_retry(ctx: JobContext, params: dict) -> str:
         ctx.update(progress=len(ids))
         if readable:
             _follow_up(db)
-    return f"Readable now: {readable}, still unreadable: {still}"
+    n = tally(ctx, readable=readable, still=still)
+    return f"Readable now: {n['readable']}, still unreadable: {n['still']}"
 
 
 def _retry_one(ctx, db, comic_id, i, unreadable, refresh_destination, drop_caches, process_file) -> str | None:
@@ -2540,6 +2543,10 @@ def _metadata(ctx: JobContext, params: dict) -> str:
             q = q.where(Comic.format.not_in(ai_first_formats(db)))
         q = q.where(Comic.library_id.not_in(select(Library.id).where(Library.enabled.is_(False))))
         comics = list(db.scalars(q.order_by(Comic.added_at.desc()))) if matching else []
+        # the run stepped aside before: the comics it had already asked for and found nothing are only for the second
+        # pass below, the others it had left are matched now
+        unmatched = _unmatched_before(db, ctx, params)
+        comics = [c for c in rest_only(params, comics, lambda c: c.id) if c.id not in unmatched]
         ctx.update(total=len(comics))
         matched = 0
 
@@ -2638,15 +2645,23 @@ def _metadata(ctx: JobContext, params: dict) -> str:
             comics = [c for c in comics if not fan_made(c)]
         db.commit()
         for i, comic in enumerate(comics):
+            yield_point(ctx, [c.id for c in comics[i:]] + unmatched, db, lambda: queue_comicinfo(matched_ids()),
+                        {"matched": matched, "items": i})
             if _fresh(db, comic):
                 ctx.update(progress=i, message=f"ComicVine: {comic.file_name}")
                 if (result := match(comic)) is not None:
                     return result
+                if comic.meta_status == "unmatched":
+                    unmatched.append(comic.id)
             done.add(comic.id)
         # A volume handled before its siblings had a ComicVine series missed their bonus ("Ashen Blade v03" ran
         # before v01/v02 matched): one more try for those, now that the siblings point the way.
-        for comic in comics:
-            if not _fresh(db, comic) or comic.meta_status != "unmatched" or _sibling_volume(db, comic) is None:
+        for i, comic_id in enumerate(unmatched):
+            yield_point(ctx, unmatched[i:], db, lambda: queue_comicinfo(matched_ids()),
+                        {"matched": matched, "items": len(comics)})
+            comic = db.get(Comic, comic_id)
+            if comic is None or not _fresh(db, comic) or comic.meta_status != "unmatched" \
+                    or _sibling_volume(db, comic) is None:
                 continue
             ctx.update(message=f"ComicVine: {comic.file_name}")
             if (result := match(comic, retry=True)) is not None:
@@ -2666,7 +2681,18 @@ def _metadata(ctx: JobContext, params: dict) -> str:
             enqueue("tag_suggestions")
     if not matching:
         return "Series descriptions only" if series_texts else "Nothing to do (ComicVine matches new comics only with “ComicVine first”)"
-    return f"Matched {matched} of {len(comics)}"
+    n = tally(ctx, matched=matched, items=len(comics))
+    return f"Matched {n['matched']} of {n['items']}"
+
+
+def _unmatched_before(db, ctx, params: dict) -> list[int]:
+    """The comics a ``metadata`` run that stepped aside had asked ComicVine for without a match, among those it left."""
+    if not params.get(REST_IDS) or not isinstance(ctx, JobContext):
+        return []
+    return list(db.scalars(
+        select(Comic.id).join(Job, Job.id == ctx.job_id)
+        .where(Comic.id.in_(params[REST_IDS]), Comic.meta_status == "unmatched", Comic.missing.is_(False),
+               Comic.meta_checked_at >= Job.created_at).order_by(Comic.added_at.desc())))
 
 
 def _backfill_series_years(db) -> int:
@@ -2727,18 +2753,20 @@ def _series_without_description(db) -> list[int]:
 
 
 def _fill_series_descriptions(db, cv, limit: int = 50) -> int:
-    """Fetches (once; the ComicVine cache keeps it) the volume text for series that lack it."""
+    """Fetches (once; the ComicVine cache keeps it) the volume text for series that lack it. No more requests once the
+    running job should step aside: the follow-up of the next scan finds the series left."""
     from .models import Series
     from .services.comicvine import (ComicVineError, cached_series_summary, is_limit, is_off, remember_volume_error,
                                      series_summary)
 
+    ctx = getattr(_current, "ctx", None)
     filled = fetched = 0
     # The limit counts ComicVine requests only: volumes already answered (text, no text, an error) are read from
     # the cache, so 50 volumes without a text can never keep the 51st from being asked.
     for vol_id in _series_without_description(db):
         text = cached_series_summary(db, vol_id)
         if text is None:
-            if fetched >= limit:
+            if fetched >= limit or (ctx is not None and ctx.should_yield()):
                 break
             fetched += 1
             db.commit()  # ComicVine saves its cache through its own connection: never while this one holds the lock
@@ -4007,10 +4035,12 @@ def _fill_creators(ctx: JobContext, params: dict) -> str:
         ids = [cid for cid in upgrades.creators_missing(db) if cid not in waiting]
         if params.get("comic_ids"):  # "retry failed items"
             ids = [cid for cid in ids if cid in set(params["comic_ids"])]
+        ids = rest_only(params, ids)
         ctx.update(total=len(ids))
         from .services.library import comicvine_applies
 
         for i, cid in enumerate(ids):
+            yield_point(ctx, ids[i:], db, flush_tried, {"filled": filled, "items": i})
             comic = db.get(Comic, cid)
             if comic is None or not _fresh(db, comic) or not comicvine_applies(comic):  # books: never (0.28)
                 continue
@@ -4037,7 +4067,8 @@ def _fill_creators(ctx: JobContext, params: dict) -> str:
                 flush_tried()
         flush_tried()
         ctx.update(progress=len(ids))
-    return f"Found writers for {filled} of {len(ids)} — review them in Admin → Updates"
+    n = tally(ctx, filled=filled, items=len(ids))
+    return f"Found writers for {n['filled']} of {n['items']} — review them in Admin → Updates"
 
 
 def _fill_creators_ai(ctx: JobContext, params: dict) -> str:
@@ -4062,8 +4093,10 @@ def _fill_creators_ai(ctx: JobContext, params: dict) -> str:
         ids = upgrades.creators_missing_for_ai(db)
         if params.get("comic_ids"):  # "retry failed items"
             ids = [cid for cid in ids if cid in set(params["comic_ids"])]
+        ids = rest_only(params, ids)
         ctx.update(total=len(ids))
         for i, cid in enumerate(ids):
+            yield_point(ctx, ids[i:], db, flush_tried, {"found": found, "failed": failed, "items": i})
             comic = db.get(Comic, cid)
             if comic is None or not _fresh(db, comic):
                 continue
@@ -4100,7 +4133,9 @@ def _fill_creators_ai(ctx: JobContext, params: dict) -> str:
                 flush_tried()
         flush_tried()
         ctx.update(progress=len(ids))
-    return f"The AI found writers for {found} of {len(ids)}" + (f", {failed} failed" if failed else "") + \
+    n = tally(ctx, found=found, failed=failed, items=len(ids))
+    return f"The AI found writers for {n['found']} of {n['items']}" + \
+        (f", {n['failed']} failed" if n["failed"] else "") + \
         " — review them in Admin → Updates" + chain.summary()
 
 
@@ -5026,8 +5061,10 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
                 return f"Not run: {AUTO_OFF_MESSAGE}"
             cv = ComicVine(settings_store.get_setting(db, "comicvine_api_key"))
             origin = "comicvine"
+        ids = rest_only(params, ids)
         ctx.update(total=len(ids))
         for i, cid in enumerate(ids):
+            yield_point(ctx, ids[i:], db, done={"found": found, "no_text": no_text, "failed": failed})
             comic = db.get(Comic, cid)
             if comic is None or not _fresh(db, comic) or not descriptions.still_needed(comic, min_words, include):
                 continue
@@ -5081,7 +5118,8 @@ def _fill_descriptions(ctx: JobContext, params: dict) -> str:
             db.commit()
         ctx.update(progress=len(ids))
     where = "ComicVine" if source == "comicvine" else "the AI"
-    return (f"Found {found} descriptions from {where}, {no_text} had no text, {failed} failed — "
+    n = tally(ctx, found=found, no_text=no_text, failed=failed)
+    return (f"Found {n['found']} descriptions from {where}, {n['no_text']} had no text, {n['failed']} failed — "
             "review them in Admin → Updates" + (chain.summary() if chain else ""))
 
 
@@ -5599,10 +5637,11 @@ def _check_new_volumes(ctx: JobContext, params: dict) -> str:
             cv = ComicVine(settings_store.get_setting(db, "comicvine_api_key"))
         except ComicVineError as exc:
             return str(exc)
-        series = releases.due_series(db, force=bool(params.get("force")))
+        series = rest_only(params, releases.due_series(db, force=bool(params.get("force"))), lambda s: s.id)
         ctx.update(total=len(series))
         found = 0
         for i, s in enumerate(series):
+            yield_point(ctx, [x.id for x in series[i:]], db, done={"found": found, "items": i})
             ctx.update(progress=i, message=f"ComicVine: {s.name}")
             try:
                 found += bool(releases.check_series(db, cv, s))
@@ -5614,7 +5653,8 @@ def _check_new_volumes(ctx: JobContext, params: dict) -> str:
                 releases.remember_failure(s, str(exc))
             db.commit()
         ctx.update(progress=len(series))
-    return f"Checked {len(series)} manga series, {found} with new volumes"
+    n = tally(ctx, found=found, items=len(series))
+    return f"Checked {n['items']} manga series, {n['found']} with new volumes"
 
 
 @handler("send_to_kindle")
