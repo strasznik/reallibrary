@@ -965,13 +965,15 @@ def _listed_files(db: Session, item: TrashItem) -> list[Path]:
 
 
 def restore(db: Session, item: TrashItem) -> Podcast | None:
-    """A podcast back where it was (the row comes back with its id and progress), or one episode file back into its
-    podcast folder. Commits."""
+    """A podcast back where it was (the row comes back with its id and progress; when the row is gone only the files,
+    and a scan makes a new one), or one episode file back into its podcast folder. Commits."""
+    from .trash import media_row, put_files_back
+
     if is_file_item(item):
         return restore_file(db, item)
-    p = db.get(Podcast, item.podcast_id) if item.podcast_id else None
-    if p is None or not p.trashed or p.path != item.trash_path:
-        raise ValueError("The podcast's record is gone")
+    p = media_row(db, item)
+    if p is None:
+        return put_files_back(db, item)
     src = Path(item.trash_path)
     if not src.exists():
         raise FileNotFoundError(f"No longer in the trash: {src}")
@@ -1123,6 +1125,8 @@ def trash_video(db: Session, p: Podcast, e: PodcastEpisode) -> TrashItem:
 def restore_file(db: Session, item: TrashItem) -> Podcast | None:
     """An episode's video back into its podcast folder (the podcast must be out of the trash). Commits."""
     p = db.get(Podcast, item.podcast_id) if item.podcast_id else None
+    if p is not None and item.trashed_at and p.added_at > item.trashed_at:
+        p = None  # ids come back: a podcast added after the file went to the trash is another one
     if p is not None and p.trashed:
         raise ValueError("Its podcast is in the trash: restore the podcast first")
     snap = _snapshot(item)

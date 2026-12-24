@@ -930,13 +930,15 @@ def _listed_files(item: TrashItem) -> list[Path]:
     return [root / r for r in rels if isinstance(r, str) and ".." not in Path(r).parts and not r.startswith("/")]
 
 
-def restore(db: Session, item: TrashItem) -> Article:
-    """An article back where it was (the row comes back with its id and read states). Commits."""
+def restore(db: Session, item: TrashItem) -> Article | None:
+    """An article back where it was (the row comes back with its id and read states; when the row is gone only the files,
+    and a scan makes a new one). Commits."""
     from .audiobooks import _prune, move_folder
+    from .trash import media_row, put_files_back
 
-    a = db.get(Article, item.article_id) if item.article_id else None
-    if a is None or not a.trashed or a.path != item.trash_path:
-        raise ValueError("The article's record is gone")
+    a = media_row(db, item)
+    if a is None:
+        return put_files_back(db, item)
     src = Path(item.trash_path)
     if not src.is_dir():
         raise FileNotFoundError(f"No longer in the trash: {src}")

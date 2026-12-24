@@ -3866,7 +3866,6 @@ export const pl: Record<string, string> = {
     "Pliki tego audiobooka zmieniły się od ostatniego skanowania: poczekaj na skanowanie i spróbuj ponownie",
   "No such track (the audiobook changed: reload it or download the playlist again)":
     "Nie ma takiej ścieżki (audiobook się zmienił: odśwież go albo pobierz playlistę ponownie)",
-  "The audiobook's record is gone": "Wpis tego audiobooka już nie istnieje",
   // 0.73: UI fixes
   "Could not load this list.": "Nie udało się wczytać tej listy.",
   "Showing {n} of {total} tags": "Pokazane tagi: {n} z {total}",
@@ -4117,7 +4116,7 @@ export const pl: Record<string, string> = {
   "There is no video library switched on": "Żadna biblioteka filmów szkoleniowych nie jest włączona",
   "This course is not waiting in the Dump": "Ten kurs nie czeka w Dumpie",
   "Its course is in the trash: restore the course first": "Jego kurs jest w koszu: najpierw przywróć kurs",
-  "The course's record is gone": "Rekord kursu już nie istnieje",
+  "The library it was in is no longer in the app, or its folder is not there: add it again in Admin → Libraries, then restore this": "Biblioteki, w której to było, nie ma już w aplikacji albo brakuje jej folderu: dodaj ją znowu w Admin → Biblioteki i dopiero wtedy przywróć",
   "No such subtitles": "Nie ma takich napisów",
   "The subtitle file is too big": "Plik napisów jest za duży",
   "This entry cannot be opened": "Tej pozycji nie da się otworzyć",

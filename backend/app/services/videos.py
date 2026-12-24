@@ -1563,16 +1563,19 @@ def _listed_files(db: Session, item: TrashItem) -> list[Path]:
 
 
 def restore(db: Session, item: TrashItem) -> VideoCourse | None:
-    """A course back where it was (the row comes back with its id, progress and links), or one attachment back into
-    its course folder (" (n)" when the name was taken meanwhile)."""
+    """A course back where it was (the row comes back with its id, progress and links; when the row is gone only the
+    files, and a scan makes a new one), or one attachment back into its course folder (" (n)" when the name was taken
+    meanwhile)."""
+    from .trash import media_row, put_files_back
+
     if is_lesson_item(item):
         return restore_lesson(db, item)
     if is_attachment_item(item):
         return restore_attachment(db, item)
-    c = db.get(VideoCourse, item.video_id) if item.video_id else None
+    c = media_row(db, item)
+    if c is None:
+        return put_files_back(db, item)
     src = Path(item.trash_path)
-    if c is None or not c.trashed or not (c.path == item.trash_path or Path(c.path).parent == src):
-        raise ValueError("The course's record is gone")
     if not src.exists():
         raise FileNotFoundError(f"No longer in the trash: {src}")
     dest = Path(item.original_path)

@@ -2036,11 +2036,14 @@ def _listed_files(db: Session, item: TrashItem) -> list[Path]:
     return [f for f in files if (f.is_file() or f.is_symlink()) and not any(f == o or _inside(f, o) for o in others)]
 
 
-def restore(db: Session, item: TrashItem) -> Audiobook:
-    a = db.get(Audiobook, item.audiobook_id) if item.audiobook_id else None
-    if a is None or not a.trashed or a.path != item.trash_path:
-        # ids come back; a row that is not this item's trashed audiobook is never pointed at its files
-        raise ValueError("The audiobook's record is gone")
+def restore(db: Session, item: TrashItem) -> Audiobook | None:
+    """An audiobook back where it was (the row comes back with its id and progress; when the row is gone only the
+    files, and a scan makes a new one). Commits."""
+    from .trash import media_row, put_files_back
+
+    a = media_row(db, item)
+    if a is None:
+        return put_files_back(db, item)
     src = Path(item.trash_path)
     if not src.exists():
         raise FileNotFoundError(f"No longer in the trash: {src}")
