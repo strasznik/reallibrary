@@ -9,8 +9,9 @@ from datetime import date, timedelta
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from ..models import COLLECTED_FORMATS, KIND_MANGA, Comic, Library, Series, utcnow
+from ..models import COLLECTED_FORMATS, FMT_MANGA, KIND_MANGA, Comic, Library, Series, utcnow
 from .filename_parser import normalize_number, number_value
+from .number_range import values
 
 CHECK_EVERY = timedelta(days=7)
 MAX_PER_RUN = 100  # ComicVine allows ~200 requests per resource per hour; the rest waits for the next run
@@ -18,12 +19,15 @@ MAX_PER_RUN = 100  # ComicVine allows ~200 requests per resource per hour; the r
 
 def owned_numbers(comics: list[Comic], *, manga: bool) -> set[float]:
     """Numbers the user has. A manga volume (tankobon) is ComicVine's "issue", so it counts even though its
-    format is collected; for comics only single issues compare with the issue list. 1.7: an annual has a numbering
-    of its own (an Annual #2 owns no issue #2) and counts only in a series of nothing but annuals."""
+    format is collected; for comics only single issues compare with the issue list. A manga with numbered volumes
+    compares only them: its chapters (and the omnibuses) have a numbering of their own, and chapter 224 hid every new
+    volume after 21. 1.7: an annual has a numbering of its own (an Annual #2 owns no issue #2) and counts only in a
+    series of nothing but annuals."""
+    if manga and any(c.format == FMT_MANGA and c.number_value is not None for c in comics):
+        comics = [c for c in comics if c.format == FMT_MANGA]
     annuals_only = all(c.format == "annual" for c in comics)
-    return {c.number_value for c in comics if c.number_value is not None
-            and (manga or c.format not in COLLECTED_FORMATS)
-            and (c.format != "annual" or annuals_only)}
+    return {n for c in comics if (manga or c.format not in COLLECTED_FORMATS)
+            and (c.format != "annual" or annuals_only) for n in values(c)}
 
 
 def compare(issues: list[dict], owned: set[float], today: str) -> tuple[list[dict], list[dict]]:

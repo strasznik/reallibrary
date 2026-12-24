@@ -4,7 +4,7 @@ import { useBookTypeAdd } from "./BookTypeAdd";
 import { ChevronLeft, ChevronRight, Download, Search, Sparkles } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { aliasNote, api, ApiError, type ComicDetail, type CvIssue, type CvVolume, type Format, type Library } from "../api";
-import { CREATOR_LABELS, cx, formatLabel, formatsFor, isbn13, issnNorm, LANGUAGES, VOLUME_FORMATS } from "../util";
+import { CREATOR_LABELS, cx, formatLabel, formatsFor, isbn13, issnNorm, LANGUAGES, numberText, VOLUME_FORMATS } from "../util";
 import CoverZoom from "./CoverZoom";
 import ComboInput, { useSuggestions } from "./ComboInput";
 import Modal, { Confirm } from "./Modal";
@@ -49,7 +49,7 @@ export function EditComicDialog({ comic, onClose, onSaved }: { comic: ComicDetai
   };
   const [initial] = useState(() => ({
     series_name: comic.series_name ?? "",
-    number: comic.number ?? "",
+    number: numberText(comic),
     volume: comic.volume?.toString() ?? "",
     year: comic.year?.toString() ?? "",
     month: comic.month?.toString() ?? "",

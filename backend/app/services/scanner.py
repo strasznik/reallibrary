@@ -23,18 +23,19 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import (COLLECTED_FORMATS, FMT_BOOK, FMT_STORY_ARC, FMT_TPB, FMT_UNKNOWN, FORMATS, KIND_AUDIOBOOK,
-                     KIND_ARTICLE, KIND_BOOK, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Comic, Library, OrganizeItem, utcnow)
+                     KIND_ARTICLE, KIND_BOOK, KIND_MANGA, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Comic, Library,
+                     OrganizeItem, utcnow)
 from . import (audiobooks, book_files, hashes, images, isbn_lookup, isbn_pages, magazines, pages, podcasts, sidecar,
                story_arc, unreadable, videos)
 from . import isbn as isbn_svc
 from . import issn as issn_svc
-from . import kind_evidence, text_pdf, unzip
+from . import kind_evidence, number_range, reading_direction, text_pdf, unzip
 from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
 from .books import (ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, bracket_year, file_ext, file_stem, is_book_archive_name,
                     normalize_isbn, palm_book, parse_book_filename,
                     placeholder_cover, read_book, strip_isbn)
 from .comicinfo import parse_comicinfo
-from .filename_parser import (bare_line, number_value, parse_filename, real_number, real_volume,
+from .filename_parser import (ParsedName, bare_line, number_value, parse_filename, real_number, real_volume,
                               series_key, split_collection_line, split_omnibus, strip_omnibus)
 from .formats import collection_line, detect_format, is_story_arc_name, manga_format
 from .publishers import clean_name
@@ -49,6 +50,7 @@ from .library import (
 )
 
 from .own_files import OWN_DIRS
+from .volume_words import repeats_number
 
 log = logging.getLogger(__name__)
 
@@ -640,16 +642,22 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
             # three inside pages of a volume that may be a manga (services/kind_evidence.py)
             inside = [names[i] for i in text_pdf.sample_pages(count)] \
                 if kind_evidence.wants_look(library, path, count) else []
+            # a manga made of webtoon strips reads left to right: one inside page tells (reading_direction.py)
+            strips = library.kind == KIND_MANGA and comic.page_width is None and "reading_direction" not in locked
             if container.solid and count:
                 # A RAR/7z is decompressed from the start for every read: ComicInfo.xml and the likely cover
                 # come out of one pass. Only a ComicInfo.xml naming another front cover costs a second one.
                 guess = _likely_cover(comic, side, locked, count)
                 # 0.39: page 0 comes along in the same pass (an XML "page" 0 is left out below), and so does
                 # the page after the guess (a stored cover index counts without that XML page)
-                wanted = (info_name, names[0], names[guess], names[min(guess + 1, count - 1)], *inside)
+                wanted = (info_name, names[0], names[guess], names[min(guess + 1, count - 1)], *inside,
+                          pages.middle_sample(names) if strips else None)
                 fetched = _read_together(container, list(dict.fromkeys(n for n in wanted if n)))
             raw = (fetched.get(info_name) or container.read(info_name)) if info_name else None
             info = parse_comicinfo(raw) if raw else None
+            if strips and count and not (info and (info.rtl or info.manga is False)) \
+                    and (size := pages.strip_size(container, names, fetched)) is not None:
+                comic.page_width, comic.page_height = size
             if library.is_dump:  # "None" also forgets what an earlier version of the file looked like
                 kind_evidence.store(comic, look=kind_evidence.inside_look(container, inside, fetched)
                                     if inside and not (info and info.rtl) else None)
@@ -788,6 +796,9 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         values["series_name"] = comic.series_name
     if library.is_dump or not comic.series_id:  # a library comic's series stays as it is filed (no move on a rescan)
         _drop_year_tail(values)
+    if kind in ("comic", "manga") and repeats_number(values["title"], values["number"], values["series_name"]):
+        values["title"] = comic.title  # "v01", "Volume 4": nothing the number does not say
+    filed = (comic.number, comic.number_kind) if not new_forms else (None, None)
     for field, value in values.items():
         if field not in locked:
             setattr(comic, field, value)
@@ -795,14 +806,20 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
         comic.number_value = number_value(comic.number)
     if kind == KIND_BOOK:
         comic.number_kind = "issue" if comic.number else "none"
+    elif comic.number and comic.number == filed[0] and filed[1] in ("vol", "chapter"):
+        comic.number_kind = filed[1]  # the older name forms may not know the word that said so ("Tome 05")
     else:
         comic.number_kind = parsed.number_kind if parsed.number else ("issue" if comic.number else "none")
+    if new_forms and "number" not in locked:  # a rescan keeps the range the file came in with
+        comic.number_last = _range_end(comic.number, parsed, side) if kind != KIND_BOOK else None
 
     if "language" not in locked:
         _detect_language(comic, library, path, side, info, pdf_text)
 
+    comic.file_direction = reading_direction.of_file(info, file_stem(path.name), parsed.series,
+                                                     comic.page_width, comic.page_height)
     if "reading_direction" not in locked:
-        comic.reading_direction = "rtl" if (info and info.rtl) else default_direction(library)
+        comic.reading_direction = "rtl" if (info and info.rtl) else default_direction(library, comic)
         # the sidecar only records the direction the comic had where it was scanned (Dump, a comics folder);
         # it wins only when the user chose it, so manga moved into a manga library read right to left
         if side and side.get("reading_direction") in ("ltr", "rtl") and "reading_direction" in (side.get("locked_fields") or []):
@@ -830,6 +847,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
             number_kind=comic.number_kind,
             manga=kind == "manga",
             line=collection_line(path.name),
+            pack=bool(comic.number_last),
         )
 
     if info:
@@ -876,6 +894,16 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
                        or path.suffix.lower() == ".pdf" else [])
     elif library.is_dump:
         _dump_magazine(db, comic, path, pdf_meta, pdf_text)
+
+
+def _range_end(number: str | None, parsed: ParsedName, side: dict | None) -> str | None:
+    """The last number of a file that holds a range ("c001-010") and whose first one is ``number``: the sidecar's,
+    else the file name's. A number the user typed says it all: the name adds no range to it."""
+    if side and number and real_number(side.get("number")) == number:
+        kept = number_range.parse(f"{number}-{side.get('number_last')}")
+        if kept or "number" in (side.get("locked_fields") or []):
+            return kept[1] if kept else None
+    return parsed.last if parsed.number == number else None
 
 
 def _dump_magazine(db: Session, comic: Comic, path: Path, pdf_meta: dict[str, str], pdf_text: str) -> None:

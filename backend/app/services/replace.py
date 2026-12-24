@@ -25,8 +25,9 @@ from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library, OrganizeItem, Re
 from . import fan_made, hashes, images, pages, safe_move, sidecar
 from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
 from .books import ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, BookInfo, file_ext, file_stem, placeholder_cover, read_book
-from .filename_parser import series_key
+from .filename_parser import number_value, series_key
 from .formats import own_format
+from .number_range import last_value
 
 log = logging.getLogger(__name__)
 
@@ -428,6 +429,7 @@ class _Twin(NamedTuple):
     run_cv: int | None = None
     library_id: int | None = None
     fmt: str | None = None  # 0.70: ``formats.own_format`` (a name saying "Omnibus" is an omnibus)
+    last: float | None = None  # a file with a range of numbers: its last one (services/number_range.py)
 
 
 class TwinIndex(dict):
@@ -450,7 +452,8 @@ def _run_counts(db: Session) -> dict[tuple[int, str], int]:
 
 def _twin_query():
     return (select(Comic.id, Comic.number_value, Comic.format, Comic.language, Comic.special, Comic.series_name,
-                   Comic.year, Comic.series_id, Series.year, Series.cv_volume_id, Comic.library_id, Comic.file_name)
+                   Comic.year, Comic.series_id, Series.year, Series.cv_volume_id, Comic.library_id, Comic.file_name,
+                   Comic.number_last)
             .join(Library, Library.id == Comic.library_id)
             .outerjoin(Series, Series.id == Comic.series_id)
             .where(Comic.missing.is_(False), Comic.number_value.is_not(None), Library.is_dump.is_(False))
@@ -458,9 +461,9 @@ def _twin_query():
 
 
 def _twin(row) -> _Twin:
-    cid, _number, fmt, language, special, name, year, series_id, run_year, run_cv, library_id, file_name = row
+    cid, _number, fmt, language, special, name, year, series_id, run_year, run_cv, library_id, file_name, last = row
     return _Twin(cid, language, bool(special), series_key(name or ""), year, series_id, run_year, run_cv, library_id,
-                 own_format(fmt, file_name))
+                 own_format(fmt, file_name), number_value(last))
 
 
 def replacement_index(db: Session, cache_key=None) -> TwinIndex:
@@ -541,8 +544,8 @@ def _candidates(db: Session, comic: Comic, index: dict | None, fmt: str | None =
 def replacement_check(db: Session, comic: Comic, index: dict | None = None, *, item: OrganizeItem | None = None,
                       group: str | None = None) -> tuple[Comic | None, list[Comic]]:
     """(the library comic the Dump file `comic` replaces for sure, library issues of its name and number in runs it
-    may or may not belong to). Same series name key, number, format, language, not a special. 0.64: the Replace
-    action only for the same run (``run_verdict`` SAME); UNSURE ones are a note without an action ("A #1 of this
+    may or may not belong to). Same series name key, number (or range of numbers), format, language, not a special.
+    0.64: the Replace action only for the same run (``run_verdict`` SAME); UNSURE ones are a note without an action ("A #1 of this
     series exists in another run (2019) - different run?"). A file whose bytes or pages are in the library is
     ``organizer.library_match``'s, whatever the run. `index` (replacement_index) answers from memory."""
     if comic.number_value is None:
@@ -558,6 +561,8 @@ def replacement_check(db: Session, comic: Comic, index: dict | None = None, *, i
             continue  # the same volume in another language is another book, not an upgrade
         if other.fmt != fmt:
             continue  # 0.70: an omnibus is another format, never a better version of a TPB (or the reverse)
+        if other.last != last_value(comic):
+            continue  # "c001-010" replaces neither chapter 1 nor "c001-005" (a file with the same range it may)
         if other.special:
             continue  # a special (Annual #1) is not the numbered issue a Dump file of that number replaces (0.29)
         if other.key != key:

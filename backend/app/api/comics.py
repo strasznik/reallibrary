@@ -16,9 +16,10 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, jobs, locks
 from ..db import get_db
-from ..models import COLLECTED_FORMATS, EDITABLE_FORMATS, ROLE_ATTACHMENT, Comic, Library, ReadProgress, Series, User, utcnow
+from ..models import (COLLECTED_FORMATS, EDITABLE_FORMATS, ROLE_ATTACHMENT, VOLUME_FORMATS, Comic, Library, ReadProgress,
+                      Series, User, utcnow)
 from ..security import current_user, require_admin
-from ..services import book_files, images, magazines, pages, reading_log, series_cover, variants
+from ..services import book_files, images, magazines, number_range, pages, reading_log, series_cover, variants
 from ..services.archive import MIME, ArchiveError
 from ..services.books import BookError, is_page_archive, read_book
 from ..services.collected import ranges_to_json
@@ -34,6 +35,7 @@ from ..services.library import (
     lock,
     save_sidecar,
     set_tags,
+    settle_collected,
 )
 from ..services.organizer import propose, restore_original_name
 from ..services import safe_move
@@ -886,6 +888,10 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
         raise HTTPException(400, "Direction must be ltr or rtl")
     if "edition_line" in data:
         comic.edition_line = (data["edition_line"] or "").strip()[:512] or None
+    # "1-10" typed in Comics or Manga: a file that holds a range (services/number_range.py)
+    typed = number_range.parse(data.get("number")) if comic.library.kind in ("comic", "manga") else None
+    if typed:
+        data["number"] = typed[0]
     for field in ("series_name", "number", "volume", "year", "month", "title", "publisher_name", "format",
                   "summary", "reading_direction", "edition"):
         if field in data:
@@ -920,7 +926,11 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
         lock(comic, "creators")  # ComicVine and ComicInfo.xml no longer add or replace names
     if "number" in data:
         comic.number_value = number_value(comic.number)
-        comic.number_kind = "issue" if comic.number else "none"
+        comic.number_last = typed[1] if typed else None
+        if not comic.number:
+            comic.number_kind = "none"
+        elif comic.number_kind != "chapter" and not (comic.number_kind == "vol" and comic.format in VOLUME_FORMATS):
+            comic.number_kind = "issue"  # another number of a chapter or a volume is still one
     if "tags" in data:
         # user tags (kind "tag") are replaced; ComicVine characters/teams/arcs stay
         comic.tags = [t for t in comic.tags if t.kind != "tag"]
@@ -943,10 +953,7 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
         comic.collected_status = "manual" if labels else ("pending" if comic.format in COLLECTED_FORMATS else "na")
         comic.collected_source = "manual" if labels else None
         lock(comic, "collected")
-    if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
-        comic.collected_status = "pending"
-    if comic.format not in COLLECTED_FORMATS and comic.collected_status == "pending":
-        comic.collected_status = "na"
+    settle_collected(comic, comic.library)
     if data.get("library_id") and data["library_id"] != comic.library_id:
         from ..services.organizer import move_to_library
 
@@ -1166,10 +1173,7 @@ def _bulk_edit(body: BulkEdit, db: Session, user: User, moves: list):
                 comics.append(book)
         if comic not in to_books:  # those go to Books below, as books
             fit_comic_format(comic, comic.library)  # a format the library holds
-        if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
-            comic.collected_status = "pending"
-        if comic.format not in COLLECTED_FORMATS and comic.collected_status == "pending":
-            comic.collected_status = "na"
+        settle_collected(comic, comic.library)
         _assign_picked(db, comic, data)
     moved: set[int] = set()
     for comic in to_books:  # "book" in Comics/Manga: the whole book (formats, attachments) goes to Books

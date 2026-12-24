@@ -33,6 +33,7 @@ from .collected import parse_collected, ranges_to_json
 from .comicvine import CvMetadata
 from .fan_made import fan_made
 from .filename_parser import clean_cv_series, number_value, real_number, real_volume, series_key
+from .volume_words import repeats_number
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +70,19 @@ def set_if_unlocked(comic: Comic, field: str, value, *, only_if_empty: bool = Fa
     setattr(comic, field, value)
     if field == "number":
         comic.number_value = number_value(str(value))
+
+
+def settle_collected(comic: Comic, library: Library | None) -> None:
+    """After a change of format or library: a collected edition of a comic waits for the job that reads which issues
+    it holds; a single issue does not. Manga volumes hold chapters and artbooks hold nothing to look up: they never
+    wait and never count as failed. A list that was found or typed by hand stays."""
+    status = comic.collected_status
+    if library is not None and library.kind in (KIND_MANGA, KIND_ARTBOOK):
+        comic.collected_status = "na" if status in ("pending", "failed") else status
+    elif comic.format in COLLECTED_FORMATS:
+        comic.collected_status = "pending" if status == "na" else status
+    elif status == "pending":
+        comic.collected_status = "na"
 
 
 def get_or_create_publisher(db: Session, name: str | None) -> Publisher | None:
@@ -730,6 +744,19 @@ def _collected_of_run(db: Session, series: Series, start: int | None, comic) -> 
     return start <= series.year <= comic.year + EARLY_SLACK and _collected_only(db, series)
 
 
+def _another_work(db: Session, series: Series, comic) -> bool:
+    """Two manga of one title: the file and the series are matched to two ComicVine volumes, and the series holds this
+    number already from a volume that is not the file's."""
+    if comic.number_value is None or not comic.cv_volume_id or not series.cv_volume_id \
+            or comic.cv_volume_id == series.cv_volume_id:
+        return False
+    held = db.scalars(select(Comic).where(
+        Comic.series_id == series.id, Comic.format == comic.format, Comic.id != comic.id, Comic.special.is_(False),
+        Comic.number_value == comic.number_value, Comic.cv_volume_id.is_not(None),
+        Comic.cv_volume_id != comic.cv_volume_id))
+    return any(not other_language(c, comic) for c in held)
+
+
 def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series | None:
     """Series with one name can be different runs: "Deadpool" (1997) and "Deadpool" (2026).
     Their keys are "deadpool" and "deadpool@2026". Pick the run this comic belongs to, or None (new run)."""
@@ -749,6 +776,10 @@ def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series |
         # the volumes of one book cycle are one series whatever their years: an e-book's year is often its
         # edition's, and the volumes of a cycle came out years apart anyway; the series starts with the earliest
         return min(runs, key=lambda s: (s.year or 9999, s.id)) if runs else None
+    if library.kind == KIND_MANGA and len(runs) == 1 and not _another_work(db, runs[0], comic):
+        # a manga has one numbering whatever its years: chapters that came out after the last volume, a volume
+        # printed again years later (another version in the same series)
+        return runs[0]
     # 0.44: a known start year is a boundary for every format: never a run that started more than
     # EARLY_SLACK years after this file (the user's start year, a ComicVine-linked run); the comic's own
     # ComicVine volume still names its run
@@ -1214,8 +1245,10 @@ def settle_books_meta(db: Session) -> int:
     return len(rows)
 
 
-def default_direction(library: Library) -> str:
-    return "rtl" if library.kind == KIND_MANGA else "ltr"
+def default_direction(library: Library, comic: Comic) -> str:
+    """The direction of a comic nobody chose one for: a manga library's is right to left, unless the file itself
+    says it reads left to right (services/reading_direction.py)."""
+    return "rtl" if library.kind == KIND_MANGA and comic.file_direction != "ltr" else "ltr"
 
 
 def existing_folder(parent: Path, *names: str) -> Path | None:
@@ -1338,8 +1371,10 @@ def looks_like_manga(db: Session, comic: Comic, library: Library | None = None) 
 
 def detect_dump_manga(db: Session, comic: Comic, library: Library) -> bool:
     """A manga waiting in Dump reads right to left already, as it will in the Manga library. Only turns
-    left to right into right to left, never over a direction the user chose. True when it changed."""
-    if not library.is_dump or comic.reading_direction == "rtl" or "reading_direction" in locked_fields(comic):
+    left to right into right to left, never over a direction the user chose or the file states. True when it
+    changed."""
+    if not library.is_dump or comic.reading_direction == "rtl" or comic.file_direction == "ltr" \
+            or "reading_direction" in locked_fields(comic):
         return False
     if not looks_like_manga(db, comic, library):
         return False
@@ -1463,7 +1498,8 @@ def apply_cv(db: Session, comic: Comic, meta: CvMetadata, library: Library, *, o
     elif meta.status == "matched":
         set_if_unlocked(comic, "number", meta.number, only_if_empty=fill)
     if meta.status == "matched":
-        set_if_unlocked(comic, "title", meta.title, only_if_empty=fill)
+        if not repeats_number(meta.title, meta.number or comic.number, clean_cv_series(meta.series)):
+            set_if_unlocked(comic, "title", meta.title, only_if_empty=fill)  # "Volume 4" is no title
         set_if_unlocked(comic, "year", meta.year, only_if_empty=fill)
         set_if_unlocked(comic, "month", meta.month, only_if_empty=fill)
     else:

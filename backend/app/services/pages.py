@@ -464,15 +464,42 @@ def needs_page_size(comic: Comic) -> bool:
 def read_page_size_or_error(comic: Comic) -> tuple[tuple[int, int], BaseException | None]:
     """0.43: the median width and height of the sampled inside pages (image headers only: Pillow reads the size
     without decoding the picture); (0, 0) and the error when the file cannot be read."""
-    import statistics
-
     try:
-        sizes = [images.open_image(data).size for data, _ in read_pages_direct(comic, sample_indexes(comic.page_count))]
+        return _median_size([data for data, _ in read_pages_direct(comic, sample_indexes(comic.page_count))]), None
     except Exception as exc:  # noqa: BLE001 - an unreadable file: rule 2 of the comparison is skipped for it
         return (0, 0), exc
+
+
+def _median_size(sampled: list[bytes]) -> tuple[int, int]:
+    import statistics
+
+    sizes = [images.open_image(data).size for data in sampled]
     if not sizes:
-        return (0, 0), None
-    return (int(statistics.median(w for w, _ in sizes)), int(statistics.median(h for _, h in sizes))), None
+        return 0, 0
+    return int(statistics.median(w for w, _ in sizes)), int(statistics.median(h for _, h in sizes))
+
+
+def middle_sample(names: list[str]) -> str | None:
+    """The one page ``strip_size`` looks at first."""
+    indexes = sample_indexes(len(names))
+    return names[indexes[len(indexes) // 2]] if indexes else None
+
+
+def strip_size(container, names: list[str], fetched: dict[str, bytes]) -> tuple[int, int] | None:
+    """The size of the inside pages of an open archive when they are the strips of a webtoon, else None. One page
+    tells an ordinary volume; only when that one is a strip are the other samples read (``sample_indexes``).
+    ``fetched``: pages read already (a solid archive's come with its cover, in one pass)."""
+    from .reading_direction import is_strip
+
+    try:
+        middle = middle_sample(names)
+        if middle is None or not is_strip(*images.open_image(fetched.get(middle) or container.read(middle)).size):
+            return None
+        sampled = [names[i] for i in sample_indexes(len(names))]
+        size = _median_size(list(container.read_many(sampled).values()))
+    except Exception:  # noqa: BLE001 - an unreadable page: the reader reports it, the direction stays the library's
+        return None
+    return size if is_strip(*size) else None
 
 
 # 0.36: comics a page showed without a cover size (duplicates, Dump replacements). Memory only: the scheduler

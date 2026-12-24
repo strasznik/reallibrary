@@ -14,6 +14,7 @@ import json
 from collections import defaultdict
 
 from ..models import COLLECTED_FORMATS, FMT_ANNUAL, FMT_MANGA, FMT_OMNIBUS, FMT_TPB, VOLUME_FORMATS, Comic, Series
+from .number_range import whole_numbers
 
 MAX_SINGLE = 24  # more missing numbers than this in one numbering: one range placeholder instead
 COUNTED_FORMATS = ("issue", "unknown", FMT_TPB, FMT_OMNIBUS, FMT_MANGA)
@@ -60,7 +61,7 @@ def missing_numbers(series: Series, comics: list[Comic]) -> list[dict]:
     # before the first issue owned are in the volumes, so the issue gaps start at the first one owned
     has_volumes = any(fmt in VOLUME_FORMATS for fmt, _ in groups)
     for (fmt, run), items in groups.items():
-        owned = {int(c.number_value) for c in items if c.number_value >= 1 and float(c.number_value).is_integer()}
+        owned = {n for c in items for n in whole_numbers(c)}
         if not owned:
             continue
         top = max(owned)

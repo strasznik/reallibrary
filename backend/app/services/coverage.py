@@ -12,10 +12,11 @@ ComicVine volumes (two runs in one series). Database only (the caller's loaded r
 
 import json
 
-from ..models import COLLECTED_FORMATS, FMT_ANNUAL, FMT_STORY_ARC, Comic
+from ..models import COLLECTED_FORMATS, FMT_ANNUAL, FMT_MANGA, FMT_STORY_ARC, Comic
 from .collected import AI_WEB
 from .filename_parser import number_value, series_key
 from .library import is_annual, other_language
+from .number_range import values
 
 SINGLE_FORMATS = ("issue", "one_shot", "unknown")
 # the marker a format shows: Z/I (single issue), T (TPB; a story arc is a hand-made TPB) or O (omnibus)
@@ -110,13 +111,16 @@ def _file(c: Comic, labels: dict[int, str]) -> dict:
 def series_coverage(series_name: str, comics: list[Comic], *, overlaps: bool = True, magazine: bool = False) -> dict:
     """``overlaps=False``: the number statuses only (Home's "finish" shelf), no markers, files or overlaps.
     ``magazine``: a magazine's issues count in any format (an EPUB issue is format "book")
-    and the map starts at the first issue owned (a magazine at #249 is not missing #1-248)."""
+    and the map starts at the first issue owned (a magazine at #249 is not missing #1-248). So does the map of a
+    manga that has numbered volumes too: chapters 97-103 next to volumes 1-22 miss no chapter 1-96, the volumes hold
+    them (``missing.missing_numbers`` has the same rule)."""
     singles: dict[float, list[Comic]] = {}
     # 1.7: annuals are a numbering of their own: counted only in a series of annuals ("X Annual")
     annuals = is_annual(series_name)
     for c in comics:
         if (c.format in SINGLE_FORMATS or magazine or (annuals and c.format == FMT_ANNUAL)) and c.number_value is not None:
-            singles.setdefault(c.number_value, []).append(c)
+            for n in values(c):  # "c001-010" is there for every chapter it holds
+                singles.setdefault(n, []).append(c)
 
     covered: dict[float, list[Comic]] = {}
     editions = []
@@ -179,7 +183,8 @@ def series_coverage(series_name: str, comics: list[Comic], *, overlaps: bool = T
 
     known = set(singles) | set(covered)
     top = max((n for n in known if n == int(n)), default=0)
-    first = int(min((n for n in known if n >= 1 and n == int(n)), default=1)) if magazine else 1
+    from_first = magazine or any(c.format == FMT_MANGA and c.number_value is not None for c in comics)
+    first = int(min((n for n in known if n >= 1 and n == int(n)), default=1)) if from_first else 1
     universe = sorted(set(range(first, int(top) + 1)) | {n for n in known if n > 0} | ({0.0} if 0 in known else set()))
     numbers = []
     also_in: dict[int, list[int]] = {}

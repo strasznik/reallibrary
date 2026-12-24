@@ -134,12 +134,14 @@ def _book_repeats(comics) -> list[tuple[Comic, Comic]]:
     its own way: its number beside a printed book's says nothing."""
     from .duplicates import same_book
     from .fan_made import fan_made
+    from .number_range import last_value
 
     groups: dict[tuple, list[Comic]] = {}
     for c in comics:
         if not c.special and c.book_id is None and c.number_value is not None and not c.missing and not c.trashed:
             fmt = c.format if c.format in VOLUME_FORMATS else "issue"
-            groups.setdefault(((c.language or "").lower(), fmt, c.number_value, fan_made(c)), []).append(c)
+            groups.setdefault(((c.language or "").lower(), fmt, c.number_value, last_value(c), fan_made(c)),
+                              []).append(c)
     out = []
     for same in groups.values():
         for i, a in enumerate(same):

@@ -23,7 +23,7 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import (COLLECTED_FORMATS, FMT_BOOK, KIND_BOOK, Audiobook, Comic, Series, VideoCourse, utcnow)
+from ..models import FMT_BOOK, KIND_BOOK, Audiobook, Comic, Series, VideoCourse, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -192,6 +192,7 @@ def _derive(comic: Comic, values: dict) -> None:
     """The columns the item editor sets with these (``api.comics._edit_comic``), unless the correction names them."""
     from .filename_parser import number_value
     from .isbn_lookup import isbn_changed
+    from .library import settle_collected
 
     if "number" in values:
         if "number_value" not in values:
@@ -200,10 +201,7 @@ def _derive(comic: Comic, values: dict) -> None:
             kind = comic.number_kind if comic.number_kind not in (None, "none") else "issue"
             comic.number_kind = kind if comic.number else "none"
     if "format" in values and "collected_status" not in values:
-        if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
-            comic.collected_status = "pending"
-        elif comic.format not in COLLECTED_FORMATS and comic.collected_status == "pending":
-            comic.collected_status = "na"
+        settle_collected(comic, comic.library)
     if {"isbn", "issn"} & set(values) and "isbn_lookup" not in values:
         isbn_changed(comic)
 

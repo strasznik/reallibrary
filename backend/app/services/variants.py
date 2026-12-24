@@ -33,8 +33,8 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..config import get_config
-from ..models import (COLLECTED_FORMATS, FMT_ANNUAL, FMT_ISSUE, FMT_MANGA, FMT_OMNIBUS, FMT_TPB, KIND_COMIC, KIND_MANGA,
-                     VOLUME_FORMATS, Comic, Library, Series, TrashItem, VariantCover, utcnow)
+from ..models import (FMT_ANNUAL, FMT_ISSUE, FMT_MANGA, FMT_OMNIBUS, FMT_TPB, KIND_COMIC, KIND_MANGA, VOLUME_FORMATS,
+                     Comic, Library, Series, TrashItem, VariantCover, utcnow)
 from . import images, safe_move
 
 log = logging.getLogger(__name__)
@@ -251,13 +251,6 @@ def _set_number_kind(comic: Comic) -> None:
         comic.number_kind = "issue"
 
 
-def _fit_collected(comic: Comic) -> None:
-    if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
-        comic.collected_status = "pending"
-    if comic.format not in COLLECTED_FORMATS and comic.collected_status == "pending":
-        comic.collected_status = "na"
-
-
 def apply_owner_choice(comic: Comic, series: Series, *, special: bool, fmt: str | None = None,
                        number: str | None = None, year: int | None = None, number_given: bool = False,
                        year_given: bool = False) -> None:
@@ -266,7 +259,7 @@ def apply_owner_choice(comic: Comic, series: Series, *, special: bool, fmt: str 
     name as its own, locked (``series_rules.comic_held``): no automatic path moves it out of the series it was
     dropped on (a special is held by its flag)."""
     from .filename_parser import normalize_number, number_value
-    from .library import lock
+    from .library import lock, settle_collected
 
     comic.special = special
     if fmt is not None:
@@ -281,7 +274,7 @@ def apply_owner_choice(comic: Comic, series: Series, *, special: bool, fmt: str 
         lock(comic, "year")
     if fmt is not None or number_given:
         _set_number_kind(comic)
-    _fit_collected(comic)
+    settle_collected(comic, comic.library)
     if not special:
         comic.series_name = series.name
         lock(comic, "series_name")
@@ -351,7 +344,7 @@ def set_special(db: Session, comic: Comic, special: bool, fmt: str | None = None
     0.48: back as a regular one it may take a format at once (``fmt``: one the drop dialog offers, locked), and it
     stays in its series as the user placed it (the series' name locked as its own, ``series_rules.comic_held``):
     a TPB v01 joins the series' "Vol." numbering, never another series."""
-    from .library import assign_series, lock, save_sidecar
+    from .library import assign_series, lock, save_sidecar, settle_collected
 
     if comic.library is None or comic.library.kind not in EXTRAS_KINDS or comic.library.is_dump:
         raise ValueError(NOT_FOR_KIND)
@@ -366,7 +359,7 @@ def set_special(db: Session, comic: Comic, special: bool, fmt: str | None = None
         comic.format = fmt
         lock(comic, "format")
         _set_number_kind(comic)
-        _fit_collected(comic)
+        settle_collected(comic, comic.library)
     if not special:
         series = db.get(Series, comic.series_id) if comic.series_id else None
         if series is None:

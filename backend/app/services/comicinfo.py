@@ -84,7 +84,7 @@ def parse_comicinfo(data: bytes) -> ComicInfo | None:
         info.year = None
     manga = (text("Manga") or "").lower()
     if manga:
-        info.manga = manga.startswith("yes")
+        info.manga = {"yes": True, "yesandrighttoleft": True, "no": False}.get(manga)  # "Unknown" says nothing
         info.rtl = manga == "yesandrighttoleft"
     for source in (info.web or "", info.notes or ""):
         if m := re.search(r"comicvine\.gamespot\.com/[^\s]*?/4000-(\d+)", source):

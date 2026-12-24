@@ -23,7 +23,6 @@ from .. import audit, iostats, settings_store
 from ..models import (
     LIBRARY_IN_PLACE,
     utcnow,
-    COLLECTED_FORMATS,
     VOLUME_FORMATS,
     KIND_MANGA,
     KIND_ARTBOOK,
@@ -46,12 +45,13 @@ from ..models import (
     Publisher,
     Series,
 )
-from . import hashes, images, safe_move
+from . import hashes, images, number_range, safe_move
 from .filename_parser import bare_line, number_value, parse_filename, series_key, split_collection_line, split_omnibus
 from .series_names import NAMED_KINDS
 from .formats import (OMNIBUS_MIN_PAGES, collection_line, evident_class, format_class, is_story_arc_name, manga_format,
                       name_format, own_format)
-from .library import assign_series, cleanup_empty_series, default_direction, lock, locked_fields, looks_like_manga, note_rename, save_sidecar
+from .library import (assign_series, cleanup_empty_series, default_direction, lock, locked_fields, looks_like_manga,
+                      note_rename, save_sidecar, settle_collected)
 
 log = logging.getLogger(__name__)
 
@@ -289,16 +289,21 @@ def safe_file_name(stem: str, ext: str) -> str:
     return fit_name(_safe_component(stem), ext, limit=file_name_limit() - SUFFIX_ROOM)
 
 
-def format_number(number: str | None, fmt: str, kind: str, padding: int) -> str:
+def format_number(number: str | None, fmt: str, kind: str, padding: int, last: str | None = None) -> str:
+    """"#007", "Vol. 07", a manga chapter "Ch. 007"; ``last``: the file holds a range ("Ch. 001-010"). The parser
+    reads every one of them back as what it is."""
     if not number:
         return ""
-    n = number.strip()
-    m = re.match(r"^(\d+)(.*)$", n)
-    if fmt in VOLUME_FORMATS:
-        return f"Vol. {m.group(1).zfill(2)}{m.group(2)}" if m else f"Vol. {n}"
-    if kind == KIND_MANGA:
-        return f"Vol. {m.group(1).zfill(2)}{m.group(2)}" if m else f"Vol. {n}"
-    return f"#{m.group(1).zfill(padding)}{m.group(2)}" if m else f"#{n}"
+    if fmt in VOLUME_FORMATS or kind == KIND_MANGA and fmt != FMT_ISSUE:
+        mark, padding = "Vol. ", 2
+    else:
+        mark = "Ch. " if kind == KIND_MANGA else "#"
+
+    def padded(n: str) -> str:
+        m = re.match(r"^(\d+)(.*)$", n.strip())
+        return m.group(1).zfill(padding) + m.group(2) if m else n.strip()
+
+    return mark + padded(number) + (f"-{padded(last)}" if last else "")
 
 
 def render_template(template: str, values: dict[str, str]) -> str:
@@ -356,7 +361,8 @@ def build_destination(db: Session, item: OrganizeItem, comic: Comic) -> Path | N
         "publisher": _safe_component(publisher or UNKNOWN_PUBLISHER),
         "series": _safe_component(series_name or "Unknown Series"),
         "year": str(item.year) if item.year else "",
-        "number": format_number(item.number, item.format, library.kind, int(s["issue_padding"] or 3)),
+        "number": format_number(item.number, item.format, library.kind, int(s["issue_padding"] or 3),
+                                comic.number_last if item.number == comic.number else None),
         "format": FORMAT_LABEL.get(item.format, ""),
         "title": _safe_component(item.title) if item.title else "",
     }
@@ -595,6 +601,8 @@ def keeps_own_format(comic: Comic, fmt: str | None, *, chosen: bool = False) -> 
         # 0.70 (an "Omnibus v01" must not be filed as a TPB beside the TPBs): "Omnibus" (or "TPB") in the file
         # name is that file's format; the series' TPBs (or omnibuses) never make it the other one
         return True
+    if fmt == FMT_MANGA and not chosen and named == FMT_TPB and (comic.page_count or 0) >= OMNIBUS_MIN_PAGES:
+        return True  # a thick "Deluxe" next to the tankobon volumes binds several of them (``_manga_edition``)
     if fmt == FMT_OMNIBUS and not chosen and comic.format in (FMT_TPB, FMT_MANGA) \
             and (0 < (comic.page_count or 0) < OMNIBUS_MIN_PAGES
                  or collection_line(comic.original_name or comic.file_name)):
@@ -650,8 +658,22 @@ def series_lead(db: Session, item: OrganizeItem, comic: Comic) -> dict | None:
     return None
 
 
+def _manga_edition(db: Session, item: OrganizeItem, comic: Comic) -> str | None:
+    """The format of a thick file going to a manga library, where its name says more than its length: "Deluxe v01" of
+    500 pages is an omnibus (it binds several volumes), "v01-03" of 600 pages is not (``formats.detect_format``; the
+    Dump read it before anybody knew it was manga). None: the format it has stays."""
+    library = _library(db, item.library_id)
+    if library is None or library.kind != KIND_MANGA or "format" in locked_fields(comic) \
+            or item.format not in (FMT_TPB, FMT_OMNIBUS) or (comic.page_count or 0) < OMNIBUS_MIN_PAGES:
+        return None
+    if not comic.number_last and name_format(comic.original_name or comic.file_name) != FMT_TPB:
+        return None
+    return comic_format(comic, library)
+
+
 def _follow_manga(db: Session, item: OrganizeItem, comic: Comic, edited: set[str]) -> None:
-    """A volume going to a manga library reads right to left and is a tankobon volume, like its siblings."""
+    """A volume going to a manga library reads right to left (unless the file says else) and is a tankobon volume,
+    like its siblings."""
     lib = db.get(Library, item.library_id) if item.library_id else None
     if lib is None or lib.kind != KIND_MANGA:
         return
@@ -659,8 +681,8 @@ def _follow_manga(db: Session, item: OrganizeItem, comic: Comic, edited: set[str
         item.format = manga_format(item.format, True) or item.format
         if comic.number_kind == "vol" and item.format in ("issue", "unknown"):
             item.format = "manga"  # "v01" names a tankobon volume, whatever its page count says
-    if comic.reading_direction != "rtl" and "reading_direction" not in locked_fields(comic):
-        comic.reading_direction = "rtl"
+    if "reading_direction" not in locked_fields(comic):
+        comic.reading_direction = default_direction(lib, comic)
 
 
 # 0.45: loads shared by one grouping pass (``dump_group_keys``): every library and the library series of every
@@ -932,6 +954,8 @@ def propose(db: Session, comic: Comic) -> OrganizeItem:
     for key, value in auto.items():
         if key not in edited:
             setattr(item, key, value)
+    if "format" not in edited:
+        item.format = _manga_edition(db, item, comic) or item.format
     covers = covers_count(db, comic)  # alternate covers in the series folder's "Covers": they join it on accept
     if item.covers != covers:
         item.covers = covers
@@ -1048,7 +1072,8 @@ def comic_format(comic: Comic, library: Library) -> str:
         return FMT_STORY_ARC
     return detect_format(page_count=comic.page_count or 0, filename_hint=parse_filename(comic.file_name).format_hint,
                          comicinfo_format=None, number=comic.number, number_kind=comic.number_kind or "none",
-                         manga=library.kind == KIND_MANGA, line=collection_line(comic.file_name))
+                         manga=library.kind == KIND_MANGA, line=collection_line(comic.file_name),
+                         pack=bool(comic.number_last))
 
 
 def format_misfits(fmt: str | None, library: Library | None) -> bool:
@@ -1078,8 +1103,7 @@ def fit_comic_format(comic: Comic, library: Library | None) -> bool:
     locked = locked_fields(comic)
     if "format" in locked:
         comic.locked_fields_json = json.dumps(sorted(locked - {"format"}))
-    if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
-        comic.collected_status = "pending"
+    settle_collected(comic, library)
     return True
 
 
@@ -1966,8 +1990,11 @@ def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Libr
     edited = set(json.loads(item.edited_json or "[]"))
     comic.series_name = item.series
     comic.publisher_name = item.publisher or None
-    comic.number = item.number
-    comic.number_value = number_value(item.number)
+    typed = number_range.parse(item.number) if library.kind in (KIND_COMIC, KIND_MANGA) else None
+    comic.number = typed[0] if typed else item.number  # the same number keeps the file's range (number_range.py)
+    comic.number_value = number_value(comic.number)
+    if typed:  # "1-10" typed on the card
+        comic.number_last = typed[1]
     comic.year = item.year
     comic.format = manga_format(item.format, library.kind == KIND_MANGA) or item.format
     comic.title = item.title
@@ -1975,9 +2002,8 @@ def _finish_applied(db: Session, item: OrganizeItem, comic: Comic, library: Libr
                  "year": "year", "format": "format", "title": "title"}
     lock(comic, *[field_map[f] for f in edited if f in field_map])
     if "reading_direction" not in locked_fields(comic):
-        comic.reading_direction = default_direction(library)
-    if comic.format in COLLECTED_FORMATS and comic.collected_status == "na":
-        comic.collected_status = "pending"
+        comic.reading_direction = default_direction(library, comic)
+    settle_collected(comic, library)
     from . import run_match
 
     run_match.name_for_run(db, item, comic, target)  # an edition filed into its run keeps its line name
@@ -2112,8 +2138,9 @@ def move_to_library(db: Session, comic: Comic, target: Library) -> Path:
         raise
     audit.record("move to library", comic.id, src.name, src, dest)
     if "reading_direction" not in locked_fields(comic):
-        comic.reading_direction = default_direction(target)
+        comic.reading_direction = default_direction(target, comic)
     fit_comic_format(comic, target)  # a book moved to Comics/Manga/Artbooks is a comic now
+    settle_collected(comic, target)
     from .folders import prune_empty
 
     prune_empty(src.parent, src.parents[len(rel.parts) - 1] if len(rel.parts) > 1 else src.parent)

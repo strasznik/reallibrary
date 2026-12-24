@@ -166,6 +166,11 @@ files and with subtitles, and languages in their own spelling. A platform is a p
 teachers, never one teacher or channel. A chapter word must not be a word that courses are named after. Add a row to
 `tests/test_video_names.py` for a name that should and one that should not be caught.
 
+`volume_words.json` holds the words and signs for "volume" and "chapter" in other languages and scripts
+(`services/volume_words.py`). A word that is also a word of titles ("Band", "Tome") goes into `ordinary` with the places
+where it counts all the same. Add rows to `backend/tests/fixtures/volume_words.tsv` for a name the word should be read in
+and for titles it must not change.
+
 ### Magazine titles
 
 `magazine_titles.json` holds the periodicals the Dump knows (`services/magazines.py`). A title there needs an issue
@@ -631,6 +636,10 @@ year shown is the run's first volume / ComicVine start year.
 
 - Books (format `book` in a Books library) never split into runs: the volumes of one cycle are one series whatever the
   years of their e-book editions, and the series starts with the earliest (`library._pick_run`, `organizer._dump_runs`).
+- A manga is one numbering whatever its years: in a manga library a file joins the one series of its name, a chapter
+  published after the last volume and a volume printed again years later (another version of that volume) too. Another
+  series starts only for another work of the same title: file and series matched to two ComicVine volumes, and the
+  number already there from the other one (`library._another_work`).
 - Only single issues split into runs: TPBs/omnibuses of one name stay one series (their ComicInfo `<Volume>` years
   differ per book), except when the series already holds that volume number from another year with another title
   (`library._other_book`): then `library.volume_runs` starts another run; a later volume joins the run whose nearest
@@ -754,6 +763,22 @@ cap for the background questions and "Pause background work", no file read, no c
 ComicVine" for one thing only: a search by name to tell a book-looking Dump file from a comic.
 Artbook words ("art of") do not count in a name with an issue number (`scanner.artbook_name`). A `.pdb` in the Dump is
 a file for the app only with a Palm book's header (`books.palm_book`): programs' debug symbols have the same file type.
+
+**Chapters, volumes and files of several.** A name that says "chapter" (`ParsedName.number_kind`) is a single issue
+however long it is: a webtoon's chapter has more than a hundred image slices. A file that holds a range ("c001-010",
+"v01-03") keeps both ends: `Comic.number` is the first, `Comic.number_last` the last (`services/number_range.py`; shown
+as "1–10", also typed that way). Rules that ask which numbers the collection has read the whole range (missing numbers,
+coverage, new volumes), rules that ask whether two files are one book compare both ends (versions, duplicates,
+replacing). "v01-03" of a manga is still the format `manga`; an edition that binds several volumes ("3-in-1", a "Deluxe"
+as thick as an omnibus) is `omnibus`. A series with numbered volumes and chapters misses no chapter before the first one
+owned (the volumes hold them), and ComicVine's list of volumes is compared with the volumes only.
+
+**Reading direction.** `services/reading_direction.py`: the user's choice, then ComicInfo `<Manga>` ("YesAndRightToLeft"
+or "No"), then a webtoon (the word in the file name or the ComicInfo, or pages that are tall strips in most of the
+file), then the library's default. What the file says is kept in `Comic.file_direction`.
+
+**Titles.** A title that only repeats the number ("v01", "Volume 4") is not taken from a file or from ComicVine
+(`volume_words.repeats_number`).
 
 **Omnibus or TPB.** From `OMNIBUS_MIN_PAGES` pages a file without a format word is an omnibus, except in the lines of
 thick paperbacks (`collection_lines.json`, `formats.collection_line`): a TPB. The library series' most common format

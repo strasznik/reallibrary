@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from ..models import FMT_ATTACHMENT, VOLUME_FORMATS, Comic, DuplicateGroup, DuplicateMember, utcnow
 from .fan_made import fan_made
 from .images import full_hash, hamming
+from .number_range import last_value
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +112,9 @@ def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
         discriminator = ("cv", c.cv_issue_id) if c.cv_issue_id else ("y", c.volume or c.year)
         # the same volume in two languages is two books (a series keeps every language the user has)
         # a special (Annual #1, #0) is no copy of the numbered issue of the same number (0.29)
-        by_issue[(c.series_id, c.format, c.number_value, discriminator, c.language, bool(c.special))].append(c)
+        # a file with a range of chapters or volumes is a copy only of a file with the same range
+        by_issue[(c.series_id, c.format, c.number_value, last_value(c), discriminator, c.language,
+                  bool(c.special))].append(c)
     one_book = None
     for bucket in by_issue.values():
         # 0.66: one number of one series can still be two books (two runs mixed in one series: "v02 - Cold Orbit"
@@ -138,6 +141,8 @@ def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
                     continue
                 if a.number_value is not None and b.number_value is not None and a.number_value != b.number_value:
                     continue  # different issues of one series often share cover templates
+                if last_value(a) != last_value(b):
+                    continue  # chapters 1-10 in one file next to chapter 1: the same first page, another content
                 if bool(a.special) != bool(b.special):
                     continue  # a special next to a numbered issue: another book (0.29)
                 if fan_made(a) != fan_made(b):

@@ -133,7 +133,11 @@ Series, names and tags:
   map from indicia OCR, ComicVine and AI), `services/collected.py` (indicia parsing + OCR), `services/missing.py`
   (missing volumes as grey placeholders; 1.3: issues an owned collected edition reprints are a placeholder of source
   "collected", not missing), `coverage.reprints` (a collected edition's "#7–12" on its card, from
-  `collected_json`, a `SUMMARY_COLS` column).
+  `collected_json`, a `SUMMARY_COLS` column), `services/number_range.py` (one file with a range of numbers),
+  `services/reading_direction.py` (what a file says about the way its pages turn).
+- `services/volume_words.py` (volume and chapter numbers as other languages, scripts and habits write them),
+  `services/name_corrections.py` (what these rules would read differently in items filed before, for the corrections
+  review).
 - `services/tags.py` (delete with the ignored list, the tag page's add / remove, the bulk delete job
   `tag_cleanup_apply`; kind "tag" only since 1.3), `tag_merge.py` (AI duplicate-tag proposals, merges with undo,
   aliases every tag path maps; `of_kind` for the Tags page's rename), `tag_filter.py` (junk tags skipped, the plain

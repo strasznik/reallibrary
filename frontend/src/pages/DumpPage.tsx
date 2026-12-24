@@ -24,7 +24,7 @@ import { MagazineChip, MagazineNote, SpecialSwitch } from "../components/DumpMag
 import { booksLibraryId } from "../magazine";
 import { useRun, useToast } from "../components/Toast";
 import { UnreadableBadge } from "../components/Unreadable";
-import { bytes, cx, fileDate, formatLabel, formatsFor, KIND_LABELS, LANGUAGES, languageLabel, newestIndex, numberLabel, pagesHint, pagesLabel, qualityParts } from "../util";
+import { bytes, cx, fileDate, formatLabel, formatsFor, KIND_LABELS, LANGUAGES, languageLabel, newestIndex, numberLabel, numberText, pagesHint, pagesLabel, qualityParts } from "../util";
 import { getLang, t, tn } from "../i18n";
 import SeriesRef from "../components/SeriesRef";
 import WebSources from "../components/WebSources";
@@ -992,6 +992,7 @@ export default function DumpPage() {
                   label={lib?.kind === "magazine" ? t("Issue number") : t("Number / volume")}
                   value={item.number}
                   onSave={(v) => patch(item, { number: v }, alone)}
+                  hint={rangeHint(item)}
                 />
                 {lib?.kind === "magazine" && (
                   <EditableField label={t("Topic")} value={item.title} onSave={(v) => patch(item, { title: v }, true)} wide={!!item.magazine?.special} />
@@ -1322,7 +1323,9 @@ export default function DumpPage() {
     const first = members.find((m) => m.format !== "attachment") ?? members[0];
     // lowest to highest number, whatever the order of the list (two runs are listed by year)
     const numbered = members.filter((m) => m.number).sort(byNumber);
-    const lastNumber = numbered.length ? numbered[numbered.length - 1].number : null;
+    // a file with a range of chapters ends the frame's numbers with its last one
+    const ends = numbered.map((m) => m.number_last ?? m.number ?? "");
+    const lastNumber = ends.reduce((a, b) => (b.localeCompare(a, undefined, { numeric: true }) > 0 ? b : a), "");
     const range =
       numbered.length && numberLabel({
         number: lastNumber !== numbered[0].number ? `${numbered[0].number}–${lastNumber}` : numbered[0].number,
@@ -1590,7 +1593,7 @@ export default function DumpPage() {
                 <div className="dump-member-number">
                   {m.magazine?.special
                     ? <EditableField label={t("Topic")} value={m.title} onSave={(v) => patch(m, { title: v }, true)} />
-                    : <EditableField label={m.magazine ? t("Issue number") : t("Number / volume")} value={m.number} onSave={(v) => patch(m, { number: v })} />}
+                    : <EditableField label={m.magazine ? t("Issue number") : t("Number / volume")} value={m.number} onSave={(v) => patch(m, { number: v })} hint={rangeHint(m)} />}
                 </div>
                 <div className="dump-member-actions">
                   <Link className="icon-btn" to={`/read/${m.comic.id}`} title={t("Preview")} aria-label={t("Preview")}>
@@ -2096,6 +2099,9 @@ function AiSplitHint() {
     </span>
   );
 }
+
+/** The field holds the first number; next to its label the whole range of a file with more than one ("1–10"). */
+const rangeHint = (m: DumpItem) => m.number_last && <span className="muted">{numberText(m)}</span>;
 
 function EditableField({
   label,

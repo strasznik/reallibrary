@@ -24,8 +24,8 @@ from sqlalchemy.orm import Session, aliased
 from ..config import APP_NAME
 from ..library_access import bind_user
 from ..db import get_db
-from ..models import (FMT_ATTACHMENT, KEY_SCOPE_OPDS, ROLE_ATTACHMENT, ROLE_FORMAT, ApiKey, Comic, Library, ReadProgress,
-                      Series, User, utcnow)
+from ..models import (FMT_ATTACHMENT, KEY_SCOPE_OPDS, ROLE_ATTACHMENT, ROLE_FORMAT, VOLUME_FORMATS, ApiKey, Comic, Library,
+                      ReadProgress, Series, User, utcnow)
 from ..security import current_user, current_user_optional
 from ..services import images, pages
 from ..services.archive import ArchiveError
@@ -191,7 +191,11 @@ def _nav_entry(entry_id: str, title: str, href: str, content: str = "", kind: st
 def _comic_title(c: Comic) -> str:
     number = ""
     if c.number:
-        number = f" Vol. {c.number}" if c.number_kind == "vol" or c.format in ("tpb", "omnibus", "story_arc") else f" #{c.number}"
+        held = f"{c.number}-{c.number_last}" if c.number_last else c.number
+        if c.number_kind == "vol" or c.format in VOLUME_FORMATS:
+            number = f" Vol. {held}"
+        else:
+            number = f" Ch. {held}" if c.number_kind == "chapter" else f" #{held}"
     name = (c.series.name if c.series else c.series_name) + number
     return f"{name} — {c.title}" if c.title else name
 

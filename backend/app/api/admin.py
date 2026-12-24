@@ -24,7 +24,7 @@ from ..models import (CHANGE_DETECTION, FMT_MANGA, FMT_TPB, KIND_AUDIOBOOK, KIND
 from ..security import COOKIE_NAME, end_other_sessions, hash_password, require_admin, validate_password
 from ..services import backup
 from ..services.comicvine import ComicVine, ComicVineError
-from ..services.library import cleanup_empty_series
+from ..services.library import cleanup_empty_series, default_direction
 from .auth import user_dict
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -1282,11 +1282,10 @@ def edit_library(library_id: PathId, body: LibraryIn, db: Session = Depends(get_
         force = rescan = bool({KIND_BOOK, "magazine"} & {lib.kind, body.kind})  # magazines are named apart
         lib.kind = body.kind
         # switching comic <-> manga changes the default reading direction and the volume format
-        direction = "rtl" if lib.kind == KIND_MANGA else "ltr"
         for comic in db.scalars(select(Comic).where(Comic.library_id == lib.id)):
             locked = comic.locked_fields_json or ""
             if "reading_direction" not in locked:
-                comic.reading_direction = direction
+                comic.reading_direction = default_direction(lib, comic)
             if "format" not in locked and comic.format in (FMT_TPB, FMT_MANGA):
                 comic.format = FMT_MANGA if lib.kind == KIND_MANGA else FMT_TPB
     if body.sort_order is not None:

@@ -39,6 +39,9 @@ from .db import session_scope
 from .locks import DUMP_LOCK
 from .models import (
     COLLECTED_FORMATS,
+    KIND_ARTBOOK,
+    KIND_COMIC,
+    KIND_MANGA,
     NO_COMICVINE_KINDS,
     VOLUME_FORMATS,
     AuthSession,
@@ -787,17 +790,20 @@ def collected_query():
     """0.45: the comics the automatic ``collected`` job looks at, the one query both the job and the checks that
     queue it use (otherwise most runs find "0 of 0", queued for single issues still "pending", unreadable
     files or switched-off libraries). Collected editions waiting for their contents, readable, in a switched-on
-    library, without a hand-entered list or a story arc's own .txt list (never overwritten automatically)."""
+    library that is not of manga or artbooks (``library.settle_collected``), without a hand-entered list or a story
+    arc's own .txt list (never overwritten automatically)."""
     return select(Comic).where(
         Comic.missing.is_(False), Comic.format.in_(COLLECTED_FORMATS), Comic.collected_status == "pending",
-        *unreadable_skip(), Comic.library_id.not_in(select(Library.id).where(Library.enabled.is_(False))),
+        *unreadable_skip(), Comic.library_id.not_in(select(Library.id).where(
+            Library.enabled.is_(False) | Library.kind.in_((KIND_MANGA, KIND_ARTBOOK)))),
         or_(Comic.collected_source.is_(None), Comic.collected_source != "txt"),
         or_(Comic.locked_fields_json.is_(None), Comic.locked_fields_json.not_like('%"collected"%')))
 
 
 def collected_ready(db) -> bool:
     """Whether the automatic ``collected`` job has something to read now: a Dump file whose kind is still open (no
-    proposal yet, or the AI will be asked) waits, so a magazine or a book is never searched for collected issues."""
+    proposal yet, or the AI will be asked) waits, so a magazine, a book, a manga volume or an artbook is never searched
+    for collected issues."""
     from .services.dump_kind_check import ai_mode
 
     mode = ai_mode(db)
@@ -811,7 +817,7 @@ def _kind_known(db, comic: Comic, mode: str) -> bool:
         return True
     kind = db.scalar(select(Library.kind).join(OrganizeItem, OrganizeItem.library_id == Library.id)
                      .where(OrganizeItem.comic_id == comic.id))
-    return kind is not None and kind not in ("magazine", "book") and not awaiting(db, comic, mode)
+    return kind == KIND_COMIC and not awaiting(db, comic, mode)
 
 
 def note_unreadable(comic: Comic, error: BaseException, where: str) -> bool:
@@ -4995,8 +5001,9 @@ def page_sizes_query():
 def _page_sizes(ctx: JobContext, params: dict) -> str:
     """0.43: the median size of up to 5 inside pages of the comics the best-version comparison needs
     (``page_sizes_query``), from the image headers; in path order, each written at once. A Dump file: read without
-    DUMP_LOCK, written under it only when it is still the same file (dump_write). Steps aside for urgent jobs."""
-    from .services import pages
+    DUMP_LOCK, written under it only when it is still the same file (dump_write). Steps aside for urgent jobs.
+    Pages that are webtoon strips say how the file reads (services/reading_direction.py)."""
+    from .services import pages, reading_direction
 
     read = 0
     with session_scope() as db:
@@ -5016,6 +5023,7 @@ def _page_sizes(ctx: JobContext, params: dict) -> str:
                 if current and pages.needs_page_size(comic):
                     def write(comic=comic, size=size) -> None:
                         comic.page_width, comic.page_height = size
+                        reading_direction.after_page_size(comic)
 
                     try:
                         write_retrying(db, write)

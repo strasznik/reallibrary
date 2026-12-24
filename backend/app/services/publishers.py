@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit
 from ..models import KIND_BOOK, Comic, OrganizeItem, Publisher, Series
-from .filename_parser import series_key
+from .filename_parser import ascii_key, series_key
 from .publisher_list import strip_legal
 from .publisher_places import tidy
 
@@ -41,6 +41,12 @@ def merged_spellings(db: Session) -> dict[str, str]:
     value = get_setting(db, SPELLINGS) or {}
     return {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str) and v.strip()} \
         if isinstance(value, dict) else {}
+
+
+def _merged(table: dict, name: str) -> str | None:
+    """The name a merge or a pick leads to. One made up to 1.15 is stored under that version's key ("sowo" for
+    "Słowo"): the merged name is often gone from the library, so no migration could write its new key."""
+    return table.get(series_key(name)) or table.get(ascii_key(name))
 
 
 def canonical(db: Session, name: str | None, *, book: bool = False, listed: bool = True,
@@ -75,12 +81,11 @@ def canonical(db: Session, name: str | None, *, book: bool = False, listed: bool
             return None
         name = cleaned
         books = get_setting(db, BOOK_ALIASES) or {}
-        key = series_key(name)
-        if isinstance(books, dict) and books.get(key):
-            return books[key]
+        if isinstance(books, dict) and (merged := _merged(books, name)):
+            return merged
     aliases = get_setting(db, ALIASES) or {}
     aliases = aliases if isinstance(aliases, dict) else {}
-    out = aliases.get(series_key(name), name)
+    out = _merged(aliases, name) or name
     # a spelling the user merged into another of the same key ("MARVEL" -> "Marvel")
     spellings = merged_spellings(db)
     out = spellings.get(out.strip(), out)

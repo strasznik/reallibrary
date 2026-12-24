@@ -6579,4 +6579,19 @@ export const pl: Record<string, string> = {
   "An administrator saves a YouTube video (its address, or the “Save to RealLibrary” button on the video) and the server downloads it with yt-dlp, with its subtitles, into this library (one per install, always organised by the app). Downloading this way may be against YouTube's terms of service and, depending on the video and where you live, the law: check both. You are responsible for using it. Adding the library switches the downloads on (“Articles and YouTube” on this page turns them off).": "Administrator zapisuje film z YouTube (jego adres albo przycisk „Zapisz w RealLibrary” na filmie), a serwer pobiera go za pomocą yt-dlp razem z napisami do tej biblioteki (jednej na instalację, zawsze porządkowanej przez aplikację). Takie pobieranie może naruszać regulamin YouTube, a zależnie od filmu i kraju zamieszkania także prawo: sprawdź jedno i drugie. Odpowiadasz za jego używanie. Dodanie biblioteki włącza pobieranie (sekcja „Artykuły i YouTube” na tej stronie je wyłącza).",
   "The trash folder is on another disk than {names}: moving their files to the trash copies them (slower) instead of a rename. Choose a trash folder on that disk in Admin → Files and disks → Trash.": "Folder kosza jest na innym dysku niż {names}: przeniesienie ich plików do kosza je kopiuje (wolniej) zamiast zmiany nazwy. Wybierz folder kosza na tym dysku w Admin → Pliki i dyski → Kosz.",
   "Web search: {names} use the web search service, but it is not set up (Metadata and AI → Web search for providers without their own).": "Wyszukiwanie w sieci: {names} korzysta z usługi wyszukiwania, ale nie jest ona ustawiona (Metadane i AI → Wyszukiwanie w sieci dla dostawców bez własnego).",
+
+  // corrections of names, titles and directions (backend services/name_corrections.py)
+  "Numbers, dates and formats from file names": "Numery, daty i formaty z nazw plików",
+  "Volume and chapter words of other languages, ranges such as c001-010, dates in square brackets, long chapters filed as volumes. Values from a ComicInfo.xml, a catalogue or your own edits stay.": "Słowa oznaczające tom i rozdział w innych językach, zakresy takie jak c001-010, daty w nawiasach kwadratowych, długie rozdziały wpisane jako tomy. Wartości z ComicInfo.xml, z katalogu i wpisane przez Ciebie zostają.",
+  "Titles that only repeat the number": "Tytuły, które tylko powtarzają numer",
+  "\"v01\" or \"Volume 4\" as the title of volume 1 or 4: the title becomes empty.": "„v01” albo „Volume 4” jako tytuł tomu 1 lub 4: tytuł będzie pusty.",
+  "Webtoons read left to right": "Webtoony czytane od lewej do prawej",
+  "Files of a manga library whose pages are tall strips.": "Pliki z biblioteki mang, których strony to wysokie paski.",
+  "The file holds a range of numbers": "Plik zawiera zakres numerów",
+  "The file name says that this is a chapter": "Nazwa pliku mówi, że to rozdział",
+  "The file name says the number": "Nazwa pliku podaje numer",
+  "The file name says the date": "Nazwa pliku podaje datę",
+  "The file name says that several volumes are bound in one": "Nazwa pliku mówi, że to kilka tomów w jednym",
+  "The title only repeats the number": "Tytuł tylko powtarza numer",
+  "The pages are strips of a webtoon, which reads left to right": "Strony to paski webtoona, który czyta się od lewej do prawej",
 };

@@ -3,8 +3,9 @@
 Versions: files that are the same book (``version_key``), the rule the series runs use for a volume that is
 "taken" (library._pick_run ``taken()``) and the duplicate detection for "same issue":
 
-* the same number (``number_value``), or, without a number, the same title (casefold; two unnumbered files with no
-  title are the same book: a Dump frame of one collected edition, "Star Wardens - Night Courier" three times);
+* the same number (``number_value``; a file with a range of numbers: the same range), or, without a number, the same
+  title (casefold; two unnumbered files with no title are the same book: a Dump frame of one collected edition,
+  "Star Wardens - Night Courier" three times);
 * the same language (unknown only with unknown: a Polish copy is never a worse English one);
 * the same format (0.70: the omnibus is another format, not a better version of the TPB; was the format
   family before; an issue and a TPB, a TPB and an omnibus are never versions of each other; a file whose name says
@@ -43,6 +44,7 @@ from dataclasses import dataclass, field
 from ..models import FMT_ATTACHMENT, FMT_BOOK, ROLE_ATTACHMENT, ROLE_FORMAT, VOLUME_FORMATS, Comic
 from . import book_pages
 from .formats import own_format
+from .number_range import last_value
 
 PAGES_EQUAL = 0.03
 RESOLUTION_EQUAL = 0.03
@@ -116,7 +118,10 @@ def version_key(comic: Comic, *, number_value: float | None = None, title: str |
         return None
     if use_own:
         number_value, title = comic.number_value, comic.title
-    book = ("n", float(number_value)) if number_value is not None else ("t", (title or "").strip().casefold())
+    if number_value is None:
+        book = ("t", (title or "").strip().casefold())
+    else:  # "c001-010" is no version of chapter 1 (nor of "c001-005")
+        book = ("n", float(number_value), last_value(comic) if number_value == comic.number_value else None)
     # a volume year set for a creative run (services/creative_runs.py): "2014 #1" is no version of "2015 #1"
     volume = comic.volume if comic.volume and 1930 <= comic.volume <= 2100 \
         and '"volume"' in (comic.locked_fields_json or "") else None

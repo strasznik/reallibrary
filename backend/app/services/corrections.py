@@ -45,7 +45,7 @@ log = logging.getLogger(__name__)
 ENTITIES = ("comic", "series", "audiobook", "course")
 
 # The modules of ``app.services`` that register a kind (tests/test_corrections.py finds one missing here)
-PROVIDERS: tuple[str, ...] = ("isbn_corrections", "video_corrections")
+PROVIDERS: tuple[str, ...] = ("isbn_corrections", "name_corrections", "video_corrections")
 
 
 @dataclass(frozen=True)
