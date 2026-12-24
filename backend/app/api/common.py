@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import KIND_MAGAZINE, KIND_MANGA, VOLUME_FORMATS, Comic, ReadProgress
-from ..services import book_pages, magazine_order, previews
+from ..services import book_pages, magazine_order, previews, reading_places
 from ..services.fan_made import fan_made
 from ..services.filename_parser import natural_key
 from ..services.library import unsure_fields
@@ -85,7 +85,8 @@ def progress_dict(p: ReadProgress | None) -> dict | None:
     if p is None:
         return None
     return {"page": p.page, "completed": p.completed, "location": p.location, "percentage": p.percentage,
-            "updated_at": p.updated_at.isoformat() + "Z"}
+            "updated_at": reading_places.stamp(p.updated_at),
+            "again": reading_places.read_again(p.completed, p.completed_at, p.updated_at)}
 
 
 def comic_summary(c: Comic, progress: ReadProgress | None = None) -> dict:

@@ -19,7 +19,8 @@ from ..db import get_db
 from ..models import (COLLECTED_FORMATS, EDITABLE_FORMATS, ROLE_ATTACHMENT, VOLUME_FORMATS, Comic, Library, ReadProgress,
                       Series, User, utcnow)
 from ..security import current_user, require_admin
-from ..services import book_files, images, item_search, magazines, number_range, pages, reading_log, series_cover, variants
+from ..services import (book_files, images, item_search, magazines, number_range, pages, reading_log, reading_places,
+                        series_cover, variants)
 from ..services.archive import MIME, ArchiveError
 from ..services.books import BookError, is_page_archive, read_book
 from ..services.collected import ranges_to_json
@@ -41,7 +42,7 @@ from ..services.organizer import propose, restore_original_name
 from ..services import safe_move
 from ..settings_store import get_setting
 from .common import (
-    comic_detail, comic_summary, cover_url, readable_by_all, DbId, IdList, PathId, progress_map, series_order, Year,
+    comic_detail, comic_summary, cover_url, readable_by_all, DbId, IdList, PathId, progress_dict, progress_map, series_order, Year,
 )
 
 log = logging.getLogger(__name__)
@@ -579,6 +580,7 @@ class ProgressIn(BaseModel):
     location: str | None = None
     # e-books: how far through the whole book (0..1), shared with e-paper readers (KOSync)
     percentage: float | None = None
+    based_on: reading_places.StartedFrom = None  # the place this reader started from (services/reading_places.py)
 
 
 def _read_at(body: ProgressIn, now: datetime) -> datetime | None:
@@ -610,7 +612,9 @@ def save_progress(comic_id: PathId, body: ProgressIn, db: Session = Depends(get_
     now = utcnow()
     at = _read_at(body, now)
     if p is not None and at is not None and _older(p, body, page, at, now):
-        return {"page": p.page, "completed": p.completed, "location": p.location}  # read further elsewhere: keep the newer state
+        return progress_dict(p)  # read further elsewhere: keep the newer state
+    if p is not None and at is None and reading_places.moved_elsewhere(p.updated_at, body.based_on):
+        return progress_dict(p) | reading_places.ELSEWHERE  # left open here, read on another device since: the reader asks
     # the progress is as old as the reading, not as its arrival: another device's save sent later still compares right
     when = now if at is None else min(at, now)
     if p is None:
@@ -634,7 +638,7 @@ def save_progress(comic_id: PathId, body: ProgressIn, db: Session = Depends(get_
         percentage = p.percentage
     if p.page == page and p.completed == completed and p.location == location and p in db and not db.new \
             and percentage == p.percentage:
-        return {"page": p.page, "completed": p.completed, "location": p.location}  # nothing changed: no write
+        return progress_dict(p)  # nothing changed: no write
     fresh = p in db.new  # 0.56: the reading log (stats) counts what this save adds
     newly_done = completed and not p.completed  # the read-later queue looks only then
     reading_log.note(db, user.id, comic, before_page=None if fresh else p.page,
@@ -659,7 +663,7 @@ def save_progress(comic_id: PathId, body: ProgressIn, db: Session = Depends(get_
 
         queue.settle(db, user.id)  # a finished item leaves the read-later queue
     db.commit()
-    return {"page": p.page, "completed": p.completed, "location": p.location}
+    return progress_dict(p)
 
 
 class ReadIn(BaseModel):

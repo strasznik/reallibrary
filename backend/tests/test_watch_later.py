@@ -453,7 +453,7 @@ def test_list_detail_stream_subtitles_and_states(lib, fake):
     assert dl.content == fake.video_bytes and "attachment" in dl.headers["content-disposition"]
     # position and watched per user
     r = user.post(f"/api/watch-later/{got['id']}/progress", json={"lesson": 0, "position": 42.5}, headers=H)
-    assert r.json() == {"position": 42.5, "completed": False}
+    assert r.json() == {"position": 42.5, "completed": False, "updated_at": r.json()["updated_at"]}
     assert user.put(f"/api/watch-later/{got['id']}/state", json={"watched": True}, headers=H).json()["watched"]
     assert user.get("/api/watch-later?filter=unwatched", headers=H).json()["items"] == []
     assert [i["id"] for i in admin.get("/api/watch-later?filter=unwatched", headers=H).json()["items"]][-1] == got["id"]

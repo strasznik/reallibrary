@@ -24,6 +24,7 @@ from ..locks import DumpBusy, FilesBusy
 from ..models import KIND_VIDEO, Comic, Library, User, VideoCourse, VideoProgress, utcnow
 from ..security import current_user, require_admin
 from ..services import audiobooks as audio_svc
+from ..services import reading_places
 from ..services import video_categories as categories
 from ..services import video_links as links
 from ..services import videos as svc
@@ -468,6 +469,11 @@ class ProgressIn(BaseModel):
     duration: float | None = Field(default=None, ge=0, le=10**7)  # what the browser learned (an unknown length)
     completed: bool | None = None
     age: float | None = Field(default=None, ge=0, le=10**9)  # a save sent late: how many seconds ago
+    based_on: reading_places.StartedFrom = None  # the place this player started from (services/reading_places.py)
+
+
+def _saved(p: VideoProgress) -> dict:
+    return {"position": p.position, "completed": p.completed, "updated_at": reading_places.stamp(p.updated_at)}
 
 
 @router.post("/videos/{course_id}/progress")
@@ -487,7 +493,9 @@ def save_progress(course_id: PathId, body: ProgressIn, db: Session = Depends(get
     p = db.scalar(select(VideoProgress).where(VideoProgress.user_id == user.id, VideoProgress.course_id == c.id,
                                               VideoProgress.rel_path == lesson.rel_path))
     if p is not None and body.age is not None and p.updated_at and p.updated_at > at:
-        return {"kept": True, "position": p.position, "completed": p.completed}
+        return _saved(p) | {"kept": True}
+    if p is not None and body.age is None and reading_places.moved_elsewhere(p.updated_at, body.based_on):
+        return _saved(p) | reading_places.ELSEWHERE  # this lesson was watched on another device since: the player asks
     if p is None:
         p = VideoProgress(user_id=user.id, course_id=c.id, rel_path=lesson.rel_path)
         db.add(p)
@@ -499,8 +507,7 @@ def save_progress(course_id: PathId, body: ProgressIn, db: Session = Depends(get
 
         queue.settle(db, user.id)  # a course with every lesson finished leaves the read-later queue
     db.commit()
-    return {"position": p.position, "completed": p.completed, "progress": _progress_summary(
-        c, _rows(db, user.id, [c.id]).get(c.id))}
+    return _saved(p) | {"progress": _progress_summary(c, _rows(db, user.id, [c.id]).get(c.id))}
 
 
 class WatchedIn(BaseModel):

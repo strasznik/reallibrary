@@ -24,6 +24,7 @@ from ..services import audiobook_links as links
 from ..services import audiobook_covers as covers
 from ..services import audiobook_merge as merging
 from ..services import audiobooks as svc
+from ..services import reading_places
 from ..services.audio_names import missing_numbers
 from ..services.dump_search import fold
 from ..services.library_caps import capabilities
@@ -58,7 +59,8 @@ def _progress_dict(p: AudioProgress | None, a: Audiobook) -> dict | None:
     elapsed = sum(t.duration_s for t in a.tracks[:p.track]) + p.position if a.tracks else p.position
     return {"track": p.track, "position": p.position, "completed": p.completed, "elapsed": elapsed,
             "share": min(1.0, elapsed / a.duration_s) if a.duration_s else 0.0,
-            "updated_at": p.updated_at.isoformat() + "Z"}
+            "updated_at": reading_places.stamp(p.updated_at),
+            "again": reading_places.read_again(p.completed, p.completed_at, p.updated_at)}
 
 
 def summary(a: Audiobook, p: AudioProgress | None = None) -> dict:
@@ -294,6 +296,7 @@ class ProgressIn(BaseModel):
     # an offline queue says how many seconds ago it was listened to (the device's clock offset cancels out)
     age: float | None = Field(default=None, ge=0, le=10**9)
     at: datetime | None = None  # 0.73 clients: when it was listened to by the device's clock
+    based_on: reading_places.StartedFrom = None  # the place this player started from (services/reading_places.py)
 
 
 @router.post("/audiobooks/{audiobook_id}/progress")
@@ -310,13 +313,17 @@ def save_progress(audiobook_id: PathId, body: ProgressIn, db: Session = Depends(
         at = min(at, utcnow())  # a phone clock ahead must not hold every later position back
     if p is not None and at is not None and p.updated_at and p.updated_at > at:
         return _progress_dict(p, a) | {"kept": True}  # listened further elsewhere: the newer position stays
+    if p is not None and at is None and reading_places.moved_elsewhere(p.updated_at, body.based_on):
+        return _progress_dict(p, a) | reading_places.ELSEWHERE  # listened on another device since: the player asks
     if p is None:
         p = AudioProgress(user_id=user.id, audiobook_id=a.id)
         db.add(p)
     elapsed = sum(t.duration_s for t in a.tracks[:track]) + body.position
-    # finished = the player says so, or it stopped within the book's last 30 s (2% of a very short one)
+    # finished = the player says so, or it stopped within the book's last 30 s (2% of a very short one); listened to
+    # again it stays finished, like a comic or a book read again
     tail = min(30.0, a.duration_s * 0.02)
-    completed = body.completed if body.completed is not None else bool(a.duration_s and elapsed >= a.duration_s - tail)
+    completed = body.completed if body.completed is not None \
+        else bool(p.completed or (a.duration_s and elapsed >= a.duration_s - tail))
     newly_done = completed and not p.completed
     if newly_done:
         p.completed_at = utcnow()

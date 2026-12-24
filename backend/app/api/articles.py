@@ -24,7 +24,7 @@ from ..security import current_user
 from ..services import article_html as ah
 from ..services import articles as svc
 from ..services import audiobooks as audio_svc
-from ..services import search_index
+from ..services import reading_places, search_index
 from ..services.item_search import id_in
 from .common import PathId
 
@@ -66,7 +66,9 @@ def _iso(value: datetime | None) -> str | None:
 def _item(a: Article, st: ArticleState | None) -> dict:
     return {"id": a.id, "title": a.title, "site": a.site, "url": a.url, "saved_at": _iso(a.saved_at),
             "published_at": _iso(a.published_at), "read": bool(st and st.read_at), "read_at": _iso(st.read_at if st else None),
-            "percentage": st.percentage if st else None, "words": a.word_count, "source": a.source,
+            "percentage": st.percentage if st else None, "place_at": _iso(st.updated_at if st else None),
+            "again": bool(st and reading_places.read_again(bool(st.read_at), st.read_at, st.updated_at)),
+            "words": a.word_count, "source": a.source,
             "missing": a.missing, "has_mhtml": a.has_mhtml}
 
 
@@ -146,11 +148,15 @@ def article_image(article_id: PathId, name: str, db: Session = Depends(get_db), 
 class StateIn(BaseModel):
     read: bool | None = None
     percentage: float | None = Field(default=None, ge=0, le=1)
+    based_on: reading_places.StartedFrom = None  # the place this page started from (services/reading_places.py)
 
 
 @router.put("/articles/{article_id}/state")
 def put_state(article_id: PathId, body: StateIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     a = _get(db, article_id, user)
+    st = svc.state(db, user.id, a.id)
+    if body.percentage is not None and st is not None and reading_places.moved_elsewhere(st.updated_at, body.based_on):
+        return _item(a, st) | reading_places.ELSEWHERE  # read on another device since: the page asks
     if body.percentage is not None:
         svc.set_progress(db, user.id, a, body.percentage)
     if body.read is not None:

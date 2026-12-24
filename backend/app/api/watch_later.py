@@ -23,6 +23,7 @@ from ..locks import DumpBusy, FilesBusy
 from ..models import KIND_WATCH, Library, User, WatchState, WatchVideo, utcnow
 from ..security import current_user, require_admin
 from ..services import audiobooks as audio_svc
+from ..services import reading_places
 from ..services import video_youtube as vy
 from ..services import watch_later as svc
 from .common import PathId
@@ -283,6 +284,11 @@ class ProgressIn(BaseModel):
     duration: float | None = Field(default=None, ge=0, le=10**7)
     completed: bool | None = None
     age: float | None = Field(default=None, ge=0, le=10**9)  # a save sent late: how many seconds ago
+    based_on: reading_places.StartedFrom = None  # the place this player started from (services/reading_places.py)
+
+
+def _saved(st: WatchState) -> dict:
+    return {"position": st.position, "completed": bool(st.watched_at), "updated_at": _iso(st.updated_at)}
 
 
 @router.post("/watch-later/{watch_id}/progress")
@@ -295,10 +301,12 @@ def save_progress(watch_id: PathId, body: ProgressIn, db: Session = Depends(get_
     at = utcnow() - timedelta(seconds=body.age) if body.age is not None else utcnow()
     row = svc.state(db, user.id, v.id)
     if row is not None and body.age is not None and row.updated_at and row.updated_at > at:
-        return {"kept": True, "position": row.position, "completed": bool(row.watched_at)}
+        return _saved(row) | {"kept": True}
+    if row is not None and body.age is None and reading_places.moved_elsewhere(row.updated_at, body.based_on):
+        return _saved(row) | reading_places.ELSEWHERE  # watched on another device since: the player asks
     row = svc.set_position(db, user.id, v, body.position, completed=body.completed, at=at)
     db.commit()
-    return {"position": row.position, "completed": bool(row.watched_at)}
+    return _saved(row)
 
 
 class StateIn(BaseModel):
