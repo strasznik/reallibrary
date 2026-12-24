@@ -8,6 +8,7 @@ from sqlalchemy import delete, select
 from app.db import session_scope
 from app.models import Comic, Library, ReadProgress, Series, Tag
 from tests.test_regressions_0_04 import H, _signed_in, _user
+from tests.test_trash_and_dump import libs  # noqa: F401 (fixture: the app's own libraries come first)
 
 # series: its comics as (number, language, format, tagged)
 SHELF = {
@@ -18,7 +19,7 @@ SHELF = {
 
 
 @pytest.fixture
-def shelf():
+def shelf(libs):  # noqa: F811
     with session_scope() as db:
         lib = Library(name="Zq Filters", kind="comic", path="/zq-filters")
         tag = Tag(kind="tag", name="Zqnautical")
