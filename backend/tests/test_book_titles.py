@@ -362,6 +362,30 @@ def test_ai_job_names_a_dump_book_and_a_cycle(rows, libs, monkeypatch):  # noqa:
         assert book_titles.run(db, Ctx(), {"comic_ids": [a, w]}).startswith("Book names: 0 books asked")
 
 
+def test_books_named_before_the_job_stepped_aside_are_proposed_again(rows, libs, monkeypatch):  # noqa: F811
+    """Their Dump cards kept the names of the files until the next day's full pass."""
+    refreshed: list = []
+    monkeypatch.setattr(ai_fill, "providers_for", lambda db: [{"_provider_id": "p1", "ai_provider": "local"}])
+    monkeypatch.setattr(coverage_recalc, "owner_ai_waiting", lambda db: False)
+    monkeypatch.setattr(jobs, "queue_dump_refresh", lambda ids=None: refreshed.append(list(ids)))
+    monkeypatch.setattr(book_titles, "ask", lambda *_a, **_kw: {
+        "title": "Zqrosa o świcie", "series": None, "number": None, "authors": ["Ada Zorn"], "confidence": 0.9})
+
+    def step_aside(_ctx, rest, _db=None, before=None, _done=None, **_kw):
+        if len(rest) == 1:
+            if before is not None:
+                before()
+            raise jobs.JobYielded({jobs.REST_IDS: rest}, jobs.PAUSED_STOP)
+
+    monkeypatch.setattr(jobs, "yield_point", step_aside)
+    with session_scope() as db:
+        ids = [_add(db, rows, libs, _dump(db), f"zqrosa-o-swicie-{n}-ada-zorn-ebookpoint.pdf", f"Zqrosa o swicie {n}")
+               for n in (1, 2)]
+        with pytest.raises(jobs.JobYielded):
+            book_titles.run(db, Ctx(), {"comic_ids": ids})
+    assert refreshed == [ids[:1]]
+
+
 def test_ai_fill_replaces_a_slug_title_not_a_locked_one(libs):  # noqa: F811
     lib_kind = Library(name="x", path="/x", kind="book")
     comic = Comic(file_name="zqdrzwi-do-ogrodu-joe-zorn-ebookpoint.pdf", title="zqdrzwi-do-ogrodu-joe-zorn-ebookpoint",

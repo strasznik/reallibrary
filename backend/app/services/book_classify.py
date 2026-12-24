@@ -175,9 +175,11 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     typed = tagged = nothing = asked = failed = 0
 
     def summary() -> str:
-        return (f"Book types and tags: {asked} books asked, {typed} got a type, {tagged} got tags"
-                + (f", {nothing} needed nothing" if nothing else "") + (f", {failed} failed" if failed else "")
-                + f" (of {len(ids)})" + chain.summary())
+        n = jobs.tally(ctx, asked=asked, typed=typed, tagged=tagged, nothing=nothing, failed=failed, items=len(ids))
+        return (f"Book types and tags: {n['asked']} books asked, {n['typed']} got a type, {n['tagged']} got tags"
+                + (f", {n['nothing']} needed nothing" if n["nothing"] else "")
+                + (f", {n['failed']} failed" if n["failed"] else "")
+                + f" (of {n['items']})" + chain.summary())
 
     def mark(cid: int) -> None:
         def write() -> None:
@@ -195,7 +197,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             return f"{jobs.PAUSED_BACKGROUND}. {summary()}"
         # 0.52 AI lane: a background run (tier 3) steps aside for the user's AI request waiting on the lane and comes
         # back with the books left; the admin's own "Ask the AI now" (tier 2) never does
-        jobs.yield_point(ctx, ids[i:], db, done={"typed": typed, "tagged": tagged, "asked": asked})
+        jobs.yield_point(ctx, ids[i:], db, done={"typed": typed, "tagged": tagged, "asked": asked,
+                                                 "nothing": nothing, "failed": failed, "items": i})
         comic = db.get(Comic, cid)
         if comic is None or comic.book_classified or comic.trashed or comic.missing:
             continue

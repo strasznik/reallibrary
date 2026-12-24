@@ -419,17 +419,28 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     ai_stop = None
 
     def summary() -> str:
-        text = (f"Dump kinds: {len(ids)} files looked at, {decided} decided already, {searched} searched on "
-                f"ComicVine, {ai_asked} asked the AI, {changed} proposed again"
-                + (f", {failed} failed" if failed else ""))
+        n = jobs.tally(ctx, items=len(ids), decided=decided, searched=searched, asked=ai_asked, changed=changed,
+                       failed=failed)
+        text = (f"Dump kinds: {n['items']} files looked at, {n['decided']} decided already, {n['searched']} searched on "
+                f"ComicVine, {n['asked']} asked the AI, {n['changed']} proposed again"
+                + (f", {n['failed']} failed" if n["failed"] else ""))
         return text + (f"; the AI stopped: {ai_stop}" if ai_stop else "") + (chain.summary() if chain else "")
+
+    def finish() -> None:
+        """Also before the run steps aside: what follows the answers it got so far."""
+        db.commit()  # enqueue() writes through its own connection
+        jobs.queue_dump_refresh(moved)
+        if jobs.collected_ready(db):  # comics that waited for this answer: their collected issues can be read now
+            db.commit()
+            jobs.enqueue("collected")
 
     for i, cid in enumerate(ids):
         if not clicked and jobs.held_by_pause(ctx):  # "Pause background work": the rest after the pause
-            db.commit()
+            finish()
             jobs.enqueue(JOB)
             return f"{jobs.PAUSED_BACKGROUND}. {summary()}"
-        jobs.yield_point(ctx, ids[i:], db, done={"decided": decided, "searched": searched, "asked": ai_asked})
+        jobs.yield_point(ctx, ids[i:], db, finish, {"items": i, "decided": decided, "searched": searched,
+                                                    "asked": ai_asked, "changed": changed, "failed": failed})
         comic = db.get(Comic, cid)
         if comic is None or comic.trashed or comic.missing or comic.library is None or not comic.library.is_dump:
             continue
@@ -545,9 +556,5 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             changed += 1
             moved.append(cid)
     ctx.update(progress=len(ids))
-    db.commit()  # enqueue() writes through its own connection
-    jobs.queue_dump_refresh(moved)
-    if jobs.collected_ready(db):  # comics that waited for this answer: their collected issues can be read now
-        db.commit()
-        jobs.enqueue("collected")
+    finish()
     return summary()

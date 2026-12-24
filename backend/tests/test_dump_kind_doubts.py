@@ -116,6 +116,31 @@ def test_an_answer_that_moves_a_file_proposes_its_series_again(libs, monkeypatch
         assert kinds == ["manga", "manga"]
 
 
+def test_the_series_follows_an_answer_got_before_the_job_stepped_aside(libs, monkeypatch):  # noqa: F811
+    """The rest of the series was proposed again only at the end of the last run, and only after the answers of that
+    one: those before a pause or a restart left their series in two libraries."""
+    from app import jobs
+
+    refreshed: list = []
+    monkeypatch.setattr(jobs, "queue_dump_refresh", lambda ids: refreshed.append(list(ids)))
+
+    def step_aside(_ctx, rest, _db=None, before=None, _done=None, **_kw):
+        if len(rest) == 1:
+            if before is not None:
+                before()
+            raise jobs.JobYielded({jobs.REST_IDS: rest}, jobs.PAUSED_STOP)
+
+    monkeypatch.setattr(jobs, "yield_point", step_aside)
+    paths = [_volume(_dump(libs, f"Zq Paper {name} v01 (2019).cbz"), GREY) for name in ("Weir", "Wharf")]
+    with session_scope() as db:
+        _manga_lib(db, libs)
+        _setup_sources(db, mode="unsure", cv=False)
+        ids = [_propose(db, p)[0].id for p in paths]
+    with pytest.raises(jobs.JobYielded):
+        _run(monkeypatch, None, [{"kind": "manga", "confidence": 0.95}], ids=ids)
+    assert refreshed == [ids[:1]]
+
+
 def test_a_volume_its_library_series_leads_is_not_asked_about(libs):  # noqa: F811
     with session_scope() as db:
         _library(db, libs, "manga")

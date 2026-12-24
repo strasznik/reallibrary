@@ -198,8 +198,9 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     failed_ids: set[int] = set()
 
     def summary() -> str:
-        return (f"Series descriptions: {from_cv} from ComicVine, {from_ai} by the AI, {unknown} the AI did not know"
-                + (f", {failed} failed" if failed else "") + f" (of {len(ids)})"
+        n = jobs.tally(ctx, from_cv=from_cv, from_ai=from_ai, unknown=unknown, failed=failed, items=len(ids))
+        return (f"Series descriptions: {n['from_cv']} from ComicVine, {n['from_ai']} by the AI, {n['unknown']} the AI "
+                f"did not know" + (f", {n['failed']} failed" if n["failed"] else "") + f" (of {n['items']})"
                 + (chain.summary() if chain else ""))
 
     def write(sid: int, text: str | None, source: str) -> bool:
@@ -228,7 +229,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             return f"{jobs.PAUSED_BACKGROUND}. {summary()}"
         # 0.52 AI lane: steps aside (tier 3, always: also after the user's Start, it runs for days) for the user's
         # AI request waiting on the lane; the same job comes back with the series left
-        jobs.yield_point(ctx, ids[i:], db, done={"from_cv": from_cv, "from_ai": from_ai, "unknown": unknown})
+        jobs.yield_point(ctx, ids[i:], db, done={"from_cv": from_cv, "from_ai": from_ai, "unknown": unknown,
+                                                 "failed": failed, "items": i})
         s = db.get(Series, sid)
         if s is None or (s.description or "").strip() or s.description_source:
             continue

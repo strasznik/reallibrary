@@ -1378,8 +1378,8 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
                 ctx, asked=asked, named=named, dump=dump, renamed=renamed, review=review, unsure=unsure,
                 failed=failed)}, dedupe=False)
             return f"{YIELDED}. {summary()}"
-        jobs.yield_point(ctx, ids[i:], db, done={"asked": asked, "named": named, "dump": dump, "renamed": renamed,
-                                                 "review": review, "unsure": unsure, "failed": failed})
+        jobs.yield_point(ctx, ids[i:], db, finish, {"asked": asked, "named": named, "dump": dump, "renamed": renamed,
+                                                    "review": review, "unsure": unsure, "failed": failed})
         comic = db.get(Comic, cid)
         if comic is None or comic.trashed or comic.missing:
             continue
