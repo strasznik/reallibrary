@@ -10,6 +10,7 @@ import json
 import re
 import unicodedata
 from collections import Counter, defaultdict
+from functools import lru_cache
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -83,21 +84,36 @@ def author_key(name: str) -> str:
 
 
 def _terms(name: str) -> list[str]:
-    """The words of a name for LIKE: as written, cut at apostrophes too (they are stored in several ways)."""
+    """The words of a name for the search in the database: as written, cut at apostrophes too (they are stored in several ways)."""
     return [w for p in _pieces(name) for w in (part.strip("\"()[]-") for part in p.split("'")) if w]
 
 
-def _prefilter(name: str):
-    """SQL LIKE terms that every matching creators_json must hit at least once: each longer word of the name as
-    written and folded (LIKE folds ASCII case only, so both spellings are tried); the key decides in Python."""
-    raw = _terms(name)
-    long = [w for w in raw if len(w) >= 3] or raw
-    terms = set()
-    for w in long:
-        terms.add(w)
-        terms.add(_fold(w))
-    return [Comic.creators_json.like(f"%{t.replace('%', '').replace('_', '')}%") for t in sorted(terms) if t]
+@lru_cache(maxsize=1)
+def _letters() -> dict[str, str]:
+    """{a folded letter: every letter that is folded to it}, for the alphabets with capitals or accents."""
+    out: dict[str, str] = defaultdict(str)
+    for ch in map(chr, (*range(0x41, 0x3100), *range(0xFF00, 0xFFF0))):
+        if ch.isalpha() and len(folded := _fold(ch)) == 1 and folded != ch:
+            out[folded] += ch
+    return dict(out)
 
+
+def _written(word: str):
+    """SQL: ``creators_json`` holds the word in any spelling ``_fold`` reads as the same: "zolc" finds "Żółć" (LIKE folds
+    ASCII capitals only). It may find more, never less: the name decides in Python. "O'Zorn" is found by "ozorn" too."""
+    def one(part: str) -> str:
+        if part in ("ae", "oe", "ss"):
+            return "*"  # one letter or two
+        return f"[{part}{_letters().get(part, '')}]" if part in _letters() or part in "*?[" else part
+
+    parts = [one(p) for p in re.findall("ae|oe|ss|.", unicodedata.normalize("NFC", _fold(word)))]
+    return or_(*(Comic.creators_json.op("GLOB")(f"*{parts[0]}{gap}{''.join(parts[1:])}*") for gap in ("", "?")))
+
+
+def _prefilter(name: str):
+    """SQL terms one of which every matching ``creators_json`` hits: the longer words of the name (``_written``)."""
+    raw = [w for w in _terms(name) if _fold(w)]
+    return [_written(w) for w in dict.fromkeys([w for w in raw if len(w) >= 3] or raw)]
 
 
 # 0.37: the person filter of /comics (the AI search's "writer=Snyder")
@@ -118,16 +134,12 @@ def person_matches(query: str, name: str) -> bool:
 
 
 def comic_ids_by_person(db: Session, query: str, roles: tuple[str, ...]) -> list[int]:
-    """Comics listing a matching person in one of ``roles``: an SQL LIKE prefilter per word, the match in Python."""
-    from sqlalchemy import and_
-
-    raw = _terms(query)
-    if not raw:
+    """Comics listing a matching person in one of ``roles``: an SQL prefilter per word, the match in Python."""
+    terms = [_written(w) for w in _terms(query) if _fold(w)]
+    if not terms:
         return []
-    terms = [or_(*(Comic.creators_json.like(f"%{t.replace('%', '').replace('_', '')}%") for t in {w, _fold(w)} if t))
-             for w in raw]
     out = []
-    for cid, cj in db.execute(select(Comic.id, Comic.creators_json).where(and_(*terms))).all():
+    for cid, cj in db.execute(select(Comic.id, Comic.creators_json).where(*terms)).all():
         try:
             creators = json.loads(cj or "{}")
         except ValueError:

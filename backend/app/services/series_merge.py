@@ -44,7 +44,7 @@ def base_key(key: str) -> str:
 def _author_hits(db: Session, series: Series, query: str, seen: set[int], limit: int) -> dict[int, str]:
     """0.46: series of the library one of whose comics names a writer or artist (the
     roles ``series_brief`` shows) matching ``query``: every word of the query starts a word of the name (folded like
-    the author page: case, diacritics, dots), so "Duggan" and "gerry dug" find "Gerry Duggan". One query: SQL LIKE
+    the author page: case, diacritics, dots), so "Duggan" and "gerry dug" find "Gerry Duggan". One query: SQL
     on the words prefilters ``creators_json``, the name decides in Python. series id -> the name that matched."""
     from sqlalchemy import or_
 
