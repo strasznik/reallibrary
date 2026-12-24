@@ -800,6 +800,23 @@ export const pl: Record<string, string> = {
   "No log entries.": "Brak wpisów.",
   "Library folder is missing": "Brak folderu biblioteki",
   "Library folder looks unmounted": "Folder biblioteki wygląda na odmontowany",
+  "Library disk is not there": "Brak dysku biblioteki",
+  "A scan ended the server twice at the same place": "Skanowanie dwa razy zatrzymało serwer w tym samym miejscu",
+  "Automatic scans leave this library out. Move the file out of the library or give the server more memory, then use “Scan for changes”.":
+    "Automatyczne skanowanie pomija tę bibliotekę. Przenieś ten plik poza bibliotekę albo daj serwerowi więcej pamięci, a potem użyj „Szukaj zmian”.",
+  "The folder is missing, or it is another one without any of the library's files. Nothing is written to it and no file is taken for missing until the disk is back. If you emptied or replaced the folder yourself, confirm it in Admin → Libraries.":
+    "Folderu nie ma albo jest to inny folder, bez żadnego pliku tej biblioteki. Dopóki dysk nie wróci, nic nie zostanie tam zapisane i żaden plik nie zostanie uznany za brakujący. Jeśli folder został celowo opróżniony lub zastąpiony, potwierdź to w Admin → Biblioteki.",
+  "None of the files known in this library is in its folder, so scans leave it alone. If you emptied the folder yourself, confirm it in Admin → Libraries.":
+    "W folderze nie ma żadnego ze znanych plików tej biblioteki, więc skanowanie ją pomija. Jeśli folder został celowo opróżniony, potwierdź to w Admin → Biblioteki.",
+  "The disk of this library is not there: its folder is missing, or holds none of the library's files. Nothing is written to it until the disk is back.":
+    "Nie ma dysku tej biblioteki: brakuje jej folderu albo nie ma w nim żadnego z jej plików. Nic nie zostanie tam zapisane, dopóki dysk nie wróci.",
+  "None of the files known in this library is in its folder, so scans leave it alone.":
+    "W folderze nie ma żadnego ze znanych plików tej biblioteki, więc skanowanie ją pomija.",
+  "The folder is right as it is": "Folder jest taki, jak ma być",
+  "Is the folder of “{name}” right as it is?": "Czy folder biblioteki „{name}” jest taki, jak ma być?",
+  "Only when you emptied or replaced this folder yourself: the files known until now are marked missing and the folder is read as it is. If its disk is only not connected, connect it instead.":
+    "Tylko jeśli folder został celowo opróżniony lub zastąpiony: dotychczas znane pliki zostaną oznaczone jako brakujące, a folder odczytany na nowo. Jeśli dysk jest tylko odłączony, podłącz go.",
+  "The library is switched off": "Biblioteka jest wyłączona",
   "Free space on the library disk": "Wolne miejsce na dysku biblioteki",
   "No backup yet": "Brak kopii zapasowej",
   "Folder watching failed": "Nasłuchiwanie folderów nie działa",
@@ -1117,6 +1134,7 @@ export const pl: Record<string, string> = {
   "The job has already finished": "To zadanie już się skończyło",
   "Checked against the current state of the library just now.": "Sprawdzone przed chwilą z aktualnym stanem biblioteki.",
   "Only the items that failed are retried.": "Ponawiane są tylko elementy, które się nie udały.",
+  "The job does everything that still waits, the items that failed included.": "Zadanie zrobi wszystko, co jeszcze czeka, także elementy, które się nie udały.",
   "The whole job is retried.": "Ponawiane jest całe zadanie.",
   "Will be retried: {n}": "Do ponowienia: {n}",
   "Skipped ({n}) — the situation has changed:": "Pominięte ({n}) — sytuacja się zmieniła:",
@@ -4356,7 +4374,12 @@ export const pl: Record<string, string> = {
   "failed {a}": "nieudane: {a}",
   "skipped {a}": "pominięte: {a}",
   "(of {a})": "(z {a})",
-  "Skipped (folder missing or empty): {list}": "Pominięte (brak folderu lub pusty folder): {list}",
+  "Left for later, the disk of the library is not there: {list}": "Zostawione na później, nie ma dysku biblioteki: {list}",
+  "The server ended twice while this scan was at the same place, so it is not started again by itself. Library: {library}. Place: {place}":
+    "Serwer dwa razy przestał działać, gdy to skanowanie było w tym samym miejscu, więc nie zacznie się ponownie samo. Biblioteka: {library}. Miejsce: {place}",
+  "Not scanned because of an error (see the log): {list}": "Nieprzeskanowane z powodu błędu (zobacz log): {list}",
+  "Left out, because scanning it ended the server twice (see Diagnostics): {list}": "Pominięte, bo ich skanowanie dwa razy zatrzymało serwer (zobacz Diagnostykę): {list}",
+  "Skipped (the disk is not there or the folder is empty): {list}": "Pominięte (brak dysku albo pusty folder): {list}",
   "Stopped after {a} AI errors in a row: {reason}": "Zatrzymano po {a} błędach AI z rzędu: {reason}",
   "switched AI: {list}": "zmiana AI: {list}",
   "AI step: {text}": "Krok AI: {text}",

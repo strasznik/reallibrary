@@ -55,7 +55,11 @@ export default function RetryDialog({ job, onClose }: { job: Job; onClose: () =>
         <div className="stack-form">
           <div className="small muted">
             {t("Checked against the current state of the library just now.")}{" "}
-            {onlyFailed ? t("Only the items that failed are retried.") : t("The whole job is retried.")}
+            {!onlyFailed
+              ? t("The whole job is retried.")
+              : check.items === null
+                ? t("The job does everything that still waits, the items that failed included.")
+                : t("Only the items that failed are retried.")}
           </div>
           {check.items !== null && <div className="strong">{t("Will be retried: {n}", { n: check.items })}</div>}
           {check.skipped.length > 0 && (

@@ -23,7 +23,7 @@ Entry and core:
   pending `jobs.enqueue` queues nothing and the scheduler skips its ticks. Finish checks every answer first, creates
   folders last (removed again on a refusal) and commits once.
 - `models.py` SQLAlchemy models; `db.py` engine (SQLite WAL); `config.py` env config (`RC_*`) + `APP_VERSION`;
-  `migrations.py` (`ADD_COLUMNS` append-only, idempotent steps).
+  `migrations.py` (`ADD_COLUMNS` append-only, idempotent steps in one transaction).
 - `settings_store.py` - runtime settings in the DB with defaults from env ([settings.md](settings.md)); secrets never
   sent back.
 - `security.py`, `api/auth.py` - sessions, the first account, registration switch; `services/client_ip.py` - trusted
@@ -47,8 +47,9 @@ Entry and core:
 Files, scanning and caches:
 
 - `services/scanner.py` - scans (`stat` only; contents for new or changed files), `process_file`, sidecars;
-  `watcher.py` inotify / polling watcher (debounced). Scanner write order: the read (sidecar, archive, e-book) runs with
-  autoflush off and no flush before it; `_writing(db)` starts the one short write.
+  `watcher.py` inotify / polling watcher (debounced; compares the library folders themselves once a minute, so a disk
+  mounted later or connected again is watched and its library scanned). Scanner write order: the read (sidecar,
+  archive, e-book) runs with autoflush off and no flush before it; `_writing(db)` starts the one short write.
 - `services/archive.py` (CBZ/CBR/CB7/CBT/PDF), `services/pages.py` (page and cover cache, extraction gate),
   `services/images.py` (WebP encoder; registers JPEG XL via `pillow-jxl-plugin`), `services/atomic.py` (every cache,
   cover and preview write = hidden temp + `os.replace`; fsync helpers).

@@ -68,6 +68,8 @@ def is_read_error(exc: BaseException) -> bool:
     import py7zr.exceptions as sevenzip
     import rarfile
 
+    if isinstance(exc.__cause__, FileNotFoundError):
+        return False  # a file that is not there now (the e-book readers wrap it), not a broken one
     if isinstance(exc, rarfile.RarCannotExec):
         return False  # no RAR tool installed: a configuration problem (Diagnostics says so), not a broken file
     if isinstance(exc, EOFError):  # only a decoder's "the data ended too early" (not any EOFError)

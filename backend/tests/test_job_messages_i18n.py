@@ -128,6 +128,7 @@ def _all_pieces() -> list[tuple[str, str]]:
                 found += [(f"{path.stem}.{name}", p) for p in _function_pieces(funcs[name], mod_consts)]
                 todo += [c.func.id for c in ast.walk(funcs[name]) if isinstance(c, ast.Call)
                          and isinstance(c.func, ast.Name) and c.func.id.startswith(("run", "_run"))]
+    found.append(("jobs._run_claimed_files", f"{consts['DISK_AWAY']}: {VALUE}"))  # added to any job's message
     # the AI chain's stop message and summary end many AI results
     chain = ast.parse(Path(ai.__file__).read_text())
     for fn in ast.walk(chain):

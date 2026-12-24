@@ -7,7 +7,8 @@
    and check that the service still has its original user, mounts and environment.
 3. In Admin → Diagnostics start maintenance and wait for the ready message. A running job can finish or
    yield. Health checks, sign-in and the maintenance controls remain available. On older builds check the
-   queue directly and pick an idle period. Keep a Compose stop grace period of at least 30 seconds.
+   queue directly and pick an idle period. Keep a Compose stop grace period of at least 30 seconds: a stop
+   gives open downloads and players 8 seconds, then up to 18 to the running jobs.
 4. Recreate the service with Docker Compose. Check container health, the image ID, startup logs, sign-in
    status and the catalog. Maintenance ends on restart. To cancel before restarting, choose End maintenance.
 

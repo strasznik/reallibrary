@@ -44,7 +44,7 @@ from sqlalchemy.orm import Session
 from .. import audit, iostats, settings_store
 from ..models import KIND_ARTICLE, LIBRARY_IN_PLACE, Article, ArticleState, Library, TrashItem, User, utcnow
 from . import article_html as ah
-from . import out_of_sight
+from . import library_disk, out_of_sight
 from .atomic import temp_name
 
 log = logging.getLogger(__name__)
@@ -744,7 +744,8 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
     unlisted: set[str] = set()
     folders = out_of_sight.record_folders(root, JSON_NAME, unlisted, leave=INBOX_FOLDERS)
     live = [a for a in known.values() if not a.missing]
-    if not folders and len(live) > 3:  # an empty mount point must not mark every article missing
+    # an empty mount point must not mark every article missing
+    if (not folders and len(live) > 3) or library_disk.away(db, library):
         log.warning("Articles in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
         return stats

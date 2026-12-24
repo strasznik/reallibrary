@@ -44,7 +44,7 @@ from ..models import (
     OrganizeItem,
     Series,
 )
-from . import hashes, images, number_range, safe_move
+from . import hashes, images, library_disk, number_range, safe_move
 from .filename_parser import bare_line, number_value, parse_filename, series_key, split_collection_line, split_omnibus
 from .publisher_list import is_non_publisher
 from .series_names import NAMED_KINDS
@@ -1961,6 +1961,8 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
         raise RuntimeError(library_move.LOCKED)  # the item goes back to the Dump list with this reason
     if comic.trashed:  # trashed while it waited (the trash keeps it restorable): never pulled out of the trash
         raise ValueError(IN_TRASH)
+    if comic.library.is_dump:
+        library_disk.require(db, comic.library)  # the Dump's own disk is away: its files are not gone
     if comic.missing:
         raise FileNotFoundError(f"File disappeared from Dump: {comic.path}")
     if not comic.library.is_dump:
@@ -1972,6 +1974,7 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
             library = db.get(Library, item.library_id)
             fit_format_to_library(db, item)
             log.info("Accept of %s: a book, filed in %s", comic.file_name, library.name)
+    library_disk.require(db, library)
     if comic.unpack_status in ("pending", "failed"):  # 0.31: a ZIP of comics or books is unpacked, not filed
         from . import unzip
 

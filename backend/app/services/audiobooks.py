@@ -55,7 +55,7 @@ from sqlalchemy.orm import Session, object_session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_AUDIOBOOK, Audiobook, AudioTrack, Library, TrashItem, User, utcnow, LIBRARY_IN_PLACE
-from . import audio_names, code_pages, out_of_sight, scan_area
+from . import audio_names, code_pages, library_disk, out_of_sight, scan_area
 from .audiobook_known import Known, moved, rel_of
 
 log = logging.getLogger(__name__)
@@ -1275,8 +1275,9 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
 
     units = find_units()
     live = [a for a in known.values() if not a.missing]
-    if not units and len(live) > 3:  # an empty mount point must not mark every audiobook missing
-        if only is not None:
+    away = library_disk.away(db, library)
+    if away or (not units and len(live) > 3):  # an empty mount point must not mark every audiobook missing
+        if only is not None and not away:
             return _scan_root(db, library, root, progress=progress, force=force)
         log.warning("Audiobooks in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
@@ -1408,6 +1409,8 @@ def dump_folders(dump: Library) -> list[Path]:
 def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
     folders = dump_folders(dump)
     if not folders:
+        if library_disk.away(db, dump):
+            return {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0, "skipped": True}
         for a in _rows_of(db, dump).values():
             if not a.missing:
                 a.missing = True

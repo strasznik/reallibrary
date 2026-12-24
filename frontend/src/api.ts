@@ -1498,6 +1498,8 @@ export interface AdminLibrary {
   enabled: boolean;
   comic_count: number;
   exists: boolean;
+  /** away: its disk is not there; no_files: the folder is, none of the files known in it */
+  disk?: "here" | "away" | "no_files";
   /** a move to another folder is not finished (or its old copy waits): shown under the library */
   moving?: boolean;
   mode?: LibraryMode;

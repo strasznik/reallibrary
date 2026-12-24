@@ -30,6 +30,18 @@ while the handler's session holds a write transaction.
   taken before `DUMP_LOCK`); request-side moves take it with a 1 s wait, then answer 409. The user goes first: requests
   wait through `locks.acquire_for_owner`, background work yields (`locks.background_hold`). Take a lock before the
   session's first write, never with a write open.
+- **Scans** (`services/scanner.py`) walk with one light row per known file (`_KNOWN`), never with whole ORM rows, and
+  load only the items they change. What a watcher batch found gone is marked in one pass per library. A library whose
+  disk is not there is left alone, asked before the walk and again before anything is marked missing
+  ([data safety](data-safety.md)).
+  The scan steps aside between libraries, and between files only at shutdown. One library that fails does not stop the
+  others. A scan that ended the whole process (`services/scan_place.py`: its place is kept in a small file) starts
+  again once; ended twice at one place, it is failed, Diagnostics names the place and automatic scans leave that
+  library out until somebody's scan gets through it.
+- **A file that is not there** is asked about with `jobs.file_there` before a job reads it and again when the read
+  failed. Nothing is written down about it ("checked", "no cover"), so a later run does it; the rest of a library whose
+  disk is away is left alone and named at the end of the job's message. A look that repeats every few minutes and queues
+  such a job passes only the items that are there (`jobs.files_there`), or it would queue one each time.
 - **The user's Dump edits and trash** (`services/dump_actions.py`) are stored and applied in order: at once when the
   lock comes quickly, else by the `dump_actions` job (202, shown as pending); 409 only for a real conflict.
 - **Item states.** proposed → queued (accepted, `dump_apply` lists it) → applied, or error (back in the list with the
@@ -37,11 +49,15 @@ while the handler's session holds a write transaction.
   orphans back. After a burst of accepts the follow-up (`_follow_up`: proposals of affected Dump files, duplicates,
   tag suggestions, previews, AI fill ...) runs once when the fast lane has been quiet for 15 s; it re-proposes only the
   Dump files the accepted items may change (`organizer.reproposal_ids`). A full `dump_analyze` runs daily.
-- **Retryable and resumable.** Record per-item failures with `ctx.fail_item(id, error)`; add a preflight branch in
-  `services/retry.py` for a job that changes files; keep handlers idempotent. Only types that are harmless to run
+- **Retryable and resumable.** Record per-item failures with `ctx.fail_item(id, error)` and say in `services/retry.py`
+  how "Retry failed items" finds them: the kind's param names them (`NAMES_COMICS`, `NAMES_OTHERS`; the param `again`
+  tells the handler to do them even when they are marked as done) or they stay "to do" (`KEEPS_TO_DO`);
+  `test_retry_failed_items.py` fails for a kind that is in no list. Add a preflight branch for a job that changes
+  files; keep handlers idempotent. Only types that are harmless to run
   again belong in `jobs.AUTO_RESUME` (side-effect-free, or skipping what is written already, as `corrections_apply`);
-  `jobs.FILE_CHANGING` lists the ones that move, delete or rewrite files (a test keeps them apart). Waiting jobs
-  merge their lists (`MERGE_LISTS`).
+  `jobs.FILE_CHANGING` lists the ones that move, delete or rewrite files (a test keeps them apart). A job of a few
+  long steps calls `ctx.keep_rest(rest)` before each: killed, it starts again with these. Waiting jobs merge their
+  lists (`MERGE_LISTS`).
 - **Pause background work** (`services/background_pause.py`): main-lane tier 3 and the automatic AI jobs
   (`BACKGROUND_AI_JOBS`) are held; a new automatic AI job joins that set and checks `jobs.held_by_pause` between items.
 - **Stop.** On shutdown every job steps aside at its next yield point and the lanes are joined for 15 s. The user's

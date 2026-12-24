@@ -19,14 +19,14 @@ from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import (COLLECTED_FORMATS, FMT_BOOK, FMT_STORY_ARC, FMT_TPB, FMT_UNKNOWN, FORMATS, KIND_AUDIOBOOK,
                      KIND_ARTICLE, KIND_BOOK, KIND_MANGA, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Comic, Library,
                      OrganizeItem, utcnow)
-from . import (audiobooks, book_files, dump_strays, hashes, images, isbn_lookup, isbn_pages, magazines, pages, podcasts,
-               sidecar, story_arc, unreadable, videos)
+from . import (audiobooks, book_files, dump_strays, hashes, images, isbn_lookup, isbn_pages, library_disk, magazines,
+               pages, podcasts, sidecar, story_arc, unreadable, videos)
 from . import isbn as isbn_svc
 from . import issn as issn_svc
 from . import kind_evidence, number_range, reading_direction, text_pdf, unzip
@@ -1258,10 +1258,28 @@ def scan_library(db: Session, library: Library, *, progress: Callable[[str], Non
     audiobooks.retry_moves(db)  # an interrupted move that waited for its library: finished before the folders are read
     root = Path(library.path)
     stats = {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0}
-    if not root.is_dir():
-        log.warning("Library %s: folder %s does not exist — skipped", library.name, root)
+    if not root.is_dir() or library_disk.away(db, library):
+        log.warning("Library %s: the disk of its folder %s is not there — skipped", library.name, root)
         stats["skipped"] = True
         return stats
+    stats = _scan_kind(db, library, root, stats, progress=progress, force=force, resume_after=resume_after,
+                       checkpoint=checkpoint)
+    library_disk.remember(db, library)
+    db.commit()
+    return stats
+
+
+def _let_through(exc: Exception) -> None:
+    """The scan job stepping aside (the app stops) is no failure of what it was reading."""
+    from ..jobs import JobStopped, JobYielded
+
+    if isinstance(exc, (JobYielded, JobStopped)):
+        raise exc
+
+
+def _scan_kind(db: Session, library: Library, root: Path, stats: dict, *, progress, force: bool,
+               resume_after: str | None, checkpoint) -> dict:
+    """``scan_library`` by the library's kind: files, or whole folders (audiobooks, courses, podcasts, ...)."""
     if library.kind == KIND_AUDIOBOOK and not library.is_dump:
         return _units(audiobooks.scan_library(db, library, progress=progress, force=force), "audiobooks")
     if library.kind == KIND_VIDEO and not library.is_dump:  # video courses
@@ -1290,6 +1308,7 @@ def scan_library(db: Session, library: Library, *, progress: Callable[[str], Non
             stats["audiobooks"] = got.get("new_or_changed", 0)
             stats["copying_audiobooks"] = got.get("copying_units", 0)
         except Exception as exc:  # noqa: BLE001 - the comic part of the Dump scan is done; log and go on
+            _let_through(exc)
             db.rollback()
             log.warning("Dump audiobooks not scanned: %s", exc)
     if library.is_dump and (not stats.get("skipped") or videos.dump_folder(library) is not None):
@@ -1298,6 +1317,7 @@ def scan_library(db: Session, library: Library, *, progress: Callable[[str], Non
             stats["videos"] = got.get("new_or_changed", 0)
             stats["copying_videos"] = got.get("copying_units", 0)
         except Exception as exc:  # noqa: BLE001
+            _let_through(exc)
             db.rollback()
             log.warning("Dump video courses not scanned: %s", exc)
     if library.is_dump and (not stats.get("skipped") or podcasts.dump_folder(library) is not None):
@@ -1306,6 +1326,7 @@ def scan_library(db: Session, library: Library, *, progress: Callable[[str], Non
             stats["podcasts"] = got.get("new_or_changed", 0)
             stats["copying_podcasts"] = got.get("copying_units", 0)
         except Exception as exc:  # noqa: BLE001
+            _let_through(exc)
             db.rollback()
             log.warning("Dump podcasts not scanned: %s", exc)
     return stats
@@ -1319,53 +1340,85 @@ def _units(stats: dict, kind: str) -> dict:
     return stats
 
 
+# what a scan needs to know of every file of a library (``_scan_files``): a few hundred bytes per file. The rows
+# themselves hold every text of the item (20 KB and more), so only the ones it changes are loaded
+_KNOWN = (Comic.id, Comic.path, Comic.missing, Comic.trashed, Comic.file_size, Comic.file_mtime, Comic.read_pending,
+          Comic.unpack_status, Comic.format, Comic.companion_mtime)
+MARK_CHUNK = 200  # rows marked missing per transaction
+
+
+def _set_missing(db: Session, ids: list[int]) -> int:
+    """These rows are missing from now on. Commits every ``MARK_CHUNK`` rows."""
+    marked = 0
+    for i in range(0, len(ids), MARK_CHUNK):
+        for comic in db.scalars(select(Comic).where(Comic.id.in_(ids[i:i + MARK_CHUNK]), Comic.missing.is_(False))):
+            comic.missing = True
+            marked += 1
+        db.commit()
+    return marked
+
+
 def _scan_files(db: Session, library: Library, root: Path, stats: dict, *, progress, force: bool,
                 resume_after: str | None, checkpoint) -> dict:
-    known = {c.path: c for c in db.scalars(select(Comic).where(Comic.library_id == library.id))}
+    known = {row.path: row for row in db.execute(select(*_KNOWN).where(Comic.library_id == library.id)
+                                                 .execution_options(yield_per=2000))}
     unlisted: set[str] = set()
     strays = dump_strays.Strays(library) if library.is_dump else None
-    found: list[tuple[Path, os.stat_result]] = sorted(
-        library_files(library, root, unlisted, strays.see if strays else None), key=lambda f: str(f[0]))
+    found: list[tuple[str, int, float]] = sorted(
+        (str(p), st.st_size, st.st_mtime)
+        for p, st in library_files(library, root, unlisted, strays.see if strays else None))
     # only rows that point at a file now count (trashed and missing ones have none
     # here): trashed Dump rows must not make an emptied Dump look unmounted and skip its scan
-    live = sum(1 for c in known.values() if not c.trashed and not c.missing)
-    if not found and live > 10:
+    live = sum(1 for row in known.values() if not row.trashed and not row.missing)
+    if not found and live > library_disk.FEW_KNOWN:
         # An empty mount point (NAS share not mounted yet) must not wipe the library.
         log.warning("Library %s looks unmounted (no files, %d known) — skipped", library.name, live)
         stats["skipped"] = True
         return stats
-    found_paths = {str(p) for p, _ in found}
+    found_paths = {path for path, _size, _mtime in found}
     if unlisted:  # a permission, a share answering with errors: unknown is not missing
         stats["errors"] += len(unlisted)
         log.warning("Library %s: %d folder(s) or file(s) could not be read, the files known there are not marked "
                     "missing: %s", library.name, len(unlisted), ", ".join(sorted(unlisted)[:5]))
-    for path_str, comic in known.items():
-        if path_str not in found_paths and not comic.missing and not _shielded(path_str, unlisted):
-            comic.missing = True
-            stats["missing"] += 1
+    gone = [row.id for path, row in known.items()
+            if path not in found_paths and not row.missing and not _shielded(path, unlisted)]
+    if gone and library_disk.away(db, library):  # the disk went away while its folders were read
+        log.warning("Library %s: its disk went away during the scan — skipped", library.name)
+        stats["skipped"] = True
+        return stats
+    stats["missing"] += _set_missing(db, gone)
     if strays:
         strays.save(db)
     db.commit()
+    del found_paths, gone
 
     folders: set[Path] = set()  # Books library: folders whose files are linked once, after the loop
     since_checkpoint, last_done = 0, None
-    for i, (path, st) in enumerate(found, 1):
+    for i, (path_str, size, mtime) in enumerate(found, 1):
         stats["seen"] += 1
         # re-read in this forced scan already (before a restart): only a changed file is read again
-        force_this = force and (resume_after is None or str(path) > resume_after)
-        before = known.get(str(path))
-        unchanged = before is not None and not before.missing and before.file_size == st.st_size \
-            and abs(before.file_mtime - st.st_mtime) < 1 and not before.read_pending \
-            and not unzip.no_longer_to_unpack(db, before)
+        force_this = force and (resume_after is None or path_str > resume_after)
+        before = known.get(path_str)
+        unchanged = before is not None and not before.missing and before.file_size == size \
+            and abs(before.file_mtime - mtime) < 1 and not before.read_pending \
+            and not (before.unpack_status and unzip.no_longer_to_unpack(db, db.get(Comic, before.id)))
         if unchanged and not force_this:
             if story_arc.list_changed(before):  # one stat per story arc: its .txt list changed on its own
                 try:
-                    if story_arc.read_list(before):
-                        save_sidecar(db, before)
+                    comic = db.get(Comic, before.id)
+                    if comic is not None and story_arc.read_list(comic):
+                        save_sidecar(db, comic)
                     db.commit()
                 except Exception as exc:  # noqa: BLE001
-                    log.warning("Cannot read the story arc list of %s: %s", path, exc)
+                    log.warning("Cannot read the story arc list of %s: %s", path_str, exc)
                     db.rollback()
+            continue
+        path = Path(path_str)
+        try:
+            st = path.stat()  # as it is now: the folders were read before the first file
+        except OSError as exc:  # moved or deleted since: the next scan knows
+            log.warning("Skipping %s: %s", path, exc)
+            stats["errors"] += 1
             continue
         if still_being_written(st):  # read once the copy is complete (copies_done -> scan_paths)
             note_copying(path, st)
@@ -1390,9 +1443,9 @@ def _scan_files(db: Session, library: Library, root: Path, stats: dict, *, progr
             folders.add(path.parent)
         db.commit()
         if force_this:
-            last_done, since_checkpoint = str(path), since_checkpoint + 1
+            last_done, since_checkpoint = path_str, since_checkpoint + 1
     if force and checkpoint and found:
-        checkpoint(str(found[-1][0]))
+        checkpoint(found[-1][0])
     _regroup_folders(db, library, folders)
     if book_files.repair(db, library):  # formats/attachments of a book that went missing take its place
         db.commit()
@@ -1446,23 +1499,6 @@ def _process_quietly(db: Session, library: Library, path: Path, st: os.stat_resu
         return False
 
 
-UNMOUNTED_KNOWN = 10  # a library folder gone or empty while more live rows than this know files in it: unmounted
-
-
-def looks_unmounted(db: Session, library: Library) -> bool:
-    """The library folder is gone or empty while its rows still know files there - a
-    share that vanished (or is not mounted yet), the same rule as the full scan's guard (``_scan_files``)."""
-    root = Path(library.path)
-    try:
-        if root.is_dir() and next(root.iterdir(), None) is not None:
-            return False
-    except OSError:
-        pass
-    live = db.scalar(select(func.count(Comic.id)).where(Comic.library_id == library.id, Comic.missing.is_(False),
-                                                      Comic.trashed.is_(False))) or 0
-    return live > UNMOUNTED_KNOWN
-
-
 def _is_gone(path: Path) -> bool:
     """Nothing is at ``path``. A path that cannot be looked at (its folder cannot be read) is not gone."""
     try:
@@ -1474,36 +1510,48 @@ def _is_gone(path: Path) -> bool:
     return False
 
 
-def _mark_gone(db: Session, library: Library, path: Path, stats: dict) -> None:
-    if looks_unmounted(db, library):  # the watcher must not mark a vanished share's rows missing either
-        if not stats.get("unmounted"):
-            log.warning("Library %s looks unmounted (its folder is gone or empty): %s not marked missing",
-                        library.name, path)
+def _known_at(db: Session, paths: list[Path]) -> list[int]:
+    """The rows not marked missing that point at one of these paths or into them (a gone folder). By the index of
+    the paths (LIKE would read the whole table, and ignores case: "batman/" is not "Batman/")."""
+    texts = list(dict.fromkeys(str(p).rstrip("/") for p in paths))
+    ids: dict[int, None] = {}
+    files: set[str] = set()
+    for i in range(0, len(texts), 500):
+        for row in db.execute(select(Comic.id, Comic.path, Comic.missing).where(Comic.path.in_(texts[i:i + 500]))):
+            files.add(row.path)
+            if not row.missing:
+                ids[row.id] = None
+    for text in texts:
+        if text not in files:  # no file of that name: a folder
+            inside = Comic.path > text + "/", Comic.path < text + chr(ord("/") + 1)
+            ids.update(dict.fromkeys(db.scalars(select(Comic.id).where(*inside, Comic.missing.is_(False)))))
+    return list(ids)
+
+
+def _mark_gone(db: Session, library: Library, paths: list[Path], stats: dict) -> None:
+    """The files and folders of one library that are gone, in one pass. Commits."""
+    if library_disk.away(db, library):  # the watcher must not mark a vanished share's rows missing either
+        log.warning("Library %s: its disk is not there, %d path(s) not marked missing", library.name, len(paths))
         stats["unmounted"] = True
         return
-    prefix = str(path).rstrip("/") + "/"
-    for comic in db.scalars(
-        # autoescape: "_" and "%" in a folder name are not wildcards ("Spider_Man" is not "Spider-Man")
-        select(Comic).where((Comic.path == str(path)) | Comic.path.startswith(prefix, autoescape=True))
-    ):
-        if not (comic.path == str(path) or comic.path.startswith(prefix)):
-            continue  # LIKE ignores case: "batman/" also matched "Batman/..."
-        if not comic.missing:
-            comic.missing = True
-            stats["missing"] += 1
-            stats.setdefault("ids", []).append(comic.id)
-    book_files.repair(db, library)
+    ids = _known_at(db, paths)
+    stats["missing"] += _set_missing(db, ids)
+    stats.setdefault("ids", []).extend(ids)
+    if ids and book_files.repair(db, library):
+        db.commit()
 
 
 def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
                progress: Callable[[int, int, str], None] | None = None,
-               hold: Callable[[], AbstractContextManager] = nullcontext) -> dict:
+               hold: Callable[[], AbstractContextManager] = nullcontext,
+               reading: Callable[[Library, Path], None] | None = None) -> dict:
     """Incremental scan of paths reported by the filesystem watcher (files, folders, gone paths).
     0.32: one commit per file (a folder of hundreds of files held the write lock for minutes: an unpacked ZIP, a
     folder copied over SMB), each file under ``hold()`` (the job passes ``locks.background_hold``: DUMP_LOCK per
     file, not for the whole batch), ``progress(done, total, name)`` per file. A locked database stops the batch:
     ``stats["busy"]`` lists the paths not done (the job queues them again). ``stats["ids"]``: the
-    comics read or marked gone, so the follow-up proposes again only the Dump files they may change."""
+    comics read or marked gone, so the follow-up proposes again only the Dump files they may change. ``reading`` is
+    told every file before it is read."""
     stats: dict = {"processed": 0, "missing": 0, "busy": [], "ids": []}
     folders: dict[int, tuple[Library, set[Path]]] = {}
     paths = list(paths)
@@ -1599,7 +1647,9 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
     gone = [p for p in paths if _is_gone(p)]
     gone_set = set(gone)
     paths = gone + [p for p in paths if p not in gone_set]
-    work: list[tuple[str, Library, Path]] = []
+    # what is gone goes in one pass per library: a deleted folder reported file by file is thousands of paths
+    lost: dict[int, tuple[Library, list[Path]]] = {}
+    work: list[tuple[Library, Path]] = []
     for path in paths:
         if sidecar.is_sidecar(path):
             continue
@@ -1608,36 +1658,46 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
             continue
         try:
             if path.is_dir():
-                work += [("file", library, file_path) for file_path, _st in library_files(library, path)]
+                work += [(library, file_path) for file_path, _st in library_files(library, path)]
             elif path.is_file() and is_library_file(library, path):
-                work.append(("file", library, path))
+                work.append((library, path))
             elif _is_gone(path):
-                work.append(("gone", library, path))
+                lost.setdefault(library.id, (library, []))[1].append(path)
         except OSError as exc:  # a folder above it cannot be read: this path is left as it is, the others go on
             log.warning("Cannot look at %s: %s", path, exc)
-    total = len(work)
-    for i, (kind, library, path) in enumerate(work):
+    first = sum(len(vanished) for _library, vanished in lost.values())
+    total = first + len(work)
+    try:
+        for library, vanished in lost.values():
+            with hold():
+                _mark_gone(db, library, vanished, stats)
+    except Exception as exc:
+        if not (isinstance(exc, DatabaseLocked) or is_locked_error(exc)):
+            raise
+        db.rollback()
+        stats["busy"] = [str(p) for _library, vanished in lost.values() for p in vanished] + [str(p) for _, p in work]
+        log.warning("Database busy: %d path(s) of this batch are scanned again later (%s)", total, exc)
+        work = []
+    for i, (library, path) in enumerate(work, first):
         if progress is not None:
             progress(i, total, path.name)
         try:
             with hold():
-                if kind == "file":
-                    try:
-                        st = path.stat()  # now, under the lock: an accept may have moved it meanwhile
-                    except FileNotFoundError:
-                        st = None
-                    if st is None:
-                        _mark_gone(db, library, path, stats)
-                    elif _process_quietly(db, library, path, st, folders, stats["ids"]):
-                        stats["processed"] += 1
+                try:
+                    st = path.stat()  # now, under the lock: an accept may have moved it meanwhile
+                except FileNotFoundError:
+                    _mark_gone(db, library, [path], stats)
                 else:
-                    _mark_gone(db, library, path, stats)
+                    if reading is not None:
+                        reading(library, path)
+                    if _process_quietly(db, library, path, st, folders, stats["ids"]):
+                        stats["processed"] += 1
                 db.commit()
         except Exception as exc:
             if not (isinstance(exc, DatabaseLocked) or is_locked_error(exc)):
                 raise
             db.rollback()
-            stats["busy"] = [str(p) for _, _, p in work[i:]]
+            stats["busy"] = [str(p) for _, p in work[i - first:]]
             log.warning("Database busy: %d path(s) of this batch are scanned again later (%s)", total - i, exc)
             break
     if progress is not None:
@@ -1645,4 +1705,8 @@ def scan_paths(db: Session, libraries: list[Library], paths: Iterable[Path], *,
     for library, touched in folders.values():
         with hold():
             _regroup_folders(db, library, touched)
+    for library in {library.id: library for library, _path in work}.values():
+        if library.folder_ino is None:  # the first files of a new library
+            library_disk.remember(db, library)
+            db.commit()
     return stats

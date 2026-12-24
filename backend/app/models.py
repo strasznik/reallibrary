@@ -182,6 +182,8 @@ class Library(Base):
     change_detection: Mapped[str] = mapped_column(String(16), default="auto", server_default="auto")
     # the last scheduled stat-only check of an in-place library (UTC), so a restart does not check again at once
     checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # which folder held the library's files when they were last seen (services/library_disk.py)
+    folder_ino: Mapped[str | None] = mapped_column(String(24))
 
     @property
     def in_place(self) -> bool:

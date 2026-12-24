@@ -30,7 +30,7 @@ from .book_authors import AUTO, book_names, clean_names
 from .book_cycles import has_cycle, stand_in
 from .book_readings import Seen, cut_author, cut_known_cycle, junk_title, no_names, real_part
 from .books import clean_book_title, fold_words, parse_book_filename, read_slug
-from .corrections import Fix, Kind, register
+from .corrections import CHUNK, Fix, Kind, pause, register
 
 NAME_FIELDS = ("title", "series_name", "number", "edition")
 
@@ -143,7 +143,9 @@ def propose(db: Session) -> Iterator[Fix]:
     books = book_titles.library_candidates(db)
     cycles, _ = book_titles.cycles(db, books)
     declined = book_titles.declined(db)
-    for comic in books:
+    for i, comic in enumerate(books):
+        if i % CHUNK == 0:
+            pause(db)
         stem, label = book_titles.base_stem(comic.original_name or comic.file_name), comic.file_name
         with_title = False
         if (found := _authors(db, comic, stem, others)) is not None:

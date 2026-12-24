@@ -12,7 +12,7 @@ Nothing is tagged until accepted.
 """
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 
 from ..models import Comic, Library, Series, Tag, TagSuggestion
 from .filename_parser import series_key
@@ -107,10 +107,13 @@ def suggest(db: Session) -> int:
 
     table = aliases(db)
     own = own_words(db, vocab)
-    known = {(s.tag_key, s.comic_id) for s in db.scalars(select(TagSuggestion))}
+    known = {tuple(row) for row in db.execute(select(TagSuggestion.tag_key, TagSuggestion.comic_id))}
     dump_ids = select(Library.id).where(Library.is_dump.is_(True))
-    created = 0
-    for comic in db.scalars(select(Comic).where(Comic.missing.is_(False), Comic.library_id.not_in(dump_ids))):
+    found: list[TagSuggestion] = []  # written at the end: no write lock while the names are compared
+    # some rows at a time, without their long texts: a library's items are hundreds of megabytes at once
+    comics = select(Comic).where(Comic.missing.is_(False), Comic.library_id.not_in(dump_ids)).options(
+        load_only(Comic.title, Comic.series_name, Comic.series_id), selectinload(Comic.tags), joinedload(Comic.series))
+    for comic in db.scalars(comics.execution_options(yield_per=500)):
         has = {series_key(t.name) for t in comic.tags if t.kind == "tag"}
         own_series = series_key(comic.series.name if comic.series else comic.series_name or "")
         for source, text in (("series", comic.series.name if comic.series else comic.series_name), ("title", comic.title)):
@@ -125,8 +128,8 @@ def suggest(db: Session) -> int:
                     if series_key(target) in has:
                         continue
                     name = target
-                db.add(TagSuggestion(tag_name=name, tag_key=key, tag_kind=kind, comic_id=comic.id, source=source))
+                found.append(TagSuggestion(tag_name=name, tag_key=key, tag_kind=kind, comic_id=comic.id, source=source))
                 known.add((key, comic.id))
-                created += 1
+    db.add_all(found)
     db.commit()
-    return created
+    return len(found)

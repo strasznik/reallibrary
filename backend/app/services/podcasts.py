@@ -57,7 +57,7 @@ from ..models import (
     TrashItem,
     utcnow,
 )
-from . import audio_names, audiobooks, code_pages, moved_rows, out_of_sight, podcast_names, scan_area, videos
+from . import audio_names, audiobooks, code_pages, library_disk, moved_rows, out_of_sight, podcast_names, scan_area, videos
 from .podcast_names import date_in, number_in, order_episodes, title_from_name
 
 log = logging.getLogger(__name__)
@@ -634,8 +634,9 @@ def _scan_root(db: Session, library: Library, roots: list[Path], *, progress: Ca
     units = sorted((u for r in roots if r.is_dir() for u in discover(r, unlisted, only)
                     if str(u.path) not in hidden), key=lambda u: str(u.path))
     live = [p for p in known.values() if not p.missing]
-    if not units and len(live) > 3:  # an empty mount point must not mark every podcast missing
-        if only is not None:
+    away = library_disk.away(db, library)
+    if away or (not units and len(live) > 3):  # an empty mount point must not mark every podcast missing
+        if only is not None and not away:
             return _scan_root(db, library, roots, progress=progress, force=force)
         log.warning("Podcasts in %s look unmounted (nothing found, %d known): skipped", roots[0], len(live))
         stats["skipped"] = True
@@ -722,6 +723,8 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
 def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
     folders = dump_folders(dump)
     if not folders:
+        if library_disk.away(db, dump):
+            return {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0, "skipped": True}
         for p in _rows_of(db, dump).values():
             p.missing = True
         db.commit()
@@ -745,6 +748,7 @@ def _refresh(db: Session, p: Podcast) -> Podcast:
     """The podcast read again now (after an upload, an extract, a trashed or restored file). Commits."""
     unit = unit_at(Path(p.path))
     if unit is None:
+        library_disk.require(db, p.library)  # its disk is away: nothing is known about the podcast
         p.missing = True
         db.commit()
         return p

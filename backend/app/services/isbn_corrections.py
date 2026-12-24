@@ -106,8 +106,8 @@ def _propose(db: Session) -> Iterator[corrections.Fix]:
     rows = select(Comic).where(
         Comic.missing.is_(False), Comic.trashed.is_(False), Comic.file_role != "attachment", Comic.issn.is_(None),
         or_(Comic.isbn.is_not(None), Comic.print_pages.is_not(None))
-    ).options(selectinload(Comic.tags), joinedload(Comic.library)).order_by(Comic.id)
-    for comic in db.scalars(rows.execution_options(yield_per=500)):
+    ).options(selectinload(Comic.tags), joinedload(Comic.library))
+    for comic in corrections.in_portions(db, rows, Comic.id):
         typed = comic.isbn_source == "manual" or "isbn" in locked_fields(comic)
         old: dict = {}
         new: dict = {}

@@ -342,9 +342,10 @@ def queue_measure(ids: list[int] | None = None, *, by_owner: bool = False) -> in
 
 def queue_if_due() -> int | None:
     from ..db import session_scope
+    from ..jobs import files_there
 
     with session_scope() as db:
-        ids = pending_ids(db)
+        ids = files_there(db, pending_ids(db))
     return queue_measure(ids) if ids else None
 
 

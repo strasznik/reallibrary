@@ -15,10 +15,10 @@ from .api import (admin, articles, audiobooks, auth, books, comics, corrections,
                   library_moves, lists, manage, mcp, now_reading, opds, own_files, plans, podcasts, reader, reading,
                   saved_views, setup, video_subtitles, video_youtube, videos, watch_later)
 from .config import APP_NAME, APP_VERSION, get_config
-from .db import create_schema, init_engine, session_scope
+from .db import ReleaseDb, create_schema, init_engine, session_scope
 from .models import KIND_ARTBOOK, KIND_COMIC, Library, User
 from .security import require_admin
-from .services import data_version, write_guard
+from .services import data_version, library_disk, write_guard
 from .services.client_ip import ForwardedHeaders
 from .services.library import (
     add_audiobooks_library,
@@ -177,8 +177,13 @@ def bootstrap() -> None:
         from .services.library import missing_dump_hints
 
         kinds = set(db.scalars(select(Library.kind).where(Library.is_dump.is_(False))))
-        for lib in () if pending else db.scalars(select(Library)):
+        for lib in () if pending else db.scalars(select(Library)).all():
+            library_disk.remember(db, lib)  # a disk that goes away later is noticed (services/library_disk.py)
             if lib.in_place:  # an in-place library's folder is only read: never made, nothing made in it
+                continue
+            if library_disk.away(db, lib):  # nothing under a mount point that waits for its disk
+                log.error("Library %s: the disk of its folder %s is not there. Nothing is written to it and none of "
+                          "its files is taken for missing until it is back", lib.name, lib.path)
                 continue
             # the Dump's kind folders; an existing "books" counts as Books, "Audiobooki" as Audiobooks; an optional
             # kind's folder (Podcasts) only while a library of it exists
@@ -710,6 +715,7 @@ async def lifespan(_app: FastAPI):
 
 # 0.46: the API description is the admin's (it lists every route); served below behind require_admin
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan, docs_url=None, openapi_url=None)
+app.add_middleware(ReleaseDb)  # the innermost layer: no database connection is held while an answer is sent
 
 
 @app.exception_handler(RequestValidationError)
@@ -733,6 +739,12 @@ def _in_place(request: Request, exc: Exception):
     """An action that would change files of an in-place library, wherever it is refused (services/write_guard.py):
     400 with the plain reason (translated in the interface), never a 500."""
     return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+@app.exception_handler(library_disk.LibraryAway)
+def _library_away(request: Request, exc: library_disk.LibraryAway):
+    """An action that would write into a library whose disk is not there: 409 with the plain reason."""
+    return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
 @app.exception_handler(OverflowError)

@@ -24,7 +24,7 @@ from .. import audit, iostats, locks, settings_store
 from ..config import get_config
 from ..models import (KIND_ARTICLE, KIND_AUDIOBOOK, KIND_PODCAST, KIND_VIDEO, KIND_WATCH, Article, Audiobook, Comic, Library,
                       OrganizeItem, Podcast, ReadProgress, TrashItem, User, VideoCourse, WatchVideo, utcnow)
-from . import dump_cache, pages, safe_move, sidecar
+from . import dump_cache, library_disk, pages, safe_move, sidecar
 from .library import cleanup_empty_series
 
 log = logging.getLogger(__name__)
@@ -707,6 +707,8 @@ def _restore_item(db: Session, item: TrashItem, commit: bool) -> Comic | None:
     libraries = list(db.scalars(select(Library)))
     dest = Path(item.original_path)
     library = library_for_path(libraries, dest)
+    if library is not None:
+        library_disk.require(db, library)  # its disk is away: the file waits in the trash for its own place
     if library is None or not Path(library.path).is_dir():
         library = dump_library(db)
         if library is None:

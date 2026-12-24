@@ -548,6 +548,138 @@ def test_an_update_looks_once_and_tells_the_administrators(libs, client, monkeyp
     assert client.get("/api/auth/status").json()["corrections_pending"] == 1
 
 
+# --- cut off and stopped --------------------------------------------------------------------------------------------
+
+class Killed(BaseException):
+    """The process ends here: nothing after it runs."""
+
+
+def _job(kind: str) -> Job:
+    with session_scope() as db:
+        return db.scalars(select(Job).where(Job.type == kind).order_by(Job.id.desc())).first()
+
+
+def test_a_search_that_was_cut_off_goes_on_with_the_kind_it_was_at(libs, monkeypatch):  # noqa: F811
+    with session_scope() as db:
+        cid = _comic(db, "Qzcut").id
+    asked, die = [], [True]
+
+    def kind(key: str, order: int, new: str):
+        def propose(_db):
+            asked.append(key)
+            if key == "second" and die:
+                raise Killed()
+            yield _title_fix(cid, "Qzcut", new)
+        _kind(propose, key, order=order)
+
+    kind("first", 1, "One"), kind("second", 2, "Two"), kind("third", 3, "Three")
+
+    def start_and_die() -> None:
+        job_id = jobs.enqueue(corrections.JOB_SCAN, by_owner=True)
+        with session_scope() as db:
+            db.get(Job, job_id).status = "running"
+        with pytest.raises(Killed):
+            corrections.scan(jobs.JobContext(job_id, corrections.JOB_SCAN, jobs.TIER_OWNER), {})
+
+    monkeypatch.setattr(jobs, "queue_dump_analysis", lambda: None)
+    start_and_die()
+    jobs._recover()  # the next start
+    again = _job(corrections.JOB_SCAN)
+    assert again.status == "queued" and again.retry_of
+    die.clear()
+    jobs._run(again.id)
+    assert _job(corrections.JOB_SCAN).message == "Corrections to look through: 3, new: 3"  # the first kind's counts too
+    assert asked == ["first", "second", "second", "third"]
+    # cut off by an update: every kind is asked by the new rules
+    asked.clear(), die.append(True)
+    start_and_die()
+    monkeypatch.setattr(corrections, "APP_VERSION", "999.0")
+    jobs._recover()
+    die.clear()
+    jobs._run(_job(corrections.JOB_SCAN).id)
+    assert asked == ["first", "second", "first", "second", "third"]
+
+
+def test_a_kind_reads_its_items_in_portions_and_hears_a_stop(libs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(corrections, "CHUNK", 2)
+    with session_scope() as db:
+        ids = [_comic(db, f"Qzportion {i}").id for i in range(5)]
+    seen: list[tuple[int, bool]] = []
+
+    def propose(db):
+        for comic in corrections.in_portions(db, select(Comic).where(Comic.id.in_(ids)), Comic.id):
+            if seen and len(seen) % 2 == 0:
+                assert pauses, "nothing between two portions"
+            seen.append(comic.id)
+            yield _title_fix(comic.id, comic.title, f"New {comic.id}")
+
+    pauses = []
+    real = corrections.pause
+    monkeypatch.setattr(corrections, "pause", lambda db: (pauses.append(len(seen)), real(db)))
+    _kind(propose)
+    assert corrections.scan() == {"open": 5, "new": 5, "failed": 0}
+    assert seen == ids and pauses == [2, 4]  # and the read of the database ended there
+    seen.clear(), pauses.clear()
+    job_id = jobs.enqueue(corrections.JOB_SCAN, by_owner=True)
+
+    def stop_there(db):
+        pauses.append(len(seen))
+        assert db.commit() is None and not db.in_transaction()
+        jobs._stop.set()
+        real(db)
+
+    monkeypatch.setattr(corrections, "pause", stop_there)
+    try:
+        jobs._run(job_id)
+    finally:
+        jobs._stop.clear()
+    row = _job(corrections.JOB_SCAN)
+    assert row.status == "queued" and json.loads(row.params_json)[jobs.REST_IDS] == ["fake"] and len(seen) == 2
+    assert len(_open()) == 5  # the list it had
+
+
+def test_an_apply_that_steps_aside_before_its_first_correction_keeps_its_run(libs):  # noqa: F811
+    with session_scope() as db:
+        cid = _comic(db, "Qzaside").id
+    _kind([_title_fix(cid, "Qzaside", "Later")])
+    corrections.scan()
+    ids = [r["id"] for r in _open()]
+    with session_scope() as db:
+        run_id = corrections.start_run(db, "fake", by="tester")
+    job_id = jobs.enqueue(corrections.JOB_APPLY, {"run_id": run_id, "ids": ids}, by_owner=True)
+    jobs._stop.set()
+    try:
+        jobs._run(job_id)  # the app stops as the job begins
+    finally:
+        jobs._stop.clear()
+    assert _job(corrections.JOB_APPLY).status == "queued"
+    jobs._run(job_id)
+    assert _job(corrections.JOB_APPLY).message == "Corrections applied: 1, left out: 0"
+    with session_scope() as db:
+        assert db.get(Comic, cid).title == "Later" and corrections.runs(db)[0]["applied"] == 1
+
+
+def test_an_apply_stopped_by_the_user_before_its_first_correction_leaves_no_run(libs):  # noqa: F811
+    with session_scope() as db:
+        cid = _comic(db, "Qznorun").id
+    _kind([_title_fix(cid, "Qznorun", "Never")])
+    corrections.scan()
+    with session_scope() as db:
+        run_id = corrections.start_run(db, "fake", by="tester")
+        job = Job(type=corrections.JOB_APPLY, status="running")
+        db.add(job)
+        db.flush()
+        ctx = jobs.JobContext(job.id, corrections.JOB_APPLY)
+    with session_scope() as db:
+        jobs._stop_requests.add(ctx.job_id)
+        try:
+            with pytest.raises(jobs.JobStopped):
+                corrections.apply(db, run_id, [r["id"] for r in _open()], ctx)
+        finally:
+            jobs._stop_requests.discard(ctx.job_id)
+        assert corrections.runs(db) == []
+
+
 # --- plugging in a kind ---------------------------------------------------------------------------------------------
 
 def test_every_module_that_registers_a_kind_is_listed(monkeypatch):

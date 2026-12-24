@@ -191,7 +191,8 @@ def test_a_users_list_and_other_sources_stay(shelf):
     assert comic(locked)[1] == comic(asked)[1] == [("Written", "4", None)] and shelf["asked"] == []
 
 
-def test_an_unreadable_file_does_not_stop_the_others(shelf):
+def test_an_unreadable_file_does_not_stop_the_others(shelf, monkeypatch):
+    monkeypatch.setattr(jobs, "file_there", lambda *_a: True)  # these books are rows without a file
     shelf["pages"] = {"Example Hero v10.cbz": OSError("broken"), "Example Hero v11.cbz": PRINTED}
     bad, good = shelf["add"]("Example Hero v10.cbz"), shelf["add"]("Example Hero v11.cbz")
     _text, ctx = run()

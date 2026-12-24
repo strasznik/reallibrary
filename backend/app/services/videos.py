@@ -67,7 +67,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats, settings_store
 from ..models import KIND_VIDEO, Library, TrashItem, VideoCourse, VideoLesson, VideoProgress, utcnow, LIBRARY_IN_PLACE
-from . import audiobooks, moved_rows, out_of_sight, scan_area, video_names, video_sub_files
+from . import audiobooks, library_disk, moved_rows, out_of_sight, scan_area, video_names, video_sub_files
 from .video_names import clean_name, dump_name_hints  # noqa: F401 - clean_name: the podcasts read their names with it
 
 log = logging.getLogger(__name__)
@@ -1188,8 +1188,9 @@ def _scan_root(db: Session, library: Library, root: Path, *, progress: Callable[
                             if str(c.path) not in hidden), key=lambda c: str(c.path))
     root_of = {str(c.path): r for r in roots for c in found_courses if audiobooks._inside(c.path, r) or c.path == r}
     live = [c for c in known.values() if not c.missing]
-    if not found_courses and len(live) > 3:  # an empty mount point must not mark every course missing
-        if only is not None:
+    away = library_disk.away(db, library)
+    if away or (not found_courses and len(live) > 3):  # an empty mount point must not mark every course missing
+        if only is not None and not away:
             return _scan_root(db, library, root, progress=progress, force=force)
         log.warning("Video courses in %s look unmounted (nothing found, %d known): skipped", root, len(live))
         stats["skipped"] = True
@@ -1296,6 +1297,8 @@ def scan_library(db: Session, library: Library, *, progress=None, force: bool = 
 def scan_dump(db: Session, dump: Library, *, progress=None) -> dict:
     folders = dump_folders(dump)
     if not folders:
+        if library_disk.away(db, dump):
+            return {"seen": 0, "new_or_changed": 0, "missing": 0, "errors": 0, "skipped": True}
         for c in _rows_of(db, dump).values():
             c.missing = True
         db.commit()

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app import jobs
 from app.db import session_scope
@@ -284,6 +284,26 @@ def test_an_interrupted_unpack_is_finished_not_repeated(libs, run):  # noqa: F81
     run()
     assert (_dump(libs) / "Halfway" / "h.cbz").is_file() and not (_dump(libs) / "Halfway (2)").exists()
     assert not path.exists() and not (_dump(libs) / "Halfway" / unzip.MARKER).exists()
+
+
+def test_a_zip_that_is_gone_starts_no_job(libs, monkeypatch):  # noqa: F811
+    """Deleted outside the app while nothing watches the Dump: the scheduler looked at it again every minute."""
+    path = _zip(_dump(libs) / "Taken Away.zip", {"Taken 001.cbz": _cbz_bytes("t1")})
+    cid, kept = _scan(path), path.with_name("elsewhere")
+    queued: list[str] = []
+    monkeypatch.setattr(jobs, "enqueue", lambda job_type, *_a, **_kw: queued.append(job_type) or 0)
+    with session_scope() as db:
+        others = [c.id for c in unzip.pending(db) if c.id != cid]
+        db.execute(update(Comic).where(Comic.id.in_(others)).values(unpack_status="failed"))
+    path.rename(kept)
+    jobs._queue_unzip()
+    assert queued == []
+    Ctx.failed = []
+    assert jobs.HANDLERS["dump_unzip"](Ctx(), {"comic_ids": [cid]}) == "Unpacked: 0"
+    assert Ctx.failed == [(cid, jobs.FILE_NOT_THERE)]
+    kept.rename(path)
+    jobs._queue_unzip()
+    assert queued == ["dump_unzip"]
 
 
 def test_setting_off_keeps_zips_as_they_are(libs, run):  # noqa: F811

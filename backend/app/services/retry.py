@@ -14,6 +14,22 @@ from sqlalchemy.orm import Session
 
 from ..models import Comic, Job, OrganizeItem, Proposal
 
+AGAIN = "again"  # param of a retry of failed items: the named ones are done even when they are marked as done
+# the failed items are comics, and the job does only those its ``comic_ids`` names
+NAMES_COMICS = frozenset({
+    "write_comicinfo", "collected", "detect_language", "metadata", "fill_descriptions", "page_previews",
+    "content_hashes", "coverage_recalc", "coverage_recalc_ai", "isbn_read", "issn_read", "isbn_lookup",
+    "contents_reread", "cover_sizes", "page_sizes", "book_quality", "book_pages", "pdf_recount", "dump_unzip",
+    "dump_analyze", "dump_kind_check", "read_retry", "fulltext_index", "fill_creators", "ai_fill", "book_titles_ai"})
+# param that names the items of a job whose failed items are something else
+NAMES_OTHERS = {"audiobook_covers": "audiobook_ids", "video_category_ai": "course_ids", "corrections_apply": "ids",
+                "corrections_undo": "ids"}
+# a failed item stays "to do" there: the same job again does everything that still waits, these included
+KEEPS_TO_DO = frozenset({
+    "author_bio", "book_classify", "cv_pending_fill", "dump_book_types", "dump_publishers", "dump_repropose",
+    "fill_after_ban", "podcast_extract", "series_describe", "dump_run_check", "series_run_check",
+    "series_run_check_owner", "tag_cleanup", "tag_cleanup_apply", "tag_universe_cleanup", "tag_universe_undo"})
+
 RETRYABLE_STATUSES = ("failed", "interrupted", "done", "stopped")  # 0.90: "stopped" is like "done"
 
 
@@ -106,12 +122,12 @@ def preflight(db: Session, job: Job, only_failed: bool = False) -> dict:
                                       else "Already converted"} for cid in ok if cid not in still]
         out["params"]["comic_ids"] = still
         out["items"] = len(still)
-    elif job.type in ("write_comicinfo", "collected", "detect_language", "metadata", "fill_descriptions",
-                      "page_previews", "content_hashes", "coverage_recalc") and (
-        use_failed or params.get("comic_ids")
-    ):
+    elif job.type in NAMES_COMICS and (use_failed or params.get("comic_ids")):
         ok, skipped = _check_comics(db, failed if use_failed else params["comic_ids"])
         out["params"]["comic_ids"] = ok
+        if use_failed:
+            out["params"][AGAIN] = True
+            out["params"].pop("all", None)  # read_retry: not every unreadable file
         out["skipped"] += skipped
         out["items"] = len(ok)
         if job.type == "write_comicinfo":
@@ -182,8 +198,8 @@ def preflight(db: Session, job: Job, only_failed: bool = False) -> dict:
                     out["skipped"].append({"id": pid, "reason": comic_skipped[0]["reason"]})
         out["params"]["ids"] = ok
         out["items"] = len(ok)
-    elif job.type in ("corrections_apply", "corrections_undo") and use_failed:
-        out["params"]["ids"] = failed  # each is checked again when it is written (services/corrections.py)
+    elif job.type in NAMES_OTHERS and use_failed:
+        out["params"][NAMES_OTHERS[job.type]] = failed  # the job checks each one again
         out["items"] = len(failed)
     elif job.type == "trash_duplicates":
         groups, n = [], 0

@@ -25,7 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload, load_only
 
 from ..models import FMT_ATTACHMENT, KIND_MAGAZINE, VOLUME_FORMATS, Comic, DuplicateGroup, DuplicateMember, utcnow
 from . import series_copies
@@ -106,10 +106,21 @@ def _follow_deleted(db: Session) -> None:
     db.flush()
 
 
+# what the rules compare; the rest of a row (its page list, texts and tags: most of its bytes) is not kept in memory for
+# every item of the library, and is read for the few items a rule asks it of
+_COMPARED = (
+    Comic.quick_hash, Comic.full_hash, Comic.content_hash, Comic.cover_hash, Comic.series_id, Comic.series_name,
+    Comic.library_id, Comic.format, Comic.file_ext, Comic.file_name, Comic.original_name, Comic.file_role, Comic.book_id,
+    Comic.title, Comic.number, Comic.number_value, Comic.number_last, Comic.special, Comic.cv_issue_id, Comic.volume,
+    Comic.year, Comic.month, Comic.language, Comic.page_count, Comic.text_chars, Comic.creators_json, Comic.isbn,
+    Comic.isbn_alternates, Comic.edition, Comic.edition_line, Comic.missing, Comic.trashed)
+
+
 def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
     # one book's other formats and attachments are not copies of it (book_files.py)
     comics = list(db.scalars(select(Comic).where(Comic.missing.is_(False), Comic.error.is_(None),
-                                                 Comic.book_id.is_(None), Comic.format != FMT_ATTACHMENT)))
+                                                 Comic.book_id.is_(None), Comic.format != FMT_ATTACHMENT)
+                             .options(load_only(*_COMPARED), lazyload(Comic.tags))))
     groups: list[tuple[str, list[int]]] = []
     grouped_pairs: set[frozenset[int]] = set()
 

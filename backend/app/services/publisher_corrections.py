@@ -108,8 +108,8 @@ def _catalogue(db: Session) -> dict[str, list[str]]:
     return out
 
 
-def _judge(db: Session, comic: Comic, runs: _Runs, catalogue: dict[str, list[str]],
-           spelled: Callable) -> tuple[str | None, str, bool] | None:
+def _judge(comic: Comic, runs: _Runs, catalogue: dict[str, list[str]], spelled: Callable,
+           online: Callable) -> tuple[str | None, str, bool] | None:
     """(publisher, reason, sure) when it is not the stored one."""
     name, book = comic.publisher_name, comic.library.kind == KIND_BOOK
     if spelled(name, book) is None:
@@ -124,11 +124,11 @@ def _judge(db: Session, comic: Comic, runs: _Runs, catalogue: dict[str, list[str
         return spelled(named, False), NAMED, True
     if comic.series is None or comic.language != "en" or not known(comic):
         return None
-    online = spelled(cached_volume_publisher(db, comic.series.cv_volume_id), False)
+    there = spelled(online(comic.series.cv_volume_id), False)
     if from_publisher(name) == "pl":
-        return online or runs.english(comic), POLISH, False
-    if _apart(online, name):
-        return online, COMICVINE, False
+        return there or runs.english(comic), POLISH, False
+    if _apart(there, name):
+        return there, COMICVINE, False
     most = runs.most(comic)
     if _apart(most, name):
         return most, RUN, False
@@ -137,14 +137,14 @@ def _judge(db: Session, comic: Comic, runs: _Runs, catalogue: dict[str, list[str
 
 def _items(db: Session) -> Iterator[corrections.Fix]:
     runs, catalogue, spelled = _Runs(db), _catalogue(db), _names(db)
+    online = cache(lambda volume_id: cached_volume_publisher(db, volume_id))  # asked once for all issues of a run
     rows = select(Comic).join(Library, Library.id == Comic.library_id).where(
         Library.is_dump.is_(False), Comic.missing.is_(False), Comic.trashed.is_(False), Comic.format != FMT_ATTACHMENT,
         Comic.publisher_name.is_not(None), Comic.publisher_name != "")
-    for comic in db.scalars(rows.options(joinedload(Comic.library), joinedload(Comic.series)).order_by(Comic.id)
-                            .execution_options(yield_per=500)):
+    for comic in corrections.in_portions(db, rows.options(joinedload(Comic.library), joinedload(Comic.series)), Comic.id):
         if "publisher_name" in locked_fields(comic):
             continue
-        judged = _judge(db, comic, runs, catalogue, spelled)
+        judged = _judge(comic, runs, catalogue, spelled, online)
         if judged and judged[0] != comic.publisher_name:
             new, reason, sure = judged
             yield corrections.Fix("comic", comic.id, label(comic), {"publisher_name": comic.publisher_name},
@@ -194,9 +194,9 @@ def _series(db: Session) -> Iterator[corrections.Fix]:
         held[sid][name] += 1
     rows = {series_key(name): name for name in db.scalars(select(Publisher.name).order_by(Publisher.id.desc()))}
     known_names, spelled = set(rows.values()), _names(db)
-    for series in db.scalars(select(Series).join(Library, Library.id == Series.library_id).where(
-            Library.is_dump.is_(False)).options(joinedload(Series.publisher), joinedload(Series.library))
-            .order_by(Series.id)):
+    rows_of = select(Series).join(Library, Library.id == Series.library_id).where(
+        Library.is_dump.is_(False)).options(joinedload(Series.publisher), joinedload(Series.library))
+    for series in corrections.in_portions(db, rows_of, Series.id):
         stored, book = _name(series), series.library.kind == KIND_BOOK
         if stored is not None and spelled(stored, book) is not None:
             continue

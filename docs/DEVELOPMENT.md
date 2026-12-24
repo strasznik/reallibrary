@@ -480,11 +480,11 @@ These are the rules the app is built around. A change that breaks one needs a ve
   the library: `corrections.register(Kind(key, label, hint, propose))`, its name in `corrections.PROVIDERS`, the Polish
   words for the label, the hint and the reasons in `pl.ts`. `propose(db)` reads the database only (no file, no
   network, no AI) and yields a `Fix` per item: the stored value, the value of today's rule, a short reason, `sure=False`
-  when a person should look first. Linear time: it goes through the whole library. The administrator sees them in Admin →
-  Tools → "Corrections" (after an update also in Admin → Updates); nothing is written until they apply it, a field they
-  set by hand is never ticked, every run can be undone, what they leave alone is not offered again. Plain columns need
-  nothing more (`services/correction_writes.py` writes them as the editors do); links and other tables need the kind's
-  own `current`, `apply` and `undo`.
+  when a person should look first. Linear time: it goes through the whole library (`corrections.in_portions`). The
+  administrator sees them in Admin → Tools → "Corrections" (after an update also in Admin → Updates); nothing is
+  written until they apply it, a field they set by hand is never ticked, every run can be undone, what they leave alone
+  is not offered again. Plain columns need nothing more (`services/correction_writes.py` writes them as the editors
+  do); links and other tables need the kind's own `current`, `apply` and `undo`.
 - **Never leave the user guessing:** anything slow runs as a job (jobs dock, progress, ETA) or shows a progress
   indicator. Long work must not block a request without feedback.
 - **Tags are universes.** A tag (`Tag.kind == "tag"`) names the universe, the franchise or the main character an item
@@ -940,6 +940,10 @@ See [Frontend map](architecture.md#frontend-map).
   suffix).
 - **Empty paths:** pydantic-settings turns an empty `RC_*` path into `Path(".")`; optional path settings need the
   "empty is unset" validator in `config.py`.
+- **No database connection while bytes go out** (`db.ReleaseDb`): the sessions of `get_db` are closed when the answer
+  begins, or a few downloads over slow lines leave no connection for anybody else. A route that streams reads all it
+  needs from the database before it returns; a generator that needs more opens its own short session
+  (`test_downloads_db.py`).
 - **Caches that a raw SQL write bypasses:** `dump_cache` and `home_cache` are invalidated by ORM session events; a
   write that bypasses the ORM must invalidate them.
 - **Non-admin users:** comics of the Dump and switched-off libraries answer 404 (`common.readable_by_all`); detail has

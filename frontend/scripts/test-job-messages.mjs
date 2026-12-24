@@ -36,8 +36,10 @@ assert.equal(jobMessage("Filled 1 of 1, ComicVine after the AI: 1 of 2 matched",
 assert.equal(jobMessage("Built previews for 17 comics", tPl), "Zbudowane podglądy, komiksy: 17");
 assert.equal(jobMessage("Read the page size of 17 comic(s)", tPl), "Odczytany rozmiar stron, komiksy: 17");
 // 0.77: the skipped libraries are translated too; a part nobody knows stays as it is; English stays English
-assert.equal(jobMessage("Files: 2, new/changed: 0, missing: 0, errors: 0. Skipped (folder missing or empty): Manga", tPl),
-  "Pliki: 2, nowe lub zmienione: 0, brakujące: 0, błędy: 0. Pominięte (brak folderu lub pusty folder): Manga");
+assert.equal(jobMessage("Files: 2, new/changed: 0, missing: 0, errors: 0. Skipped (the disk is not there or the folder is empty): Manga", tPl),
+  "Pliki: 2, nowe lub zmienione: 0, brakujące: 0, błędy: 0. Pominięte (brak dysku albo pusty folder): Manga");
+assert.equal(jobMessage("Built previews for 17 comics. Left for later, the disk of the library is not there: Manga", tPl),
+  "Zbudowane podglądy, komiksy: 17. Zostawione na później, nie ma dysku biblioteki: Manga");
 assert.equal(jobMessage("Files: 2, new/changed: 0, missing: 0, errors: 0. Zqx unknown tail", tPl),
   "Pliki: 2, nowe lub zmienione: 0, brakujące: 0, błędy: 0. Zqx unknown tail");
 assert.equal(jobMessage("Files: 50, new/changed: 9, missing: 0, errors: 1", en), "Files: 50, new/changed: 9, missing: 0, errors: 1");
