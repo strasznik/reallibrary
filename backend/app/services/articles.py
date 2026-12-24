@@ -35,7 +35,7 @@ import urllib.parse
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -604,8 +604,22 @@ def _linked_elsewhere(note: Path, inbox: Path) -> set[Path]:
 _WIKI_LINK = re.compile(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]")  # "[[Jane Doe]]", "[[people/jane|Jane Doe]]"
 
 
-def _flat(items: list) -> list:
-    return [x for item in items for x in (_flat(item) if isinstance(item, list) else [item])]
+HEADER_VALUES = 200  # how much of a list in a note's header is looked at
+
+
+def _plain(value) -> list:
+    """The texts, numbers and dates of a header field, the lists in it opened. A few lines of YAML can say "ten of
+    those" of a list that says the same of the next one, or name the list itself: never more than ``HEADER_VALUES``."""
+    out, waiting = [], [value]
+    for _ in range(HEADER_VALUES):
+        if not waiting:
+            break
+        item = waiting.pop()
+        if isinstance(item, list):
+            waiting += reversed(item[:HEADER_VALUES])
+        elif isinstance(item, (str, int, float, date)):
+            out.append(item)
+    return out
 
 
 def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
@@ -623,8 +637,8 @@ def from_markdown(path: Path, inbox: Path, pictures: ah.Pictures) -> New:
     def field(*names):
         for n in names:
             v = fm.get(n)
-            if isinstance(v, list):
-                v = ", ".join(str(x) for x in _flat(v) if x)
+            values = _plain(v)
+            v = ", ".join(str(x) for x in values if x) if isinstance(v, list) else values[0] if values else None
             if v not in (None, ""):
                 return v
         return None

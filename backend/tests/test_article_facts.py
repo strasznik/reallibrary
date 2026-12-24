@@ -218,3 +218,22 @@ def test_a_note_apps_link_around_the_author_goes(tmp_path, value, author):
     path.write_text(f"---\nauthor: {value}\npublished: 4 marca 2026\n---\n# A tall ship\n\nText.\n", encoding="utf-8")
     new = articles.from_markdown(path, tmp_path, ah.Pictures(tmp_path / "images"))
     assert new.byline == author and new.published_at == datetime(2026, 3, 4)
+
+
+TENS = "a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n" + "".join(
+    f"a{i}: &a{i} [{', '.join([f'*a{i - 1}'] * 10)}]\n" for i in range(1, 30))  # 10 to the power of 30 names
+
+
+@pytest.mark.parametrize("header, title, author", [
+    ("author: &a [Ada Moss, [Ben Lark, *a]]\n", "Ships", "Ada Moss"),  # a list in itself
+    (TENS + "author: *a29\n", "Ships", "x"),
+    ("author: {name: Ada Moss}\n", "Ships", None),  # no text
+    ("a: &a {k: [&b [*a]]}\nauthor: [*a, Ada Moss]\n", "Ships", "Ada Moss"),
+    ("a: &a {k: v}\nb:\n  <<: *a\n", "A tall ship", None),  # read as text, not as a header
+])
+def test_a_header_that_says_more_than_its_size_does_no_harm(tmp_path, header, title, author):
+    path = tmp_path / "note.md"
+    path.write_text(f"---\ntitle: Ships\n{header}---\n# A tall ship\n\nText.\n", encoding="utf-8")
+    new = articles.from_markdown(path, tmp_path, ah.Pictures(tmp_path / "images"))
+    assert new.title == title
+    assert (new.byline or "").split(", ")[0] == (author or "") and len(new.byline or "") <= 512

@@ -811,8 +811,14 @@ def split_front_matter(text: str) -> tuple[dict, str]:
     m = re.match(r"^---[ \t]*\r?\n(.*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)", text, re.S)
     if not m:
         return {}, text
+
+    class Loader(yaml.SafeLoader):
+        def flatten_mapping(self, node):
+            """No "<<" key (it takes over the fields of other mappings): nested, a few lines fill the memory. A header
+            with one is read as text."""
+
     try:
-        data = yaml.safe_load(m[1])
+        data = yaml.load(m[1], Loader)  # noqa: S506 - a SafeLoader
     except yaml.YAMLError:
         return {}, text
     if not isinstance(data, dict):
