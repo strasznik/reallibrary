@@ -6,6 +6,7 @@ in the wild are actually ZIP archives (and vice versa).
 
 import errno
 import io
+import lzma
 import os
 import re
 import shutil
@@ -14,6 +15,7 @@ import tarfile
 import tempfile
 import threading
 import zipfile
+import zlib
 from collections import OrderedDict
 from pathlib import Path, PurePosixPath
 
@@ -86,6 +88,24 @@ _SYSTEM_TEXTS = (("no space left", errno.ENOSPC), ("disk full", errno.ENOSPC), (
                  ("out of memory", errno.ENOMEM), ("not enough memory", errno.ENOMEM),
                  ("permission denied", errno.EACCES), ("read-only file system", errno.EROFS))
 _UNRAR_SYSTEM_EXITS = {5: errno.ENOSPC, 8: errno.ENOMEM, 9: errno.EACCES}  # write error, out of memory, cannot create
+
+
+class MemberDamaged(ArchiveError):
+    """One member of an archive cannot be unpacked; the archive itself opens and the others may be fine."""
+
+
+class DamagedPages(ArchiveError):
+    """Some pages of a file cannot be read or are no pictures, and the others can: never the whole file
+    (``unreadable.record`` keeps their numbers). ``pages``: their indexes, 0-based."""
+
+    def __init__(self, pages: list[int], message: str | None = None):
+        self.pages = sorted(set(pages))
+        super().__init__(message or f"Damaged pages: {', '.join(str(i + 1) for i in self.pages)}")
+
+
+# what a member that cannot be unpacked raises while the archive itself opens: a checksum, cut or unknown compressed
+# data. Never an OSError with a number (the disk or the network share: every member would fail the same way).
+_MEMBER_ERRORS = (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, NotImplementedError)
 
 
 def _rarfile_error(exc: Exception) -> Exception:
@@ -263,13 +283,22 @@ class ComicContainer:
     def read(self, name: str) -> bytes:
         raise NotImplementedError
 
-    def read_many(self, names: list[str]) -> dict[str, bytes]:
+    def read_many(self, names: list[str], damaged: dict[str, ArchiveError] | None = None) -> dict[str, bytes]:
         """Several members at once. A solid archive (RAR, 7z) is decompressed once for all
-        of them instead of once per member — e.g. 12 OCR candidate pages = one pass."""
+        of them instead of once per member — e.g. 12 OCR candidate pages = one pass. ``damaged``: as in
+        ``extract_pages``."""
         if not self.solid or len(names) <= 1:
-            return {n: self.read(n) for n in names}
+            out = {}
+            for name in names:
+                try:
+                    out[name] = self.read(name)
+                except ArchiveError as exc:
+                    if damaged is None:
+                        raise
+                    damaged[name] = exc
+            return out
         with tempfile.TemporaryDirectory() as tmp:
-            self.extract_pages(Path(tmp), names)
+            self.extract_pages(Path(tmp), names, damaged=damaged)
             out: dict[str, bytes] = {}
             for name in names:
                 try:
@@ -299,16 +328,49 @@ class ComicContainer:
         anything; None when the format keeps no CRC per member (TAR, PDF). A member without a CRC is left out."""
         return None
 
-    def extract_pages(self, dest: Path, names: list[str], on_progress=None) -> None:
+    def extract_pages(self, dest: Path, names: list[str], on_progress=None,
+                      damaged: dict[str, ArchiveError] | None = None) -> None:
+        """The members as files below ``dest``. One that cannot be read fails them all, unless the caller gives
+        ``damaged``: such members are noted there with their error and the others come out; only when none does, the
+        error is raised."""
         root = dest.resolve()
         for i, name in enumerate(names, 1):
             target = (dest / name).resolve()
             if not _is_safe_member(name) or root not in target.parents:
                 raise ArchiveError(f"Unsafe member name in archive: {name}")
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(self.read(name))
+            try:
+                data = self.read(name)
+            except ArchiveError as exc:
+                if damaged is None or len(damaged) + 1 == len(names):
+                    raise
+                damaged[name] = exc
+            else:
+                target.write_bytes(data)
             if on_progress:
                 on_progress(i)
+
+    def _keep_whole(self, dest: Path, names: list[str], damaged: dict[str, ArchiveError], exc: ArchiveError) -> None:
+        """After a one-pass extraction failed: the members that came out whole, by the size and CRC-32 of the
+        archive's own listing, stay in ``dest``; the others are noted in ``damaged``. None: ``exc`` is raised."""
+        listed = self.member_checksums() or {}
+        sizes = self._listed_sizes()
+        for name in names:
+            try:
+                file = _regular_inside(dest, name)
+            except ArchiveError:
+                damaged[name] = exc
+                continue
+            data = file.read_bytes()
+            size, crc = listed.get(name, (sizes.get(name), None))
+            if not data or size is not None and len(data) != size or crc is not None and zlib.crc32(data) != crc:
+                file.unlink()
+                damaged[name] = exc
+        if len(damaged) == len(names):
+            raise exc
+
+    def _listed_sizes(self) -> dict[str, int | None]:
+        return {}
 
     def close(self) -> None:
         pass
@@ -343,7 +405,10 @@ class ZipContainer(ComicContainer):
     def read(self, name: str) -> bytes:
         from .. import iostats
 
-        data = zip_read_capped(self._zf, name, MAX_PAGE_BYTES)
+        try:
+            data = zip_read_capped(self._zf, name, MAX_PAGE_BYTES)
+        except _MEMBER_ERRORS as exc:
+            raise MemberDamaged(f"{name} is damaged ({exc or type(exc).__name__})") from exc
         if self._zf.filename and not self._skip_io:
             iostats.record("archive_member", read=self._zf.getinfo(name).compress_size)
         return data
@@ -461,9 +526,20 @@ class RarContainer(ComicContainer):
         except rarfile.Error as exc:
             raise _rarfile_error(exc) from exc
 
-    def extract_pages(self, dest: Path, names: list[str], on_progress=None) -> None:
+    def extract_pages(self, dest: Path, names: list[str], on_progress=None,
+                      damaged: dict[str, ArchiveError] | None = None) -> None:
         safe = [n for n in names if _is_safe_member(n) and not self._is_link(n)]
         check_extract(dest, safe, self._listed_sizes())
+        try:
+            self._extract_together(dest, safe)
+        except ArchiveError as exc:
+            if damaged is None:
+                raise
+            self._keep_whole(dest, safe, damaged, exc)
+        if on_progress:
+            on_progress(len(safe))
+
+    def _extract_together(self, dest: Path, safe: list[str]) -> None:
         done = False
         if BSDTAR and not self._bsdtar_failed:
             try:
@@ -496,8 +572,6 @@ class RarContainer(ComicContainer):
                 self._rf.extractall(path=str(dest), members=safe)
             except rarfile.Error as exc:
                 raise _rarfile_error(exc) from exc
-        if on_progress:
-            on_progress(len(safe))
 
     def _listed_sizes(self) -> dict[str, int | None]:
         return {i.filename: i.file_size for i in self._rf.infolist()} if getattr(self, "_rf", None) else {}
@@ -529,8 +603,6 @@ class RarContainer(ComicContainer):
         """0.53: unrar did not give a member under the name rarfile lists (a RAR4 member name in an old code page,
         decoded one way by rarfile and another by unrar): the whole archive goes to a hidden folder and each member
         asked for is the file of its size and CRC-32 (its size alone when that is unique: RAR5 may keep no CRC)."""
-        import zlib
-
         listing = getattr(self, "_rf", None)
         if listing is None:
             raise ArchiveError("RAR extraction failed: no listing to match the members by content")
@@ -692,12 +764,22 @@ class SevenZipContainer(ComicContainer):
             self.extract_pages(Path(tmp), [name])
             return _regular_inside(Path(tmp), name).read_bytes()
 
-    def extract_pages(self, dest: Path, names: list[str], on_progress=None) -> None:
+    def _listed_sizes(self) -> dict[str, int | None]:
+        return getattr(self, "_sizes", {})
+
+    def extract_pages(self, dest: Path, names: list[str], on_progress=None,
+                      damaged: dict[str, ArchiveError] | None = None) -> None:
         listed = set(self._names)  # symlink members are not listed, so never extracted
         safe = [n for n in names if _is_safe_member(n) and n in listed]
-        check_extract(dest, safe, getattr(self, "_sizes", {}))
-        with py7zr.SevenZipFile(self.path, "r") as zf:
-            zf.extract(path=dest, targets=safe)
+        check_extract(dest, safe, self._listed_sizes())
+        try:
+            with py7zr.SevenZipFile(self.path, "r") as zf:
+                zf.extract(path=dest, targets=safe)
+        except (*_MEMBER_ERRORS, py7zr.exceptions.ArchiveError, py7zr.exceptions.PasswordRequired) as exc:
+            failed = ArchiveError(f"7z extraction failed: {type(exc).__name__} {exc}".rstrip())
+            if damaged is None:
+                raise failed from exc
+            self._keep_whole(dest, safe, damaged, failed)
 
 
 class TarContainer(ComicContainer):
@@ -721,7 +803,10 @@ class TarContainer(ComicContainer):
         fh = self._tf.extractfile(name)
         if fh is None:
             raise ArchiveError(f"Missing member {name}")
-        return fh.read()
+        try:
+            return fh.read()
+        except (tarfile.TarError, *_MEMBER_ERRORS) as exc:
+            raise MemberDamaged(f"{name} is damaged ({exc or type(exc).__name__})") from exc
 
     def close(self) -> None:
         self._tf.close()

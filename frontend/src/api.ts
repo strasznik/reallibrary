@@ -1094,6 +1094,8 @@ export interface DumpItem {
   unpack?: { status: "pending" | "failed" | "extracted"; note: string | null } | null;
   /** 0.39: the file cannot be read (reason code: components/Unreadable.tsx) */
   unreadable?: { reason: string; error: string | null; where?: string | null } | null;
+  /** some pages of the file are damaged (1-based), the others can be read */
+  damaged_pages?: number[];
   replace_candidate: {
     id: number;
     file_name: string;
@@ -1748,6 +1750,8 @@ export interface UnreadableFile {
   size: number;
   error: string | null;
   reason: string;
+  /** reason "partly": the damaged pages (1-based), the others can be read */
+  pages: number[];
   /** which reader failed: scan, language, collected, previews, isbn, content_hash, cover_size, reader, pages */
   where: string | null;
   first_seen: string | null;

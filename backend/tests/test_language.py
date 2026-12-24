@@ -126,7 +126,7 @@ def test_unsure_ocr_falls_back_to_the_default_language(monkeypatch, libs):  # no
 
     path = make_cbz(libs / "Comics" / "Lang" / "Quiet Pages 001.cbz")
     monkeypatch.setattr(language, "from_page_images", lambda _pages: None)  # OCR found too little text
-    monkeypatch.setattr(pages, "read_pages_direct", lambda comic, picks, width: [(b"x", ".jpg") for _ in picks])
+    monkeypatch.setattr(pages, "read_sample", lambda comic, picks, width: [(i, b"x") for i in picks])
 
     class Ctx:
         def update(self, **_kw): ...
@@ -262,7 +262,7 @@ def test_when_ocr_reads_nothing(monkeypatch, libs, n, fields, sibling, expected)
     from tests.test_trash_and_dump import import_file, make_cbz
 
     monkeypatch.setattr(language, "from_page_images", lambda _pages: None)
-    monkeypatch.setattr(pages, "read_pages_direct", lambda comic, picks, width: [(b"x", ".jpg") for _ in picks])
+    monkeypatch.setattr(pages, "read_sample", lambda comic, picks, width: [(i, b"x") for i in picks])
 
     class Ctx:
         def update(self, **_kw): ...

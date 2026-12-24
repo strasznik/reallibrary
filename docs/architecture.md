@@ -61,6 +61,8 @@ Files, scanning and caches:
   picked); `services/quality.py` - the best version (`version_key`, page resolution, sources, size).
 - `services/unreadable.py` - read failures per file (only real archive/decoder errors, never ENOSPC/EMFILE or our own
   bugs); Diagnostics "Unreadable files" and the `read_retry` job. A new reader of files records its failures there.
+  A file with some damaged pages (`archive.DamagedPages`, `Comic.damaged_pages`) is listed with their numbers and is
+  not unreadable: the reader shows the others, and a job that wants a few pages takes them from `pages.read_sample`.
 - `services/unzip.py` - Dump ZIPs holding comics/books are unpacked by a job with zip-slip, symlink, password, size,
   ratio and free-space checks, into a hidden folder first; the ZIP goes to the trash; resumable by a marker.
 - `services/upload_guard.py` - upload limit and a 10 GB free-space floor, checked before and while streaming.

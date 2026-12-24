@@ -77,14 +77,12 @@ def build(comic: Comic) -> list[int]:
     if not picks:
         comic.preview_json = json.dumps({"mtime": mtime, "pages": []})
         return []
-    if pages.is_cached(comic):  # extracted for reading already: no library access at all
-        data = [pages.read_page(comic, i, pdf_width=WIDTH * 2) for i in picks]
-    else:
-        data = pages.read_pages_direct(comic, picks, pdf_width=WIDTH * 2)  # one archive open
+    # one archive open, or none when the comic is extracted for reading already; same encoder/quality as covers
+    shown = pages.read_sample(comic, picks, WIDTH * 2, lambda raw: images.thumbnail(raw, WIDTH, quality=82))
+    picks = [index for index, _picture in shown]
     drop(comic.id)
-    for index, (raw, _ext) in zip(picks, data, strict=True):
-        path = preview_path(comic, index)
-        atomic.write_bytes(path, images.thumbnail(raw, WIDTH, quality=82))  # same encoder/quality as covers
+    for index, picture in shown:
+        atomic.write_bytes(preview_path(comic, index), picture)
     comic.preview_json = json.dumps({"mtime": mtime, "pages": picks})
     return picks
 

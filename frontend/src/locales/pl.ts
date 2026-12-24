@@ -2487,6 +2487,8 @@ export const pl: Record<string, string> = {
   "There are no pages (images) inside: the archive holds other files only, e.g. one PDF. Unpack it by hand or replace it.": "W środku nie ma stron (obrazów): archiwum zawiera tylko inne pliki, np. jeden PDF. Rozpakuj je ręcznie albo zastąp.",
   "A page is not an image this app can read. Try again: it may read now, otherwise replace the file.": "Któraś strona nie jest obrazem, który aplikacja umie odczytać. Spróbuj ponownie: może się teraz odczyta, a jeśli nie, zastąp plik.",
   "A page is too large for a thumbnail. Try again: this version scales such pages down.": "Strona jest za duża na miniaturę. Spróbuj ponownie: ta wersja zmniejsza takie strony.",
+  "Damaged pages: {pages}. The other pages can be read; replace the file with a good copy when you have one.": "Uszkodzone strony: {pages}. Pozostałe strony da się czytać; zastąp plik dobrą kopią, gdy ją zdobędziesz.",
+  "This page is damaged": "Ta strona jest uszkodzona",
   "The file could not be read.": "Nie udało się odczytać pliku.",
   "Queued: the files are read again": "Zlecono: pliki zostaną odczytane ponownie",
   "Moved to trash (some once the Dump is free)": "Przeniesiono do kosza (część, gdy Dump się zwolni)",

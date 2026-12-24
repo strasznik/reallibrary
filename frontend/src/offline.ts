@@ -9,6 +9,7 @@
  */
 import { api, type ComicDetail, type Progress } from "./api";
 import { browserUser } from "./audioLocal";
+import { PAGE_DAMAGED } from "./damagedPages";
 import { newestPlace, type Known } from "./placeKeeper";
 import { answerWithin } from "./patience";
 import * as queue from "./progressQueue";
@@ -202,10 +203,15 @@ export async function pageBlob(id: number, index: number): Promise<Blob> {
   const header = new DataView(await f.slice(ref.offset, ref.offset + 30).arrayBuffer());
   if (header.getUint32(0, true) !== 0x04034b50) throw new Error("Damaged download — download it again");
   const start = ref.offset + 30 + header.getUint16(26, true) + header.getUint16(28, true);
+  if (!ref.size) throw new Error(PAGE_DAMAGED); // the server could not read it and kept its place
   const raw = f.slice(start, start + ref.size, ref.type);
   if (ref.method === 0) return raw;
   const stream = raw.stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Blob([await new Response(stream).arrayBuffer()], { type: ref.type });
+  try {
+    return new Blob([await new Response(stream).arrayBuffer()], { type: ref.type });
+  } catch {
+    throw new Error(PAGE_DAMAGED); // its data does not unpack: damaged in the file itself
+  }
 }
 
 // --- where the reader is: this device's part of it (the rules: placeKeeper.ts) ---------------------

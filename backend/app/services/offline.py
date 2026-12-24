@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from .. import iostats
 from ..models import Comic
 from . import pages
-from .archive import detect_kind
+from .archive import DamagedPages, detect_kind
 from .books import DOWNLOAD_ONLY_EXTS
 
 log = logging.getLogger(__name__)
@@ -75,7 +75,10 @@ def _build(snapshot: SimpleNamespace, status: dict) -> None:
         names = []
         with zipfile.ZipFile(tmp, "w", allowZip64=True) as zf:
             for i in range(snapshot.page_count):
-                data, ext = pages.read_page(snapshot, i, pdf_width=2000)  # type: ignore[arg-type]
+                try:
+                    data, ext = pages.read_page(snapshot, i, pdf_width=2000)  # type: ignore[arg-type]
+                except DamagedPages:  # an empty member: the reader says "This page is damaged" in its place
+                    data, ext = b"", ""
                 name = f"{i:04d}{ext or '.jpg'}"
                 zf.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_STORED)
                 names.append(name)

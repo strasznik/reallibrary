@@ -21,6 +21,7 @@ import { hideBrokenImage } from "../components/Cards";
 import ElsewhereNote from "../components/ElsewhereNote";
 import { ProgressBar } from "../components/Progress";
 import { useToast } from "../components/Toast";
+import { PAGE_DAMAGED, pageIsDamaged } from "../damagedPages";
 import { pageUrl } from "../fileAddress";
 import { comicTitle, cx } from "../util";
 import { t } from "../i18n";
@@ -142,7 +143,7 @@ export default function Reader() {
           .catch((err: unknown) => {
             if (localUrlsRef.current !== urls) return;
             delete urls[n]; // "Retry" asks for it again
-            setLocalErrors((e) => ({ ...e, [n]: err instanceof Error ? err.message : "" }));
+            setPageErrors((e) => ({ ...e, [n]: err instanceof Error ? err.message : "" }));
             setFailedPages((f) => new Set(f).add(n));
           });
       }
@@ -160,8 +161,8 @@ export default function Reader() {
   const src = (n: number, w = renderWidth) => (local ? localUrls[n] : pageUrl(comic!, n, w) + bust(n));
   const [loadingPages, setLoadingPages] = useState<Set<number>>(new Set());
   const [failedPages, setFailedPages] = useState<Set<number>>(new Set());
-  /** downloaded comic: why a stored page could not be read (e.g. "Damaged download — download it again") */
-  const [localErrors, setLocalErrors] = useState<Record<number, string>>({});
+  /** why a page could not be read, when it is known: damaged in the file, a damaged download */
+  const [pageErrors, setPageErrors] = useState<Record<number, string>>({});
   // bumped per page on "Retry" so the browser requests the image again
   const [retryNonce, setRetryNonce] = useState<Record<number, number>>({});
   const bust = (n: number) => (retryNonce[n] ? `&r=${retryNonce[n]}` : "");
@@ -203,7 +204,7 @@ export default function Reader() {
     setEnded(false);
     setAspects({});
     setFailedPages(new Set());
-    setLocalErrors({});
+    setPageErrors({});
     setRetryNonce({});
     resetZoom();
     vScrolled.current = false;
@@ -384,6 +385,10 @@ export default function Reader() {
       return next;
     });
     setFailedPages((s) => (s.has(n) ? s : new Set(s).add(n)));
+    const urls = localUrlsRef.current; // (replaced when the comic changes)
+    const damaged = () => localUrlsRef.current === urls && setPageErrors((e) => ({ ...e, [n]: PAGE_DAMAGED }));
+    if (local) damaged(); // what is stored is no picture
+    else void pageIsDamaged(pageUrl(comic!, n, renderWidth)).then((yes) => yes && damaged());
   };
   const retryPage = (n: number) => {
     setFailedPages((s) => {
@@ -391,21 +396,27 @@ export default function Reader() {
       next.delete(n);
       return next;
     });
+    setPageErrors(({ [n]: _, ...rest }) => rest);
     if (local) {
       // a stored page: read it out of the download again (there is no image request to repeat)
-      setLocalErrors(({ [n]: _, ...rest }) => rest);
       wantLocal(n, n);
       return;
     }
     setLoadingPages((s) => new Set(s).add(n));
     setRetryNonce((r) => ({ ...r, [n]: (r[n] ?? 0) + 1 }));
   };
-  const pageError = (n: number) => (
-    <>
-      <span>{t("Could not load page {n}", { n: n + 1 })}</span>
-      {localErrors[n] && <span className="small">{t(localErrors[n])}</span>}
-    </>
-  );
+  const pageError = (n: number) =>
+    pageErrors[n] === PAGE_DAMAGED ? (
+      <span>{t("This page is damaged")}</span>
+    ) : (
+      <>
+        <span>{t("Could not load page {n}", { n: n + 1 })}</span>
+        {pageErrors[n] && <span className="small">{t(pageErrors[n])}</span>}
+        <button className="btn btn-small" onClick={() => retryPage(n)}>
+          {t("Retry")}
+        </button>
+      </>
+    );
 
   const onImageLoad = (n: number, img: HTMLImageElement) => {
     const ratio = img.naturalWidth / Math.max(1, img.naturalHeight);
@@ -837,9 +848,6 @@ export default function Reader() {
                 {failedPages.has(n) && (
                   <div className="page-error static" onClick={(e) => e.stopPropagation()}>
                     {pageError(n)}
-                    <button className="btn btn-small" onClick={() => retryPage(n)}>
-                      {t("Retry")}
-                    </button>
                   </div>
                 )}
               </Fragment>
@@ -900,9 +908,6 @@ export default function Reader() {
             .map((n) => (
               <div key={n} className="page-error" onPointerDown={(e) => e.stopPropagation()}>
                 {pageError(n)}
-                <button className="btn btn-small" onClick={() => retryPage(n)}>
-                  {t("Retry")}
-                </button>
               </div>
             ))}
         </div>

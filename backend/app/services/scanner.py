@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
+from pypdfium2 import PdfiumError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -30,7 +31,7 @@ from . import (audiobooks, book_files, dump_strays, hashes, images, isbn_lookup,
 from . import isbn as isbn_svc
 from . import issn as issn_svc
 from . import kind_evidence, number_range, reading_direction, text_pdf, unzip
-from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
+from .archive import COMIC_EXTS, ArchiveError, DamagedPages, MemberDamaged, PdfContainer, open_container
 from .books import (ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, BookInfo, bracket_year, file_ext, file_stem,
                     is_book_archive_name, normalize_isbn, palm_book,
                     placeholder_cover, read_book, strip_isbn)
@@ -543,12 +544,68 @@ def _likely_cover(comic: Comic, side: dict | None, locked: set[str], count: int)
 
 
 def _read_together(container, names: list[str]) -> dict[str, bytes]:
-    """Several members in one pass (``read_many``); empty when that fails, so each is read on its own instead."""
+    """Several members in one pass (``read_many``), without the damaged ones; empty when that fails, so each is read
+    on its own instead."""
     try:
-        return container.read_many(names)
+        return container.read_many(names, {})
     except ArchiveError as exc:
         log.debug("One-pass read of %s failed (%s), reading members one by one", container.path, exc)
         return {}
+
+
+COVER_TRIES = 4
+
+
+def _cover_data(container, names: list[str], cover: int, fetched: dict[str, bytes],
+                broken: set[int] = frozenset()) -> tuple[int, bytes]:
+    """(page, its bytes) for the cover picture: the cover page, or, when that one is damaged, the next page that can be
+    read and is not ``broken``. A file with one damaged page is no unreadable file. Of a solid archive only the pages
+    read already are tried (every other one costs a whole pass)."""
+    if isinstance(container, PdfContainer):
+        nearby = range(container.page_count())
+    else:
+        nearby = [i for i, name in enumerate(names) if name in fetched] if container.solid else range(len(names))
+    failure: Exception | None = None
+    for i in [j for j in dict.fromkeys((cover, *nearby)) if j not in broken][:COVER_TRIES]:
+        try:
+            if isinstance(container, PdfContainer):
+                return i, container.render(i, 900)
+            return i, fetched.get(names[i]) or container.read(names[i])
+        except (ArchiveError, PdfiumError) as exc:
+            failure = failure or exc
+    raise failure or ArchiveError("None of the pages can be read")
+
+
+def _store_cover(comic: Comic, path: Path, names: list[str], fetched: dict[str, bytes], shown: int,
+                 data: bytes) -> bytes:
+    """Stores the cover picture made of page ``shown``; when its picture is broken (cut short, no picture at all) the
+    archive is opened once more for the next page. Returns the bytes used."""
+    broken: set[int] = set()
+    while True:
+        try:
+            pages.store_cover(comic, data)
+            break
+        except Exception as exc:
+            if isinstance(exc, images.ImageTooLarge) or not unreadable.is_read_error(exc) or len(broken) + 1 >= COVER_TRIES:
+                raise
+            broken.add(shown)
+            try:
+                with open_container(path) as container:
+                    shown, data = _cover_data(container, names, comic.cover_page, fetched, broken)
+            except ArchiveError:
+                raise exc from None
+    if shown != comic.cover_page:
+        unreadable.record(comic, DamagedPages([comic.cover_page, *broken]), where=unreadable.SCAN)
+    return data
+
+
+def _read_member(container, name: str) -> bytes | None:
+    """A member the comic can do without: None when it is damaged."""
+    try:
+        return container.read(name)
+    except MemberDamaged as exc:
+        log.warning("%s: %s", container.path, exc)
+        return None
 
 
 def _renumber_without_first(db: Session, comic: Comic, side: dict | None, locked) -> None:
@@ -667,7 +724,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
                 wanted = (info_name, names[0], names[guess], names[min(guess + 1, count - 1)], *inside,
                           pages.middle_sample(names) if strips else None)
                 fetched = _read_together(container, list(dict.fromkeys(n for n in wanted if n)))
-            raw = (fetched.get(info_name) or container.read(info_name)) if info_name else None
+            raw = (fetched.get(info_name) or _read_member(container, info_name)) if info_name else None
             info = parse_comicinfo(raw) if raw else None
             if strips and count and not (info and (info.rtl or info.manga is False)) \
                     and (size := pages.strip_size(container, names, fetched)) is not None:
@@ -680,7 +737,7 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
             # 0.39: an XML/HTML document stored as page 0 is no page. Decided BEFORE any stored cover index
             # is applied: the user's (locked) and the sidecar's cover index count without it (that is how they
             # were saved), only ComicInfo's FrontCover counts the archive's own list and is translated below.
-            first = fetched.get(names[0]) if container.solid else container.read(names[0])
+            first = fetched.get(names[0]) if container.solid else _read_member(container, names[0])
             if first is not None:
                 fetched[names[0]] = first
                 if images.looks_like_text(first):
@@ -709,20 +766,19 @@ def _read_contents_now(db: Session, library: Library, comic: Comic, path: Path) 
             if side and isinstance(side.get("cover_page"), int) and 0 <= side["cover_page"] < count:
                 comic.cover_page = side["cover_page"]
             comic.cover_page = min(comic.cover_page, count - 1)
-            cover_data = container.render(comic.cover_page, 900) if isinstance(container, PdfContainer) \
-                else fetched.get(names[comic.cover_page]) or container.read(names[comic.cover_page])
+            shown, cover_data = _cover_data(container, names, comic.cover_page, fetched)
             if isinstance(container, PdfContainer) or not images.looks_like_text(cover_data):
                 break
             # 0.39: an XML/HTML document named like an image is no page: it leaves the page list (a ComicInfo.xml
             # stored that way is the file's metadata), and the next page is the cover
-            log.info("%s: %s is not an image but text; not counted as a page", path, names[comic.cover_page])
+            log.info("%s: %s is not an image but text; not counted as a page", path, names[shown])
             if info is None and b"<comicinfo" in cover_data[:512].lower():
                 info = parse_comicinfo(cover_data)
-            names = [n for n in names if n != names[comic.cover_page]]
+            names = [n for n in names if n != names[shown]]
             count = len(names)
             hashes.set_content(comic, container, names)
     _writing(db)  # the archive is closed: the short write starts here
-    pages.store_cover(comic, cover_data)
+    cover_data = _store_cover(comic, path, names, fetched, shown, cover_data)
     comic.cover_hash = images.dhash(cover_data)
     try:
         comic.cover_width, comic.cover_height = images.open_image(cover_data).size  # file quality, free here

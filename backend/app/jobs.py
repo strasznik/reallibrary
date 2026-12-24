@@ -2258,7 +2258,7 @@ def _read_retry(ctx: JobContext, params: dict) -> str:
     again (``process_file(force=True)``, under DUMP_LOCK like ``scan_paths``) and then in full (every page,
     ``unreadable.check_pages``, without the lock; written only for the same file, ``dump_write``): a file whose
     pages failed in a job (language detection, previews, OCR, hashes) leaves the list only when every page reads.
-    A locked database stops the batch and queues the files not done again. ``all``: every listed file. Read
+    A file with some damaged pages stays listed with their numbers. A locked database stops the batch and queues the files not done again. ``all``: every listed file. Read
     only: no file is moved or rewritten (a sidecar may be)."""
     from .services import unreadable
     from .services.organizer import refresh_destination
@@ -2272,7 +2272,7 @@ def _read_retry(ctx: JobContext, params: dict) -> str:
             q = q.where(Comic.id.in_(params.get("comic_ids") or []))
         ids = list(db.scalars(q.order_by(Comic.path)))
         ctx.update(total=len(ids))
-        readable = still = 0
+        readable = still = partly = 0
         for i, comic_id in enumerate(ids):
             try:
                 outcome = _retry_one(ctx, db, comic_id, i, unreadable, refresh_destination, drop_caches, process_file)
@@ -2285,9 +2285,10 @@ def _read_retry(ctx: JobContext, params: dict) -> str:
                 log.warning("Database busy: %d unreadable file(s) are tried again later (%s)", len(rest), exc)
                 return f"Readable now: {readable}, still unreadable: {still}; database busy, {len(rest)} queued again"
             readable += outcome == "readable"
-            still += outcome == "still"
+            still += outcome in ("still", "partly")
+            partly += outcome == "partly"
         ctx.update(progress=len(ids))
-        if readable:
+        if readable or partly:
             _follow_up(db)
     return f"Readable now: {readable}, still unreadable: {still}"
 
@@ -2339,6 +2340,9 @@ def _retry_one(ctx, db, comic_id, i, unreadable, refresh_destination, drop_cache
     if comic.read_stamp is not None:
         ctx.fail_item(comic_id, comic.read_message or comic.error or "unreadable")
         return "still"
+    if unreadable.damaged_pages(comic):  # the other pages are read, by the jobs too
+        ctx.fail_item(comic_id, str(failure))
+        return "partly"
     if failure is not None:  # not a read error (e.g. no room for the temporary pages): not cleared, not listed
         ctx.fail_item(comic_id, str(failure))
         return None
@@ -5158,7 +5162,7 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
     an unsure one gives what ``language.guess`` knows, the default language or none."""
     from .services.language import DEFAULT, from_page_images, guess, normalize
     from .services.library import locked_fields, save_sidecar
-    from .services.pages import read_pages_direct
+    from .services.pages import read_sample
 
     found = assumed = 0
     with session_scope() as db:
@@ -5189,7 +5193,7 @@ def _detect_language(ctx: JobContext, params: dict) -> str:
             db.commit()
             error, lang = None, None
             try:
-                page_data = [data for data, _ext in read_pages_direct(comic, picks, 1600)]  # one archive pass
+                page_data = [data for _page, data in read_sample(comic, picks, 1600)]  # one archive pass
                 lang = from_page_images(page_data)
             except Exception as exc:  # noqa: BLE001 - one broken file must not stop the job
                 error = exc

@@ -56,6 +56,26 @@ def looks_like_text(data: bytes) -> bool:
     return head.startswith((b"<?xml", b"<comicinfo", b"<!doctype", b"<html"))
 
 
+_PICTURE_HEADS = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF8", b"BM", b"II*\0", b"MM\0*", b"\xff\x0a",
+                  b"\0\0\0\x0cJXL ")
+
+
+def is_picture(path: Path) -> bool:
+    """Whether a page's file holds a picture at all: its first bytes, and only when they say nothing Pillow. In doubt
+    yes: the browser may know more formats."""
+    with open(path, "rb") as fh:
+        head = fh.read(16)
+    if head.startswith(_PICTURE_HEADS) or (head[:4], head[8:12]) == (b"RIFF", b"WEBP") or head[4:8] == b"ftyp":
+        return True
+    try:
+        Image.open(path).close()
+    except UnidentifiedImageError:
+        return False
+    except Exception:  # noqa: BLE001 - known to Pillow, though not readable by it
+        return True
+    return True
+
+
 def thumbnail(data: bytes, width: int, quality: int = 80) -> bytes:
     img = open_image(data)
     size = fit_size(img.width, img.height, width)

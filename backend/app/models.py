@@ -341,6 +341,9 @@ class Comic(Base):
     read_stamp: Mapped[str | None] = mapped_column(String(48))
     read_where: Mapped[str | None] = mapped_column(String(16))  # which reader failed: the one a retry runs again
     read_message: Mapped[str | None] = mapped_column(Text)  # its message (``error`` is the scanner's only)
+    # the pages of the file that are damaged while the others can be read (services/unreadable.py): {"file": "size:mtime",
+    # "pages": [indexes], "first_seen", "last_tried"}; nothing skips the file for it
+    damaged_pages: Mapped[str | None] = mapped_column(Text)
     # 0.40: the scanner could not read the file because of this machine (no room on the thumbnails disk, too many
     # open files, no memory, the file moved away meanwhile), not because of the file: no ``error``, nothing listed,
     # and the next scan reads it again even though its size and mtime did not change
@@ -528,7 +531,7 @@ SUMMARY_COLS = (
     Comic.cover_page, Comic.file_mtime, Comic.added_at, Comic.meta_status, Comic.collected_status,
     Comic.reading_direction, Comic.language, Comic.file_name, Comic.file_ext, Comic.file_size, Comic.error,
     Comic.special, Comic.creators_json, Comic.cv_volume_id, Comic.missing, Comic.trashed, Comic.book_id,
-    Comic.read_reason, Comic.read_stamp, Comic.cover_source,  # 0.56: cover_source is part of the cover address
+    Comic.read_reason, Comic.read_stamp, Comic.damaged_pages, Comic.cover_source,  # 0.56: cover_source is part of the cover address
     Comic.text_chars,  # an e-book's estimated pages (services/book_pages.py)
     Comic.collected_json,  # 1.3: a collected edition's card names the issues it reprints (coverage.reprints)
     Comic.edition_line,  # the edition line of a comic filed in its run under the run's name (its card shows it)

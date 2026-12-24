@@ -3,6 +3,7 @@ import { FileWarning, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { api, tooBigToUpload, uploadFile, type AuthStatus, type UnreadableFile } from "../api";
+import { pageRanges } from "../damagedPages";
 import { locale, t } from "../i18n";
 import { bytes } from "../util";
 import { Confirm } from "./Modal";
@@ -21,6 +22,7 @@ export const UNREADABLE_REASONS: Record<string, string> = {
   no_pages: "There are no pages (images) inside: the archive holds other files only, e.g. one PDF. Unpack it by hand or replace it.",
   image: "A page is not an image this app can read. Try again: it may read now, otherwise replace the file.",
   too_large: "A page is too large for a thumbnail. Try again: this version scales such pages down.",
+  partly: "Damaged pages: {pages}. The other pages can be read; replace the file with a good copy when you have one.",
   other: "The file could not be read.",
 };
 
@@ -37,7 +39,9 @@ export const UNREADABLE_WHERE: Record<string, string> = {
   pages: "while reading every page (Try again)",
 };
 
-export const reasonText = (reason: string | null | undefined) => t(UNREADABLE_REASONS[reason ?? "other"] ?? UNREADABLE_REASONS.other);
+/** ``pages``: the damaged ones of a file that is damaged in part */
+export const reasonText = (reason: string | null | undefined, pages: number[] = []) =>
+  t(UNREADABLE_REASONS[reason ?? "other"] ?? UNREADABLE_REASONS.other, { pages: pageRanges(pages) });
 
 /** The Dump card's note: the file cannot be read, why, and where to deal with it. */
 export function UnreadableBadge({ reason }: { reason: string }) {
@@ -46,6 +50,15 @@ export function UnreadableBadge({ reason }: { reason: string }) {
       <FileWarning size={14} aria-hidden /> <span className="unreadable-tag">{t("Unreadable file")}</span>{" "}
       <span>{reasonText(reason)}</span>{" "}
       <Link to="/admin/diagnostics#unreadable">{t("Fix it in Diagnostics")}</Link>
+    </div>
+  );
+}
+
+/** The Dump card's note on a file of which only some pages are damaged. */
+export function DamagedPagesNote({ pages }: { pages: number[] }) {
+  return (
+    <div className="warn-text small unreadable-note">
+      <FileWarning size={14} aria-hidden /> <span>{reasonText("partly", pages)}</span>
     </div>
   );
 }
@@ -184,7 +197,7 @@ export function UnreadablePanel() {
                 <div className="strong break">
                   {f.in_dump ? <Link to="/dump">{f.file_name}</Link> : <Link to={`/comic/${f.id}`}>{f.file_name}</Link>}
                 </div>
-                <div className="small">{reasonText(f.reason)}</div>
+                <div className="small">{reasonText(f.reason, f.pages)}</div>
                 {f.where && UNREADABLE_WHERE[f.where] && (
                   <div className="muted small">{t("Failed {where}", { where: t(UNREADABLE_WHERE[f.where]) })}</div>
                 )}

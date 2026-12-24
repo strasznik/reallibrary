@@ -96,7 +96,7 @@ def test_automatic_jobs_do_not_read_an_unreadable_file_again(libs, monkeypatch):
         reads.append(comic.id)
         raise RuntimeError("not read in this test")
 
-    monkeypatch.setattr(pages, "read_pages_direct", no_read)
+    monkeypatch.setattr(pages, "_read_some", no_read)
     jobs.HANDLERS["detect_language"](Ctx(), {})
     jobs.HANDLERS["detect_language"](Ctx(), {"comic_ids": [cid]})
     assert cid not in reads
@@ -123,7 +123,7 @@ def test_a_job_read_failure_is_kept_so_the_next_run_skips_it(libs, monkeypatch):
         calls.append(1)
         raise archive.ArchiveError("RAR extraction failed: bsdtar: RAR solid archive support unavailable.")
 
-    monkeypatch.setattr(pages, "read_pages_direct", failing)
+    monkeypatch.setattr(pages, "read_sample", failing)
     ctx = Ctx()
     jobs.HANDLERS["detect_language"](ctx, {"comic_ids": [cid]})
     assert len(calls) == 1 and ctx.failed

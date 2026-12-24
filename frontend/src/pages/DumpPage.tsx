@@ -23,7 +23,7 @@ import { AttachmentChip, BookAttachmentChip, BookAttachmentNote, DumpExtrasNote,
 import { MagazineAsk, MagazineChip, MagazineNote, SpecialSwitch } from "../components/DumpMagazine";
 import { firstLibraryId } from "../magazine";
 import { useRun, useToast } from "../components/Toast";
-import { UnreadableBadge } from "../components/Unreadable";
+import { DamagedPagesNote, UnreadableBadge } from "../components/Unreadable";
 import { bytes, cx, fileDate, formatLabel, formatsFor, KIND_LABELS, LANGUAGES, languageLabel, newestIndex, numberLabel, numberText, pagesHint, pagesLabel, qualityParts } from "../util";
 import { getLang, t, tn } from "../i18n";
 import SeriesRef from "../components/SeriesRef";
@@ -1244,6 +1244,7 @@ export default function DumpPage() {
               )}
             </div>
           )}
+          {!!item.damaged_pages?.length && <DamagedPagesNote pages={item.damaged_pages} />}
           {/* the library-match box above already explains a duplicate, so skip the raw server message then */}
           {item.unpack && item.unpack.status !== "extracted" ? (
             <UnpackNote item={item} onRetry={() => run(async () => {
@@ -1577,6 +1578,11 @@ export default function DumpPage() {
                         await api.post(`/dump/items/${m.comic.id}/unpack`);
                         qc.invalidateQueries({ queryKey: ["dump"] });
                       })} />
+                    </span>
+                  )}
+                  {!!m.damaged_pages?.length && (
+                    <span className="small dump-member-warn">
+                      <DamagedPagesNote pages={m.damaged_pages} />
                     </span>
                   )}
                   {!m.unpack && m.unreadable && (

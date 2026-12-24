@@ -21,7 +21,7 @@ from ..models import (COLLECTED_FORMATS, EDITABLE_FORMATS, ROLE_ATTACHMENT, VOLU
 from ..security import current_user, require_admin
 from ..services import (book_files, images, item_search, magazines, number_range, pages, reading_log, reading_places,
                         series_cover, variants)
-from ..services.archive import MIME, ArchiveError
+from ..services.archive import MIME, ArchiveError, DamagedPages
 from ..services.books import BookError, is_page_archive, read_book
 from ..services.collected import ranges_to_json
 from ..services.collected_text import ranges_in
@@ -506,6 +506,9 @@ def prepare_for_reading(comic_id: PathId, preload: bool = False, db: Session = D
     return pages.prepare(comic, preload=preload)
 
 
+PAGE_DAMAGED = "This page is damaged"
+
+
 @router.get("/{comic_id}/pages/{index}")
 def get_page(comic_id: PathId, index: int, w: int = 1800, db: Session = Depends(get_db),
              user: User = Depends(current_user)):
@@ -516,6 +519,8 @@ def get_page(comic_id: PathId, index: int, w: int = 1800, db: Session = Depends(
         data, ext = pages.read_page(comic, index, pdf_width=max(600, min(w, 3200)))
     except IndexError:
         raise HTTPException(404, "Page not found")
+    except DamagedPages:  # this page only: the reader says so in its place
+        raise HTTPException(422, PAGE_DAMAGED)
     except (ArchiveError, OSError) as exc:
         raise HTTPException(500, f"Cannot read page: {exc}")
     return _image_response(data, ext, DAY)
@@ -566,6 +571,8 @@ def get_thumb(comic_id: PathId, index: int, w: int = 300, db: Session = Depends(
         raise HTTPException(404, "Page not found")
     try:
         data = pages.page_thumbnail(comic, index, max(100, min(w, 600)))
+    except DamagedPages:
+        raise HTTPException(422, PAGE_DAMAGED)
     except (ArchiveError, OSError) as exc:
         raise HTTPException(500, f"Cannot read page: {exc}")
     return Response(content=data, media_type="image/webp", headers=DAY)

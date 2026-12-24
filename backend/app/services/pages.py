@@ -14,15 +14,18 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+
+from pypdfium2 import PdfiumError
 
 from .. import iostats
 from ..config import get_config
 from ..models import Comic
-from . import atomic, images
-from .archive import ArchiveError, PdfContainer, open_container, rmtree_quiet
+from . import atomic, images, unreadable
+from .archive import ArchiveError, DamagedPages, MemberDamaged, PdfContainer, open_container, rmtree_quiet
 
 _locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
 _locks_guard = threading.Lock()
@@ -110,7 +113,7 @@ def has_no_page_images(comic: Comic) -> bool:
 
 
 def read_page(comic: Comic, index: int, pdf_width: int = 1800) -> tuple[bytes, str]:
-    """Returns (bytes, extension) of page ``index`` (0-based)."""
+    """Returns (bytes, extension) of page ``index`` (0-based). ``DamagedPages`` when this page cannot be read."""
     names = page_names(comic)
     if index < 0 or index >= comic.page_count:
         raise IndexError(index)
@@ -123,10 +126,8 @@ def read_page(comic: Comic, index: int, pdf_width: int = 1800) -> tuple[bytes, s
                 if not cache.exists():
                     try:
                         with PdfContainer(local / "source.pdf") as pdf:
-                            data = pdf.render(index, target_width=pdf_width)
+                            data = _draw(pdf, index, pdf_width)
                     except Exception as exc:
-                        from . import unreadable
-
                         unreadable.record_later(comic.id, exc, where=unreadable.READER)  # read errors only, async
                         raise
                     cache.parent.mkdir(parents=True, exist_ok=True)
@@ -137,7 +138,19 @@ def read_page(comic: Comic, index: int, pdf_width: int = 1800) -> tuple[bytes, s
     target = (local / name).resolve()
     if local.resolve() not in target.parents:
         raise ArchiveError("Illegal path inside the archive")
+    if not target.is_file() and (local / MARKER).exists():
+        raise DamagedPages([index])  # the extraction left it out
     return target.read_bytes(), _ext(name)
+
+
+def _draw(pdf: PdfContainer, index: int, width: int) -> bytes:
+    try:
+        return pdf.render(index, target_width=width)
+    except PdfiumError as exc:  # the document is open: this page only
+        raise DamagedPages([index], f"Page {index + 1} cannot be drawn: {exc}") from exc
+
+
+MARKER = ".complete"  # an extracted copy with this file is whole: a page missing from it is damaged in the file
 
 
 def _ensure_local(comic: Comic, names: list[str], progress: dict | None = None, *,
@@ -149,7 +162,7 @@ def _ensure_local(comic: Comic, names: list[str], progress: dict | None = None, 
     again); once it returns False (a reader opened that comic) it runs on like any other."""
     root = _cache_root("extract")
     dest = root / _comic_tag(comic)
-    marker = dest / ".complete"
+    marker = dest / MARKER
     if marker.exists():
         os.utime(dest)  # LRU bookkeeping
         return dest
@@ -165,12 +178,12 @@ def _ensure_local(comic: Comic, names: list[str], progress: dict | None = None, 
     try:
         try:
             with _gate(in_background):
-                _extract(comic, names, progress, dest, marker, root, check)
+                damaged = _extract(comic, names, progress, dest, marker, root, check)
         finally:
             comic_lock.release()
+        if damaged:
+            unreadable.record_later(comic.id, DamagedPages(damaged), where=unreadable.READER)
     except ArchiveError as exc:
-        from . import unreadable
-
         # 0.39: after the lock and the gate are free, on a background thread (never waits for the
         # database here); a full cache disk is an OSError and never recorded (archive.py)
         unreadable.record_later(comic.id, exc, where=unreadable.READER)
@@ -179,8 +192,11 @@ def _ensure_local(comic: Comic, names: list[str], progress: dict | None = None, 
 
 
 def _extract(comic: Comic, names: list[str], progress: dict | None, dest: Path, marker: Path, root: Path,
-             check) -> None:
-    """The extraction itself, under the comic's lock and the gate; ``check`` may stop it (``Preempted``)."""
+             check) -> list[int]:
+    """The extraction itself, under the comic's lock and the gate; ``check`` may stop it (``Preempted``). Returns the
+    pages that cannot be read or are no pictures: they are left out of the copy and the others are read on; only a file
+    without a single good page fails."""
+    damaged: list[int] = []
     if not marker.exists():
         rmtree_quiet(dest)
         dest.mkdir(parents=True)
@@ -205,17 +221,27 @@ def _extract(comic: Comic, names: list[str], progress: dict | None, dest: Path, 
                     progress["done"] = i
 
             try:
+                failed: dict[str, ArchiveError] = {}
                 with open_container(source) as container:
-                    container.extract_pages(dest, names, on_progress=step)
-                missing = [n for n in names if not (dest / n).is_file() or (dest / n).stat().st_size == 0]
-                if missing:  # 0.39: an extractor may exit 0 without a member it did not find
-                    raise ArchiveError(f"{len(missing)} page(s) did not come out of the archive, e.g. {missing[0]}")
+                    container.extract_pages(dest, names, on_progress=step, damaged=failed)
+                # 0.39: an extractor may exit 0 without a member it did not find
+                damaged = [i for i, n in enumerate(names) if n in failed or not _is_page_file(dest / n)]
+                if len(damaged) == len(names):
+                    raise next(iter(failed.values()), None) or ArchiveError(
+                        f"{len(names)} page(s) did not come out of the archive, e.g. {names[0]}")
+                for i in damaged:
+                    (dest / names[i]).unlink(missing_ok=True)
             except ArchiveError:  # a real read failure of the file (a client that went away is no error)
                 rmtree_quiet(dest)  # no marker was written: a half-extracted folder is never served
                 raise  # recorded by _ensure_local once the comic's lock and the gate are released
         iostats.record("extract")
         marker.write_text(str(time.time()))
         _trim_extract_cache(root, keep=dest)
+    return damaged
+
+
+def _is_page_file(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 0 and images.is_picture(path)
 
 
 # --- "prepare for reading" with progress (reader shows a progress bar) ---------------------------
@@ -376,7 +402,7 @@ def retag_caches(comic_id: int, old_mtime: float, new_mtime: float, cover_page: 
 
 
 def is_cached(comic: Comic) -> bool:
-    return (get_config().reader_root / "extract" / _comic_tag(comic) / ".complete").exists()
+    return (get_config().reader_root / "extract" / _comic_tag(comic) / MARKER).exists()
 
 
 def page_thumbnail(comic: Comic, index: int, width: int = 300) -> bytes:
@@ -394,18 +420,87 @@ def page_thumbnail(comic: Comic, index: int, width: int = 300) -> bytes:
 
 def read_pages_direct(comic: Comic, indexes: list[int], pdf_width: int = 1800) -> list[tuple[bytes, str]]:
     """Read a few pages without caching the whole comic (scans, covers, OCR, language detection).
-    The archive is opened once; a solid RAR/7z is decompressed once for all of them."""
-    if is_cached(comic):
-        return [read_page(comic, i, pdf_width) for i in indexes]
+    The archive is opened once; a solid RAR/7z is decompressed once for all of them. ``DamagedPages`` names those
+    of them that cannot be read."""
+    read, failed = _read_some(comic, indexes, pdf_width)
+    if failed:
+        first = next(iter(failed.values()))
+        if read or isinstance(first, (MemberDamaged, DamagedPages)):
+            raise DamagedPages(list(failed), str(first)) from first
+        raise first
+    return [read[i] for i in indexes]
+
+
+def _read_some(comic: Comic, indexes: list[int],
+               pdf_width: int) -> tuple[dict[int, tuple[bytes, str]], dict[int, ArchiveError]]:
+    """The pages that can be read, and why the others cannot."""
+    read: dict[int, tuple[bytes, str]] = {}
+    failed: dict[int, ArchiveError] = {}
     names = page_names(comic)
-    path = Path(comic.path)
-    if comic.file_ext == ".pdf" or not names:
-        with PdfContainer(path) as pdf:
-            return [(pdf.render(i, target_width=pdf_width), ".jpg") for i in indexes]
-    wanted = [names[i] for i in indexes]
-    with open_container(path) as container:
-        data = container.read_many(wanted)
-    return [(data[n], _ext(n)) for n in wanted]
+    cached = is_cached(comic)
+    if cached or comic.file_ext == ".pdf" or not names:
+        with nullcontext() if cached else PdfContainer(Path(comic.path)) as pdf:
+            for i in indexes:
+                try:
+                    read[i] = read_page(comic, i, pdf_width) if pdf is None else (_draw(pdf, i, pdf_width), ".jpg")
+                except DamagedPages as exc:
+                    failed[i] = exc
+        return read, failed
+    damaged: dict[str, ArchiveError] = {}
+    with open_container(Path(comic.path)) as container:
+        try:
+            data = container.read_many([names[i] for i in indexes], damaged)
+        except ArchiveError as exc:  # none of them came out of a solid archive
+            data, damaged = {}, dict.fromkeys((names[i] for i in indexes), exc)
+    for i in indexes:
+        if data.get(names[i]):
+            read[i] = data[names[i]], _ext(names[i])
+        else:
+            failed[i] = damaged.get(names[i]) or MemberDamaged(f"{names[i]} is empty")
+    return read, failed
+
+
+SAMPLE_TRIES = 3
+
+
+def read_sample(comic: Comic, indexes: list[int], pdf_width: int = 1800,
+                use: Callable[[bytes], Any] = lambda data: data) -> list[tuple[int, Any]]:
+    """[(page, ``use`` of its bytes)] for a job that wants a few pages, no matter which. A damaged page, or one whose
+    picture ``use`` cannot read, gives way to the next good one and is kept with the file (``unreadable``), so it is
+    not chosen again. Raises when no good page is among those tried: then the file counts as unreadable."""
+    known = set(unreadable.damaged_pages(comic))
+    bad, good = set(known), {}
+    failure: Exception | None = None
+    for _try in range(SAMPLE_TRIES):
+        todo = [i for i in _good_pages(indexes, bad, comic.page_count or 0) if i not in good]
+        if not todo:
+            break
+        read, failed = _read_some(comic, todo, pdf_width)
+        bad.update(failed)
+        failure = next(iter(failed.values()), failure)
+        for i, (data, _ext_) in read.items():
+            try:
+                good[i] = use(data)
+            except Exception as exc:
+                if isinstance(exc, images.ImageTooLarge) or not unreadable.is_read_error(exc):
+                    raise
+                bad.add(i)
+                failure = exc
+    if not good:
+        raise ArchiveError(str(failure) if failure else "None of the pages can be read") from failure
+    if bad != known:
+        unreadable.record_later(comic.id, DamagedPages(sorted(bad)), where=unreadable.PAGES)
+    return sorted(good.items())
+
+
+def _good_pages(indexes: list[int], bad: set[int], count: int) -> list[int]:
+    """``indexes`` with every page of ``bad`` replaced by the nearest good one after it (else before it)."""
+    out: list[int] = []
+    for i in indexes:
+        near = (j for j in (*range(i, count), *range(i - 1, -1, -1)) if j not in bad and j not in out)
+        if (page := next(near, None)) is not None:
+            out.append(page)
+    return out
 
 
 def read_page_direct(comic: Comic, index: int, pdf_width: int = 1800) -> tuple[bytes, str]:
@@ -465,7 +560,7 @@ def read_page_size_or_error(comic: Comic) -> tuple[tuple[int, int], BaseExceptio
     """0.43: the median width and height of the sampled inside pages (image headers only: Pillow reads the size
     without decoding the picture); (0, 0) and the error when the file cannot be read."""
     try:
-        return _median_size([data for data, _ in read_pages_direct(comic, sample_indexes(comic.page_count))]), None
+        return _median_size([data for _, data in read_sample(comic, sample_indexes(comic.page_count))]), None
     except Exception as exc:  # noqa: BLE001 - an unreadable file: rule 2 of the comparison is skipped for it
         return (0, 0), exc
 
@@ -555,5 +650,5 @@ def cover_bytes(comic: Comic) -> bytes:
 
         if (data := file_cover(comic)) is not None:
             return store_cover(comic, data)
-    data, _ext_ = read_page_direct(comic, comic.cover_page, pdf_width=900)
+    [(_page, data)] = read_sample(comic, [comic.cover_page], 900)  # a damaged cover page: the page after it
     return store_cover(comic, data)
