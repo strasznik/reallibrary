@@ -64,6 +64,8 @@ SPECS: dict[str, Spec] = {
     "universe_tags": Spec("universe_tags.json", None, "keep", "universes"),
     # lines of thick paperbacks (services/formats.py ``collection_line``)
     "collection_lines": Spec("collection_lines.json", None, "lower"),
+    # endings that make another form of a short word (services/word_forms.py)
+    "word_endings": Spec("word_endings.json", None, "lower"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
 }

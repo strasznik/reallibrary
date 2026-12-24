@@ -150,6 +150,9 @@ order. They have no overlay because the setting itself is each install's own lis
 and books keep their type by name. A change there reaches only installs that never saved their list, so change both
 files together and prefer adding a type to renaming one.
 
+`word_endings.json` holds the grammatical endings of three letters by which the search knows two forms of a short word
+(`services/word_forms.py`: "różane" / "różanych").
+
 `collection_lines.json` holds the lines of collected editions that are paperbacks however thick they are ("Epic
 Collection"). A line belongs there when its books regularly pass 450 pages and are sold as paperbacks; leave out words
 that ordinary series names use.

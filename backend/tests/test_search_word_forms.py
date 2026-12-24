@@ -3,6 +3,7 @@ languages change the endings). Made-up titles only."""
 
 from pathlib import Path
 
+import pytest
 from sqlalchemy import select
 
 from app.db import session_scope
@@ -26,6 +27,18 @@ def test_word_forms():
     assert word_forms.matches(q, "Kroniki wypraw różanych")  # "wypraw" and "różanych": other endings of the same words
     assert not word_forms.matches(q, "Wyspa skarbów")
     assert word_forms.query_words("a") == "" and not word_forms.matches("", "anything")
+
+
+@pytest.mark.parametrize("a, b, same", [
+    ("deathlok", "death", False), ("lobocop", "lobo", False), ("hostage", "hostile", False),  # a longer other word
+    ("eternity", "eternals", False), ("symbiote", "symbie", False), ("superman", "superboy", False),
+    ("star", "starman", False), ("iron", "ironman", False),
+    ("rozane", "rozanych", True), ("nowe", "nowego", True), ("smok", "smokami", True),  # an ending of three letters
+    ("новые", "новыми", True), ("batman", "batmana", True), ("avenger", "avengers", True), ("kronika", "kronik", True),
+    ("programmer", "programming", True), ("wyprawa", "wyprawami", True),  # a long beginning: any short ending
+])
+def test_a_form_shares_most_of_the_word_or_has_a_known_ending(a, b, same):
+    assert word_forms.word_match(a, b) is same and word_forms.word_match(b, a) is same
 
 
 def test_a_title_in_another_form_finds_the_book_and_its_series(libs):  # noqa: F811
