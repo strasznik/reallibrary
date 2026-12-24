@@ -827,6 +827,13 @@ def file_there(ctx, db, comic: Comic, error: BaseException | None = None) -> boo
     return False
 
 
+def files_there(db, ids: list[int]) -> list[int]:
+    """Of these comics the ones whose file is there. The scheduler starts no job for the others: it would find nothing
+    to read, every few minutes, until a scan marks them missing or their disk is back."""
+    paths = dict(db.execute(select(Comic.id, Comic.path).where(Comic.id.in_(ids))).all())
+    return [i for i in ids if i in paths and os.path.exists(paths[i])]
+
+
 def unreadable_skip() -> tuple:
     from .services import unreadable
 
@@ -3337,6 +3344,9 @@ def queue_cover_sizes() -> int | None:
     from .services import pages
 
     ids = pages.take_wanted_cover_sizes()
+    if ids:
+        with session_scope() as db:
+            ids = files_there(db, ids)
     return enqueue("cover_sizes", {"comic_ids": ids}) if ids else None
 
 

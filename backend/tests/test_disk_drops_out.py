@@ -111,6 +111,29 @@ def test_a_disk_that_goes_while_a_file_is_read(waiting, monkeypatch, job):
     assert all(still()) and failed == [] and jobs.DISK_AWAY in row.message
 
 
+def test_nothing_is_queued_again_and_again_while_the_files_are_away(waiting, monkeypatch):
+    """The scheduler looks every few minutes; the items are still to do, but no job can do them now."""
+    from app.services import book_versions, pages
+
+    s, ids, _still = waiting("cover_sizes")
+    queued: list[tuple] = []
+    monkeypatch.setattr(jobs, "enqueue", lambda kind, params=None, **_kw: queued.append((kind, params["comic_ids"])) or 1)
+    monkeypatch.setattr(book_versions, "pending_ids", lambda _db: ids)
+
+    def look() -> list[tuple]:
+        queued.clear()
+        with session_scope() as db:
+            pages.want_cover_sizes(db.scalars(select(Comic).where(Comic.id.in_(ids))))
+        jobs.queue_cover_sizes()
+        book_versions.queue_if_due()
+        return queued
+
+    s.unmount()
+    assert look() == []
+    s.mount()
+    assert look() == [("cover_sizes", ids), ("book_quality", ids)]
+
+
 def test_one_file_that_is_gone_is_a_failed_item(waiting):
     s, ids, still = waiting("isbn_read")
     with session_scope() as db:
