@@ -5316,7 +5316,7 @@ export const pl: Record<string, string> = {
     "Audiobooki trzymaj w Dump/Audiobooks, a kursy wideo w Dump/Videos; tylko tam dostają kartę. Aplikacja niczego nie przenosi.",
   "Audiobooks belong in Dump/Audiobooks, video courses in Dump/Videos, podcasts in Dump/Podcasts; only there do they get a card. The app moves nothing.":
     "Audiobooki trzymaj w Dump/Audiobooks, kursy wideo w Dump/Videos, a podcasty w Dump/Podcasts; tylko tam dostają kartę. Aplikacja niczego nie przenosi.",
-  "Your library has {n} files of other series with “{tag}” at the end of their name, and {m} of them are manga": "W Twojej bibliotece jest {n} plików innych serii z „{tag}” na końcu nazwy, z czego mangi: {m}",
+  "Your library has {n} files of other series with “{tag}” at the end of their name, and {m} of them are manga": "Pliki innych serii w Twojej bibliotece z „{tag}” na końcu nazwy: {n}, z tego mangi: {m}",
   "Values a publisher field may hold that name no publisher (a placeholder, a self-publishing service, a shop): such an item gets no publisher. One per line, added to the built-in list.":
     "Wartości w polu wydawcy, które nie nazywają wydawcy (zastępnik, usługa self-publishingu, sklep): taka pozycja nie dostaje wydawcy. Jedna w wierszu, dopisana do wbudowanej listy.",
   "extra_non_publishers: an entry has no letter or digit": "Wartości, które nie są wydawcą: wpis nie ma żadnej litery ani cyfry",
