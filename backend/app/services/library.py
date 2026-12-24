@@ -1205,7 +1205,8 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
             and (series.year is None or (comic.year < series.year and not series.cv_volume_id)):
         series.year = comic.year  # the run's year = its first volume (ComicVine's start year once linked)
     if comic.cv_volume_id and not series.cv_volume_id \
-            and not (one_book if one_book is not None else cached_one_book(db, comic)):
+            and not (one_book if one_book is not None else cached_one_book(db, comic)) \
+            and not series_rules.merged(db, series):
         series.cv_volume_id = comic.cv_volume_id
         from .comicvine import cached_volume_start_year
 
@@ -1610,11 +1611,17 @@ def apply_cv(db: Session, comic: Comic, meta: CvMetadata, library: Library, *, o
     assign_series(db, comic, library, one_book=one_book)
     if comic.series_id and not one_book:  # a one-book ComicVine series says nothing about the comic's series
         series = db.get(Series, comic.series_id)
-        if series is not None and series.cv_volume_id in (None, meta.cv_volume_id):
+        if series is not None and meta.cv_volume_id and not series.cv_volume_id and not series.creative_json \
+                and series_rules.name_by(series) == series_rules.OWNER and not series_rules.merged(db, series) \
+                and not comic.special and not annual_issue(comic, library):
+            series.cv_volume_id = meta.cv_volume_id  # a renamed series gets its first link too (its name and year stay)
+        # a series a user named or merged into takes nothing from a volume it is not linked to
+        if series is not None and (series.cv_volume_id == meta.cv_volume_id if series.cv_volume_id
+                                   else not series_rules.users(series)):
             if meta.volume_issue_count:
                 series.cv_issue_count = meta.volume_issue_count  # "complete run" / "series ended" shelf
             if meta.volume_start_year and series_rules.year_free(series) and not (
-                    series.year is not None and annual_issue(comic, library)):  # 0.44: never over a locked year
+                    series.year is not None and annual_issue(comic, library)):  # never over a locked or a user's year
                 # the run's year, e.g. Deadpool (1997); 1.3: a year series of annuals keeps its year (the volume's
                 # start is the first annual's)
                 series.year = meta.volume_start_year
