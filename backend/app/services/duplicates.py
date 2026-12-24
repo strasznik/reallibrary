@@ -12,7 +12,8 @@
 * book_isbn / book_title / book_edition — 0.56: books (services/book_duplicates.py): the same ISBN, the same title
                    and author, or other editions of one title (shown, never ticked)
 
-Groups wait for the user's decision; ignored groups are never re-created.
+Groups wait for the user's decision; a decided group is never made again for the same files. A file deleted for good
+takes its place in the groups with it (``_follow_deleted``: its id can come back for another file).
 """
 
 import logging
@@ -84,6 +85,22 @@ def _pages_alike(a: Comic, b: Comic) -> bool:
 
 def _signature(reason: str, ids: list[int]) -> str:
     return reason + ":" + ",".join(str(i) for i in sorted(ids))
+
+
+def _follow_deleted(db: Session) -> None:
+    """A deleted row leaves its groups, but its id stays in their signatures, and the next new file can get that very
+    id: the group would then answer for a file it never saw. A group that lost a member is signed for the files it
+    still has (a decision on them stays), or, with fewer than two, for none."""
+    groups = list(db.scalars(select(DuplicateGroup)))
+    taken = {g.signature for g in groups}
+    for group in groups:
+        ids = [m.comic_id for m in group.members]
+        if len(ids) >= group.signature.count(",") + 1:
+            continue  # every file it was made of is still a row
+        signature = _signature(group.reason, ids)
+        group.signature = signature if len(ids) > 1 and signature not in taken else f"{group.reason}:gone:{group.id}"
+        taken.add(group.signature)
+    db.flush()
 
 
 def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
@@ -180,6 +197,7 @@ def detect(db: Session, progress: Callable[[str], None] | None = None) -> int:
     groups, _joined = link_same_books(db, groups)
 
     created = 0
+    _follow_deleted(db)
     existing = set(db.scalars(select(DuplicateGroup.signature)))
     pending = {
         g: {m.comic_id for m in g.members}

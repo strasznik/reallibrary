@@ -154,6 +154,41 @@ def test_a_file_of_covers_is_no_copy_of_the_issue(libs):  # noqa: F811
         assert ("same_issue", set(strips)) in _groups(db, strips)
 
 
+def test_a_copy_that_comes_back_under_the_old_id_is_reported_again(libs):  # noqa: F811
+    """SQLite gives the id of a deleted last row to the next new one: the decided group of the deleted file must not
+    answer for the new one. A decision about files that are still there stays."""
+    with session_scope() as db:
+        rows = [(f"Lanternq 003 (2017) ({n})", "issue", "3", 2017, None, 24, COVER_A) for n in "abc"]
+        _s, ids = _series(db, libs, "Lanternq", 2017, rows)
+        assert ("same_issue", set(ids)) in _groups(db, ids)
+        group = db.scalar(select(DuplicateGroup).where(
+            DuplicateGroup.signature == "same_issue:" + ",".join(map(str, sorted(ids)))))
+        group.status = "ignored"  # "not duplicates": also for the two that stay when the third goes
+        db.commit()
+        gone = db.get(Comic, ids[2])
+        columns = {c.key: getattr(gone, c.key) for c in Comic.__table__.columns}
+        db.delete(gone)
+        db.commit()
+        db.expire_all()
+        assert _groups(db, ids[:2]) == [] and group.signature == "same_issue:" + ",".join(map(str, sorted(ids[:2])))
+        db.add(Comic(**columns))  # the same id again, a new file
+        db.commit()
+        assert _groups(db, ids) == [("same_issue", set(ids))]
+        # and a pair whose copy goes for good and arrives again
+        _s2, pair = _series(db, libs, "Lanternw", 2018, [
+            (f"Lanternw 001 (2018) ({n})", "issue", "1", 2018, None, 24, COVER_B) for n in "ab"])
+        assert _groups(db, pair) == [("same_issue", set(pair))]
+        copy = db.get(Comic, pair[1])
+        columns = {c.key: getattr(copy, c.key) for c in Comic.__table__.columns}
+        db.delete(copy)
+        db.commit()
+        db.expire_all()
+        assert _groups(db, pair) == []
+        db.add(Comic(**columns))
+        db.commit()
+        assert _groups(db, pair) == [("same_issue", set(pair))]
+
+
 def test_other_books_by_cover_and_pages_or_title(libs):  # noqa: F811
     with session_scope() as db:
         # no titles: other artwork AND far other page counts = two TPBs that share a number
