@@ -67,6 +67,32 @@ def test_trash_restore_keeps_metadata_and_progress(libs):
         assert db.get(TrashItem, item_id) is None
 
 
+def test_a_restore_gives_reading_progress_only_to_accounts_of_that_time(libs):
+    """SQLite gives the id of a deleted account to the next one: the reading of the first is not theirs."""
+    path = make_cbz(libs / "Comics" / "Lantern" / "Lantern Bay 001 (2001).cbz")
+    with session_scope() as db:
+        comic = import_file(db, path)
+        stays, goes = User(username="stays", password_hash="x"), User(username="goes", password_hash="x")
+        db.add_all([stays, goes])
+        db.flush()
+        for user in (stays, goes):
+            db.add(ReadProgress(user_id=user.id, comic_id=comic.id, page=2, completed=True, completed_at=utcnow()))
+        db.flush()
+        item_id, comic_id = trash.move_to_trash(db, comic).id, comic.id
+        ids = stays.id, goes.id
+    with session_scope() as db:
+        db.delete(db.get(User, ids[1]))
+    with session_scope() as db:
+        db.add(User(id=ids[1], username="new here", password_hash="x"))
+    with session_scope() as db:
+        trash.restore_item(db, db.get(TrashItem, item_id))
+    with session_scope() as db:
+        rows = db.scalars(select(ReadProgress).where(ReadProgress.comic_id == comic_id)).all()
+        assert [(r.user_id, r.page, r.completed) for r in rows] == [(ids[0], 2, True)]
+        for i in ids:
+            db.delete(db.get(User, i))
+
+
 def test_trash_expires_after_retention(libs):
     from app import settings_store
 

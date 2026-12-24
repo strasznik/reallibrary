@@ -925,7 +925,8 @@ def _revive(db: Session, item: TrashItem, library: Library, dest: Path, src: Pat
     else:
         comic = process_file(db, library, dest, dest.stat())
     note_rename(comic, item.file_name, dest.name)
-    user_ids = set(db.scalars(select(User.id)))
+    # an account made since may have the id of one deleted meanwhile: that reading is not theirs
+    user_ids = set(db.scalars(select(User.id).where(User.created_at <= item.trashed_at)))
     for p in json.loads(item.progress_json or "[]"):
         if p.get("user_id") not in user_ids or db.get(ReadProgress, (p["user_id"], comic.id)):
             continue

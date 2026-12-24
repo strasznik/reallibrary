@@ -261,7 +261,8 @@ Books:
   PDF breaks at the end of a line are joined; Japanese and Chinese text gets an invisible break around every character.
   A change of the stored text raises `TEXT_VERSION` (the index renews its rows itself), a change of the tables
   `SCHEMA_VERSION` (every book is read again). A book that is not on the disk now is no failure and no unreadable file:
-  nothing is stored about it and it is asked again after `AWAY_PAUSE`.
+  nothing is stored about it and it is asked again after `AWAY_PAUSE`. Every function that opens the index carries
+  `@renews`: a damaged file is emptied in place and filled again by the next pass.
 - `services/send_reader.py` - "Send to Kindle" through the admin's SMTP server; "Download for Kobo" via kepubify;
   calibre's `ebook-convert` only when it is on PATH. `services/highlights.py` + `highlight_parsers.py` - highlights
   from KOReader and Kindle "My Clippings" (a data-only Lua reader, nothing executed).
@@ -463,6 +464,11 @@ Audiobooks, videos, magazines, notes:
   every language (`OWN_DIRS`). The browser gets the names from the API (`names` in the level and in `/own-notes`) and
   never hard-codes them. Places are remembered (`OwnPlace`) and follow tidy-ups and merges; note writes carry a base
   version (409 on conflict). Editor: TipTap (`components/NoteEditor.tsx`, lazy chunk).
+- `services/left_behind.py` - what is kept under the id of a row without a foreign key goes out of the way when the row
+  goes, because SQLite gives the id again (a library removed and added again shuffles them): notes become notes without
+  an entry (`own_places.gone_json` keeps the name and the path; `own_files.take_back` returns them after a scan), a removed
+  library's variant covers are forgotten, comics leave the reading plans, `data/extras/<kind>-<id>` moves to
+  `data/extras/removed`. A `before_flush` hook of `models.py`; `settle_up` repeats it at every start and after a restore.
 - `install_language.py` - the install language (`install_language` setting, "en" | "pl"): set once by the setup
   wizard's Finish, "pl" for an install set up before it existed, "en" without an answer; never changed afterwards.
   It names the folders the app writes (`own_files`), picks the AI's book-tag vocabulary (`services/book_tags.py`:

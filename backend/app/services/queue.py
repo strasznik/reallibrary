@@ -399,24 +399,25 @@ def give_places(db: Session, places: dict[int, list[dict] | None], target_id: in
     """Series are back (an undo, a restore): each into the lists it was in (``places``: series id -> its
     ``series_places``), its old place in the queue included. ``target_id``: the series they went along to. A user who
     took that one out of the list since, or finished it, does not get them back; it leaves the list when it only came
-    there with the merge that is ``undone``."""
+    there with the merge that is ``undone``. An account made since may have the id of a deleted one: not its places."""
     places = {sid: found for sid, found in places.items() if found}
     if not places:
         return
-    users = set(db.scalars(select(User.id)))
+    users = dict(db.execute(select(User.id, User.created_at)).all())
     others = {(p["list"], p["user"]) for p in (_brought(db, target_id, undone) if target_id else ())}
     leaves = []
     for series_id, place in ((sid, p) for sid, found in places.items() for p in found):
         model, user_id = _LISTS.get(place.get("list")), place.get("user")
-        if model is None or user_id not in users:
+        at = datetime.fromisoformat(place["at"]) if place.get("at") else None
+        if model is None or user_id not in users or (at and users[user_id] > at):
             continue
         there = _find(db, model, user_id, LIST_SERIES, target_id) if target_id is not None else None
         if target_id is not None and there is None:
             continue
         if _find(db, model, user_id, LIST_SERIES, series_id) is None:
             row = _new(model, user_id, LIST_SERIES, series_id)
-            if place.get("at"):
-                row.added_at = datetime.fromisoformat(place["at"])
+            if at:
+                row.added_at = at
             if model is QueueItem:
                 row.position = place.get("position") or 0
                 for other in items(db, user_id):

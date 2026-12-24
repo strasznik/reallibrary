@@ -3185,8 +3185,9 @@ PATH_COLUMNS = (("libraries", "path"), ("comics", "path"), ("comics", "unpack_no
 # JSON columns that may hold such paths anywhere inside (a trashed lesson's folder, notes waiting to be joined, a
 # stored Dump edit's file stamp, a job's paths: every job, as an interrupted, stopped or failed one may be resumed or
 # retried with its parameters); the settings table is walked the same way
-JSON_COLUMNS = (("own_places", "pending_json", None), ("trash_items", "snapshot_json", None),
-                ("dump_actions", "payload_json", None), ("jobs", "params_json", None))
+JSON_COLUMNS = (("own_places", "pending_json", None), ("own_places", "gone_json", None),
+                ("trash_items", "snapshot_json", None), ("dump_actions", "payload_json", None),
+                ("jobs", "params_json", None))
 
 
 def _rewrite_value(value, old: str, new: str):

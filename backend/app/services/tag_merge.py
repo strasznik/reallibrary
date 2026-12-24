@@ -252,6 +252,7 @@ def merge(db: Session, target: str, members: list[str], *, by: str | None = None
 
 def undo(db: Session, merge_id: int, *, sidecars_now: bool = True) -> dict:
     """Takes one merge back (see the module text). ValueError when it was undone already or is unknown."""
+    from .correction_writes import newer_than
     from .library import get_or_create_tag
 
     row = db.get(TagMerge, merge_id)
@@ -267,8 +268,8 @@ def undo(db: Session, merge_id: int, *, sidecars_now: bool = True) -> dict:
     restored: list[tuple[Comic, list]] = []
     for comic_id, entries in per_comic.items():
         comic = db.get(Comic, comic_id)
-        if comic is None:
-            continue  # deleted for good since
+        if comic is None or newer_than(db, "comic", comic, row.created_at):
+            continue  # deleted for good since (its id may be another comic's by now)
         tags = list(comic.tags)
         back: list[tuple[Tag, str | None]] = []
         for e in entries:

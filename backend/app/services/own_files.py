@@ -24,13 +24,19 @@ linked from it by relative paths: ``![](Images/<name>.png)``) and ``Files/`` (th
   loose files in the library folder) ``<folder of most of its files>/My notes/Series - <series name>/``.
 * item: ``<folder of its file>/My notes/<file stem>/`` (a book's formats and attachments share the book's stem: one
   item). A stem that is one of the level names gets a leading "_".
+* anything of a library used as it is (nothing is written next to its files): the data folder's ``own/<kind>-<id>/``.
+  Ids come back: a folder that holds the notes of another entity (below) is never taken, the next item of the id gets
+  ``<kind>-<id> (2)``.
 
 Where the files of an entity are is remembered in ``own_places`` (kind, id, path) when something is written: reads use
 that folder while it exists (else the computed one), writes first move what is there to the computed place
-(``settle``), and ``follow_all`` does the same for every remembered entity after the moves that change folders
-(Tidy up folders, publisher merges, another library, book file renames). Two notes meeting in one place are joined
-(nothing is dropped); a file name taken there gets " (n)". Nothing here ever overwrites or deletes a file of the
-collection: the user's files go to the trash and come back from it like every other file.
+(``settle``). A place whose entity is gone stays as notes without an entry (the "My notes" page lists them) until the
+user gives it to another entry, or a scan finds the entity again under another id with the same computed place
+(``take_back``: a library removed and added again). ``follow_all`` does what ``settle`` does for every remembered
+entity after the moves that change folders (Tidy up folders, publisher merges, another library, book file renames).
+Two notes meeting in one place are joined (nothing is dropped); a file name taken there gets " (n)". Nothing here ever
+overwrites or deletes a file of the collection: the user's files go to the trash and come back from it like every
+other file.
 """
 
 from __future__ import annotations
@@ -39,6 +45,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import stat as stat_mod
 import time
 import uuid
@@ -46,7 +53,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats
@@ -227,14 +234,6 @@ def item_root(comic: Comic) -> Path:
     return path.parent / own_names().own / stem
 
 
-def video_root(c: VideoCourse) -> Path:
-    if c.is_folder:
-        return Path(c.path) / own_names().own
-    from ..config import get_config
-
-    return get_config().data_dir / "own" / f"video-{c.id}"
-
-
 def data_root(kind: str, entity_id: int) -> Path:
     """The data folder's place of an entity's notes and files (a one-file course; every entity of an in-place
     library, whose folder the app never writes to)."""
@@ -248,11 +247,25 @@ def in_place_entity(obj) -> bool:
     return lib is not None and getattr(lib, "in_place", False)
 
 
+def _data_place(db: Session, kind: str, entity_id: int) -> Path:
+    """The entity's folder in the data folder: the one it has, else ``data_root`` or the next name beside it while that
+    folder holds the notes of another entity, which had the id before."""
+    root = data_root(kind, entity_id)
+    row = _place(db, kind, entity_id)
+    if row is not None and Path(row.path).parent == root.parent:
+        return Path(row.path)
+    path, n = root, 2
+    while db.scalar(select(OwnPlace.id).where(OwnPlace.path == str(path)).limit(1)) is not None:
+        path, n = root.with_name(f"{root.name} ({n})"), n + 1
+    return path
+
+
 def computed_root(db: Session, kind: str, obj) -> Path | None:
-    if in_place_entity(obj):  # an in-place library: the notes live in the data folder, never next to the files
-        return data_root(kind, obj.id)
+    # an in-place library: the notes live in the data folder, never next to the files; so do a one-file course's
+    if in_place_entity(obj) or (kind == KIND_VIDEO and not obj.is_folder):
+        return _data_place(db, kind, obj.id)
     if kind == KIND_VIDEO:
-        return video_root(obj)
+        return Path(obj.path) / own_names().own
     if kind == KIND_SERIES:
         return series_root(db, obj)[0]
     if kind == KIND_ARTICLE:  # the article's folder is its own: the notes folder inside it moves with it
@@ -641,8 +654,12 @@ def settle(db: Session, kind: str, obj) -> Path | None:
         return None
     row = _place(db, kind, obj.id)
     if row is None:
-        row = OwnPlace(kind=kind, entity_id=obj.id, path=str(target))
-        db.add(row)
+        row = db.scalar(select(OwnPlace).where(OwnPlace.kind == ORPHAN + kind, OwnPlace.path == str(target)).limit(1))
+        if row is not None:  # its own notes, from before its library was removed and added again
+            adopt(row, kind, obj.id)
+        else:
+            row = OwnPlace(kind=kind, entity_id=obj.id, path=str(target))
+            db.add(row)
     old = Path(row.path)
     if old != target and old.is_dir() and _live(obj, kind):
         try:
@@ -678,27 +695,53 @@ def is_orphan(row: OwnPlace) -> bool:
     return row.kind.startswith(ORPHAN)
 
 
-def _orphan(row: OwnPlace) -> None:
+def orphan(db: Session, row: OwnPlace, known: bool = True) -> None:
     """The entity is gone: the row stays (the files are the user's) but never names a live id again (ids come
-    back: a new series / comic / course with the old id must not find these notes)."""
+    back: a new series / comic / course with the old id must not find these notes). It keeps the entity's name, for the
+    notes page, and where it was, for ``take_back`` (not ``known``: the row of that id is another entity's)."""
     if is_orphan(row):
         return
+    row.gone_json = json.dumps(_as_it_was(db, row.kind, row.entity_id), ensure_ascii=False) if known else None
     row.kind = ORPHAN + row.kind
     row.entity_id = -(row.id or row.entity_id)
     row.updated_at = utcnow()
 
 
+def _as_it_was(db: Session, kind: str, entity_id: int) -> dict:
+    """{"name", "path"} from the database (no object loaded: its row is going); {} when the row is gone already."""
+    if kind == KIND_SERIES:
+        name = db.scalar(select(Series.name).where(Series.id == entity_id))
+        first = select(func.min(Comic.path)).where(Comic.series_id == entity_id, Comic.trashed.is_(False))
+        return {"name": name, "path": db.scalar(first)} if name else {}
+    model = _models()[kind]
+    found = db.execute(select(model.file_name if kind == KIND_ITEM else model.title, model.path)
+                       .where(model.id == entity_id)).first()
+    return {"name": found[0] or Path(found[1] or "").name, "path": found[1]} if found else {}
+
+
+def _gone(row: OwnPlace) -> dict:
+    try:
+        out = json.loads(row.gone_json or "{}")
+    except ValueError:
+        return {}
+    return out if isinstance(out, dict) else {}
+
+
+def adopt(row: OwnPlace, kind: str, entity_id: int) -> None:
+    """An orphan gets an entity."""
+    row.kind, row.entity_id, row.gone_json = kind, entity_id, None
+
+
 def orphan_entities(session: Session, objs) -> None:
-    """``before_flush`` (models): Comic / Series / VideoCourse / Article rows being deleted orphan their places, and so
-    does a library for the rows that go with it."""
+    """``before_flush`` (``left_behind.let_go``): Comic / Series / VideoCourse / Article rows being deleted orphan their
+    places, and so does a library for the rows that go with it."""
     from ..models import Article, Library, WatchVideo
 
     keys = []
     for obj in objs:
         if isinstance(obj, Library):
             with session.no_autoflush:
-                for kind, model in ((KIND_VIDEO, VideoCourse), (KIND_ITEM, Comic), (KIND_ARTICLE, Article),
-                                    (KIND_WATCH, WatchVideo)):
+                for kind, model in _models().items():
                     keys += [(kind, eid) for eid in session.scalars(
                         select(OwnPlace.entity_id).join(model, model.id == OwnPlace.entity_id)
                         .where(OwnPlace.kind == kind, model.library_id == obj.id))]
@@ -718,7 +761,91 @@ def orphan_entities(session: Session, objs) -> None:
         for kind, eid in keys:
             row = _place(session, kind, eid)
             if row is not None:
-                _orphan(row)
+                orphan(session, row)
+
+
+def _models() -> dict:
+    from ..models import Article, WatchVideo
+
+    return {KIND_VIDEO: VideoCourse, KIND_SERIES: Series, KIND_ITEM: Comic, KIND_ARTICLE: Article,
+            KIND_WATCH: WatchVideo}
+
+
+_DATA_PLACE = re.compile(rf"({'|'.join(KINDS)})-(\d{{1,18}})(?: \(\d+\))?")
+
+
+def orphan_strays(db: Session) -> int:
+    """Places whose entity is gone already become orphans, and so do folders in the data folder's ``own`` nobody
+    remembers and whose entity is gone (notes written after the backup that was restored): the next entity of the id
+    must not find them (``left_behind.settle_up``). Returns how many; flushes."""
+    n = 0
+    for kind, model in _models().items():
+        for row in list(db.scalars(select(OwnPlace).where(OwnPlace.kind == kind,
+                                                          OwnPlace.entity_id.not_in(select(model.id))))):
+            orphan(db, row)
+            n += 1
+    db.flush()
+    root = data_root("", 0).parent
+    try:
+        found = [(m, root / name) for name in sorted(os.listdir(root)) if (m := _DATA_PLACE.fullmatch(name))]
+    except OSError:
+        found = []
+    known = set(db.scalars(select(OwnPlace.path))) if found else set()
+    for m, folder in found:
+        if str(folder) in known or not folder.is_dir() or not any(folder.iterdir()) \
+                or db.get(_models()[m[1]], int(m[2])) is not None:
+            continue
+        row = OwnPlace(kind=ORPHAN + m[1], entity_id=0, path=str(folder))
+        db.add(row)
+        db.flush()
+        row.entity_id = -row.id
+        db.flush()
+        n += 1
+    return n
+
+
+def take_back(db: Session) -> int:
+    """After a scan: orphaned places whose entity is here again under another id (a library removed and added again) are
+    its places: the file or folder it had, else an entity whose computed place this is. Database only; flushes.
+    Returns how many."""
+    n = 0
+    for row in list(db.scalars(select(OwnPlace).where(OwnPlace.kind.startswith(ORPHAN)))):
+        kind, place, was = row.kind[len(ORPHAN):], Path(row.path), _gone(row).get("path")
+        found = _at_path(db, kind, was) if was else []
+        for obj in [*found, *_beside(db, kind, place)]:
+            if _live(obj, kind) and _place(db, kind, obj.id) is None \
+                    and (obj in found or computed_root(db, kind, obj) == place):
+                adopt(row, kind, obj.id)
+                db.flush()
+                n += 1
+                break
+    return n
+
+
+def _at_path(db: Session, kind: str, path: str) -> list:
+    """The entity whose file or folder ``path`` is (a series: one of its files)."""
+    if kind not in (KIND_SERIES, KIND_ITEM):
+        model = _models()[kind]
+        return list(db.scalars(select(model).where(model.path == path)))
+    comic = db.scalar(select(Comic).where(Comic.path == path))
+    found = comic if kind == KIND_ITEM or comic is None else comic.series
+    return [found] if found is not None and not getattr(found, "book_id", None) else []
+
+
+def _beside(db: Session, kind: str, place: Path) -> list:
+    """The entities whose computed place ``place`` may be: those of the files beside it."""
+    own = own_names().own
+    if kind == KIND_ITEM:
+        stems = {place.name, place.name.removeprefix("_")} if place.parent.name == own else set()
+        return [c for stem in stems for c in db.scalars(select(Comic).where(
+            Comic.path.startswith(f"{place.parent.parent}/{stem}.", autoescape=True), Comic.book_id.is_(None)).limit(20))]
+    if kind == KIND_SERIES:
+        folder = place.parent if place.name == own else place.parent.parent
+        name = "" if place.name == own else place.name.removeprefix(own_names().shared_prefix)
+        here = db.scalars(select(Series).where(Series.id.in_(select(Comic.series_id).where(
+            Comic.path.startswith(f"{folder}/", autoescape=True), Comic.missing.is_(False), Comic.trashed.is_(False)))))
+        return [s for s in here if not name or _component(s.name) == name][:20]
+    return _at_path(db, kind, str(place.parent)) if place.name == own else []
 
 
 def rehome(db: Session, kind: str, src_id: int, dst_id: int) -> str | None:
@@ -785,7 +912,7 @@ def rehome_empty_series(db: Session, series_ids: list[int]) -> None:
             rehome(db, KIND_SERIES, row.entity_id, target)
             log.info("Own notes of series %s re-homed to series %s", row.entity_id, target)
         else:
-            _orphan(row)
+            orphan(db, row)
             log.info("Own notes of series %s orphaned (its comics went nowhere known): %s", row.entity_id, row.path)
     db.flush()
 
@@ -975,8 +1102,10 @@ def is_own_item(item: TrashItem) -> bool:
 
 def restore_target(db: Session, item: TrashItem) -> Path:
     """0.90: where a trashed own file goes back: its place inside the entity's folder as it is NOW (a rename or a
-    tidy-up may have moved the entity's files since: ``settle``), else (the entity is gone, an item trashed before
-    0.90) the path it had."""
+    tidy-up may have moved the entity's files since: ``settle``), else (the entity is gone, another one has its id
+    now, an item trashed before 0.90) the path it had."""
+    from .correction_writes import newer_than
+
     try:
         snap = json.loads(item.snapshot_json or "{}")
     except ValueError:
@@ -987,7 +1116,8 @@ def restore_target(db: Session, item: TrashItem) -> Path:
             obj = entity(db, own["kind"], own["id"])
         except (LookupError, ValueError):
             obj = None
-        root = current_root(db, own["kind"], obj) if obj is not None and _live(obj, own["kind"]) else None
+        its_own = obj is not None and _live(obj, own["kind"]) and not newer_than(db, own["kind"], obj, item.trashed_at)
+        root = current_root(db, own["kind"], obj) if its_own else None
         if root is not None:
             return root / rel
     return Path(item.original_path)
@@ -1064,7 +1194,7 @@ def _row_info(db: Session, row: OwnPlace) -> dict:
         place = Path(row.path)
         name = place.name[len(own_names().shared_prefix):] if place.name.startswith(own_names().shared_prefix) else \
             place.parent.name if place.name == own_names().own else place.name
-        return out | {"name": name, "library": "", "base_kind": row.kind[len(ORPHAN):]}
+        return out | {"name": _gone(row).get("name") or name, "library": "", "base_kind": row.kind[len(ORPHAN):]}
     try:
         obj = entity(db, row.kind, row.entity_id)
     except (LookupError, ValueError):
@@ -1156,7 +1286,8 @@ def attach_orphan(db: Session, row: OwnPlace, kind: str, entity_id: int) -> None
         raise ValueError(GONE)
     dst = _place(db, kind, obj.id)
     if dst is None:
-        row.kind, row.entity_id, row.updated_at = kind, obj.id, utcnow()
+        adopt(row, kind, obj.id)
+        row.updated_at = utcnow()
     else:
         _set_pending(dst, [*pending_of(dst), row.path, *pending_of(row)])
         db.delete(row)

@@ -22,7 +22,7 @@ from app.models import (
     comic_tags,
 )
 from app.services import sidecar, tag_links, tag_merge, universe_cleanup
-from app.services.filename_parser import series_key
+from app.services.filename_parser import ascii_key, series_key
 from app.services.library import assign_series, save_sidecar, set_tags
 from app.services.tag_links import AUTO, MANUAL
 from app.services.tags import add_to
@@ -189,6 +189,9 @@ def test_the_migration_guesses_who_added_each_tag(tmp_path):
         item(1, locks=["default_tags"]).tags = [tag("qx-slug"), tag("Spider-Man")]  # the user edited its tags
         item(2).tags = [tag("qx-accepted"), tag("qx-other")]
         db.add(TagSuggestion(tag_name="qx-accepted", tag_key=series_key("qx-accepted"), comic_id=2, status="accepted"))
+        item(8, lib=books).tags = [tag("qx półka"), tag("qx łódka")]  # accepted under the key older versions made
+        db.add(TagSuggestion(tag_name="qx półka", tag_key=ascii_key("qx półka"), comic_id=8, status="accepted"))
+        db.add(TagSuggestion(tag_name="qx łódka", tag_key=ascii_key("qx łódka"), comic_id=8, status="rejected"))
         item(3).tags = [tag("qx merged")]  # put there by the user's merge
         item(4).tags = [tag("qx merged"), tag("qx tidied"), tag("qx kept")]  # the merge did not touch it
         item(5).tags = [tag("qx tidied"), tag("qx kept"), tag("qx arc")]  # "Tidy tags" merges, the app's own
@@ -227,9 +230,10 @@ def test_the_migration_guesses_who_added_each_tag(tmp_path):
         (5, "qx tidied"): AUTO, (5, "qx kept"): MANUAL, (5, "qx arc"): AUTO,
         (6, "Qx Own Pick"): MANUAL, (6, "Spider-Man"): AUTO, (6, "HYBRID"): AUTO, (6, "peter Parker"): MANUAL,
         (7, "Qx Own Pick"): AUTO, (7, "Fantasy"): AUTO,
+        (8, "qx półka"): MANUAL, (8, "qx łódka"): AUTO,
     }
     with engine.begin() as conn:
-        assert tag_links.guess(conn, write=False) == {MANUAL: 7, AUTO: 10}
+        assert tag_links.guess(conn, write=False) == {MANUAL: 8, AUTO: 11}
         conn.execute(text("UPDATE comic_tags SET source = 'auto' WHERE comic_id = 1"))
     migrations.run(engine)  # once only: a later start changes nothing
     with engine.begin() as conn:

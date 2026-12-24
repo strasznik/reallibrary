@@ -265,7 +265,7 @@ class Series(Base):
     # comic clears it (SET NULL; ids come back, so the reference must not outlive its comic). ``use_alter``: series
     # and comics point at each other
     cover_comic_id: Mapped[int | None] = mapped_column(
-        ForeignKey("comics.id", ondelete="SET NULL", use_alter=True, name="fk_series_cover_comic"))
+        ForeignKey("comics.id", ondelete="SET NULL", use_alter=True, name="fk_series_cover_comic"), index=True)
 
     library: Mapped[Library] = relationship()
     publisher: Mapped[Publisher | None] = relationship()
@@ -606,6 +606,8 @@ class OwnPlace(Base):
     # 0.90: folders of other entities' notes re-homed here (a series merge meeting a series that has notes too):
     # joined into this place by the next ``settle`` (a JSON list of paths; None = nothing waits)
     pending_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # an orphan's entity as it was: {"name", "path": its file or folder (a series: its first file)}
+    gone_json: Mapped[str | None] = mapped_column(Text)
 
 
 class VariantCover(Base):
@@ -636,7 +638,7 @@ class ReadProgress(Base):
     __tablename__ = "read_progress"
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True)
+    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True, index=True)
     page: Mapped[int] = mapped_column(Integer, default=0)
     completed: Mapped[bool] = mapped_column(Boolean, default=False)
     # e-books: where inside the chapter (`page` = spine index) the reader was — an EPUB CFI
@@ -780,17 +782,16 @@ def _series_own_id(_mapper, connection, series) -> None:
 event.listen(Series, "before_insert", _series_own_id)
 
 
-def _own_places_orphan(session, _context, _instances) -> None:
-    """0.90: a comic / series / video course / article / Watch later row deleted (or the library whose rows the
-    database deletes with it) orphans its own-notes place (services/own_files.py): ids come back, a new row must not
-    find the old notes."""
+def _let_go(session, _context, _instances) -> None:
+    """Rows being deleted (or the library whose rows the database deletes with it) let go of what is kept under their
+    ids elsewhere (services/left_behind.py): ids come back, a new row must not find the old one's notes and files."""
     if session.deleted:
-        gone = [o for o in session.deleted
-                if isinstance(o, (Comic, Series, VideoCourse, Article, WatchVideo, Library))]
+        gone = [o for o in session.deleted if isinstance(o, (Comic, Series, VideoCourse, Article, WatchVideo, Audiobook,
+                                                             Podcast, Library))]
         if gone:
-            from .services.own_files import orphan_entities
+            from .services.left_behind import let_go
 
-            orphan_entities(session, gone)
+            let_go(session, gone)
 
 
 def _own_series_moved(target, value, oldvalue, _initiator):
@@ -805,7 +806,7 @@ def _own_series_moved(target, value, oldvalue, _initiator):
     return value
 
 
-event.listen(Session, "before_flush", _own_places_orphan)
+event.listen(Session, "before_flush", _let_go)
 
 
 class DumpAction(Base):
@@ -1121,7 +1122,7 @@ class ReadingStatus(Base):
     __tablename__ = "reading_statuses"
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True)
+    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True, index=True)
     status: Mapped[str] = mapped_column(String(16))  # want | reading | dropped
     set_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -1182,7 +1183,7 @@ class ReadingDay(Base):
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD in the server's local time (TZ)
-    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True)
+    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True, index=True)
     pages: Mapped[int] = mapped_column(Integer, default=0)
     share: Mapped[float] = mapped_column(Float, default=0)
     hours: Mapped[int] = mapped_column(Integer, default=0)
@@ -1314,7 +1315,8 @@ class TagMergeProposal(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     batch: Mapped[str | None] = mapped_column(String(32))  # "job-<id>"
-    kind: Mapped[str] = mapped_column(String(16), default="tag")  # the one kind of tags it is about (``Tag.kind``)
+    # the one kind of tags it is about (``Tag.kind``); the default also in the database: 1.15 writes no kind
+    kind: Mapped[str] = mapped_column(String(16), default="tag", server_default="tag")
     target: Mapped[str] = mapped_column(String(255))
     members_json: Mapped[str] = mapped_column(Text)  # tag names of that kind merged into the target
     notes: Mapped[str | None] = mapped_column(String(300))

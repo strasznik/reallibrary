@@ -127,7 +127,7 @@ def _prefix(whole: VideoCourse, part: VideoCourse) -> str:
 
 def _reunite(db: Session, whole: VideoCourse, parts: list[VideoCourse]) -> str | None:
     """Makes ``parts`` one course again, ``whole``; None when done, else why not. Commits."""
-    from . import video_thumbs
+    from . import left_behind, video_thumbs
     from .videos import cover_file
 
     ids = [p.id for p in parts]
@@ -169,6 +169,7 @@ def _reunite(db: Session, whole: VideoCourse, parts: list[VideoCourse]) -> str |
         probed = {before[p.id] + rel: v for rel, v in _json(p.embedded_subs_json).items()} | probed
     whole.embedded_subs_json = json.dumps(probed, ensure_ascii=False) if probed else None
     whole.missing, whole.stamp, whole.updated_at = False, "", utcnow()  # no stamp: this scan reads the folder again
+    left_behind.spent(db, "video", ids)  # their subtitles are copied above
     for p in parts:
         video_thumbs.forget(p)
         db.expire(p, ["lessons"])
@@ -176,7 +177,6 @@ def _reunite(db: Session, whole: VideoCourse, parts: list[VideoCourse]) -> str |
     db.commit()
     for i in ids:
         cover_file(i).unlink(missing_ok=True)
-        shutil.rmtree(extras[i], ignore_errors=True)
     audit.record("reunite", None, Path(whole.path).name, None, whole.path, video=whole.id, parts=len(ids))
     log.info("Video course %s put together again from the %d courses a scan had made of it", whole.path, len(ids))
     return None

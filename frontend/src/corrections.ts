@@ -68,6 +68,8 @@ export const FIELD_LABELS: Record<string, string> = {
   print_pages: "Printed pages", cover_page: "Cover", number_last: "Last number", isbn_alternates: "Other ISBNs",
   reading_direction: "Reading direction", file_direction: "Page order in the file",
   part_of: "Part of", joined: "Joined with",
+  own_notes: "My notes",
+  variant_covers: "Variant covers",
 };
 
 const DIRECTIONS = { ltr: "Left to right", rtl: "Right to left" };

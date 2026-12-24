@@ -121,7 +121,7 @@ def guess(conn, *, write: bool = True) -> dict[str, int]:
     Every other tag link is automatic: a universe written as the shared list writes it, a slug, a lower-case name
     (the series-name defaults, ComicInfo.xml <Tags>, a book universe). Other kinds (characters, teams, ...) keep the
     default. Returns the counts {"manual": n, "auto": n} of the tag links; ``write=False`` only counts."""
-    from .filename_parser import series_key
+    from .filename_parser import ascii_key, series_key
     from .tags import tag_key
 
     rows = conn.execute(text(
@@ -168,6 +168,7 @@ def guess(conn, *, write: bool = True) -> dict[str, int]:
         if name not in name_cache:
             name_cache[name] = own_name(name)
         mine = (lock_cache[locks_raw] or (comic_id, series_key(name)) in accepted
+                or (comic_id, ascii_key(name)) in accepted  # stored by 0.56-1.15, brought over later in the migration
                 or tag_key(name) in merged.get(comic_id, ())
                 or (lib_kind != "book" and name_cache[name]))
         (manual if mine else auto).append({"c": comic_id, "t": tag_id})

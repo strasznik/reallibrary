@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app import jobs, migrations, settings_store
 from app.db import session_scope
-from app.models import Base, Comic, IgnoredTag, Tag, TagMerge, TagMergeProposal
+from app.models import Base, Comic, IgnoredTag, Tag, TagMerge, TagMergeProposal, utcnow
 from app.services import ai, sidecar, tag_merge
 from app.services.library import save_sidecar, set_tags
 from tests.test_delete_tag import H, _client
@@ -178,6 +178,26 @@ def test_new_target_and_undo_removes_it(libs, monkeypatch):  # noqa: F811
     with session_scope() as db:
         assert db.scalar(select(Tag).where(Tag.name == "Fresh Slinger Hero")) is None  # created by the merge, unused
         assert db.get(TagMerge, merge_id).undone_at is not None
+
+
+def test_undo_leaves_a_new_comic_under_an_old_id_alone(libs, monkeypatch):  # noqa: F811
+    """A comic deleted since the merge: the next file may have its id, and never had the member tags."""
+    monkeypatch.setattr(jobs, "queue_comicinfo", lambda ids, **kw: None)
+    ids, _ = _setup(libs, "Reuse")
+    before = _snapshot(ids)
+    with session_scope() as db:
+        out = tag_merge.merge(db, "Reuse Hero", ["Reuseslinger", "Reuse-Slinger"], by="owner")
+        merge_id, (gone, stays) = out["merge_id"], out["comic_ids"]
+        old = db.get(Comic, gone)
+        path, library_id = old.path, old.library_id
+        db.delete(old)
+    with session_scope() as db:
+        db.add(Comic(id=gone, path=path + ".new", library_id=library_id, file_name="Quiet Harbour 001.cbz",
+                     file_ext=".cbz", added_at=utcnow()))
+    with session_scope() as db:
+        assert tag_merge.undo(db, merge_id)["comic_ids"] == [stays]
+    after = _snapshot([gone, stays])
+    assert after[gone] == [] and after[stays] == before[stays]
 
 
 def test_ignored_names_are_respected(libs, monkeypatch):  # noqa: F811

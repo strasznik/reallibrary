@@ -183,6 +183,7 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("video_subtitle_files", "mtime_ns", "BIGINT"),  # 0.90: the app's own subtitle files told by size + mtime
     # 0.90: places of the user's own notes waiting to be joined into this one (services/own_files.py rehome)
     ("own_places", "pending_json", "TEXT"),
+    ("own_places", "gone_json", "TEXT"),  # what the notes without an entry were for (services/own_files.py)
     ("trash_items", "podcast_id", "INTEGER"),  # a podcast or one episode file in the trash (services/podcasts.py)
     # a library move: what the copy in the target is, and what the source was when its hash was taken
     ("library_move_files", "copy_kind", "VARCHAR(8)"),
@@ -310,9 +311,7 @@ def run(engine: Engine) -> None:
         _fix_manga_direction(conn)
         _manga_format(conn)
         _manga_collects_nothing(conn)
-        _book_indexes(conn)
-        _tag_index(conn)
-        _dump_indexes(conn)
+        _indexes(conn)
         _original_mtime(conn)
         _unreadable(conn)
         _never_unreadable(conn)
@@ -432,29 +431,21 @@ def _original_mtime(conn) -> None:
             log.info("Migration: original file date unknown for %d comics rewritten after import", undone)
 
 
-def _book_indexes(conn) -> None:
-    """Indexes of columns added later (book files, content hash): ``create_all`` makes them only for a new
-    database."""
-    if not {row[1] for row in conn.execute(text("PRAGMA table_info(comics)"))}:
-        return
-    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_book_id ON comics (book_id)"))
-    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_suggested_book_id ON comics (suggested_book_id)"))
-    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comics_content_hash ON comics (content_hash)"))
+def _indexes(conn) -> None:
+    """Every index of the models a table lacks: ``create_all`` makes them with a new table only, so a column that got its
+    index later, and a table whose creation was cut off before its indexes, had none for good. Without the ones on
+    ``comic_id`` every deleted comic reads the whole table of progress, and of series. (No unique one: rows of an older
+    version could refuse it.)"""
+    from .models import Base
 
-
-def _tag_index(conn) -> None:
-    """The items of a tag are looked up by the tag (its page, merges, a delete): without this index each lookup reads
-    every link of the library."""
-    if {row[1] for row in conn.execute(text("PRAGMA table_info(comic_tags)"))}:
-        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comic_tags_tag_id ON comic_tags (tag_id)"))
-
-
-def _dump_indexes(conn) -> None:
-    """0.32: the Dump's sibling lookups filter proposals by series key and status in SQL."""
-    if not {row[1] for row in conn.execute(text("PRAGMA table_info(organize_items)"))}:
-        return
-    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_organize_items_series_key ON organize_items (series_key)"))
-    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_organize_items_status ON organize_items (status)"))
+    have = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'index'"))}
+    for table in Base.metadata.tables.values():
+        missing = [ix for ix in table.indexes if ix.name not in have and not ix.unique]
+        columns = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table.name})"))} if missing else ()
+        for ix in missing:
+            if {c.name for c in ix.columns} <= set(columns):
+                log.info("Migration: index %s", ix.name)
+                ix.create(conn)
 
 
 def _manga_format(conn) -> None:

@@ -2,12 +2,13 @@
 users' favourites and read-later queues; for a merge, an accepted group of the series report and the trash."""
 
 import json
+from datetime import timedelta
 
 from sqlalchemy import Boolean, Float, Integer, delete, select
 
 from app.db import session_scope
 from app.models import (LIST_SERIES, Comic, Favorite, Library, Publisher, QueueItem, Series, SeriesFix, TrashItem, User,
-                        VariantCover)
+                        VariantCover, utcnow)
 from app.services import queue, series_merge, series_report, series_row, trash
 from tests.test_one_run_one_series import _groups, _pieces
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
@@ -153,6 +154,25 @@ def test_the_lists_go_back_with_the_undo_of_a_merge(libs):  # noqa: F811
         series_merge.undo(db, second)
         assert _lists(db, Favorite, ann) == sorted([oid, aid, bid])  # nobody put the target there
         assert _lists(db, QueueItem, ann) == [oid, aid, bid] and _lists(db, QueueItem, bob) == [t, aid]
+        db.rollback()
+
+
+def test_an_account_with_the_id_of_a_deleted_one_gets_none_of_its_places(libs):  # noqa: F811
+    with session_scope() as db:
+        (ann, bob), (series, _comics) = _users(db, "back-id-ann", "back-id-bob"), _series(db, "Given Id Hero", 2001, [1])
+        sid = series.id
+        for user_id in (ann, bob):
+            db.add_all([Favorite(user_id=user_id, kind=LIST_SERIES, series_id=sid),
+                        QueueItem(user_id=user_id, kind=LIST_SERIES, series_id=sid, position=0)])
+        db.flush()
+        places = queue.series_places(db, sid)
+        for model in (Favorite, QueueItem):
+            db.execute(delete(model).where(model.series_id == sid))
+        db.get(User, bob).created_at = utcnow() + timedelta(seconds=5)  # another account, made since
+        db.flush()
+        queue.give_places(db, {sid: places})
+        assert _lists(db, Favorite, ann) == _lists(db, QueueItem, ann) == [sid]
+        assert _lists(db, Favorite, bob) == _lists(db, QueueItem, bob) == []
         db.rollback()
 
 

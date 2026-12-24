@@ -156,8 +156,9 @@ def bootstrap() -> None:
         from .services.library_move import drop_stale_markers
 
         drop_stale_markers(db)  # a library move cut off right after its switch left its marker in the new folder
-        from .services import book_marks
+        from .services import book_marks, left_behind
 
+        left_behind.settle_up(db)  # what is kept by the id of an item that is gone: before a new one gets the id
         # one-time passes over data imported by older builds (each remembered in _startup_passes_done); not before
         # the wizard ends (the library passes would add libraries): its Finish marks them done (FRESH_INSTALL_PASSES)
         for key, step in () if pending else (("placeholder_numbers", clear_placeholder_numbers),
