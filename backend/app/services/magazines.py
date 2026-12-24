@@ -82,6 +82,10 @@ _NOT_A_SPECIAL = re.compile(r"^(?:by\b|autor\b|histori[ae]\b|history\b|legend[ay
 
 TEXT_MAX = 512  # the longest name ``parse`` reads (= the title column)
 
+# Files that hold pages of pictures and are comics unless something says otherwise: a name alone ("<Title> #56",
+# "<Title> 3 2015") never makes one of them a magazine, only a title of the list or of the user's library does
+COMIC_ARCHIVES = frozenset({".cbz", ".cbr", ".cb7", ".cbt", ".zip", ".rar", ".7z", ".tar"})
+
 # markers in ``OrganizeItem.edited_json``: the Magazines proposal came from a name hint (not the intake folder), and
 # the special flag on the Dump row was set by this proposal (cleared again when the file stops being a magazine)
 HINT = "magazine_hint"
@@ -192,6 +196,19 @@ def _title_pattern(title: str) -> re.Pattern:
 
 def _one_word(title: str) -> bool:
     return len(title.split()) < 2
+
+
+def _periodical(title: str) -> bool:
+    """A title that says itself it is a periodical: its last word is one of ``app/data/magazine_words.json``
+    ("Example Weekly", "Przykładowy Miesięcznik")."""
+    from .data_lists import shipped
+
+    return _periodical_words(shipped("magazine_words").periodical).search(fold(title).strip()) is not None
+
+
+@lru_cache(maxsize=2)
+def _periodical_words(words: tuple[str, ...]) -> re.Pattern:
+    return re.compile(r"(?:^|[\s-])(?:" + "|".join(sorted({fold(w) for w in words}, key=len, reverse=True)) + ")$")
 
 
 _known_cache: tuple[tuple, tuple[Known, ...]] | None = None
@@ -533,16 +550,35 @@ def _known_special(k: Known, clean: str, m: re.Match, place: str, after: str, me
 
 def parse(text: str | None, *, generic: bool = False, bare: bool = False, known: str | None = None,
           meta_year: int | None = None, special_words: bool = True, new_forms: bool = True,
-          own: tuple[Known, ...] = (), sure: bool = False) -> Guess | None:
+          own: tuple[Known, ...] = (), sure: bool = False, pictures: bool | None = None) -> Guess | None:
     """``_parse`` (below); a new form: a 19th-century cover date in brackets is the issue's year and month, over a
-    year found inside the file (``meta_year``: a PDF's creation date is no cover date)."""
+    year found inside the file (``meta_year``: a PDF's creation date is no cover date). A name without a known title
+    has to say more than a comic's or a book's does (``_says_periodical``; ``pictures``: the file has no text on its
+    pages, None: not known)."""
     guess = _parse(text, generic=generic, bare=bare, known=known, meta_year=meta_year, special_words=special_words,
                    new_forms=new_forms, own=own, sure=sure)
     if guess is not None and new_forms and (guess.year is None or guess.year == meta_year) \
             and (old := _OLD_BRACKET_DATE.search(str(text)[:TEXT_MAX])):
         guess.year = int(old.group("y"))
         guess.month = int(old.group("m")) if old.group("m") else None
+    if guess is not None and guess.why == "name" and not (bare or sure) \
+            and not _says_periodical(guess, str(text)[:TEXT_MAX], meta_year, pictures):
+        return None
     return guess
+
+
+def _says_periodical(guess: Guess, text: str, meta_year: int | None, pictures: bool | None) -> bool:
+    """Whether a name without a known title is an issue's rather than a comic's, a book's or a document's: a volume
+    and a number, a cover date, "nr 7" with a year. "nr 7" alone ("Room No. 13") and "#7" (a comic, a book's place in
+    its cycle) only after a title that says it is a periodical, and "#7" never in a file of pictures. A title cut
+    inside a bracket ("The Last Moon (Star Saga") is none."""
+    if any(guess.title.count(a) != guess.title.count(b) for a, b in ("()", "[]")):
+        return False
+    if guess.volume is not None:
+        return True
+    if re.search(r"#\s*\d", text):
+        return not pictures and _periodical(guess.title)
+    return bool(guess.year and guess.year != meta_year) or guess.month is not None or _periodical(guess.title)
 
 
 def _parse(text: str | None, *, generic: bool = False, bare: bool = False, known: str | None = None,
@@ -760,28 +796,43 @@ def _only_a_date(title: str, rest: str) -> bool:
     return _rest_kind(rest) == ("issue", None)
 
 
-def detect(comic: Comic, *, generic: bool = True, sure: bool = False) -> Guess | None:
+def detect(comic: Comic, *, generic: bool = True, sure: bool = False, pictures: bool | None = None) -> Guess | None:
     """A Dump file that looks like a magazine issue: its name first (the original one when the app renamed it),
     then the title embedded in the file ("LinuxMagazine nr 249 4LM0249"; a site tag like "downmagaz.net" is
-    noise). ``generic``: the looser name patterns and the titles of the user's Magazines library, for e-books and PDFs
-    only. ``sure``: the file is a magazine whatever its name says (``named``)."""
+    noise). ``generic``: the looser name patterns, for e-books and PDFs only; a comic archive (``COMIC_ARCHIVES``)
+    never has them, neither for its name nor for its embedded title: only a title of the list or of the user's
+    Magazines library, with a number or a date, makes it an issue.
+    ``pictures``: a PDF whose pages have no text (None: not known): "#7" is a comic's number there. ``sure``: the file
+    is a magazine whatever its name says (``named``)."""
     from .books import file_stem
 
     year = comic.year
-    own = library_titles(object_session(comic)) if generic else ()
+    generic = generic and (sure or (comic.file_ext or "").lower() not in COMIC_ARCHIVES)
+    own = library_titles(object_session(comic))
     stems = [file_stem(n) for n in dict.fromkeys(n for n in (comic.original_name, comic.file_name) if n)]
     for stem in stems:
-        guess = parse(stem, generic=generic, bare=sure, sure=sure, meta_year=year, special_words=generic, own=own)
+        guess = parse(stem, generic=generic, bare=sure, sure=sure, meta_year=year, special_words=generic, own=own,
+                      pictures=pictures)
         if guess is not None:
             return guess
     for meta in dict.fromkeys(v for v in (comic.title, comic.series_name) if v):
-        guess = parse(meta, generic=True, sure=sure, meta_year=year, own=own)
+        guess = parse(meta, generic=generic, sure=sure, meta_year=year, special_words=generic, own=own,
+                      pictures=pictures)
         if guess is not None:
             if guess.year in (None, year) and (said := next((y for y, _ in map(_date_of, stems) if y), None)):
                 guess.year = said  # the year in the file's name over the one inside the file
             guess.why = "metadata"
             return guess
     return None
+
+
+def issue_name(name: str, *, pictures: bool | None = None) -> bool:
+    """A file's name alone looks like an issue's (``kind_evidence``: a hint, never enough alone). The extension and
+    ``pictures`` (a PDF without text on its pages) count as in ``detect``."""
+    from .books import file_ext, file_stem
+
+    generic = file_ext(name) not in COMIC_ARCHIVES
+    return parse(file_stem(name), generic=generic, special_words=generic, pictures=pictures) is not None
 
 
 def by_title(guess: Guess | None) -> bool:
