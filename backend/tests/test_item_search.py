@@ -126,18 +126,18 @@ def test_what_is_rolled_back_changes_nothing(shelf):
 
 def test_an_item_in_the_trash_and_a_deleted_one_are_not_found(shelf, libs):  # noqa: F811
     with session_scope() as db:
-        gone = _add(db, _comics_lib(db), "Zzfind/Zzfind Vanish 001.cbz", "Zzfind Vanish", 1).id
-    assert _items("vanish") == [gone]
+        gone = _add(db, _comics_lib(db), "Zzfind/Zzfind Zzvanish 001.cbz", "Zzfind Zzvanish", 1).id
+    assert _items("zzvanish") == [gone]
     with session_scope() as db:
         item = trash.move_to_trash(db, db.get(Comic, gone)).id
     client = _admin_client(_app())
-    assert client.get("/api/comics", params={"q": "vanish"}, headers=H).json()["total"] == 0
+    assert client.get("/api/comics", params={"q": "zzvanish"}, headers=H).json()["total"] == 0
     with session_scope() as db:
         trash.restore_item(db, db.get(trash.TrashItem, item))
-    assert _items("vanish") == [gone]
+    assert _items("zzvanish") == [gone]
     with session_scope() as db:
         db.delete(db.get(Comic, gone))
-    assert _items("vanish") == []
+    assert _items("zzvanish") == []
 
 
 def test_a_write_past_the_session_events_is_seen(shelf):
