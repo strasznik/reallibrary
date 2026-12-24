@@ -601,6 +601,8 @@ How a comic gets its run (comic libraries only):
   - *A failed accept* (`OrganizeItem.status == "error"`) keeps its reason on the card through every re-proposal
     (`organizer._keep_reason`) until the user changes the proposal or accepts again. Reasons that are asked anew each
     time (a copy in the library, an unconfirmed book, a ZIP not unpacked) go as soon as they no longer hold.
+  - *A match on ComicVine* made by hand on a card replaces what was typed there before, for the fields ComicVine
+    gives (`organizer.follow_match`); written under `DUMP_LOCK` on the comic as it is after ComicVine answered.
 - **Membership is durable.** An edition filed into a run whose name is not its own takes the run's name as
   `Comic.series_name` and keeps its own as `Comic.edition_line` (shown on its card and page). A later scan, match
   or sidecar that reads the line name again does not take it out: `library._assign_series` keeps a comic with an

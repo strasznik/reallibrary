@@ -1979,6 +1979,40 @@ def update_item(db: Session, item: OrganizeItem, changes: dict, *, propagate: bo
     db.flush()
 
 
+def follow_match(db: Session, comic: Comic, meta) -> None:
+    """The user matched a Dump file on ComicVine (``library.apply_cv`` wrote it): what ComicVine says replaces what was
+    typed on the card before, field by field; the rest stays typed (a volume says no number, a one-book volume no
+    series). A series or publisher typed for the frame is the match's for all its files; a start year or a run picked
+    for the old name goes. ``propose`` comes after."""
+    from . import run_match
+    from .filename_parser import clean_cv_series
+
+    item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
+    if item is None or item.status == "queued":
+        return
+    series = clean_cv_series(meta.series) or ""
+    said = {
+        "series": comic.series_name if series and series_key(comic.series_name or "") == series_key(series) else None,
+        "publisher": comic.publisher_name if meta.publisher and comic.publisher_name == meta.publisher else None,
+        "number": meta.number if comic.number == meta.number else None,
+        "title": meta.title if comic.title == meta.title else None,
+        "year": meta.year if comic.year == meta.year else None,
+    }
+    edited = edited_now(item)
+    typed = {key: value for key, value in said.items() if value and key in edited}
+    changes = {key: value for key, value in typed.items() if key in SHARED}
+    if said["series"]:
+        if edited & {"run_year", RUN_OWN}:
+            changes["run_year"] = None
+        if run_match.load(item).get("choice"):
+            changes["run_choice"] = ""
+    if changes:
+        update_item(db, item, changes)
+    own = set(typed) - set(SHARED)  # the file's own fields: automatic again, from the match
+    edited = edited_now(item) - own - {AI_VALUE + key for key in own} - ({YEAR_AI} if "year" in own else set())
+    item.edited_json = json.dumps(sorted(edited))
+
+
 def _path_taken(path: Path, db: Session | None) -> bool:
     """A path is taken when a file is there, or when the database already points a comic or a trash item at it
     (a missing comic keeps its path; a trash item recorded for a file that was already gone holds its slot)."""
