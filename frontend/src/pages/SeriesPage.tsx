@@ -192,6 +192,8 @@ export default function SeriesPage() {
     for (const g of byYear(s.comics.filter((c) => kept.has(c)))) sections.set(g.year != null ? String(g.year) : t("Year unknown"), g.items);
   }
 
+  // the tags above count the specials too: a tag of the whole series reaches them as well
+  const everyId = [...s.comics, ...(s.specials ?? [])].map((c) => c.id);
   // what is on the screen: "Select all" must not tick comics that the language filter hides
   const listed = [...sections.values()].flat();
 
@@ -389,12 +391,12 @@ export default function SeriesPage() {
               user.is_admin
                 ? {
                     add: (name) => run(async () => {
-                      const res = await api.post("/comics/bulk", { comic_ids: s.comics.map((c) => c.id), add_tags: [name] });
+                      const res = await api.post("/comics/bulk", { comic_ids: everyId, add_tags: [name] });
                       toast(aliasNote(res) ?? t("Tag added to every comic in the series"), "success");
                       qc.invalidateQueries();
                     }),
                     remove: (name) => run(async () => {
-                      await api.post("/comics/bulk", { comic_ids: s.comics.map((c) => c.id), remove_tags: [name] });
+                      await api.post("/comics/bulk", { comic_ids: everyId, remove_tags: [name] });
                       qc.invalidateQueries();
                     }, t("Tag removed from the series")),
                     placeholder: t("Add a tag to the whole series"),
