@@ -735,9 +735,12 @@ answers first: the ISBN lookup asks every Dump file with an ISBN (a file not pro
 `isbn_lookup.kind_only`: nothing filled, `Comic.isbn_lookup` untouched), the job `dump_kind_check` (AI lane, hourly
 from the scheduler, `Comic.kind_checked`) searches ComicVine for a book-looking file only when the other votes leave it
 open or argue (a capped number per run, through the client's budget, pauses and cache, nothing applied to the file)
-and then asks the AI by the setting `ai_kind_vote` (always / unsure, the default: only a PDF or an EPUB left open, or
-a file whose votes argue, never a plain comic archive / click / off; the setting alone decides, with a provider; a daily
-cap for the background questions and "Pause background work", no file read, no cover). A new vote re-proposes the file. This changes 0.28's "books never use
+and then asks the AI by the setting `ai_kind_vote` (always / unsure, the default: only where a doubt is left,
+`asks_when_unsure`: the votes argue, one strong source and the file's pages contradict each other, the pages of a PDF or
+an EPUB are pictures, or a volume has a manga's grey pages; one question per series of the Dump, and never about a novel
+full of text or a plain comic archive / click / off; the setting alone decides, with a provider; a daily
+cap for the background questions and "Pause background work", no file read, no cover). A new vote re-proposes the file,
+and the series' other files when it moved to another library. This changes 0.28's "books never use
 ComicVine" for one thing only: a search by name to tell a book-looking Dump file from a comic.
 Artbook words ("art of") do not count in a name with an issue number (`scanner.artbook_name`). A `.pdb` in the Dump is
 a file for the app only with a Palm book's header (`books.palm_book`): programs' debug symbols have the same file type.

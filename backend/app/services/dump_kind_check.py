@@ -13,17 +13,18 @@ cheapest first, each source once:
    days), plus at most one issue lookup to confirm it, at most ``CV_PER_RUN`` files a run. A volume of the file's name
    is a strong vote only when the file's publisher or an issue of its number and year confirms it (novels and their
    comic adaptations share titles); nothing is applied to the file (no ``apply_cv``, no sidecar).
-3. **The AI** (``ask``), by the setting ``ai_kind_vote``: "always" (every such file), "unsure" (default: only when
-   the steps above leave it open and the file is a PDF or an EPUB, or its votes argue: a comic archive with nothing
-   against it is not asked, ``asks_when_unsure``), "click" (only the user's button on the card), "off"; the setting
-   alone decides, with a switched-on provider, the daily limit and "Pause background work". One short question
+3. **The AI** (``ask``), by the setting ``ai_kind_vote``: "always" (every such file), "unsure" (default: only the
+   doubtful ones, one question per series: the votes argue, the pages of a PDF or an EPUB do not say what it is, or a
+   volume's grey pages may be a manga's, ``asks_when_unsure``), "click" (only the user's button on the card), "off";
+   the setting alone decides, with a switched-on provider, the daily limit and "Pause background work". One question
    from what the database knows (names, folder, numbers, the catalogue's subjects, the text-layer measures, the
    ComicVine volume found): no file is read, no cover, no web search. At most ``AI_DAILY`` background questions a day;
    every call leaves its AI usage row (the job type and the file). Needs a switched-on provider.
 
 The answers are stored on the file (``Comic.kind_votes_json``) and the file is proposed again (``organizer.propose``),
-so the card shows the new vote and the decision follows it at once. Never a library file, never a file moved,
-never over the user's choice.
+so the card shows the new vote and the decision follows it at once; when it goes to another library, the series' other
+files in the Dump are proposed again too (``jobs.queue_dump_refresh``). Never a library file, never a file moved, never
+over the user's choice.
 """
 from __future__ import annotations
 
@@ -281,6 +282,8 @@ def facts(db: Session, comic: Comic, item: OrganizeItem | None) -> dict:
         out["pdf_pictures_per_page"] = comic.pdf_page_images
     if issn := comic.issn or ke.stored(comic).get("issn"):
         out["issn"] = issn
+    if ke.grey_volume(comic):
+        out["inside_pages"] = "black and white"
     if comic.isbn:
         out["isbn"] = comic.isbn
         from ..models import IsbnCache
@@ -320,20 +323,53 @@ def answer_of(data) -> dict:
 
 # --- the job ------------------------------------------------------------------------------------------------------
 
-UNSURE_EXTS = (".pdf", ".epub", ".kepub")  # file types both books and comics often come as
-
-
 def asks_when_unsure(db: Session, comic: Comic, decision: ke.Decision) -> bool:
-    """The "unsure" mode asks the AI when no strong vote decides and either the file is a PDF or an EPUB, or its
-    votes argue (strong ones in conflict, weak ones of different kinds). A comic archive (CBZ, CBR, CB7, CBT) with
-    nothing against it is not asked: its pictures are its own evidence."""
-    from .books import file_ext
+    """The "unsure" mode asks the AI only where what is known leaves a doubt:
 
+    * the votes argue: strong ones in conflict, weak ones of different kinds, a strong one with the file's own pages
+      (``kind_evidence.argues``);
+    * nothing strong speaks and the pages do not say what the file is (``pages_unclear``: a PDF or an EPUB of pictures);
+    * a volume has the grey pages of a manga and is not on its way to Manga.
+
+    One question per series: not when a file of the same name in the Dump was answered already (``_answered``). A
+    novel full of text and a comic archive with nothing against it are not asked: they are their own evidence."""
     if decision.conflict:
         return True
     if decision.kind is not None:
+        return ke.argues(comic, decision) and not _answered(db, comic)
+    if ke.weak_disagree(ke.votes(db, comic)):
+        return True
+    if ke.pages_unclear(comic):
+        return not _answered(db, comic)
+    return ke.grey_volume(comic) and not _led(db, comic) and not _answered(db, comic)
+
+
+def _led(db: Session, comic: Comic) -> bool:
+    """The proposal goes to Manga already, or the series' other volumes lead it (the user's library or choice)."""
+    from .organizer import series_lead
+
+    item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
+    library = db.get(Library, item.library_id) if item is not None and item.library_id else None
+    if library is None:
         return False
-    return file_ext(comic.file_name) in UNSURE_EXTS or ke.weak_disagree(ke.votes(db, comic))
+    return library.kind == KIND_MANGA or series_lead(db, item, comic) is not None
+
+
+def _answered(db: Session, comic: Comic) -> bool:
+    """Another waiting file of the same series and type was asked about: this one is proposed for the kind the AI
+    named, or the AI could not tell and would know no more about this one."""
+    from .books import file_ext
+    from .organizer import dump_series_mates
+
+    item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
+    library = db.get(Library, item.library_id) if item is not None and item.library_id else None
+    if library is None:
+        return False
+    for mate in dump_series_mates(db, item, comic):
+        vote = ke.ai_vote(mate) if file_ext(mate.file_name) == file_ext(comic.file_name) else None
+        if vote is not None and (vote.strength != ke.STRONG or ke.family(vote.kind) == ke.family(library.kind)):
+            return True
+    return False
 
 
 def awaiting(db: Session, comic: Comic, mode: str | None = None) -> bool:
@@ -379,6 +415,7 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
     db.commit()
     ctx.update(total=len(ids), progress=0)
     decided = searched = ai_asked = changed = failed = 0
+    moved: list[int] = []
     ai_stop = None
 
     def summary() -> str:
@@ -504,9 +541,12 @@ def run(db: Session, ctx, params: dict | None = None) -> str:
             ctx.fail_item(cid, str(exc))
             failed += 1
             continue
-        changed += bool(outcome.get("moved"))
+        if outcome.get("moved"):
+            changed += 1
+            moved.append(cid)
     ctx.update(progress=len(ids))
     db.commit()  # enqueue() writes through its own connection
+    jobs.queue_dump_refresh(moved)
     if jobs.collected_ready(db):  # comics that waited for this answer: their collected issues can be read now
         db.commit()
         jobs.enqueue("collected")

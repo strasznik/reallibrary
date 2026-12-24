@@ -479,7 +479,7 @@ def test_the_cards_button_asks_the_ai_again(libs, monkeypatch):  # noqa: F811
 def test_the_daily_ai_limit_holds_background_questions(libs, monkeypatch):  # noqa: F811
     from datetime import date
 
-    path = _novel(_dump(libs, "Nell Avery - Tin Gardens.pdf"))
+    path = _scanned(_dump(libs, "Nell Avery - Tin Gardens.pdf"))  # pages of pictures: a doubt
     with session_scope() as db:
         _setup_sources(db, mode="unsure", cv=False)
         comic, _item = _propose(db, path)
