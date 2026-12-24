@@ -453,9 +453,9 @@ def reproposal_ids(db: Session, comic_ids, *, changed: bool = False) -> list[int
       of an accepted comic: its full/content hash and ``comic_hashes``), and "a file with this name already exists"
       (a Dump file whose destination is an accepted comic's new path);
     * files without a proposal yet.
-    Not affected: ``dump_publishers.remembered`` (keyed by library + series key + language, answers are not
-    changed by an accept), publisher aliases, and frames that only share a publisher (``_share_publisher`` shares
-    within a frame, never across series)."""
+    Not affected: ``dump_publishers.remembered`` (keyed by library + series key + language + the run's start year,
+    answers are not changed by an accept), publisher aliases, and frames that only share a publisher
+    (``_share_publisher`` shares within a frame, never across series)."""
     from .filename_parser import series_key as key_of
 
     ids = sorted({int(i) for i in comic_ids})

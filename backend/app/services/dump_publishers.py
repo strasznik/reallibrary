@@ -2,7 +2,9 @@
 goes to "Unknown Publisher/<series>" on accept (often most Dump comics have none).
 
 After ``dump_analyze`` has made its proposals, the job ``dump_publishers`` (AI lane) takes the frames whose
-proposals still have no publisher, per target library, series key and language (``fingerprint``):
+proposals still have no publisher, per target library, series key, language and run (``fingerprint``: the runs of one
+name often have different publishers, so an answer is never used for another run or another language; an answer given
+while the language was not known yet stays with the files it was given for):
 
 1. the free sources once more: the publisher of the library series the files join (``organizer.run_publisher``), the
    publisher of the ComicVine volume the files are linked to (from the ComicVine cache only, never an API call);
@@ -37,6 +39,8 @@ from ..models import (
     Job,
     Library,
     OrganizeItem,
+    Series,
+    utcnow,
 )
 from .publisher_list import is_non_publisher
 
@@ -62,28 +66,66 @@ YIELDED = "Paused for your AI request; continues after it"
 
 # --- the frame and its fingerprint ------------------------------------------------------------------
 
-def fingerprint(library_id: int | None, key: str, language: str | None) -> str:
-    return hashlib.sha256(json.dumps([library_id, key, (language or "").lower()]).encode()).hexdigest()
+def fingerprint(library_id: int | None, key: str, language: str | None, run_year: int | None = None) -> str:
+    """``run_year``: the start year of the frame's run; None: one numbering (manga, collected editions) or no year
+    known."""
+    parts = [library_id, key, (language or "").lower()] + ([run_year] if run_year else [])
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
-def item_fingerprint(item: OrganizeItem, comic: Comic) -> str | None:
-    """None: no target library or no series yet (nothing to ask about)."""
+Frame = tuple[str, str, int | None]  # series key, language, start year of the run
+
+
+def frames_of(db: Session, pairs: list[tuple[OrganizeItem, Comic]]) -> dict[int, Frame]:
+    """The frame of each proposal (comic id ->), as the Dump page groups them (``organizer.dump_group_keys``, asked once
+    for all of them with the other files of their series). A file with no target library or no series yet has none."""
+    from .organizer import _dump_siblings, _key_of, dump_group_keys, label_target, run_label
+
+    pairs = [(it, c) for it, c in pairs if it.library_id and _key_of(it, c)]
+    if not pairs:
+        return {}
+    rows = {c.id: (it, c) for it, c in _dump_siblings(db, pairs[0][1], {_key_of(it, c) for it, c in pairs})}
+    rows |= {c.id: (it, c) for it, c in pairs}
+    with db.no_autoflush:
+        groups = dump_group_keys(db, list(rows.values()))
+        out: dict[int, Frame] = {}
+        for item, comic in pairs:
+            group = groups[comic.id].split("|")
+            target = label_target(run_label(groups[comic.id]))
+            if target is not None and target[0] == "series":
+                series = db.get(Series, target[1])
+                year = series.year if series is not None else None
+            else:
+                year = target[1] if target is not None else None
+            language = group[3] if len(group) > 3 else (comic.language or "").lower()
+            out[comic.id] = (_key_of(item, comic), language, year)
+    return out
+
+
+def fingerprints(db: Session, pairs: list[tuple[OrganizeItem, Comic]]) -> dict[int, str]:
+    """Comic id -> the fingerprint of its frame (``frames_of``)."""
+    found = frames_of(db, pairs)
+    return {c.id: fingerprint(it.library_id, *found[c.id]) for it, c in pairs if c.id in found}
+
+
+def remembered(db: Session, item: OrganizeItem, comic: Comic) -> DumpPublisherAnswer | None:
+    """The answer kept for this file's frame with a publisher (organizer.propose), or None. One given while the
+    language was unknown is only for the files that were there: a later file may be another edition."""
     from .organizer import _key_of
 
     key = _key_of(item, comic)
     if not item.library_id or not key:
         return None
-    return fingerprint(item.library_id, key, comic.language)
-
-
-def remembered(db: Session, item: OrganizeItem, comic: Comic) -> DumpPublisherAnswer | None:
-    """The answer kept for this file's frame with a publisher (organizer.propose), or None."""
-    print_ = item_fingerprint(item, comic)
-    if print_ is None:
-        return None
     with db.no_autoflush:
-        row = db.scalar(select(DumpPublisherAnswer).where(DumpPublisherAnswer.fingerprint == print_))
-    return row if row is not None and row.publisher else None
+        rows = {r.fingerprint: r for r in db.scalars(select(DumpPublisherAnswer).where(
+            DumpPublisherAnswer.library_id == item.library_id, DumpPublisherAnswer.series_key == key,
+            DumpPublisherAnswer.publisher.is_not(None)))}
+    if not rows:
+        return None  # most files: no frame to work out
+    row = rows.get(fingerprints(db, [(item, comic)]).get(comic.id))
+    if row is None or not (row.publisher or "").strip():
+        return None
+    return row if row.language or not comic.added_at or comic.added_at <= row.created_at else None
 
 
 def is_ai(source: str | None) -> bool:
@@ -148,12 +190,11 @@ def frames(db: Session) -> dict[str, list[tuple[OrganizeItem, Comic]]]:
                              Comic.missing.is_(False), Comic.trashed.is_(False))
                       .order_by(OrganizeItem.id)).all()
     out: dict[str, list[tuple[OrganizeItem, Comic]]] = {}
-    for item, comic in rows:
-        if not _eligible(item, comic, trashing, waiting):
-            continue
-        print_ = item_fingerprint(item, comic)
-        if print_ is not None:
-            out.setdefault(print_, []).append((item, comic))
+    open_ = [(item, comic) for item, comic in rows if _eligible(item, comic, trashing, waiting)]
+    prints = fingerprints(db, open_)
+    for item, comic in open_:
+        if comic.id in prints:
+            out.setdefault(prints[comic.id], []).append((item, comic))
     return out
 
 
@@ -324,15 +365,15 @@ def clean(db: Session, data: dict, ids: set[int], known: list[str] | None = None
 def remember(db: Session, print_: str, members: list[tuple[OrganizeItem, Comic]], publisher: str | None,
              source: str, sources: list[dict] | None = None, *, web: bool = False,
              unsure_reason: str | None = None) -> None:
-    from .organizer import _key_of
-
     item, comic = members[0]
+    key, language, run_year = frames_of(db, members)[comic.id]
     row = db.scalar(select(DumpPublisherAnswer).where(DumpPublisherAnswer.fingerprint == print_))
     if row is None:
         row = DumpPublisherAnswer(fingerprint=print_)
         db.add(row)
-    row.library_id, row.series_key = item.library_id, _key_of(item, comic)
-    row.language, row.series = (comic.language or "").lower()[:16], (item.series or "")[:255]
+    row.library_id, row.series_key, row.run_year = item.library_id, key, run_year
+    row.language, row.series = language[:16], (item.series or "")[:255]
+    row.created_at = utcnow()
     row.publisher, row.source = publisher, source
     # 0.43: a web answer keeps its pages (an empty list: searched, nothing cited); null: no web search
     row.sources_json = json.dumps(sources or [], ensure_ascii=False) if web else None
@@ -348,10 +389,13 @@ def write(db: Session, print_: str, item_ids: list[int], publisher: str, source:
     trashing = pending_trash(db)
     waiting = set(db.scalars(select(DumpAction.comic_id)))
     done = 0
-    for item in db.scalars(select(OrganizeItem).where(OrganizeItem.id.in_(item_ids))):
+    items = list(db.scalars(select(OrganizeItem).where(OrganizeItem.id.in_(item_ids))))
+    for item in items:
         db.refresh(item)
-        comic = item.comic
-        if not _eligible(item, comic, trashing, waiting) or item_fingerprint(item, comic) != print_:
+    open_ = [(item, item.comic) for item in items if _eligible(item, item.comic, trashing, waiting)]
+    prints = fingerprints(db, open_)
+    for item, comic in open_:
+        if prints.get(comic.id) != print_:
             continue
         last_edit = item.updated_at  # filling in is not an edit (organizer.series_lead orders by edit time)
         item.publisher = publisher

@@ -1,15 +1,16 @@
 """A new file in the Dump takes a publisher only from the same edition: the series (run) of its name it joins, in its
-language and kind of library, and only when it names none itself; a series of another kind of library never leads a
-file. Made-up names only."""
+language and kind of library, and only when it names none itself; the AI's answers are kept per run and language; a
+series of another kind of library never leads a file. Made-up names only; the AI is mocked."""
 
 import pytest
 from sqlalchemy import select
 
 from app.db import session_scope
-from app.models import Library
-from app.services import organizer
+from app.models import DumpPublisherAnswer, Library, OrganizeItem
+from app.services import dump_publishers, organizer
 from app.services.library import assign_series, get_or_create_publisher
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
+from tests.test_v0_43_dump_publishers import _run, asked, mock_ai  # noqa: F401 (fixture)
 
 
 def _library(db, libs, kind: str) -> Library:  # noqa: F811
@@ -97,3 +98,67 @@ def test_a_series_of_another_kind_of_library_does_not_lead(libs):  # noqa: F811
         _shelf(db, libs, "Zqorbit 001 (2020).cbz", "Zqorbit Media", kind="magazine")
         magazine = _waiting(db, libs, "Magazines/Zqorbit 004 (2019).cbz")
         assert organizer.propose(db, magazine).library_id == magazines.id
+
+
+def test_answers_are_kept_per_run_and_language(libs, mock_ai, monkeypatch):  # noqa: F811
+    from tests import test_v0_43_dump_publishers as base
+
+    monkeypatch.setitem(base.KNOWN, "Zqanswers", "Zqanswer House")
+    with session_scope() as db:
+        first = _waiting(db, libs, "Zqanswers 001 (1984).cbz")
+        first.volume = 1984
+        first_id = organizer.propose(db, first).id
+    _run()
+    assert asked(mock_ai, "Zqanswers")
+    with session_scope() as db:
+        assert db.get(OrganizeItem, first_id).publisher == "Zqanswer House"
+        row = db.scalar(select(DumpPublisherAnswer).where(DumpPublisherAnswer.series == "Zqanswers"))
+        assert (row.language, row.run_year) == ("en", 1984)
+        # the same file again keeps it; a file of another run or language is another question
+        assert organizer.propose(db, db.get(OrganizeItem, first_id).comic).publisher == "Zqanswer House"
+        later = _waiting(db, libs, "Zqanswers 001 (2019).cbz")
+        later.volume = 2019
+        assert organizer.propose(db, later).publisher == ""
+        assert organizer.propose(db, _waiting(db, libs, "Zqanswers 002 (1984) (PL).cbz", "pl")).publisher == ""
+    mock_ai.clear()
+    _run()
+    entries = [e for call in mock_ai for e in call if e["series"] == "Zqanswers"]
+    assert sorted((e["language"], e["year"]) for e in entries) == [("en", 2019), ("pl", 1984)]
+
+
+def test_an_answer_without_a_language_stays_with_its_files(libs, mock_ai, monkeypatch):  # noqa: F811
+    from tests import test_v0_43_dump_publishers as base
+
+    monkeypatch.setitem(base.KNOWN, "Zqnolang", "Zqnolang House")
+    with session_scope() as db:
+        first_id = organizer.propose(db, _waiting(db, libs, "Zqnolang 001 (1984).cbz", None)).id
+    _run()
+    with session_scope() as db:
+        item = db.get(OrganizeItem, first_id)
+        assert organizer.propose(db, item.comic).publisher == "Zqnolang House"
+        later = _waiting(db, libs, "Zqnolang 002 (1984).cbz", None)
+        item.publisher = ""  # (its sibling would share it: only the kept answer counts here)
+        db.flush()
+        proposal = OrganizeItem(comic_id=later.id, library_id=item.library_id, series="Zqnolang", number="2",
+                                year=1984, format=later.format, status="proposed")
+        db.add(proposal)
+        db.flush()
+        assert dump_publishers.remembered(db, item, item.comic) is not None
+        assert dump_publishers.remembered(db, proposal, later) is None
+        first = item.comic
+        first.language = later.language = "pl"  # detected: a new question
+        assert dump_publishers.remembered(db, item, first) is None
+
+
+def test_an_answer_of_an_older_version_serves_frames_of_one_numbering(libs):  # noqa: F811
+    with session_scope() as db:
+        comics = _library(db, libs, "comic")
+        db.add(DumpPublisherAnswer(fingerprint=dump_publishers.fingerprint(comics.id, "zqoldanswer", "en"),
+                                   library_id=comics.id, series_key="zqoldanswer", language="en",
+                                   publisher="Zqolder House", source="ai:mock"))
+        db.flush()
+        volume = _waiting(db, libs, "Zqoldanswer Vol. 01 (TPB).cbz")
+        assert organizer.propose(db, volume).publisher == "Zqolder House"
+        issue = _waiting(db, libs, "Zqoldanswer 001 (2019).cbz")
+        assert organizer.propose(db, issue).publisher == ""  # one run of perhaps several: asked for itself
+
