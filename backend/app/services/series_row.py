@@ -8,10 +8,10 @@ an older version included. Its places in the users' favourites and read-later qu
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Comic, Publisher, Series
+from .series_ids import free_id
 
 _COLUMNS = {c.name: c.key for c in Series.__table__.columns if c.name != "id"}
 # a reference whose target went meanwhile is empty (the database refuses it, or the id is another thing's now)
@@ -24,12 +24,12 @@ def values(series: Series) -> dict:
 
 def revive(db: Session, library_id: int, row: dict, series_id: int) -> Series:
     """The series of ``row`` (``values``) again, under its old id while that one is free (old links work again), else
-    under a new one (SQLite hands a freed id to the next series). Not added to the session; the caller checked that no
-    series has its key."""
+    under a new one (a freed id was given to the next series before ``series_ids``). Not added to the session; the
+    caller checked that no series has its key."""
     fields = {_COLUMNS[k]: v for k, v in row.items() if k in _COLUMNS and k != "library_id"}
     for name, model in _REFERENCES.items():
         if fields.get(name) and db.get(model, fields[name]) is None:
             fields[name] = None
     if db.get(Series, series_id) is not None:
-        series_id = (db.scalar(select(func.max(Series.id))) or 0) + 1
+        series_id = free_id(db)
     return Series(id=series_id, library_id=library_id, **fields)

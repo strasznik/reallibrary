@@ -764,10 +764,12 @@ event.listen(Session, "before_flush", _keep_series_keys)
 
 def _series_own_id(_mapper, connection, series) -> None:
     """A new series never gets the id of one that is gone (``services/series_ids.py``)."""
-    if series.id is None:
-        from .services.series_ids import next_id
+    from .services import series_ids
 
-        series.id = next_id(connection)
+    if series.id is None:
+        series.id = series_ids.next_id(connection)
+    else:
+        series_ids.given(connection, series.id)
 
 
 event.listen(Series, "before_insert", _series_own_id)

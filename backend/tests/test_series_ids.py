@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from app.db import session_scope
 from app.models import Library, RunCheck, Series, Setting, VariantCover
-from app.services import run_check, series_ids, series_merge
+from app.services import run_check, series_ids, series_merge, series_row
 from app.services.library import cleanup_empty_series
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 from tests.test_user_series_kept import _series
@@ -75,4 +75,22 @@ def test_an_emptied_series_frees_no_id(libs):  # noqa: F811
         db.expire_all()
         assert db.get(Series, gone_id) is None
         assert _series(db, "Idempty Next", 2001, [1])[0].id > gone_id
+        db.rollback()
+
+
+def test_an_undo_that_needs_another_id_takes_one_never_used(libs):  # noqa: F811
+    with session_scope() as db:
+        taken, _ = _series(db, "Idtaken", 2001, [1])
+        gone, comics = _series(db, "Idfreed", 2001, [1])
+        gone_id = gone.id
+        db.delete(comics[0])
+        db.flush()
+        cleanup_empty_series(db)
+        db.expire_all()
+        row = series_row.values(taken) | {"key": "idtaken@2050"}
+        back = series_row.revive(db, taken.library_id, row, taken.id)
+        assert back.id > gone_id > taken.id
+        db.add(back)
+        db.flush()
+        assert _series(db, "Idfreed Next", 2001, [1])[0].id > back.id  # the count goes on after it
         db.rollback()
