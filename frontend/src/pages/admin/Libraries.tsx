@@ -3,13 +3,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ChevronDown, ChevronUp, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import LibraryIcon from "../../components/LibraryIcon";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, type AdminLibrary, type Settings } from "../../api";
 import { Confirm } from "../../components/Modal";
 import { useRun } from "../../components/Toast";
 import { t, tn } from "../../i18n";
 import { cx } from "../../util";
-import { Fold, NumberSetting, reg, Toggle, useSettings } from "../../components/SettingControls";
+import { changedFields, isEmpty } from "../../formDraft";
+import { Fold, ListText, NumberSetting, reg, Toggle, useSettings } from "../../components/SettingControls";
 import BookTypesPanel from "../../components/BookTypesPanel";
 import VideoCategoriesPanel from "../../components/VideoCategoriesPanel";
 import WatchLaterSettings from "../../components/WatchLaterSettings";
@@ -238,7 +239,12 @@ function Libraries() {
       {removing && (
         <Confirm
           title={t("Remove library “{name}”?", { name: removing.name })}
-          text={t("The library disappears from the app together with the reading progress of its comics and with their variant covers: the images stay on disk, but a library added again does not show them. Your notes are kept and return to their items when you add the folder again. Files on disk are NOT deleted.")}
+          text={
+            <>
+              <p>{t("What goes, for every user: everything this library shows, with how far it was read, listened to and watched, the statuses, the places on shelves, in favourites and in the queue, the variant covers (the images stay on disk, but a library added again does not show them) and the corrections that are not written in the files.")}</p>
+              <p>{t("What stays: files on disk are NOT deleted. Your notes return to their items when you add the folder again. The year's goal and the reading statistics keep what was read, and imported highlights stay.")}</p>
+            </>
+          }
           confirmLabel="Remove from app"
           danger
           onConfirm={() => run(() => api.del(`/admin/libraries/${removing.id}`), t("Removed"))}
@@ -263,15 +269,16 @@ function LibraryRow({
   first: boolean;
   last: boolean;
   onMove: (dir: -1 | 1) => void;
-  onSave: (p: Partial<AdminLibrary>) => void;
+  /** resolves true when it was stored */
+  onSave: (p: Partial<AdminLibrary>) => Promise<boolean>;
   onRemove: () => void;
   onRelocate: () => void;
   /** another library's move is open (one move at a time): its name */
   moveBlockedBy?: string | null;
 }) {
-  const [name, setName] = useState(lib.name);
-  const [path, setPath] = useState(lib.path);
-  const dirty = name !== lib.name || path !== lib.path;
+  // only what was typed here: a name or a path changed since (another tab, a finished move) is shown and never sent back
+  const [draft, setDraft] = useState<Partial<Pick<AdminLibrary, "name" | "path">>>({});
+  const changed = changedFields(draft, lib);
   return (
     <div className={cx("lib-row", !lib.exists && "has-error", !lib.enabled && "lib-off")}>
       {!lib.is_dump && (
@@ -288,10 +295,10 @@ function LibraryRow({
       <span className="lib-kind-icon muted" aria-hidden="true">
         <LibraryIcon kind={lib.is_dump ? "dump" : lib.kind} size={16} />
       </span>
-      <input value={name} onChange={(e) => setName(e.target.value)} aria-label={t("Name")} className="lib-name" />
+      <input value={draft.name ?? lib.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} aria-label={t("Name")} className="lib-name" />
       <input
-        value={path}
-        onChange={(e) => setPath(e.target.value)}
+        value={draft.path ?? lib.path}
+        onChange={(e) => setDraft({ ...draft, path: e.target.value })}
         aria-label={t("Path")}
         className="grow"
         disabled={lib.moving}
@@ -360,7 +367,14 @@ function LibraryRow({
       >
         <ArrowRight size={14} />
       </button>
-      <button className="btn btn-small" disabled={!dirty} onClick={() => onSave({ name, path })} aria-label={t("Save")}>
+      <button
+        className="btn btn-small"
+        disabled={isEmpty(changed)}
+        onClick={async () => {
+          if (await onSave(changed)) setDraft({});
+        }}
+        aria-label={t("Save")}
+      >
         <Save size={14} />
       </button>
       {!lib.is_dump && (
@@ -423,14 +437,15 @@ function LibraryModeLine({ lib, onSave, onScan }: { lib: AdminLibrary; onSave: (
   );
 }
 
+type Templates = Pick<Settings, "folder_template" | "folder_template_book" | "folder_template_book_single" | "file_template_comic" | "file_template_manga" | "issue_padding">;
+
 function Naming() {
   const { settings: s, save } = useSettings();
-  const [form, setForm] = useState<Partial<Settings> | null>(null);
-  useEffect(() => {
-    if (s && !form) setForm(s);
-  }, [s, form]);
-  if (!s || !form) return <div className="page-loading" />;
-  const set = (k: keyof Settings) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
+  const [draft, setDraft] = useState<Partial<Templates>>({});
+  if (!s) return <div className="page-loading" />;
+  const form = { ...s, ...draft };
+  const changed = changedFields(draft, s);
+  const set = (k: keyof Templates) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: k === "issue_padding" ? Number(e.target.value) : e.target.value });
 
   return (
     <>
@@ -489,16 +504,10 @@ function Naming() {
         </div>
         <button
           className="btn btn-primary mt"
-          onClick={() =>
-            save({
-              folder_template: form.folder_template,
-              folder_template_book: form.folder_template_book,
-              folder_template_book_single: form.folder_template_book_single,
-              file_template_comic: form.file_template_comic,
-              file_template_manga: form.file_template_manga,
-              issue_padding: Number(form.issue_padding),
-            })
-          }
+          disabled={isEmpty(changed)}
+          onClick={async () => {
+            if (await save(changed)) setDraft({});
+          }}
         >
           <Save size={16} /> {t("Save templates")}
         </button>
@@ -506,18 +515,7 @@ function Naming() {
       <section className="panel" id="set-manga_publishers">
         <div className="panel-title">{t("Manga publishers")}</div>
         <p className="muted small">{t("Files from these publishers are proposed for the manga library, like the ones from the Dump/Manga folder and from publishers the app knows for manga only. One publisher per line.")}</p>
-        <textarea
-          rows={8}
-          defaultValue={s.manga_publishers.join("\n")}
-          onBlur={(e) =>
-            save({
-              manga_publishers: e.target.value
-                .split("\n")
-                .map((x) => x.trim())
-                .filter(Boolean),
-            })
-          }
-        />
+        <ListText label={t("Manga publishers")} value={s.manga_publishers} rows={8} onSave={(manga_publishers) => save({ manga_publishers })} />
       </section>
     </>
   );

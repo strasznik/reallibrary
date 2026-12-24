@@ -515,8 +515,6 @@ export const pl: Record<string, string> = {
   "Library added — scanning": "Dodano bibliotekę — skanuję",
   Trash: "Kosz",
   "Remove library “{name}”?": "Usunąć bibliotekę „{name}”?",
-  "The library disappears from the app together with the reading progress of its comics and with their variant covers: the images stay on disk, but a library added again does not show them. Your notes are kept and return to their items when you add the folder again. Files on disk are NOT deleted.":
-    "Biblioteka zniknie z aplikacji razem z postępem czytania jej komiksów i z ich okładkami wariantowymi: obrazki zostają na dysku, ale po ponownym dodaniu biblioteki nie będą widoczne. Twoje notatki zostają i wracają do swoich pozycji, gdy dodasz ten folder jeszcze raz. Pliki na dysku NIE są usuwane.",
   "Remove from app": "Usuń z aplikacji",
   "Manga: right-to-left reading": "Manga: czytanie od prawej do lewej",
   "folder does not exist": "folder nie istnieje",
@@ -618,7 +616,6 @@ export const pl: Record<string, string> = {
   "Set password": "Ustaw hasło",
   "New password for {name}": "Nowe hasło dla {name}",
   "Delete account {name}?": "Usunąć konto {name}?",
-  "The account and its reading progress will be deleted.": "Konto i jego postęp czytania zostaną usunięte.",
   "Job queued": "Dodano zadanie do kolejki",
   "Job history": "Historia zadań",
   Job: "Zadanie",
@@ -647,9 +644,6 @@ export const pl: Record<string, string> = {
   "Reader cache cleared": "Wyczyszczono pamięć podręczną czytnika",
   "Clear reader cache": "Wyczyść pamięć podręczną czytnika",
   "Forget missing files ({n})": "Usuń z bazy brakujące pliki ({n})",
-  "Forget missing files?": "Usunąć brakujące pliki z bazy?",
-  "Entries of files that are no longer on disk are removed together with their reading progress. If a disk is only disconnected, reconnect it and run a scan instead.":
-    "Wpisy plików, których nie ma już na dysku, zostaną usunięte razem z postępem czytania. Jeśli dysk jest tylko odłączony — podłącz go i uruchom skanowanie.",
   "Forget entries": "Usuń wpisy",
   "Removed {n} entries": "Usunięto wpisów: {n}",
 
@@ -710,7 +704,6 @@ export const pl: Record<string, string> = {
   "Missing since": "Brak od",
   Forget: "Usuń z bazy",
   "No missing files.": "Brak brakujących plików.",
-  "Showing 100 of {n}.": "Pokazano 100 z {n}.",
   "Forget missing files automatically after": "Automatycznie usuwaj z bazy brakujące pliki po",
   "0 = only by hand (recommended when libraries live on disks that can be unmounted)":
     "0 = tylko ręcznie (zalecane, gdy biblioteki są na dyskach, które mogą zostać odmontowane)",
@@ -1424,8 +1417,6 @@ export const pl: Record<string, string> = {
   "Delete this backup?": "Usunąć tę kopię zapasową?",
   "{name} is deleted permanently. This cannot be undone.": "{name} zostanie usunięty bezpowrotnie. Tej operacji nie można cofnąć.",
   "Forget this file?": "Usunąć ten wpis z bazy?",
-  "The entry is removed together with its reading progress. If the disk is only disconnected, reconnect it and run a scan instead.":
-    "Wpis zostanie usunięty razem z postępem czytania. Jeśli dysk jest tylko odłączony, podłącz go z powrotem i uruchom skanowanie.",
 
   // bulk edit
   Select: "Zaznacz",
@@ -1773,7 +1764,12 @@ export const pl: Record<string, string> = {
   "Reject selected": "Odrzuć zaznaczone",
   "Apply {n}": "Zastosuj ({n})",
   "Applied {n}": "Zastosowano: {n}",
-  "Applied {n}; {m} skipped (written by hand meanwhile)": "Zastosowano: {n}; pominięto: {m} (w międzyczasie wpisane ręcznie)",
+  "Applied {n}; {m} not written": "Zastosowano: {n}; niezapisane: {m}",
+  "Not written:": "Niezapisane:",
+  // services/proposals.not_applied
+  "This was written by hand in the meantime, and that stays.": "W międzyczasie wpisano to ręcznie i ten wpis zostaje.",
+  "There is no text to write.": "Nie ma tekstu do zapisania.",
+  "The file is not in the library now; the proposal waits until it is back.": "Pliku nie ma teraz w bibliotece; propozycja czeka, aż wróci.",
   "Rejected {n}": "Odrzucono: {n}",
   "Nothing waits for review.": "Nic nie czeka na przejrzenie.",
   "{n} of {total} selected": "Zaznaczono {n} z {total}",
@@ -7013,4 +7009,31 @@ export const pl: Record<string, string> = {
   "ComicVine has another publisher for this run": "ComicVine podaje innego wydawcę tej serii",
   "Nearly all other issues of the run have another publisher": "Prawie wszystkie inne zeszyty tej serii mają innego wydawcę",
   "The items of the series have this publisher": "Tego wydawcę mają pozycje tej serii",
+
+  // saving over an older state: another window, a list or an object that is saved whole (settingsSave.ts, api/admin.py)
+  "This was changed in another window in the meantime, so nothing was saved. The current state is loaded: make your change again.": "W międzyczasie zmieniono to w innym oknie, więc nic nie zapisano. Wczytano aktualny stan: wprowadź zmianę jeszcze raz.",
+  "The links were changed in another window while you were writing. Copy what you need from your text, then show the current links.": "Linki zmieniono w innym oknie, gdy trwało pisanie. Skopiuj potrzebny tekst, a potem pokaż aktualne linki.",
+  "Show the current links": "Pokaż aktualne linki",
+  "Save first: the test uses the saved settings.": "Najpierw zapisz: test używa zapisanych ustawień.",
+  "A price is a number, for example 2.50.": "Cena to liczba, na przykład 2,50.",
+  "The server answered with an error. The app asks again every few seconds; the server's log says what is wrong.": "Serwer odpowiedział błędem. Aplikacja pyta ponownie co kilka sekund; przyczyna jest w logu serwera.",
+  // forgetting missing files (pages/admin/Tools.tsx, api/admin.py)
+  "Forget 1 missing file?": "Usunąć z bazy 1 brakujący plik?",
+  "Forget {n} missing files?": "Usunąć z bazy brakujące pliki: {n}?",
+  "With an entry go, for every user, its reading progress and status and its places in lists, the queue and the favourites. Highlights stay. A file that comes back later is a new item; in an in-place library its tags and corrections are gone too. If a disk is only disconnected, reconnect it and run a scan instead.": "Z wpisem znikną, u każdego użytkownika, jego postęp i status czytania oraz miejsca na listach, w kolejce i w ulubionych. Zakreślenia zostają. Plik, który wróci później, będzie nową pozycją; w bibliotece na miejscu znikną też jego tagi i poprawki. Jeśli dysk jest tylko odłączony, podłącz go i uruchom skanowanie.",
+  "More files are missing by now: {n}. Nothing was removed; look at the list again.": "Brakuje już większej liczby plików: {n}. Niczego nie usunięto; sprawdź listę jeszcze raz.",
+  // the logs of what was applied (components/useLog.tsx)
+  "Show older ({n} of {total})": "Pokaż starsze ({n} z {total})",
+  // following a restore (components/RestoreNotice.tsx)
+  "The backup is restored.": "Kopia zapasowa została odtworzona.",
+  "The backup was not restored.": "Kopia zapasowa nie została odtworzona.",
+  // the jobs dock (components/JobsDock.tsx)
+  "and {n} more waiting": "i {n} więcej w kolejce",
+  // what goes with a deleted account and a removed library
+  "What goes, for good: how far this account read, listened and watched, its statuses, goals and reading history, its shelves, favourites and queue, its highlights and the notes on them, its saved views, and the keys of its devices and AI clients with what those devices sent.": "Co zniknie, na zawsze: miejsca tego konta w czytaniu, słuchaniu i oglądaniu, statusy, cele i historia czytania, półki, ulubione i kolejka, zakreślenia razem z notatkami do nich, zapisane widoki oraz klucze jego urządzeń i klientów AI razem z tym, co te urządzenia przysłały.",
+  "What stays: the whole collection, also the articles and videos this account saved, and the notes in “My notes”.": "Co zostaje: cała kolekcja, także artykuły i filmy zapisane z tego konta, oraz notatki z „Moje notatki”.",
+  "What goes, for every user: everything this library shows, with how far it was read, listened to and watched, the statuses, the places on shelves, in favourites and in the queue, the variant covers (the images stay on disk, but a library added again does not show them) and the corrections that are not written in the files.": "Co zniknie, dla wszystkich użytkowników: wszystko, co ta biblioteka pokazuje, razem z postępem czytania, słuchania i oglądania, statusami, miejscami na półkach, w ulubionych i w kolejce, okładkami wariantowymi (obrazki zostają na dysku, ale po ponownym dodaniu biblioteki nie będą widoczne) i poprawkami, których nie ma w plikach.",
+  "What stays: files on disk are NOT deleted. Your notes return to their items when you add the folder again. The year's goal and the reading statistics keep what was read, and imported highlights stay.": "Co zostaje: pliki na dysku NIE są usuwane. Notatki wracają do swoich pozycji, gdy dodasz ten folder jeszcze raz. Cel roku i statystyki czytania zachowują to, co przeczytane, a zaimportowane zakreślenia zostają.",
+  // the setup finished in two windows
+  "The setup was already finished, with the answers another window sent first. Check them in Admin.": "Konfiguracja była już zakończona, z odpowiedziami wysłanymi wcześniej z innego okna. Sprawdź je w panelu administratora.",
 };

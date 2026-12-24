@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type Job } from "../api";
 import { t } from "../i18n";
+import { follow } from "../restoreWatch";
 import Modal from "./Modal";
 import { ProgressBar } from "./Progress";
 import { useRun } from "./Toast";
@@ -29,7 +30,10 @@ export default function RetryDialog({ job, onClose }: { job: Job; onClose: () =>
 
   const retry = async () => {
     setBusy(true);
-    const ok = await run(() => api.post(`/jobs/${job.id}/retry`, { only_failed: onlyFailed }), t("Retry queued"));
+    const ok = await run(async () => {
+      const { job_id } = await api.post<{ job_id: number }>(`/jobs/${job.id}/retry`, { only_failed: onlyFailed });
+      if (job.type === "restore") follow({ id: job_id, state: "running" }); // the page is loaded anew after it
+    }, t("Retry queued"));
     setBusy(false);
     if (ok) onClose();
   };

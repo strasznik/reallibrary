@@ -175,3 +175,29 @@ def reject(db: Session, ids: list[int]) -> dict:
         p.status, p.decided_at = "rejected", utcnow()
     db.commit()
     return {"rejected": len(rows)}
+
+
+# why a proposal the admin chose was not written (the frontend translates these)
+BY_HAND = "This was written by hand in the meantime, and that stays."
+NO_TEXT = "There is no text to write."
+FILE_AWAY = "The file is not in the library now; the proposal waits until it is back."
+DECIDED = "This proposal was already applied or rejected"
+
+
+def not_applied(db: Session, ids: list[int]) -> list[dict]:
+    """After ``apply``: the proposals of ``ids`` it did not write, as [{id, reason}]."""
+    rows = {p.id: p for p in db.scalars(select(Proposal).where(Proposal.id.in_(ids)))}
+    out = []
+    for pid in ids:
+        p = rows.get(pid)
+        if p is not None and p.status == "applied":
+            continue
+        reason = DECIDED
+        if p is not None and p.status == "pending":
+            reason = FILE_AWAY
+        elif p is not None and p.kind == "description" and not (json.loads(p.payload_json).get("text") or "").strip():
+            reason = NO_TEXT
+        elif p is not None and ("summary" if p.kind == "description" else p.kind) in locked_fields(p.comic):
+            reason = BY_HAND
+        out.append({"id": pid, "reason": reason})
+    return out

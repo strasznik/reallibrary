@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
-import { api, type AuthStatus, type WebSourcesInfo } from "../../api";
+import { api, ApiError, serverText, type AuthStatus, type WebSourcesInfo } from "../../api";
 import { useAiProvider } from "../../components/AiProviderChooser";
 import FoldedList from "../../components/FoldedList";
 import Modal, { Confirm } from "../../components/Modal";
@@ -15,6 +15,7 @@ import { getLang, t, useLang } from "../../i18n";
 import { CREATOR_LABELS, cx } from "../../util";
 import WebSources from "../../components/WebSources";
 import { ISBN_CATALOGUES } from "../../isbnLookup";
+import { afterSent, newWork, ticked, toggled, type Refused, type ReviewWork } from "../../proposalReview";
 import type { UpdateTask } from "./shared";
 
 /** 0.48: Version history as a folded section of Updates; opened by "#history" (the old /admin/history). Its list is
@@ -124,6 +125,8 @@ function UpdateTasks() {
   const run = useRun();
   const pickAi = useAiProvider();
   const [review, setReview] = useState<ProposalKind | null>(null);
+  // kept here, so closing the review does not lose a text or a choice
+  const [work, setWork] = useState<Record<ProposalKind, ReviewWork<ProposalDraft>>>({ creators: newWork(), description: newWork() });
   const { data: tasks } = useQuery({ queryKey: ["upgrades"], queryFn: () => api.get<UpdateTask[]>("/admin/upgrades"), refetchInterval: 10_000 });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["upgrades"] });
@@ -197,7 +200,15 @@ function UpdateTasks() {
       </section>
       <DescriptionsPanel onReview={() => setReview("description")} />
       {/* 0.74: "Duplicate tags" (AI) is in Tools -> Tidying up */}
-      {review && <ProposalReview kind={review} onClose={() => setReview(null)} onChanged={refresh} />}
+      {review && (
+        <ProposalReview
+          kind={review}
+          work={work[review]}
+          onWork={(change) => setWork((all) => ({ ...all, [review]: change(all[review]) }))}
+          onClose={() => setReview(null)}
+          onChanged={refresh}
+        />
+      )}
     </div>
   );
 }
@@ -339,6 +350,7 @@ interface ProposalRow {
 }
 
 const REVIEW_STEP = 50;
+const proposalName = (r: ProposalRow) => `${r.series || r.file_name}${r.number ? ` #${r.number}` : ""}`;
 
 /** A proposal being edited: the description text, or the names per role as typed ("A, B"). */
 type ProposalDraft = string | Record<string, string>;
@@ -359,14 +371,17 @@ function toPayload(kind: ProposalKind, draft: ProposalDraft): Record<string, unk
 function ProposalEditor({
   row,
   draft,
+  waiting,
   onChange,
 }: {
   row: ProposalRow;
   draft: ProposalDraft;
+  /** the AI writes this one now: its answer would replace what is typed meanwhile */
+  waiting: boolean;
   onChange: (d: ProposalDraft) => void;
 }) {
   if (row.kind === "description") {
-    return <textarea rows={5} value={draft as string} onChange={(e) => onChange(e.target.value)} />;
+    return <textarea rows={5} value={draft as string} readOnly={waiting} onChange={(e) => onChange(e.target.value)} />;
   }
   const names = draft as Record<string, string>;
   const roles = Object.keys(CREATOR_LABELS).filter((r) => r in names || r === "writer" || r === "artist");
@@ -375,7 +390,7 @@ function ProposalEditor({
       {roles.map((role) => (
         <label key={role} className="field">
           <span>{t(CREATOR_LABELS[role])}</span>
-          <NamesField value={names[role] ?? ""} onChange={(v) => onChange({ ...names, [role]: v })} />
+          <NamesField value={names[role] ?? ""} readOnly={waiting} onChange={(v) => onChange({ ...names, [role]: v })} />
         </label>
       ))}
     </div>
@@ -383,7 +398,7 @@ function ProposalEditor({
 }
 
 /** A comma-separated list of names that grows to show every name (a long run lists a dozen writers). */
-function NamesField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function NamesField({ value, readOnly, onChange }: { value: string; readOnly: boolean; onChange: (v: string) => void }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -397,6 +412,7 @@ function NamesField({ value, onChange }: { value: string; onChange: (v: string) 
       rows={1}
       className="names-field"
       value={value}
+      readOnly={readOnly}
       onChange={(e) => onChange(e.target.value.replace(/\n/g, " "))}
       onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
       placeholder={t("Names, comma separated")}
@@ -405,16 +421,28 @@ function NamesField({ value, onChange }: { value: string; onChange: (v: string) 
 }
 
 /** Everything a bulk job found, one row per comic, all ticked: apply the ticked rows or reject them. */
-function ProposalReview({ kind, onClose, onChanged }: { kind: ProposalKind; onClose: () => void; onChanged: () => void }) {
+function ProposalReview({
+  kind,
+  work,
+  onWork,
+  onClose,
+  onChanged,
+}: {
+  kind: ProposalKind;
+  work: ReviewWork<ProposalDraft>;
+  onWork: (change: (work: ReviewWork<ProposalDraft>) => ReviewWork<ProposalDraft>) => void;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
   const run = useRun();
   const toast = useToast();
   const qc = useQueryClient();
   const { data: rows } = useQuery({ queryKey: ["proposals", kind], queryFn: () => api.get<ProposalRow[]>(`/admin/proposals?kind=${kind}`) });
-  const [unticked, setUnticked] = useState<Set<number>>(new Set());
+  const { unticked, drafts, instructions } = work;
+  const setDraft = (id: number, d: ProposalDraft) => onWork((w) => ({ ...w, drafts: { ...w.drafts, [id]: d } }));
   const [shown, setShown] = useState(REVIEW_STEP);
   const [busy, setBusy] = useState(false);
-  const [drafts, setDrafts] = useState<Record<number, ProposalDraft>>({});
-  const [instructions, setInstructions] = useState<Record<number, string>>({});
+  const [refused, setRefused] = useState<{ name: string; reason: string }[]>([]);
   const [aiBusy, setAiBusy] = useState<number | null>(null);
   const pickAi = useAiProvider();
   const askAi = async (r: ProposalRow) => {
@@ -429,33 +457,33 @@ function ProposalReview({ kind, onClose, onChanged }: { kind: ProposalKind; onCl
         provider,
         lang: getLang(),
       });
-      setDrafts((d) => ({ ...d, [r.id]: toDraft(r.kind, res.payload) }));
+      setDraft(r.id, toDraft(r.kind, res.payload));
     });
     setAiBusy(null);
   };
-  const selected = (rows ?? []).filter((r) => !unticked.has(r.id)).map((r) => r.id);
-  const toggle = (id: number) => {
-    const next = new Set(unticked);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setUnticked(next);
-  };
+  const selected = ticked(rows ?? [], work);
   const act = async (action: "apply" | "reject") => {
     setBusy(true);
-    let left = rows?.length ?? 0; // stays open when the request fails
+    let left = 0;
     let queued = false;
-    await run(async () => {
+    const notWritten: Refused[] = [];
+    const ok = await run(async () => {
       if (action === "apply") {
         // your versions first: they are applied as hand edits
-        for (const id of selected.filter((id) => id in drafts)) {
-          const r = rows?.find((x) => x.id === id);
-          if (r) await api.patch(`/admin/proposals/${id}`, { payload: toPayload(r.kind, drafts[id]) });
+        for (const r of (rows ?? []).filter((r) => selected.includes(r.id) && r.id in drafts)) {
+          try {
+            await api.patch(`/admin/proposals/${r.id}`, { payload: toPayload(r.kind, drafts[r.id]) });
+          } catch (err) {
+            if (!(err instanceof ApiError && err.status === 404)) throw err;
+            notWritten.push({ id: r.id, reason: err.message }); // decided elsewhere: no reason to stop the others
+          }
         }
       }
-      const res = await api.post<{ applied?: number; skipped?: number; rejected?: number; job_id?: number; queued?: number }>(
+      const res = await api.post<{ applied?: number; skipped?: number; refused?: Refused[]; rejected?: number; job_id?: number; queued?: number }>(
         `/admin/proposals/${action}`,
-        { ids: selected },
+        { ids: selected.filter((id) => !notWritten.some((x) => x.id === id)) },
       );
+      notWritten.push(...(res.refused ?? []));
       left = (rows?.length ?? 0) - selected.length;
       if (res.job_id) {
         // many rows: the server writes them in a job (one sidecar per comic on the library disk)
@@ -463,28 +491,28 @@ function ProposalReview({ kind, onClose, onChanged }: { kind: ProposalKind; onCl
         toast(t("Applying {n} proposals — progress in the jobs panel", { n: res.queued ?? selected.length }), "success");
       } else if (action === "apply")
         toast(
-          res.skipped
-            ? t("Applied {n}; {m} skipped (written by hand meanwhile)", { n: res.applied ?? 0, m: res.skipped })
-            : t("Applied {n}", { n: res.applied ?? 0 }),
+          notWritten.length ? t("Applied {n}; {m} not written", { n: res.applied ?? 0, m: notWritten.length }) : t("Applied {n}", { n: res.applied ?? 0 }),
           "success",
         );
       else toast(t("Rejected {n}", { n: res.rejected ?? 0 }), "success");
     });
     setBusy(false);
-    setUnticked(new Set());
-    setDrafts({});
+    if (!ok) return; // nothing is lost: the ticks and the texts stay for another try
+    onWork((w) => afterSent(w, selected));
+    const names = new Map(rows?.map((r) => [r.id, proposalName(r)]));
+    setRefused(notWritten.map((x) => ({ name: names.get(x.id) ?? String(x.id), reason: serverText(x.reason) })));
     if (queued) {
       // the Updates panel polls its counts too, so they follow the job when it takes longer
       setTimeout(() => {
         qc.invalidateQueries({ queryKey: ["proposals", kind] });
         onChanged();
       }, 3000);
-      onClose();
+      if (!notWritten.length) onClose();
       return;
     }
     qc.invalidateQueries({ queryKey: ["proposals", kind] });
     onChanged();
-    if (!left) onClose();
+    if (!left && !notWritten.length) onClose();
   };
   const title = kind === "description" ? t("Review descriptions") : t("Review writers and artists");
   return (
@@ -503,6 +531,18 @@ function ProposalReview({ kind, onClose, onChanged }: { kind: ProposalKind; onCl
         </>
       }
     >
+      {refused.length > 0 && (
+        <div className="alert alert-warn small" role="status">
+          <div className="strong">{t("Not written:")}</div>
+          <ul>
+            {refused.map((x, i) => (
+              <li key={i}>
+                {x.name}: {x.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {!rows ? (
         <div className="page-loading" />
       ) : !rows.length ? (
@@ -511,10 +551,10 @@ function ProposalReview({ kind, onClose, onChanged }: { kind: ProposalKind; onCl
         <>
           <div className="row gap-s wrap center-v mb">
             <span className="small muted">{t("{n} of {total} selected", { n: selected.length, total: rows.length })}</span>
-            <button className="btn btn-small" onClick={() => setUnticked(new Set())}>
+            <button className="btn btn-small" onClick={() => onWork((w) => ({ ...w, unticked: [] }))}>
               {t("Select all")}
             </button>
-            <button className="btn btn-small" onClick={() => setUnticked(new Set(rows.map((r) => r.id)))}>
+            <button className="btn btn-small" onClick={() => onWork((w) => ({ ...w, unticked: rows.map((r) => r.id) }))}>
               {t("Select none")}
             </button>
           </div>
@@ -522,12 +562,9 @@ function ProposalReview({ kind, onClose, onChanged }: { kind: ProposalKind; onCl
             {rows.slice(0, shown).map((r) => (
               <li key={r.id}>
                 <label className="proposal-row">
-                  <input type="checkbox" checked={!unticked.has(r.id)} onChange={() => toggle(r.id)} />
+                  <input type="checkbox" checked={!unticked.includes(r.id)} onChange={() => onWork((w) => toggled(w, r.id))} />
                   <div className="grow">
-                    <div className="strong">
-                      {r.series || r.file_name}
-                      {r.number ? ` #${r.number}` : ""}
-                    </div>
+                    <div className="strong">{proposalName(r)}</div>
                     <div className="muted small break">
                       {r.file_name} · {r.source === "comicvine" ? "ComicVine" : r.source.startsWith("isbn:") ? ISBN_CATALOGUES[r.source.slice(5)] ?? "ISBN" : t("AI")}
                       {(r.edited || r.id in drafts) && <span className="fmt">{t("your version")}</span>}
@@ -549,18 +586,18 @@ function ProposalReview({ kind, onClose, onChanged }: { kind: ProposalKind; onCl
                 </label>
                 <div className="proposal-edit">
                   {r.id in drafts && (
-                    <ProposalEditor row={r} draft={drafts[r.id]} onChange={(d) => setDrafts((all) => ({ ...all, [r.id]: d }))} />
+                    <ProposalEditor row={r} draft={drafts[r.id]} waiting={aiBusy === r.id} onChange={(d) => setDraft(r.id, d)} />
                   )}
                   <div className="row gap-s wrap center-v">
                     {!(r.id in drafts) && (
-                      <button type="button" className="btn btn-small" onClick={() => setDrafts((d) => ({ ...d, [r.id]: toDraft(r.kind, r.payload) }))}>
+                      <button type="button" className="btn btn-small" onClick={() => setDraft(r.id, toDraft(r.kind, r.payload))}>
                         {t("Edit")}
                       </button>
                     )}
                     <input
                       className="grow"
                       value={instructions[r.id] ?? ""}
-                      onChange={(e) => setInstructions({ ...instructions, [r.id]: e.target.value })}
+                      onChange={(e) => onWork((w) => ({ ...w, instructions: { ...w.instructions, [r.id]: e.target.value } }))}
                       placeholder={r.kind === "description" ? t("For the AI, e.g. longer, mention the artist") : t("For the AI, e.g. only the main writer and artist")}
                     />
                     <button type="button" className="btn btn-small" disabled={aiBusy !== null} onClick={() => askAi(r)}>
@@ -571,10 +608,9 @@ function ProposalReview({ kind, onClose, onChanged }: { kind: ProposalKind; onCl
                         type="button"
                         className="btn btn-small btn-ghost"
                         onClick={() =>
-                          setDrafts((d) => {
-                            const next = { ...d };
-                            delete next[r.id];
-                            return next;
+                          onWork((w) => {
+                            const { [r.id]: _, ...rest } = w.drafts;
+                            return { ...w, drafts: rest };
                           })
                         }
                       >

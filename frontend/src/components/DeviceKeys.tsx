@@ -40,6 +40,7 @@ export default function DeviceKeys() {
   const [formats, setFormats] = useState<string[]>([]);
   const [lanOnly, setLanOnly] = useState(false);
   const [password, setPassword] = useState("");
+  const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<DeviceKey | null>(null);
   const [removing, setRemoving] = useState<DeviceKey | null>(null);
   const opdsUrl = `${window.location.origin}/opds/`;
@@ -50,8 +51,10 @@ export default function DeviceKeys() {
   const httpOrigin = plainHttpOrigin(window.location.origin, auth?.http_url);
   const syncUrl = `${httpOrigin}/kosync`;
 
-  const create = () =>
-    run(async () => {
+  const ready = !!name.trim() && !(lanOnly && password.length < 4) && !creating;
+  const create = async () => {
+    setCreating(true); // a second click would make a second key, and only the last one is shown
+    await run(async () => {
       const k = await api.post<DeviceKey>("/keys", {
         name: name.trim(),
         formats: formats.join(","),
@@ -64,6 +67,8 @@ export default function DeviceKeys() {
       setPassword("");
       qc.invalidateQueries({ queryKey: ["api-keys"] });
     });
+    setCreating(false);
+  };
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -162,9 +167,9 @@ export default function DeviceKeys() {
           value={name}
           maxLength={128}
           onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && name.trim() && create()}
+          onKeyDown={(e) => e.key === "Enter" && ready && create()}
         />
-        <button className="btn btn-primary" disabled={!name.trim() || (lanOnly && password.length < 4)} onClick={create}>
+        <button className="btn btn-primary" disabled={!ready} onClick={create}>
           <Plus size={16} /> {t("Create key")}
         </button>
       </div>

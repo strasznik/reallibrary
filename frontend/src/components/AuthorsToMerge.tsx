@@ -3,7 +3,7 @@
 // one click per row merges (Undo right there and on the author page), "Different people" keeps them apart for
 // good. Merges are the user's and stay until the user undoes them. Also the daily number of background AI author
 // notes (setting author_bios_daily). Logic in ../authorMerge.ts (scripts/test-author-merge.mjs).
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { api, type AuthorMergeProposal } from "../api";
@@ -11,6 +11,7 @@ import { MERGE_WHY, afterMerge, mergeBody, openRows } from "../authorMerge";
 import { t } from "../i18n";
 import { useRun, useToast } from "./Toast";
 import FoldedList from "./FoldedList";
+import { NumberInput, useSettings } from "./SettingControls";
 
 function Who({ a }: { a: AuthorMergeProposal["target"] }) {
   return (
@@ -27,11 +28,7 @@ function Who({ a }: { a: AuthorMergeProposal["target"] }) {
 }
 
 export default function AuthorsToMerge() {
-  const { data: settings } = useQuery({
-    queryKey: ["settings"],
-    queryFn: () => api.get<Record<string, unknown>>("/admin/settings"),
-  });
-  const dailyBios = typeof settings?.author_bios_daily === "number" ? settings.author_bios_daily : 20;
+  const { settings, save } = useSettings();
   const run = useRun();
   const toast = useToast();
   const qc = useQueryClient();
@@ -39,7 +36,6 @@ export default function AuthorsToMerge() {
   const [done, setDone] = useState<Set<string>>(new Set());
   const [swapped, setSwapped] = useState<Set<string>>(new Set());
   const [undo, setUndo] = useState<{ id: number; label: string } | null>(null);
-  const [daily, setDaily] = useState<string | null>(null);
 
   const load = () =>
     run(async () => {
@@ -74,13 +70,6 @@ export default function AuthorsToMerge() {
       setDone((prev) => new Set([...prev, row.key]));
       toast(t("Kept apart: they will not be proposed again"), "success");
     }
-  };
-
-  const saveDaily = async () => {
-    if (daily === null) return;
-    const n = Math.max(0, Number(daily) || 0);
-    if (await run(() => api.put("/admin/settings", { author_bios_daily: n }), t("Saved"))) qc.invalidateQueries({ queryKey: ["settings"] });
-    setDaily(null);
   };
 
   const open = rows ? openRows(rows, done) : [];
@@ -152,17 +141,13 @@ export default function AuthorsToMerge() {
           )}
         </div>
       )}
-      <label className="field mt" id="set-author_bios_daily">
-        <span>{t("Author notes by the AI in the background, per day")}</span>
-        <input
-          inputMode="numeric"
-          value={daily ?? String(dailyBios)}
-          onChange={(e) => setDaily(e.target.value)}
-          onBlur={saveDaily}
-          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLElement).blur()}
-        />
-        <span className="muted small">{t("0 = only when you click “Write with AI” on an author's page")}</span>
-      </label>
+      {settings && (
+        <label className="field mt" id="set-author_bios_daily">
+          <span>{t("Author notes by the AI in the background, per day")}</span>
+          <NumberInput value={settings.author_bios_daily ?? 20} onSave={(n) => save({ author_bios_daily: n })} />
+          <span className="muted small">{t("0 = only when you click “Write with AI” on an author's page")}</span>
+        </label>
+      )}
     </section>
   );
 }

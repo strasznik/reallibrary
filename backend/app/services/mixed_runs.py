@@ -24,10 +24,10 @@ and the background run check (``run_check.series_to_check``) use ``evidence``; n
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import KIND_COMIC, KIND_MANGA, VOLUME_FORMATS, Comic, Library, Series
+from ..models import KIND_COMIC, KIND_MANGA, VOLUME_FORMATS, Comic, Library, RunCheck, Series
 from .filename_parser import parse_filename, series_key
 from .library import EARLY_SLACK, ORDER_SLACK, out_of_order
 
@@ -158,24 +158,25 @@ def prompt_evidence(info: dict) -> dict | None:
             "examples": {k: v for k, v in info["examples"].items()}}
 
 
-def _candidates(db: Session):
+def _candidates(db: Session, only: list[int] | None = None):
     libs = select(Library.id).where(Library.is_dump.is_(False), Library.enabled.is_(True),
                                     Library.kind.in_((KIND_COMIC, KIND_MANGA)))
     # 0.66: collected editions too (a number twice as two books, ``_book_repeats``)
-    rows = db.scalars(select(Comic).where(
+    query = select(Comic).where(
         Comic.library_id.in_(libs), Comic.series_id.is_not(None), Comic.missing.is_(False), Comic.trashed.is_(False),
         Comic.book_id.is_(None), Comic.special.is_(False), Comic.number_value.is_not(None))
-        .order_by(Comic.series_id, Comic.id))
+    rows = db.scalars((query if only is None else query.where(Comic.series_id.in_(only)))
+                      .order_by(Comic.series_id, Comic.id))
     by_series: dict[int, list[Comic]] = {}
     for c in rows:
         by_series.setdefault(c.series_id, []).append(c)
     return by_series
 
 
-def flagged(db: Session) -> list[tuple[Series, list[Comic], dict]]:
-    """Every library series of single issues with at least one reason, in name order."""
+def flagged(db: Session, only: list[int] | None = None) -> list[tuple[Series, list[Comic], dict]]:
+    """Every library series of single issues (of ``only``) with at least one reason, in name order."""
     out = []
-    by_series = _candidates(db)
+    by_series = _candidates(db, only)
     ids = [sid for sid, cs in by_series.items() if len(cs) >= 2]
     for n in range(0, len(ids), 900):
         for series in db.scalars(select(Series).where(Series.id.in_(ids[n:n + 900]))):
@@ -185,14 +186,22 @@ def flagged(db: Session) -> list[tuple[Series, list[Comic], dict]]:
     return sorted(out, key=lambda t: ((t[0].name or "").casefold(), t[0].year or 0, t[0].id))
 
 
-def listing(db: Session) -> dict:
-    """``GET /admin/mixed-runs``: the flagged series with reasons, example files, the newest run check (pending,
-    its verdict, an applied split that "Undo" takes back, an AI "one run" against strong evidence) and the start
-    year fix the series page would offer. Stored data only."""
+def waiting(db: Session) -> list[int]:
+    """The series whose newest run check waits for its answer or is being asked: one small query, for the page that
+    follows "Fix all with AI" for hours (the list itself reads every comic of the library)."""
+    newest = select(func.max(RunCheck.id)).where(RunCheck.kind == "series").group_by(RunCheck.series_id)
+    return list(db.scalars(select(RunCheck.series_id).where(RunCheck.id.in_(newest), RunCheck.status == "pending")
+                           .order_by(RunCheck.series_id)))
+
+
+def listing(db: Session, only: list[int] | None = None) -> dict:
+    """``GET /admin/mixed-runs``: the flagged series (of ``only``) with reasons, example files, the newest run check
+    (pending, its verdict, an applied split that "Undo" takes back, an AI "one run" against strong evidence) and the
+    start year fix the series page would offer. Stored data only."""
     from . import run_check, series_rules
 
     rows = []
-    for series, comics, info in flagged(db):
+    for series, comics, info in flagged(db, only):
         view = run_check.series_view(db, series)
         hint = series_rules.year_hint(series.year, [(c.number_value, c.year) for c in comics])
         rows.append({

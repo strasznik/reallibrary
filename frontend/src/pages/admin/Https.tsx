@@ -7,7 +7,7 @@ import Modal, { Confirm } from "../../components/Modal";
 import { useRun, useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import { cx, dateTime } from "../../util";
-import { Hint, reg, Toggle, useSettings } from "../../components/SettingControls";
+import { Hint, reg, SavedInput, Toggle, useSettings } from "../../components/SettingControls";
 
 export default function Https() {
   const qc = useQueryClient();
@@ -212,7 +212,8 @@ function TrustedProxies() {
           <div className="strong">{t("Trusted proxies")}</div>
           <Hint text={reg("trusted_proxies").hint} />
         </div>
-        <input className="num-input wide" defaultValue={value} onBlur={(e) => e.target.value !== value && save({ trusted_proxies: e.target.value.split(/[\s,]+/).filter(Boolean) })} />
+        {/* the key: a list changed elsewhere is shown, never written over */}
+        <SavedInput key={value} className="num-input wide" value={value} onSave={(text) => save({ trusted_proxies: text.split(/[\s,]+/).filter(Boolean) })} />
       </label>
       {/* was only RC_COOKIE_SECURE; the variable stays the default until this is saved */}
       <Toggle {...reg("cookie_secure")} checked={!!s.cookie_secure} onChange={(v) => save({ cookie_secure: v })} />

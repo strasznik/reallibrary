@@ -101,17 +101,17 @@ function PresetSection({ s, save }: { s: Settings; save: SaveSettings }) {
 }
 
 /** The AI providers' list and what changes it (the order is the priority: 1 = used first). 0.74: every change
- *  waits for the one before it and is built from the list the server sent last (not from this render's copy), so a
- *  name saved on blur and a click right after it never undo each other. Each resolves true when it was stored. */
+ *  waits for the one before it and is built from the list the server has (not from this render's copy, nor from the one
+ *  this tab loaded), so a name saved on blur and a click right after it, or another tab, never undo each other. Each
+ *  resolves true when it was stored. */
 function useAiProviders(s: Settings, save: SaveSettings) {
   const qc = useQueryClient();
   const serial = useRef(createSerial()).current;
   const providers = s.ai_providers;
-  const latest = () => qc.getQueryData<Settings>(["settings"])?.ai_providers ?? providers;
   // the cards go back without keys: the server keeps a stored key unless a new one is sent
   const change = (edit: (list: AiProviderEntry[]) => AiProviderInput[]): Promise<boolean> =>
     serial(async () => {
-      const ok = await save({ ai_providers: edit(latest()) });
+      const ok = await save((now) => ({ ai_providers: edit(now.ai_providers) }));
       qc.invalidateQueries({ queryKey: ["auth"] }); // the chooser and the ChatGPT notice bar
       return ok;
     });
@@ -261,7 +261,7 @@ function ComicVineRow({ s, save }: { s: Settings; save: SaveSettings }) {
   const [key, setKey] = useState("");
   const st = s.comicvine_state;
   const until = st?.paused_until ? new Date(st.paused_until * 1000).toLocaleString(locale()) : "";
-  const testKey = () => run(() => api.post("/admin/comicvine/test", { api_key: key || null }), t("The ComicVine key works"));
+  const testKey = () => run(() => api.post("/admin/comicvine/test", { api_key: key.trim() || null }), t("The ComicVine key works"));
   const e = entry("comicvine_api_key");
   return (
     <div className="basic-row">
@@ -287,7 +287,7 @@ function ComicVineRow({ s, save }: { s: Settings; save: SaveSettings }) {
               {s.comicvine_api_key_set ? t("Change key") : t("Add key")}
             </button>
           )}
-          <button className="btn btn-small" onClick={testKey} disabled={!s.comicvine_api_key_set && !key}>
+          <button className="btn btn-small" onClick={testKey} disabled={!s.comicvine_api_key_set && !key.trim()}>
             {t("Test")}
           </button>
         </div>
@@ -297,9 +297,9 @@ function ComicVineRow({ s, save }: { s: Settings; save: SaveSettings }) {
           <input className="grow" type="password" placeholder={t("Paste a new API key")} value={key} onChange={(ev) => setKey(ev.target.value)} autoComplete="off" aria-label={t("ComicVine API key")} />
           <button
             className="btn btn-primary btn-small"
-            disabled={!key}
+            disabled={!key.trim()}
             onClick={async () => {
-              if (!(await save({ comicvine_api_key: key }))) return; // a refused key stays in the field
+              if (!(await save({ comicvine_api_key: key.trim() }))) return; // a refused key stays in the field
               setKey("");
               setChanging(false);
             }}

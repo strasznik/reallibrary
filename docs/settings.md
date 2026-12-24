@@ -10,7 +10,10 @@ How a stored setting works: `settings_store.get_setting` returns the stored valu
 `_defaults()`. The panel saves one key at a time (`PUT /api/admin/settings`, only `PUBLIC_KEYS`: no `_`/`last_`
 prefix, not `ai_prices`, `reader_cache_path`, `thumbs_path`). 0.74: `GET /api/admin/settings` also sends `defaults`
 (every key of `PUBLIC_KEYS` but the ComicVine key: `settings_store.public_defaults`), read only, for the "changed: n"
-badges. An `RC_*` variable that gives a
+badges, and `stamps`: a fingerprint of every setting that is a list or an object (`settings_store.stamps`). Those are
+saved whole, so the panel sends the stamp of the value it edited back in the body, and a save over another value is
+refused (409, `api/admin.check_stamps`): an old tab cannot drop an entry or a key added since. A caller that sends no
+`stamps` is not checked. An `RC_*` variable that gives a
 stored setting its default (registration, watching, ComicVine key, OCR languages, upload limit, search links, trash
 folder, Secure cookie) counts only until the setting is saved once in the panel; after that the variable is ignored.
 

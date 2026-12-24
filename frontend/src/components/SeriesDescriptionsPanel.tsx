@@ -3,9 +3,9 @@
 // series_descriptions_daily); a background job ("Pause background work" holds it). Progress also in the jobs dock.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, Square } from "lucide-react";
-import { useEffect, useState } from "react";
 import { api } from "../api";
 import { t } from "../i18n";
+import { NumberInput, useSettings } from "./SettingControls";
 import { useRun } from "./Toast";
 
 interface Status {
@@ -28,21 +28,13 @@ export default function SeriesDescriptionsPanel() {
     queryFn: () => api.get<Status>("/admin/series-descriptions"),
     refetchInterval: (q) => (q.state.data?.job ? 15_000 : false),
   });
-  const [daily, setDaily] = useState("");
-  useEffect(() => {
-    if (data) setDaily(String(data.daily));
-  }, [data?.daily]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { settings, save } = useSettings();
+  const daily = settings?.series_descriptions_daily ?? data?.daily;
   const act = (path: string, msg: string) =>
     run(async () => {
       qc.setQueryData(["series-descriptions"], await api.post<Status>(`/admin/series-descriptions/${path}`));
       qc.invalidateQueries({ queryKey: ["jobs"] });
     }, msg);
-  const saveDaily = () =>
-    run(async () => {
-      await api.put("/admin/settings", { series_descriptions_daily: Number(daily) || 0 });
-      qc.invalidateQueries({ queryKey: ["series-descriptions"] });
-      qc.invalidateQueries({ queryKey: ["settings"] }); // the panel reads them again
-    }, t("Saved"));
   const ai = Object.entries(data?.written ?? {}).filter(([k]) => k.startsWith("ai:")).reduce((n, [, v]) => n + v, 0);
   return (
     <div className="settings">
@@ -72,10 +64,12 @@ export default function SeriesDescriptionsPanel() {
               <Play size={16} /> {t("Start")}
             </button>
           )}
-          <label className="row gap-s center-v small" id="set-series_descriptions_daily">
-            {t("AI descriptions a day")}
-            <input inputMode="numeric" style={{ width: "5em" }} value={daily} onChange={(e) => setDaily(e.target.value)} onBlur={saveDaily} />
-          </label>
+          {daily !== undefined && (
+            <label className="row gap-s center-v small" id="set-series_descriptions_daily">
+              {t("AI descriptions a day")}
+              <NumberInput value={daily} onSave={(n) => save({ series_descriptions_daily: n })} />
+            </label>
+          )}
         </div>
         {data && !data.ai && <p className="muted small">{t("No AI provider is switched on: only ComicVine texts are written.")}</p>}
       </section>

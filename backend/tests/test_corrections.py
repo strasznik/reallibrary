@@ -437,7 +437,7 @@ def test_applying_every_ticked_one_and_undoing_one(libs, client):  # noqa: F811
     body = {"kind": "fake", "ticked": True, "without": [rows[ids[1]]], "up_to": kind["newest"]}
     done = client.post(f"{URL}/apply", json=body, headers=H).json()
     assert done["done"] == 1 and done["skipped"] == []
-    log = client.get(URL).json()["runs"][0]
+    log = client.get(f"{URL}/runs").json()["items"][0]
     assert (log["applied"], log["undone"], log["by"]) == (1, 0, "fast-admin")
     item = client.get(f"{URL}/runs/{log['id']}").json()["items"][0]
     assert item["new"] == {"title": "T2"} and item["status"] == "applied"
@@ -446,6 +446,19 @@ def test_applying_every_ticked_one_and_undoing_one(libs, client):  # noqa: F811
     assert client.post(f"{URL}/runs/{log['id']}/undo", headers=H).status_code == 400
     with session_scope() as db:
         assert [db.get(Comic, cid).title for cid in ids] == [f"Qztick {n}" for n in range(4)]
+
+
+def test_every_run_can_be_reached_however_many_there_are(client):
+    with session_scope() as db:
+        ids = [corrections.start_run(db, "fake", by="tester") for _ in range(corrections.SHOWN_RUNS * 2 + 3)]
+    seen, before = [], 0
+    while page := client.get(f"{URL}/runs", params={"before": before}).json()["items"]:
+        seen += [r["id"] for r in page]
+        before = seen[-1]
+        assert len(page) <= corrections.SHOWN_RUNS
+    assert seen == ids[::-1]
+    assert client.get(f"{URL}/runs").json()["total"] == len(ids)
+    assert client.get(f"{URL}/runs", params={"before": -1}).status_code == 400
 
 
 def test_many_corrections_are_written_and_undone_by_a_job(libs, client, monkeypatch):  # noqa: F811
@@ -482,7 +495,7 @@ def test_a_busy_dump_is_an_answer_not_an_empty_run(libs, client, monkeypatch):  
     monkeypatch.setattr(corrections, "acquire_for_owner", lambda wait: False)
     body = {"kind": "fake", "ids": [r["id"] for r in _open()]}
     assert client.post(f"{URL}/apply", json=body, headers=H).status_code == 409
-    assert client.get(URL).json()["runs"] == [] and len(_open()) == 1
+    assert client.get(f"{URL}/runs").json() == {"total": 0, "items": []} and len(_open()) == 1
 
 
 def test_only_administrators_and_only_sound_requests(libs, client):  # noqa: F811

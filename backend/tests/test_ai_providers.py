@@ -364,6 +364,27 @@ def test_a_few_proposals_are_applied_in_the_request(libs, monkeypatch):  # noqa:
         assert all(db.get(Comic, cid).summary.startswith(LONG) for cid in comic_ids)
 
 
+def test_a_proposal_that_was_not_written_says_why(libs):  # noqa: F811
+    from app.api import admin
+
+    with session_scope() as db:
+        comic_ids, pids = _description_proposals(db, "Refused apply", 5)
+        written, by_hand, emptied, away, decided = pids
+        lock(db.get(Comic, comic_ids[1]), "summary")
+        admin.edit_proposal(emptied, admin.ProposalEdit(payload={"text": "  "}), db, _user(db))
+        db.get(Comic, comic_ids[3]).missing = True
+        proposals.reject(db, [decided])
+        gone = max(pids) + 1000
+        out = admin.apply_proposals(admin.ProposalIds(ids=[*pids, gone]), db, _user(db))
+        assert out["applied"] == 1 and db.get(Comic, comic_ids[0]).summary.startswith(LONG)
+        assert out["refused"] == [
+            {"id": by_hand, "reason": proposals.BY_HAND}, {"id": emptied, "reason": proposals.NO_TEXT},
+            {"id": away, "reason": proposals.FILE_AWAY}, {"id": decided, "reason": proposals.DECIDED},
+            {"id": gone, "reason": proposals.DECIDED}]
+        assert db.get(Proposal, away).status == "pending"
+        proposals.reject(db, [away])
+
+
 def test_many_proposals_are_applied_by_a_retryable_job(libs, monkeypatch):  # noqa: F811
     from app.api import admin
     from app.models import Job

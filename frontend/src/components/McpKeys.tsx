@@ -44,19 +44,24 @@ export default function McpKeys() {
   });
   const [name, setName] = useState("");
   const [write, setWrite] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<McpKey | null>(null);
   const [removing, setRemoving] = useState<McpKey | null>(null);
   const origin = window.location.origin;
   if (!data || (!data.enabled && !data.keys.length)) return null; // switched off: nothing to show
 
-  const create = () =>
-    run(async () => {
+  const ready = !!name.trim() && !creating;
+  const create = async () => {
+    setCreating(true); // a second click would make a second key, and only the last one is shown
+    await run(async () => {
       const k = await api.post<McpKey>("/mcp-keys", { name: name.trim(), allow_write: write });
       setCreated(k);
       setName("");
       setWrite(false);
       qc.invalidateQueries({ queryKey: ["mcp-keys"] });
     });
+    setCreating(false);
+  };
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -123,9 +128,9 @@ export default function McpKeys() {
               value={name}
               maxLength={128}
               onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && name.trim() && create()}
+              onKeyDown={(e) => e.key === "Enter" && ready && create()}
             />
-            <button className="btn btn-primary" disabled={!name.trim()} onClick={create}>
+            <button className="btn btn-primary" disabled={!ready} onClick={create}>
               <Plus size={16} /> {t("Create key")}
             </button>
           </div>

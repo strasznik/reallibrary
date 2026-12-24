@@ -550,10 +550,14 @@ Reading and devices:
   section in `pages/admin/` (a new section = a module whose default export is the route element).
 - Admin navigation: `adminMenu.ts` (sections in groups, old addresses redirected, `TOOL_GROUPS` for one-off actions);
   Settings: `settingsRegistry.ts`, `settingsPresets.ts`, `settingsSummary.ts`, `components/SettingControls.tsx`
-  (`useSettings`, `Toggle`, `NumberSetting`, `reg(key, section)`).
+  (`useSettings`, `Toggle`, `NumberSetting`, `reg(key, section)`). What a tab may save over a newer state:
+  `settingsSave.ts` (a change to one entry of a list is a function of the settings, made again on the current ones after
+  a 409), `savedText.ts` (a field nobody typed in saves nothing), `formDraft.ts` (a form sends only its changed fields).
 - Shared components: `Modal` (+ async `Confirm`), `Toast` (`useRun()` wraps API calls and shows errors), `Cards`,
   `BulkSelect` + `BulkEditDialog`, `ComicDialogs`, `CoverZoom`, `JobsDock`, `JobTiming`, `DescriptionPanel`,
-  `TagGroups`, `OfflineButton`, `ComboInput`, `AuthorLinks`, `SeriesRef`, `ServiceAlerts`, `WebSources`, `FoldedList`.
+  `TagGroups`, `OfflineButton`, `ComboInput`, `AuthorLinks`, `SeriesRef`, `ServiceAlerts`, `WebSources`, `FoldedList`,
+  `RestoreNotice` (follows a restore the tab started, `restoreWatch.ts`: why it failed stays until it is closed, the page
+  is loaded anew only after a success).
 - `Corrections` (the review of stored values on the Tools page) with its logic in `corrections.ts`
   (`scripts/test-corrections.mjs`): how a value is written (creators, lists, formats), which rows are ticked.
 - Actions that need an optional service (an AI provider, a ComicVine key, Whisper for subtitles) use

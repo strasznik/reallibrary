@@ -148,7 +148,9 @@ def test_merge_then_undo_restores_exactly(libs, monkeypatch):  # noqa: F811
             assert [t.kind for t in c.tags if t.name == "Web-Slinger"] == ["tag"]
             db.rollback()
         log = admin.get("/api/tags/merges").json()
-        assert log[0]["id"] == out["merge_id"] and log[0]["undone_at"] is None
+        assert log["items"][0]["id"] == out["merge_id"] and log["items"][0]["undone_at"] is None
+        older = admin.get("/api/tags/merges", params={"before": out["merge_id"]}).json()  # "Show older"
+        assert older["total"] == log["total"] and older["items"] == log["items"][1:]
         res = admin.post(f"/api/tags/merges/{out['merge_id']}/undo", headers=H)
         assert res.status_code == 200, res.text
         assert sorted(queued[-1]) == [ids[1], ids[3]]

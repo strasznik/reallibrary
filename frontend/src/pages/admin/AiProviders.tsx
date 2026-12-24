@@ -13,7 +13,7 @@ import { t } from "../../i18n";
 import { cx, dateTime } from "../../util";
 import { webSearchWhyNot } from "../../settingsSummary";
 import { isChanged } from "../../settingsRegistry";
-import { Hint, InactiveReason, NumberSetting, reg, Toggle, type AiProviderInput, type SaveSettings } from "../../components/SettingControls";
+import { Hint, InactiveReason, NumberSetting, reg, SavedInput, Toggle, type AiProviderInput, type SaveSettings } from "../../components/SettingControls";
 
 // --- AI ------------------------------------------------------------------------------------------
 
@@ -69,7 +69,7 @@ export function WebSearchShares({ s, save }: { s: Settings; save: SaveSettings }
               hint={t("Percent of the day's web searches (now at most {n} a day).", { n: Math.floor((daily * percent) / 100) })}
               value={percent}
               suffix="%"
-              onSave={(v) => save({ web_search_job_shares: { ...shares, [job]: v } })}
+              onSave={(v) => save((now) => ({ web_search_job_shares: { ...(now.web_search_job_shares ?? shares), [job]: v } }))}
               inactive={why}
             />
           ))}
@@ -267,12 +267,12 @@ export function AiProviderCard({
           title={p.enabled ? t("Switched on — click to stop using this AI; its key and model stay saved") : t("Switched off — never used, not even when the others fail; click to use it again")}
         />
         <span className="fmt">{t(AI_KIND_LABELS[p.kind])}</span>
-        <input
+        <SavedInput
           className="grow ai-provider-label"
-          defaultValue={p.label}
+          value={p.label}
           aria-label={t("Name shown when choosing")}
           placeholder={t(AI_KIND_NAMES[p.kind])}
-          onBlur={(e) => e.target.value.trim() !== p.label && onSave({ label: e.target.value.trim() })}
+          onSave={(label) => onSave({ label })}
         />
         {!p.enabled && <span className="muted small nowrap">{t("provider switched off")}</span>}
         <button className="btn btn-small btn-danger-ghost" onClick={onRemove}>
@@ -286,12 +286,7 @@ export function AiProviderCard({
             <div className="strong">{t("Endpoint")}</div>
             <div className="muted small">{t("The endpoint of your Azure AI Foundry (Azure OpenAI) resource, e.g. https://<resource>.openai.azure.com — shown in the Azure portal with the keys.")}</div>
           </div>
-          <input
-            className="num-input wide"
-            defaultValue={p.base_url}
-            placeholder="https://<resource>.openai.azure.com"
-            onBlur={(e) => e.target.value.trim() !== p.base_url && onSave({ base_url: e.target.value.trim() })}
-          />
+          <SavedInput className="num-input wide" value={p.base_url} placeholder="https://<resource>.openai.azure.com" onSave={(base_url) => onSave({ base_url })} />
         </label>
       )}
       {(p.kind === "local" || p.kind === "openai") && (
@@ -304,11 +299,11 @@ export function AiProviderCard({
                 : t("Leave empty for api.openai.com")}
             </div>
           </div>
-          <input
+          <SavedInput
             className="num-input wide"
-            defaultValue={p.base_url}
+            value={p.base_url}
             placeholder={p.kind === "local" ? "http://host.docker.internal:11434/v1" : ""}
-            onBlur={(e) => e.target.value.trim() !== p.base_url && onSave({ base_url: e.target.value.trim() })}
+            onSave={(base_url) => onSave({ base_url })}
           />
         </label>
       )}
@@ -369,7 +364,7 @@ export function AiProviderCard({
               ))}
             </select>
           ) : (
-            <input className="num-input wide" defaultValue={p.model} onBlur={(e) => e.target.value.trim() !== p.model && onSave({ model: e.target.value.trim() })} />
+            <SavedInput className="num-input wide" value={p.model} onSave={(model) => onSave({ model })} />
           )}
           <button className="btn" onClick={loadModels} disabled={loading} title={t("Checks the connection and lists the models")}>
             {loading ? <RefreshCw size={16} className="spin" /> : t("Test / list models")}
@@ -646,7 +641,16 @@ export const normalUrl = (url: string) => url.trim().replace(/\/+$/, "");
 export function ExternalSearchCard({ s, save }: { s: Settings; save: SaveSettings }) {
   const x = s.web_search_external ?? { kind: "off", url: "", max_results: 5, api_key_set: false, api_key_hint: "" };
   const [kind, setKind] = useState<"off" | "searxng" | "brave">(x.kind);
-  const [draft, setDraft] = useState<ExternalDraft>({ kind: x.kind === "brave" ? "brave" : "searxng", url: x.url, api_key: "", max_results: x.max_results });
+  const stored = (): ExternalDraft => ({ kind: x.kind === "brave" ? "brave" : "searxng", url: x.url, api_key: "", max_results: x.max_results });
+  const [draft, setDraft] = useState(stored);
+  // saved here or in another window: the form starts again from what is stored
+  const stamp = s.stamps?.web_search_external;
+  const [seen, setSeen] = useState(stamp);
+  if (stamp !== seen) {
+    setSeen(stamp);
+    setKind(x.kind);
+    setDraft(stored());
+  }
   const users = s.ai_providers.filter((p) => webSearchMode(p) === "external").map((p) => p.label);
   const e = reg("web_search_external");
   // the server stores the address trimmed and without a trailing "/": compared the same way, so Save
@@ -655,7 +659,7 @@ export function ExternalSearchCard({ s, save }: { s: Settings; save: SaveSetting
   const submit = async () => {
     if (kind === "off") return save({ web_search_external: { kind: "off" } as unknown as WebSearchExternal });
     const ok = await save({ web_search_external: { ...draft, kind } as unknown as WebSearchExternal });
-    if (ok) setDraft((d) => ({ ...d, url: normalUrl(d.url), api_key: "" }));
+    if (ok) setDraft((d) => ({ ...d, api_key: "" })); // another key alone changes nothing else on the page
     return ok;
   };
   return (

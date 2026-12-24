@@ -8,10 +8,11 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
 import { t } from "../i18n";
-import { cx } from "../util";
+import { cx, dateTime } from "../util";
 import { useRun, useToast } from "./Toast";
 import { ApiError, serverText } from "../api";
 import FoldedList from "./FoldedList";
+import { useLog } from "./useLog";
 
 type Action = "merge" | "move" | "new" | "back" | "check" | "creative";
 interface Group {
@@ -40,7 +41,17 @@ interface Report {
   stats: Record<string, number>;
   owner: { comic_id: number; file_name: string; series_id: number; series: string; series_year: number | null; decision: string[]; run: number | null }[];
   owner_count: number;
-  log: { id: number; action: Action; summary: string; comics: number; by: string | null; created_at: string | null; undone: boolean; can_undo: boolean }[];
+}
+/** an accepted group, newest first */
+interface LogEntry {
+  id: number;
+  action: Action;
+  summary: string;
+  comics: number;
+  by: string | null;
+  created_at: string | null;
+  undone: boolean;
+  can_undo: boolean;
 }
 
 const ACTION: Record<Action, string> = {
@@ -136,6 +147,7 @@ export default function SeriesRuns() {
     enabled: open,
     refetchInterval: (q) => (q.state.data?.running ? 2000 : false),
   });
+  const log = useLog<LogEntry>({ queryKey: ["series-report", "log"], url: "/admin/series-report/log", enabled: open });
   const refresh = () => {
     for (const k of ["series-report", "series", "series-detail", "comics", "home", "suggest"]) qc.invalidateQueries({ queryKey: [k] });
   };
@@ -197,7 +209,7 @@ export default function SeriesRuns() {
           </button>
         )}
         {data?.running && <span className="muted small">{t("Working…")}</span>}
-        {data?.generated_at && <span className="muted small">{t("Made: {when}", { when: new Date(data.generated_at + (data.generated_at.endsWith("Z") ? "" : "Z")).toLocaleString() })}</span>}
+        {data?.generated_at && <span className="muted small">{t("Made: {when}", { when: dateTime(data.generated_at + (data.generated_at.endsWith("Z") ? "" : "Z")) })}</span>}
       </div>
       {data?.generated_at && (
         <>
@@ -249,12 +261,12 @@ export default function SeriesRuns() {
           )}
         </>
       )}
-      {!!data?.log.length && (
+      {log.total > 0 && (
         <>
           <div className="panel-subtitle small strong">{t("Accepted groups")}</div>
-          <FoldedList id="series-runs-log" count={data.log.length}>
+          <FoldedList id="series-runs-log" count={log.total}>
             <ul className="cleanup-rows">
-              {data.log.map((l) => (
+              {log.rows.map((l) => (
                 <li key={l.id} className="row gap-s center-v wrap" data-testid="runs-log">
                   <span className={cx("fmt", `runs-${l.action}`)}>{t(ACTION[l.action])}</span>
                   <span className={cx("small", l.undone && "muted")}>{l.summary}{l.undone ? ` (${t("taken back")})` : ""}</span>
@@ -266,6 +278,7 @@ export default function SeriesRuns() {
                 </li>
               ))}
             </ul>
+            {log.foot}
           </FoldedList>
         </>
       )}

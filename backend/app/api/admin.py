@@ -6,16 +6,17 @@ import shutil
 import threading
 import time
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, load_only
+from sqlalchemy.orm import Session, load_only, selectinload
 
 from .. import jobs, maintenance_mode, settings_store, tls, watcher
-from .common import DbId, IdList, PathId, cover_url, forget_dirs
+from .common import MAX_ID, DbId, IdList, PathId, cover_url, forget_dirs
 from ..config import APP_VERSION, get_config
 from ..db import get_db
 from ..env_values import public_ports
@@ -126,6 +127,7 @@ def get_settings(db: Session = Depends(get_db), user: User = Depends(require_adm
 
     out["install_language"] = install_language.current()
     out["shipped_lists"] = shipped_lists()
+    out["stamps"] = settings_store.stamps(db)  # sent back with a list or an object that is saved whole
     return out
 
 
@@ -189,6 +191,23 @@ def check_cookie_secure_switch(db: Session, value, request: Request | None) -> N
         raise HTTPException(400, COOKIE_SECURE_NEEDS_HTTPS)
 
 
+# a list or an object is saved whole: from a tab that loaded an older one it would drop what was added since. The
+# frontend translates this text
+CHANGED_ELSEWHERE = ("This was changed in another window in the meantime, so nothing was saved. The current state is "
+                     "loaded: make your change again.")
+
+
+def check_stamps(db: Session, body: dict) -> None:
+    """``body["stamps"]``: {setting: the stamp the panel loaded with its value} (``settings_store.stamps``). 409 when
+    a setting of ``body`` has another value by now. A caller without stamps (the setup wizard, a script) is not checked."""
+    sent = body.get("stamps")
+    if not isinstance(sent, dict):
+        return
+    now = settings_store.stamps(db)
+    if any(key in body and key in now and stamp != now[key] for key, stamp in sent.items()):
+        raise HTTPException(409, CHANGED_ELSEWHERE)
+
+
 @router.put("/settings")
 def put_settings(body: dict, db: Session = Depends(get_db), user: User = Depends(require_admin),
                  request: Request = None):
@@ -208,6 +227,7 @@ def save_settings(body: dict, db: Session, request: Request | None = None) -> di
               "google_key": settings_store.get_setting(db, "google_books_api_key") or "",
               "spoilers": bool(settings_store.get_setting(db, "allow_spoilers")),
               "tracking": bool(settings_store.get_setting(db, "track_new_volumes"))}
+    check_stamps(db, body)
     if "cookie_secure" in body:
         check_cookie_secure_switch(db, body["cookie_secure"], request)
     defaults = settings_store._defaults()
@@ -692,15 +712,18 @@ class ProposalIds(BaseModel):
 
 @router.post("/proposals/apply")
 def apply_proposals(body: ProposalIds, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """A few rows are written right away ({applied, skipped}); more go to the apply_proposals job (one sidecar
-    per comic on the library disk), answered with {job_id, queued}."""
+    """A few rows are written right away ({applied, skipped, refused: [{id, reason}]}, ``refused`` only when a row was
+    not written); more go to the apply_proposals job (one sidecar per comic on the library disk), answered with
+    {job_id, queued}."""
     from ..services import proposals
 
     ids = list(dict.fromkeys(body.ids))
     if len(ids) > proposals.INLINE_APPLY_MAX:
         return {"job_id": jobs.enqueue("apply_proposals", {"ids": ids}, dedupe=False, by_owner=True),
                 "queued": len(ids)}
-    return proposals.apply(db, ids)
+    out = proposals.apply(db, ids)
+    refused = proposals.not_applied(db, ids)
+    return out | {"refused": refused} if refused else out
 
 
 class ProposalEdit(BaseModel):
@@ -715,7 +738,7 @@ def edit_proposal(proposal_id: PathId, body: ProposalEdit, db: Session = Depends
 
     p = proposals.get_pending(db, proposal_id)
     if p is None:
-        raise HTTPException(404, "This proposal was already applied or rejected")
+        raise HTTPException(404, proposals.DECIDED)
     payload = proposals.edit(db, p, body.payload)
     return {"id": p.id, "payload": payload, "edited": True}
 
@@ -738,7 +761,7 @@ def ai_proposal(proposal_id: PathId, body: ProposalAi, db: Session = Depends(get
 
     p = proposals.get_pending(db, proposal_id)
     if p is None:
-        raise HTTPException(404, "This proposal was already applied or rejected")
+        raise HTTPException(404, proposals.DECIDED)
     draft = proposals.clean_payload(p.kind, body.draft if body.draft is not None else json.loads(p.payload_json))
     try:
         instruction = (body.instruction or "").strip()
@@ -853,37 +876,61 @@ def move_thumbs(body: ReaderCacheIn, db: Session = Depends(get_db), user: User =
 
 # --- CBR/CB7 -> CBZ ------------------------------------------------------------------------
 
-@router.get("/convertible")
-def convertible(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """Library comics in RAR/7z/tar archives, which can be converted to CBZ on request."""
+def _convertible(*columns):
+    """Library comics in RAR/7z/tar archives. Dump files have their own consent checkbox; e-books and their attachments
+    (an extras RAR in a Books library) are never converted."""
     from ..services.comicinfo_writer import CONVERTIBLE, comic_archive_clause
 
-    # e-books and their attachments (an extras RAR in a Books library) are never converted
-    comics = db.scalars(select(Comic).where(Comic.file_ext.in_(CONVERTIBLE), Comic.missing.is_(False),
-                                            Comic.trashed.is_(False), comic_archive_clause())
-                        .order_by(Comic.series_name, Comic.number_value))
+    return select(*columns).join(Library, Library.id == Comic.library_id).where(
+        Comic.file_ext.in_(CONVERTIBLE), Comic.missing.is_(False), Comic.trashed.is_(False),
+        Library.is_dump.is_(False), comic_archive_clause())
+
+
+@router.get("/convertible")
+def convertible(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """The files that can be converted to CBZ on request. Thousands of rows in a large library: the page asks
+    ``/convertible/count`` first, and for the list when it is opened."""
+    comics = db.scalars(_convertible(Comic).order_by(Comic.series_name, Comic.number_value)
+                        .options(selectinload(Comic.series).load_only(Series.name)))
     return [
         {"id": c.id, "file_name": c.file_name, "ext": c.file_ext, "size": c.file_size, "path": c.path,
          "library": c.library.name, "series_name": c.series.name if c.series else c.series_name, "number": c.number,
          "cover_url": cover_url(c), "error": c.error}  # 0.49: versioned like every comic cover (an id comes back)
-        for c in comics if not c.library.is_dump
+        for c in comics
     ]
 
 
+@router.get("/convertible/count")
+def convertible_count(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """How many there are, their size, and the highest id: "all of them" means up to that one."""
+    count, size, newest = db.execute(_convertible(func.count(Comic.id), func.sum(Comic.file_size),
+                                                  func.max(Comic.id))).one()
+    return {"count": count, "size": size or 0, "newest": newest or 0}
+
+
 class ConvertIn(BaseModel):
-    comic_ids: IdList
+    """The files to convert: ``comic_ids``, or with ``every`` all of the list up to the id ``up_to`` (``newest`` of the
+    count the page showed) without those in ``without``."""
+
+    comic_ids: IdList = []
+    every: bool = False
+    without: IdList = []
+    up_to: int = Field(default=0, ge=0, le=MAX_ID)
 
 
 @router.post("/convert-cbz")
 def start_conversion(body: ConvertIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     from ..services.comicinfo_writer import CONVERTIBLE, is_comic_archive
 
-    if not body.comic_ids:
+    if not body.comic_ids and not body.every:
         raise HTTPException(400, "Choose at least one file")
-    # the same comics the "convertible" list offers: Dump files have their own consent checkbox
-    comics = [c for c in db.scalars(select(Comic).where(Comic.id.in_(body.comic_ids)))
-              if c.file_ext in CONVERTIBLE and not c.missing and not c.trashed and not c.library.is_dump
-              and is_comic_archive(c)]
+    if body.every:
+        without = set(body.without)
+        comics = [c for c in db.scalars(_convertible(Comic).where(Comic.id <= body.up_to)) if c.id not in without]
+    else:  # the same comics the "convertible" list offers
+        comics = [c for c in db.scalars(select(Comic).where(Comic.id.in_(body.comic_ids)))
+                  if c.file_ext in CONVERTIBLE and not c.missing and not c.trashed and not c.library.is_dump
+                  and is_comic_archive(c)]
     if not comics:
         raise HTTPException(400, "None of the chosen files can be converted")
     # the copy is written next to the original: check every disk the files live on (libraries can be mounts)
@@ -1361,34 +1408,49 @@ def delete_library(library_id: PathId, db: Session = Depends(get_db), user: User
     return {"ok": True}
 
 
+MISSING_SHOWN = 100  # the newest missing files the panel lists; its total counts every one
+MORE_MISSING = "More files are missing by now: {n}. Nothing was removed; look at the list again."
+
+
+def _missing_total(db: Session) -> int:
+    return db.scalar(select(func.count(Comic.id)).where(Comic.missing.is_(True), Comic.trashed.is_(False))) or 0
+
+
 @router.get("/missing")
 def list_missing(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """Comics whose files are gone from disk (kept until forgotten — the disk may just be unmounted)."""
+    """Comics whose files are gone from disk (kept until forgotten — the disk may just be unmounted): how many there
+    are, and the newest ``MISSING_SHOWN`` of them."""
     comics = db.scalars(select(Comic).where(Comic.missing.is_(True), Comic.trashed.is_(False))
-                        .order_by(Comic.updated_at.desc()).limit(500))
-    return [
+                        .order_by(Comic.updated_at.desc()).limit(MISSING_SHOWN))
+    return {"total": _missing_total(db), "items": [
         {"id": c.id, "path": c.path, "library": c.library.name, "series": c.series_name,
          "missing_since": c.updated_at.isoformat() + "Z"}
         for c in comics
-    ]
+    ]}
 
 
 class ForgetIn(BaseModel):
-    comic_ids: IdList | None = None
+    comic_ids: IdList | None = None  # omitted: every missing file
+    expected: int | None = Field(default=None, ge=0, le=MAX_ID)  # how many "every" was when it was confirmed
 
 
 @router.post("/libraries/purge-missing")
 def purge_missing(body: ForgetIn | None = None, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """Forget comics whose files disappeared (their reading progress is lost)."""
+    """Forget comics whose files disappeared, with what the users read and listed of them. "Every one" is the number the
+    administrator saw: 409 when more are missing by now (another disk went away since)."""
     from ..services.maintenance import forget_missing
 
-    return {"removed": forget_missing(db, comic_ids=body.comic_ids if body else None)}
+    body = body or ForgetIn()
+    if body.comic_ids is None and body.expected is not None and (now := _missing_total(db)) > body.expected:
+        raise HTTPException(409, MORE_MISSING.format(n=now))
+    return {"removed": forget_missing(db, comic_ids=body.comic_ids)}
 
 
 # --- users -----------------------------------------------------------------------------------
 
 class UserEdit(BaseModel):
     library_ids: IdList | None = None  # omitted = keep, null = all, [] = none
+    library_ids_before: IdList | None = None  # what the dialog was opened with: 409 when it is another by now
     is_admin: bool | None = None
     password: str | None = None
     remove_keys: bool = False  # with ``password``: the keys of their reading apps and AI clients go too
@@ -1419,6 +1481,11 @@ def edit_user(user_id: PathId, body: UserEdit, request: Request, db: Session = D
     if changed:
         if target.is_admin:
             raise HTTPException(400, "Administrators have access to all libraries")
+        if "library_ids_before" in body.model_fields_set:
+            granted = db.scalars(select(LibraryGrant.library_id).where(LibraryGrant.user_id == target.id))
+            now = set(granted) if target.limited_libraries else None
+            if now != (None if body.library_ids_before is None else set(body.library_ids_before)):
+                raise HTTPException(409, CHANGED_ELSEWHERE)
         ids = set(body.library_ids or [])
         available = set(db.scalars(select(Library.id).where(Library.is_dump.is_(False))))
         if not ids <= available:
@@ -2495,12 +2562,21 @@ def stop_series_descriptions(db: Session = Depends(get_db), user: User = Depends
 # --- 0.64: series with mixed runs (services/mixed_runs.py) --------------------------------------------------------
 
 @router.get("/mixed-runs")
-def mixed_runs_list(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+def mixed_runs_list(series: Annotated[list[DbId] | None, Query(max_length=100)] = None, db: Session = Depends(get_db),
+                    user: User = Depends(require_admin)):
     """Library series of single issues that look like several runs (reasons, example files, the newest AI check and
-    its applied split, the start year fix). Database only, nothing is changed."""
+    its applied split, the start year fix); with ``series`` only those. Database only, nothing is changed."""
     from ..services import mixed_runs
 
-    return mixed_runs.listing(db)
+    return mixed_runs.listing(db, series)
+
+
+@router.get("/mixed-runs/waiting")
+def mixed_runs_waiting(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """The ids of the series an AI check still waits for: what the page asks while checks run."""
+    from ..services import mixed_runs
+
+    return mixed_runs.waiting(db)
 
 
 @router.post("/mixed-runs/fix-all")
@@ -2539,13 +2615,23 @@ class SeriesReportSkip(BaseModel):
 
 @router.get("/series-report")
 def series_report_view(db: Session = Depends(get_db), user=Depends(require_admin)):
-    """The stored report: groups to accept or skip, what the user decided before (information), the applied log."""
+    """The stored report: groups to accept or skip, what the user decided before (information)."""
     from ..services import series_report
 
     out = series_report.view(db)
     out["running"] = db.scalar(select(Job.id).where(Job.type == "series_report",
                                                     Job.status.in_(("queued", "running"))).limit(1)) is not None
     return out
+
+
+@router.get("/series-report/log")
+def series_report_log(before: Annotated[int, Query(ge=0, le=MAX_ID)] = 0, db: Session = Depends(get_db),
+                      user=Depends(require_admin)):
+    """The accepted groups, a portion at a time (``before``: the id of the last one shown): each can be taken back,
+    however old."""
+    from ..services import series_report
+
+    return series_report.log_page(db, before)
 
 
 class SeriesReportRun(BaseModel):

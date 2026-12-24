@@ -9,7 +9,8 @@ import { api, ApiError, serverText, UNAUTHORIZED_EVENT, type OpenRouterModel } f
 import OpenRouterModels from "../components/OpenRouterModels";
 import { PaletteTiles, ThemeSwitch } from "../components/PalettePicker";
 import { Snippet } from "../components/Snippet";
-import { useRun } from "../components/Toast";
+import Splash, { askAgain } from "../components/Splash";
+import { useRun, useToast } from "../components/Toast";
 import { LANGS, setLang, t, tn, useLang } from "../i18n";
 import { ChatGPTConnect, useChatGPTCallbackLink } from "./admin/AiProviders";
 import {
@@ -305,9 +306,10 @@ function PathNotes({ check, mounts, kind, readOnly }: { check: PathCheck; mounts
 export default function SetupWizard() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const toast = useToast();
   const [lang] = useLang();
   useChatGPTCallbackLink(); // the ChatGPT sign-in helper sends the browser back to /admin?chatgpt_callback=…
-  const { data: status, refetch: refetchStatus } = useQuery({ queryKey: ["setup-status"], queryFn: () => api.get<SetupStatus>("/setup/status") });
+  const { data: status, errorUpdateCount, refetch: refetchStatus } = useQuery({ queryKey: ["setup-status"], queryFn: () => api.get<SetupStatus>("/setup/status"), refetchInterval: askAgain });
   const [draft, setDraft] = useState<Draft | null>(null);
   // "Change" on the summary: which answer, and the screens there were (Next walks what it adds)
   const [busy, setBusy] = useState(false);
@@ -379,7 +381,7 @@ export default function SetupWizard() {
   const folder = folderOf(draft);
   const check = usePathCheck(folder.path, folder.root, admin && folder.screen, folder.mode);
 
-  if (!status || !draft) return <div className="splash">RealLibrary</div>;
+  if (!status || !draft) return <Splash failing={!status && errorUpdateCount > 0} again={refetchStatus} />;
   const set = (patch: Partial<Draft>) => setDraft((d) => (d ? withAnswer(d, patch) : d));
   // "Change" on the summary: which answer, and the screens there were (Next walks what it adds); kept in the draft
   const change = draft.change;
@@ -426,6 +428,7 @@ export default function SetupWizard() {
         setBusy(false);
         return;
       }
+      toast(t("The setup was already finished, with the answers another window sent first. Check them in Admin."), "error");
     }
     writeDraft(null);
     if (sampleErrors.length) setSamplesNote(sampleErrors);

@@ -5,8 +5,10 @@ import { useRef, useState } from "react";
 import { api, uploadFile, type BackupInfo } from "../../api";
 import { Confirm } from "../../components/Modal";
 import FoldedList from "../../components/FoldedList";
+import { LoadError } from "../../components/LoadError";
 import { useRun, useToast } from "../../components/Toast";
 import { t } from "../../i18n";
+import { follow } from "../../restoreWatch";
 import { bytes, dateTime } from "../../util";
 import { NumberSetting, reg, useSettings } from "../../components/SettingControls";
 
@@ -15,7 +17,11 @@ export default function Backups() {
   const toast = useToast();
   const run = useRun();
   const { settings: s, save } = useSettings();
-  const { data: backups } = useQuery({ queryKey: ["backups"], queryFn: () => api.get<BackupInfo[]>("/admin/backups"), refetchInterval: 5000 });
+  const { data: backups, error, refetch, isFetching } = useQuery({
+    queryKey: ["backups"],
+    queryFn: () => api.get<BackupInfo[]>("/admin/backups"),
+    refetchInterval: 5000,
+  });
   const [restoring, setRestoring] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [uploading, setUploading] = useState<number | null>(null);
@@ -28,9 +34,9 @@ export default function Backups() {
   };
   // restore/remove are called from Confirm, which reports a failure and keeps the dialog open
   const restore = async (name: string) => {
-    await api.post(`/admin/backups/${encodeURIComponent(name)}/restore`);
-    toast(t("Restoring the backup — you may need to sign in again afterwards."), "success");
-    setTimeout(() => window.location.reload(), 4000);
+    const { job_id } = await api.post<{ job_id: number }>(`/admin/backups/${encodeURIComponent(name)}/restore`);
+    follow({ id: job_id, state: "running" }); // components/RestoreNotice.tsx: the end of it, on whatever page
+    toast(t("Restoring the backup — you may need to sign in again afterwards."), "info");
   };
   const remove = async (name: string) => {
     await api.del(`/admin/backups/${encodeURIComponent(name)}`);
@@ -71,7 +77,12 @@ export default function Backups() {
             <NumberSetting {...reg("backup_keep")} hint={undefined} value={s.backup_keep} suffix={t("latest backups")} onSave={(v) => save({ backup_keep: v })} />
           </div>
         )}
-        <FoldedList id="backups" count={backups?.length ?? 0}>
+        {!backups ? (
+          error ? <LoadError error={error} onRetry={refetch} busy={isFetching} /> : <div className="page-loading" />
+        ) : !backups.length ? (
+          <p className="muted">{t("No backups yet.")}</p>
+        ) : (
+        <FoldedList id="backups" count={backups.length}>
           <div className="table-wrap mt">
             <table className="table">
               <thead>
@@ -83,7 +94,7 @@ export default function Backups() {
                 </tr>
               </thead>
               <tbody>
-                {backups?.map((b) => (
+                {backups.map((b) => (
                   <tr key={b.name}>
                     <td className="col-title">{b.name}
                       <div className="muted small">{b.verified ? t("Backup verified") : t("Verification pending")}</div>
@@ -108,17 +119,11 @@ export default function Backups() {
                     </td>
                   </tr>
                 ))}
-                {!backups?.length && (
-                  <tr>
-                    <td colSpan={4} className="muted">
-                      {t("No backups yet.")}
-                    </td>
-                  </tr>
-                )}
               </tbody>
             </table>
           </div>
         </FoldedList>
+        )}
       </section>
       {restoring && (
         <Confirm

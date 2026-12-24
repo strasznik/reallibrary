@@ -3,8 +3,8 @@ import type { QueryClient } from "@tanstack/react-query";
 /**
  * 0.36: what to refresh when background jobs finish. Before 0.36 every finished job refetched every query on the
  * screen (the Dump list, the admin diagnostics, ...); now only the queries the finished job types can change.
- * A job type missing here still refreshes everything (except the sign-in state), as before. The 15 s jobs poll
- * and each page's own interval stay as the safety net.
+ * A job type missing here still refreshes everything (except the sign-in state), as before. The jobs dock asks what
+ * ended (dockJobs.ts), also while other jobs go on; each page's own interval stays as the safety net.
  */
 
 // what the libraries show: lists, cards, the comic and series pages, Home, sidebar counts
@@ -171,27 +171,40 @@ export function refreshLikeJob(qc: QueryClient, jobType: string): void {
 }
 
 const DEBOUNCE_MS = 500;
+/** while more jobs are to come: this long from one refresh to the next, so that a queue of hundreds of short jobs does
+ *  not load the page's lists again for each */
+const SPACING_MS = 15_000;
 let pending = new Set<string>();
 let everything = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
+let due = 0; // when the timer fires
+let last = -Infinity; // the refresh before
 
-/** Refreshes what the finished jobs can have changed. Calls within DEBOUNCE_MS are joined into one refresh. */
-export function refreshAfterJobs(qc: QueryClient, types: Iterable<string>): void {
+/** Refreshes what the finished jobs can have changed: at once, the calls within DEBOUNCE_MS joined into one refresh.
+ *  `more`: other jobs still run; then the first one's refresh goes out at once and those after it are gathered. */
+export function refreshAfterJobs(qc: QueryClient, types: Iterable<string>, more = false): void {
   const keys = queriesFor(types);
   if (keys === null) everything = true;
   else keys.forEach((k) => pending.add(k));
-  if (timer !== null) return;
+  const now = Date.now();
+  const at = now + (more ? Math.min(SPACING_MS, Math.max(DEBOUNCE_MS, last + SPACING_MS - now)) : DEBOUNCE_MS);
+  if (timer !== null) {
+    if (due <= at) return;
+    clearTimeout(timer);
+  }
+  due = at;
   timer = setTimeout(() => {
     const roots = pending;
     const all = everything;
     pending = new Set();
     everything = false;
     timer = null;
+    last = Date.now();
     qc.invalidateQueries({
       predicate: (q) => {
         const root = String(q.queryKey[0]);
         return root !== "auth" && (all || roots.has(root));
       },
     });
-  }, DEBOUNCE_MS);
+  }, at - now);
 }

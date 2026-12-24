@@ -48,7 +48,6 @@ export interface Overview {
   at: string | null;
   scanning: boolean;
   writing: boolean;
-  runs: CorrectionRun[];
 }
 
 /** The page of the corrected item. */

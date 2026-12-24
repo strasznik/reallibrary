@@ -123,6 +123,10 @@ See [Test guide](testing.md).
   the trash folder") starts open (`defaultOpen`): that click was the opening; it can still be folded. Content views
   (library grids, series pages, Dump cards, search results, Home rows, the log viewer) are not folded: they are the
   page's content, not a list to review.
+- **What an admin tool can undo or change is counted, never cut off in silence:** a log of what was applied answers
+  `{total, items}`, takes `before` (an id) and is shown with `components/useLog.tsx` ("Show older"), so every run can
+  be undone; a button that acts on many files says the number the server will act on and is loaded with that number
+  alone, the list when it is opened (`/api/admin/convertible/count`, the `total` of `/api/admin/missing`).
 
 ## Contributing data
 

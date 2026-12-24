@@ -8,8 +8,12 @@ Never hold a database transaction or the file lock while waiting for admission. 
 
 ## Jobs, lanes and locks
 
-Background work runs in-process as jobs (`backend/app/jobs.py`), shown in the jobs dock (`components/JobsDock.tsx`,
-the only jobs poller). Job progress lives in memory (`jobs._live`); never write to the DB from a progress callback
+Background work runs in-process as jobs (`backend/app/jobs.py`), shown in the jobs dock (`components/JobsDock.tsx`).
+It asks `GET /api/jobs/dock` every 2 s while something runs, on every open page, so the answer stays small however long
+the queue is: the running jobs, the next few waiting ones, the count of the others, and what ended since the answer
+before. The open page is refreshed for each job that ended, only what its type can have changed (`jobRefresh.ts`), also
+while others go on; many short jobs are gathered. A page that needs to know of certain jobs asks for their types
+(`/api/jobs/active?type=`). Job progress lives in memory (`jobs._live`); never write to the DB from a progress callback
 while the handler's session holds a write transaction.
 
 - **Lanes.** One *main* worker on purpose (sequential disk access, one writing job). Beside it: the *fast* lane

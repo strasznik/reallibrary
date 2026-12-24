@@ -389,8 +389,10 @@ def write_sidecars(db: Session, comics) -> None:
     write(db, comics)
 
 
-def merges(db: Session, limit: int = 30) -> list[dict]:
-    rows = db.scalars(select(TagMerge).order_by(TagMerge.id.desc()).limit(limit))
+def merges(db: Session, before: int | None = None, limit: int = 30) -> list[dict]:
+    """The merges made, newest first; with ``before`` (the id of the last one shown) those older than it."""
+    query = select(TagMerge).order_by(TagMerge.id.desc()).limit(limit)
+    rows = db.scalars(query.where(TagMerge.id < before) if before else query)
     return [{"id": m.id, "target": m.target, "members": json.loads(m.members_json), "comics": m.comics,
              "by": m.by, "created_at": m.created_at.isoformat() if m.created_at else None,
              "undone_at": m.undone_at.isoformat() if m.undone_at else None} for m in rows]

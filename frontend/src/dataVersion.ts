@@ -1,6 +1,6 @@
 // 1.7: the library's data changed by something other than this page: an AI client's write through the MCP endpoint
 // (backend services/data_version.py). Every /api/ answer carries the header X-Data-Version; the jobs dock polls
-// /api/jobs/active every 15 s on every page, so an open tab sees a new value within seconds and refreshes what such a
+// /api/jobs/dock every 15 s on every page, so an open tab sees a new value within seconds and refreshes what such a
 // write can change: items, series, tags, Home, the read-later queue, favourites, shelves and reading state. The first
 // value a tab sees is only remembered. Pure (no React), checked by scripts/test-data-version.mjs.
 import type { QueryClient } from "@tanstack/react-query";

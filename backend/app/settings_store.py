@@ -1,5 +1,6 @@
 """Runtime settings persisted in the database (editable in the admin panel)."""
 
+import hashlib
 import json
 import secrets
 from contextlib import contextmanager
@@ -349,6 +350,24 @@ def public_defaults() -> dict[str, Any]:
     out = {k: defaults[k] for k in PUBLIC_KEYS if k not in SECRET_DEFAULTS}
     out["web_search_external"] = web_search_external.public(defaults["web_search_external"])
     return out
+
+
+# settings that are a list or an object: the panel saves them whole, so a tab that loaded an older one would take back
+# what was added since (``stamps``)
+WHOLE_KEYS = tuple(k for k in PUBLIC_KEYS if isinstance(_defaults()[k], (list, dict)))
+_TEST_RESULT = ("web_search_ok", "web_search_checked_at", "web_search_error")
+
+
+def stamps(db: Session) -> dict[str, str]:
+    """Every WHOLE_KEYS setting -> a fingerprint of its value. The panel sends back the one of the value it edited; a
+    save with another one is refused (api/admin.py ``save_settings``). Made of what the panel sees: no key goes in, and
+    neither does the result of an AI provider's web search test, which no save writes."""
+    from .services import web_search_external
+
+    values = {k: get_setting(db, k) for k in WHOLE_KEYS}
+    values["ai_providers"] = [{k: v for k, v in p.items() if k not in _TEST_RESULT} for p in public_ai_providers(db)]
+    values["web_search_external"] = web_search_external.public(values["web_search_external"])
+    return {k: hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest()[:16] for k, v in values.items()}
 
 
 BOOK_SOURCES = ("filename_ai", "filename")  # = ai_fill.BOOK_SOURCES

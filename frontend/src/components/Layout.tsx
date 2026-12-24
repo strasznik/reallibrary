@@ -27,15 +27,15 @@ import {
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import ChunkErrorBoundary from "./ChunkErrorBoundary";
-import { api, type AuthStatus, type Badges, type Job, type Library } from "../api";
+import { api, type AuthStatus, type Badges, type Library } from "../api";
 import { PageLoading, useUser } from "../App";
 import { useLang } from "../i18n";
 import { useTheme, type ThemeChoice } from "../theme";
 import { cx } from "../util";
-import { refreshAfterJobs } from "../jobRefresh";
 import { DATA_CHANGED_EVENT, refreshAfterDataChange } from "../dataVersion";
 import AppFooter from "./AppFooter";
 import JobsDock from "./JobsDock";
+import RestoreNotice from "./RestoreNotice";
 import ServiceAlerts from "./ServiceAlerts";
 import LibraryIcon from "./LibraryIcon";
 import { TopProgress } from "./Progress";
@@ -117,11 +117,6 @@ export default function Layout() {
     enabled: user.is_admin,
     refetchInterval: 60_000,
   });
-  const { data: activeJobs } = useQuery({
-    queryKey: ["jobs-active"],
-    queryFn: () => api.get<Job[]>("/jobs/active"),
-    // no interval here: JobsDock polls this same query, a second timer would only double the requests
-  });
 
   // 1.7: an AI client changed items, tags, lists or reading state (MCP): refresh what it can have changed
   useEffect(() => {
@@ -129,18 +124,6 @@ export default function Layout() {
     window.addEventListener(DATA_CHANGED_EVENT, onChange);
     return () => window.removeEventListener(DATA_CHANGED_EVENT, onChange);
   }, [qc]);
-
-  // When background work finishes, refresh what the user is looking at: 0.36, only what the job types that ran
-  // can have changed (jobRefresh.ts), not every query on the screen
-  const ranTypes = useRef(new Set<string>());
-  useEffect(() => {
-    const busy = (activeJobs?.length ?? 0) > 0;
-    (activeJobs ?? []).forEach((j) => ranTypes.current.add(j.type));
-    if (!busy && ranTypes.current.size > 0) {
-      refreshAfterJobs(qc, ranTypes.current);
-      ranTypes.current = new Set();
-    }
-  }, [activeJobs, qc]);
 
   const logout = async () => {
     if (!(await run(() => api.post("/auth/logout")))) return;
@@ -291,6 +274,7 @@ export default function Layout() {
 
       <main className="content">
         <TopProgress />
+        <RestoreNotice />
         <ReaderCacheNotice />
         <ThumbsNotice />
         <UpdatesNotice />

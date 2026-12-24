@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { api, type Settings, type SystemInfo } from "../../api";
 import { Confirm } from "../../components/Modal";
-import { ChoiceSetting, Fold, Hint, ListSetting, NumberSetting, reg, Toggle, useSettings, type SaveSettings } from "../../components/SettingControls";
+import { ChoiceSetting, Fold, Hint, ListSetting, NumberSetting, reg, SavedInput, Toggle, useSettings, type SaveSettings } from "../../components/SettingControls";
 import { useRun, useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import { entry } from "../../settingsRegistry";
@@ -126,7 +126,7 @@ function Trash({ s, save }: { s: Settings; save: SaveSettings }) {
       <NumberSetting {...reg("trash_retention_days")} value={s.trash_retention_days} suffix={t("days")} onSave={(v) => save({ trash_retention_days: v })} />
       <label className="toggle-row" id={path.id}>
         <div className="strong">{path.label}</div>
-        <input className="num-input path-input" defaultValue={s.trash_path} onBlur={(e) => e.target.value !== s.trash_path && save({ trash_path: e.target.value })} />
+        <SavedInput className="num-input path-input" value={s.trash_path} onSave={(trash_path) => save({ trash_path })} />
       </label>
     </section>
   );

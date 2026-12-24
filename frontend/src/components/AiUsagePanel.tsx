@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, Save, Search } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
+import { decimalNumber } from "../decimalField";
 import { locale, t } from "../i18n";
 import { dateTime } from "../util";
 import { AI_KIND_LABELS } from "./AiProviderChooser";
@@ -213,6 +214,8 @@ function describe(price: Price | null): string {
   return parts.join(" · ");
 }
 
+const PRICE_FIELDS = ["input", "output", "cached_input", "per_search"] as const;
+
 function PriceRow({ p, currencies, onSaved }: { p: ProviderPrice; currencies: string[]; onSaved: (providers: ProviderPrice[]) => void }) {
   const run = useRun();
   const [mode, setMode] = useState<"" | "manual" | "azure">("");
@@ -228,16 +231,11 @@ function PriceRow({ p, currencies, onSaved }: { p: ProviderPrice; currencies: st
   const [options, setOptions] = useState<AzureOption[] | null>(null);
   const [group, setGroup] = useState(cur.meter_group ?? "");
   const [busy, setBusy] = useState(false);
-  const toNum = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
+  const prices = Object.fromEntries(PRICE_FIELDS.map((k) => [k, decimalNumber(form[k])]));
+  const wrong = PRICE_FIELDS.some((k) => prices[k] === undefined);
   const saveManual = () =>
     run(async () => {
-      const r = await api.put<{ providers: ProviderPrice[] }>(`/admin/ai/prices/${encodeURIComponent(p.provider_id)}`, {
-        currency: form.currency,
-        input: toNum(form.input),
-        output: toNum(form.output),
-        cached_input: toNum(form.cached_input),
-        per_search: toNum(form.per_search),
-      });
+      const r = await api.put<{ providers: ProviderPrice[] }>(`/admin/ai/prices/${encodeURIComponent(p.provider_id)}`, { currency: form.currency, ...prices });
       onSaved(r.providers);
       setMode("");
     }, t("Saved"));
@@ -292,18 +290,22 @@ function PriceRow({ p, currencies, onSaved }: { p: ProviderPrice; currencies: st
               ))}
             </select>
           </label>
-          {(["input", "output", "cached_input", "per_search"] as const).map((k) => (
+          {PRICE_FIELDS.map((k) => (
             <label className="field" key={k}>
               <span>
                 {k === "input" ? t("Input / 1M") : k === "output" ? t("Output / 1M") : k === "cached_input" ? t("Cached input / 1M") : t("Per web search")}
               </span>
-              <input className="num-input" inputMode="decimal" value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+              <input className="num-input" inputMode="decimal" value={form[k]} aria-invalid={prices[k] === undefined} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
             </label>
           ))}
-          <button className="btn btn-small btn-primary" onClick={saveManual}>
+          <button className="btn btn-small btn-primary" disabled={wrong} onClick={saveManual}>
             <Save size={14} /> {t("Save")}
           </button>
-          <span className="muted small">{t("Leave input and output empty to remove the price.")}</span>
+          {wrong ? (
+            <span className="warn-text small" role="status">{t("A price is a number, for example 2.50.")}</span>
+          ) : (
+            <span className="muted small">{t("Leave input and output empty to remove the price.")}</span>
+          )}
         </div>
       )}
       {mode === "azure" && (

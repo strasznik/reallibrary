@@ -6,6 +6,7 @@ import { useUser } from "../App";
 import { canExtend, minutesLeft, type PauseStatus } from "../backgroundPause";
 import { t } from "../i18n";
 import { jobMessage } from "../jobMessages";
+import { activeCount, DOCK_KEY, NONE_YET, settled, started, step, type DockJobs } from "../dockJobs";
 import { refreshAfterJobs } from "../jobRefresh";
 import { cx } from "../util";
 import { ProgressBar } from "./Progress";
@@ -19,12 +20,14 @@ const PHONE = "(max-width: 640px)";
 /** Floating panel with a progress bar for every background job, on every page. */
 export default function JobsDock() {
   const qc = useQueryClient();
-  const { data: active, refetch } = useQuery({
-    queryKey: ["jobs-active"],
-    queryFn: () => api.get<Job[]>("/jobs/active"),
-    // the only poller for active jobs (Layout shares this query): 2 s while something runs, 15 s idle
-    refetchInterval: (q) => ((q.state.data?.length ?? 0) > 0 ? 2000 : 15000),
+  const { data: dockJobs, refetch } = useQuery({
+    queryKey: DOCK_KEY,
+    queryFn: () => api.get<DockJobs>(`/jobs/dock?since=${qc.getQueryData<DockJobs>(DOCK_KEY)?.now ?? 0}`),
+    // on every page: 2 s while something runs, 15 s idle
+    refetchInterval: (q) => (activeCount(q.state.data) > 0 ? 2000 : 15000),
   });
+  const active = dockJobs && [...dockJobs.running, ...dockJobs.waiting];
+  const count = activeCount(dockJobs);
   // 0.51: "Pause background work" (the user's own jobs and the fast lane keep running); shown while it lasts, also
   // with no job in the list
   const user = useUser();
@@ -44,46 +47,53 @@ export default function JobsDock() {
   // a phone: starts folded to its one-line head (with the running job's bar), a tap opens the list
   const [collapsed, setCollapsed] = useState(() => window.matchMedia?.(PHONE).matches ?? false);
   const [retrying, setRetrying] = useState<Job | null>(null);
-  const seen = useRef(new Set<number>());
+  const followed = useRef(NONE_YET);
 
+  const showEnded = useCallback((job: Job) => {
+    setFinished((f) => [job, ...f.filter((x) => x.id !== job.id)].slice(0, 4));
+    // a failed or stopped job's message (why) stays longer
+    setTimeout(() => setFinished((f) => f.filter((x) => x.id !== job.id)), job.status === "done" ? 6000 : 15000);
+  }, []);
   // the finished job, null while it still runs, "gone" when it was cleaned up already
   const showResult = useCallback(async (id: number): Promise<Job | null | "gone"> => {
     try {
       const job = await api.get<Job>(`/jobs/${id}`);
       if (job.status !== "done" && job.status !== "failed" && job.status !== "stopped") return null;
-      setFinished((f) => [job, ...f.filter((x) => x.id !== id)].slice(0, 4));
-      // a failed or stopped job's message (why) stays longer
-      setTimeout(() => setFinished((f) => f.filter((x) => x.id !== id)), job.status === "done" ? 6000 : 15000);
+      showEnded(job);
       return job;
     } catch {
       return "gone"; // job cleaned up
     }
-  }, []);
+  }, [showEnded]);
 
   // a job started from the UI is always shown — as progress, or (if it was quick) as its result
   useEffect(() => {
     const onStart = (e: Event) => {
       const id = (e as CustomEvent<number>).detail;
-      seen.current.add(id);
+      followed.current = started(followed.current, id);
       setTimeout(async () => {
+        if (followed.current.handled.has(id)) return; // the poll was quicker
         const job = await showResult(id);
-        if (job === null) refetch();
-        // finished before the active list ever showed it, so Layout's "jobs ended" refresh never fires:
-        // refresh here what this job can have changed (0.36; an unknown job: everything, as before)
-        else refreshAfterJobs(qc, job === "gone" ? ["?"] : [job.type]);
+        if (job === null) return void qc.invalidateQueries({ queryKey: ["jobs-active"] }); // here and on the page
+        // finished already: refresh here what this job can have changed, not at the next poll (an unknown job:
+        // everything)
+        followed.current = settled(followed.current, id);
+        refreshAfterJobs(qc, job === "gone" ? ["?"] : [job.type]);
       }, 400);
     };
     window.addEventListener(JOB_STARTED_EVENT, onStart);
     return () => window.removeEventListener(JOB_STARTED_EVENT, onStart);
-  }, [refetch, showResult, qc]);
+  }, [showResult, qc]);
 
-  // jobs that disappear from the active list: show their result for a few seconds
+  // jobs that ended: their result for a few seconds, and what the user is looking at is refreshed, only what these
+  // types can have changed (jobRefresh.ts), also while other jobs go on
   useEffect(() => {
-    const ids = new Set((active ?? []).map((j) => j.id));
-    const gone = [...seen.current].filter((id) => !ids.has(id));
-    seen.current = ids;
-    gone.forEach((id) => showResult(id));
-  }, [active, showResult]);
+    if (!dockJobs) return;
+    const { followed: now, show, refresh } = step(followed.current, dockJobs);
+    followed.current = now;
+    [...show].reverse().forEach(showEnded);
+    if (refresh) refreshAfterJobs(qc, refresh, now.busy);
+  }, [dockJobs, qc, showEnded]);
 
   const jobs = [...(active ?? []), ...finished];
   const paused = !!pause?.paused;
@@ -111,7 +121,8 @@ export default function JobsDock() {
     };
   }, [shown]);
 
-  const running = active?.find((j) => j.status === "running");
+  const running = dockJobs?.running[0];
+  const more = count - (active?.length ?? 0);
   const now = useNow(!!shown && (!!active?.length || paused));  // 0.39: the timers tick in the browser, no extra polling
   if (!shown) return null;
   const left = minutesLeft(pause, pauseAt, now);
@@ -139,7 +150,7 @@ export default function JobsDock() {
     <div ref={dock} className={cx("jobs-dock", collapsed && "collapsed")} role="status" aria-live="polite">
       <button className="jobs-dock-head" onClick={() => setCollapsed(!collapsed)}>
         <span className="grow">
-          {active?.length ? t("Working: {n} job(s)", { n: active.length }) : paused ? t("Background work paused") : t("Done")}
+          {count ? t("Working: {n} job(s)", { n: count }) : paused ? t("Background work paused") : t("Done")}
         </span>
         {collapsed ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
       </button>
@@ -181,6 +192,7 @@ export default function JobsDock() {
               </li>
             );
           })}
+          {more > 0 && <li className="small muted">{t("and {n} more waiting", { n: more })}</li>}
         </ul>
         {user.is_admin && !paused && !!active?.length && (
           <button

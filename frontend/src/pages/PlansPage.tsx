@@ -27,6 +27,14 @@ import WebSources from "../components/WebSources";
 const universeLink = (u: { universe: string; kind: string }) =>
   `/plans/universe?${new URLSearchParams({ name: u.universe, kind: u.kind })}`;
 
+/** The AI's work on plans, running and waiting: the buttons that would start it again say so meanwhile. */
+const usePlanJobs = () =>
+  useQuery({
+    queryKey: ["jobs-active", "plans"],
+    queryFn: () => api.get<Job[]>("/jobs/active?type=reading_plan&type=reading_plan_recalc"),
+    refetchInterval: (q) => (q.state.data?.length ? 2000 : 15000),
+  }).data;
+
 /** Reading plans: every universe of the comic and manga libraries; the AI proposes what to read in which order. */
 export default function PlansPage() {
   const { data, isLoading } = useQuery({ queryKey: ["plan-universes"], queryFn: () => api.get<PlanUniverse[]>("/plans/universes") });
@@ -502,8 +510,8 @@ export function UniversePlans() {
     queryKey: ["plans", universe, kind],
     queryFn: () => api.get<ReadingPlanBrief[]>(`/plans?${qs}`),
   });
-  // the shared active-jobs query (JobsDock polls it): is the AI working on this universe right now?
-  const { data: active } = useQuery({ queryKey: ["jobs-active"], queryFn: () => api.get<Job[]>("/jobs/active") });
+  // is the AI working on this universe right now?
+  const active = usePlanJobs();
   const working = (active ?? []).some((j) => j.type === "reading_plan" && (j.message === universe || j.status === "queued"));
   const recalculating = (active ?? []).some((j) => j.type === "reading_plan_recalc");
   const [confirmAll, setConfirmAll] = useState(false);
@@ -611,7 +619,7 @@ export function PlanView() {
   const run = useRun();
   const toast = useToast();
   const pickAi = useAiProvider();
-  const { data: active } = useQuery({ queryKey: ["jobs-active"], queryFn: () => api.get<Job[]>("/jobs/active") });
+  const active = usePlanJobs();
   // the plan is declared before the check that reads it: reading it earlier threw while a recalculation ran
   const { data: plan, isLoading, error } = useQuery({
     queryKey: ["plan", id],
