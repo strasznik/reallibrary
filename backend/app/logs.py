@@ -18,8 +18,9 @@ _installed = False
 
 
 # secrets that travel in URLs: the ComicVine key (query string of every ComicVine request) and OPDS keys in the
-# key-in-URL mount (/opds/key/<key>/...); logs are shown in Diagnostics, downloaded and attached to bug reports
-_SECRETS = (re.compile(r"(api_key=)[^&\s\"']+", re.IGNORECASE), re.compile(r"(/opds/key/)[^/\s\"'?]+"),
+# key-in-URL mount (/opds/key/<key>/..., and "/odps/", a spelling the app accepts); logs are shown in Diagnostics,
+# downloaded and attached to bug reports
+_SECRETS = (re.compile(r"(api_key=)[^&\s\"']+", re.IGNORECASE), re.compile(r"(/o(?:pds|dps)/key/)[^/\s\"'?]+"),
             re.compile(r"([?&]key=)[^&\s\"']+"),  # device keys in an address (/api/now-reading?key=, /opds?key=)
             re.compile(r"(/api/listen/)[^/\s\"'?]+"),  # 0.74: signed audiobook stream addresses (30 days)
             re.compile(r"(/api/(?:watch|vfile)/)[^/\s\"'?]+"),  # the video courses' signed addresses

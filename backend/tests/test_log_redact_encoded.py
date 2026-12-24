@@ -11,6 +11,11 @@ def test_an_encoded_slash_does_not_hide_an_opds_key():
     assert "abcdefsecret123" not in out and "/opds/key/***/catalog" in out
 
 
+def test_the_other_spelling_of_the_opds_address_is_masked_too():
+    for target in ("/odps/key/abcdefsecret123/", "/odps%2Fkey/abcdefsecret123/recent", "/od%70s/key/abcdefsecret123"):
+        assert "abcdefsecret123" not in redact(f'GET {target} HTTP/1.1" 301'), target
+
+
 def test_encoded_letters_do_not_hide_signed_addresses():
     for target, secret in (("/api/listen%2Ftok3nsecret/1/0/a.mp3", "tok3nsecret"),
                            ("/op%64s/key/k3ysecret/", "k3ysecret"),
