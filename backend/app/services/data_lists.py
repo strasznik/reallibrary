@@ -40,7 +40,8 @@ class Spec:
     case: str = "keep"  # how entries compare and are stored: "lower", "upper" or "keep" (case-insensitive)
     # "words" (a list of strings), "source" (source_tags), "publishers" (publisher_aliases), "sections" (named lists
     # of strings: non_publishers), "universes" (universe_tags: services/universe_tags.py), "magazines"
-    # (magazine_titles: titles with a flag, codes, publishers)
+    # (magazine_titles: titles with a flag, codes, publishers), "magazine_words" (the words of cover dates and issue
+    # numbers per language)
     shape: str = "words"
 
 
@@ -66,6 +67,9 @@ SPECS: dict[str, Spec] = {
     "collection_lines": Spec("collection_lines.json", None, "lower"),
     # periodicals (services/magazines.py); an overlay title is always a magazine, whatever follows it
     "magazine_titles": Spec("magazine_titles.json", "extra_magazine_titles", "keep", "magazines"),
+    # month names, seasons, "nr", "Heft", "Sonderheft": what a magazine's file name is read by, in every language of
+    # the list (no overlay: a language is worth a pull request)
+    "magazine_words": Spec("magazine_words.json", None, "lower", "magazine_words"),
 }
 OVERLAY_KEYS = tuple(dict.fromkeys(s.overlay for s in SPECS.values() if s.overlay))
 SOURCE_KEYS = ("groups", "patterns", "sites", "editions")
@@ -118,6 +122,8 @@ def _parse(spec: Spec, data) -> object:
         return _publishers(spec, data.get("publishers"))
     if spec.shape == "magazines":
         return _magazines(spec, data)
+    if spec.shape == "magazine_words":
+        return _magazine_words(spec, data)
     if spec.shape == "universes":
         from .universe_tags import ListError, parse
 
@@ -179,6 +185,48 @@ def _magazines(spec: Spec, data: dict) -> MagazineTable:
             raise _problem(spec, f"code {code!r} must be 2 to 4 lower-case letters and name one of the titles")
     return MagazineTable(tuple((n, bool(item.get("specials"))) for n, item in zip(names, items)), dict(codes),
                          _strings(spec, data.get("publishers"), "publishers"))
+
+
+@dataclass(frozen=True)
+class MagazineWords:
+    """The words of every language together, as written in the file (``magazines`` folds them)."""
+    months: dict[str, int]  # a form of a month's name -> 1 to 12
+    seasons: tuple[str, ...]
+    numbers: tuple[str, ...]  # before an issue number
+    weekdays: tuple[str, ...]
+    specials: tuple[str, ...]  # phrases that make a special anywhere in a name
+    extras: tuple[str, ...]  # phrases that do so straight after the title or as the last words
+    periodical: tuple[str, ...]
+
+
+def _magazine_words(spec: Spec, data: dict) -> MagazineWords:
+    """The words of cover dates and issue numbers, one block per language. Checked: the fields, twelve months, one word
+    per month whatever the language."""
+    languages = data.get("languages")
+    if not isinstance(languages, dict) or not languages:
+        raise _problem(spec, "'languages' must be an object (language code: its words)")
+    months: dict[str, int] = {}
+    words: dict[str, dict[str, None]] = {k: {} for k in ("seasons", "numbers", "weekdays", "periodical")}
+    phrases: dict[str, dict[str, None]] = {k: {} for k in ("specials", "extras")}
+    for code, block in languages.items():
+        if not re.fullmatch(r"[a-z]{2}", code) or not isinstance(block, dict) \
+                or set(block) - {"months", *words, *phrases}:
+            raise _problem(spec, f"language {code!r} needs a two-letter code and only the fields that '_about' explains")
+        names = block.get("months")
+        if not isinstance(names, list) or len(names) != 12 or not all(isinstance(n, str) and n.split() for n in names):
+            raise _problem(spec, f"{code}: 'months' must be twelve texts, January to December")
+        for number, forms in enumerate(names, 1):
+            for form in forms.lower().split():
+                if months.setdefault(form, number) != number:
+                    raise _problem(spec, f"{code}: {form!r} is already month {months[form]}")
+        for key, out in words.items():
+            text = block.get(key, "")
+            if not isinstance(text, str):
+                raise _problem(spec, f"{code}: '{key}' must be one text of words")
+            out.update(dict.fromkeys(text.lower().split()))
+        for key, out in phrases.items():
+            out.update(dict.fromkeys(_strings(spec, block.get(key, []), f"{code}.{key}")))
+    return MagazineWords(months, **{k: tuple(v) for k, v in (words | phrases).items()})
 
 
 def _unique_keys(spec: Spec, values) -> tuple[str, ...]:
