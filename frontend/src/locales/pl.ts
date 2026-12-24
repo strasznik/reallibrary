@@ -6280,6 +6280,8 @@ export const pl: Record<string, string> = {
   "Saving the page…": "Zapisywanie strony…",
   "Still saving. You can close this window: the server goes on, and the article shows up in the library.": "Zapisywanie jeszcze trwa. Możesz zamknąć to okno: serwer zapisuje dalej, a artykuł pojawi się w bibliotece.",
   "The page was not saved": "Strona nie została zapisana",
+  "Delete this highlight?": "Usunąć to zakreślenie?",
+  "It is deleted from the library for good. What is on your e-reader stays: importing its file again brings the highlight back.": "Zostanie trwale usunięte z biblioteki. To, co jest na czytniku, zostaje: ponowny import jego pliku przywróci zakreślenie.",
   "Address of a web page (https://…)": "Adres strony internetowej (https://…)",
   "Address of a web page to save": "Adres strony internetowej do zapisania",
   "Fetching pages is switched off (Admin → Libraries → Articles and YouTube)": "Pobieranie stron jest wyłączone (Admin → Biblioteki → Artykuły i YouTube)",
