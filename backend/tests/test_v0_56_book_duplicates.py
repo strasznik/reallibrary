@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import delete, func, select, update
 
 from app.db import session_scope
-from app.models import Comic, DuplicateGroup, DuplicateMember, Library
+from app.models import Comic, DuplicateGroup, DuplicateMember, Library, Series
 from app.services import book_duplicates, duplicates
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 
@@ -108,6 +108,31 @@ def test_detect_creates_the_groups_and_formats_of_a_book_stay_out(shelf):
                                                          DuplicateGroup.status == "pending")).all()
         mine = [sorted(m.comic_id for m in g.members) for g in groups if a.id in {m.comic_id for m in g.members}]
         assert mine == [sorted([a.id, b.id])]
+
+
+def test_another_file_type_of_a_book_is_no_same_issue(shelf):
+    """Number 7 of a cycle as EPUB, MOBI, AZW3 and PDF: formats of one book, whatever their ISBNs and sizes say. Two
+    EPUBs of it are copies, and a pending group an older rule made of all of them gives way to theirs."""
+    with session_scope() as db:
+        series = Series(library_id=db.scalar(select(Library.id).where(Library.kind == "book",
+                                                                      Library.is_dump.is_(False))),
+                        key=f"zzformats@{uuid.uuid4().hex}", name="Zz Formats")
+        db.add(series)
+        db.flush()
+        made = {ext: shelf(db, f"Zz Formats 7 {n}", ext=ext, title="Zz Seventh", number="7", number_value=7.0,
+                           series_id=series.id, language="en", file_size=1000 + 900 * n,
+                           isbn=f"97800000{n}0019", page_count=1)
+                for n, ext in enumerate((".epub", ".mobi", ".azw3", ".pdf"))}
+        ids = sorted(c.id for c in made.values())
+        assert [len(s) for s in duplicates.same_book_sets(list(made.values()))] == [1, 1, 1, 1]
+        second = shelf(db, "Zz Formats 7 b", title="Zz Seventh", number="7", number_value=7.0, series_id=series.id,
+                       language="en", isbn="9780000040019", page_count=12)
+        pending = _group(db, "same_issue", [*made.values(), second])
+        duplicates.detect(db)
+        assert db.get(DuplicateGroup, pending.id).status == "resolved"
+        groups = [sorted(m.comic_id for m in g.members) for g in db.scalars(
+            select(DuplicateGroup).where(DuplicateGroup.status == "pending", DuplicateGroup.reason == "same_issue"))]
+        assert [g for g in groups if set(g) & {*ids, second.id}] == [[made[".epub"].id, second.id]]
 
 
 def _group(db, reason, comics) -> DuplicateGroup:

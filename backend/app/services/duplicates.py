@@ -5,7 +5,8 @@
 * same_pages     — the same page images, other metadata (``Comic.content_hash``,
                    services/hashes.py: one copy got a ComicInfo.xml written into it,
                    was converted to CBZ, or was retagged by another tool); database only
-* same_issue     — same series + format + number (+ ComicVine issue / year)
+* same_issue     — same series + format + number (+ ComicVine issue / year), one file type (an EPUB and a MOBI of one
+                   title are two formats of a book, ``copies``)
 * similar_cover  — near-identical cover (dHash) and page count in one series
 * book_isbn / book_title / book_edition — 0.56: books (services/book_duplicates.py): the same ISBN, the same title
                    and author, or other editions of one title (shown, never ticked)
@@ -40,10 +41,8 @@ def _pages_alike(a: Comic, b: Comic) -> bool:
     (``book_duplicates.family``): another format of the book is no copy of it."""
     from . import book_pages
 
-    from .book_duplicates import family
-
     ka, kb = book_pages.comparable_pages(a), book_pages.comparable_pages(b)
-    if (book_pages.is_reflowable(a) or book_pages.is_reflowable(b)) and family(a) != family(b):
+    if _other_format(a, b):
         return False  # an EPUB next to a MOBI or a PDF: two formats of a book, never two copies
     if ka and kb:
         if ka[0] != kb[0]:
@@ -192,13 +191,18 @@ def _one_book(db: Session, comics: list[Comic]):
     return one_book_checker(db, comics)
 
 
+def _still_copies(reason: str, comics: list[Comic]) -> bool:
+    """Whether the rule that made a pending group still joins all its files. When it joins only some of them, this
+    detection has made the smaller group already."""
+    return reason != "same_issue" or len(same_book_sets(comics)) == 1
+
+
 def _auto_close(db: Session) -> None:
-    """Pending groups that no longer have 2+ files are closed automatically; 0.66: so is a pending "same issue"
-    group whose files are all different books (``same_book``: made before 0.66, or the titles were fixed since)."""
+    """Pending groups that no longer have 2+ files are closed automatically; so is a group whose files are no copies
+    of each other any more (``_still_copies``: made by an older rule, or the titles were fixed since)."""
     for group in db.scalars(select(DuplicateGroup).where(DuplicateGroup.status == "pending")):
         alive = [m for m in group.members if m.comic is not None and not m.comic.missing]
-        if len(alive) < 2 or (group.reason == "same_issue"
-                              and all(len(s) < 2 for s in same_book_sets([m.comic for m in alive]))):
+        if len(alive) < 2 or not _still_copies(group.reason, [m.comic for m in alive]):
             group.status = "resolved"
             group.resolved_at = utcnow()
 
@@ -253,9 +257,23 @@ def same_book(a: Comic, b: Comic) -> bool:
     return True
 
 
+def _other_format(a: Comic, b: Comic) -> bool:
+    """An e-book next to another file type of the same title (an EPUB beside the MOBI or the PDF): two formats of one
+    book, which belong together (``book_files``) and never replace each other."""
+    from . import book_pages
+    from .book_duplicates import family
+
+    return (book_pages.is_reflowable(a) or book_pages.is_reflowable(b)) and family(a) != family(b)
+
+
+def copies(a: Comic, b: Comic) -> bool:
+    """One file of the two is enough: the same book (``same_book``) in the same format."""
+    return not _other_format(a, b) and same_book(a, b)
+
+
 def same_book_sets(members: list[Comic]) -> list[list[Comic]]:
     """``members`` (one series, format, number, ...) split into the sets of copies of one book: files linked by
-    ``same_book``, directly or through another copy."""
+    ``copies``, directly or through another copy."""
     parent = list(range(len(members)))
 
     def root(i: int) -> int:
@@ -266,7 +284,7 @@ def same_book_sets(members: list[Comic]) -> list[list[Comic]]:
 
     for i, a in enumerate(members):
         for j in range(i + 1, len(members)):
-            if same_book(a, members[j]):
+            if copies(a, members[j]):
                 parent[root(j)] = root(i)
     sets: dict[int, list[Comic]] = defaultdict(list)
     for i, c in enumerate(members):
