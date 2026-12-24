@@ -70,7 +70,7 @@ def test_a_kind_that_names_its_items_reads_the_name():
 READ_WITH = {  # job -> what reads the file, as the handler finds it
     "isbn_read": "app.services.isbn.read_file", "issn_read": "app.services.issn.read_file",
     "content_hashes": "app.services.hashes.backfill", "page_sizes": "app.services.pages.read_page_size_or_error",
-    "page_previews": "app.services.previews.build", "detect_language": "app.services.pages.read_pages_direct",
+    "page_previews": "app.services.previews.build", "detect_language": "app.services.pages.read_sample",
     "collected": "app.services.collected.find_in_file", "book_quality": "app.services.book_versions.measure_one"}
 
 

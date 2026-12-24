@@ -111,7 +111,7 @@ def _file_jobs(lane, monkeypatch, seen) -> None:  # noqa: ANN001
 
     monkeypatch.setattr(collected, "find_in_file", lambda path, *_a, **_kw: seen(by_name(path)) or ([], None, None))
     monkeypatch.setattr(previews, "build", lambda comic: seen(comic.id) or [])
-    monkeypatch.setattr(pages, "read_pages_direct", lambda comic, *_a: seen(comic.id) or [])
+    monkeypatch.setattr(pages, "read_sample", lambda comic, *_a, **_kw: seen(comic.id) or [])
     monkeypatch.setattr(comicinfo_writer, "convert_to_cbz", convert)
     monkeypatch.setattr(comicinfo_writer, "write_into_cbz", lambda comic: seen(comic.id) or "written")
 
