@@ -273,10 +273,10 @@ def ffprobe_path() -> str | None:
 
 
 def _stopping() -> bool:
-    """The app stops, or (0.90) the user stopped the running job: a frame grab is killed at once."""
-    from .. import jobs
+    """The app stops, maintenance begins, or (0.90) the user stopped the running job: a frame grab is killed at once."""
+    from .. import jobs, maintenance_mode
 
-    return jobs._stop.is_set() or (_job_id is not None and jobs.stop_pending(_job_id))
+    return jobs._stop.is_set() or maintenance_mode.paused() or (_job_id is not None and jobs.stop_pending(_job_id))
 
 
 class _Watch:
