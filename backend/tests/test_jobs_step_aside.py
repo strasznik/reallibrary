@@ -305,3 +305,51 @@ def test_an_outage_of_comicvine_is_not_asked_through(lane, monkeypatch, kind):
     jobs._run(jobs.enqueue(kind, later[0]["params"], dedupe=False))
     with session_scope() as db:
         assert set(db.scalars(select(Proposal.comic_id).where(Proposal.comic_id.in_(lane.ids)))) == set(lane.ids)
+
+
+def test_a_comic_comicvine_never_answers_for_does_not_hold_the_others(lane, monkeypatch):
+    """Its search takes too long there each time: the run ended at it, waited, and asked for it first again, for ever."""
+    asked = []
+
+    def match(_cv, *, number, **_kw):
+        asked.append(number)
+        if number == first:
+            raise comicvine.ComicVineUnavailable("Cannot connect to ComicVine: timed out")
+        return comicvine.CvMetadata(cv_issue_id=7200 + int(number), cv_volume_id=72, series="Lamplight", number=number)
+
+    monkeypatch.setattr(comicvine, "auto_match", match)
+    with session_scope() as db:
+        order = list(db.scalars(select(Comic).where(Comic.id.in_(lane.ids)).order_by(Comic.added_at.desc())))
+        first = order[0].number
+        lost = order[0].id
+        settings_store.set_setting(db, "_cv_deferred", [])
+    job_id = jobs.enqueue("metadata", {"comic_ids": lane.ids}, dedupe=False, by_owner=True)
+    jobs._run(job_id)
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        assert job.message.startswith("Matched 2 of 3") and len(asked) == 3, job.message
+        assert [f["id"] for f in json.loads(job.result_json)["failed"]] == [lost]
+        assert db.get(Comic, lost).meta_status == "pending"  # an unanswered request says nothing about the comic
+        assert not settings_store.get_setting(db, "_cv_deferred")
+
+
+def test_an_outage_still_ends_the_match_and_goes_on_later(lane, monkeypatch):
+    asked = []
+
+    def match(_cv, *, number, **_kw):
+        asked.append(number)
+        raise comicvine.ComicVineUnavailable("Cannot connect to ComicVine: no route")
+
+    monkeypatch.setattr(comicvine, "auto_match", match)
+    for ids, requests in ((lane.ids, 2), (lane.ids[:1], 1)):
+        asked.clear()
+        with session_scope() as db:
+            settings_store.set_setting(db, "_cv_deferred", [])
+        job_id = jobs.enqueue("metadata", {"comic_ids": ids}, dedupe=False, by_owner=True)
+        jobs._run(job_id)
+        with session_scope() as db:
+            job, waiting = db.get(Job, job_id), settings_store.get_setting(db, "_cv_deferred")
+            assert job.message.startswith("Stopped: Cannot connect to ComicVine") and len(asked) == requests
+            assert sorted(waiting[0]["params"]["comic_ids"]) == sorted(ids)  # all of them, the first included
+            assert not json.loads(job.result_json or "{}").get("failed")
+            settings_store.set_setting(db, "_cv_deferred", [])

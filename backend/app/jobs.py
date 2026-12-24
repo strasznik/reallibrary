@@ -2627,6 +2627,23 @@ def _metadata(ctx: JobContext, params: dict) -> str:
         ctx.update(total=len(ids))
         matched = 0
         written: list[int] = []  # matched by this run: they get the ComicInfo.xml the user asked for
+        # the comic before, when ComicVine did not answer for it: perhaps only that search fails (it takes too long
+        # there). A run that ended at it asked for the same comic first after every pause and never came past it
+        silent: dict[int, str] = {}
+        heard = False  # ComicVine answered in this run
+
+        def answered() -> None:
+            nonlocal heard
+            heard = True
+            for comic_id, why in silent.items():
+                ctx.fail_item(comic_id, why)  # it stays "pending"
+            silent.clear()
+
+        def outage(why: object, rest: list[int]) -> str:
+            # the rest stays "pending" and is matched when the pause is over; an outage says nothing
+            # about the comics, so they are not marked "error" (nothing picks those up on its own)
+            more = {"comic_ids": rest} if params.get("comic_ids") else {}
+            return stop(f"Stopped: {why} (matched {matched})" + defer_for_comicvine(db, "metadata", params | more))
 
         def stop(note: str) -> str:
             db.commit()
@@ -2652,19 +2669,20 @@ def _metadata(ctx: JobContext, params: dict) -> str:
                 db.commit()
                 if retry:
                     return None  # the second pass is a bonus: a limit or an outage just ends it, nothing changes
-                rest = [i for i in ids if i not in done]  # the current comic is not done yet: listed once
+                if is_unavailable(exc) and not silent:
+                    silent[comic.id] = str(exc)
+                    return None
+                # the current comic is not done yet: listed once
+                rest = [i for i in ids if i not in done or i in silent]
                 if is_off(exc):  # 0.46: switched off meanwhile: nothing was sent, the rest stays "pending"
                     return stop(f"Stopped: {exc} (matched {matched})")
                 if is_limit(exc) or is_unavailable(exc):
-                    # the rest stays "pending" and is matched when the pause is over; an outage says nothing
-                    # about the comics, so they are not marked "error" (nothing picks those up on its own)
-                    more = {"comic_ids": rest} if params.get("comic_ids") else {}
-                    return stop(f"Stopped: {exc} (matched {matched})"
-                                + defer_for_comicvine(db, "metadata", params | more))
+                    return outage(exc, rest)
                 if "api key" in str(exc).lower():
                     for other in rest:
                         ctx.fail_item(other, str(exc))
                     return stop(f"Stopped: {exc} (matched {matched})")
+                answered()
                 with dump_write(db, comic, stamp) as current:
                     if current:
                         ctx.fail_item(comic.id, str(exc))
@@ -2678,6 +2696,7 @@ def _metadata(ctx: JobContext, params: dict) -> str:
                             log.warning("Metadata state of %s not saved: %s", comic.path, locked)
                     db.commit()  # no pending write may hold the database lock during the next comic's calls
                 return None
+            answered()
             if meta is None and retry:
                 return None  # still nothing: the first pass already recorded "unmatched"
             with dump_write(db, comic, stamp) as current:  # a Dump comic: its sidecar is written where the file is
@@ -2709,8 +2728,8 @@ def _metadata(ctx: JobContext, params: dict) -> str:
         ids = _comicvine_only(db, ids, asked=bool(params.get("comic_ids") or params.get("include_errors")))
         ctx.update(total=len(ids))
         for i, comic_id in enumerate(ids):
-            yield_point(ctx, ids[i:] + unmatched, db, lambda: queue_comicinfo(written),
-                        {"matched": matched, "items": i})
+            yield_point(ctx, ids[i:] + unmatched + list(silent), db, lambda: queue_comicinfo(written),
+                        {"matched": matched, "items": i - len(silent)})
             comic = db.get(Comic, comic_id)
             if comic is not None and _fresh(db, comic):
                 ctx.update(progress=i, message=f"ComicVine: {comic.file_name}")
@@ -2719,6 +2738,9 @@ def _metadata(ctx: JobContext, params: dict) -> str:
                 if comic.meta_status == "unmatched":
                     unmatched.append(comic.id)
             done.add(comic_id)
+        if silent and not heard:  # not one answer: an outage, not this comic
+            return outage(next(iter(silent.values())), list(silent))
+        answered()
         # A volume handled before its siblings had a ComicVine series missed their bonus ("Ashen Blade v03" ran
         # before v01/v02 matched): one more try for those, now that the siblings point the way.
         for i, comic_id in enumerate(unmatched):
