@@ -18,7 +18,8 @@ split, so a row that did not change on disk gets them too):
 * the volume comes from the own folder's name ("Tom I" -> 1, "Tom1", "02 - Title"), else from the title.
 
 The user's edit locks the fields (``locked_fields_json``, like the title); an accept locks them too, so a library
-scan never changes them (library rows get nothing proposed: existing library audiobooks are not regrouped). The accept
+scan never changes them. For library rows without a series the corrections review proposes one, from the linked book or
+the title (``from_title``, services/audiobook_corrections.py); nothing is written without the administrator. The accept
 keeps the Author/Title layout (the library has no series folder level today).
 """
 
@@ -76,6 +77,23 @@ def volume(own: str, series: str, title: str | None = None) -> float | None:
         n, _ = volume_in_name(text, folder) if text else (None, None)
         if n is not None:
             return float(n)
+    return None
+
+
+def from_title(title: str | None) -> tuple[str, float] | None:
+    """(series, volume) a title says itself: "Cycle - Tom 4", "Cycle. Vol. 2. Title", "Title (Cycle, Book 3)". Only a
+    proposal for a person: the parts of one novel are written the same way."""
+    from .books import roman_or_int
+    from .dump_book_folders import _MARKED, MAX_VOLUME
+
+    text = (title or "").strip()
+    for m in _MARKED.finditer(text):
+        number, series = roman_or_int(m.group(1)), text[:m.start()]
+        if "(" in series and ")" not in series:
+            series = series.rpartition("(")[2]
+        series = series.strip(" -–.,:;([")
+        if number and 0 < number <= MAX_VOLUME and len(_fold(series)) > 2:
+            return series, float(number)
     return None
 
 
