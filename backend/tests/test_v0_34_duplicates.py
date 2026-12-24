@@ -38,8 +38,8 @@ def test_groups_and_members_largest_first_with_library_info(libs):  # noqa: F811
     order = [g["id"] for g in groups if g["id"] in (small, big, mid)]
     assert order == [big, mid, small]
     for g in groups:
-        if g["reason"].startswith("book_"):
-            continue  # 0.56: books rank by format, files of the book and metadata (services/book_duplicates.py)
+        if g["id"] not in order:
+            continue  # copies other tests left: a better one stands before a larger one
         members = [m["file_size"] for m in g["members"]]
         assert members == sorted(members, reverse=True) and g["size"] == members[0]
     first = next(g for g in groups if g["id"] == big)

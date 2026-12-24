@@ -75,11 +75,18 @@ def test_the_lists_use_it_and_the_setting(libs):  # noqa: F811
         def mine(rows, key):
             return [n for r in rows if "Zzsort" in (n := r[key] or "")]
 
-        comics = client.get("/api/comics", params={"library_id": lib_id, "limit": 500}, headers=H).json()["items"]
-        titles = client.get("/api/comics", params={"library_id": lib_id, "limit": 500, "sort": "title"}, headers=H)
+        def every(**params):  # page after page: other tests leave items in this library
+            rows, total = [], 1
+            while len(rows) < total:
+                page = client.get("/api/comics", params={"library_id": lib_id, "limit": 500, "offset": len(rows),
+                                                         **params}, headers=H).json()
+                rows, total = rows + page["items"], page["total"] if page["items"] else 0
+            return rows
+
+        comics, titles = every(), every(sort="title")
         series = client.get("/api/series", params={"library_id": lib_id}, headers=H).json()
         groups = client.get("/api/titles", params={"library_id": lib_id}, headers=H).json()
-        return [mine(comics, "series_name"), mine(titles.json()["items"], "series_name"), mine(series, "name"),
+        return [mine(comics, "series_name"), mine(titles, "series_name"), mine(series, "name"),
                 mine(groups, "name")]
 
     assert lists() == [["The Zzsort Adder", *NAMES]] * 4  # "T" stands before "Z"
