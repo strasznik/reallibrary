@@ -53,6 +53,17 @@ def test_one_account_whatever_the_case_of_its_letters():
             assert res.status_code == 200 and res.json()["id"] == made.json()["id"], ascii(name)
 
 
+def test_a_name_of_spaces_is_no_name():
+    from app.main import app
+
+    with TestClient(app, client=LAN) as client:
+        for name in ("   ", " a "):
+            res = _post(client, "/api/auth/register", name)
+            assert res.status_code == 400 and res.json()["detail"] == "The user name must be at least 2 characters long."
+    with session_scope() as db:
+        assert db.query(User).filter(User.username.in_(("", "a"))).count() == 0
+
+
 def test_reading_apps_take_the_name_in_any_case():
     from app.main import app
 

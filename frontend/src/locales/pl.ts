@@ -1241,6 +1241,7 @@ export const pl: Record<string, string> = {
   // server messages
   "Registration is disabled.": "Rejestracja jest wyłączona.",
   "This username is already taken.": "Taki użytkownik już istnieje.",
+  "The user name must be at least 2 characters long.": "Nazwa użytkownika musi mieć co najmniej 2 znaki.",
   "Invalid username or password.": "Nieprawidłowy login lub hasło.",
   "Current password is incorrect.": "Obecne hasło jest nieprawidłowe.",
   "Password must be at least 8 characters long.": "Hasło musi mieć co najmniej 8 znaków.",

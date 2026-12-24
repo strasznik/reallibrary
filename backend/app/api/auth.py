@@ -30,10 +30,11 @@ from ..setup_state import TOUR_PENDING
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 TOO_MANY_SIGN_INS = "Too many failed sign-in attempts; try again in a few minutes."
+NAME_MIN = 2
 
 
 class Credentials(BaseModel):
-    username: str = Field(min_length=2, max_length=64)
+    username: str = Field(min_length=NAME_MIN, max_length=64)
     password: str = Field(min_length=1, max_length=PASSWORD_MAX)
 
 
@@ -215,6 +216,8 @@ def create_account(db: Session, body: Credentials, request: Request, response: R
                    first_only: bool = False) -> User:
     """Registers an account and signs it in. ``first_only`` (the setup wizard): only the first account (the admin)."""
     username = body.username.strip()
+    if len(username) < NAME_MIN:  # the length the form asks for, without the spaces around the name
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The user name must be at least 2 characters long.")
     with _REGISTER_LOCK:
         has_users = (db.scalar(select(func.count(User.id))) or 0) > 0
         if has_users and first_only:
