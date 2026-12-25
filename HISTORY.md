@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.19 (2026-12-26)
+
 ### Features
 - Duplicates: "Select smaller files" ticks every copy but the largest file of each group, also in the groups "One comic in two series?", which "Select all" leaves alone. Protected files are not ticked, and neither are a smaller file marked "Best quality" and files of a clearly different length: those groups are counted so you can compare them. When you tick the copy marked "Best quality" yourself, the page and the confirmation say so.
 
