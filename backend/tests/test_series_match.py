@@ -1,8 +1,11 @@
 """The research prototype ``services/series_match.py``: a series is a run; join, start a run, or ask."""
 
+import time
+
 import pytest
 
 from app.services import series_match as M
+from app.services.filename_parser import default_tags
 from app.services.series_match import Rec, SeriesView, decide
 
 
@@ -38,6 +41,27 @@ def test_line_names():
     assert M.line_of("Example Hero Epic Collection").head != "examplehero"  # a title of its own
     assert M.head_title("Example Hero by Ann Writer & Bo Artist Omnibus") == "Example Hero"
     assert M.person_key("Walter Example") == M.person_key("W. Example") == M.person_key("Walt Example Jr.")
+
+
+@pytest.mark.parametrize("name, title", [
+    ("Example Hero Vol. 3 Collection", "Example Hero"), ("Example Hero - The Complete Collection vol2", "Example Hero"),
+    ("Example Hero: Omnibus, 2nd Edition (fan-made)", "Example Hero"), ("Example Hero Deluxe  Edition - Vol 1 ", "Example Hero"),
+    ("Collection of Example Heroes", "Collection of Example Heroes"), ("Omnibus", "Omnibus"),
+    ("Example Hero Vol 1 Again", "Example Hero Vol 1 Again"),
+])
+def test_what_an_edition_adds_to_a_title(name, title):
+    assert M.head_title(name) == title
+
+
+def test_a_name_that_repeats_the_words_of_an_edition_is_read_at_once():
+    began = time.process_time()
+    for word in (" fan made", " vol 1", " collection", " vol 1 collection", " 1st edition", " omnibus"):
+        name = "Example Hero" + word * 24
+        assert M.head_title(name) == "Example Hero"
+        assert M.head_title(f"{name} Again") == f"{name} Again"
+    assert default_tags("Example Hero" + " vol 1" * 24) == ["example-hero"]
+    default_tags("Example Hero" + " vol 1" * 24 + " Again")
+    assert time.process_time() - began < 5  # each repeat more took twice as long
 
 
 def test_catalogue_runs_leave_out_books_and_translations():

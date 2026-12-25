@@ -108,8 +108,10 @@ class Decision:
 # ---------------------------------------------------------------------------------------------------- lines
 
 _BY = re.compile(r"^(?P<head>.+?)\s+by\s+(?P<who>.+)$", re.IGNORECASE)
+# one way only to read each repeat: two ways ("vol 1 collection" as one or as two, a blank before or after no sign) are
+# 2^n for n repeats in a name that ends otherwise
 _TAILS = re.compile(
-    r"(?:\s*[-–—:,]?\s*(?:vol(?:ume)?\.?\s*\d+(?:\s+collection)?|(?:the\s+)?(?:ultimate|complete)\s+collection|"
+    r"(?:(?:\s*[-–—:,]\s*|\s+)?(?:vol(?:ume)?\.?\s*\d+|(?:the\s+)?(?:ultimate|complete)\s+collection|"
     r"omnibus|deluxe\s+edition|\(?fan[\s-]?made\)?|\d+(?:st|nd|rd|th)\s+edition|collection))+\s*$", re.IGNORECASE)
 _SPLIT_PEOPLE = re.compile(r"\s*(?:&|\band\b|,|/|\+)\s*", re.IGNORECASE)
 _LINE_WORDS = re.compile(r"\b(?:epic\s+collection|visionaries|companion|saga|noir)\b", re.IGNORECASE)
