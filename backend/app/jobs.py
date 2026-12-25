@@ -912,7 +912,7 @@ def queue_dump_analysis(comic_ids: list[int] | None = None) -> int | None:
             del _analysis_asked[cid]
     with session_scope() as db:
         if comic_ids is None:
-            comic_ids = list(db.scalars(unproposed_dump_query()))
+            comic_ids = list(db.scalars(unproposed_dump_query(db)))
         wanted = set(comic_ids)
         if not wanted:
             return None

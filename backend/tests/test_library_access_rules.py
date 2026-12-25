@@ -279,3 +279,25 @@ def test_a_rule_looks_up_the_rows_own_item(reader, model):
     if model not in (m.Publisher, m.ReadingPlan, m.Library):
         table = model.__tablename__
         assert not [line for line in plan if line.startswith("SCAN") and line.split()[1] != table], plan
+
+
+def test_a_library_given_or_taken_counts_at_the_next_request(reader):
+    """The rules of a set of libraries are kept, not which set a user has: another set, and back again."""
+    user = reader.get(m.User, 7)
+    models = (m.Comic, m.Series, m.ReadProgress, m.Tag, m.Publisher)
+
+    def seen() -> list[set]:
+        library_access.bind_user(reader, user)
+        reader.expunge_all()
+        return [{_id(row) for row in reader.scalars(select(model))} for model in models]
+
+    first = seen()
+    assert all(first)
+    reader.execute(insert(m.LibraryGrant.__table__).values(user_id=7, library_id=HIDDEN))
+    more = seen()
+    assert all(a < b for a, b in zip(first, more))
+    reader.execute(delete(m.LibraryGrant).where(m.LibraryGrant.library_id == SHOWN))
+    other = seen()
+    assert all(b and not (a & b) for a, b in zip(first[:3], other[:3])) and other[3:] != first[3:]
+    reader.rollback()
+    assert seen() == first

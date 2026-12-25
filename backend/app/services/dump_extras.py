@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, iostats
 from ..models import KIND_BOOK, Comic, Library, OrganizeItem, Series, VariantCover, utcnow
+from .db_statistics import of_libraries
 from .scanner import ATTACHMENT_DIRS  # one list for the scanner's folder hints and this module
 
 log = logging.getLogger(__name__)
@@ -390,7 +391,7 @@ def unmarked_attachments(db: Session) -> list[int]:
     dump_ids = select(Library.id).where(Library.is_dump.is_(True))
     in_folder = or_(*(Comic.path.like(f"%/{name}/%") for name in sorted(ATTACHMENT_DIRS)))  # LIKE ignores case
     out = []
-    for comic in db.scalars(select(Comic).where(Comic.library_id.in_(dump_ids), Comic.special.is_(False),
+    for comic in db.scalars(select(Comic).where(of_libraries(db, dump_ids), Comic.special.is_(False),
                                                 Comic.missing.is_(False), Comic.trashed.is_(False), in_folder)):
         if is_attachment(comic):
             out.append(comic.id)

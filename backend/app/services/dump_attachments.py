@@ -42,6 +42,7 @@ from ..models import (
     Library,
     OrganizeItem,
 )
+from .db_statistics import of_libraries
 
 log = logging.getLogger(__name__)
 
@@ -407,7 +408,7 @@ def misread(db: Session) -> list[int]:
     from .unzip import no_longer_to_unpack
 
     dumps = select(Library.id).where(Library.is_dump.is_(True))
-    rows = db.scalars(select(Comic).where(Comic.library_id.in_(dumps), Comic.missing.is_(False),
+    rows = db.scalars(select(Comic).where(of_libraries(db, dumps), Comic.missing.is_(False),
                                           Comic.trashed.is_(False), Comic.book_id.is_(None),
                                           Comic.format != FMT_ATTACHMENT,
                                           Comic.file_ext.in_(sorted(ATTACHMENT_EXTS | MARKER_DOC_EXTS))))

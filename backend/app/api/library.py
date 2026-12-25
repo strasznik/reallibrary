@@ -33,6 +33,7 @@ from ..models import (
 from ..security import current_user, require_admin
 from ..services.comicvine import ComicVine, ComicVineError
 from ..services.coverage import edition_label, issue_notes, series_coverage
+from ..services.db_statistics import of_libraries
 from ..services.filename_parser import natural_key, normalize_number, number_value
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
 from ..settings_store import get_setting, provider_chain, set_setting
@@ -2055,11 +2056,11 @@ def allow_tag_again(name: str, db: Session = Depends(get_db), user: User = Depen
 def tags_in_dump(db: Session = Depends(get_db), user: User = Depends(current_user)):
     """How many Dump comics already carry tags: the tag list shows library comics only, so these
     appear there once their Dump proposals are accepted."""
-    dump_ids = list(db.scalars(hidden_library_ids()))  # the Dump and libraries switched off (ids: ``db_statistics``)
+    dump_ids = hidden_library_ids()  # the Dump and libraries switched off
     n = db.scalar(
         select(func.count(func.distinct(comic_tags.c.comic_id)))
         .join(Comic, Comic.id == comic_tags.c.comic_id)
-        .where(Comic.library_id.in_(dump_ids), Comic.missing.is_(False))
+        .where(of_libraries(db, dump_ids), Comic.missing.is_(False))
     ) or 0
     return {"comics": n}
 

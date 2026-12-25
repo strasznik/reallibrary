@@ -47,7 +47,7 @@ def test_items_are_measured_when_many_and_again_when_grown(database):
     assert db_statistics.keep_up(database) is True
     figures = _figures(database)
     assert figures["ix_comics_library_id"] == "1200 300" and figures["ix_comics_series_id"] == "1200 3"
-    assert "sqlite_autoindex_comics_1" in figures and "ix_comics_book_id" in figures  # its unique path; for some rows only
+    assert figures.keys() == set(db_statistics.MEASURED)
     _items(database, 1201, 1301)
     assert db_statistics.keep_up(database) is False  # a little more: the same plans
     _items(database, 1301, 2401)
@@ -65,9 +65,14 @@ def test_a_restart_measures_only_what_changed(database):
         conn.execute(text("DELETE FROM comics WHERE id < 901"))
     assert db_statistics.keep_up(database) is True
     db_statistics._measured = 0
-    with database.begin() as conn:  # an index of a later version
-        conn.execute(text("CREATE INDEX ix_comics_new ON comics (file_ext)"))
+    with database.begin() as conn:
+        conn.execute(text("DELETE FROM sqlite_stat1 WHERE idx = 'ix_comics_series_id'"))
     assert db_statistics.keep_up(database) is True
+    db_statistics._measured = 0
+    with database.begin() as conn:
+        conn.execute(text("ANALYZE"))
+    assert db_statistics.keep_up(database) is True and _figures(database).keys() >= db_statistics.MEASURED.keys()
+    assert "ix_comics_ko_hash" not in _figures(database)
 
 
 def test_nothing_is_read_while_nothing_grows(database):
@@ -84,20 +89,23 @@ def test_nothing_is_read_while_nothing_grows(database):
 
 def test_another_writer_gets_in_between_two_indexes(database):
     _items(database, 1, 1501)
-    asked = []
+    asked, read = [], []
 
     @event.listens_for(database, "before_cursor_execute")
     def write(_conn, _cursor, sql, *_args):
-        if not sql.startswith(("SELECT count", "ANALYZE")):
+        if not sql.startswith(("SELECT total", "ANALYZE")):
             return
-        asked.append(sql.split()[0])
+        asked.append(sql)
         other = sqlite3.connect(database.url.database, timeout=0, isolation_level=None)
         other.execute("BEGIN IMMEDIATE")  # refused while somebody else holds the write lock
         other.execute("ROLLBACK")
+        if sql.startswith("SELECT"):
+            read.append(other.execute("EXPLAIN QUERY PLAN " + sql).fetchone()[3])
         other.close()
 
     assert db_statistics.keep_up(database) is True
-    assert asked.count("ANALYZE") == len(Base.metadata.tables["comics"].indexes) + 1
+    assert [sql.split()[0] for sql in asked] == ["SELECT", "ANALYZE"] * 2
+    assert read == [f"SCAN comics USING COVERING INDEX {name}" for name in db_statistics.MEASURED]  # what ANALYZE reads next
 
 
 def test_the_items_of_some_series_are_found_by_their_series(database):
@@ -112,25 +120,52 @@ def test_the_items_of_some_series_are_found_by_their_series(database):
         assert "ix_comics_series_id" in str(conn.execute(text(asked)).all())
 
 
-def test_the_items_of_the_libraries_a_select_gives_are_asked_for_by_id(database):
-    """The other side of the figures: a SELECT of libraries is planned as 25 of them, more than there are items."""
-    from app.services import book_classify, book_types, fulltext
+@pytest.fixture
+def plans(database):
+    """What SQLite does for each SELECT of items sent since then: ``plans(db)``."""
+    sent = []
+    event.listen(database, "before_cursor_execute", lambda _c, _cur, sql, values, *_a: sent.append((sql, values)))
+
+    def told(db) -> list[str]:
+        asked = [(sql, values) for sql, values in sent if "FROM comics" in sql and " 0 = 1" not in sql]
+        return [" | ".join(row[3] for row in db.connection().exec_driver_sql("EXPLAIN QUERY PLAN " + sql, values))
+                for sql, values in asked]
+
+    return told
+
+
+def test_the_items_of_the_libraries_a_select_gives_are_asked_for_by_id(database, plans):
+    """The other side of the figures: a SELECT of libraries is planned as 25 of them, more than there are items. The
+    questions of every minute, of every start and of the pages."""
+    from app import main
+    from app.services import (book_classify, book_types, dump_attachments, dump_extras, fulltext, isbn_lookup, kosync,
+                              organizer, unzip)
+    from app.services.filename_parser import series_key
 
     _items(database, 1, 4001)
     with database.begin() as conn:
         conn.execute(text("UPDATE libraries SET kind = 'book' WHERE id = 2"))
         conn.execute(text("UPDATE comics SET format = 'book', file_ext = '.epub' WHERE library_id = 2"))
+        conn.execute(text("UPDATE libraries SET is_dump = 1 WHERE id = 4"))
+        conn.execute(text("UPDATE comics SET unpack_status = 'pending' WHERE id = 3"))  # in the Dump, as every fourth
+        conn.execute(text("UPDATE comics SET ko_hash = 'the one' WHERE id = 1"))
+        conn.execute(insert(m.Series.__table__), [
+            {"id": 1, "library_id": 2, "name": "Far Lands", "key": series_key("Far Lands")}])
+        conn.execute(text("UPDATE comics SET number = '1' WHERE id = 1"))
     db_statistics.keep_up(database)
-    sent = []
-    event.listen(database, "before_cursor_execute", lambda _c, _cur, sql, values, *_a: sent.append((sql, values)))
     with Session(database) as db:
         assert sum(book_types.counts(db).values()) == book_classify.waiting_count(db) == len(fulltext.candidates(db)) == 1000
-        asked = [(sql, values) for sql, values in sent if "FROM comics" in sql]
-        assert len(asked) == 3
-        for sql, values in asked:
-            plan = [row[3] for row in db.connection().exec_driver_sql("EXPLAIN QUERY PLAN " + sql, values)]
-            assert "SEARCH comics USING INDEX ix_comics_library_id (library_id=?)" in plan, plan
-            assert not any(step.startswith("SCAN comics") for step in plan), plan
+        assert [c.id for c in unzip.pending(db)] == [3]
+        assert len(db.scalars(organizer.unproposed_dump_query(db)).all()) == 1000
+        assert dump_extras.unmarked_attachments(db) == dump_attachments.misread(db) == []
+        by_name = kosync.name_md5("9.cbz")
+        assert {k: c.id for k, c in kosync.find_comics(db, ["the one", by_name]).items()} == {"the one": 1, by_name: 9}
+        assert isbn_lookup.cycle_of(db, "Far Lands", None, 9) == "Far Lands"
+        assert main.artbooks_book_format(db) == 0  # no such library: nothing is read
+        found = plans(db)
+    assert len(found) > 9
+    assert not [plan for plan in found if "SCAN comics" in plan.replace("SCAN comics USING COVERING INDEX ix_comics_library_id", "")
+                .replace("SCAN comics USING COVERING INDEX ix_comics_series_id", "")]
 
 
 def test_the_scheduler_keeps_the_figures():

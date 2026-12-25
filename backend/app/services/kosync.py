@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from .. import iostats
 from ..models import KIND_BOOK, Comic, KoSyncProgress, Library, SyncDocument
+from .db_statistics import of_libraries
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +76,7 @@ def _candidates(db: Session):
     books = select(Library.id).where(Library.kind == KIND_BOOK, Library.is_dump.is_(False))
     books = books.where(Library.enabled.is_not(False))  # 0.45: a switched-off library syncs nothing
     return select(Comic).where(Comic.missing.is_(False), Comic.trashed.is_(False), Comic.file_ext.in_(SYNC_EXTS),
-                               Comic.library_id.in_(books))
+                               of_libraries(db, books))
 
 
 def usable(db: Session, comic_id: int | None) -> Comic | None:

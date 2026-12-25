@@ -45,6 +45,7 @@ from ..models import (
     Series,
 )
 from . import hashes, images, library_disk, number_range, safe_move
+from .db_statistics import of_libraries
 from .filename_parser import bare_line, number_value, parse_filename, series_key, split_collection_line, split_omnibus
 from .publisher_list import is_non_publisher
 from .series_names import NAMED_KINDS
@@ -456,11 +457,11 @@ def _dump_siblings(db: Session, comic: Comic, keys: set[str], *,
     return [(it, c) for it, c in found.values() if c.id not in trashing and _key_of(it, c) in keys]
 
 
-def unproposed_dump_query():
+def unproposed_dump_query(db: Session):
     """Dump files (not gone, not in the trash) without a proposal yet: the Dump list shows them as "analysing"
     while the ``dump_analyze`` job proposes them (0.32)."""
     dump_ids = select(Library.id).where(Library.is_dump.is_(True))
-    return (select(Comic.id).where(Comic.library_id.in_(dump_ids), Comic.missing.is_(False),
+    return (select(Comic.id).where(of_libraries(db, dump_ids), Comic.missing.is_(False),
                                    Comic.trashed.is_(False),
                                    ~select(OrganizeItem.id).where(OrganizeItem.comic_id == Comic.id).exists())
             .order_by(Comic.id))
@@ -515,7 +516,7 @@ def reproposal_ids(db: Session, comic_ids, *, changed: bool = False) -> list[int
     pages.discard("")
     keys.discard("")
     live = (Comic.library_id == dump.id, Comic.missing.is_(False), Comic.trashed.is_(False))
-    out: set[int] = set(db.scalars(unproposed_dump_query()))
+    out: set[int] = set(db.scalars(unproposed_dump_query(db)))
     waiting = OrganizeItem.status.in_(("proposed", "error", "new"))
     for chunk in _chunks(sorted(keys)):
         out |= set(db.scalars(select(Comic.id).join(OrganizeItem, OrganizeItem.comic_id == Comic.id)

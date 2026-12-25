@@ -295,11 +295,11 @@ def test_startup_and_quiet_follow_ups_queue_the_analysis(libs, monkeypatch):  # 
 
 def test_unproposed_query_finds_dump_files_without_a_proposal(libs):  # noqa: F811
     with _dump_rows("Unprop", 2) as ids, session_scope() as db:
-        found = set(db.scalars(organizer.unproposed_dump_query()))
+        found = set(db.scalars(organizer.unproposed_dump_query(db)))
         assert set(ids) <= found
         organizer.propose(db, db.get(Comic, ids[0]))
         db.flush()
-        found = set(db.scalars(organizer.unproposed_dump_query()))
+        found = set(db.scalars(organizer.unproposed_dump_query(db)))
         assert ids[0] not in found and ids[1] in found
         db.rollback()
 
