@@ -136,7 +136,7 @@ def test_stopped_on_the_way_back(libs, monkeypatch):  # noqa: F811
 
 
 def test_a_dump_file_goes_to_the_trash_with_its_entry_after_the_restart(libs, monkeypatch):  # noqa: F811
-    path = make_cbz(libs / "Dump" / "Cut Off" / "Harbour Bell 001 (2013).cbz")
+    path = make_cbz(libs / "Dump" / "Trash Halfway" / "Harbour Bell 001 (2013).cbz")
     with session_scope() as db:
         comic_id = import_file(db, path).id
     with session_scope() as db:
