@@ -7,6 +7,7 @@ import { TAG_KIND_LABELS } from "../util";
 import { useCapability } from "./useCapability";
 import { useAiProvider } from "./AiProviderChooser";
 import FoldedList from "./FoldedList";
+import SelectAll from "./SelectAll";
 import { Confirm } from "./Modal";
 import { useToast } from "./Toast";
 import { useLog } from "./useLog";
@@ -140,6 +141,12 @@ export default function TagCleanupPanel() {
                       {m.name} <span className="muted">({t("{n} comics", { n: m.comics })})</span>
                     </label>
                   ))}
+                  {p.members.filter((m) => m.comics > 0).length > 1 && (
+                    <SelectAll
+                      onAll={() => setDropped((prev) => ({ ...prev, [p.id]: new Set() }))}
+                      onNone={() => setDropped((prev) => ({ ...prev, [p.id]: new Set([p.target, ...p.members.map((m) => m.name)]) }))}
+                    />
+                  )}
                 </div>
                 {(p.kind !== "tag" || p.notes) && (
                   <p className="muted small">

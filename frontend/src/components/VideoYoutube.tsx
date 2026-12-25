@@ -17,6 +17,7 @@ import {
   YT_ALL, type YtHit, type YtLesson, type YtLookup, type YtRow,
 } from "../videoYoutube";
 import Modal from "./Modal";
+import SelectAll from "./SelectAll";
 import { useRun, useToast } from "./Toast";
 import { LanguageChoice, useLanguageChoice } from "./VideoSubtitles";
 
@@ -297,6 +298,15 @@ export function CourseYoutubeDialog({ course, onClose }: { course: VideoDetail; 
         )}
       </div>
       {isLoading && <p className="small muted">{t("Loading…")}</p>}
+      {list.filter((r) => r.choice).length > 1 && (
+        <div className="row gap-s wrap mb">
+          <SelectAll
+            count={list.filter((r) => r.choice).length}
+            onAll={() => setRows((prev) => (prev ?? []).map((r) => (r.choice ? { ...r, checked: true } : r)))}
+            onNone={() => setRows((prev) => (prev ?? []).map((r) => ({ ...r, checked: false })))}
+          />
+        </div>
+      )}
       <ul className="yt-rows" data-testid="course-youtube-rows">
         {list.map((r) => {
           const hit = r.results.find((h) => h.id === r.choice) ?? null;

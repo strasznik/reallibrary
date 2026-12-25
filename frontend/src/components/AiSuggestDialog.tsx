@@ -5,6 +5,7 @@ import { getLang, t } from "../i18n";
 import { formatLabel, KIND_LABELS, languageLabel } from "../util";
 import Modal from "./Modal";
 import { ProgressBar, useElapsed } from "./Progress";
+import SelectAll from "./SelectAll";
 import { useToast } from "./Toast";
 
 interface Suggestion {
@@ -58,6 +59,8 @@ const show = (field: Field, value: unknown): string => {
   if (field === "language") return languageLabel(value as string);
   return String(value);
 };
+
+const nothingSuggested = (value: unknown) => value === null || (Array.isArray(value) && !value.length);
 
 /** Field-by-field review of an AI suggestion; only ticked fields are applied. */
 export default function AiSuggestDialog({
@@ -216,6 +219,9 @@ export default function AiSuggestDialog({
             {data.suggestion.notes && <> — {data.suggestion.notes}</>}
           </p>
           <p className="small muted">{t("Tick the fields to apply. Empty fields are pre-selected; nothing is saved until you apply.")}</p>
+          <div className="row gap-s wrap mb">
+            <SelectAll onAll={() => setPicked(new Set(rows.filter((f) => !nothingSuggested(data.suggestion[f]))))} onNone={() => setPicked(new Set())} />
+          </div>
           <table className="table ai-table">
             <thead>
               <tr>
@@ -228,7 +234,7 @@ export default function AiSuggestDialog({
             <tbody>
               {rows.map((f) => {
                 const suggested = data.suggestion[f];
-                const none = suggested === null || (Array.isArray(suggested) && !suggested.length);
+                const none = nothingSuggested(suggested);
                 return (
                   <tr key={f} className={none ? "muted" : undefined}>
                     <td>

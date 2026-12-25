@@ -160,44 +160,50 @@ export const fieldLabel = (field: string, t: Words["t"]): string =>
 // --- the ticks: a list of thousands is loaded page by page, so the ticks are "as proposed, but these" --------------
 
 export interface Ticks {
-  /** every row that is sure is ticked (else none is) */
-  proposed: boolean;
+  /** what is ticked without being named: nothing, every row that is sure, or every row */
+  base: "none" | "sure" | "all";
   /** rows ticked by hand */
   on: readonly number[];
-  /** sure rows unticked by hand */
+  /** rows of ``base`` unticked by hand */
   off: readonly number[];
 }
 
-export const AS_PROPOSED: Ticks = { proposed: true, on: [], off: [] };
-export const NONE: Ticks = { proposed: false, on: [], off: [] };
+export const AS_PROPOSED: Ticks = { base: "sure", on: [], off: [] };
+export const NONE: Ticks = { base: "none", on: [], off: [] };
+export const ALL: Ticks = { base: "all", on: [], off: [] };
+
+const inBase = (ticks: Ticks, row: Pick<CorrectionRow, "sure">) => ticks.base === "all" || (ticks.base === "sure" && row.sure);
 
 export function isTicked(ticks: Ticks, row: Pick<CorrectionRow, "id" | "sure">): boolean {
-  return ticks.on.includes(row.id) || (ticks.proposed && row.sure && !ticks.off.includes(row.id));
+  return ticks.on.includes(row.id) || (inBase(ticks, row) && !ticks.off.includes(row.id));
 }
 
 export function toggle(ticks: Ticks, row: Pick<CorrectionRow, "id" | "sure">): Ticks {
   const without = (list: readonly number[]) => list.filter((id) => id !== row.id);
   if (!isTicked(ticks, row)) {
-    return ticks.proposed && row.sure ? { ...ticks, off: without(ticks.off) } : { ...ticks, on: [...ticks.on, row.id] };
+    return inBase(ticks, row) ? { ...ticks, off: without(ticks.off) } : { ...ticks, on: [...ticks.on, row.id] };
   }
   return ticks.on.includes(row.id) ? { ...ticks, on: without(ticks.on) } : { ...ticks, off: [...ticks.off, row.id] };
 }
 
-export function ticked(ticks: Ticks, kind: Pick<CorrectionKind, "sure">): number {
-  return ticks.on.length + (ticks.proposed ? Math.max(0, kind.sure - ticks.off.length) : 0);
+export function ticked(ticks: Ticks, kind: Pick<CorrectionKind, "sure" | "count">): number {
+  const base = { none: 0, sure: kind.sure, all: kind.count }[ticks.base];
+  return ticks.on.length + (base && Math.max(0, base - ticks.off.length));
 }
 
-/** After "Apply selected": what was unticked by hand is still in the list and stays unticked. */
-export const applied = (ticks: Ticks): Ticks => ({ ...ticks, on: [] });
+/** After "Apply selected": what was unticked by hand is still in the list and stays unticked; "all" is over with the rows it
+ *  was said of. */
+export const applied = (ticks: Ticks): Ticks => (ticks.base === "all" ? onNewList(ticks) : { ...ticks, on: [] });
 
 /** After a row left the list. */
 export const dropped = (ticks: Ticks, id: number): Ticks =>
   ({ ...ticks, on: ticks.on.filter((x) => x !== id), off: ticks.off.filter((x) => x !== id) });
 
-/** After the list was made anew: nothing a person unticked is ticked again behind their back. */
-export const onNewList = (ticks: Ticks): Ticks => (ticks.proposed && !ticks.off.length ? AS_PROPOSED : NONE);
+/** After the list was made anew: nothing a person unticked is ticked again behind their back, and "all" meant the rows
+ *  of the old list. */
+export const onNewList = (ticks: Ticks): Ticks => (ticks.base !== "none" && !ticks.off.length ? AS_PROPOSED : NONE);
 
 /** What the server is asked to write: never a row that came into the list after the page was loaded. */
 export function selection(ticks: Ticks, kind: Pick<CorrectionKind, "key" | "newest">) {
-  return { kind: kind.key, ids: [...ticks.on], ticked: ticks.proposed, without: [...ticks.off], up_to: kind.newest };
+  return { kind: kind.key, ids: [...ticks.on], ticked: ticks.base === "sure", every: ticks.base === "all", without: [...ticks.off], up_to: kind.newest };
 }

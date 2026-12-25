@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  applied, AS_PROPOSED, changes, dropped, FIELD_LABELS, fieldLabel, isTicked, NONE, onNewList, PAGE_OF, readable,
+  ALL, applied, AS_PROPOSED, changes, dropped, FIELD_LABELS, fieldLabel, isTicked, NONE, onNewList, PAGE_OF, readable,
   selection, ticked, toggle, VALUE_LABELS,
 } from "../src/corrections.ts";
 import { pl } from "../src/locales/pl.ts";
@@ -47,7 +47,7 @@ assert.equal(fieldLabel("some_new_json", (x) => x), "some new");
 assert.deepEqual(Object.keys(PAGE_OF).sort(), ["audiobook", "comic", "course", "series"]);
 
 // the ticks: as proposed, but these; thousands of rows need not be loaded
-const kind = { key: "k", sure: 3, newest: 90 };
+const kind = { key: "k", count: 5, sure: 3, newest: 90 };
 const sure = { id: 1, sure: true };
 const doubtful = { id: 2, sure: false };
 assert.ok(isTicked(AS_PROPOSED, sure) && !isTicked(AS_PROPOSED, doubtful));
@@ -55,19 +55,30 @@ assert.equal(ticked(AS_PROPOSED, kind), 3);
 let x = toggle(toggle(AS_PROPOSED, sure), doubtful);
 assert.ok(!isTicked(x, sure) && isTicked(x, doubtful));
 assert.equal(ticked(x, kind), 3);
-assert.deepEqual(selection(x, kind), { kind: "k", ids: [2], ticked: true, without: [1], up_to: 90 });
+assert.deepEqual(selection(x, kind), { kind: "k", ids: [2], ticked: true, every: false, without: [1], up_to: 90 });
 assert.deepEqual(toggle(toggle(x, sure), doubtful), AS_PROPOSED);
 assert.equal(ticked(NONE, kind), 0);
 x = toggle(NONE, sure);
 assert.ok(isTicked(x, sure));
-assert.deepEqual(selection(x, kind), { kind: "k", ids: [1], ticked: false, without: [], up_to: 90 });
+assert.deepEqual(selection(x, kind), { kind: "k", ids: [1], ticked: false, every: false, without: [], up_to: 90 });
 assert.deepEqual(toggle(x, sure), NONE);
 // a row unticked by hand is not ticked again by applying the others, nor by a new list
 x = applied(toggle(toggle(AS_PROPOSED, sure), doubtful));
-assert.deepEqual(x, { proposed: true, on: [], off: [1] });
+assert.deepEqual(x, { base: "sure", on: [], off: [1] });
 assert.deepEqual(onNewList(x), NONE);
 assert.deepEqual(onNewList(AS_PROPOSED), AS_PROPOSED);
 assert.deepEqual(dropped(x, 1), AS_PROPOSED);
+// every row, the doubtful ones too, but the ones unticked by hand; "every" is the list it was said of
+assert.ok(isTicked(ALL, sure) && isTicked(ALL, doubtful));
+assert.equal(ticked(ALL, kind), 5);
+x = toggle(ALL, doubtful);
+assert.ok(!isTicked(x, doubtful) && isTicked(x, sure));
+assert.equal(ticked(x, kind), 4);
+assert.deepEqual(selection(x, kind), { kind: "k", ids: [], ticked: false, every: true, without: [2], up_to: 90 });
+assert.deepEqual(toggle(x, doubtful), ALL);
+assert.deepEqual(onNewList(ALL), AS_PROPOSED);
+assert.deepEqual(onNewList(x), NONE);
+assert.deepEqual([applied(ALL), applied(x)], [AS_PROPOSED, NONE]); // what comes back to the list is not "all" any more
 
 // every sentence the server can answer with has Polish words
 const read = (f) => readFileSync(new URL(`../../backend/app/${f}`, import.meta.url), "utf8");

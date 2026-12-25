@@ -29,17 +29,15 @@ Limit = Annotated[int, Query(ge=1, le=200)]
 
 class Selection(BaseModel):
     """The corrections of a kind a click means: ``ids``, and with ``ticked`` every one ticked by itself up to the id
-    ``up_to`` (the kind's ``newest``, as the page showed it) without those in ``without``."""
+    ``up_to`` (the kind's ``newest``, as the page showed it) without those in ``without``. ``every``: the whole list as
+    the page showed it, also what is not ticked by itself."""
 
     kind: KindKey
     ids: IdList = []
     ticked: bool = False
+    every: bool = False
     without: IdList = []
     up_to: int = Field(default=0, ge=0, le=MAX_ID)
-
-
-class LeaveIn(Selection):
-    every: bool = False  # the whole list as the page showed it, also what is not ticked by itself
 
 
 class Ids(BaseModel):
@@ -53,8 +51,8 @@ def _known(key: str) -> None:
 
 def _chosen(db: Session, body: Selection) -> list[int]:
     _known(body.kind)
-    ids = svc.chosen(db, body.kind, body.ids, ticked=body.ticked, every=isinstance(body, LeaveIn) and body.every,
-                     without=body.without, up_to=body.up_to)
+    ids = svc.chosen(db, body.kind, body.ids, ticked=body.ticked, every=body.every, without=body.without,
+                     up_to=body.up_to)
     if not ids:
         raise HTTPException(400, svc.NOTHING)
     return ids
@@ -101,7 +99,7 @@ def apply(body: Selection, db: Session = Depends(get_db), user: User = Depends(r
 
 
 @router.post("/leave")
-def leave(body: LeaveIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+def leave(body: Selection, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     return {"left": svc.leave(db, _chosen(db, body), by=user.username)}
 
 

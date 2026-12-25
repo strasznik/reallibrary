@@ -7,6 +7,7 @@ import { api } from "../api";
 import { t } from "../i18n";
 import { dateTime } from "../util";
 import FoldedList from "./FoldedList";
+import SelectAll from "./SelectAll";
 import { Confirm } from "./Modal";
 import { useRun, useToast } from "./Toast";
 
@@ -63,7 +64,7 @@ interface Options {
   dismiss_suggestions: boolean;
 }
 
-function Rows({ id, title, hint, group, arrow, keep, onKeep }: {
+function Rows({ id, title, hint, group, arrow, keep, onKeep, onKeepAll }: {
   /** names the fold of this group (its open state is remembered in the tab) */
   id: string;
   title: string;
@@ -73,6 +74,8 @@ function Rows({ id, title, hint, group, arrow, keep, onKeep }: {
   /** names the user keeps as tags (the "Removed: no universe" list) */
   keep?: Set<string>;
   onKeep?: (name: string) => void;
+  /** every name shown, or none */
+  onKeepAll?: (names: string[]) => void;
 }) {
   if (!group.tags) return null;
   // the heading with its counts stays outside; a long list of names is folded until opened
@@ -82,6 +85,12 @@ function Rows({ id, title, hint, group, arrow, keep, onKeep }: {
         <b>{title}</b> <span className="muted small">{t("{a} tags on {b} comics", { a: group.tags, b: group.comics })}</span>
       </div>
       {hint && <p className="muted small">{hint}</p>}
+      {onKeepAll && group.rows.length > 1 && (
+        <div className="row gap-s wrap center-v mb">
+          <SelectAll count={group.rows.length} onAll={() => onKeepAll(group.rows.map((r) => r.name))} onNone={() => onKeepAll([])} />
+          <span className="muted small">{t("{n} of {total} selected", { n: group.rows.filter((r) => keep?.has(r.name)).length, total: group.rows.length })}</span>
+        </div>
+      )}
       <FoldedList id={`tidy-tags-${id}`} count={group.tags}>
         <ul className="cleanup-rows">
           {group.rows.map((r) => {
@@ -209,6 +218,7 @@ export default function UniverseCleanup() {
             group={data.remove}
             keep={keep}
             onKeep={toggleKeep}
+            onKeepAll={(names) => setKeep(new Set(names))}
           />
           <Rows
             id="junk"

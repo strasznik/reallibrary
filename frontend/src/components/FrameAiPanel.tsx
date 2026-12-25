@@ -5,6 +5,7 @@ import { api, ApiError, serverText, type DumpItem, type Format, type SeriesBrief
 import { dumpEdited } from "../dumpShown";
 import { t } from "../i18n";
 import { formatLabel, formatsFor } from "../util";
+import SelectAll from "./SelectAll";
 import { SeriesMeta } from "./SeriesRef";
 import { useToast } from "./Toast";
 import WebSources from "./WebSources";
@@ -347,6 +348,11 @@ export default function FrameAiPanel({ suggestion: s, members, kind }: { suggest
               <input value={draft.publisher} onChange={(e) => setDraft({ ...draft, publisher: e.target.value })} />
             </label>
           </div>
+          {members.length > 1 && (
+            <div className="row gap-s wrap">
+              <SelectAll count={members.length} onAll={() => setTicked(() => new Set(members.map((m) => m.id)))} onNone={() => setTicked(() => new Set())} />
+            </div>
+          )}
           <ul className="frame-ai-files">
             {members.map((m) => (
               <li key={m.id} className="frame-ai-edit-file">
@@ -407,6 +413,11 @@ export default function FrameAiPanel({ suggestion: s, members, kind }: { suggest
                   {t("Publisher")}: <s className="muted">{first.publisher ?? "—"}</s> → <span className="strong">{p.publisher}</span>
                 </span>
               )}
+            </div>
+          )}
+          {changed.length > 1 && (
+            <div className="row gap-s wrap">
+              <SelectAll count={changed.length} onAll={() => setTicked(() => new Set(changed.map((m) => m.id)))} onNone={() => setTicked(() => new Set())} />
             </div>
           )}
           {changed.length > 0 && (

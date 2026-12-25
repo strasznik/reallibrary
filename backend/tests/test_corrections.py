@@ -514,6 +514,24 @@ def test_applying_every_ticked_one_and_undoing_one(libs, client):  # noqa: F811
         assert [db.get(Comic, cid).title for cid in ids] == [f"Qztick {n}" for n in range(4)]
 
 
+def test_applying_the_whole_list_takes_the_doubtful_ones_too(libs, client):  # noqa: F811
+    with session_scope() as db:
+        ids = [_comic(db, f"Qzall {n}").id for n in range(4)]
+    fixes = [_title_fix(cid, f"Qzall {n}", f"A{n}", sure=n == 0) for n, cid in enumerate(ids)]
+    _kind(lambda db: fixes[:shown])
+    shown = 3
+    corrections.scan()
+    newest = client.get(URL).json()["kinds"][0]["newest"]
+    rows = {r["entity_id"]: r["id"] for r in _open()}
+    shown = 4
+    corrections.scan()  # one more row the page does not know about
+    body = {"kind": "fake", "every": True, "without": [rows[ids[1]]], "up_to": newest}
+    done = client.post(f"{URL}/apply", json=body, headers=H).json()
+    assert done["done"] == 2 and done["skipped"] == []
+    with session_scope() as db:
+        assert [db.get(Comic, cid).title for cid in ids] == ["A0", "Qzall 1", "A2", "Qzall 3"]
+
+
 def test_every_run_can_be_reached_however_many_there_are(client):
     with session_scope() as db:
         ids = [corrections.start_run(db, "fake", by="tester") for _ in range(corrections.SHOWN_RUNS * 2 + 3)]

@@ -7,6 +7,7 @@ import { api, type User, type AdminLibrary } from "../../api";
 import { useUser } from "../../App";
 import KeysToo from "../../components/KeysToo";
 import Modal, { Confirm } from "../../components/Modal";
+import SelectAll from "../../components/SelectAll";
 import { useRun } from "../../components/Toast";
 import { t } from "../../i18n";
 import { dateTime } from "../../util";
@@ -61,6 +62,7 @@ function LibraryAccess({ user, close }: { user: Account; close: () => void }) {
     qc.invalidateQueries({ queryKey: ["users"] }); // also after a refusal: the dialog then shows what is stored
     if (ok) close();
   };
+  const libraries = data?.filter((lib) => !lib.is_dump) ?? [];
   return <Modal title={t("Library access for {name}", { name: user.username })} onClose={close}
     footer={<><button className="btn" onClick={close}>{t("Cancel")}</button>
       <button className="btn btn-primary" disabled={!data || busy || isError} onClick={save}>{t("Save")}</button></>}>
@@ -68,7 +70,10 @@ function LibraryAccess({ user, close }: { user: Account; close: () => void }) {
       {t("All current and future libraries")}</label>
     {!all && <fieldset className="mt">
       <legend>{t("Allowed libraries")}</legend>
-      {data?.filter((lib) => !lib.is_dump).map((lib) => (
+      {libraries.length > 1 && <div className="row gap-s wrap mb">
+        <SelectAll count={libraries.length} onAll={() => setSelected(libraries.map((lib) => lib.id))} onNone={() => setSelected([])} />
+      </div>}
+      {libraries.map((lib) => (
         <label key={lib.id} className="check mb"><input type="checkbox" checked={selected.includes(lib.id)}
           onChange={(e) => setSelected(e.target.checked ? [...selected, lib.id] : selected.filter(id => id !== lib.id))} />
           {lib.name}{!lib.enabled && " · " + t("Disabled")}</label>

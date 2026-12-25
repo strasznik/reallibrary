@@ -9,6 +9,7 @@ import { api, type JoinedFile, type MagazineToJoin } from "../api";
 import { t, tn } from "../i18n";
 import { issueFacts } from "../magazine";
 import FoldedList from "./FoldedList";
+import SelectAll from "./SelectAll";
 import { useRun } from "./Toast";
 
 /** "Special: The Book of Bikes · 2019", "Issue 187 · 2018": what a file is in its magazine. */
@@ -59,6 +60,11 @@ export default function MagazinesToJoin({ libraryId }: { libraryId: number }) {
           <p className="muted small">
             {t("By their names these are specials or issues of a magazine you already have. Check what each file becomes, then join them. Every join can be undone; files stay where they are until you tidy up the folders.")}
           </p>
+          {rows.length > 1 && (
+            <div className="row gap-s wrap mb">
+              <SelectAll count={rows.length} disabled={busy} onAll={() => setOff(new Set())} onNone={() => setOff(new Set(rows.map((r) => r.id)))} />
+            </div>
+          )}
           <FoldedList id="magazines-to-join" count={rows.length}>
             <div className="author-merge-list">
               {rows.map((r) => (

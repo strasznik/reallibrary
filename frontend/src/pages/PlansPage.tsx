@@ -20,6 +20,7 @@ import { Cover, Empty, Grid, LoadFailed } from "../components/Cards";
 import { LoadError } from "../components/LoadError";
 import Modal, { Confirm } from "../components/Modal";
 import PlanMap from "../components/PlanMap";
+import SelectAll from "../components/SelectAll";
 import { useRun, useToast } from "../components/Toast";
 import { getLang, t, tn } from "../i18n";
 import { cx, dateTime } from "../util";
@@ -312,6 +313,11 @@ export function NewScopedPlan() {
               {found.too_many && <span className="warn-text small"> {t("Many comics: long runs go to the AI as number ranges.")}</span>}
             </div>
             {!found.series.length && !added.length && <p className="muted">{t("Nothing found in the library. Add comics by search, or let the AI's web search name the books.")}</p>}
+            {listed.size > 1 && (
+              <div className="row gap-s wrap mb">
+                <SelectAll count={listed.size} onAll={() => toggle([...listed], true)} onNone={() => toggle([...listed], false)} />
+              </div>
+            )}
             <div className="plan-candidates">
               {found.series.map((g) => {
                 const ids = g.comics.map((c) => c.id);

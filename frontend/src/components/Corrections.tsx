@@ -7,13 +7,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { api, serverText, type Format } from "../api";
 import {
-  applied, AS_PROPOSED, changes, dropped, fieldLabel, isTicked, NONE, onNewList, PAGE_OF, selection, ticked, toggle,
+  ALL, applied, AS_PROPOSED, changes, dropped, fieldLabel, isTicked, NONE, onNewList, PAGE_OF, selection, ticked, toggle,
   type CorrectionKind, type CorrectionRow, type CorrectionRun, type Overview, type Ticks, type Words,
 } from "../corrections";
 import { t } from "../i18n";
 import { refreshLikeJob } from "../jobRefresh";
 import { CREATOR_LABELS, cx, dateTime, formatLabel, languageLabel } from "../util";
 import FoldedList from "./FoldedList";
+import SelectAll from "./SelectAll";
 import { useRun, useToast } from "./Toast";
 import { useLog } from "./useLog";
 
@@ -102,13 +103,29 @@ function Row({ row, tick, onTick, action }: { row: CorrectionRow; tick?: boolean
   );
 }
 
-function KindSection({ kind, at, busy }: { kind: CorrectionKind; at: string | null; busy: boolean }) {
-  const [ticks, setTicks] = useState<Ticks>(AS_PROPOSED);
+/** "Select all", "Tick the certain ones", "Select none": of one kind, or of every list. */
+function TickButtons({ count, sure, disabled, onPick }: { count: number; sure: number; disabled: boolean; onPick: (ticks: Ticks) => void }) {
+  return (
+    <SelectAll count={count} disabled={disabled} onAll={() => onPick(ALL)} onNone={() => onPick(NONE)}>
+      {sure > 0 && sure < count && (
+        <button type="button" className="btn btn-small" disabled={disabled} onClick={() => onPick(AS_PROPOSED)}>
+          {t("Tick the certain ones ({n})", { n: sure })}
+        </button>
+      )}
+    </SelectAll>
+  );
+}
+
+function KindSection({ kind, ticks, setTicks, busy }: {
+  kind: CorrectionKind;
+  ticks: Ticks;
+  setTicks: (change: (x: Ticks) => Ticks) => void;
+  busy: boolean;
+}) {
   const [sending, setSending] = useState(false);
   const [showLeft, setShowLeft] = useState(false);
   const run = useRun();
   const { refresh, say } = useAfter();
-  useEffect(() => setTicks(onNewList), [at]);
   const off = busy || sending;
   const n = ticked(ticks, kind);
   const send = async (work: () => Promise<unknown>, after?: (x: Ticks) => Ticks) => {
@@ -133,11 +150,7 @@ function KindSection({ kind, at, busy }: { kind: CorrectionKind; at: string | nu
             <button className="btn btn-small btn-primary" disabled={off || !n} onClick={apply} data-testid="corrections-apply">
               <Check size={14} /> {t("Apply selected ({n})", { n })}
             </button>
-            {kind.sure > 0 && (
-              <button className="btn btn-small" disabled={off} onClick={() => setTicks(ticks.proposed && n ? NONE : AS_PROPOSED)}>
-                {ticks.proposed && n ? t("Tick none") : t("Tick the certain ones ({n})", { n: kind.sure })}
-              </button>
-            )}
+            <TickButtons count={kind.count} sure={kind.sure} disabled={off} onPick={(x) => setTicks(() => x)} />
             <button
               className="btn btn-small"
               disabled={off}
@@ -149,6 +162,11 @@ function KindSection({ kind, at, busy }: { kind: CorrectionKind; at: string | nu
               <EyeOff size={14} /> {t("Leave all")}
             </button>
           </div>
+          {ticks.base === "all" && kind.locked > 0 && (
+            <p className="small correction-locked">
+              <Lock size={12} aria-hidden /> {t("Also selected: values you set yourself ({n}).", { n: kind.locked })}
+            </p>
+          )}
           <FoldedList id={`corrections-${kind.key}`} count={kind.count}>
             <Rows url={`${URL}/items?kind=${encodeURIComponent(kind.key)}`} name={`${kind.key}-open`}>
               {(row) => (
@@ -156,7 +174,7 @@ function KindSection({ kind, at, busy }: { kind: CorrectionKind; at: string | nu
                   key={row.id}
                   row={row}
                   tick={isTicked(ticks, row)}
-                  onTick={() => setTicks(toggle(ticks, row))}
+                  onTick={() => setTicks((x) => toggle(x, row))}
                   action={
                     <button className="btn btn-small btn-ghost" disabled={off} onClick={() => leave({ ids: [row.id] }, (x) => dropped(x, row.id))} data-testid="corrections-leave">
                       {t("Leave it")}
@@ -269,6 +287,12 @@ export default function Corrections() {
   const runs = useLog<CorrectionRun>({ queryKey: ["corrections", "runs"], url: `${URL}/runs` });
   const total = data?.kinds.reduce((sum, k) => sum + k.count, 0) ?? 0;
   const shown = data?.kinds.filter((k) => k.count || k.left || k.error) ?? [];
+  const waiting = shown.filter((k) => k.count > 0);
+  const locked = !!data && (data.writing || data.scanning);
+  // the ticks of every kind (one missing here is as proposed)
+  const [ticks, setTicks] = useState<Record<string, Ticks>>({});
+  const at = data?.at ?? null;
+  useEffect(() => setTicks((all) => Object.fromEntries(Object.entries(all).map(([key, x]) => [key, onNewList(x)]))), [at]);
   return (
     <details id="corrections" className="panel admin-section" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="panel-title">
@@ -290,7 +314,26 @@ export default function Corrections() {
         {data?.at && <span className="muted small">{t("List made: {when}", { when: when(data.at) })}</span>}
       </div>
       {data?.at && !total && !data.scanning && <p className="strong">{t("Nothing to correct.")}</p>}
-      {shown.map((k) => <KindSection key={k.key} kind={k} at={data!.at} busy={data!.writing || data!.scanning} />)}
+      {waiting.length > 1 && (
+        <div className="row gap-s wrap center-v mt correction-actions" data-testid="corrections-every-list">
+          <span className="small strong">{t("In every list:")}</span>
+          <TickButtons
+            count={total}
+            sure={waiting.reduce((sum, k) => sum + k.sure, 0)}
+            disabled={locked}
+            onPick={(x) => setTicks(Object.fromEntries(waiting.map((k) => [k.key, x])))}
+          />
+        </div>
+      )}
+      {shown.map((k) => (
+        <KindSection
+          key={k.key}
+          kind={k}
+          ticks={ticks[k.key] ?? AS_PROPOSED}
+          setTicks={(change) => setTicks((all) => ({ ...all, [k.key]: change(all[k.key] ?? AS_PROPOSED) }))}
+          busy={locked}
+        />
+      ))}
       {runs.total > 0 && (
         <>
           <div className="panel-subtitle small strong">{t("Last runs")}</div>
