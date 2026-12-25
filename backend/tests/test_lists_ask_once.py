@@ -336,3 +336,47 @@ def test_the_feeds_of_a_reading_app(lib):
                 s.publisher_id = s.cover_comic_id = None
             db.flush()
             db.execute(delete(Publisher).where(Publisher.name.startswith(f"{MARK} House")))
+
+
+def test_the_books_of_an_audiobook_are_read_as_rows(lib):
+    """The same names and the same choice, whichever way the authors are taken apart."""
+    lib_id = lib("book")
+    writers = [["Zylarge, Adam"], ["Adam Zylarge", "Anna Nowak"], [], ["Zylarge A."], ["Nowak; Jan"], ["", "Adam Zylarge"]]
+    with session_scope() as db:
+        s = _series(db, lib_id, "Cycle")
+        ids = [_item(db, s, n, format="book", file_ext=".epub", title=f"Harbour {'Lantern' if n % 2 else 'Bell'}",
+                     creators_json=json.dumps({"author": names})).id for n, names in enumerate(writers)]
+        _item(db, s, 90, format="book", file_ext=".pdf", title="Harbour Bell", book_id=ids[0], file_role="format")
+        _item(db, s, 91, format="book", file_ext=".epub", title="Harbour Bell", missing=True)
+    known: dict = {}
+    for names in [*writers, *writers]:
+        assert audiobook_links.author_keys(names, known) == audiobook_links.author_keys(names)
+    wanted = Audiobook(title="Harbour Bell", author="Adam Zylarge")
+    with session_scope() as db, statements() as seen:
+        picked = [b.id for b in audiobook_links.book_candidates(db, wanted)]
+        # the same title and author, the same author, the same title, the rest by what the titles share
+        assert [i for i in picked if i in ids] == [ids[0], ids[2], ids[4], ids[1], ids[5], ids[3]]
+        assert [b.id for b in audiobook_links.book_candidates(db, wanted, "nowak lantern", limit=3)][0] == ids[1]
+        assert audiobook_links.book_candidates(db, wanted, "zzyzx") == []
+        index = audiobook_links._build_index(db)
+        assert index.authors[ids[1]] == {"adam zylarge", "anna nowak"} and set(ids) <= set(index.authors)
+        assert [i for i in index.by_title["harbour bell"] if i in ids] == [ids[0], ids[2], ids[4]]
+    assert not [q for q in seen if "comics.pages_json" in q.split(" FROM ")[0] and " LIMIT " not in q
+                and "comics.id IN" not in q]
+
+
+@pytest.mark.parametrize("name", ["Valdor", "Iron-Hero", "Żółw", "The Night", "夜", "X", "Iron Hero 2", "", "--"])
+def test_a_name_is_found_in_many_texts_as_in_one(name):
+    def slow(text) -> bool:
+        want, have = reading_plans._words(name), reading_plans._words(text)
+        n = len(want)
+        return bool(want and have) and (any(have[i:i + n] == want for i in range(len(have) - n + 1))
+                                        or len("".join(want)) >= 4 and "".join(want) in have)
+
+    holds = reading_plans.names_in(name)
+    texts = ["Valdor", "valdor & Co", "Valdorian", "The Ironhero 2 Files", "Iron. Hero", "iron hero", "Hero Iron", "Zolw", "żółw 3",
+             "Ｖａｌｄｏｒ", "Night, The", "by the night", "", None, "夜", "夜の本", "x", "X-Men", "Iron Hero 20", "Iron-Hero 2", "Vàldor", "--"]
+    found = [t for t in texts if slow(t)]
+    assert [t for t in texts if holds(t)] == found == [t for t in texts if reading_plans.name_in(name, t)]
+    if name in ("Valdor", "Iron-Hero", "Żółw"):
+        assert len(found) >= (1 if name == "Żółw" else 2)
