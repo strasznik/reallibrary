@@ -1104,6 +1104,12 @@ def kind_only(comic: Comic) -> bool:
     return comic.library is not None and comic.library.is_dump and comic.format != "book"
 
 
+def _of_libraries(db: Session, *rule):
+    """The items of the libraries of ``rule``, by the ids of those: through a join SQLite reads every item of every
+    library to find the few files of one."""
+    return Comic.library_id.in_(db.scalars(select(Library.id).where(*rule)).all())
+
+
 def kind_waiting(db: Session) -> list[int]:
     """1.4: Dump files of ``dump_kind_query`` whose ISBN was not asked yet for the kind vote, where the votes may
     decide (``kind_evidence.applies``: not in a hint folder, a type both comics and books have) and the user has not
@@ -1111,7 +1117,8 @@ def kind_waiting(db: Session) -> list[int]:
     from ..models import OrganizeItem
     from .kind_evidence import applies, owner_chose, stored
 
-    comics = [c for c in db.scalars(dump_kind_query().order_by(Comic.id))
+    files = dump_kind_query().where(_of_libraries(db, Library.is_dump.is_(True)))
+    comics = [c for c in db.scalars(files.order_by(Comic.id))
               if stored(c).get("isbn_checked") != c.isbn and applies(c)]
     if not comics:
         return []
@@ -1174,7 +1181,7 @@ def waiting_ids(db: Session) -> list[int]:
     library, dump = due(books_query()), due(dump_books_query())
     if len(dump) < DUMP_BATCH:  # 1.4: then the other Dump files with an ISBN (the kind vote), in the same batch
         dump += kind_waiting(db)[:DUMP_BATCH - len(dump)]
-    magazines = due(magazines_query(), Comic.issn, "issn")
+    magazines = due(magazines_query().where(_of_libraries(db, Library.kind == "magazine")), Comic.issn, "issn")
     comics = due(comics_query())
     return sorted(library + dump[:DUMP_BATCH] + magazines[:MAGAZINE_BATCH] + comics[:COMIC_BATCH],
                   key=again.__contains__)

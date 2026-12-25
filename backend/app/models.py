@@ -14,7 +14,6 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
-    and_,
 )
 from sqlalchemy import event
 from sqlalchemy.orm import Mapped, Session, defer, lazyload, load_only, mapped_column, relationship
@@ -532,8 +531,7 @@ class Comic(Base):
 Index("ix_comics_authors_dirty", Comic.authors_dirty, Comic.id,  # book_authors.sync
       sqlite_where=Comic.authors_dirty.is_(True))
 Index("ix_comics_cv_pending", Comic.cv_pending, sqlite_where=Comic.cv_pending.is_(True))  # cv_pending.waiting_query
-Index("ix_comics_isbn_waiting", Comic.isbn_lookup,  # isbn_lookup.waiting_ids
-      sqlite_where=and_(Comic.isbn.is_not(None), Comic.isbn_lookup.is_(None)))
+Index("ix_comics_isbn_lookup", Comic.isbn_lookup, sqlite_where=Comic.isbn.is_not(None))  # isbn_lookup.waiting_ids
 
 
 # 0.36: what lists of comics read (api.common.comic_summary, series cards, Home shelves, reading order, "next",

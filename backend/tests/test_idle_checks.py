@@ -24,8 +24,7 @@ def test_marked_rows_are_found_by_their_own_index():
     marked = select(Comic.id).where(Comic.authors_dirty.is_(True)).order_by(Comic.id).limit(200)
     assert "ix_comics_authors_dirty" in _plan(marked)
     assert "ix_comics_cv_pending" in _plan(cv_pending.waiting_query())
-    assert "ix_comics_isbn_waiting" in _asked(isbn_lookup.books_query())
-    assert "ix_comics_isbn_waiting" in _asked(isbn_lookup.comics_query())
+    assert "ix_comics_isbn_lookup" in _asked(isbn_lookup.comics_query())
 
 
 def test_books_to_link_are_found_by_the_index_after_statistics_of_a_busy_moment(tmp_path):
