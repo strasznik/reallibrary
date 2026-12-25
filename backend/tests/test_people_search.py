@@ -160,6 +160,27 @@ def test_a_limited_user_finds_no_name_of_another_library(people, limited):
             db.delete(db.get(Library, other_id))
 
 
+def test_a_name_that_many_items_list_is_taken_apart_once(people, monkeypatch):
+    read = []
+    monkeypatch.setattr(authors, "name_words", lambda name, real=authors.name_words: read.append(name) or real(name))
+
+    def found() -> tuple[int, int, int]:
+        read.clear()
+        with session_scope() as db:
+            (hit,) = [h for h in authors.search(db, "other pers") if h["name"] == "Other Person"]
+            drawn = set(authors.comic_ids_by_person(db, "person other", authors.ARTIST_ROLES))
+        return hit["count"], len(drawn), len(read)
+
+    count, drawn, before = found()
+    with session_scope() as db:
+        first = db.get(Comic, people[0])
+        for n in range(20):
+            db.add(Comic(library_id=first.library_id, series_id=first.series_id, path=f"/zp/more {n}.cbz", format="issue",
+                         file_name=f"more {n}.cbz", file_size=1, file_mtime=1.0, file_ext=".cbz",
+                         creators_json=first.creators_json))
+    assert found() == (count + 20, drawn + 20, before)
+
+
 def test_a_name_in_any_spelling_passes_the_first_look():
     """``holding`` may let a text pass that only looks so, but loses no name."""
     spellings = ("Żółć", "ŻÓŁĆ", "Z\u0307o\u0301łc\u0301", "O’Zorn", "O`Zorn", "Mac'Ta'amu", "Straße", "Æsa", "Ann \"Zip\" Zorn",

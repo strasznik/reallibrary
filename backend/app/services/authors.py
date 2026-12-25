@@ -148,6 +148,7 @@ def person_matches(query: str, name: str) -> bool:
 def comic_ids_by_person(db: Session, query: str, roles: tuple[str, ...]) -> list[int]:
     """Listed items with a matching person in one of ``roles``."""
     out = []
+    same: dict[str, bool] = {}  # each name is compared once, however many items list it
     for cid, cj in _listing(db, name_words(query)):
         try:
             creators = json.loads(cj or "{}")
@@ -155,10 +156,12 @@ def comic_ids_by_person(db: Session, query: str, roles: tuple[str, ...]) -> list
             continue
         if not isinstance(creators, dict):
             continue
-        if any(isinstance(n, str) and person_matches(query, n)
-               for role in roles for n in (creators.get(role) or [])):
+        names = {n for role in roles for n in (creators.get(role) or []) if isinstance(n, str)}
+        same.update((n, person_matches(query, n)) for n in names if n not in same)
+        if any(same[n] for n in names):
             out.append(cid)
     return out
+
 
 def roles_of(creators_json: str | None, key: str) -> tuple[list[str], list[str]]:
     """The roles one person has on a comic and the spellings used there."""
@@ -249,6 +252,7 @@ def search(db: Session, q: str, limit: int = 12) -> list[dict]:
     words = name_words(q)
     counts: Counter = Counter()
     spellings: dict[str, Counter] = defaultdict(Counter)
+    keys: dict[str, str | None] = {}  # of each name once, however many items list it; None: not what was typed
     for _cid, cj in _listing(db, words, Comic.library_id.not_in(hidden_library_ids())):
         try:
             creators = json.loads(cj or "{}")
@@ -261,9 +265,10 @@ def search(db: Session, q: str, limit: int = 12) -> list[dict]:
             for n in names or []:
                 if not isinstance(n, str) or not n.strip():
                     continue
-                folded = " ".join(name_words(n))
-                if all(w in folded for w in words):
-                    key = author_key(n)
+                if n not in keys:
+                    folded = " ".join(name_words(n))
+                    keys[n] = author_key(n) if all(w in folded for w in words) else None
+                if (key := keys[n]) is not None:
                     spellings[key][n.strip()] += 1
                     if key not in seen:
                         seen.add(key)
