@@ -634,6 +634,27 @@ def test_name_suggestions_platform_author_and_links_on_both_pages(libs):  # noqa
     assert video_links.JOB in __import__("app.jobs", fromlist=["x"]).AUTO_RESUME
 
 
+@pytest.mark.parametrize("title, author, course", [
+    ("Zharbor 4: The Zlinks Light", "Kara Zlinkowa", "The Zlinks Light"),  # a series before the title
+    ("Zlinks £ód\u009f", "Kara Zlinkowa", "Zlinks Łódź"),  # letters read in another code page
+])
+def test_a_books_page_suggests_the_courses_that_suggest_the_book(libs, title, author, course):  # noqa: F811
+    from app.services import audiobook_links
+
+    with session_scope() as db:
+        book = _book(db, libs, "Zlinks Both Ways", author)
+        lib = _video_lib(db, libs)
+        row = VideoCourse(library_id=lib.id, path=str(Path(lib.path) / course), title=course, author=author)
+        db.add(row)
+        book.title = title
+        db.commit()
+        audiobook_links.forget_index()
+        [there] = [s for s in video_links.links_for_course(db, row)["suggested"] if s["book_id"] == book.id]
+        [here] = [s for s in video_links.links_for_book(db, book, admin=True)["suggested"] if s["course_id"] == row.id]
+        assert here["confidence"] == there["confidence"] >= 0.6
+        db.delete(row)
+
+
 def test_library_list_counts_courses_and_a_library_with_courses_keeps_its_kind(libs):  # noqa: F811
     _library_course(libs, "Zcount Course")
     admin = _admin()
