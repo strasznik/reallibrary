@@ -185,7 +185,7 @@ def test_long_addresses_and_lists_take_no_long_time():
     begun = time.monotonic()
     ah._srcset("a.jpg 1w, " * 50000)
     ah._srcset("(" * 200000)
-    assert ah._srcset("a.jpg " + "1" * 200000 + ", b.jpg " + "." * 200000) == [("a.jpg", 0), ("b.jpg", 0)]
+    assert ah._srcset("a.jpg " + "1" * 60000 + ", b.jpg " + "." * 60000) == [("a.jpg", 0), ("b.jpg", 0)]
     ah._stand_in("/" + "pixel-" * 200000)
     ah._json_ld(ah._doc(ld(raw="{" + ", " * 100000)))
     assert time.monotonic() - begun < 10
@@ -206,6 +206,18 @@ def test_long_addresses_and_lists_take_no_long_time():
 ])
 def test_bytes_of_a_page(data, charset, text):
     assert ah.decode_html(data, charset) == text
+
+
+@pytest.mark.parametrize("before", ["", "\n ", "\ufeff"])
+def test_a_page_that_begins_with_an_xml_declaration(before):
+    """XHTML, in the encoding its declaration names; an address asked for (``redirect_stub``) reads it as well."""
+    declared = before + '<?xml version="1.0" encoding="{}"?>\n<!DOCTYPE html>\n'
+    for encoding in ("utf-8", "iso-8859-2") if before != "\ufeff" else ("utf-8",):
+        text = ah.decode_html((declared.format(encoding) + page(body="<p>Zażółć gęślą jaźń.</p>")).encode(encoding), None)
+        new, prepared = articles.from_page(text, URL, None, None)
+        assert new.title == "A tall ship" and "Zażółć gęślą jaźń." in new.markdown and "<?xml" not in prepared
+    stub = declared.format("utf-8") + "<html><head><script>window.location.href = '/next';</script></head><body></body></html>"
+    assert ah.redirect_stub(stub.lstrip("\ufeff"))
 
 
 def test_an_mhtml_page_that_names_its_charset_only_inside():

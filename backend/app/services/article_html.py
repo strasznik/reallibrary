@@ -157,14 +157,16 @@ _WIDER = {"iso8859-1": "cp1252", "ascii": "cp1252", "iso8859-9": "cp1254", "gb23
 
 
 def decode_html(data: bytes, charset: str | None = None) -> str:
-    """A page's bytes as text: the BOM, the HTTP charset, a ``<meta charset>`` in the first 4 KB, else UTF-8 (when
-    none of them fits every byte: the first of them, bytes that do not decode become U+FFFD)."""
+    """A page's bytes as text: the BOM, the HTTP charset, a ``<meta charset>`` in the first 4 KB or the encoding of an XML
+    declaration, else UTF-8 (when none of them fits every byte: the first of them, bytes that do not decode become
+    U+FFFD)."""
     if data.startswith(b"\xef\xbb\xbf"):
         return data[3:].decode("utf-8", errors="replace")
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         return data.decode("utf-16", errors="replace")
     candidates = [charset] if charset else []
-    m = re.search(rb"""<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_.:-]{2,40})""", data[:4096], re.I)
+    m = re.search(rb"""<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_.:-]{2,40})""", data[:4096], re.I) \
+        or re.match(rb"""\s*<\?xml\s[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9_.:-]{2,40})""", data[:4096])
     if m:
         candidates.append(m[1].decode("ascii"))
     for errors, names in (("strict", [*candidates, "utf-8"]), ("replace", candidates)):
@@ -207,6 +209,16 @@ def meta_refresh(page_html: str) -> tuple[float, str] | None:
     return None
 
 
+_DECLARATION = re.compile(r"\s*<\?xml\b[^>]*>")
+
+
+def _parsed(page_html: str):
+    """The page read by lxml, which refuses a text that begins with an XML declaration (XHTML) of its encoding."""
+    text = page_html[:MAX_HTML_CHARS]
+    m = _DECLARATION.match(text)
+    return lhtml.document_fromstring(text[m.end():] if m else text)
+
+
 def redirect_stub(page_html: str) -> str | None:
     """Why a page is only a stop on the way to another address (a refresh with a target, or a script that sets the
     location on a page with hardly any text), None for a real page."""
@@ -216,7 +228,7 @@ def redirect_stub(page_html: str) -> str | None:
     if not _JS_LOCATION.search(page_html[:65536]):
         return None
     try:
-        doc = lhtml.document_fromstring(page_html[:MAX_HTML_CHARS])
+        doc = _parsed(page_html)
     except (etree.ParserError, ValueError):
         return None
     for el in doc.xpath("//script|//style|//noscript|//head"):
@@ -227,11 +239,10 @@ def redirect_stub(page_html: str) -> str | None:
 
 
 def _doc(page_html: str):
-    text = page_html[:MAX_HTML_CHARS]
-    if not text.strip():
+    if not page_html[:MAX_HTML_CHARS].strip():
         raise ValueError("The page is empty")
     try:
-        return lhtml.document_fromstring(text)
+        return _parsed(page_html)
     except (etree.ParserError, ValueError) as exc:
         raise ValueError(f"The page cannot be read: {exc}") from None
 
