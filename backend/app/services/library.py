@@ -145,13 +145,15 @@ def fill_series_publisher(db: Session, comic: Comic, series: Series | None = Non
         series.publisher_id = pub.id if pub else None
 
 
-_CV_ID_SUFFIX = re.compile(r"^(.*?)\s*\[(\d+)\]$")
+_CV_ID_SUFFIX = re.compile(r"\[(\d+)\]$")
 
 
 def split_cv_id(name: str) -> tuple[str, int | None]:
     """"Wolverine [1440]" (ComicVine id written into ComicInfo.xml by other tools) -> ("Wolverine", 1440)."""
-    m = _CV_ID_SUFFIX.match(name.strip())
-    return (m.group(1).strip(), int(m.group(2))) if m and m.group(1).strip() else (name.strip(), None)
+    name = name.strip()
+    m = _CV_ID_SUFFIX.search(name)
+    base = name[:m.start()].strip() if m else ""
+    return (base, int(m.group(1))) if base else (name, None)
 
 
 def get_or_create_tag(db: Session, kind: str, name: str, cv_id: int | None = None, *, raw: bool = False) -> Tag:
