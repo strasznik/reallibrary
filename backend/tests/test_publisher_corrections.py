@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from app.db import session_scope
-from app.models import Comic, CvCache, IsbnCache, Series
+from app.models import Comic, CvCache, IsbnCache, Publisher, Series
 from app.services import publisher_corrections as pc
 from app.services.comicvine import volume_cache_key
 from app.services.corrections import KINDS, Fix
@@ -156,3 +156,24 @@ def test_a_series_takes_the_publisher_of_its_items(filed):
     assert {cid: _new(f) for cid, f in fixes.items()} == {
         one: ("Marvel", pc.ITEMS, True), most: ("Marvel", pc.ITEMS, False), no_name: (None, pc.NONE, True),
         better: ("Marvel", pc.ITEMS, True)}
+
+
+def test_series_of_a_new_publisher_agree_on_its_spelling(filed):
+    kind = KINDS["series_publisher"]
+    ids = [filed(f"Zq{n} 001 (2019).cbz", name, series_name=f"Zq{n}")
+           for n, name in enumerate(("Zq Lantern Press", "Zq Lantern-Press"), 1)]
+    with session_scope() as db:
+        shelves = [db.get(Comic, cid).series for cid in ids]
+        for series in shelves:
+            series.publisher = None
+        db.flush()
+        for row in db.scalars(select(Publisher).where(Publisher.name.like("Zq Lantern%"))):
+            db.delete(row)
+        db.flush()
+        found = [f for f in kind.propose(db) if f.entity_id in {s.id for s in shelves}]
+        assert [f.new for f in found] == [{"publisher_name": "Zq Lantern Press"}] * 2
+        for fix in found:
+            kind.apply(db, fix)
+            db.flush()
+            assert kind.current(db, fix) == fix.new
+        db.rollback()

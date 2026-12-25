@@ -796,13 +796,18 @@ def _wanted_magazine(comic: Comic, locked: set[str]) -> list[str]:
     return out
 
 
-def merged(comic: Comic, records: dict[str, dict]) -> dict[str, tuple[object, str]]:
-    """field -> (value, source): per field the first source (``order``) that has a value."""
+def merged(db: Session, comic: Comic, records: dict[str, dict]) -> dict[str, tuple[object, str]]:
+    """field -> (value, source): per field the first source (``order``) that has a value. A publisher ("Marvel Worldwide,
+    Inc.") is cleaned, then takes the user's merges; a shop or a self-publishing service is none."""
+    from .publishers import canonical
+
     out: dict[str, tuple[object, str]] = {}
     for field in FIELDS:
         for source in order(comic, field):
             rec = records.get(source)
             value = rec.get(RECORD_KEY[field]) if rec else None
+            if field == "publisher_name" and value:
+                value = canonical(db, str(value)[:255], book=True)
             if field == "series" and value:
                 value = (value, rec.get("volume"))
                 if field in out and not value[1]:
@@ -1326,7 +1331,6 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
     from .book_types import add_ai_tags
     from .language import normalize
     from .library import fill_series_publisher, locked_fields, settle, unsure_fields
-    from .publishers import canonical
 
     kind = item_kind(comic)
     if kind == "comic":
@@ -1336,7 +1340,7 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
     locked = locked_fields(comic)
     want = set(wanted(db, comic))
     guessed_title = "title" in unsure_fields(comic)
-    values = merged(comic, answer["records"])
+    values = merged(db, comic, answer["records"])
     filled: dict[str, str] = {}
     if "summary" in want and "summary" in values:
         comic.summary, filled["summary"] = values["summary"][0], values["summary"][1]
@@ -1345,8 +1349,7 @@ def apply(db: Session, comic: Comic, answer: dict) -> list[str]:
         if isinstance(year, int) and 1400 <= year <= utcnow().year + 1:
             comic.year, filled["year"] = year, values["year"][1]
     if "publisher_name" in want and "publisher_name" in values:
-        comic.publisher_name = canonical(db, str(values["publisher_name"][0])[:255], book=True)
-        filled["publisher_name"] = values["publisher_name"][1]
+        comic.publisher_name, filled["publisher_name"] = values["publisher_name"]
         fill_series_publisher(db, comic)
     if "language" in want and "language" in values and (lang := normalize(str(values["language"][0]))):
         comic.language, comic.language_source, filled["language"] = lang, "isbn", values["language"][1]
@@ -1432,20 +1435,16 @@ def _apply_comic(db: Session, comic: Comic, answer: dict) -> list[str]:
     never touched: only an empty field is filled (``wanted``), and nothing runs before ComicVine's turn."""
     from . import proposals
     from .library import fill_series_publisher
-    from .publishers import canonical
 
     want = set(wanted(db, comic))
-    values = merged(comic, answer["records"])
+    values = merged(db, comic, answer["records"])
     filled: dict[str, str] = {}
     proposed: dict[str, str] = {}
     if "year" in want and "year" in values and (year := _year_ok(values["year"][0])):
         comic.year, filled["year"] = year, values["year"][1]
     if "publisher_name" in want and "publisher_name" in values:
-        # a catalogue's name ("Marvel Worldwide, Inc.") is cleaned like a book publisher's, then the user's merges
-        name = canonical(db, str(values["publisher_name"][0])[:255], book=True)
-        if name:
-            comic.publisher_name, filled["publisher_name"] = name, values["publisher_name"][1]
-            fill_series_publisher(db, comic)
+        comic.publisher_name, filled["publisher_name"] = values["publisher_name"]
+        fill_series_publisher(db, comic)
     if "print_pages" in want and "print_pages" in values and (pages := page_count(comic, values["print_pages"][0])):
         comic.print_pages, filled["print_pages"] = pages, values["print_pages"][1]
     if "summary" in want and "summary" in values and not _proposed_before(db, comic.id, str(values["summary"][0])):
@@ -1461,19 +1460,18 @@ def _apply_magazine(db: Session, comic: Comic, answer: dict) -> list[str]:
     from .book_types import add_ai_tags
     from .language import normalize
     from .library import get_or_create_publisher, locked_fields
-    from .publishers import canonical
 
     locked = locked_fields(comic)
     want = set(wanted(db, comic))
-    values = merged(comic, answer["records"])
+    values = merged(db, comic, answer["records"])
     filled: dict[str, str] = {}
     for_series = speaks_for_series(db, comic, answer["records"].get("bn"))  # 0.90
     if "publisher_name" in values:
-        name = canonical(db, str(values["publisher_name"][0])[:255], book=True)
-        if name and "publisher_name" in want:
-            comic.publisher_name, filled["publisher_name"] = name, values["publisher_name"][1]
+        name, source = values["publisher_name"]
+        if "publisher_name" in want:
+            comic.publisher_name, filled["publisher_name"] = name, source
         series = comic.series
-        if name and for_series and series is not None and series.publisher_id is None:
+        if for_series and series is not None and series.publisher_id is None:
             pub = get_or_create_publisher(db, comic.publisher_name or name)
             series.publisher_id = pub.id if pub else None
     if "language" in want and "language" in values and (lang := normalize(str(values["language"][0]))):

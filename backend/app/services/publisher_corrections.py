@@ -196,8 +196,8 @@ def _series(db: Session) -> Iterator[corrections.Fix]:
         if len(spellings) > 1 and top[0][1] == top[1][1]:
             top = []  # nobody can tell
         new = top[0][0] if top else None
-        if new and new not in known_names:  # the row it would join (``library.get_or_create_publisher``)
-            new = rows.get(series_key(new), new)
+        if new and new not in known_names:  # the row it would join (``library.get_or_create_publisher``), or make here
+            new = rows.setdefault(series_key(new), new)
         if new != stored:
             yield corrections.Fix("series", series.id, series.name, {"publisher_name": stored}, {"publisher_name": new},
                                   ITEMS if new else NONE, len(spellings) < 2)

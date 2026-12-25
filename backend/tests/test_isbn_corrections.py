@@ -7,8 +7,8 @@ from datetime import timedelta
 from sqlalchemy import delete, select
 
 from app.db import session_scope
-from app.models import Comic, IsbnCache, Tag, utcnow
-from app.services import contents_text, corrections, isbn_corrections, proposals
+from app.models import Comic, IsbnCache, Proposal, Tag, utcnow
+from app.services import contents_text, corrections, isbn_corrections, isbn_lookup, proposals
 from app.services.library import locked_fields
 from tests.test_isbn_pages import make
 from tests.test_isbn_records import (ADVERT, EBOOK, MAIN, PRINT, THIRD, catalogue, item, look_up,  # noqa: F401
@@ -64,6 +64,59 @@ def test_an_adverts_isbn_and_its_values(catalogue, item):  # noqa: F811
     after = _apply_and_undo(fix)
     assert (after["isbn"], after["isbn_source"], after["isbn_lookup"], after["locked_fields_json"]) == (
         EBOOK, "indicia", None, "[]")
+
+
+def test_an_undo_takes_back_what_a_lookup_has_filled_in_since(catalogue, item):  # noqa: F811
+    catalogue.known[EBOOK] = record("Night Harbor", year=2021, publisher="Moonlit Press", language="en",
+                                    description="The tide took the pier.")
+    comic, edited, book = (item(kind, "Night Harbor", isbn=ADVERT, isbn_source="indicia", language="pl",
+                                language_source="default") for kind in ("comic", "comic", "book"))
+    with session_scope() as db:
+        db.add(IsbnCache(key=f"openlibrary:{ADVERT}", fetched_at=utcnow(), payload='{"none": true}'))
+        for cid in (comic, edited, book):
+            contents_text.keep(db, db.get(Comic, cid), [
+                f"Also available: Night Harbor Stories, ISBN {ADVERT}.",
+                f"© 2021 Moonlit Press. All rights reserved. First printing. ISBN {EBOOK} (ebook)"])
+    kind, fixes = corrections.KINDS["isbn"], _fixes([comic, edited, book])
+
+    def offered(db, cid) -> int:
+        return len(db.scalars(select(Proposal).where(Proposal.comic_id == cid)).all())
+
+    for cid, filled in ((comic, {"year", "publisher_name"}), (edited, {"year", "publisher_name"}),
+                        (book, {"year", "publisher_name", "summary", "language"})):
+        with session_scope() as db:
+            kept = json.loads(json.dumps(kind.apply(db, fixes[cid])))
+        assert set(look_up(cid)) == filled
+        with session_scope() as db:
+            row = db.get(Comic, cid)
+            assert offered(db, cid) == (0 if cid == book else 1)  # a comic's description
+            if cid == edited:
+                row.year, row.language, row.language_source = 2022, "de", "manual"
+            db.flush()
+            kind.undo(db, corrections.Fix(**{**fixes[cid].__dict__, "kept": kept}))
+            assert (row.isbn, row.publisher_name, row.summary, row.isbn_meta_json) == (ADVERT, None, None, None)
+            assert (row.year, row.language, row.language_source) == (
+                (2022, "de", "manual") if cid == edited else (None, "pl", "default"))
+            assert offered(db, cid) == 0
+
+
+def test_an_undo_keeps_what_was_filled_in_before(catalogue, item):  # noqa: F811
+    catalogue.known[MAIN] = record("Night Harbor", year=2009, publisher="Moonlit Press")
+    cid = item("comic", "Night Harbor", isbn=MAIN, publisher_name="Harbor House")
+    assert look_up(cid) == ["year"]
+    with session_scope() as db:
+        db.get(Comic, cid).print_pages = 1
+    fix, kind = _fixes([cid])[cid], corrections.KINDS["isbn"]
+    assert fix.new == {"print_pages": None}
+    with session_scope() as db:
+        kept = json.loads(json.dumps(kind.apply(db, fix)))
+        db.get(Comic, cid).publisher_name = None  # emptied by the user, so the next lookup fills it
+    assert look_up(cid) == ["publisher_name"]
+    with session_scope() as db:
+        kind.undo(db, corrections.Fix(**{**fix.__dict__, "kept": kept}))
+        comic = db.get(Comic, cid)
+        assert (comic.print_pages, comic.year, comic.publisher_name) == (1, 2009, None)
+        assert isbn_lookup.meta_of(comic)["fields"] == {"year": "openlibrary"}
 
 
 def test_a_damaged_number(item):  # noqa: F811

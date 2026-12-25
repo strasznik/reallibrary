@@ -95,9 +95,11 @@ def _said(comic: Comic, catalogue: dict[str, list[dict]]) -> str | None:
     return langs.pop() if len(langs) == 1 else None
 
 
-def _read(db: Session, comic: Comic, texts: _Texts, pages: set[int]) -> language.Found | None:
-    """The language by today's rules. ``pages``: the comics whose page texts are kept."""
-    source, book = comic.language_source, comic.format == FMT_BOOK
+def _read(db: Session, comic: Comic, texts: _Texts, pages: set[int],
+          stored: language.Found | None = None) -> language.Found | None:
+    """The language by today's rules. ``pages``: the comics whose page texts are kept; ``stored``: if this were the answer
+    it has."""
+    (now, source), book = stored or (comic.language, comic.language_source), comic.format == FMT_BOOK
     folders = ()
     try:
         folders = Path(comic.path).relative_to(comic.library.path).parts[:-1]
@@ -106,11 +108,11 @@ def _read(db: Session, comic: Comic, texts: _Texts, pages: set[int]) -> language
     seen = page_texts(db.get(ContentsText, comic.id)) if not book and comic.id in pages else []
     kind = source if source in DECLARED else "pdf" if comic.file_ext == ".pdf" else "epub"
     found = language.decide(
-        declared=[comic.language] if source in DECLARED else [], kind=kind, text=texts.found.get(comic.id),
-        comicinfo=comic.language if source == "comicinfo" else None,
+        declared=[now] if source in DECLARED else [], kind=kind, text=texts.found.get(comic.id),
+        comicinfo=now if source == "comicinfo" else None,
         name=Path(comic.original_name or comic.file_name).stem, folders=folders, library=comic.library.name,
         pdf_text="\n".join(seen), title=comic.title if book else None, isbn=comic.isbn,
-        publisher=comic.publisher_name, earlier=[(comic.language, source)])
+        publisher=comic.publisher_name, earlier=[(now, source)])
     if found and found[1] == "pdf_text" and seen:
         return found[0], "ocr"
     return found
@@ -135,7 +137,8 @@ def _judge(db: Session, comic: Comic, texts: _Texts, pages: set[int],
         reason = _REASON.get(found[1], OTHER)
     if found[0] != stored:
         return found[0], reason, book or found[1] != language.PUBLISHER  # a comic's may be its translation's or not
-    if said and said != stored and not own and not other and comic.language_source in UNREAD:
+    if said and said != stored and not own and not other and comic.language_source in UNREAD \
+            and _read(db, comic, texts, pages, (said, "isbn"))[0] == said:  # else its name would correct it back
         return said, CATALOGUE, False
     return None
 

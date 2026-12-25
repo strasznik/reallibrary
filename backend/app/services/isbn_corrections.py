@@ -151,7 +151,8 @@ def _apply(db: Session, fix: corrections.Fix) -> dict:
     """Writes the correction; the item is looked up again. Returns what the undo needs: the states next to the corrected
     fields, and which other formats of the book lost the same values."""
     comic = db.get(Comic, fix.entity_id)
-    before = {name: getattr(comic, name) for name in ("isbn_source", "isbn_lookup", "isbn_meta_json", "language_source")}
+    before = {name: getattr(comic, name) for name in ("isbn_source", "isbn_lookup", "isbn_meta_json", "language",
+                                                      "language_source")}
     formats = isbn_lookup.clear_filled(db, comic, {f: v for f, v in fix.old.items() if f in (*VALUES, "genres")})
     if "isbn_alternates" in fix.new:
         comic.isbn_alternates = json.dumps(fix.new["isbn_alternates"]) if fix.new["isbn_alternates"] else None
@@ -171,11 +172,28 @@ def _apply(db: Session, fix: corrections.Fix) -> dict:
         comic.isbn_meta_json = json.dumps(meta, ensure_ascii=False)
     withdrawn = proposals.withdraw(db, "description", comic.id, "isbn:") if fix.reason != BY_PAGES else 0
     return {**before, "locked": held, "formats": {str(cid): fields for cid, fields in formats.items()},
-            "comic_ids": sorted(formats), "withdrawn": withdrawn}
+            "comic_ids": sorted(formats), "withdrawn": withdrawn, "note": comic.isbn_meta_json}
+
+
+def _forget_lookup(db: Session, comic: Comic, fix: corrections.Fix) -> set[str]:
+    """Empties what a lookup has filled in since the correction (returned): with the old note back, nothing would say that
+    a catalogue gave it."""
+    kept = fix.kept or {}
+    if "note" not in kept or comic.isbn_meta_json == kept["note"]:
+        return set()
+    earlier = json.loads(kept["note"] or "{}").get("fields") or {}
+    filled = {field: value for field, value in isbn_lookup.filled_by_record(db, comic).items()
+              if ("tags" if field == "genres" else field) not in earlier}
+    formats = isbn_lookup.clear_filled(db, comic, filled)
+    kept["comic_ids"] = sorted({*(kept.get("comic_ids") or ()), *formats})
+    if "isbn" in fix.new:
+        proposals.withdraw(db, "description", comic.id, "isbn:")
+    return set(filled)
 
 
 def _undo(db: Session, fix: corrections.Fix) -> None:
     comic, back = db.get(Comic, fix.entity_id), dict(fix.kept or {})
+    emptied = _forget_lookup(db, comic, fix)
     for field, value in fix.old.items():
         if field == "genres":
             comic.tags = [t for t in comic.tags if t.kind != GENRE] + [
@@ -184,8 +202,10 @@ def _undo(db: Session, fix: corrections.Fix) -> None:
             comic.isbn_alternates = json.dumps(value) if value else None
         else:
             setattr(comic, field, value)
-    for name in ("isbn_source", "isbn_lookup", "isbn_meta_json", "language_source"):
+    for name in ("isbn_source", "isbn_lookup", "isbn_meta_json"):
         setattr(comic, name, back.get(name))
+    if "language" in {*fix.old, *emptied}:  # else it is the item's own, maybe the user's since
+        comic.language, comic.language_source = back.get("language", fix.old.get("language")), back.get("language_source")
     if back.get("withdrawn"):
         comic.isbn_lookup = None  # the lookup proposes the description again, from its cache
     if back.get("locked"):
