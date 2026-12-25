@@ -22,7 +22,7 @@ from ..db import get_db
 from ..env_values import public_ports
 from ..models import (CHANGE_DETECTION, FMT_MANGA, FMT_TPB, KIND_AUDIOBOOK, KIND_BOOK, KIND_COMIC, KIND_MANGA,
                       LIBRARY_IN_PLACE, LIBRARY_KINDS, LIBRARY_MANAGED, LIBRARY_MODES, Comic, Job,
-                      Library, LibraryGrant, Series, User)
+                      Library, LibraryGrant, list_load, Series, User)
 from ..security import (
     COOKIE_NAME,
     end_other_sessions,
@@ -891,7 +891,7 @@ def convertible(db: Session = Depends(get_db), user: User = Depends(require_admi
     """The files that can be converted to CBZ on request. Thousands of rows in a large library: the page asks
     ``/convertible/count`` first, and for the list when it is opened."""
     comics = db.scalars(_convertible(Comic).order_by(Comic.series_name, Comic.number_value)
-                        .options(selectinload(Comic.series).load_only(Series.name)))
+                        .options(*list_load(Comic.path), selectinload(Comic.series).load_only(Series.name)))
     return [
         {"id": c.id, "file_name": c.file_name, "ext": c.file_ext, "size": c.file_size, "path": c.path,
          "library": c.library.name, "series_name": c.series.name if c.series else c.series_name, "number": c.number,
@@ -2252,7 +2252,8 @@ def book_names_list(db: Session = Depends(get_db), user: User = Depends(require_
     the AI job's state (``ai``). services/book_titles.py."""
     from ..services import book_titles
 
-    return book_titles.plan(db)
+    with settings_store.read_once(db):  # the AI's answers for all books are one setting, asked for each book
+        return book_titles.plan(db)
 
 
 @router.post("/book-names/apply")
@@ -2317,7 +2318,8 @@ def publisher_names_list(db: Session = Depends(get_db), user: User = Depends(req
     names, and the changes made with their undo (``fixes``)."""
     from ..services import publisher_names
 
-    return publisher_names.plan(db)
+    with settings_store.read_once(db):  # the merges and picks are settings, asked for each publisher
+        return publisher_names.plan(db)
 
 
 @router.post("/publisher-names/apply")

@@ -13,7 +13,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..db import get_db
 from ..models import (LIST_AUDIOBOOK, LIST_COMIC, LIST_KINDS, LIST_SERIES, LIST_VIDEO, Audiobook, Comic, Series, User,
@@ -55,7 +55,7 @@ def _payloads(db: Session, user: User, rows: list) -> list[dict]:
     found: dict[tuple[str, int], dict] = {}
 
     if ids[LIST_COMIC]:
-        comics = list(db.scalars(select(Comic).options(*list_load()).where(
+        comics = list(db.scalars(select(Comic).options(*list_load(), selectinload(Comic.series)).where(
             Comic.id.in_(ids[LIST_COMIC]), Comic.missing.is_(False), Comic.trashed.is_(False),
             Comic.book_id.is_(None), Comic.library_id.not_in(hidden_library_ids()))))
         progress = progress_map(db, user.id, [c.id for c in comics])

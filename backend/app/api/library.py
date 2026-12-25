@@ -1075,6 +1075,7 @@ def _arc_groups(db: Session, tag_id: int | None = None) -> dict[int, tuple[Tag, 
         .join(comic_tags, comic_tags.c.tag_id == Tag.id)
         .join(Comic, Comic.id == comic_tags.c.comic_id)
         .where(Tag.kind == "arc", Comic.missing.is_(False), Comic.library_id.not_in(dump_ids))
+        .options(*list_load(), selectinload(Comic.series))
     )
     if tag_id is not None:
         q = q.where(Tag.id == tag_id)
