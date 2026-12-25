@@ -1132,19 +1132,21 @@ def _folders(comic: Comic, library: Library) -> tuple[str, ...]:
 
 
 def assign_series(db: Session, comic: Comic, library: Library, manual: bool = False, *,
-                  one_book: bool | None = None, target: tuple[str, int] | None = None, back: bool = False) -> None:
+                  one_book: bool | None = None, target: tuple[str, int] | None = None, back: bool = False) -> dict:
     """``_assign_series``, then the default tags of a new item (``apply_default_tags``: after the series, so a book
     gets its series' universe): a Dump item gets them for its name in the Dump, a file entering a library for the series
-    it was filed into; from then on its automatic tags are decided (``Comic.tags_defaulted``)."""
-    _assign_series(db, comic, library, manual, one_book=one_book, target=target, back=back)
+    it was filed into; from then on its automatic tags are decided (``Comic.tags_defaulted``). Returns the year and the
+    publisher a series there before got from the comic, {column: [before, after]} (``series_row.take_back``)."""
+    given = _assign_series(db, comic, library, manual, one_book=one_book, target=target, back=back)
     if not comic.tags_defaulted:
         apply_default_tags(db, comic)
         if not library.is_dump:
             comic.tags_defaulted = True
+    return given or {}
 
 
 def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = False, *,
-                   one_book: bool | None = None, target: tuple[str, int] | None = None, back: bool = False) -> None:
+                   one_book: bool | None = None, target: tuple[str, int] | None = None, back: bool = False) -> dict | None:
     """Puts the comic into the series (run) its series name resolves to, creating one when none fits.
 
     A series the user pinned (renamed it: `Series.name_locked`) keeps its comics against automatic paths
@@ -1231,6 +1233,7 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
     if series is None and manual:
         # typed the shown name of a series whose key differs (a renamed one, maybe the comic's own pinned series)
         series = _named_series(db, library, name, current)
+    had = {f: getattr(series, f) for f in ("year", "publisher_id")} if series is not None else {}
     if series is None:
         start = start or run_start_year(db, comic)
         keys = select(Series.key).where(Series.library_id == library.id,
@@ -1274,6 +1277,7 @@ def _assign_series(db: Session, comic: Comic, library: Library, manual: bool = F
 
         series.description = cached_series_summary(db, series.cv_volume_id) or None  # e.g. leaving the Dump
     comic.series_id = series.id
+    return {name: [value, getattr(series, name)] for name, value in had.items() if getattr(series, name) != value}
 
 
 def cleanup_empty_series(db: Session) -> None:

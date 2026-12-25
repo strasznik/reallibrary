@@ -289,9 +289,22 @@ def test_a_publishers_line_is_no_series(catalogue, item):
 def test_a_volume_is_preferred_to_a_bare_series(item):
     with session_scope() as db:
         comic = db.get(Comic, item("book", "Zq Tide"))
-        values = isbn_lookup.merged(comic, {"openlibrary": record("Zq Tide", series="Zq Line"),
-                                            "bn": record("Zq Tide", series="Zq Tales", volume="3")})
+        values = isbn_lookup.merged(db, comic, {"openlibrary": record("Zq Tide", series="Zq Line"),
+                                                "bn": record("Zq Tide", series="Zq Tales", volume="3")})
         assert values["series"] == (("Zq Tales", "3"), "bn")
+
+
+@pytest.mark.parametrize("kind", ["book", "comic"])
+def test_a_shop_is_no_publisher(item, kind):
+    """The first catalogue names a self-publishing service: the next one's publisher counts, or none is filled."""
+    shop, right = (record("Zq Tide", publisher=p) for p in ("Independently published", "Moonlit Press, Inc."))
+    for records, name in (({"openlibrary": shop, "bn": right}, "Moonlit Press"), ({"openlibrary": shop}, None)):
+        cid = item(kind, "Zq Tide", isbn=MAIN)
+        with session_scope() as db:
+            comic = db.get(Comic, cid)
+            filled = isbn_lookup.apply(db, comic, {"isbn": MAIN, "records": records, "outcomes": dict.fromkeys(records, "found")})
+            assert (filled, comic.publisher_name) == (["publisher_name"] if name else [], name)
+            assert isbn_lookup.detail(comic)["fields"] == ({"publisher_name": "bn"} if name else {})
 
 
 @pytest.mark.parametrize("kind, own, count, expected", [

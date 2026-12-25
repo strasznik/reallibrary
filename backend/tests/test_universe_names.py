@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app import install_language
 from app.db import Base
-from app.models import Comic, Library, Series
+from app.models import Comic, Library, OrganizeItem, Series
 from app.services import book_universes
 
 
@@ -70,6 +70,25 @@ def test_a_name_only_proposed_decides_nothing(shelf):
     assert book_universes.apply_ai(db, book, {"universe": "Discworld", "confidence": 0.7}) == "Świat Dysku"
     assert [p["universe_ai"] for p in book_universes.proposals(db)] == ["Świat Dysku", "Świat Dysku"]
     assert old.universe_ai == "Discworld"  # nothing stored is rewritten
+
+
+def test_the_user_can_give_a_universe_its_other_name(shelf):
+    db, series = shelf
+    one, _ = series("One", universe="Discworld")
+    assert book_universes.set_for_series(db, one, "Świat Dysku") and one.universe == "Świat Dysku"
+    assert book_universes.set_for_series(db, one, "Discworld") and one.universe == "Discworld"
+    two, _ = series("Two", universe="Discworld")
+    assert not book_universes.set_for_series(db, one, "Świat Dysku")  # the other series decides
+    both = [one.id, two.id]  # all of them at once
+    assert [book_universes.set_for_series(db, s, "Świat Dysku", but=both) for s in (one, two)] == [True, True]
+    assert one.universe == two.universe == "Świat Dysku"
+    assert not book_universes.set_for_series(db, one, "swiat DYSKU", but=both)  # the same name, typed carelessly
+    one.universe = two.universe = None
+    card = OrganizeItem(comic_id=one.id, universe="Discworld", status="proposed")  # the only one with that name
+    db.add(card)
+    db.flush()
+    assert book_universes.canonical(db, "Świat Dysku") == "Discworld"
+    assert book_universes.canonical(db, "Świat Dysku", but_items=[card.id]) == "Świat Dysku"
 
 
 def test_what_the_user_types_stays(shelf):

@@ -204,11 +204,11 @@ def set_universe(body: UniverseSet, db: Session = Depends(get_db), user: User = 
 
     if not body.series_ids and not body.item_ids:
         raise HTTPException(400, "Give series_ids or item_ids")
-    name = book_universes.canonical(db, body.universe)
+    name = book_universes.canonical(db, body.universe, but=body.series_ids, but_items=body.item_ids)
     series_ids = list(dict.fromkeys(body.series_ids))
     rows = list(db.scalars(select(Series).join(Library, Library.id == Series.library_id).where(
         Series.id.in_(series_ids), Library.kind == KIND_BOOK, Library.is_dump.is_(False)))) if series_ids else []
-    changed_series = [s for s in rows if book_universes.set_for_series(db, s, name)]
+    changed_series = [s for s in rows if book_universes.set_for_series(db, s, name, but=series_ids)]
     changed = len(changed_series)
     db.flush()
     from ..services.library import save_sidecar, tag_series_universe

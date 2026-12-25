@@ -6774,6 +6774,7 @@ export const pl: Record<string, string> = {
   "The value changed since it was corrected": "Wartość zmieniła się od czasu poprawki",
   "You locked this field since the list was made": "To pole zostało ustawione ręcznie od czasu przygotowania listy",
   "You locked this field since it was corrected": "To pole zostało ustawione ręcznie od czasu poprawki",
+  "Another file is the book's main one now": "Głównym plikiem tej książki jest teraz inny plik",
   "The item no longer exists": "Ta pozycja już nie istnieje",
   "Already decided": "Decyzja już zapadła",
   "This version does not make this kind of correction any more": "Ta wersja nie robi już poprawek tego rodzaju",

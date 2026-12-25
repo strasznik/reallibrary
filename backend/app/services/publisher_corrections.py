@@ -4,7 +4,7 @@ is not their matter: Admin -> Tools -> Publisher names does that.
 ``publisher``, one proposal per item, the first that holds:
 
 * the name is none: a shop, a self-publishing service, a placeholder, a login (``publisher_list``). The publisher its
-  book catalogue names takes its place, or none;
+  book catalogue names takes its place (not a record of another book: ``isbn_match``), or none;
 * it names two: "Company - Imprint" is the imprint, "Company - Studio" the company (``publisher_list.split``);
 * the file it came as names another one ("Example 01 (Image)");
 * and only as hints, never ticked: an English comic under a Polish house, a comic whose publisher is not the one
@@ -19,7 +19,6 @@ A publisher the user typed, locked or picked in Publisher names is never questio
 
 from __future__ import annotations
 
-import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
 from functools import cache
@@ -28,12 +27,13 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from ..models import FMT_ATTACHMENT, KIND_BOOK, KIND_COMIC, KIND_MANGA, Comic, IsbnCache, Library, Publisher, Series
+from ..models import FMT_ATTACHMENT, KIND_BOOK, KIND_COMIC, KIND_MANGA, Comic, Library, Publisher, Series
 from . import corrections
 from .comicvine import cached_volume_publisher
 from .filename_parser import parse_filename, series_key
+from .isbn_match import own_records
 from .language import from_publisher, known
-from .language_corrections import label
+from .language_corrections import catalogue_records, label
 from .library import get_or_create_publisher, locked_fields
 from .publisher_list import entry_of, publisher_key, resolve, split
 from .publishers import canonical
@@ -95,25 +95,12 @@ class _Runs:
         return None
 
 
-def _catalogue(db: Session) -> dict[str, list[str]]:
-    """ISBN -> the publishers its catalogue records name."""
-    out: dict[str, list[str]] = defaultdict(list)
-    for row in db.scalars(select(IsbnCache)):
-        try:
-            record = json.loads(row.payload)
-        except ValueError:
-            continue
-        if isinstance(record, dict) and record.get("publisher"):
-            out[row.key.partition(":")[2]].append(str(record["publisher"]))
-    return out
-
-
-def _judge(comic: Comic, runs: _Runs, catalogue: dict[str, list[str]], spelled: Callable,
+def _judge(comic: Comic, runs: _Runs, catalogue: dict[str, list[dict]], spelled: Callable,
            online: Callable) -> tuple[str | None, str, bool] | None:
     """(publisher, reason, sure) when it is not the stored one."""
     name, book = comic.publisher_name, comic.library.kind == KIND_BOOK
     if spelled(name, book) is None:
-        named = (spelled(other, book) for other in catalogue.get(comic.isbn or "", ()))
+        named = (spelled(str(r["publisher"]), book) for r in own_records(comic, catalogue.get(comic.isbn or "", [])))
         return next((other for other in named if other), None), NONE, True
     if split(name) != name:
         return spelled(name, book), JOINED, True
@@ -136,7 +123,7 @@ def _judge(comic: Comic, runs: _Runs, catalogue: dict[str, list[str]], spelled: 
 
 
 def _items(db: Session) -> Iterator[corrections.Fix]:
-    runs, catalogue, spelled = _Runs(db), _catalogue(db), _names(db)
+    runs, catalogue, spelled = _Runs(db), catalogue_records(db, "publisher"), _names(db)
     online = cache(lambda volume_id: cached_volume_publisher(db, volume_id))  # asked once for all issues of a run
     rows = select(Comic).join(Library, Library.id == Comic.library_id).where(
         Library.is_dump.is_(False), Comic.missing.is_(False), Comic.trashed.is_(False), Comic.format != FMT_ATTACHMENT,
@@ -209,8 +196,8 @@ def _series(db: Session) -> Iterator[corrections.Fix]:
         if len(spellings) > 1 and top[0][1] == top[1][1]:
             top = []  # nobody can tell
         new = top[0][0] if top else None
-        if new and new not in known_names:  # the row it would join (``library.get_or_create_publisher``)
-            new = rows.get(series_key(new), new)
+        if new and new not in known_names:  # the row it would join (``library.get_or_create_publisher``), or make here
+            new = rows.setdefault(series_key(new), new)
         if new != stored:
             yield corrections.Fix("series", series.id, series.name, {"publisher_name": stored}, {"publisher_name": new},
                                   ITEMS if new else NONE, len(spellings) < 2)

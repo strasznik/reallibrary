@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app import install_language
-from app.models import Base, Comic, Library, Series, SeriesMerge, Tag, utcnow
+from app.models import Base, Comic, Correction, Favorite, Library, Series, SeriesMerge, Tag, User, utcnow
 from app.services import book_link_corrections as links
 from app.services import book_versions, corrections, dump_books, series_merge
 from app.services.book_universes import namer
@@ -250,7 +250,11 @@ def test_two_books_become_one_and_two_again(shelf):
     other = shelf.put("Night Lamp.pdf", "Night Lamp", cycle="Night Lamp", key="nightlamp@2015", book_type="Novel",
                       locked_fields_json='["book_type"]')
     own = shelf.put("Night Lamp.djvu", "Night Lamp", of=other)
-    other.series.book_total = 3
+    other.series.book_total, other.series.year, left = 3, 2015, other.series_id
+    user = User(username="reader", password_hash="x")
+    shelf.db.add(user)
+    shelf.db.flush()
+    shelf.db.add(Favorite(user_id=user.id, kind="series", series_id=left))
     shelf.put("Winter Gardens.pdf", "Winter Gardens")
     before = shelf.rows()
     (fix,) = shelf.found("book_together")
@@ -266,6 +270,8 @@ def test_two_books_become_one_and_two_again(shelf):
     assert late.book_id == main.id
     shelf.db.delete(late)
     assert shelf.rows() == before
+    assert (other.series_id, other.series.year) == (left, 2015)  # with its place among the favourites
+    assert shelf.db.scalars(select(Favorite.series_id)).all() == [left]
 
 
 def _mark(shelf, *books) -> None:
@@ -388,6 +394,32 @@ def test_a_cycle_is_joined_and_parted(shelf):
     shelf.undo("cycle_together", done)
     assert shelf.rows() == before
     assert not shelf.found("cycle_together")  # the user took it apart
+
+
+def _listed(shelf, kind: str) -> list[int]:
+    """The review looks again: what it offers now."""
+    corrections._store(shelf.db, kind, corrections._proposals(shelf.db, corrections.KINDS[kind]))
+    return list(shelf.db.scalars(select(Correction.id).where(Correction.kind == kind, Correction.status == "open")))
+
+
+def test_a_refused_pair_of_books_stays_away_under_another_title_and_the_other_way_round(shelf):
+    ids = [shelf.put(f"Night Lamp.{ext}", "Night Lamp", isbn="9780000000019").id for ext in ("epub", "pdf")]
+    corrections.leave(shelf.db, _listed(shelf, "book_together"), by=None)
+    main, other = (shelf.db.get(Comic, i) for i in ids)
+    main.title = "Night Lamp: A Novel"
+    assert len(shelf.found("book_together")) == 1 and not _listed(shelf, "book_together")
+    shelf.db.get(Comic, ids[1]).locked_fields_json = '["title"]'  # now the other one would stay
+    assert [f.entity_id for f in shelf.found("book_together")] == [ids[0]] and not _listed(shelf, "book_together")
+    shelf.put("Night Lamp.fb2", "Night Lamp")  # a third file is a pair nobody decided
+    assert len(_listed(shelf, "book_together")) == 1
+
+
+def test_a_refused_pair_of_series_stays_away_with_another_volume(shelf):
+    _two_series(shelf)
+    corrections.leave(shelf.db, _listed(shelf, "cycle_together"), by=None)
+    shelf.library = shelf.db.scalar(select(Library))
+    shelf.put("Tin Harbour.epub", "Tin Harbour", cycle="Zorvo Saga", key="zorvosaga@2015", number="4")
+    assert len(shelf.found("cycle_together")) == 1 and not _listed(shelf, "cycle_together")
 
 
 @pytest.mark.parametrize("decided", ["source name", "source year", "target year", "undone merge", "gone"])

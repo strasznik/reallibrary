@@ -3,8 +3,9 @@
 
 Read once with the book itself, when the scan reads a new or changed book file (``scanner._read_book``): one small file,
 no folder listing, never on its own. Its values go before the ones embedded in the file; the app's own sidecar and the
-user's locks go before both. A folder may hold several books, so the record counts only when it is this book's: its
-title is the one of the file's name or of its metadata.
+user's locks go before both. A folder may hold several books, a cycle's folder all of its volumes, so the record counts
+only when it is this book's (``_same_book``): its title is the one of the file's name or of its metadata, and a record
+that is called like its cycle or folder ("Valdor", volume 1 of "Valdor") is not the one of every "Valdor 02 - ...".
 
 The record and the ``cover.jpg`` beside it go along when their book moves to another folder (Tidy up folders, the accept
 from the Dump: ``follow``), but only from a folder of that one book, when nothing else is left in it, into a folder that
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -24,13 +26,16 @@ from sqlalchemy.orm import Session
 from .. import audit, iostats
 from ..models import Comic
 from . import book_xml
-from .books import BookInfo, _epub_metadata, clean_info, file_stem, fold_words
+from .book_readings import Seen, cut_known_cycle, junk_title, part_cycle
+from .books import (BookInfo, _epub_metadata, _index, clean_info, file_stem, fold_words, parse_book_filename, people,
+                    slug_like)
 
 log = logging.getLogger(__name__)
 
 FILE = "metadata.opf"
 FILES = (FILE, "cover.jpg")  # what goes along with its book
 MAX_BYTES = 1024 * 1024
+CUT = 30  # as many letters of a name cut short are enough
 
 
 def _read(path: Path) -> BookInfo | None:
@@ -54,20 +59,46 @@ def _read(path: Path) -> BookInfo | None:
     return clean_info(info)
 
 
-def _same_book(title: str, info: BookInfo, stem: str) -> bool:
-    """The record's title is the title inside the book, or its first words are in the file name (a library manager cuts
-    long names)."""
-    wanted, inside, name = fold_words(title), fold_words(info.title or ""), f" {fold_words(stem)} "
-    if not wanted:
+def _same_book(record: BookInfo, info: BookInfo, folder: Path, stem: str) -> bool:
+    """The record is the one of the file ``stem`` in ``folder``: its title is the title the file has inside (``info``), or
+    the one its name says without author and volume, or its first words are in the name (a library manager cuts long
+    names). A name that says another volume of the record's cycle is another book, and so is another title inside. When
+    the record is titled like its cycle (or the folder, when it knows no cycle), every volume there may have these words
+    in its name: they alone say nothing then."""
+    number = _index(record.series_index)
+    if not (wanted := fold_words(cut_known_cycle(record.title or "", record.series, number))):
         return False
-    return wanted == inside or f" {wanted} " in name or (len(wanted) > 30 and f" {wanted[:30]}" in name)
+    line = fold_words(record.series or folder.name)
+    named = parse_book_filename(stem, seen=Seen(tuple(people(record.authors))))
+    title = fold_words(cut_known_cycle(named["title"], record.series, number))
+    cycle, volume = line, named.get("volume")  # "02 - Title"
+    if not volume and wanted == line == fold_words(info.series or ""):
+        volume = info.series_index
+    said = [part[:2] for part in map(part_cycle, re.split(r"\s[-–—]\s", stem.replace("_", " "))) if part]
+    for name, count in (*said, (named["series"] or "", named["number"])):
+        if count and fold_words(name) in (wanted, line):  # "Valdor 02 - Title", "Valdor 1 - Jane Roe"
+            cycle, volume = fold_words(name), count
+            break
+    if cycle == wanted:
+        line, number = wanted, number or "1"
+        title = wanted if (tail := part_cycle(named["title"])) and fold_words(tail[0]) == wanted else title
+    if number and volume and _index(volume) != number:
+        return False
+    inside = info.title if not junk_title(info.title, stem) and not slug_like(info.title, stem) else None
+    inside = fold_words(cut_known_cycle(inside or "", record.series, number))
+    if inside == wanted or not named.get("unsure") and (title == wanted or len(title) >= CUT and wanted.startswith(title)):
+        return True
+    if wanted == line or inside:
+        return False
+    name = f" {fold_words(stem)} "
+    return f" {wanted} " in name or len(wanted) > CUT and f" {wanted[:CUT]}" in name
 
 
 def with_record(info: BookInfo, path: Path) -> BookInfo:
     """``info`` (what the file says about itself) with the values of the ``metadata.opf`` beside it, when that is this
     book's; ``source`` is "opf" then."""
     record = _read(path.parent / FILE)
-    if record is None or not record.title or not _same_book(record.title, info, file_stem(path.name)):
+    if record is None or not _same_book(record, info, path.parent, file_stem(path.name)):
         return info
     for name in ("title", "authors", "publisher", "year", "original_year", "language", "languages", "description"):
         setattr(info, name, getattr(record, name) or getattr(info, name))
@@ -119,8 +150,8 @@ def follow(folder: Path, target: Path, comic_id: int) -> list[str]:
 def follow_accepted(db: Session, comic: Comic, folder: Path, old_name: str) -> list[str]:
     """``follow`` for a book accepted from the Dump folder ``folder`` (its name there: ``old_name``). Other books may have
     lain in that folder, so the record has to be this book's; the new folder must hold no other book."""
-    record = _read(folder / FILE)
-    if record is None or not record.title or not _same_book(record.title, BookInfo(title=comic.title), file_stem(old_name)):
+    record, stem = _read(folder / FILE), file_stem(old_name)
+    if record is None or not any(_same_book(record, BookInfo(title=t), folder, stem) for t in (None, comic.title)):
         return []
     target, book_id = Path(comic.path).parent, comic.book_id or comic.id
     others = db.scalars(select(Comic.path).where(

@@ -522,6 +522,45 @@ def test_undo_of_an_in_place_rename_leaves_a_series_another_book_joined(rows, li
         assert db.get(Series, cb.series_id).description == "Zq the series B was alone in"
 
 
+@pytest.mark.parametrize("older", [False, True])
+def test_a_name_with_two_spaces_can_be_undone(rows, libs, older):  # noqa: F811
+    with session_scope() as db:
+        comic = db.get(Comic, _add(db, rows, libs, _books_lib(db, libs), "zqport.pdf", "zqport"))
+        row = book_titles.rename(db, comic, {"title": "Zqcichy  port", "series": "Zqcichy  port"}, by=None)
+        assert (comic.title, comic.series_name, comic.series.name) == ("Zqcichy  port", "Zqcichy port", "Zqcichy port")
+        if older:  # the name as a version before kept it
+            row.new_series_name = "Zqcichy  port"
+        book_titles.undo(db, row.id)
+        assert (comic.title, comic.series_name, comic.series.name) == ("zqport",) * 3
+
+
+@pytest.mark.parametrize("cycle_before", [False, True])
+def test_the_other_formats_follow_into_the_cycle_and_back(rows, libs, cycle_before):  # noqa: F811
+    """A format that keeps the old wrong title as its series would take the book out of the cycle once it is the main one."""
+    from app.services import book_files
+
+    old = "Zqcichy port (retail)"
+    with session_scope() as db:
+        books = _books_lib(db, libs)
+        a, b, c = (_add(db, rows, libs, books, f"zqport{n}.{ext}", old, authors=["Jan Zorn"], series=old)
+                   for n, ext in enumerate(("epub", "pdf", "mobi")))
+        epub, pdf, mobi = (db.get(Comic, i) for i in (a, b, c))
+        mobi.series_name, mobi.number, mobi.number_value = "Zqinna saga", "5", 5.0  # says a cycle of its own
+        for other in (pdf, mobi):
+            book_files.link(db, other, epub, "format")
+        if cycle_before:  # only the title is wrong
+            epub.series_name, epub.number, epub.number_value, epub.number_kind = "Zqsaga portowa", "2", 2.0, "issue"
+        own = [(f.title, f.series_name, f.number, f.number_value, f.number_kind) for f in (epub, pdf, mobi)]
+        row = book_titles.rename(db, epub, {"title": "Zqcichy port", "series": "Zqsaga portowa", "number": "2"}, by=None)
+        assert [(f.title, f.series_name, f.number) for f in (epub, pdf, mobi)] == [
+            ("Zqcichy port", "Zqsaga portowa", "2")] * 2 + [("Zqcichy port", "Zqinna saga", "5")]
+        book_files.make_main(db, pdf)
+        assert (pdf.series.name, pdf.number, pdf.title) == ("Zqsaga portowa", "2", "Zqcichy port")
+        book_files.make_main(db, epub)
+        book_titles.undo(db, row.id)
+        assert [(f.title, f.series_name, f.number, f.number_value, f.number_kind) for f in (epub, pdf, mobi)] == own
+
+
 def test_an_undone_name_is_not_renamed_again(rows, libs, dump_books):  # noqa: F811
     from app.services.library import locked_fields
 

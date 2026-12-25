@@ -16,7 +16,8 @@ What the user decided is not proposed again: a file they took out of a book (``b
 book on the second list, a series they renamed or split, a merge they undid. Nothing here touches a file or the trash;
 "Tidy up folders" later puts the files of a book together, as after a link made by hand.
 
-A link is written as the page shows it, "Title (#id)"; only the id decides whether it is still so.
+A link is written as the page shows it, "Title (#id)"; only the id decides whether it is still so, and whether it was
+refused before.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ from ..models import (
     Series,
     SeriesMerge,
 )
-from . import book_files, corrections, dump_books, series_rules
+from . import book_files, corrections, dump_books, series_row, series_rules
 from .book_identity import (
     arrived_as,
     authors_meet,
@@ -68,6 +69,12 @@ MANY = 120  # books that share a title: so many say nothing ("Untitled")
 SHOWN = 3  # titles named of a series that would be merged
 
 _ID = re.compile(r"\(#(\d+)\)$")
+
+
+def _pair(fix: corrections.Fix) -> frozenset:
+    """What a refusal is about: the two ids, whatever their titles are by now and whichever of them is the one to stay."""
+    (link,) = fix.new.values()
+    return frozenset((fix.entity_id, _id_in(link)))
 
 
 def _said(name: str | None, row_id: int) -> str:
@@ -329,7 +336,7 @@ def _relink(db: Session, fix: corrections.Fix) -> dict:
     comic = db.get(Comic, fix.entity_id)
     series = db.get(Series, comic.series_id) if comic.series_id else None
     kept = {"file": _values(comic, _LINK),
-            "series": _values(series, [c.key for c in Series.__mapper__.column_attrs]) if series is not None else None,
+            "series": series_row.whole(db, series) if series is not None else None,
             "children": list(db.scalars(select(Comic.id).where(Comic.book_id == comic.id))), "comic_ids": [comic.id]}
     if fix.new["part_of"] is None:
         book_files.unlink(db, comic, sidecar=False)
@@ -357,25 +364,12 @@ def _relink_back(db: Session, fix: corrections.Fix) -> None:
             _takes(db, kept["file"]["book_id"], [comic])
     for child in db.scalars(since):
         child.book_id = home
-    _write(comic, kept["file"] | {"series_id": _series_back(db, kept["series"])})
+    left = series_row.bring_back(db, kept["series"], comic.series_id).id if kept["series"] else None
+    _write(comic, kept["file"] | {"series_id": left})
     if comic.book_id is not None and comic.file_role == ROLE_FORMAT:
         book_files.bring(db, comic, db.get(Comic, comic.book_id))
     db.flush()
     cleanup_empty_series(db)
-
-
-def _series_back(db: Session, kept: dict | None) -> int | None:
-    """The series the file left: the one of its key, or made again when the link emptied it."""
-    if kept is None:
-        return None
-    row = db.scalar(select(Series).where(Series.library_id == kept["library_id"], Series.key == kept["key"]))
-    if row is None:
-        row = Series(**kept)
-        if db.get(Series, kept["id"]) is not None:  # the freed id went to another series
-            row.id = None
-        db.add(row)
-        db.flush()
-    return row.id
 
 
 # --- one cycle in two series ------------------------------------------------------------------------------------------
@@ -492,18 +486,19 @@ corrections.register(corrections.Kind(
     "book_apart", "Files that look like another book",
     "Formats and quality versions whose volume, or title and file name, are not those of the book they are part of. "
     "Each becomes a book of its own, or part of the book it does look like. The files stay where they are; “Tidy up "
-    "folders” later moves such a file to its own place.", _apart, _relink, _relink_back, 40, _part_of))
+    "folders” later moves such a file to its own place.", _apart, _relink, _relink_back, 40, _part_of,
+    lambda fix: (fix.entity_id, _id_in(fix.new["part_of"]))))
 corrections.register(corrections.Kind(
     "book_together", "One book kept as two",
     "Books in one language that share an ISBN, the title and author, the file name, or the volume of a cycle. One "
     "becomes another format or a quality version of the other; both files stay, each with its own reading position. The "
     "files stay where they are; “Tidy up folders” later puts them together under the book's name.",
-    _together, _relink, _relink_back, 41, _part_of))
+    _together, _relink, _relink_back, 41, _part_of, _pair))
 corrections.register(corrections.Kind(
     "cycle_together", "One cycle in two series",
     "Two series with the same name and an author in common. The smaller one is merged into the other, as on the series "
     "page. The files stay where they are; “Tidy up folders” later puts the books into one folder.",
-    _cycles, _merge, _part, 42, _joined))
+    _cycles, _merge, _part, 42, _joined, _pair))
 corrections.register(corrections.Kind(
     "series_universe", "Universes that a series' name says",
     "Book series without a universe whose name says one: a universe of your library or a well-known one. Their books "
