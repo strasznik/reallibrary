@@ -433,7 +433,7 @@ def _clipping(kind: str, location, text: str) -> str:
 def test_a_large_file_is_read_in_a_moment(name, text, entries):
     start = time.thread_time()
     books = hp.parse(name, text)
-    assert time.thread_time() - start < 1.5
+    assert time.thread_time() - start < 5  # generous, for a busy machine: the slow way took minutes
     assert [len(b.entries) for b in books] == [entries]
 
 

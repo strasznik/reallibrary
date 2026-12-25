@@ -1477,7 +1477,7 @@ def list_duplicates(status: str = "pending", db: Session = Depends(get_db), user
     # add up
     groups = list(db.scalars(
         select(DuplicateGroup).where(DuplicateGroup.status == status).order_by(DuplicateGroup.created_at.desc())
-        .options(selectinload(DuplicateGroup.members).joinedload(DuplicateMember.comic).options(
+        .options(selectinload(DuplicateGroup.members).selectinload(DuplicateMember.comic).options(
             *series_page_load(), selectinload(Comic.series)))))
     children = children_counts(db, [m.comic_id for g in groups for m in g.members])
     out = []
