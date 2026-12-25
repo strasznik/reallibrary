@@ -1525,7 +1525,8 @@ def destination(library: Library, item: OrganizeItem, comic: Comic, db: Session 
 
 def _same_issue(db: Session, library: Library, item: OrganizeItem, comic: Comic) -> Comic | None:
     """The library's issue (its own row) of the same magazine and number in another file type, the same year when both
-    know it; None without a number."""
+    know it; None without a number, and none for a number alone when the magazine counts from 1 again every year or
+    volume (``numbers_start_again``, as in ``replace``)."""
     from .filename_parser import series_key
 
     if not item.number or not (item.series or comic.series_name):
@@ -1546,6 +1547,8 @@ def _same_issue(db: Session, library: Library, item: OrganizeItem, comic: Comic)
             continue
         if comic.volume and other.volume and comic.volume != other.volume:
             continue  # "Vol. 2 No. 1" is not another format of "Vol. 1 No. 1"
+        if not (item.year and other.year or comic.volume and other.volume) and numbers_start_again(db, other.series_id):
+            continue
         return other
     return None
 

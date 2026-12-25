@@ -224,6 +224,26 @@ def test_a_padded_number_is_the_same_issue(libs):  # noqa: F811
         assert item.number == "1" and magazines._same_issue(db, mags, item, comic).id == old.id
 
 
+def test_a_number_alone_names_no_issue_of_a_magazine_that_starts_again_every_year(libs):  # noqa: F811
+    with session_scope() as db:
+        mags = _mag_lib(db, libs)
+        again, on = _series(db, mags, "Zz Moto Weekly"), _series(db, mags, "Zz Harbour News")
+        issues = {(y, n): _issue(db, mags, again, str(n), y) for y in (2021, 2022, 2023) for n in range(1, 13)}
+        running = {n: _issue(db, mags, on, str(n), 2014 + n // 12) for n in range(90, 126)}
+
+        def same(name: str):
+            comic, item = _dump(db, _pdf(libs / "Dump" / "Magazines" / f"{name}.pdf"))
+            comic.file_ext = ".epub"  # another type than the library's
+            found = magazines._same_issue(db, mags, item, comic)
+            return item, comic, found and found.id
+
+        item, comic, found = same("Zz Moto Weekly 3")
+        assert (item.number, item.year, found) == ("3", None, None)
+        assert magazines.destination(mags, item, comic, db).name == "Zz Moto Weekly 003.epub"  # not the name of 2021
+        assert same("Zz Moto Weekly 3 2022")[2] == issues[2022, 3].id
+        assert same("Zz Harbour News 101")[2] == running[101].id  # one numbering: the number is enough
+
+
 def test_the_old_ocr_status_is_cleared_at_one_start_only(libs):  # noqa: F811
     from app import main
 
