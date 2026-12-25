@@ -77,6 +77,10 @@ def test_what_the_metadata_says(head, author, day):
     ('<span class="author-name">Łucja Żak</span>', "Łucja Żak"),
     ('<p class="byline">Photographs and words from three summers in the valley, 1998-2001</p>', None),  # a sentence
     ('<p class="byline">by</p>', None),
+    ('<p class="byline">Von Ada Moss, 4. März 2026</p>', "Ada Moss"), ('<p class="byline">von Moss</p>', "Moss"),
+    ('<p class="byline">Par : Moss</p>', "Moss"), ('<p class="byline">Por Ada Moss · 6 min</p>', "Ada Moss"),
+    ('<p class="byline">Di Liu</p>', "Di Liu"), ('<p class="byline">Par Lindqvist · 6 min read</p>', "Par Lindqvist"),
+    ('<p class="byline">By Di Liu</p>', "Di Liu"), ('<p class="byline">Di Liu, Ada Moss</p>', "Di Liu, Ada Moss"),
 ])
 def test_the_author_the_page_shows(top, author):
     assert ah.page_info(page(top), URL).byline == author

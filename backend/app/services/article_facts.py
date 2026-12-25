@@ -26,8 +26,9 @@ _DOTTED = re.compile(rf"\b(\d{{1,2}})\.\s?(\d{{1,2}})\.\s?{_YEAR}\b")  # "4.03.2
 _DAY_MONTH = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th|\.)?\s+(?:de\s+)?([^\W\d_]{{3,12}})\.?,?\s+(?:de\s+)?{_YEAR}\b")
 _MONTH_DAY = re.compile(rf"\b([^\W\d_]{{3,12}})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+{_YEAR}\b")
 
-_BY = re.compile(r"^(?:(?:written|posted|words|text|story)\s+)?(?:by|autor(?:ka|zy)?|tekst|von|par|di|por|author)\b\s*:?\s*",
-                 re.I)
+# "Von", "Par", "Di" and "Por" are names as well ("Di Liu"): with a capital they go only before two words of a name
+_BY = re.compile(r"^(?:(?:written|posted|words|text|story)\s+)?(?:(?:by|autor(?:ka|zy)?|tekst|author)\b|(?-i:von|par|di|por)\b"
+                 r"|(?:von|par|di|por)(?=\s*:|\s+[^\W\d_][^\s,]*\s+[^\W\d_]))\s*:?\s*", re.I)
 _AFTER_NAME = re.compile(r"\s+[|·•–—]\s+|,?\s+\d|\s*[|·•]\s*$")
 _ELSEWHERE = re.compile(r"comment|related|sidebar|ticker|widget", re.I)
 _OWN_DATE = {"published", "date-published", "publish-date", "published-date", "entry-date", "post-date", "posted-on",
