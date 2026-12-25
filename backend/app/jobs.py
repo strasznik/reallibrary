@@ -33,6 +33,7 @@ from typing import NoReturn
 from sqlalchemy import bindparam, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, InvalidRequestError, OperationalError
 from sqlalchemy.orm import load_only
+from sqlalchemy.orm.exc import StaleDataError
 
 from . import iostats, locks, maintenance_mode, settings_store
 from .services import description_language
@@ -5873,11 +5874,14 @@ def _check_new_volumes(ctx: JobContext, params: dict) -> str:
             cv = ComicVine(settings_store.get_setting(db, "comicvine_api_key"))
         except ComicVineError as exc:
             return str(exc)
-        series = rest_only(params, releases.due_series(db, force=bool(params.get("force"))), lambda s: s.id)
-        ctx.update(total=len(series))
+        ids = rest_only(params, [s.id for s in releases.due_series(db, force=bool(params.get("force")))])
+        ctx.update(total=len(ids))
         found = down = 0
-        for i, s in enumerate(series):
-            yield_point(ctx, [x.id for x in series[i:]], db, done={"found": found, "items": i})
+        for i, series_id in enumerate(ids):
+            yield_point(ctx, ids[i:], db, done={"found": found, "items": i})
+            s = db.get(Series, series_id, populate_existing=True)
+            if s is None:  # merged or deleted since the run began
+                continue
             ctx.update(progress=i, message=f"ComicVine: {s.name}")
             try:
                 found += bool(releases.check_series(db, cv, s))
@@ -5888,13 +5892,16 @@ def _check_new_volumes(ctx: JobContext, params: dict) -> str:
                     db.commit()
                     return f"Stopped: {exc} (checked {i} series)" + later
                 down = down + 1 if is_unavailable(exc) else 0
-                releases.remember_failure(s, str(exc), again=releases.OUTAGE_AGAIN if down else releases.CHECK_EVERY)
-                if down > 1:
-                    db.commit()
-                    return f"Stopped: {exc} (checked {i + 1 - down} series)"
-            db.commit()
-        ctx.update(progress=len(series))
-    n = tally(ctx, found=found, items=len(series))
+                why = str(exc)
+                releases.remember_failure(s, why, again=releases.OUTAGE_AGAIN if down else releases.CHECK_EVERY)
+            try:
+                db.commit()
+            except StaleDataError:  # this one was merged or deleted while ComicVine was asked
+                db.rollback()
+            if down > 1:
+                return f"Stopped: {why} (checked {i + 1 - down} series)"
+        ctx.update(progress=len(ids))
+    n = tally(ctx, found=found, items=len(ids))
     return f"Checked {n['items']} manga series, {n['found']} with new volumes"
 
 

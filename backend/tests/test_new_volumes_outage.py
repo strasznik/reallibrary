@@ -4,10 +4,11 @@ from datetime import timedelta
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from app import jobs
 from app.db import session_scope
-from app.models import Series
+from app.models import Comic, Series
 from app.services import comicvine, releases
 from tests.test_comicvine_ban import Ctx, FakeResponse
 from tests.test_trash_and_dump import import_file, libs, make_cbz  # noqa: F401 (fixture)
@@ -65,3 +66,25 @@ def test_one_series_without_an_answer_does_not_hold_the_others(shelf):
     assert jobs.HANDLERS["check_new_volumes"](Ctx(), {}) == "Checked 3 manga series, 2 with new volumes"
     assert _due_after(ids, timedelta(days=1)) == [False, True, False]
     assert _due_after(ids, timedelta(hours=1)) == [False, False, False]
+
+
+@pytest.mark.parametrize("gone", [0, 1])  # the one ComicVine is asked about just then, or one whose turn comes later
+def test_a_series_that_goes_while_the_run_asks_does_not_end_it(shelf, monkeypatch, gone):
+    ids, _answers = shelf
+    asked, issues = [], comicvine.ComicVine.volume_issues
+
+    def volume_issues(self, volume_id, *args, **kw):
+        if not asked:
+            with session_scope() as db:
+                for comic in db.scalars(select(Comic).where(Comic.series_id == ids[gone])):
+                    db.delete(comic)
+                db.delete(db.get(Series, ids[gone]))
+        asked.append(volume_id)
+        return issues(self, volume_id, *args, **kw)
+
+    monkeypatch.setattr(comicvine.ComicVine, "volume_issues", volume_issues)
+    assert jobs.HANDLERS["check_new_volumes"](Ctx(), {}).startswith("Checked 3 manga series")
+    assert asked == ([7100, 7101, 7102] if gone == 0 else [7100, 7102])
+    with session_scope() as db:
+        assert [bool(s and releases.stored(s).get("checked")) for s in (db.get(Series, i) for i in ids)] \
+            == [i != gone for i in range(3)]
