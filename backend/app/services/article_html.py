@@ -238,6 +238,7 @@ def _doc(page_html: str):
 
 _SET_ADDRESS = re.compile(r"[\s,]*(\S+)")
 _SET_SIZE = re.compile(r"[^,(]*(?:\([^)]*\)[^,(]*)*(?:,|$)")
+_WIDTH = re.compile(r"(?<![\d.])([\d.]+)([wx])(?:\s|,|$)")  # from the first digit only: linear on a row of digits
 
 
 def _srcset(value: str) -> list[tuple[str, float]]:
@@ -252,7 +253,7 @@ def _srcset(value: str) -> list[tuple[str, float]]:
         else:
             size = _SET_SIZE.match(value, at)
             at = size.end() if size and size.end() > at else len(value)
-            if size and (w := re.search(r"([\d.]+)([wx])(?:\s|,|$)", size[0])) and w[1].count(".") < 2 and w[1] != ".":
+            if size and (w := _WIDTH.search(size[0])) and w[1].count(".") < 2 and w[1] != ".":
                 width = float(w[1]) * (1 if w[2] == "w" else 1000)
         if address:
             out.append((address, width))

@@ -171,6 +171,7 @@ def test_a_picture_at_hand_is_preferred():
     ("a.jpg 100w,b.jpg 200w", [("a.jpg", 100), ("b.jpg", 200)]), ("a.jpg,b.jpg", [("a.jpg,b.jpg", 0)]),
     ("a,b.jpg 1.5x , ", [("a,b.jpg", 1500)]), ("a.jpg 100w 50h, b.jpg 7q", [("a.jpg", 100), ("b.jpg", 0)]),
     (" , ,", []), ("", []), ("a.jpg ((((", [("a.jpg", 0)]), ("a.jpg ..x", [("a.jpg", 0)]),
+    ("a.jpg 800wide 640w", [("a.jpg", 640)]), ("a.jpg 1.2.3w", [("a.jpg", 0)]), ("a.jpg +2x", [("a.jpg", 2000)]),
 ])
 def test_srcset_is_read_as_a_browser_reads_it(value, choices):
     assert ah._srcset(value) == choices
@@ -180,6 +181,7 @@ def test_long_addresses_and_lists_take_no_long_time():
     begun = time.monotonic()
     ah._srcset("a.jpg 1w, " * 50000)
     ah._srcset("(" * 200000)
+    assert ah._srcset("a.jpg " + "1" * 200000 + ", b.jpg " + "." * 200000) == [("a.jpg", 0), ("b.jpg", 0)]
     ah._stand_in("/" + "pixel-" * 200000)
     ah._json_ld(ah._doc(ld(raw="{" + ", " * 100000)))
     assert time.monotonic() - begun < 10
