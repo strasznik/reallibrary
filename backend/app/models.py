@@ -300,9 +300,14 @@ class Tag(Base):
 
 class Comic(Base):
     __tablename__ = "comics"
-    # services/authors.py looks through the people of every item: here it reads their names without the rows
-    __table_args__ = (Index("ix_comics_people", "book_id", "missing", "library_id", "creators_json",
-                            sqlite_where=text("creators_json <> '{}'")),)
+    __table_args__ = (
+        # only the rows that have a book: nearly every row has none, and SQLite took an index over all of them for
+        # "book_id IS NULL" (what every list asks) before the one that finds the few rows of a series
+        Index("ix_comics_book_id", "book_id", sqlite_where=text("book_id IS NOT NULL")),
+        # services/authors.py looks through the people of every item: here it reads their names without the rows
+        Index("ix_comics_people", "book_id", "missing", "library_id", "creators_json",
+              sqlite_where=text("creators_json <> '{}'")),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     path: Mapped[str] = mapped_column(String(1024), unique=True)
@@ -441,7 +446,7 @@ class Comic(Base):
     # its other formats (role "format") and attachments (role "attachment", with an optional label) point at
     # it. A file of an attachment-only type (ZIP, MP3, ...) keeps the role "attachment" while it is loose.
     # suggested_book_id: an attachment the app thinks belongs to that book, waiting for the user's yes.
-    book_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    book_id: Mapped[int | None] = mapped_column(Integer)
     file_role: Mapped[str] = mapped_column(String(12), default="")
     attachment_label: Mapped[str | None] = mapped_column(String(120))
     suggested_book_id: Mapped[int | None] = mapped_column(Integer, index=True)

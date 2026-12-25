@@ -4,53 +4,74 @@ from sqlalchemy.orm import Session, with_loader_criteria
 
 from . import models as m
 
+_RULES = ("library_scope", "library_ids")  # Session.info of a user limited to some libraries: the rules, the libraries
+
 
 def bind_user(db: Session, user: m.User) -> m.User:
-    db.info.pop("library_scope", None)
+    for key in _RULES:
+        db.info.pop(key, None)
     if user.is_admin or not user.limited_libraries:
         return user
     ids = tuple(db.scalars(select(m.LibraryGrant.library_id).join(m.Library).where(
         m.LibraryGrant.user_id == user.id, m.Library.enabled.is_(True), m.Library.is_dump.is_(False))))
-    db.info["library_scope"] = _criteria(ids)
+    db.info["library_scope"], db.info["library_ids"] = _criteria(ids), tuple(sorted(ids))
     return user
 
 
-def _criteria(ids):
-    # Core subqueries with their own aliases avoid correlation with the caller's joins.
-    def visible(model, column="id"):
-        rows = model.__table__.alias()
-        return select(rows.c[column]).where(rows.c.library_id.in_(ids))
+def open_libraries(db: Session) -> tuple[int, ...] | None:
+    """The libraries this session's rules leave open; None: no rules."""
+    return db.info.get("library_ids")
 
-    books, series = visible(m.Comic), visible(m.Series)
-    audio, courses, podcasts = visible(m.Audiobook), visible(m.VideoCourse), visible(m.Podcast)
-    links = m.comic_tags.alias()
-    authors = m.BookAuthor.__table__.alias()
+
+def with_rules_of(db: Session, other: Session) -> Session:
+    """``other`` with the rules of ``db``: a second session for the same user."""
+    other.info.update({key: db.info[key] for key in _RULES if key in db.info})
+    return other
+
+
+def _criteria(ids):
+    """The rows a user of the libraries ``ids`` may read, per model. A row that belongs to an item is looked up by its own
+    key: a list of everything the user may see was made again for every statement, seconds in a large library. "Its key is
+    IN the visible ones with that key", not "EXISTS": were the key ever taken from another row than the one asked about,
+    the answer would be less, never more."""
+    # Core subqueries with their own aliases avoid correlation with the caller's joins.
+    def shown(model, key):
+        rows = model.__table__.alias()
+        return key.in_(select(rows.c.id).where(rows.c.id == key, rows.c.library_id.in_(ids)))
+
+    def on_a_book(links, column, key):
+        links, rows = links.alias(), m.Comic.__table__.alias()
+        return key.in_(select(links.c[column]).join(rows, rows.c.id == links.c.comic_id).where(
+            links.c[column] == key, rows.c.library_id.in_(ids)).limit(1))
+
+    series = m.Series.__table__.alias()
     rules = {
         m.Library: m.Library.id.in_(ids),
         m.ReadingPlan: false(),  # stored prose spans libraries and cannot be filtered by SQL
-        m.Publisher: m.Publisher.id.in_(visible(m.Series, "publisher_id")),
-        m.Tag: m.Tag.id.in_(select(links.c.tag_id).where(links.c.comic_id.in_(books))),
-        m.Author: m.Author.id.in_(select(authors.c.author_id).where(authors.c.comic_id.in_(books))),
-        m.VariantCover: m.VariantCover.series_id.in_(series),
-        m.ArticleState: m.ArticleState.article_id.in_(visible(m.Article)),
-        m.WatchState: m.WatchState.watch_id.in_(visible(m.WatchVideo)),
-        m.AudioLink: m.AudioLink.book_id.in_(books) & m.AudioLink.audiobook_id.in_(audio),
-        m.VideoLink: m.VideoLink.book_id.in_(books) & m.VideoLink.course_id.in_(courses),
-        m.Highlight: m.Highlight.comic_id.is_(None) | m.Highlight.comic_id.in_(books),
+        # no index leads from a publisher to its series: one list, not a look-up of each
+        m.Publisher: m.Publisher.id.in_(select(series.c.publisher_id).where(series.c.library_id.in_(ids))),
+        m.Tag: on_a_book(m.comic_tags, "tag_id", m.Tag.id),
+        m.Author: on_a_book(m.BookAuthor.__table__, "author_id", m.Author.id),
+        m.VariantCover: shown(m.Series, m.VariantCover.series_id),
+        m.ArticleState: shown(m.Article, m.ArticleState.article_id),
+        m.WatchState: shown(m.WatchVideo, m.WatchState.watch_id),
+        m.AudioLink: shown(m.Comic, m.AudioLink.book_id) & shown(m.Audiobook, m.AudioLink.audiobook_id),
+        m.VideoLink: shown(m.Comic, m.VideoLink.book_id) & shown(m.VideoCourse, m.VideoLink.course_id),
+        m.Highlight: m.Highlight.comic_id.is_(None) | shown(m.Comic, m.Highlight.comic_id),
     }
     for model in (m.Comic, m.Series, m.Audiobook, m.VideoCourse, m.Podcast, m.Article, m.WatchVideo, m.SavedView):
         rules[model] = model.library_id.in_(ids)
     for model in (m.ReadProgress, m.ReadingStatus, m.ShelfItem, m.BookAuthor):
-        rules[model] = model.comic_id.in_(books)
+        rules[model] = shown(m.Comic, model.comic_id)
     for model in (m.AudioTrack, m.AudioProgress):
-        rules[model] = model.audiobook_id.in_(audio)
+        rules[model] = shown(m.Audiobook, model.audiobook_id)
     for model in (m.VideoLesson, m.VideoSubtitleFile, m.VideoProgress, m.VideoYoutubeMatch):
-        rules[model] = model.course_id.in_(courses)
+        rules[model] = shown(m.VideoCourse, model.course_id)
     for model in (m.PodcastEpisode, m.PodcastProgress, m.PodcastView, m.PodcastExtract):
-        rules[model] = model.podcast_id.in_(podcasts)
+        rules[model] = shown(m.Podcast, model.podcast_id)
     for model in (m.QueueItem, m.Favorite):
-        rules[model] = or_(model.comic_id.in_(books), model.series_id.in_(series),
-                           model.audiobook_id.in_(audio), model.course_id.in_(courses))
+        rules[model] = or_(shown(m.Comic, model.comic_id), shown(m.Series, model.series_id),
+                           shown(m.Audiobook, model.audiobook_id), shown(m.VideoCourse, model.course_id))
     return tuple(with_loader_criteria(model, clause, include_aliases=True, propagate_to_loaders=False)
                  for model, clause in rules.items())
 

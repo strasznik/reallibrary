@@ -224,7 +224,8 @@ def candidates(db: Session, again: frozenset[int] = frozenset()) -> dict[int, Ta
     failed on them. Database only."""
     from .unreadable import readable
 
-    libs = select(Library.id).where(Library.kind == KIND_BOOK, Library.is_dump.is_(False), Library.enabled.is_(True))
+    libs = list(db.scalars(select(Library.id).where(  # (ids: ``db_statistics``)
+        Library.kind == KIND_BOOK, Library.is_dump.is_(False), Library.enabled.is_(True))))
     from .book_versions import family_of_ext, score_of
 
     rows = db.execute(

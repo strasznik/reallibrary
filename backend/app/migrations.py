@@ -439,11 +439,17 @@ def _indexes(conn) -> None:
     """Every index of the models a table lacks: ``create_all`` makes them with a new table only, so a column that got its
     index later, and a table whose creation was cut off before its indexes, had none for good. Without the ones on
     ``comic_id`` every deleted comic reads the whole table of progress, and of series. (No unique one: rows of an older
-    version could refuse it.)"""
+    version could refuse it.) An index over all rows that the models have as a partial one (``Comic.book_id``) is made
+    again."""
     from .models import Base
 
-    have = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'index'"))}
+    have = {name: sql or "" for name, sql in
+            conn.execute(text("SELECT name, sql FROM sqlite_master WHERE type = 'index'")).all()}
     for table in Base.metadata.tables.values():
+        for ix in table.indexes:
+            if ix.dialect_options["sqlite"]["where"] is not None and " WHERE " not in have.get(ix.name, " WHERE ").upper():
+                conn.execute(text(f"DROP INDEX {ix.name}"))
+                del have[ix.name]
         missing = [ix for ix in table.indexes if ix.name not in have and not ix.unique]
         columns = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table.name})"))} if missing else ()
         for ix in missing:

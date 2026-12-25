@@ -60,7 +60,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats
-from ..models import ROLE_ATTACHMENT, Comic, OwnPlace, Series, TrashItem, VideoCourse, utcnow
+from ..models import ROLE_ATTACHMENT, Comic, Library, OwnPlace, Series, TrashItem, VideoCourse, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -212,19 +212,26 @@ def _others_below(db: Session, folder: Path, series_id: int) -> bool:
                                             Comic.trashed.is_(False), Comic.book_id.is_(None)).limit(1)) is not None
 
 
+def _series_roots(files: list[Path], lib_root: Path, name: str) -> tuple[Path | None, Path]:
+    """(the folder of a series that is alone where its files are, None when that is the whole library; the one it has in
+    a folder shared with other series)."""
+    common = Path(os.path.commonpath([str(p.parent) for p in files]))
+    folders = Counter(p.parent for p in files)
+    folder = max(folders, key=lambda f: (folders[f], -len(str(f))))
+    return (common / own_names().own if common != lib_root and lib_root in common.parents else None,
+            folder / own_names().own / (own_names().shared_prefix + _component(name)))
+
+
 def series_root(db: Session, series: Series) -> tuple[Path | None, bool]:
     """(the series' own folder, own) - ``own`` False: a folder shared with other series (``Series - <name>``).
     Database only: never reads the disk. None when the series has no file now."""
     files = _series_files(db, series)
     if not files:
         return None, True
-    lib_root = Path(series.library.path)
-    common = Path(os.path.commonpath([str(p.parent) for p in files]))
-    if common != lib_root and lib_root in common.parents and not _others_below(db, common, series.id):
-        return common / own_names().own, True
-    folders = Counter(p.parent for p in files)
-    folder = max(folders, key=lambda f: (folders[f], -len(str(f))))
-    return folder / own_names().own / (own_names().shared_prefix + _component(series.name)), False
+    alone, shared = _series_roots(files, Path(series.library.path), series.name)
+    if alone is not None and not _others_below(db, alone.parent, series.id):
+        return alone, True
+    return shared, False
 
 
 def _file_stem(path: Path, ext: str | None) -> str:
@@ -971,11 +978,12 @@ def settle_now(db: Session, kind: str, entity_id: int) -> None:
         log.warning("Own notes of %s %s not joined now: %s", kind, entity_id, exc)
 
 
-def follow_all(db: Session) -> int:
+def follow_all(db: Session, moved: bool = True) -> int:
     """``settle`` for every remembered entity whose files are not where they belong (a handful of rows; the disk is
-    touched only for those). Commits each. Called after the moves that change folders."""
-    moved = 0
-    for row in list(db.scalars(select(OwnPlace))):
+    touched only for those). Commits each. Called after the moves that change folders; ``moved`` False: after an edit of
+    items that left their files and their series as they were."""
+    count = 0
+    for row in _to_look_at(db, moved):
         try:
             obj = entity(db, row.kind, row.entity_id)
         except (LookupError, ValueError):
@@ -987,12 +995,44 @@ def follow_all(db: Session) -> int:
             continue
         try:
             if settle(db, row.kind, obj) == target:
-                moved += 1
+                count += 1
             db.commit()
         except Exception as exc:  # noqa: BLE001 - one entity must not stop the others
             db.rollback()
             log.warning("Own files of %s %s did not follow: %s", row.kind, row.entity_id, exc)
-    return moved
+    return count
+
+
+def _to_look_at(db: Session, moved: bool) -> list[OwnPlace]:
+    """The rows ``follow_all`` asks about one by one: not those that one question about all of them finds where they
+    belong. After no move (``moved`` False) that is also a series' notes in either of its two folders (which of them, the
+    other series there decide), and nothing but items and series can be out of place."""
+    rows = {(row.kind, row.entity_id): row for row in db.scalars(select(OwnPlace))
+            if moved or row.kind in (KIND_ITEM, KIND_SERIES)}
+    libraries = {lib.id: lib for lib in db.scalars(select(Library))}
+    data = data_root(KIND_ITEM, 0).parent
+
+    def look(key: tuple[str, int], library_id: int, places) -> None:
+        path, library = Path(rows[key].path), libraries.get(library_id)
+        if library is not None and not rows[key].pending_json and (
+                path.parent == data if library.in_place else path in places(Path(library.path))):
+            del rows[key]
+
+    ids = [i for kind, i in rows if kind == KIND_ITEM]
+    for at in range(0, len(ids), 900):
+        for item in db.execute(select(Comic.id, Comic.path, Comic.file_ext, Comic.library_id).where(
+                Comic.id.in_(ids[at:at + 900]), Comic.book_id.is_(None), Comic.file_role != ROLE_ATTACHMENT)):
+            look((KIND_ITEM, item.id), item.library_id, lambda _root: (item_root(item), item_root(item, whole=True)))
+    ids = [] if moved else [i for kind, i in rows if kind == KIND_SERIES]
+    for at in range(0, len(ids), 900):
+        files: dict[tuple, list[Path]] = {}
+        for *series, path in db.execute(select(Series.id, Series.library_id, Series.name, Comic.path).join(
+                Comic, Comic.series_id == Series.id).where(
+                Series.id.in_(ids[at:at + 900]), Comic.missing.is_(False), Comic.trashed.is_(False))):
+            files.setdefault(tuple(series), []).append(Path(path))
+        for (series_id, library_id, name), paths in files.items():
+            look((KIND_SERIES, series_id), library_id, lambda root: _series_roots(paths, root, name))
+    return list(rows.values())
 
 
 def write_note(lv: Level, text: str, base: str | None) -> str:

@@ -5,8 +5,8 @@ the coverage of every series (a large library: a noticeable part of a second eve
 page is opened often and changes rarely, so the finished answer is kept per user until something it reads changes.
 
 When is it stale? Everything the shelves read is a row of ``comics``, ``series``, ``libraries``, ``read_progress``,
-``tags``/``comic_tags``, ``publishers`` or ``settings`` (``track_new_volumes``; 0.46: never a "_"-prefixed internal
-one, ``internal_setting``). A session event (below) bumps
+``tags``/``comic_tags``, ``publishers``, ``own_places`` (which cards tell of notes) or ``settings``
+(``track_new_volumes``; 0.46: never a "_"-prefixed internal one, ``internal_setting``). A session event (below) bumps
 ``_version`` whenever such a row is written through the ORM: a flush of a new, changed or deleted object (a
 ``Comic`` unless only bookkeeping fields changed: hashes, page lists, previews, cover sizes), a bulk
 ``update()``/``delete()``/``insert()`` and a text statement naming one of those tables; and once more when that
@@ -16,7 +16,8 @@ is per user but any user's write bumps the one counter: simpler, and a page is c
 Safety nets for a write that bypasses the ORM: a page is used for at most ``TTL`` seconds, only on the day it was
 made (new manga volumes turn "released" by date) and only while a cheap fingerprint (counts and newest ids of
 comics and series, the user's progress count and newest change, the switched-on libraries) is the one it was made
-with.
+with. Whose page it is belongs to it too: the libraries open to a limited user (``library_access``, read anew with every
+request) and whether the user is an administrator (their cards tell of notes). One page per user, some 100 KB.
 
 Single process, as ``dump_cache`` (``single_instance.py``): a module-level dict under a ``threading.Lock``.
 A session with relevant changes not committed yet builds the page on its own and stores nothing.
@@ -37,14 +38,16 @@ from sqlalchemy import event, func, inspect, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import TextClause
 
-from ..models import Comic, Library, Publisher, ReadProgress, Series, Setting, Tag
+from .. import library_access
+from ..models import Comic, Library, OwnPlace, Publisher, ReadProgress, Series, Setting, Tag, User
 
 log = logging.getLogger(__name__)
 
 TTL = 300.0  # seconds a page is used at most, whatever the events say
 FLAG = "home_cache_changed"  # Session.info: this session wrote something Home reads, not committed yet
-TABLES = {"comics", "series", "libraries", "read_progress", "tags", "comic_tags", "publishers", "settings"}
-WHOLE_ROW = (Series, Library, ReadProgress, Tag, Publisher, Setting)
+TABLES = {"comics", "series", "libraries", "read_progress", "tags", "comic_tags", "publishers", "own_places",
+          "settings"}
+WHOLE_ROW = (Series, Library, ReadProgress, Tag, Publisher, OwnPlace, Setting)
 # fields of a comic no shelf shows or filters on: background jobs write them often (hashes, previews, cover sizes)
 COMIC_IGNORED = frozenset({"ko_hash", "quick_hash", "full_hash", "content_hash", "content_extras_json",
                            "pages_json", "cover_hash", "cover_width", "cover_height", "preview_json",
@@ -84,16 +87,16 @@ def version() -> int:
     return _version
 
 
-def _fingerprint(db: Session, user_id: int) -> tuple:
+def _fingerprint(db: Session, user: User) -> tuple:
     rows = (
         db.execute(select(func.count(Comic.id), func.max(Comic.id), func.sum(Comic.missing),
                           func.sum(Comic.trashed))).one(),
         db.execute(select(func.count(Series.id), func.max(Series.id))).one(),
         db.execute(select(func.count(), func.max(ReadProgress.updated_at))
-                   .where(ReadProgress.user_id == user_id)).one(),
+                   .where(ReadProgress.user_id == user.id)).one(),
         db.execute(select(func.count(Library.id), func.sum(Library.enabled))).one(),
     )
-    return tuple(tuple(r) for r in rows)
+    return (user.is_admin, library_access.open_libraries(db), *(tuple(r) for r in rows))
 
 
 def _has_own_changes(db: Session) -> bool:
@@ -102,18 +105,19 @@ def _has_own_changes(db: Session) -> bool:
     return any(_relevant(obj, new=obj in db.new) for obj in [*db.new, *db.dirty, *db.deleted])
 
 
-def get(db: Session, user_id: int, build: Callable[[Session], Any]) -> Any:
+def get(db: Session, user: User, build: Callable[[Session], Any]) -> Any:
     """The user's Home page: the kept one when nothing changed since it was made, else ``build(session)`` (and
-    kept). The page is built in a session of its own, opened after the version was read: the request's session
-    may hold a read transaction older than that version (SQLite WAL keeps the snapshot of its first read)."""
-    if "library_scope" in db.info or _has_own_changes(db):
+    kept). The page is built in a session of its own (with the rules of ``db``), opened after the version was read: the
+    request's session may hold a read transaction older than that version (SQLite WAL keeps the snapshot of its first
+    read)."""
+    if _has_own_changes(db):
         return build(db)  # this session's own writes are not visible elsewhere yet: as before, nothing kept
     bind = db.get_bind()
     with _lock:
-        current, seen = _version, _pages.get(user_id)
+        current, seen = _version, _pages.get(user.id)
     today = date.today().isoformat()
-    with Session(bind=bind) as own:
-        fingerprint = _fingerprint(own, user_id)
+    with library_access.with_rules_of(db, Session(bind=bind)) as own:
+        fingerprint = _fingerprint(own, user)
         if (seen is not None and seen.version == current and seen.bind == id(bind) and seen.day == today
                 and time.monotonic() - seen.made < TTL and seen.fingerprint == fingerprint):
             stats["hits"] += 1
@@ -123,7 +127,7 @@ def get(db: Session, user_id: int, build: Callable[[Session], Any]) -> Any:
         own.rollback()
     with _lock:
         if _version == current:  # nothing was written meanwhile: keep it
-            _pages[user_id] = _Entry(value, current, fingerprint, time.monotonic(), today, id(bind))
+            _pages[user.id] = _Entry(value, current, fingerprint, time.monotonic(), today, id(bind))
     return value
 
 
