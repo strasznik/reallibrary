@@ -4356,7 +4356,7 @@ export const pl: Record<string, string> = {
   "Restored {name} (safety backup: {backup})": "Przywrócono {name} (kopia bezpieczeństwa: {backup})",
   "Deleted {a} file(s), freed {b} MB": "Usunięte pliki: {a}, zwolnione: {b} MB",
   "Forgot {a} missing file(s)": "Zapomniane brakujące pliki: {a}",
-  "Not done for {list}: too many of its files are missing at once (a disconnected share?); use 'Forget missing files' in the admin panel if they are really gone": "Nie zrobiono dla: {list}: brakuje naraz zbyt wielu plików (odłączony udział?); użyj „Zapomnij brakujące pliki” w panelu administratora, jeśli naprawdę ich nie ma",
+  "Not done for {list}: too many of its files are missing at once (a disconnected share?); use 'Forget missing files' in the admin panel if they are really gone": "Nie zrobiono dla: {list}: brakuje naraz zbyt wielu plików (odłączony udział?); użyj „Usuń z bazy brakujące pliki” w panelu administratora, jeśli naprawdę ich nie ma",
   "Removed {a} junk file(s), {b} leftover working file(s) ({c} MB), {d} empty folder(s)": "Usunięte śmieciowe pliki: {a}, pozostałe pliki robocze: {b} ({c} MB), puste foldery: {d}",
   "moved {a} file(s) to their folders": "przeniesione pliki do ich folderów: {a}",
   "Removed {a} tags, {b} publishers, {c} cached ComicVine responses, {d} cache entries; database {e} KB smaller": "Usunięte tagi: {a}, wydawcy: {b}, zapamiętane odpowiedzi ComicVine: {c}, wpisy pamięci podręcznej: {d}; baza mniejsza o {e} KB",
