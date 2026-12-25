@@ -338,6 +338,7 @@ def get_dump(page: int | None = None, per_page: int = 100, frames: int | None = 
         if etag in [t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")]:
             return Response(status_code=304, headers=cache)
         response.headers.update(cache)
+    from ..services.dump_books import library_at_rest
     from ..services.replace import replacement_index
 
     # one query, not one per file (the page polls this list); 0.45: kept while the grouping's versions hold
@@ -363,6 +364,10 @@ def get_dump(page: int | None = None, per_page: int = 100, frames: int | None = 
                                                  .where(OrganizeItem.comic_id.in_([c.id for c in comics])))}
     waiting = dump_actions.pending_edits(db)  # edits stored while a job held the Dump: shown as they will be
     matches = library_matches(db, comics)  # stored hashes only, a few queries for the whole page
+    with library_at_rest(db):  # the entries only read: whether the books changed is asked once, not per file
+        entries = [dump_actions.overlay(_item_dict(items.get(c.id), c, db, snap.groups.get(c.id, ""), replacements,
+                                                   matches, snap),
+                                        waiting.get(items[c.id].id) if items.get(c.id) else None) for c in comics]
     out = {
         "total": total,
         "frames": snap.frame_count(),  # 0.39: frames in the whole list ("N groups · M files")
@@ -374,9 +379,7 @@ def get_dump(page: int | None = None, per_page: int = 100, frames: int | None = 
         "match": {"frames": found_frames, "files": len(ids_found)} if query.active else None,
         "languages": dump_search.languages(db, snap),
         "libraries": [{"id": lib.id, "name": lib.name, "kind": lib.kind, "path": lib.path} for lib in regular_libraries(db)],
-        "items": [dump_actions.overlay(_item_dict(items.get(c.id), c, db, snap.groups.get(c.id, ""), replacements,
-                                                  matches, snap),
-                                       waiting.get(items[c.id].id) if items.get(c.id) else None) for c in comics],
+        "items": entries,
     }
     _mark_best_versions(out["items"], comics, items, snap.books)
     _series_briefs(db, out["items"])

@@ -885,13 +885,13 @@ def _library(db: Session, library_id: int | None) -> Library | None:
 
 def _library_runs(db: Session, library_id: int, key: str) -> list[Series]:
     state = _pass(db)
-    if state is not None and library_id in state["shelves"] and key and "@" not in key \
-            and "%" not in key and "_" not in key:
+    if state is not None and library_id in state["shelves"] and key and "@" not in key:
         return list(state["runs"].get((library_id, key), ()))
-    # id order, as the pass loads them: the Dump list (inside a pass) and an accept (outside) break ties alike
-    return list(db.scalars(select(Series).where(Series.library_id == library_id,
-                                                or_(Series.key == key, Series.key.like(key + "@%")))
-                           .order_by(Series.id)))
+    # id order, as the pass loads them: the Dump list (inside a pass) and an accept (outside) break ties alike.
+    # A range ("A" follows "@"), which the index of (library, key) answers; for a LIKE every series is read
+    return list(db.scalars(select(Series).where(
+        Series.library_id == library_id, Series.key >= key, Series.key < key + "A",
+        or_(Series.key == key, Series.key >= key + "@")).order_by(Series.id)))
 
 
 def _stand_in(db: Session, item: OrganizeItem, comic: Comic):

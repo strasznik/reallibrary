@@ -59,11 +59,14 @@ def collection_line(file_name: str | None) -> bool:
     return "omnibus" not in words and any(f" {line} " in f" {words} " for line in merged("collection_lines"))
 
 
+NAME_DECIDES = (None, "", "unknown", FMT_TPB)  # stored formats a name saying "Omnibus" wins over (``own_format``)
+
+
 def own_format(fmt: str | None, file_name: str | None) -> str | None:
     """0.70 ("the omnibus is another format, not a better version of the TPB"): the format a file is compared
     by: ``fmt``, except that a name saying "Omnibus" is an omnibus whatever a page count, a "TPB" in ComicInfo.xml or
     a series lead made of it (a TPB, unknown or no format)."""
-    if fmt in (None, "", "unknown", FMT_TPB) and name_format(file_name) == FMT_OMNIBUS:
+    if fmt in NAME_DECIDES and name_format(file_name) == FMT_OMNIBUS:
         return FMT_OMNIBUS
     return fmt
 
