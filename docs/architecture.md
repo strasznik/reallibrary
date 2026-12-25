@@ -503,6 +503,8 @@ Reading and devices:
 - `services/home_cache.py` - the whole `GET /home` answer per user, invalidated by session events. List queries use
   `models.list_load()` / `SUMMARY_COLS`; `GET /series` reads `CARD_COLS` (a new series-card field needs its column
   there). `GET /api/admin/badges` reads SQL counts only.
+- `services/unchanged.py` - what an admin page counts over every comic (Admin -> Updates, the admin's notices), kept
+  until anybody commits anything, at most a minute.
 - `api/opds.py` - OPDS 1.2 + PSE (`/opds`, `/opds/key/{key}`) with per-device keys (stored hashed, shown once; a key
   may limit file types); `/odps*` redirects. `api/kosync.py` + `services/kosync.py` - KOReader sync server;
   `api/crosspoint.py` + `services/crosspoint.py` - the CrossPoint Sync API (progress per device, bookmarks,
