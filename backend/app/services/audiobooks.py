@@ -43,6 +43,7 @@ import os
 import re
 import secrets
 import shutil
+import stat as stat_mod
 import time
 import unicodedata
 from collections.abc import Callable, Collection, Iterable
@@ -1813,6 +1814,7 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
     left = []
     steps = plan if forward else [(b, a) for a, b in reversed(plan)]
     for i, (src, dest) in enumerate(steps):
+        _drop_reserved(src, dest)
         if there(dest) and not there(src):
             continue
         if there(src) and not there(dest):
@@ -1842,6 +1844,24 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
     journal.unlink(missing_ok=True)
     _unsettled.discard(journal)
     return True
+
+
+def _drop_reserved(one: Path, other: Path) -> None:
+    """On a disk that knows no better way a move takes its new name with an empty file first
+    (``safe_move.rename_noreplace``); the app was stopped before the file itself was there: the empty one goes. Only an
+    empty file (never a link) while the other place of the step holds the whole one."""
+    from .write_guard import writes_allowed
+
+    try:
+        sizes = [st.st_size if stat_mod.S_ISREG(st.st_mode) else None for st in (os.lstat(one), os.lstat(other))]
+        if None in sizes or bool(sizes[0]) == bool(sizes[1]):
+            return
+        empty = other if sizes[0] else one
+        if writes_allowed(empty):
+            empty.unlink()
+            log.info("Audiobook move recovery: a name reserved for the move is free again: %s", empty)
+    except OSError:  # one of them is not there: the usual case
+        pass
 
 
 def _one_copy(src: Path, dest: Path) -> bool:
