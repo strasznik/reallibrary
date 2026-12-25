@@ -260,9 +260,11 @@ def unread_ids(db) -> list[int]:
 
     from ..models import Library
 
+    # (their ids: ``db_statistics``)
+    libraries = db.scalars(select(Library.id).where(Library.kind == "magazine", Library.enabled.is_(True))).all()
     return list(db.scalars(
         select(Comic.id)
-        .where(Comic.library_id.in_(select(Library.id).where(Library.kind == "magazine", Library.enabled.is_(True))),
+        .where(Comic.library_id.in_(libraries),
                Comic.issn_checked.is_(False),
                Comic.missing.is_(False), Comic.trashed.is_(False), Comic.error.is_(None),
                Comic.file_role != "attachment",

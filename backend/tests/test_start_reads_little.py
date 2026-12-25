@@ -9,6 +9,7 @@ from sqlalchemy import create_engine, event, inspect, text
 
 from app import migrations
 from app.db import Base, _set_sqlite_pragmas, session_scope
+from app.models import Library
 from app.services import filename_parser, issn, stored_keys
 from app.services.filename_parser import ascii_key, keyed_anew, series_key
 
@@ -150,14 +151,17 @@ def test_a_name_of_plain_letters_keeps_its_key():
             assert bool(db.scalar(text(f"SELECT {migrations._keyed_anew(':n')}"), {"n": name})) is keyed_anew(name), name
 
 
-def test_the_magazines_without_an_issn_are_looked_for_in_their_library(old):
+def test_the_magazines_without_an_issn_are_looked_for_in_their_library():
     seen = []
     with session_scope() as db:
         engine = db.get_bind()
+        db.add(Library(name="Looked for", path="/nowhere/looked for", kind="magazine"))
+        db.flush()
         note = lambda conn, cursor, statement, params, *rest: seen.append((statement, params))  # noqa: E731
         event.listen(engine, "before_cursor_execute", note)
         issn.unread_ids(db)
         event.remove(engine, "before_cursor_execute", note)
-        (statement, params), = seen
+        (statement, params), = [x for x in seen if "FROM comics" in x[0]]
         plan = " ".join(row[3] for row in db.connection().exec_driver_sql("EXPLAIN QUERY PLAN " + statement, params))
+        db.rollback()
     assert "SEARCH comics USING INDEX ix_comics_library_id" in plan
