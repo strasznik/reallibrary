@@ -112,6 +112,8 @@ def test_a_change_shows_with_the_next_question(client, ids, write):
 
 def test_the_admins_own_click_shows_at_once(client, ids):
     with session_scope() as db:
+        # values left waiting by other tests: a hidden task that has some is still announced
+        db.execute(update(Proposal).where(Proposal.kind == "creators").values(status="rejected"))
         proposals.add(db, "description", ids[1], {"summary": "A longer description, found somewhere else."}, "ai")
         mine = db.scalar(select(func.max(Proposal.id)))
     before = _pages(client)
@@ -120,6 +122,8 @@ def test_the_admins_own_click_shows_at_once(client, ids):
     assert client.post("/api/admin/upgrades/creators/dismiss").status_code == 200
     hidden = _pages(client)
     assert hidden["tasks"]["creators"]["dismissed"]
+    with session_scope() as db:
+        assert hidden["notices"]["upgrades_pending"] == upgrades.pending(db)  # counted now
     assert hidden["notices"]["upgrades_pending"] == before["notices"]["upgrades_pending"] - 1
     with session_scope() as db:
         db.get(Proposal, mine).status = "rejected"
