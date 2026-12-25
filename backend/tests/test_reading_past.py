@@ -175,6 +175,71 @@ def test_forgotten_files_and_the_dump(libs, reader):  # noqa: F811
         assert _year(db, reader) == before
 
 
+def test_many_forgotten_files_go_in_portions(libs, reader, monkeypatch):  # noqa: F811
+    """One portion, one commit: somebody else saves in between, and a run that fails has forgotten whole portions, each
+    with what was read of it."""
+    monkeypatch.setattr(maintenance, "FORGET_BATCH", 2)
+    with session_scope() as db:
+        lib = _books_lib(db, libs)
+        books = [_scan(db, lib, f"Zm Many {n}.pdf", folder=f"Zm Many {n}")[0] for n in range(5)]
+        here = _scan(db, lib, "Zm Here.pdf")[0].id
+        for n, book in enumerate(books):
+            _read(db, reader, book, 1 + n, pages=10 + n, done=True)
+            book.missing = True
+        ids, before = [b.id for b in books], _year(db, reader)
+
+    def left() -> list[int]:
+        with session_scope() as db:
+            assert _year(db, reader) == before
+            return list(db.scalars(select(Comic.id).where(Comic.id.in_(ids)).order_by(Comic.id)))
+
+    pauses = []
+
+    def somebody_saves(_seconds) -> None:
+        pauses.append(left())
+        with session_scope() as other:  # waits half a minute and fails while the run holds the database
+            other.merge(ReadProgress(user_id=reader, comic_id=here, page=len(pauses)))
+        if len(pauses) == 2:
+            raise RuntimeError("the app stops")
+
+    monkeypatch.setattr(maintenance.time, "sleep", somebody_saves)
+    with pytest.raises(RuntimeError), session_scope() as db:
+        maintenance.forget_missing(db, ids)
+    assert pauses == [ids[2:], ids[4:]] and left() == ids[4:]
+    with session_scope() as db:
+        db.get(Comic, ids[4]).missing = False  # it came back meanwhile
+    with session_scope() as db:
+        assert maintenance.forget_missing(db, ids) == 0
+        db.get(Comic, ids[4]).missing = True
+    with session_scope() as db:
+        assert maintenance.forget_missing(db, ids + [here]) == 1
+    assert left() == []
+
+
+@pytest.mark.parametrize("portion", [1, 2, 200])
+def test_forgotten_files_of_one_book_count_once(libs, reader, monkeypatch, portion):  # noqa: F811
+    monkeypatch.setattr(maintenance, "FORGET_BATCH", portion)
+    with session_scope() as db:
+        lib = _books_lib(db, libs)
+        folder = f"Zm Forms {portion}"
+        files = _scan(db, lib, f"{folder}.epub", f"{folder}.pdf", f"{folder}.mobi", folder=folder)
+        (alone,) = _scan(db, lib, f"{folder} Alone.pdf", folder=f"{folder} Alone")
+        book_files.regroup(db, lib, Path(files[0].path).parent)
+        assert len({f.book_id or f.id for f in files}) == 1
+        for n, file in enumerate(files):
+            _read(db, reader, file, 20 + n, pages=5, done=True)
+        _read(db, reader, alone, 25, pages=5, done=True)
+        before = _year(db, reader)
+        assert before["finished"] == 2
+        ids = [f.id for f in (*files, alone)]
+        for file in (*files, alone):
+            file.missing = True
+    with session_scope() as db:
+        assert maintenance.forget_missing(db, ids) == 4
+        assert not db.scalars(select(Comic.id).where(Comic.id.in_(ids))).all()
+        assert _year(db, reader) == before
+
+
 def test_a_library_removed_from_the_app(libs):  # noqa: F811
     from app.main import app
 

@@ -2239,7 +2239,7 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
     if not src.exists():
         raise FileNotFoundError(f"{GONE}: {src}")
     before = safe_move.stamp(src)
-    dest, step = _move_accepted(db, comic, src, dest)
+    dest, step = move_written_down(db, comic.id, src, dest, ACCEPTED)
     iostats.record("file_move")
     audit.record("accept", comic.id, src.name, src, dest)
     # Checkpoint right after the move: whatever fails below, the database must know where
@@ -2292,16 +2292,19 @@ def apply_item(db: Session, item: OrganizeItem, *, allow_duplicate: bool = False
 ACCEPTED = "accept"  # the kind of the journals of accepts (audiobooks.Move)
 
 
-def _move_accepted(db: Session, comic: Comic, src: Path, dest: Path):
-    """Moves an accepted file to the first free name (never over a file that took it meanwhile, e.g. a trash restore;
-    a path a missing or trashed row still holds is skipped too). The move, with the files that follow it (sidecar,
-    story arc list), is written down before it is made: an app stopped before the database has it finds the file back
-    in the Dump at the next start (``recover_accepts``), its proposal as the user left it. Returns the new path and the
-    move, to ``finish`` after the commit."""
+def move_written_down(db: Session, row_id: int | None, src: Path, dest: Path, kind: str):
+    """Moves a comic's file (an accept, the trash) to the first free name (never over a file that took it meanwhile, e.g.
+    a trash restore; a path a missing or trashed row still holds is skipped too). The move, with the files that follow
+    it (sidecar, story arc list), is written down before it is made: an app stopped before the database has it finds the
+    file back where it was at the next start (``recover_accepts``, ``trash.recover``), its proposal as the user left it.
+    Returns the new path and the move, to ``finish`` after the commit."""
     from .audiobooks import Move, _make_parents
     from .sidecar import sidecar_path
     from .story_arc import companion_for, companion_txt
+    from .write_guard import guard_write
 
+    guard_write(src, "move a file")  # before any folder is made
+    guard_write(dest, "move a file")
     made = _make_parents(dest.parent)
     for candidate in safe_move.candidates(dest, db):
         plan = [(src, candidate)]
@@ -2309,8 +2312,8 @@ def _move_accepted(db: Session, comic: Comic, src: Path, dest: Path):
             plan.append((sidecar_path(src), sidecar_path(candidate)))
         if (arc_list := companion_txt(src)) is not None and not companion_for(candidate, arc_list).exists():
             plan.append((arc_list, companion_for(candidate, arc_list)))
-        step = Move(candidate, plan, claimed=made, kind=ACCEPTED)
-        step.write_journal(comic.id)
+        step = Move(candidate, plan, claimed=made, kind=kind)
+        step.write_journal(row_id, fsync=kind == ACCEPTED)
         try:
             return safe_move.move_file(src, candidate, db=db, unique=False), step
         except FileExistsError:  # taken in this instant

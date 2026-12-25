@@ -19,26 +19,46 @@ from .library import cleanup_empty_series
 log = logging.getLogger(__name__)
 
 
-def forget_missing(db, comic_ids: list[int] | None = None, older_than_days: int | None = None) -> int:
-    """Removes comics whose files are gone (with their reading progress; the sums stay: ``reading_stats.keep``)."""
-    q = select(Comic).where(Comic.missing.is_(True), Comic.trashed.is_(False))  # trashed rows belong to the trash
-    if comic_ids is not None:
-        q = q.where(Comic.id.in_(comic_ids))
-    if older_than_days:
-        q = q.where(Comic.updated_at <= utcnow() - timedelta(days=older_than_days))
-    from .book_files import before_purge
-    from .reading_stats import keep
+FORGET_BATCH = 200  # missing files per transaction
+FORGET_PAUSE = 0.12  # seconds between two: SQLite looks at most every 0.1 s whether a waiting writer may go
 
+
+def forget_missing(db, comic_ids: list[int] | None = None, older_than_days: int | None = None) -> int:
+    """Removes comics whose files are gone (with their reading progress; the sums stay: ``reading_stats.keep``).
+    ``FORGET_BATCH`` at a time, each with its sums in one commit: whoever saves something meanwhile waits for one
+    portion, and a run that stops has forgotten whole ones."""
+    gone = [Comic.missing.is_(True), Comic.trashed.is_(False)]  # trashed rows belong to the trash
+    if older_than_days:
+        gone.append(Comic.updated_at <= utcnow() - timedelta(days=older_than_days))
+    ids = db.scalars(select(Comic.id).where(*gone)).all() if comic_ids is None else list(comic_ids)
     removed = 0
-    for comic in db.scalars(q):
-        before_purge(db, comic)
-        keep(db, [comic.id])
-        db.delete(comic)
-        removed += 1
-    db.flush()
+    for at in range(0, len(ids), FORGET_BATCH):
+        if at:
+            time.sleep(FORGET_PAUSE)
+        rows = db.scalars(select(Comic).where(Comic.id.in_(ids[at:at + FORGET_BATCH]), *gone)).all()
+        _forget(db, {c.id: c for c in rows})
+        db.commit()
+        removed += len(rows)
     cleanup_empty_series(db)
     db.commit()
     return removed
+
+
+def _forget(db, rows: dict[int, Comic]) -> None:
+    """These rows go. First, one by one, those with other files of their book, which may be among them (the next one takes
+    the book over, ``book_files.before_purge``), then the rest at once."""
+    from .book_files import before_purge
+    from .reading_stats import keep
+
+    while rows:
+        book_id = db.scalar(select(Comic.book_id).where(Comic.book_id.in_(list(rows))).limit(1))
+        going = [rows.pop(book_id)] if book_id is not None else [rows.pop(i) for i in list(rows)]
+        if book_id is not None:
+            before_purge(db, going[0])
+        keep(db, [c.id for c in going])
+        for comic in going:
+            db.delete(comic)
+        db.flush()
 
 
 # the automatic purge refuses a library where this many expired missing rows are also

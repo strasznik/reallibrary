@@ -43,6 +43,7 @@ import os
 import re
 import secrets
 import shutil
+import stat as stat_mod
 import time
 import unicodedata
 from collections.abc import Callable, Collection, Iterable
@@ -1456,6 +1457,9 @@ def candidates(dest: Path, db: Session | None = None, taken: Callable[[Path], bo
 
 KEPT_STARTS = 3  # app starts that try a move which could not be finished or undone, before its journal is set aside
 SET_ASIDE = "moves-set-aside"
+# The kinds whose files a repair moves or leaves alone (comics to the trash and back, services/trash.py): it never removes
+# the second of two copies (``_one_copy``).
+HANDS_OFF = ("trash", "trash-restore")
 # The journals a start or a failed undo could not settle (their library is not mounted, a file would not move): the
 # next scan tries them again (``retry_moves``). A move in progress is never among them.
 _unsettled: set[Path] = set()
@@ -1550,8 +1554,9 @@ class Move:
     made: list[Path] = field(default_factory=list)
     drop: list[Path] = field(default_factory=list)
 
-    def write_journal(self, audiobook_id: int | None) -> None:
-        """Written again (a step more) it keeps its file."""
+    def write_journal(self, audiobook_id: int | None, *, fsync: bool = True) -> None:
+        """Written again (a step more) it keeps its file. Without ``fsync`` it outlives the app but maybe not a power
+        cut: for moves done by the thousand, whose commits are no safer (``synchronous=NORMAL``, db.py)."""
         from . import atomic
 
         if self.journal is None:
@@ -1561,7 +1566,7 @@ class Move:
         atomic.write_bytes(self.journal, json.dumps({
             f"{self.kind}_id": audiobook_id, "target": str(self.target), "claimed": [str(c) for c in self.claimed],
             "made": [str(p) for p in self.made], "drop": [str(p) for p in self.drop],
-            "plan": [[str(a), str(b)] for a, b in self.plan]}, ensure_ascii=False).encode("utf-8"), fsync=True)
+            "plan": [[str(a), str(b)] for a, b in self.plan]}, ensure_ascii=False).encode("utf-8"), fsync=fsync)
 
     def keep_journal(self, stuck: list[tuple[Path, Path]], forward: bool = False) -> None:
         """An undo that could not put every file back (``forward``: a finished move whose ``drop`` would not go): the
@@ -1791,7 +1796,12 @@ def retry_moves(db: Session) -> None:
 
 def _read_journal(journal: Path) -> dict | None:
     try:
-        data = json.loads(journal.read_text(encoding="utf-8"))
+        text = journal.read_text(encoding="utf-8")
+        if not text:  # a power cut before it was on the disk
+            log.warning("Audiobook move journal %s is empty: removed", journal)
+            journal.unlink()
+            return None
+        data = json.loads(text)
         data["plan"] = [[str(Path(a)), str(Path(b))] for a, b in data["plan"]]
         return data
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -1814,6 +1824,7 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
     left = []
     steps = plan if forward else [(b, a) for a, b in reversed(plan)]
     for i, (src, dest) in enumerate(steps):
+        _drop_reserved(src, dest)
         if there(dest) and not there(src):
             continue
         if there(src) and not there(dest):
@@ -1823,6 +1834,9 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
             except OSError as exc:
                 log.log(logging.ERROR if start else logging.DEBUG, "Audiobook move recovery: %s -> %s failed: %s",
                         src, dest, exc)
+        elif there(src) and journal.parent in map(_journal_dir, HANDS_OFF):
+            log.warning("Not put back, both places hold a file and neither is touched: %s, %s", src, dest)
+            continue
         elif there(src) and _one_copy(src, dest):  # stopped between a copy to another disk and the end of its source
             continue
         elif not there(src) and any(dest == a for a, _b in steps[i + 1:]):
@@ -1843,6 +1857,24 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
     journal.unlink(missing_ok=True)
     _unsettled.discard(journal)
     return True
+
+
+def _drop_reserved(one: Path, other: Path) -> None:
+    """On a disk that knows no better way a move takes its new name with an empty file first
+    (``safe_move.rename_noreplace``); the app was stopped before the file itself was there: the empty one goes. Only an
+    empty file (never a link) while the other place of the step holds the whole one."""
+    from .write_guard import writes_allowed
+
+    try:
+        sizes = [st.st_size if stat_mod.S_ISREG(st.st_mode) else None for st in (os.lstat(one), os.lstat(other))]
+        if None in sizes or bool(sizes[0]) == bool(sizes[1]):
+            return
+        empty = other if sizes[0] else one
+        if writes_allowed(empty):
+            empty.unlink()
+            log.info("Audiobook move recovery: a name reserved for the move is free again: %s", empty)
+    except OSError:  # one of them is not there: the usual case
+        pass
 
 
 def _one_copy(src: Path, dest: Path) -> bool:

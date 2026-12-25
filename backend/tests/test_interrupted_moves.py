@@ -165,3 +165,76 @@ def test_a_move_that_never_settles_is_set_aside_and_its_file_listed(shelf, caplo
     assert _files(old) == ["01.mp3", "02.mp3", "03.mp3", "04.mp3"]
     with session_scope() as db:
         assert settings_store.get_setting(db, LEFTOVERS) == [str(new / "01.mp3")]
+
+
+class Stopped(BaseException):
+    """The app is gone: no handler runs."""
+
+
+@pytest.fixture
+def plain_disk(monkeypatch):
+    """A disk without hard links and without a rename that never replaces (FAT, some shares). Returns the switch that
+    stops the app between the name a move reserves and the file."""
+    def no_link(*_a, **_kw):
+        raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+
+    def stopped(*_a, **_kw):
+        raise Stopped
+
+    monkeypatch.setattr(safe_move, "_renameat2", lambda: None)
+    monkeypatch.setattr(safe_move.os, "link", no_link)
+
+    def stop(move):
+        with monkeypatch.context() as mp:
+            mp.setattr(safe_move.os, "rename", stopped)
+            with pytest.raises(Stopped):
+                move()
+
+    return stop
+
+
+@pytest.mark.parametrize("on_the_way_back", [False, True])
+def test_a_name_reserved_when_the_app_stopped_is_free_again(shelf, plain_disk, on_the_way_back):
+    old, new = shelf / "Old" / "Reef.m4b", shelf / "New" / "Reef.m4b"
+    old.parent.mkdir()
+    old.write_bytes(b"the whole book")
+    move = audiobooks.Move(new, [(old, new)], claimed=[new.parent])
+    move.write_journal(None)
+    if on_the_way_back:
+        move.run()
+        plain_disk(move.undo)
+        assert old.read_bytes() == b"" and new.read_bytes() == b"the whole book"
+    else:
+        plain_disk(lambda: audiobooks._put(old, new))
+        assert old.read_bytes() == b"the whole book" and new.read_bytes() == b""
+    with session_scope() as db:
+        assert audiobooks.recover_moves(db) == 1
+    assert old.read_bytes() == b"the whole book" and not new.parent.exists() and not audiobooks.pending_moves()
+
+
+def test_only_an_empty_file_beside_the_whole_one_is_taken_for_a_reserved_name(shelf, tmp_path):
+    old, new = shelf / "Reef.m4b", shelf / "New" / "Reef.m4b"
+    new.parent.mkdir()
+    outside = tmp_path / "Tide.m4b"
+
+    def settled(at_old, at_new) -> list[str]:
+        for path, what in ((old, at_old), (new, at_new)):
+            path.unlink(missing_ok=True)
+            if isinstance(what, Path):
+                path.symlink_to(what)
+            elif what is not None:
+                path.write_bytes(what)
+        audiobooks.Move(new, [(old, new)]).write_journal(None)
+        with session_scope() as db:
+            audiobooks.recover_moves(db)
+        for journal in audiobooks.pending_moves():
+            journal.unlink()
+        return [str(p.relative_to(shelf)) for p in (old, new) if p.is_symlink() or p.exists()]
+
+    outside.write_bytes(b"")
+    assert settled(b"the whole book", outside) == ["Reef.m4b", "New/Reef.m4b"]  # a link: whose it is, nobody knows
+    assert settled(outside, b"the whole book") == ["Reef.m4b", "New/Reef.m4b"]
+    outside.write_bytes(b"another book")
+    assert settled(b"", outside) == ["Reef.m4b", "New/Reef.m4b"] and outside.read_bytes() == b"another book"
+    assert settled(b"one", b"another") == ["Reef.m4b", "New/Reef.m4b"]
+    assert settled(b"", None) == ["Reef.m4b"] and settled(None, b"") == ["Reef.m4b"]  # the user's own empty file
