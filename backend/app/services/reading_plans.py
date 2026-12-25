@@ -37,15 +37,16 @@ def universe_of(series: Series, kind: str) -> str:
     return custom or default_universe(series.name, publisher, kind) or series.name
 
 
-def _visible_comics(db: Session, series_ids: list[int]) -> dict[int, list[Comic]]:
-    out: dict[int, list[Comic]] = defaultdict(list)
+def _visible_comics(db: Session, series_ids: list[int], *columns) -> dict[int, list]:
+    """{series id: its items}. With ``columns`` (``Comic.series_id`` among them) rows of these instead of whole items."""
+    out: dict[int, list] = defaultdict(list)
     if not series_ids:
         return out
     for chunk in range(0, len(series_ids), 900):
-        q = select(Comic).where(Comic.series_id.in_(series_ids[chunk:chunk + 900]), Comic.missing.is_(False),
-                                Comic.trashed.is_(False), Comic.book_id.is_(None),
-                                Comic.library_id.not_in(disabled_library_ids()))
-        for c in db.scalars(q):
+        q = select(*columns or (Comic,)).where(
+            Comic.series_id.in_(series_ids[chunk:chunk + 900]), Comic.missing.is_(False), Comic.trashed.is_(False),
+            Comic.book_id.is_(None), Comic.library_id.not_in(disabled_library_ids()))
+        for c in db.execute(q) if columns else db.scalars(q):
             out[c.series_id].append(c)
     return out
 
@@ -66,7 +67,8 @@ def universes(db: Session) -> list[dict]:
     from ..api.common import cover_url
 
     rows = _plan_series(db)
-    comics = _visible_comics(db, [s.id for s, _, _ in rows])
+    comics = _visible_comics(db, [s.id for s, _, _ in rows], Comic.id, Comic.series_id, Comic.number_value,
+                             Comic.cover_page, Comic.file_mtime, Comic.cover_source)
     plans: dict[tuple[str, str], int] = defaultdict(int)
     for p in db.scalars(select(ReadingPlan)):
         if not is_scoped(p):  # 0.50: a character's or an event's plan is no universe's

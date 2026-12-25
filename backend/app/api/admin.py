@@ -13,7 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, load_only, selectinload
+from sqlalchemy.orm import Session, selectinload
 
 from .. import jobs, maintenance_mode, settings_store, tls, watcher
 from .common import MAX_ID, DbId, IdList, PathId, cover_url, forget_dirs
@@ -2015,13 +2015,11 @@ def retry_unreadable(body: RetryUnreadable, db: Session = Depends(get_db), user:
 def detected_languages(db: Session = Depends(get_db), user: User = Depends(require_admin)):
     """0.41: how many comics got each language from the OCR detection (``language_source`` "ocr", not locked by
     hand), the ones Diagnostics -> "Detect again" would read again. Database only."""
-    from ..services.library import locked_fields
-
-    q = jobs.language_ocr_query().where(Comic.language.is_not(None), Comic.language_source == "ocr")
-    counts: dict[str, int] = {}
-    for comic in db.scalars(q.options(load_only(Comic.id, Comic.language, Comic.locked_fields_json))):
-        if "language" not in locked_fields(comic):
-            counts[comic.language] = counts.get(comic.language, 0) + 1
+    counts = dict(db.execute(
+        jobs.language_ocr_query().with_only_columns(Comic.language, func.count())
+        .where(Comic.language.is_not(None), Comic.language_source == "ocr",
+               func.instr(func.coalesce(Comic.locked_fields_json, ""), '"language"') == 0)  # set by hand
+        .group_by(Comic.language).order_by(func.min(Comic.id))).all())
     running = db.scalar(select(func.count(Job.id)).where(Job.type == "detect_language",
                                                         Job.status.in_(("queued", "running"))))
     return {"items": [{"language": k, "count": v} for k, v in sorted(counts.items(), key=lambda kv: -kv[1])],

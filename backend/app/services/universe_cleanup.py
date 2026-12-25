@@ -256,8 +256,8 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
     owner_targets = {tag_key(m.target) for m in db.scalars(select(TagMerge).where(TagMerge.undone_at.is_(None),
                                                                                   about_tags))
                      if not (m.by or "").startswith(APP_MERGES)}
-    accepted = {(s.comic_id, s.tag_key) for s in db.scalars(
-        select(TagSuggestion).where(TagSuggestion.status == "accepted"))}
+    accepted = {(comic_id, key) for comic_id, key in db.execute(
+        select(TagSuggestion.comic_id, TagSuggestion.tag_key).where(TagSuggestion.status == "accepted"))}
 
     def present(ids):
         return [i for i in ids if i in comics and not comics[i].missing]
@@ -384,8 +384,8 @@ def make_plan(db: Session, options: Options | None = None) -> Plan:
         gone = {series_key(d.name) for d in decisions if d.action in ("merge", "remove", "genre", "rename")}
         vocab = {k for k in vocabulary(db) if k not in gone} | {series_key(n) for names in after.values()
                                                                 for n in names}
-        suggestions = [s.id for s in db.scalars(select(TagSuggestion).where(TagSuggestion.status == "pending"))
-                       if s.tag_key not in vocab]
+        suggestions = [sid for sid, key in db.execute(select(TagSuggestion.id, TagSuggestion.tag_key).where(
+            TagSuggestion.status == "pending")) if key not in vocab]
 
     def shown(names_per_comic: dict[int, set[str]]) -> dict[int, set[str]]:
         return {i: n for i, n in names_per_comic.items() if n and i in comics and not comics[i].missing}
