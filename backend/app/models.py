@@ -14,6 +14,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    and_,
 )
 from sqlalchemy import event
 from sqlalchemy.orm import Mapped, Session, defer, lazyload, load_only, mapped_column, relationship
@@ -522,6 +523,17 @@ class Comic(Base):
     library: Mapped[Library] = relationship(lazy="joined")
     series: Mapped[Series | None] = relationship(back_populates="comics", foreign_keys="Comic.series_id")
     tags: Mapped[list[Tag]] = relationship(secondary=comic_tags, lazy="selectin")
+
+
+# The few rows the scheduler looks for every minute or hour: an index of these rows alone, so a look that finds nothing
+# reads nothing. ``migrations._indexes`` makes them on an older database. SQLite takes such an index only for a query with
+# the same conditions; ``id`` makes the first one cover its query, so it is taken whatever the statistics (ANALYZE) say,
+# also those of a moment when every book was marked
+Index("ix_comics_authors_dirty", Comic.authors_dirty, Comic.id,  # book_authors.sync
+      sqlite_where=Comic.authors_dirty.is_(True))
+Index("ix_comics_cv_pending", Comic.cv_pending, sqlite_where=Comic.cv_pending.is_(True))  # cv_pending.waiting_query
+Index("ix_comics_isbn_waiting", Comic.isbn_lookup,  # isbn_lookup.waiting_ids
+      sqlite_where=and_(Comic.isbn.is_not(None), Comic.isbn_lookup.is_(None)))
 
 
 # 0.36: what lists of comics read (api.common.comic_summary, series cards, Home shelves, reading order, "next",
