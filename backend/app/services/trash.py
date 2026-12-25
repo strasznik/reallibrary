@@ -6,7 +6,8 @@ it back under the same links. Items are deleted permanently — file and row —
 after ``trash_retention_days`` (scheduler -> ``trash_purge`` job) or when the
 user empties the trash. Files placed in the trash folder by hand are never
 touched — only items recorded here. While the trash folder itself is away (``is_away``)
-nothing is forgotten.
+nothing is forgotten. A comic's move into the trash and back is written down before it is
+made: one the app was stopped in is undone at the next start (``recover``).
 """
 
 import json
@@ -118,6 +119,44 @@ def library_trash_guard(db: Session, comic: Comic, wait: float | None = locks.DU
         locks.FILES_LOCK.release()
 
 
+TRASHED, RESTORED = "trash", "trash-restore"  # the kinds of the journals of comics on their way (audiobooks.Move)
+
+
+def _move(db: Session, row_id: int | None, src: Path, dest: Path, kind: str, commit: bool):
+    """Where the file went, and its move, to ``finish`` after the commit. Written down (``recover``) only when the
+    commit is ours (``commit``)."""
+    from .audiobooks import Move
+    from .organizer import move_written_down
+
+    if commit:
+        return move_written_down(db, row_id, src, dest, kind)
+    return safe_move.move_file(src, dest, db=db), Move(dest, [])
+
+
+def recover(db: Session) -> int:
+    """At startup: a comic's file whose way into the trash or back was cut off before the database had it goes back where
+    the database says it is. Where both places hold a file neither is touched (``audiobooks.HANDS_OFF``); where none does
+    (a disk is away) the journal waits."""
+    from .audiobooks import recover_moves
+
+    def trashed(data: dict) -> bool | None:
+        known = db.scalar(select(TrashItem.id).where(TrashItem.trash_path == data.get("target")).limit(1))
+        return False if known is None else None
+
+    def restored(data: dict) -> bool | None:
+        (trash_path, target), item = data["plan"][0], db.get(TrashItem, data.get(f"{RESTORED}_id") or 0)
+        if item is None or item.trash_path != trash_path:
+            return None
+        if os.path.lexists(target) and (is_away(db, item, empty_too=True) or db.scalar(select(Comic.id).where(
+                Comic.path == target, Comic.trashed.is_(False)).limit(1))):
+            log.warning("A restore was cut off and its file stays in the library (the trash folder is not there, or a "
+                        "scan has read the file as a new one): %s", target)
+            return None
+        return False
+
+    return recover_moves(db, kind=TRASHED, done=trashed) + recover_moves(db, kind=RESTORED, done=restored)
+
+
 def move_to_trash(db: Session, comic: Comic, reason: str = "manual", *, commit: bool = False) -> TrashItem:
     """Moves the comic's file (with its sidecar) into the trash and records a TrashItem. The comic is claimed
     first in one statement (trashed 0 -> 1), so a second call for the same comic (a double tap, two requests at
@@ -150,7 +189,7 @@ def move_to_trash(db: Session, comic: Comic, reason: str = "manual", *, commit: 
     before = safe_move.stamp(src) if moved else None
     try:
         if moved:  # the name is claimed by the move itself, never over a file already there
-            dest = safe_move.move_file(src, dest, db=db)
+            dest, step = _move(db, comic.id, src, dest, TRASHED, commit)
             iostats.record("file_move")
         else:  # a slot another trash item or comic row already holds is taken too, even with no file there
             dest = _unique_path(dest, db)
@@ -169,8 +208,11 @@ def move_to_trash(db: Session, comic: Comic, reason: str = "manual", *, commit: 
         if commit:
             db.rollback()
         if moved and safe_move.move_back(src, dest, before):  # the database still points at the original place
+            step.finish()
             audit.record("trash undone", comic.id, src.name, dest, src)
         raise
+    if moved:
+        step.finish()
     audit.record("trash", comic.id, src.name, src, dest, reason=reason, **({"file_missing": True} if not moved else {}))
     if moved and not library.is_dump:  # the series folder the file left behind, when it was the last one
         from .folders import prune_empty
@@ -750,7 +792,7 @@ def _restore_item(db: Session, item: TrashItem, commit: bool) -> Comic | None:
             raise ValueError("No library to restore into")
         dest = Path(library.path) / item.file_name
     before = safe_move.stamp(src)
-    dest = safe_move.move_file(src, dest, db=db)  # a missing row may still hold the original path
+    dest, step = _move(db, item.id, src, dest, RESTORED, commit)  # a missing row may still hold the original path
     iostats.record("file_move")
     item_id, comic_id, file_name = item.id, item.comic_id, item.file_name
     try:
@@ -762,8 +804,10 @@ def _restore_item(db: Session, item: TrashItem, commit: bool) -> Comic | None:
         if commit:
             db.rollback()
         if safe_move.move_back(src, dest, before):  # back into the trash, where the item still points
+            step.finish()
             log.info("Restore of %s undone: the file is back in the trash", file_name)
         raise
+    step.finish()
     audit.record("restore", comic.id if comic is not None else comic_id, file_name, src, dest,
                  item=item_id)
     _remove_empty_dirs(src.parent, settings_store.trash_dir(db))

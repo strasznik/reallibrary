@@ -53,7 +53,8 @@ while the handler's session holds a write transaction.
 - **Item states.** proposed → queued (accepted, `dump_apply` lists it) → applied, or error (back in the list with the
   reason). An accept a stop of the app cut off is repaired at the next start: before the database has the file's new
   place the file goes back to the Dump (its journal in `<data>/accept-moves`, `organizer.recover_accepts`), after that
-  the accept is finished with the values of its card (`organizer.finish_left`); typed values are in both. An item is
+  the accept is finished with the values of its card (`organizer.finish_left`); typed values are in both. A comic on its
+  way into the trash or back goes back in the same way (`trash.recover`), before any job goes on. An item is
   "queued" only while a queued or running `dump_apply` lists it; `jobs.release_items` gives
   orphans back. After a burst of accepts the follow-up (`_follow_up`: proposals of affected Dump files, duplicates,
   tag suggestions, previews, AI fill ...) runs once when the fast lane has been quiet for 15 s; it re-proposes only the
