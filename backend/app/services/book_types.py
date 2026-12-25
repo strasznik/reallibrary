@@ -109,8 +109,13 @@ def books_query():
                                Comic.trashed.is_(False))
 
 
+def books_in(db: Session, query):
+    """``query`` with the ids of the Books libraries, which SQLite finds by their index (``db_statistics``)."""
+    return query.where(Comic.library_id.in_(list(db.scalars(book_libraries()))))
+
+
 def counts(db: Session) -> dict[str | None, int]:
-    q = select(Comic.book_type, func.count()).where(Comic.id.in_(books_query().with_only_columns(Comic.id)),
+    q = select(Comic.book_type, func.count()).where(Comic.id.in_(books_in(db, books_query()).with_only_columns(Comic.id)),
                                                     Comic.missing.is_(False)).group_by(Comic.book_type)
     return {name: n for name, n in db.execute(q).all()}
 

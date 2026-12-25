@@ -1663,7 +1663,7 @@ def _step(action) -> None:
 def _scheduler() -> None:
     last_cache_expiry = last_chatgpt_check = 0.0
     from . import setup_state
-    from .services import update_check
+    from .services import db_statistics, update_check
 
     def expire_caches() -> None:
         """Once a day: cache folders unused for N days."""
@@ -1699,6 +1699,7 @@ def _scheduler() -> None:
                 _queue_dump_actions,  # the same for the user's stored Dump edits (a queued job is not added twice)
                 _queue_unzip,  # 0.31: Dump ZIPs holding comics or books
                 link_book_authors,  # 0.56: author links of books changed since the last tick
+                db_statistics.keep_up,  # the figures SQLite chooses an index by, again when the library has grown
                 _background_tick,  # 0.51: deferred while the user paused background work
                 update_check.run_if_due,  # 1.3: once a day, the latest release of the app (setting update_check)
                 check_chatgpt, _forget_old_rows,

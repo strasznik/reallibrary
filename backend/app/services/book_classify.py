@@ -84,7 +84,10 @@ def candidates_query():
 
 
 def waiting_count(db: Session) -> int:
-    return db.scalar(select(func.count()).select_from(candidates_query().with_only_columns(Comic.id).subquery())) or 0
+    from .book_types import books_in
+
+    waiting = books_in(db, candidates_query()).with_only_columns(Comic.id)
+    return db.scalar(select(func.count()).select_from(waiting.subquery())) or 0
 
 
 def _something_to_ask(db: Session) -> bool:

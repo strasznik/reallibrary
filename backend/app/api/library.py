@@ -2054,7 +2054,7 @@ def allow_tag_again(name: str, db: Session = Depends(get_db), user: User = Depen
 def tags_in_dump(db: Session = Depends(get_db), user: User = Depends(current_user)):
     """How many Dump comics already carry tags: the tag list shows library comics only, so these
     appear there once their Dump proposals are accepted."""
-    dump_ids = hidden_library_ids()  # the Dump and libraries switched off
+    dump_ids = list(db.scalars(hidden_library_ids()))  # the Dump and libraries switched off (ids: ``db_statistics``)
     n = db.scalar(
         select(func.count(func.distinct(comic_tags.c.comic_id)))
         .join(Comic, Comic.id == comic_tags.c.comic_id)
