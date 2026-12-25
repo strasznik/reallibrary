@@ -1683,18 +1683,22 @@ def folder_usage(level: int = 1, db: Session = Depends(get_db), user: User = Dep
     level = max(0, min(level, 2))
     libraries = {lib.id: lib for lib in db.scalars(select(Library))}
     groups: dict[str, dict] = {}
+    of_folder: dict[tuple[int, str], dict] = {}  # a folder's files are in one group: its path is read once
     rows = db.execute(select(Comic.library_id, Comic.path, Comic.file_size).where(Comic.missing.is_(False)))
     for library_id, path, size in rows:
         lib = libraries.get(library_id)
         if lib is None:
             continue
-        try:
-            parts = Path(path).relative_to(lib.path).parts[:-1]
-        except ValueError:
-            parts = ()
-        folder = parts[:level] if level else ()
-        key = "/".join((lib.name, *folder)) if len(folder) == level else f"{'/'.join((lib.name, *folder))} (files)"
-        group = groups.setdefault(key, {"path": key, "library": lib.name, "size": 0, "count": 0})
+        inside = library_id, os.path.dirname(path)
+        group = of_folder.get(inside)
+        if group is None:
+            try:
+                parts = Path(path).relative_to(lib.path).parts[:-1]
+            except ValueError:
+                parts = ()
+            folder = parts[:level] if level else ()
+            key = "/".join((lib.name, *folder)) if len(folder) == level else f"{'/'.join((lib.name, *folder))} (files)"
+            group = of_folder[inside] = groups.setdefault(key, {"path": key, "library": lib.name, "size": 0, "count": 0})
         group["size"] += size or 0
         group["count"] += 1
     items = sorted(groups.values(), key=lambda g: -g["size"])

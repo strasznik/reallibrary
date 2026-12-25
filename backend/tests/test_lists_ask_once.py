@@ -338,6 +338,73 @@ def test_the_feeds_of_a_reading_app(lib):
             db.execute(delete(Publisher).where(Publisher.name.startswith(f"{MARK} House")))
 
 
+def test_the_queue_an_assistant_is_told(lib, reader):
+    lib_id = lib("comic")
+
+    def queue(numbers, **values):
+        with session_scope() as db:
+            for n in numbers:
+                s = _series(db, lib_id, f"Hero {n:02}")
+                c = _item(db, s, 1, **values)
+                db.add(ReadProgress(user_id=reader, comic_id=c.id, page=3))
+                db.add_all([QueueItem(user_id=reader, comic_id=c.id, kind="comic", position=10 * n),
+                            QueueItem(user_id=reader, series_id=s.id, kind="series", position=10 * n + 1)])
+
+    def ctx(db) -> mcp_tools.Context:
+        return mcp_tools.Context(db=db, user=db.get(User, reader), key=ApiKey(name="x"))
+
+    def told(db):
+        return [(e["position"], e["kind"], e["series"], e.get("read")) for e in mcp_tools._queue_entries(ctx(db))]
+
+    try:
+        queue([1])
+        queue([2], missing=True)
+        queue([3])
+        with session_scope() as db:
+            read = mcp_tools._state(ReadProgress(page=3, completed=False), db.scalar(select(Comic).where(Comic.library_id == lib_id)))
+            whole = told(db)
+            assert whole == [(1, "comic", f"{MARK} Hero 01", read), (2, "series", f"{MARK} Hero 01", None),
+                             (3, "series", f"{MARK} Hero 02", None),
+                             (4, "comic", f"{MARK} Hero 03", read), (5, "series", f"{MARK} Hero 03", None)]
+            entries = mcp_tools._queue_entries(ctx(db))
+            for limit in (1, 3, 5, 9):
+                assert mcp_tools.reading_status(ctx(db), {"limit": limit})["queue"] == entries[:limit]
+            assert mcp_tools.list_lists(ctx(db), {})["queue"] == 5
+        few, many = _grows(told, lambda: queue(range(4, 12)))
+        assert few == many
+        with session_scope() as db:  # more rows than are read at once
+            for n in range(20, 230):
+                db.add(QueueItem(user_id=reader, series_id=_series(db, lib_id, f"Hero {n}").id, kind="series", position=n * 10))
+        with session_scope() as db:
+            rows = told(db)
+            assert [p for p, *_ in rows] == list(range(1, 5 + 16 + 210 + 1)) and rows[-1][2] == f"{MARK} Hero 229"
+    finally:
+        with session_scope() as db:
+            db.execute(delete(QueueItem).where(QueueItem.user_id == reader))
+            db.execute(delete(ReadProgress).where(ReadProgress.user_id == reader))
+
+
+def test_the_size_of_the_folders(lib):
+    lib_id = lib("comic")
+    with session_scope() as db:
+        root = db.get(Library, lib_id).path
+        name = db.get(Library, lib_id).name
+        s = _series(db, lib_id, "Hero")
+        for n, path in enumerate(("House/Hero/1.cbz", "House/Hero/2.cbz", "House/Hero/Old/3.cbz", "House/4.cbz", "5.cbz",
+                                  "Other/Hero/6.cbz")):
+            _item(db, s, n, path=f"{root}/{path}", file_size=10 ** n)
+        _item(db, s, 7, path=f"/{MARK}/elsewhere/7.cbz", file_size=10 ** 7)
+        _item(db, s, 8, path=f"{root}/House/8.cbz", file_size=10 ** 8, missing=True)
+    with session_scope() as db:
+        sizes = [{g["path"]: (g["size"], g["count"]) for g in admin.folder_usage(level, db=db, user=_admin(db))["groups"]
+                  if g["library"] == name} for level in (0, 1, 2)]
+    assert sizes == [
+        {name: (10_111_111, 7)},
+        {f"{name}/House": (1111, 4), f"{name}/Other": (100_000, 1), f"{name} (files)": (10_010_000, 2)},
+        {f"{name}/House/Hero": (111, 3), f"{name}/House (files)": (1000, 1), f"{name}/Other/Hero": (100_000, 1),
+         f"{name} (files)": (10_010_000, 2)}]
+
+
 def test_the_books_of_an_audiobook_are_read_as_rows(lib):
     """The same names and the same choice, whichever way the authors are taken apart."""
     lib_id = lib("book")

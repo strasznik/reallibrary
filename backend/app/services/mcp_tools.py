@@ -33,11 +33,11 @@ from typing import Any
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from .. import audit
 from ..models import (LIST_COMIC, LIST_SERIES, ApiKey, Comic, Favorite, Library, OrganizeItem, ReadProgress,
-                      Series, Shelf, ShelfItem, Tag, User, comic_tags)
+                      Series, Shelf, ShelfItem, Tag, User, comic_tags, list_load)
 from . import data_version, db_only
 
 log = logging.getLogger(__name__)
@@ -458,7 +458,7 @@ def reading_status(ctx: Context, args: dict) -> dict:
         nxt = next_to_read(ordered, progress)
         if nxt is not None and nxt.id != c.id:
             nexts.append(brief(nxt, progress.get(nxt.id)))
-    queue = _queue_entries(ctx)[:limit]
+    queue = _queue_entries(ctx, limit)
     return {"in_progress": [brief(c, p) for c, p in reading],
             "recently_read": [brief(c, p) | {"finished_at": p.completed_at.isoformat(timespec="seconds") + "Z"
                                              if p.completed_at else None} for c, p in done],
@@ -485,28 +485,46 @@ def library_overview(ctx: Context, args: dict) -> dict:
     return out
 
 
-def _queue_entries(ctx: Context) -> list[dict]:
+def _queue_entries(ctx: Context, limit: int | None = None) -> list[dict]:
+    """The queue as the user sees it (``limit``: its first entries)."""
     from . import queue as lists
 
-    out = []
     rows = lists.items(ctx.db, ctx.user.id)
     done = lists.finished(ctx.db, ctx.user.id, rows)
-    for r in rows:
-        if r.id in done:
-            continue
-        entry = _target(ctx, r.kind, r.target_id)
-        if entry is not None:
-            out.append(entry)
+    out = _targets(ctx, [r for r in rows if r.id not in done], limit)
     for n, e in enumerate(out, start=1):
         e["position"] = n
     return out
 
 
-def _target(ctx: Context, kind: str, target_id: int) -> dict | None:
+def _targets(ctx: Context, rows: list, limit: int | None = None) -> list[dict]:
+    """The entries of a list's rows, in their order (``limit``: the first ones). What they show is read for many rows
+    at once and held here, so that ``item`` and ``series_row`` find it in the session."""
+    out: list[dict] = []
+    for n in range(0, len(rows), 200):
+        part = rows[n:n + 200]
+        held: dict[tuple[str, int], Comic | Series] = {}
+        for kind, query, key in (
+                (LIST_COMIC, select(Comic).options(*list_load(), selectinload(Comic.series)), Comic.id),
+                (LIST_SERIES, select(Series), Series.id)):
+            ids = [r.target_id for r in part if r.kind == kind]
+            held |= {(kind, row.id): row for row in ctx.db.scalars(query.where(key.in_(ids)))} if ids else {}
+        progress = _progress(ctx, [row for (kind, _id), row in held.items() if kind == LIST_COMIC])
+        for r in part:
+            if (r.kind, r.target_id) in held and (entry := _target(ctx, r.kind, r.target_id, progress)) is not None:
+                out.append(entry)
+                if len(out) == limit:
+                    return out
+    return out
+
+
+def _target(ctx: Context, kind: str, target_id: int, progress: dict[int, ReadProgress]) -> dict | None:
     try:
         if kind == LIST_COMIC:
             c = item(ctx, target_id)
-            return {"kind": kind} | brief(c, _progress(ctx, [c]).get(c.id))
+            if c.id != target_id:  # a book's other format stands for its book
+                progress = _progress(ctx, [c])
+            return {"kind": kind} | brief(c, progress.get(c.id))
         if kind == LIST_SERIES:
             s = series_row(ctx, target_id)
             return {"kind": kind, "id": s.id, "series": s.name, "year": s.year, "library": s.library.name}
@@ -545,8 +563,7 @@ def get_list(ctx: Context, args: dict) -> dict:
     if which == "queue":
         entries = _queue_entries(ctx)
     elif which == "favorites":
-        entries = [e for f in lists.favorites(ctx.db, ctx.user.id)
-                   if (e := _target(ctx, f.kind, f.target_id)) is not None]
+        entries = _targets(ctx, lists.favorites(ctx.db, ctx.user.id))
     else:
         if which == "status":
             if not args.get("status"):
