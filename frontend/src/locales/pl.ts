@@ -3037,8 +3037,8 @@ export const pl: Record<string, string> = {
   "AI proposal applied to the frame": "Propozycję AI zastosowano w ramce",
   // 0.52: Admin -> Libraries -> Tidy series names
   "Tidy series names": "Uporządkuj nazwy serii",
-  "One name for every series, whatever spelling its files had (“Marvel-Verse - Thor” and “Marvel-Verse: Thor”): your own names first, then Marvel and DC titles, ComicVine, then the best written spelling. A rename changes only the name shown; files and folders stay (Tidy up folders below moves them). Series you named or merged are never renamed, and merges are only proposed. The Dump takes these names by itself.":
-    "Jedna nazwa dla każdej serii, niezależnie od pisowni w plikach („Marvel-Verse - Thor” i „Marvel-Verse: Thor”): najpierw Twoje nazwy, potem tytuły Marvela i DC, ComicVine, a na końcu najlepiej zapisana pisownia. Zmiana nazwy zmienia tylko wyświetlaną nazwę; pliki i foldery zostają (przenosi je „Uporządkuj foldery” poniżej). Serie, które nazwałeś lub scaliłeś, nigdy nie dostają innej nazwy, a scalenia są tylko proponowane. Dump sam przyjmuje te nazwy.",
+  "One name for every series, whatever spelling its files had (“Marvel-Verse - Thor” and “Marvel-Verse: Thor”): your own names first, then Marvel and DC titles, ComicVine, then the best written spelling. A rename changes only the name shown; files and folders stay (Tidy up folders above moves them). Series you named or merged are never renamed, and merges are only proposed. The Dump takes these names by itself.":
+    "Jedna nazwa dla każdej serii, niezależnie od pisowni w plikach („Marvel-Verse - Thor” i „Marvel-Verse: Thor”): najpierw Twoje nazwy, potem tytuły Marvela i DC, ComicVine, a na końcu najlepiej zapisana pisownia. Zmiana nazwy zmienia tylko wyświetlaną nazwę; pliki i foldery zostają (przenosi je „Uporządkuj foldery” powyżej). Serie, które nazwałeś lub scaliłeś, nigdy nie dostają innej nazwy, a scalenia są tylko proponowane. Dump sam przyjmuje te nazwy.",
   "Show proposals": "Pokaż propozycje",
   "Rename all ({n})": "Zmień wszystkie ({n})",
   "Every series has its name.": "Każda seria ma już swoją nazwę.",

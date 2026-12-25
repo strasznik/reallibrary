@@ -35,6 +35,7 @@ const routes = new Set([...page.matchAll(/<Route\s+path="([\w-]+)"/g)].map((m) =
 if (/<Route\s+index\b/.test(page)) routes.add("");
 for (const p of paths) assert.ok(routes.has(p), `menu entry without a route: "${p}"`);
 for (const r of routes) assert.ok(paths.includes(r) || HIDDEN_SECTIONS.includes(r), `route not in the menu: "${r}"`);
+assert.match(page, /<Route path="\*" element=\{<Navigate /, "an unknown address leads to the overview");
 // the redirects are routes too, and each lands on a section of the menu holding the element its hash names
 assert.match(page, /Object\.entries\(ADMIN_REDIRECTS\)\.map\(/);
 for (const [from, to] of Object.entries(ADMIN_REDIRECTS)) {
