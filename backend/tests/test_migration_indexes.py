@@ -48,3 +48,26 @@ def test_deleting_a_comic_reads_no_whole_table_of_progress_or_series():
             plan = " ".join(str(row[3]) for row in conn.execute(text(
                 f"EXPLAIN QUERY PLAN SELECT 1 FROM {table} WHERE {column} = 7")))
             assert "SEARCH" in plan and "SCAN" not in plan, (table, plan)
+
+
+def _plan(conn, where: str) -> str:
+    return " ".join(str(row[3]) for row in conn.execute(text(f"EXPLAIN QUERY PLAN SELECT title FROM comics WHERE {where}")))
+
+
+def test_the_index_on_the_book_of_an_item_holds_only_items_with_one(caplog):
+    """A list asks for the items that are nobody's format ("book_id IS NULL", nearly all of them) of some series: with
+    those rows in the index SQLite read all of them instead of the series'."""
+    listed = "book_id IS NULL AND series_id IN (1, 2, 3)"
+    with get_engine().begin() as conn:  # as an older version made it
+        conn.execute(text("DROP INDEX ix_comics_book_id"))
+        conn.execute(text("CREATE INDEX ix_comics_book_id ON comics (book_id)"))
+        assert "ix_comics_book_id" in _plan(conn, listed)
+    with caplog.at_level(logging.INFO, "app.migrations"):
+        migrations.run(get_engine())
+        migrations.run(get_engine())
+        assert [r.getMessage() for r in caplog.records if "index" in r.getMessage()] == ["Migration: index ix_comics_book_id"]
+    with get_engine().connect() as conn:
+        assert "ix_comics_series_id" in _plan(conn, listed)
+        for where in ("book_id = 7", "book_id IN (7, 8)", "book_id IS NOT NULL",
+                      "book_id = (SELECT id FROM comics WHERE path = 'x')"):
+            assert "USING INDEX ix_comics_book_id" in _plan(conn, where), where
