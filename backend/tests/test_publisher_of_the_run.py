@@ -165,3 +165,112 @@ def test_an_answer_of_an_older_version_serves_frames_of_one_numbering(libs):  # 
         issue = _waiting(db, libs, "Zqoldanswer 001 (2019).cbz")
         assert organizer.propose(db, issue).publisher == ""  # one run of perhaps several: asked for itself
 
+
+# --- which files a kept answer is for -------------------------------------------------------------------------------
+
+def _as_before_runs(db, name: str, publisher: str | None, **more) -> DumpPublisherAnswer:  # noqa: F811
+    """An answer as it was kept before answers were kept per run: no run, a fingerprint without one."""
+    comics = db.scalar(select(Library).where(Library.kind == "comic", Library.is_dump.is_(False)))
+    row = DumpPublisherAnswer(fingerprint=dump_publishers.fingerprint(comics.id, name.lower(), "en"),
+                              library_id=comics.id, series_key=name.lower(), language="en", series=name,
+                              publisher=publisher, source="ai:mock", **more)
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _run_year(db, comic) -> int | None:
+    item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == comic.id))
+    return dump_publishers.frames_of(db, [(item, comic)])[comic.id][-1]
+
+
+def _files_asked(calls, name: str) -> list[str]:
+    return sorted(f for call in calls for e in call if e["series"] == name for f in e["files"])
+
+
+def test_an_answer_kept_before_there_were_runs_stays_with_its_files(libs, mock_ai):  # noqa: F811
+    with session_scope() as db:
+        first = _waiting(db, libs, "Zqbefore 001 (1984).cbz")
+        first.volume = 1984
+        organizer.propose(db, first)
+        assert _run_year(db, first) == 1984
+        kept = _as_before_runs(db, "Zqbefore", "Zqbefore House")
+        ids, given = (first.id, kept.id), kept.created_at
+        item = organizer.propose(db, first)  # as after an update of the app
+        assert item.publisher == "Zqbefore House" and dump_publishers.AI_PUBLISHER in item.edited_json
+        item.publisher = ""  # a lost write: the job gives it back
+    _run()
+    assert not asked(mock_ai, "Zqbefore")
+    with session_scope() as db:
+        item = db.scalar(select(OrganizeItem).where(OrganizeItem.comic_id == ids[0]))
+        assert item.publisher == "Zqbefore House"
+        assert db.get(DumpPublisherAnswer, ids[1]).created_at == given  # written once more, not given once more
+        later = _waiting(db, libs, "Zqbefore 001 (2019).cbz")
+        later.volume = 2019
+        assert organizer.propose(db, later).publisher == ""  # another run: a question of its own
+    _run()
+    assert _files_asked(mock_ai, "Zqbefore") == ["Zqbefore 001 (2019).cbz"]
+
+
+def test_not_sure_kept_before_there_were_runs_is_no_new_question(libs, mock_ai, monkeypatch):  # noqa: F811
+    from app.services import web_search
+
+    with session_scope() as db:
+        for name, why in (("Zqunsure", None), ("Zqunsearched", dump_publishers.NO_WEB)):
+            comic = _waiting(db, libs, f"{name} 001 (1984).cbz")
+            comic.volume = 1984
+            organizer.propose(db, comic)
+            assert _run_year(db, comic) == 1984
+            _as_before_runs(db, name, None, unsure_reason=why)
+    _run()
+    assert not asked(mock_ai, "Zqunsure") and not asked(mock_ai, "Zqunsearched")
+    monkeypatch.setattr(web_search, "allowed", lambda settings: True)
+    monkeypatch.setattr(web_search, "budget_left", lambda db=None, job=None: True)
+    monkeypatch.setattr(web_search, "ask", lambda *a, **kw: ({"frames": []}, []))
+    _run()  # a search is possible now: once more, for the one that was not searched
+    assert not asked(mock_ai, "Zqunsure") and asked(mock_ai, "Zqunsearched")
+    with session_scope() as db:
+        rows = db.scalars(select(DumpPublisherAnswer).where(DumpPublisherAnswer.series == "Zqunsearched"))
+        assert {(r.run_year, r.unsure_reason) for r in rows} == {(None, dump_publishers.NO_WEB), (1984, None)}
+    mock_ai.clear()
+    _run()
+    assert not asked(mock_ai, "Zqunsearched")
+
+
+def test_the_files_before_an_answer_keep_it_and_the_later_ones_are_asked(libs, mock_ai, monkeypatch):  # noqa: F811
+    from tests import test_v0_43_dump_publishers as base
+
+    def proposals(db):
+        return {i.comic.file_name: i for i in db.scalars(select(OrganizeItem).where(OrganizeItem.series == "Zqboth"))}
+
+    def without_publisher(db):  # both files of the frame wait without one
+        for item in proposals(db).values():
+            item.publisher = ""
+            dump_publishers.mark(item, False)
+
+    names = [f"Zqboth {n:03d} (1984).cbz" for n in (1, 2, 3)]
+    monkeypatch.setitem(base.KNOWN, "Zqboth", "Zqfirst House")
+    with session_scope() as db:
+        organizer.propose(db, _waiting(db, libs, names[0], None))  # the language is not known
+    _run()
+    given = []
+    for later, answer in ((names[1], None), (names[2], "Zqthird House")):
+        mock_ai.clear()
+        monkeypatch.setitem(base.KNOWN, "Zqboth", answer)
+        with session_scope() as db:
+            given = [r.created_at for r in db.scalars(select(DumpPublisherAnswer).where(
+                DumpPublisherAnswer.series == "Zqboth", DumpPublisherAnswer.publisher.is_not(None)))]
+            organizer.propose(db, _waiting(db, libs, later, None))
+            without_publisher(db)
+            assert dump_publishers.needs_work(db)
+        _run()
+        assert _files_asked(mock_ai, "Zqboth") == [later]  # only the file the kept answers are not for
+    with session_scope() as db:
+        rows = list(db.scalars(select(DumpPublisherAnswer).where(DumpPublisherAnswer.series == "Zqboth")))
+        assert given[0] in [r.created_at for r in rows]  # a kept answer is not given again when it is written again
+        assert proposals(db)[names[0]].publisher == "Zqfirst House"
+        assert proposals(db)[names[2]].publisher == "Zqthird House"
+        without_publisher(db)
+    mock_ai.clear()
+    _run()
+    assert not asked(mock_ai, "Zqboth")  # every file has its answer now
