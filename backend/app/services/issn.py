@@ -259,12 +259,12 @@ def unread_ids(db) -> list[int]:
     from sqlalchemy import func, or_, select
 
     from ..models import Library
+    from .db_statistics import of_libraries
 
-    # (their ids: ``db_statistics``)
-    libraries = db.scalars(select(Library.id).where(Library.kind == "magazine", Library.enabled.is_(True))).all()
+    libraries = select(Library.id).where(Library.kind == "magazine", Library.enabled.is_(True))
     return list(db.scalars(
         select(Comic.id)
-        .where(Comic.library_id.in_(libraries),
+        .where(of_libraries(db, libraries),
                Comic.issn_checked.is_(False),
                Comic.missing.is_(False), Comic.trashed.is_(False), Comic.error.is_(None),
                Comic.file_role != "attachment",
