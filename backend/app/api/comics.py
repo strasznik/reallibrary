@@ -839,12 +839,19 @@ def _files_or_409():
         locks.FILES_LOCK.release()
 
 
+def _placed(comics: list[Comic]) -> dict[int, tuple]:
+    """What says where the notes and covers of these items and of their series belong: the files and the series. An edit
+    that leaves it as it was has nothing to take along (``variants.follow_all``)."""
+    return {c.id: (c.path, c.series_id) for c in comics}
+
+
 def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: list):
     from ..services.organizer import (BOOK_NEEDS_CONFIRM, books_library, check_format_for_library, evident_book,
                                       move_book_to_books)
 
     applied: list[dict] = []  # 0.38: merged tag names the user typed, added as the kept tag
     comic = _get(db, comic_id)
+    placed = _placed([comic])
     data = body.model_dump(exclude_unset=True)
     confirmed = bool(data.pop("confirm_not_book", False))
     isbn_source = data.pop("isbn_source", None)
@@ -1029,7 +1036,8 @@ def _edit_comic(comic_id: int, body: ComicEdit, db: Session, user: User, moves: 
     if not comic.library.is_dump:
         from ..services.variants import follow_all
 
-        follow_all(db)  # 0.29: variant covers follow their series when its folder changed (another library)
+        # 0.29: variant covers follow their series when its folder changed (another library)
+        follow_all(db, moved=_placed([comic]) != placed)
     jobs.queue_comicinfo([comic.id])
     jobs.link_book_authors()  # 0.56: a book's new authors are linked before the page reloads
     out = get_comic(comic.id, db, user)
@@ -1166,6 +1174,7 @@ def _bulk_edit(body: BulkEdit, db: Session, user: User, moves: list):
     add = [t.strip() for t in data.get("add_tags") or [] if t.strip()]
     remove = {t.strip().lower() for t in data.get("remove_tags") or [] if t.strip()}
     comics = [c for c in db.scalars(select(Comic).where(Comic.id.in_(ids))) if not c.trashed and not c.library.is_dump]
+    placed = _placed(comics)
     to_books = [c for c in comics if data.get("format") == "book" and c.library.kind in ("comic", "manga")
                 and c.format != "book"]
     if to_books and books_library(db) is None:
@@ -1233,7 +1242,7 @@ def _bulk_edit(body: BulkEdit, db: Session, user: User, moves: list):
                 log.warning("Sidecar of %s not written: %s", comic.path, exc)
     from ..services.variants import follow_all
 
-    follow_all(db)  # 0.29: variant covers follow their series
+    follow_all(db, moved=_placed(comics) != placed)  # 0.29: variant covers follow their series
     jobs.queue_comicinfo([c.id for c in comics])
     jobs.link_book_authors()  # 0.56
     return {"updated": len(comics), **({"moved_to_books": moved_to_books} if moved_to_books else {}),
@@ -1793,6 +1802,7 @@ def match(comic_id: PathId, body: MatchIn, db: Session = Depends(get_db), user: 
     comic = _get(db, comic_id)
     _refuse_book_on_comicvine(comic)
     cv = _cv(db)
+    placed = _placed([comic])
 
     def fetch():
         if body.issue_id:
@@ -1821,7 +1831,8 @@ def match(comic_id: PathId, body: MatchIn, db: Session = Depends(get_db), user: 
     if not comic.library.is_dump:
         from ..services.variants import follow_all
 
-        follow_all(db)  # 0.29: variant covers follow their series when its folder changed (another library)
+        # 0.29: variant covers follow their series when its folder changed (another library)
+        follow_all(db, moved=_placed([comic]) != placed)
     jobs.queue_comicinfo([comic.id])
     return get_comic(comic.id, db, user)
 

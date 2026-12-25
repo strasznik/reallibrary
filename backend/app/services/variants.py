@@ -55,9 +55,16 @@ def allowed(series: Series | None) -> bool:
         and series.library.kind in EXTRAS_KINDS
 
 
+LIVE = (Comic.missing.is_(False), Comic.trashed.is_(False), Comic.book_id.is_(None))
+
+
 def _live_comics(db: Session, series: Series) -> list[Comic]:
-    return list(db.scalars(select(Comic).where(Comic.series_id == series.id, Comic.missing.is_(False),
-                                               Comic.trashed.is_(False), Comic.book_id.is_(None))))
+    return list(db.scalars(select(Comic).where(Comic.series_id == series.id, *LIVE)))
+
+
+def _most(folders: Counter) -> Path:
+    """The folder with most of the comics (ties: the shortest path)."""
+    return max(folders, key=lambda f: (folders[f], -len(str(f))))
 
 
 def series_folder(db: Session, series: Series) -> Path:
@@ -65,7 +72,7 @@ def series_folder(db: Session, series: Series) -> Path:
     folder template's place for it."""
     folders = Counter(Path(c.path).parent for c in _live_comics(db, series))
     if folders:
-        return max(folders, key=lambda f: (folders[f], -len(str(f))))
+        return _most(folders)
     from .reorganize import _folder_parts
 
     template = settings_store.get_setting(db, "folder_template") or "{publisher}/{series}"
@@ -413,27 +420,36 @@ def _library_root(db: Session, path: Path) -> Path | None:
     return Path(lib.path) if lib is not None else None
 
 
-def follow_all(db: Session) -> int:
-    """``follow`` for every series with variant covers (a handful of rows; files move only when out of place).
-    The user's own notes and files (``own_files.follow_all``) follow their series and items too: every
-    place that moves series folders calls this. 1.7: nothing inside ``db_only.scope()`` (no file moves)."""
+def follow_all(db: Session, moved: bool = True) -> int:
+    """``follow`` for every series with variant covers out of place (a handful of rows; files move only then).
+    The user's own notes and files (``own_files.follow_all``, which says what ``moved`` is) follow their series and items
+    too: every place that moves series folders calls this. 1.7: nothing inside ``db_only.scope()`` (no file moves)."""
     from . import db_only
 
     if db_only.active():
         return 0
-    moved = 0
-    for series_id in set(db.scalars(select(VariantCover.series_id).where(VariantCover.trashed.is_(False)))):
-        series = db.get(Series, series_id)
-        if series is not None and _live_comics(db, series):
-            moved += follow(db, series)
+    covers: dict[int, list[Path]] = {}  # series -> its covers
+    for series_id, path in db.execute(select(VariantCover.series_id, VariantCover.path).where(
+            VariantCover.trashed.is_(False))):
+        covers.setdefault(series_id, []).append(Path(path))
+    ids, folders = list(covers), {}  # series -> how many of its comics each folder holds
+    for at in range(0, len(ids), 900):
+        for series_id, path in db.execute(select(Comic.series_id, Comic.path).where(
+                Comic.series_id.in_(ids[at:at + 900]), *LIVE)):
+            folders.setdefault(series_id, Counter())[Path(path).parent] += 1
+    count = 0
+    for series_id, held in folders.items():
+        place = _most(held) / VARIANT_FOLDER  # (another one in an in-place library: ``follow`` looks at each cover)
+        if any(path.parent != place for path in covers[series_id]) and (series := db.get(Series, series_id)) is not None:
+            count += follow(db, series)
     from . import own_files
 
     try:
-        own_files.follow_all(db)
+        own_files.follow_all(db, moved)
     except Exception as exc:  # noqa: BLE001 - never fails the move that called it; the next write settles them
         db.rollback()
         log.warning("Own notes and files did not follow: %s", exc)
-    return moved
+    return count
 
 
 def rehome(db: Session) -> int:
@@ -444,8 +460,8 @@ def rehome(db: Session) -> int:
     if not rows:
         return 0
     with db.no_autoflush:
-        empty = {sid for sid in {v.series_id for v in rows}
-                 if db.scalar(select(Comic.id).where(Comic.series_id == sid).limit(1)) is None}
+        empty = set(db.scalars(select(VariantCover.series_id).where(
+            ~select(Comic.id).where(Comic.series_id == VariantCover.series_id).exists()).distinct()))
     changed = 0
     for sid in empty:
         mine = [v for v in rows if v.series_id == sid]
