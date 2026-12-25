@@ -829,10 +829,11 @@ def cycle_of(db: Session, name: str | None, volume: str | None, comic_id: int | 
     cycle = strip_isbn(" ".join((name or "").split()))[0]
     if not cycle or volume:
         return cycle or None
-    numbers = db.scalars(select(Comic.number).join(Series, Series.id == Comic.series_id)
-                         .join(Library, Library.id == Series.library_id)
-                         .where(Series.key == series_key(cycle), Library.kind == "book", Comic.number.is_not(None),
-                                Comic.id != comic_id, Comic.missing.is_(False), Comic.trashed.is_(False)))
+    named = list(db.scalars(select(Series.id).join(Library, Library.id == Series.library_id)
+                            .where(Series.key == series_key(cycle), Library.kind == "book")))
+    numbers = db.scalars(select(Comic.number).where(
+        Comic.series_id.in_(named), Comic.number.is_not(None), Comic.id != comic_id, Comic.missing.is_(False),
+        Comic.trashed.is_(False)))
     return cycle if any(volumes_of(n) for n in numbers) else None
 
 

@@ -57,10 +57,12 @@ def artbooks_book_format(db) -> int:
     """0.28: an artbook's format is "book". Artbooks filed earlier as "artbook", "tpb", ... get it once
     (database and sidecar; no file moves). Returns how many changed."""
     from .models import FMT_ATTACHMENT, FMT_BOOK, Comic
+    from .services.db_statistics import of_libraries
     from .services.library import save_sidecar
 
-    rows = list(db.scalars(select(Comic).join(Library, Library.id == Comic.library_id).where(
-        Library.kind == KIND_ARTBOOK, Library.is_dump.is_(False), Comic.format.not_in((FMT_BOOK, FMT_ATTACHMENT)))))
+    artbooks = select(Library.id).where(Library.kind == KIND_ARTBOOK, Library.is_dump.is_(False))
+    rows = list(db.scalars(select(Comic).where(
+        of_libraries(db, artbooks), Comic.format.not_in((FMT_BOOK, FMT_ATTACHMENT)))))
     for comic in rows:
         comic.format = FMT_BOOK
         comic.collected_status = "na" if comic.collected_status == "pending" else comic.collected_status

@@ -40,6 +40,7 @@ from .. import audit, iostats, settings_store
 from ..models import Comic, Library, OrganizeItem
 from .archive import COMIC_EXTS
 from .books import BOOK_EXTS, file_ext, file_stem
+from .db_statistics import of_libraries
 
 log = logging.getLogger(__name__)
 
@@ -203,7 +204,7 @@ def mark_pending(comic: Comic, path: Path) -> None:
 def pending(db: Session, ids: list[int] | None = None) -> list[Comic]:
     dump = select(Library.id).where(Library.is_dump.is_(True))
     q = select(Comic).where(Comic.unpack_status == "pending", Comic.missing.is_(False), Comic.trashed.is_(False),
-                            Comic.library_id.in_(dump))
+                            of_libraries(db, dump))
     if ids:
         q = q.where(Comic.id.in_(ids))
     return list(db.scalars(q.order_by(Comic.path)))

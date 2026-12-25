@@ -56,6 +56,7 @@ from ..config import get_config
 from ..models import FMT_ATTACHMENT, KIND_BOOK, Comic, Library
 from . import book_xml
 from .archive import ArchiveError, zip_read_capped
+from .db_statistics import of_libraries
 
 log = logging.getLogger(__name__)
 
@@ -224,14 +225,13 @@ def candidates(db: Session, again: frozenset[int] = frozenset()) -> dict[int, Ta
     failed on them. Database only."""
     from .unreadable import readable
 
-    libs = list(db.scalars(select(Library.id).where(  # (ids: ``db_statistics``)
-        Library.kind == KIND_BOOK, Library.is_dump.is_(False), Library.enabled.is_(True))))
+    libs = select(Library.id).where(Library.kind == KIND_BOOK, Library.is_dump.is_(False), Library.enabled.is_(True))
     from .book_versions import family_of_ext, score_of
 
     rows = db.execute(
         select(Comic.id, Comic.book_id, Comic.path, Comic.file_size, Comic.file_mtime, Comic.file_ext,
                Comic.quality_label, Comic.quality_owner, Comic.version_default)
-        .where(Comic.library_id.in_(libs), Comic.missing.is_(False), Comic.trashed.is_(False),
+        .where(of_libraries(db, libs), Comic.missing.is_(False), Comic.trashed.is_(False),
                Comic.format != FMT_ATTACHMENT, Comic.file_ext.in_(INDEX_EXTS),
                or_(Comic.id.in_(again), and_(*readable())))
     ).all()

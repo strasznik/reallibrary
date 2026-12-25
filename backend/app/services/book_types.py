@@ -26,6 +26,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import KIND_BOOK, Comic, Library, Tag, comic_tags
+from .db_statistics import of_libraries
 
 log = logging.getLogger(__name__)
 
@@ -110,8 +111,8 @@ def books_query():
 
 
 def books_in(db: Session, query):
-    """``query`` with the ids of the Books libraries, which SQLite finds by their index (``db_statistics``)."""
-    return query.where(Comic.library_id.in_(list(db.scalars(book_libraries()))))
+    """``query`` in the Books libraries, which SQLite finds by their ids."""
+    return query.where(of_libraries(db, book_libraries()))
 
 
 def counts(db: Session) -> dict[str | None, int]:
