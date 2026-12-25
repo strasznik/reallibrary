@@ -31,6 +31,11 @@ export const DOCK_KEY = ["jobs-active", "dock"] as const;
 
 export const activeCount = (jobs: DockJobs | undefined): number => (jobs ? jobs.running.length + jobs.waiting_count : 0);
 
+/** How often a page asks for numbers these jobs change: `often` while one of them runs, else once a minute (the end of a
+ *  job and the user's own clicks refresh it anyway). */
+export const askAgain = (jobs: DockJobs | undefined, types: readonly string[], often: number): number =>
+  jobs?.running.some((j) => types.includes(j.type)) ? often : 60_000;
+
 export interface Step {
   followed: Followed;
   /** jobs to show as ended */

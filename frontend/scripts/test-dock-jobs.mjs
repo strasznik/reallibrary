@@ -1,6 +1,6 @@
 // Checks src/dockJobs.ts (what an answer of the jobs dock's poll means). Run: node scripts/test-dock-jobs.mjs
 import assert from "node:assert/strict";
-import { activeCount, NONE_YET, settled, started, step } from "../src/dockJobs.ts";
+import { activeCount, askAgain, NONE_YET, settled, started, step } from "../src/dockJobs.ts";
 
 const job = (id, type = "scan", status = "done") => ({ id, type, status });
 const answer = (values) => ({ now: 1, running: [], waiting: [], waiting_count: 0, ended: [], finished: [], ...values });
@@ -46,4 +46,12 @@ const answer = (values) => ({ now: 1, running: [], waiting: [], waiting_count: 0
 // the queue is empty and nothing new ended: what was gathered meanwhile goes out now
 assert.deepEqual(step({ ...NONE_YET, busy: true }, answer({})).refresh, []);
 assert.equal(activeCount(undefined), 0);
+
+// a page's own numbers: asked for often only while a job that changes them runs
+{
+  const types = ["fill_creators", "apply_proposals"];
+  assert.equal(askAgain(answer({ running: [job(1, "scan"), job(2, "fill_creators")] }), types, 10_000), 10_000);
+  assert.equal(askAgain(answer({ running: [job(1, "scan")], waiting: [job(2, "fill_creators")], waiting_count: 1 }), types, 10_000), 60_000);
+  assert.equal(askAgain(undefined, types, 10_000), 60_000);
+}
 console.log("dock jobs: ok");

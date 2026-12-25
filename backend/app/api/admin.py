@@ -599,9 +599,9 @@ def history(lang: str = "en", user: User = Depends(require_admin)):
 
 @router.get("/upgrades")
 def upgrade_tasks(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    from ..services import upgrades
+    from ..services import unchanged, upgrades
 
-    return upgrades.report(db, with_ai=True)
+    return unchanged.answer(db, "upgrades", lambda db: upgrades.report(db, with_ai=True))  # the page asks again by itself
 
 
 def _job_provider(db: Session, provider: str | None) -> str:
@@ -650,9 +650,10 @@ def dismiss_upgrade(key: str, db: Session = Depends(get_db), user: User = Depend
 
 @router.get("/descriptions")
 def descriptions_report(min_words: int = 7, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    from ..services import descriptions
+    from ..services import descriptions, unchanged
 
-    return descriptions.report(db, max(1, min(min_words, 100)))
+    words = max(1, min(min_words, 100))
+    return unchanged.answer(db, ("descriptions", words), lambda db: descriptions.report(db, words))
 
 
 class FillDescriptions(BaseModel):
