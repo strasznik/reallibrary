@@ -339,8 +339,8 @@ def _relink(db: Session, fix: corrections.Fix) -> dict:
             "series": series_row.whole(db, series) if series is not None else None,
             "children": list(db.scalars(select(Comic.id).where(Comic.book_id == comic.id))), "comic_ids": [comic.id]}
     if fix.new["part_of"] is None:
-        book_files.unlink(db, comic, sidecar=False)
-        return kept
+        given = book_files.unlink(db, comic, sidecar=False)
+        return kept | {"given": [comic.series_id, given]}
     book = _takes(db, _id_in(fix.new["part_of"]), files_of(db, comic))
     before = _values(book, _TYPE)
     book_files.link(db, comic, book, ROLE_FORMAT, sidecar=False)
@@ -364,6 +364,7 @@ def _relink_back(db: Session, fix: corrections.Fix) -> None:
             _takes(db, kept["file"]["book_id"], [comic])
     for child in db.scalars(since):
         child.book_id = home
+    series_row.take_back(db, *kept.get("given") or (None, {}))
     left = series_row.bring_back(db, kept["series"], comic.series_id).id if kept["series"] else None
     _write(comic, kept["file"] | {"series_id": left})
     if comic.book_id is not None and comic.file_role == ROLE_FORMAT:

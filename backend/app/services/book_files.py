@@ -270,14 +270,15 @@ def _carry_type(comic: Comic, book: Comic) -> bool:
     return True
 
 
-def _set_loose(db: Session, comic: Comic) -> None:
+def _set_loose(db: Session, comic: Comic) -> dict:
     comic.book_id = None
     comic.version_default = False  # 0.59: the default version of a book it no longer belongs to
     comic.file_role = loose_role(comic)
     comic.attachment_label = None
     comic.book_ref = None
-    if comic.library is not None:
-        assign_series(db, comic, comic.library)  # back in the lists as a book (or a loose attachment) of its own
+    if comic.library is None:
+        return {}
+    return assign_series(db, comic, comic.library)  # back in the lists as a book (or a loose attachment) of its own
 
 
 def link(db: Session, comic: Comic, book: Comic, role: str, label: str | None = None, *, sidecar: bool = True) -> None:
@@ -311,16 +312,18 @@ def link(db: Session, comic: Comic, book: Comic, role: str, label: str | None = 
         save_sidecar(db, c)
 
 
-def unlink(db: Session, comic: Comic, *, sidecar: bool = True) -> None:
-    """By hand: the file stands on its own again (a book, or a loose attachment)."""
+def unlink(db: Session, comic: Comic, *, sidecar: bool = True) -> dict:
+    """By hand: the file stands on its own again (a book, or a loose attachment). Returns what the series it went to got
+    from it (``library.assign_series``)."""
     if not comic.book_id:
-        return
+        return {}
     give_up(db, comic)
-    _set_loose(db, comic)
+    given = _set_loose(db, comic)
     lock(comic, LOCK)
     db.flush()
     if sidecar:
         save_sidecar(db, comic)
+    return given
 
 
 def set_label(db: Session, comic: Comic, label: str | None) -> None:

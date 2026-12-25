@@ -185,6 +185,16 @@ def test_a_file_becomes_a_book_of_its_own_and_goes_back(shelf):
         corrections.KINDS["book_apart"].undo(shelf.db, done)
 
 
+def test_the_series_a_file_went_to_loses_what_it_got_from_it(shelf):
+    second = shelf.put("Tide 02 - Low Water.epub", "Low Water", cycle="Tide", number="2")
+    main = shelf.put(f"{LAMP}.epub", "Night Lamp", cycle="Zorvo Saga", number="1")
+    file = shelf.put("Tide 03 - High Water.epub", "High Water", of=main, cycle="Tide", number="3", year=2014)
+    done = shelf.apply("book_apart", shelf.found("book_apart")[0])
+    assert file.series_id == second.series_id and second.series.year == 2014
+    shelf.undo("book_apart", done)
+    assert second.series.year is None
+
+
 # --- one book kept as two ---------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("a, b, reason", [
