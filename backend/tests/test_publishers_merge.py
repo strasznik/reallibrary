@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app import jobs
 from app.db import session_scope
 from app.models import Comic, Publisher, Series
-from app.services.library import assign_series, save_sidecar
+from app.services.library import assign_series, lock, save_sidecar
 from app.services.organizer import propose
 from app.services.publishers import canonical, merge
 from app.services.sidecar import sidecar_path
@@ -60,6 +60,46 @@ def test_merge_moves_files_renames_and_remembers(libs):  # noqa: F811
         assert canonical(db, "MERGEVEL comics") == "Mergevel"
         later = _comic(db, comics_root / "Mergevel" / "Later Saga" / "Later Saga 001.cbz", "Mergevel Comics")
         assert later.publisher_name == "Mergevel"  # a name ComicVine or ComicInfo gives later is merged too
+
+
+def test_an_edit_made_while_the_merge_runs_stays(libs):  # noqa: F811
+    root = libs / "Comics" / "Midwayer"
+    with session_scope() as db:
+        comics = [_comic(db, root / "Mid Saga" / f"Mid Saga 00{n}.cbz", "Midwayer") for n in range(1, 7)]
+        lock(comics[5], "publisher_name")  # the user's own word from before is what the merge is for
+        ids = [c.id for c in comics]
+
+    def meanwhile(i, total, name):
+        assert total == 6
+        if i == 1:
+            with session_scope() as other:
+                edited, kept, gone = (other.get(Comic, x) for x in ids[2:5])
+                edited.publisher_name = "Example Own Press"
+                lock(edited, "publisher_name")
+                lock(kept, "publisher_name")  # "Midwayer" it is, says the user now
+                other.delete(gone)
+
+    with session_scope() as db:
+        assert merge(db, "Endwayer", ["Midwayer"], progress=meanwhile)["comics"] == 3
+    with session_scope() as db:
+        rows = [db.get(Comic, x) for x in ids]
+        assert [c and (c.publisher_name, Path(c.path).parent.parent.name) for c in rows] == [
+            ("Endwayer", "Endwayer"), ("Endwayer", "Endwayer"), ("Example Own Press", "Midwayer"),
+            ("Midwayer", "Midwayer"), None, ("Endwayer", "Endwayer")]
+
+
+def test_a_comic_that_is_away_gets_the_name_only(libs):  # noqa: F811
+    with session_scope() as db:
+        c = _comic(db, libs / "Comics" / "Awaying" / "Away Saga" / "Away Saga 001.cbz", "Awaying")
+        c.missing = True
+        cid, path = c.id, Path(c.path)
+        side = sidecar_path(path).read_bytes()
+    with session_scope() as db:
+        assert merge(db, "Homing", ["Awaying"]) == {"comics": 1, "moved": 0, "failed": 0, "publishers_removed": 1}
+    with session_scope() as db:
+        c = db.get(Comic, cid)
+        assert (c.publisher_name, Path(c.path)) == ("Homing", path) and path.exists()
+        assert sidecar_path(path).read_bytes() == side
 
 
 def test_a_second_merge_carries_older_aliases(libs):  # noqa: F811
