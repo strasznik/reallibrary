@@ -160,12 +160,15 @@ CARD_COLS = (Comic.id, Comic.series_id, Comic.library_id, Comic.number, Comic.nu
              Comic.volume, Comic.year, Comic.month, Comic.format, Comic.cover_page, Comic.file_mtime, Comic.added_at,
              Comic.language, Comic.file_name, Comic.creators_json, Comic.cv_volume_id, Comic.cover_source,
              Comic.special, Comic.locked_fields_json)  # a locked volume year is part of an issue's numbering (common.run_of)
+# what the map of a series' numbers reads besides (``coverage.series_coverage`` of the Home shelf "finish")
+COVERAGE_COLS = (Comic.title, Comic.collected_status, Comic.collected_json)
 
 
 class _CardComic:
-    """A comic as the series card reads it (``CARD_COLS`` plus its library, shared per library)."""
+    """A comic as the series card reads it (``CARD_COLS`` plus its library, shared per library; ``COVERAGE_COLS`` where
+    asked for)."""
 
-    __slots__ = tuple(c.key for c in CARD_COLS) + ("library",)
+    __slots__ = tuple(c.key for c in (*CARD_COLS, *COVERAGE_COLS)) + ("library",)
 
     def __init__(self, row, library) -> None:
         for name, value in zip(self.__slots__, row):
@@ -173,14 +176,15 @@ class _CardComic:
         self.library = library
 
 
-def _series_card_comics(db: Session, series_ids: list[int], tag: str | None = None,
-                        language: str | None = None) -> dict[int, list[_CardComic]]:
-    """``_series_comics`` for the series cards: the same comics, ``CARD_COLS`` only, as plain rows."""
+def _series_card_comics(db: Session, series_ids: list[int], tag: str | None = None, language: str | None = None,
+                        extra: tuple = ()) -> dict[int, list[_CardComic]]:
+    """``_series_comics`` for the series cards: the same comics, ``CARD_COLS`` (and ``extra``: ``COVERAGE_COLS``) only, as
+    plain rows."""
     by_series: dict[int, list[_CardComic]] = defaultdict(list)
     libraries: dict[int, Library | None] = {}
     for chunk in range(0, len(series_ids), 900):
         ids = series_ids[chunk: chunk + 900]
-        rows = _visible(select(*CARD_COLS).where(Comic.series_id.in_(ids)))
+        rows = _visible(select(*CARD_COLS, *extra).where(Comic.series_id.in_(ids)))
         for row in db.execute(browse_filter.narrowed(rows, tag, language)):
             lib_id = row.library_id
             if lib_id not in libraries:
@@ -817,7 +821,7 @@ def home(db: Session = Depends(get_db), user: User = Depends(current_user)):
     """The Home shelves, kept between requests until something they read changes (``services/home_cache.py``)."""
     from ..services import home_cache
 
-    return home_cache.get(db, user.id, lambda session: build_home(session, user))
+    return home_cache.get(db, user, lambda session: build_home(session, user))
 
 
 def build_home(db: Session, user: User) -> dict:
@@ -877,23 +881,36 @@ def build_home(db: Session, user: User) -> dict:
 
 def finish_shelf(db: Session, user: User, limit: int = 20) -> list[dict]:
     """Series worth finishing: complete runs with something unread, runs with exactly one
-    gap, and runs that ComicVine says have ended but still have gaps. Database only."""
+    gap, and runs that ComicVine says have ended but still have gaps. Database only. The items are read as plain rows, some
+    series at a time: every item of a large library at once took hundreds of MB."""
     dump_ids = hidden_library_ids()  # the Dump and libraries switched off
-    series_list = list(db.scalars(select(Series).where(Series.library_id.not_in(dump_ids))))
+    series_list = db.execute(select(Series.id, Series.library_id, Series.name, Series.key, Series.cv_issue_count,
+                                    Series.creative_json).where(Series.library_id.not_in(dump_ids)).order_by(Series.id)).all()
     if not series_list:
         return []
-    by_series = _series_comics(db, [s.id for s in series_list], Comic.collected_json)  # coverage reads the ranges
-    picked: list[tuple[Series, str, list[str]]] = []
+    kinds = dict(db.execute(select(Library.id, Library.kind)).all())
     titles: dict[int, set[str]] = defaultdict(set)  # library -> the titles of its series (``coverage._belongs``)
     for s in series_list:
         titles[s.library_id].add(s.key.split("@", 1)[0])
-    for s in series_list:
+    # series with more than one file of any sort, from the index alone (of the table: a user's rules are in ``series_list``)
+    column = Comic.__table__.c.series_id
+    several = set(db.scalars(select(column).group_by(column).having(func.count() > 1)))
+    # (a creative run has a numbering per volume: not on this shelf)
+    series_list = [s for s in series_list if s.id in several and not s.creative_json]
+    finished = set(db.scalars(select(ReadProgress.comic_id).where(ReadProgress.user_id == user.id,
+                                                                  ReadProgress.completed.is_(True))))
+    order = {"complete": 0, "one_gap": 1, "ended": 2}
+    picked: dict[int, tuple[int, str, str, list[str]]] = {}  # series -> its place on the shelf, status, missing numbers
+    for n, s in enumerate(series_list):
+        if n % 300 == 0:
+            by_series = _series_card_comics(db, [x.id for x in series_list[n: n + 300]], extra=COVERAGE_COLS)
+        listed = by_series.get(s.id, [])
         # 0.48: specials stay out of the numbering here too (an Annual #2 fills no gap of issue #2)
-        comics = [c for c in by_series.get(s.id, []) if not c.special]
-        if len(comics) < 2 or s.creative_json:  # (a creative run has a numbering per volume: not on this shelf)
+        comics = [c for c in listed if not c.special]
+        if len(comics) < 2:
             continue
-        cover = series_coverage(s.name, comics, overlaps=False,
-                                magazine=s.library is not None and s.library.kind == KIND_MAGAZINE,
+        kind = kinds.get(s.library_id)
+        cover = series_coverage(s.name, comics, overlaps=False, magazine=kind == KIND_MAGAZINE,
                                 others=titles[s.library_id])
         numbers = cover["numbers"]
         if len(numbers) < 2:
@@ -904,31 +921,25 @@ def finish_shelf(db: Session, user: User, limit: int = 20) -> list[dict]:
         except (TypeError, ValueError):  # a magazine whose numbers start again every year; nothing from #1 on
             continue
         # ComicVine counts the volumes of a manga, this map its chapters: nothing to compare
-        total = s.cv_issue_count if s.library is None or s.library.kind != KIND_MANGA else None
+        total = s.cv_issue_count if kind != KIND_MANGA else None
         if not missing:
             if total and first == 1 and last >= total:
                 status = "complete"
             else:
                 continue  # no gaps, but ComicVine does not say the run is over (or is unknown)
+            if all(c.id in finished for c in listed):
+                continue  # a complete run that is already read is not "to finish"
         elif cover["stats"]["missing"] == 1 and len(numbers) >= 3:
             status = "one_gap"
         elif total and last >= total:
             status = "ended"
         else:
             continue
-        picked.append((s, status, missing))
-    if not picked:
-        return []
-    payload = {p["id"]: p for p in _series_payload(db, user, [s for s, _status, _missing in picked], by_series)}
-    order = {"complete": 0, "one_gap": 1, "ended": 2}
-    out = []
-    for s, status, missing in picked:
-        item = payload.get(s.id)
-        if item is None or (status == "complete" and item["read_count"] >= item["count"]):
-            continue  # a complete run that is already read is not "to finish"
-        out.append(item | {"status": status, "missing": missing})
-    out.sort(key=lambda i: (order[i["status"]], i["name"].lower()))
-    return out[:limit]
+        picked[s.id] = (order[status], s.name.lower(), status, missing)
+    shown = sorted(picked, key=lambda i: picked[i][:2])[:limit]
+    rows = {s.id: s for s in db.scalars(select(Series).where(Series.id.in_(shown)))}
+    cards = {card["id"]: card for card in _series_payload(db, user, [rows[i] for i in shown])}
+    return [cards[i] | {"status": picked[i][2], "missing": picked[i][3]} for i in shown]
 
 
 def because_you_read(db: Session, user: User, limit: int = 12) -> dict:

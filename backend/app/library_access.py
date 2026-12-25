@@ -4,15 +4,29 @@ from sqlalchemy.orm import Session, with_loader_criteria
 
 from . import models as m
 
+_RULES = ("library_scope", "library_ids")  # Session.info of a user limited to some libraries: the rules, the libraries
+
 
 def bind_user(db: Session, user: m.User) -> m.User:
-    db.info.pop("library_scope", None)
+    for key in _RULES:
+        db.info.pop(key, None)
     if user.is_admin or not user.limited_libraries:
         return user
     ids = tuple(db.scalars(select(m.LibraryGrant.library_id).join(m.Library).where(
         m.LibraryGrant.user_id == user.id, m.Library.enabled.is_(True), m.Library.is_dump.is_(False))))
-    db.info["library_scope"] = _criteria(ids)
+    db.info["library_scope"], db.info["library_ids"] = _criteria(ids), tuple(sorted(ids))
     return user
+
+
+def open_libraries(db: Session) -> tuple[int, ...] | None:
+    """The libraries this session's rules leave open; None: no rules."""
+    return db.info.get("library_ids")
+
+
+def with_rules_of(db: Session, other: Session) -> Session:
+    """``other`` with the rules of ``db``: a second session for the same user."""
+    other.info.update({key: db.info[key] for key in _RULES if key in db.info})
+    return other
 
 
 def _criteria(ids):
