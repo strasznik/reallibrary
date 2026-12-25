@@ -135,6 +135,8 @@ export default function AdminPage() {
               {Object.entries(ADMIN_REDIRECTS).map(([from, to]) => (
                 <Route key={from} path={from} element={<OldAddress path={to.path} hash={to.hash} />} />
               ))}
+              {/* an address with a typing slip shows the overview, not an empty panel */}
+              <Route path="*" element={<Navigate to={adminHref("")} replace />} />
             </Routes>
           </Suspense>
         </div>

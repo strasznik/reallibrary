@@ -115,7 +115,7 @@ export default function TidySeriesNames() {
       <section className="panel" id="series-names">
         <div className="panel-title">{t("Tidy series names")}</div>
         <p className="muted small">
-          {t("One name for every series, whatever spelling its files had (“Marvel-Verse - Thor” and “Marvel-Verse: Thor”): your own names first, then Marvel and DC titles, ComicVine, then the best written spelling. A rename changes only the name shown; files and folders stay (Tidy up folders below moves them). Series you named or merged are never renamed, and merges are only proposed. The Dump takes these names by itself.")}
+          {t("One name for every series, whatever spelling its files had (“Marvel-Verse - Thor” and “Marvel-Verse: Thor”): your own names first, then Marvel and DC titles, ComicVine, then the best written spelling. A rename changes only the name shown; files and folders stay (Tidy up folders above moves them). Series you named or merged are never renamed, and merges are only proposed. The Dump takes these names by itself.")}
         </p>
         <div className="row gap-s wrap center-v">
           <button className="btn" onClick={load} disabled={busy}>

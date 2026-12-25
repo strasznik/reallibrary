@@ -1822,6 +1822,10 @@ input.wide {
   width: 160px !important;
   flex: none;
 }
+/* the path: wide enough to be read, the rest of the row goes to a second line */
+.lib-row > input.grow {
+  flex: 1 1 18rem;
+}
 .lib-row.lib-off > input:not(.switch),
 .lib-row.lib-off > select,
 .lib-row.lib-off > .lib-kind-icon {
