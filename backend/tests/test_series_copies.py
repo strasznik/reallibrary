@@ -30,8 +30,8 @@ def flip(cover: str, bits: int) -> str:
 def row(series: int | None, cover: str = COVER, pages: int = 24, **more) -> SimpleNamespace:
     return SimpleNamespace(**({"id": next(_ids), "series_id": series, "cover_hash": cover, "page_count": pages,
                                "format": "issue", "file_ext": ".cbz", "file_name": "x.cbz", "number_value": 1.0,
-                               "language": "en", "special": None, "text_chars": None, "title": None,
-                               "series_name": "Zz"} | more))
+                               "number_last": None, "language": "en", "special": None, "text_chars": None,
+                               "title": None, "series_name": "Zz"} | more))
 
 
 def found(*rows) -> list[list[int]]:

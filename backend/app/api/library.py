@@ -156,10 +156,10 @@ def _series_comics(db: Session, series_ids: list[int], *extra, tag: str | None =
 # what a series card reads of a comic (``_series_payload``, ``series_order``,
 # ``next_to_read``, ``cover_url``, ``new_since_finished``). ``GET /series`` loads these columns as plain rows instead
 # of ORM objects: the ORM load of every comic of a library was most of the answer in a large library
-CARD_COLS = (Comic.id, Comic.series_id, Comic.library_id, Comic.number, Comic.number_value, Comic.volume, Comic.year,
-             Comic.month, Comic.format, Comic.cover_page, Comic.file_mtime, Comic.added_at, Comic.language, Comic.file_name,
-             Comic.creators_json, Comic.cv_volume_id, Comic.cover_source, Comic.special,
-             Comic.locked_fields_json)  # a locked volume year is part of an issue's numbering (common.run_of)
+CARD_COLS = (Comic.id, Comic.series_id, Comic.library_id, Comic.number, Comic.number_value, Comic.number_last,
+             Comic.volume, Comic.year, Comic.month, Comic.format, Comic.cover_page, Comic.file_mtime, Comic.added_at,
+             Comic.language, Comic.file_name, Comic.creators_json, Comic.cv_volume_id, Comic.cover_source,
+             Comic.special, Comic.locked_fields_json)  # a locked volume year is part of an issue's numbering (common.run_of)
 
 
 class _CardComic:

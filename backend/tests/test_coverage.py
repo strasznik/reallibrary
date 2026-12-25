@@ -8,8 +8,8 @@ def comic(id, fmt, number=None, collected=None, language=None, cv=None):
     from app.services.filename_parser import number_value
 
     return SimpleNamespace(
-        id=id, format=fmt, number=number, number_value=number_value(number) if number else None, title=None,
-        collected_json=json.dumps(collected or []), collected_status="found" if collected else "na",
+        id=id, format=fmt, number=number, number_value=number_value(number) if number else None, number_last=None,
+        title=None, collected_json=json.dumps(collected or []), collected_status="found" if collected else "na",
         language=language, file_name=f"file-{id}.cbz", cv_volume_id=cv,
     )
 
