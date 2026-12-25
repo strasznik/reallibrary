@@ -104,10 +104,11 @@ def _ai_health(monkeypatch):
 @pytest.fixture(autouse=True)
 def _fresh_dump_cache():
     """0.34: tests that narrow the Dump list (monkeypatch) leave no grouping behind for the next test."""
-    from app.services import dump_cache, home_cache
+    from app.services import dump_cache, home_cache, unchanged
 
     dump_cache.invalidate("test start")
     home_cache.invalidate("test start")  # 0.36: nor a Home page
+    unchanged.forget()
     yield
     dump_cache.wait_idle()  # 0.41: a grouping pass in its thread ends with the test
     dump_cache.invalidate("test end")

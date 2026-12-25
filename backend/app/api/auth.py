@@ -51,12 +51,16 @@ def user_dict(u: User) -> dict:
 
 def _admin_pending(db: Session) -> tuple[int, int, list[dict]]:
     """(update tasks with work, proposals waiting for review, the update tasks) for the admin notices: proposals
-    counted once, the tasks too."""
-    from ..services import proposals, upgrades
+    counted once, the tasks too, and only when something was written since the last time (every page an admin opens
+    asks)."""
+    from ..services import proposals, unchanged, upgrades
 
-    counts = proposals.counts(db)
-    tasks = upgrades.report(db, counts)
-    return upgrades.pending(db, counts, tasks), sum(counts.values()), tasks
+    def count(db: Session) -> tuple[int, int, list[dict]]:
+        counts = proposals.counts(db)
+        tasks = upgrades.report(db, counts)
+        return upgrades.pending(db, counts, tasks), sum(counts.values()), tasks
+
+    return unchanged.answer(db, "admin notices", count)
 
 
 def notice_state(db: Session) -> dict:

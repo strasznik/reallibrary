@@ -35,7 +35,7 @@ import json
 import logging
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload, load_only
 
 from ..models import (
     FMT_ATTACHMENT,
@@ -125,12 +125,19 @@ def _alive(c: Comic | None) -> bool:
     return c is not None and not c.missing and not c.trashed
 
 
+def _is_file(c: Comic | None) -> bool:
+    return _alive(c) and c.format != FMT_ATTACHMENT and c.file_role != ROLE_ATTACHMENT
+
+
+def _other_files():
+    """The files of a role "format", present on disk."""
+    return select(Comic).where(Comic.file_role == ROLE_FORMAT, Comic.missing.is_(False), Comic.trashed.is_(False))
+
+
 def files_of(db: Session, book: Comic) -> list[Comic]:
     """The book's own row and its other formats (never attachments), the book first."""
-    rows = [book] + sorted(db.scalars(select(Comic).where(Comic.book_id == book.id, Comic.file_role == ROLE_FORMAT,
-                                                          Comic.missing.is_(False), Comic.trashed.is_(False))),
-                           key=lambda c: c.id)
-    return [c for c in rows if _alive(c) and c.format != FMT_ATTACHMENT and c.file_role != ROLE_ATTACHMENT]
+    rows = [book] + sorted(db.scalars(_other_files().where(Comic.book_id == book.id)), key=lambda c: c.id)
+    return [c for c in rows if _is_file(c)]
 
 
 def main_of(db: Session, comic: Comic) -> Comic:
@@ -319,16 +326,21 @@ def needs_measure(comic: Comic) -> bool:
 
 def pending_ids(db: Session) -> list[int]:
     """Files of a family with two or more versions whose label was not measured on the file as it is now. Database
-    only (books with other formats are few)."""
-    book_ids = sorted(set(db.scalars(select(Comic.book_id).where(Comic.book_id.is_not(None),
-                                                                 Comic.file_role == ROLE_FORMAT,
-                                                                 Comic.missing.is_(False), Comic.trashed.is_(False)))))
+    only, asked every five minutes: the files of all books at once, without the big columns (one left out here is read
+    from the row when it is asked for)."""
+    light = (load_only(Comic.book_id, Comic.file_role, Comic.format, Comic.file_ext, Comic.file_size, Comic.file_mtime,
+                       Comic.missing, Comic.trashed, Comic.quality_stamp),
+             lazyload(Comic.library), lazyload(Comic.tags))
+    others: dict[int, list[Comic]] = {}
+    for c in db.scalars(_other_files().where(Comic.book_id.is_not(None)).order_by(Comic.id).options(*light)):
+        others.setdefault(c.book_id, []).append(c)
+    book_ids = sorted(others)
     out: list[int] = []
     for n in range(0, len(book_ids), 500):
-        for book in db.scalars(select(Comic).where(Comic.id.in_(book_ids[n:n + 500]))):
+        for book in db.scalars(select(Comic).where(Comic.id.in_(book_ids[n:n + 500])).options(*light)):
             if not _alive(book):
                 continue
-            for versions in by_family(files_of(db, book)).values():
+            for versions in by_family([c for c in (book, *others[book.id]) if _is_file(c)]).values():
                 if len(versions) > 1:
                     out += [c.id for c in versions if needs_measure(c)]
     return sorted(out)

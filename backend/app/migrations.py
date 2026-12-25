@@ -4,6 +4,7 @@
 columns on existing tables are added here. Each step must be idempotent; ``run`` does them in one transaction.
 """
 
+import functools
 import json
 import logging
 import re
@@ -456,8 +457,9 @@ def _manga_format(conn) -> None:
     libraries and manga waiting in Dump (right to left) become "manga", unless the format was set by hand."""
     if not {row[1] for row in conn.execute(text("PRAGMA table_info(comics)"))}:
         return
-    fixed = conn.execute(text(
-        "UPDATE comics SET format = 'manga' WHERE format = 'tpb'"
+    fixed = conn.execute(text(  # the ids come from two indexes: a large library's TPBs are not read one by one
+        "UPDATE comics SET format = 'manga' WHERE id IN (SELECT id FROM comics WHERE format = 'tpb' INTERSECT"
+        " SELECT id FROM comics WHERE library_id IN (SELECT id FROM libraries WHERE kind = 'manga' OR is_dump = 1))"
         " AND COALESCE(locked_fields_json, '') NOT LIKE '%\"format\"%'"
         " AND (library_id IN (SELECT id FROM libraries WHERE kind = 'manga' AND is_dump = 0)"
         "      OR (reading_direction = 'rtl' AND library_id IN (SELECT id FROM libraries WHERE is_dump = 1)))"
@@ -666,15 +668,16 @@ def _tidy_series_names(conn) -> None:
     grouping stays the same), no comic changes series, no file moves, no sidecar is written (a rescan reading an old
     sidecar goes through the same events). Only rows that need it: cheap enough for every start, and a no-op after the
     first."""
-    from .models import tidy_name
+    from .models import LOOKED_AT_AT_START, tidy_name
 
     tables = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))}
     total = 0
     for table, column in NAME_COLUMNS:
         if table not in tables:
             continue
+        narrow = f" AND {LOOKED_AT_AT_START}" if table == "comics" else ""  # an index of these rows (models.py)
         rows = conn.execute(text(
-            f"SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL AND ({column} LIKE '%  %' "
+            f"SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL{narrow} AND ({column} LIKE '%  %' "
             f"OR {column} != TRIM({column}) OR {column} LIKE '%' || char(9) || '%' "
             f"OR {column} LIKE '%' || char(10) || '%' OR {column} LIKE '%' || char(13) || '%')")).all()
         for row_id, value in rows:
@@ -819,8 +822,7 @@ def _masterworks_keys(conn) -> None:
 
 
 def _keyed_anew(name: str) -> str:
-    """SQL: the name (a column) may have another ``series_key`` now: it holds a character outside printable ASCII, or
-    the signs of "C++" and "C#"."""
+    """SQL: the name (a column) may have another ``series_key`` now (``filename_parser.keyed_anew``)."""
     return f"({name} GLOB '*[^ -~]*' OR {name} LIKE '%++%' OR {name} LIKE '%#%')"
 
 
@@ -846,18 +848,20 @@ def _letter_keys(conn) -> None:
         from .services.stored_keys import bring_over
 
         moved += bring_over(conn, tables)
+    series_key = functools.cache(series_key)  # the items of a series share its name; for this pass only
     if {"organize_items", "comics"} <= tables:
-        named = "COALESCE(NULLIF(i.series, ''), c.series_name)"
-        for item_id, name, key in conn.execute(text(
-                f"SELECT i.id, {named}, i.series_key FROM organize_items i JOIN comics c ON c.id = i.comic_id"
-                f" WHERE {_keyed_anew(named)}")).all():
-            if key == ascii_key(name) and key != (new := series_key(name)):
+        rows = conn.execute(text(  # most proposals carry their name: only the others read their item
+            f"SELECT id, series, series_key FROM organize_items WHERE series <> '' AND {_keyed_anew('series')} UNION ALL"
+            " SELECT i.id, c.series_name, i.series_key FROM organize_items i JOIN comics c ON c.id = i.comic_id"
+            f" WHERE COALESCE(i.series, '') = '' AND {_keyed_anew('c.series_name')}")).all()
+        for item_id, name, key in rows:
+            if key != (new := series_key(name)) and key == ascii_key(name):
                 conn.execute(text("UPDATE organize_items SET series_key = :k WHERE id = :id"), {"k": new, "id": item_id})
                 moved += 1
     if "tag_suggestions" in tables:
         for row_id, name, key in conn.execute(text(
                 f"SELECT id, tag_name, tag_key FROM tag_suggestions WHERE {_keyed_anew('tag_name')}")).all():
-            if key == ascii_key(name) and key != (new := series_key(name)):
+            if key != (new := series_key(name)) and key == ascii_key(name):
                 moved += conn.execute(text(  # one suggestion of a tag per comic: a second one keeps its key
                     "UPDATE OR IGNORE tag_suggestions SET tag_key = :k WHERE id = :id"), {"k": new, "id": row_id}).rowcount
     if "dump_publisher_answers" in tables:
@@ -866,7 +870,7 @@ def _letter_keys(conn) -> None:
         for row_id, library_id, name, key, language in conn.execute(text(
                 "SELECT id, library_id, series, series_key, language FROM dump_publisher_answers"
                 f" WHERE {_keyed_anew('series')}")).all():
-            if key == ascii_key(name) and key != (new := series_key(name)):
+            if key != (new := series_key(name)) and key == ascii_key(name):
                 moved += conn.execute(text(
                     "UPDATE OR IGNORE dump_publisher_answers SET series_key = :k, fingerprint = :f WHERE id = :id"),
                     {"k": new, "f": fingerprint(library_id, new, language), "id": row_id}).rowcount
@@ -877,12 +881,18 @@ def _letter_keys(conn) -> None:
 
 
 def _series_letter_keys(conn, tables: set[str]) -> int:
-    from .services.filename_parser import ascii_key, series_key
+    from .models import LOOKED_AT_AT_START
+    from .services.filename_parser import ascii_key, keyed_anew, series_key
 
     rows = conn.execute(text("SELECT id, library_id, key, name, year FROM series ORDER BY id")).all()
     taken = {(library_id, key) for _id, library_id, key, _name, _year in rows}
+    # a series with none of these names in it, its own or its comics', has the key it had: nothing to work out
+    comics = {row[0] for row in conn.execute(text(f"SELECT series_id FROM comics WHERE {LOOKED_AT_AT_START}"))} \
+        if "comics" in tables else set()
     moved = 0
     for series_id, library_id, key, name, year in rows:
+        if series_id not in comics and not keyed_anew(name or ""):
+            continue
         base, at, suffix = (key or "").partition("@")
         if not base or base == series_key(name or ""):
             continue

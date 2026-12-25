@@ -964,6 +964,9 @@ See [Frontend map](architecture.md#frontend-map).
 
 - **Migrations:** `create_all` only creates missing tables. New columns on existing tables go into
   `app/migrations.py` (`ADD_COLUMNS`, append-only, idempotent); anything more complex needs a real migration step.
+  The server answers only after them, at every start. A repair of rows an older version may write again in between runs
+  at every start and finds them by an index instead of reading every comic (`ix_comics_start`, its condition is
+  `models.LOOKED_AT_AT_START`; a changed condition needs a new index name; `test_start_reads_little.py`).
 - **Ids come back:** tables use a plain INTEGER PRIMARY KEY (no AUTOINCREMENT), so SQLite reuses the highest freed id
   (an emptied trash starts at 1). An image address the browser caches must name its content, not only the id
   (`?v=cover_page-file_mtime`, `trash.cover_version`).
@@ -995,7 +998,8 @@ See [Frontend map](architecture.md#frontend-map).
   needs from the database before it returns; a generator that needs more opens its own short session
   (`test_downloads_db.py`).
 - **Caches that a raw SQL write bypasses:** `dump_cache` and `home_cache` are invalidated by ORM session events; a
-  write that bypasses the ORM must invalidate them.
+  write that bypasses the ORM must invalidate them. `services/unchanged.py` (the numbers of the admin pages) needs
+  nothing: it asks SQLite whether anybody committed.
 - **Non-admin users:** the Dump and switched-off libraries, their series and items answer 404
   (`common.open_library`, `common.readable_by_all`), and lists leave out names that exist only there; an item's detail
   and an error text have no path (`pages.shown_error`); `/jobs` is admin-only; `/api/docs` and `/api/openapi.json`

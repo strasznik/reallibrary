@@ -11,6 +11,7 @@ import Modal, { Confirm } from "../../components/Modal";
 import { useRun, useToast } from "../../components/Toast";
 import { CreatorFacts } from "../../components/TagGroups";
 import { inlineMarkdown } from "../../components/InlineMarkdown";
+import { askAgain, DOCK_KEY } from "../../dockJobs";
 import { getLang, t, useLang } from "../../i18n";
 import { CREATOR_LABELS, cx } from "../../util";
 import WebSources from "../../components/WebSources";
@@ -127,7 +128,11 @@ function UpdateTasks() {
   const [review, setReview] = useState<ProposalKind | null>(null);
   // kept here, so closing the review does not lose a text or a choice
   const [work, setWork] = useState<Record<ProposalKind, ReviewWork<ProposalDraft>>>({ creators: newWork(), description: newWork() });
-  const { data: tasks } = useQuery({ queryKey: ["upgrades"], queryFn: () => api.get<UpdateTask[]>("/admin/upgrades"), refetchInterval: 10_000 });
+  const { data: tasks } = useQuery({
+    queryKey: ["upgrades"],
+    queryFn: () => api.get<UpdateTask[]>("/admin/upgrades"),
+    refetchInterval: (q) => askAgain(qc.getQueryData(DOCK_KEY), ["apply_proposals", ...(q.state.data ?? []).map((x) => x.job)], 10_000),
+  });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["upgrades"] });
     qc.invalidateQueries({ queryKey: ["descriptions"] });
@@ -248,7 +253,7 @@ function DescriptionsPanel({ onReview }: { onReview: () => void }) {
   const { data } = useQuery({
     queryKey: ["descriptions", minWords],
     queryFn: () => api.get<DescriptionsReport>(`/admin/descriptions?min_words=${minWords}`),
-    refetchInterval: 15_000,
+    refetchInterval: () => askAgain(qc.getQueryData(DOCK_KEY), ["apply_proposals", "fill_descriptions"], 15_000),
   });
   if (!data) return null;
   const chosen = (["empty", "short"] as const).filter((k) => include[k]);

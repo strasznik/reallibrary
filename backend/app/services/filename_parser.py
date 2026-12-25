@@ -488,6 +488,15 @@ def ascii_key(name: str) -> str:
     return plain_key(_masterworks_key_form(DOCTOR_ALIAS.sub("doctor ", name)))
 
 
+_KEYED_ANEW = re.compile(r"[^ -~]|\+\+|#")
+
+
+def keyed_anew(name: str) -> bool:
+    """May ``series_key`` give the name another key than ``ascii_key``? Only a character outside printable ASCII and the
+    signs of "C++" and "C#" (``letter_signs``) can do that; the repairs of stored keys look at no other name."""
+    return _KEYED_ANEW.search(name) is not None
+
+
 # "C", "C++" and "C#" are three names: a sign joined to a letter that stands alone
 _LETTER_SIGN = re.compile(r"(?<![\w+#])([A-Za-z])(\+\+|#)(?![\w+#])")
 
