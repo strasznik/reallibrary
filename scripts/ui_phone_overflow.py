@@ -343,17 +343,20 @@ def book_search(page: Page, c: Ctx) -> None:
 
 def naming(page: Page, c: Ctx) -> None:
     mock_naming(page, c)
-    page.goto(FRONT + "/admin/libraries#naming")
-    settle(page)
-    for name in ("Pokaż propozycje",):
-        for i in range(page.get_by_role("button", name=name).count()):
-            page.get_by_role("button", name=name).nth(i).click()
+    for panel in ("authors-to-merge", "series-names"):  # each address opens its folded panel
+        page.goto(FRONT + "/admin/tools#" + panel)
+        settle(page)
+    show = page.get_by_role("button", name="Pokaż propozycje")
+    for i in range(show.count()):
+        show.nth(i).click()
+    page.get_by_role("button", name="Rozdziel", exact=True).first.wait_for()  # the made-up proposals are on the page
     page.wait_for_timeout(500)
 
 
 def naming_split(page: Page, c: Ctx) -> None:
     naming(page, c)
-    page.get_by_role("button", name="Rozdziel").first.click()
+    page.get_by_role("button", name="Rozdziel", exact=True).first.click()
+    page.get_by_role("dialog").wait_for()
     page.wait_for_timeout(300)
 
 
