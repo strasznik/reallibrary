@@ -13,6 +13,7 @@ import { bulkTrashToast, type BulkTrashResult } from "../trashToast";
 import BestVersion from "../components/BestVersion";
 import KeepBestDialog from "../components/KeepBestDialog";
 import SizeLabel from "../components/SizeLabel";
+import { bestTicked, smallerPicks } from "../duplicatePicks";
 
 const REASON: Record<DuplicateGroup["reason"], { title: string; hint: string }> = {
   identical: { title: "Identical files", hint: "Same content byte for byte — keeping one is safe." },
@@ -156,6 +157,9 @@ export default function DuplicatesPage() {
     const keep = g.best_id ?? g.members[0]?.id;
     return n + g.members.filter((m) => m.id !== keep && !m.protected).length;
   }, 0);
+  // "Select smaller files": the largest copy of each group stays, also where "Select all" ticks nothing (two series)
+  const smaller = smallerPicks(groups, choice);
+  const bestGoes = bestTicked(groups, choice);
   const [confirmBulk, setConfirmBulk] = useState(false);
   const [keepBest, setKeepBest] = useState(false); // 0.51: "Keep the best, trash the rest" over the shown groups
   const [skipped, setSkipped] = useState<{ comic_id: number; reason: string; name: string }[]>([]);
@@ -221,10 +225,21 @@ export default function DuplicatesPage() {
           <button className="btn btn-small" onClick={selectAll} disabled={busy}>
             <CheckCheck size={14} /> {t("Select all ({n})", { n: selectable })}
           </button>
+          <button
+            className="btn btn-small"
+            onClick={() => setChoice({ ...choice, ...smaller.picks })}
+            disabled={busy || !smaller.files}
+            title={t("Ticks every copy but the largest file of each group, also in groups of two series. Protected files, the copy marked “Best quality” and files of a clearly different length are left out.")}
+          >
+            <CheckCheck size={14} /> {t("Select smaller files ({n})", { n: smaller.files })}
+          </button>
           <button className="btn btn-small" onClick={clearChoice} disabled={busy || !pickedCount}>
             <X size={14} /> {t("Clear selection")}
           </button>
-          <span className="muted small">{t("Select all keeps the best copy of each group; groups you already ticked stay as they are.")}</span>
+          <span className="muted small">
+            {t("Select all keeps the best copy of each group; groups you already ticked stay as they are.")}
+            {smaller.left > 0 && <> {t("Groups to compare yourself (the smaller file has the better quality, or the lengths differ much): {n}.", { n: smaller.left })}</>}
+          </span>
           <div className="grow" />
           <button className="btn btn-small" onClick={() => setKeepBest(true)} disabled={busy}>
             <Sparkles size={14} /> {t("Keep the best, trash the rest")}
@@ -392,6 +407,11 @@ export default function DuplicatesPage() {
             {bytes(pickedSize)} · {t("{n} group(s)", { n: picks.length })}
           </span>
           <div className="grow" />
+          {bestGoes > 0 && (
+            <span className="warn-text small">
+              <AlertTriangle size={14} /> {t("Groups in which the ticked copy is the one marked “Best quality”: {n}", { n: bestGoes })}
+            </span>
+          )}
           {keepsNothing.length > 0 && (
             <span className="dup-warning small">
               <AlertTriangle size={14} /> {t("Groups with no copy left: {n}", { n: keepsNothing.length })}
@@ -414,6 +434,11 @@ export default function DuplicatesPage() {
               <p>{t("{n} file(s), {size} in total, from {g} group(s) go to the trash. You can restore them from the trash.", { n: pickedCount, size: bytes(pickedSize), g: picks.length })}</p>
               {pickedInPlace > 0 && (
                 <p className="strong">{t("{n} of them are in libraries that keep their files in place: they are only hidden in the app (restore them from the trash page), their files stay where they are.", { n: pickedInPlace })}</p>
+              )}
+              {bestGoes > 0 && (
+                <p className="warn-text">
+                  <AlertTriangle size={14} /> {t("Groups in which the ticked copy is the one marked “Best quality”: {n}", { n: bestGoes })}
+                </p>
               )}
               {keepsNothing.length > 0 && (
                 <div className="dup-warning">

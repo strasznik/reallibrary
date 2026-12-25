@@ -63,6 +63,15 @@ def test_what_makes_two_files_one_comic(a, b, copies):
     assert found(right, left) == found(left, right)
 
 
+def test_two_runs_with_the_same_numbers_are_no_copies():
+    """An old run and a new one of nearly the same name, both #1 to #14: a number and a length say nothing across
+    series, only the cover does."""
+    covers = [f"{random.Random(n).getrandbits(64):016x}" for n in range(28)]
+    old = [row(1, covers[n], 21, number_value=n + 1.0, year=1968) for n in range(14)]
+    new = [row(2, covers[14 + n], 22, number_value=n + 1.0, year=2015) for n in range(14)]
+    assert found(*old, *new) == []
+
+
 def test_one_series_plain_covers_and_known_pairs_stay_out():
     a, b = row(1), row(1)
     assert found(a, b) == [] and found(row(None), row(None)) == []  # the other rules' work

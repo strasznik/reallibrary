@@ -7,6 +7,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Features
+- Duplikaty: „Zaznacz mniejsze pliki” zaznacza w każdej grupie wszystko oprócz największego pliku, także w grupach „Jeden komiks w dwóch seriach?”, które „Zaznacz wszystkie” pomija. Pliki chronione nie są zaznaczane, tak samo mniejszy plik oznaczony „Najlepsza jakość” i pliki o wyraźnie innej długości: strona podaje liczbę takich grup, żeby można je było porównać. Gdy samodzielnie zaznaczysz egzemplarz „Najlepsza jakość”, mówią o tym strona i okno potwierdzenia.
+
 ## 1.18 (2026-12-25)
 
 ### Features

@@ -411,6 +411,13 @@ export const pl: Record<string, string> = {
   "Remove selected ({n})": "Usuń zaznaczone ({n})",
   "Select all keeps the best copy of each group; groups you already ticked stay as they are.":
     "„Zaznacz wszystkie” zostawia najlepszy egzemplarz w każdej grupie; grupy, w których już coś zaznaczono, zostają bez zmian.",
+  "Select smaller files ({n})": "Zaznacz mniejsze pliki ({n})",
+  "Ticks every copy but the largest file of each group, also in groups of two series. Protected files, the copy marked “Best quality” and files of a clearly different length are left out.":
+    "Zaznacza w każdej grupie wszystko oprócz największego pliku, także w grupach z dwóch serii. Pliki chronione, egzemplarz „Najlepsza jakość” i pliki o wyraźnie innej długości są pomijane.",
+  "Groups to compare yourself (the smaller file has the better quality, or the lengths differ much): {n}.":
+    "Grupy do samodzielnego porównania (mniejszy plik ma lepszą jakość albo długości wyraźnie się różnią): {n}.",
+  "Groups in which the ticked copy is the one marked “Best quality”: {n}":
+    "Grupy, w których zaznaczony jest egzemplarz „Najlepsza jakość”: {n}",
   "Skipped ({n})": "Pominięte ({n})",
   Protected: "Chroniony",
   "{n} file(s) selected": "Zaznaczone pliki: {n}",
