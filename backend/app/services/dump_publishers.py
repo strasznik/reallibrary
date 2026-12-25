@@ -2,9 +2,9 @@
 goes to "Unknown Publisher/<series>" on accept (often most Dump comics have none).
 
 After ``dump_analyze`` has made its proposals, the job ``dump_publishers`` (AI lane) takes the frames whose
-proposals still have no publisher, per target library, series key, language and run (``fingerprint``: the runs of one
-name often have different publishers, so an answer is never used for another run or another language; an answer given
-while the language was not known yet stays with the files it was given for):
+proposals still have no publisher, per target library, series key, language and run (``Frame``: the runs of one
+name often have different publishers, so an answer is never used for another run or another language; one given
+without the language or the run stays with the files it was given for, ``answer_for``):
 
 1. the free sources once more: the publisher of the library series the files join (``organizer.run_publisher``), the
    publisher of the ComicVine volume the files are linked to (from the ComicVine cache only, never an API call);
@@ -26,7 +26,7 @@ import json
 import logging
 from collections import Counter
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, contains_eager
 
 from ..models import (
@@ -75,7 +75,8 @@ def fingerprint(library_id: int | None, key: str, language: str | None, run_year
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
-Frame = tuple[str, str, int | None]  # series key, language, start year of the run
+Frame = tuple[int, str, str, int | None]  # target library, series key, language, start year of the run
+Files = list[tuple[OrganizeItem, Comic]]
 
 
 def frames_of(db: Session, pairs: list[tuple[OrganizeItem, Comic]]) -> dict[int, Frame]:
@@ -100,34 +101,42 @@ def frames_of(db: Session, pairs: list[tuple[OrganizeItem, Comic]]) -> dict[int,
             else:
                 year = target[1] if target is not None else None
             language = group[3] if len(group) > 3 else (comic.language or "").lower()
-            out[comic.id] = (_key_of(item, comic), language, year)
+            out[comic.id] = (item.library_id, _key_of(item, comic), language, year)
     return out
 
 
-def fingerprints(db: Session, pairs: list[tuple[OrganizeItem, Comic]]) -> dict[int, str]:
-    """Comic id -> the fingerprint of its frame (``frames_of``)."""
-    found = frames_of(db, pairs)
-    return {c.id: fingerprint(it.library_id, *found[c.id]) for it, c in pairs if c.id in found}
+def answer_for(rows: list[DumpPublisherAnswer], frame: Frame, comic: Comic) -> DumpPublisherAnswer | None:
+    """The one of the kept answers of a series that is for this file of ``frame``, or None: to be asked.
+
+    An answer that does not know the language, or the run of a frame that has one (as before answers were kept per run),
+    is only for the files that were there when it was given: a later file may be another edition. A name goes before
+    "not sure", the frame's own run before no run, the first answer before the later ones."""
+    library_id, key, language, year = frame
+
+    def meant(row: DumpPublisherAnswer) -> bool:
+        if (row.library_id, row.series_key, row.language) != (library_id, key, language[:16]) \
+                or row.run_year not in (year, None):
+            return False
+        return bool(row.language and row.run_year == year) or not comic.added_at or comic.added_at <= row.created_at
+
+    return min((r for r in rows if meant(r)), default=None,
+               key=lambda r: (not r.publisher, r.run_year != year, r.created_at))
 
 
 def remembered(db: Session, item: OrganizeItem, comic: Comic) -> DumpPublisherAnswer | None:
-    """The answer kept for this file's frame with a publisher (organizer.propose), or None. One given while the
-    language was unknown is only for the files that were there: a later file may be another edition."""
+    """The kept answer for this file (``answer_for``) when it names a publisher (organizer.propose), or None."""
     from .organizer import _key_of
 
     key = _key_of(item, comic)
     if not item.library_id or not key:
         return None
     with db.no_autoflush:
-        rows = {r.fingerprint: r for r in db.scalars(select(DumpPublisherAnswer).where(
+        rows = list(db.scalars(select(DumpPublisherAnswer).where(
             DumpPublisherAnswer.library_id == item.library_id, DumpPublisherAnswer.series_key == key,
-            DumpPublisherAnswer.publisher.is_not(None)))}
+            func.trim(DumpPublisherAnswer.publisher) != "")))
     if not rows:
         return None  # most files: no frame to work out
-    row = rows.get(fingerprints(db, [(item, comic)]).get(comic.id))
-    if row is None or not (row.publisher or "").strip():
-        return None
-    return row if row.language or not comic.added_at or comic.added_at <= row.created_at else None
+    return answer_for(rows, frames_of(db, [(item, comic)])[comic.id], comic)
 
 
 def is_ai(source: str | None) -> bool:
@@ -175,8 +184,8 @@ def _eligible(item: OrganizeItem, comic: Comic | None, trashing: set[int], waiti
             and comic.id not in trashing and comic.id not in waiting)
 
 
-def frames(db: Session) -> dict[str, list[tuple[OrganizeItem, Comic]]]:
-    """The Dump proposals with no publisher the user did not edit, going to Comics or Manga, by fingerprint.
+def frames(db: Session) -> dict[Frame, Files]:
+    """The Dump proposals with no publisher the user did not edit, going to Comics or Manga, by frame.
     Not the accepted ones, nor the ones waiting for the trash or for a user's stored edit."""
     from .dump_actions import pending_trash
 
@@ -191,22 +200,33 @@ def frames(db: Session) -> dict[str, list[tuple[OrganizeItem, Comic]]]:
                              OrganizeItem.library_id.in_(targets), Comic.library_id.in_(dump),
                              Comic.missing.is_(False), Comic.trashed.is_(False))
                       .order_by(OrganizeItem.id)).all()
-    out: dict[str, list[tuple[OrganizeItem, Comic]]] = {}
+    out: dict[Frame, Files] = {}
     open_ = [(item, comic) for item, comic in rows if _eligible(item, comic, trashing, waiting)]
-    prints = fingerprints(db, open_)
+    of = frames_of(db, open_)
     for item, comic in open_:
-        if comic.id in prints:
-            out.setdefault(prints[comic.id], []).append((item, comic))
+        if comic.id in of:
+            out.setdefault(of[comic.id], []).append((item, comic))
     return out
 
 
-def _answers(db: Session, prints) -> dict[str, DumpPublisherAnswer]:
-    prints = list(prints)
-    out: dict[str, DumpPublisherAnswer] = {}
-    for i in range(0, len(prints), 500):
-        for row in db.scalars(select(DumpPublisherAnswer).where(DumpPublisherAnswer.fingerprint.in_(prints[i:i + 500]))):
-            out[row.fingerprint] = row
-    return out
+def _answered(db: Session, found: dict[Frame, Files]) \
+        -> tuple[list[tuple[Frame, DumpPublisherAnswer, Files]], dict[Frame, Files]]:
+    """The files of these frames a kept answer is for (``answer_for``), by answer, and the others, still to be asked:
+    one frame can hold both."""
+    keys = sorted({key for _library, key, _language, _year in found})
+    rows: dict[str, list[DumpPublisherAnswer]] = {}
+    for i in range(0, len(keys), 500):
+        for row in db.scalars(select(DumpPublisherAnswer).where(DumpPublisherAnswer.series_key.in_(keys[i:i + 500]))):
+            rows.setdefault(row.series_key, []).append(row)
+    answered: dict[tuple[Frame, int], tuple[Frame, DumpPublisherAnswer, Files]] = {}
+    open_: dict[Frame, Files] = {}
+    for frame, members in found.items():
+        for item, comic in members:
+            row = answer_for(rows.get(frame[1], []), frame, comic)
+            files = open_.setdefault(frame, []) if row is None else \
+                answered.setdefault((frame, row.id), (frame, row, []))[2]
+            files.append((item, comic))
+    return list(answered.values()), open_
 
 
 def needs_work(db: Session) -> bool:
@@ -215,13 +235,14 @@ def needs_work(db: Session) -> bool:
     found = frames(db)
     if not found:
         return False
-    kept = _answers(db, found)
-    if any(p in kept and kept[p].publisher for p in found):
+    answered, open_ = _answered(db, found)
+    if any(row.publisher for _frame, row, _files in answered):
         return True
-    open_ = set(found) - set(db.scalars(ai_failures.resting(JOB)))
-    if any(p not in kept for p in open_):
+    resting = set(db.scalars(ai_failures.resting(JOB)))
+    if any(fingerprint(*frame) not in resting for frame in open_):
         return True
-    return any(p in kept and kept[p].unsure_reason for p in open_) and web_possible(db)
+    return any(row.unsure_reason and fingerprint(*frame) not in resting for frame, row, _files in answered) \
+        and web_possible(db)
 
 
 NO_WEB, NO_BUDGET = "no_web", "budget"  # DumpPublisherAnswer.unsure_reason
@@ -367,17 +388,21 @@ def clean(db: Session, data: dict, ids: set[int], known: list[str] | None = None
 
 # --- writing --------------------------------------------------------------------------------------------
 
-def remember(db: Session, print_: str, members: list[tuple[OrganizeItem, Comic]], publisher: str | None,
+def remember(db: Session, frame: Frame, members: Files, publisher: str | None,
              source: str, sources: list[dict] | None = None, *, web: bool = False,
              unsure_reason: str | None = None) -> None:
-    item, comic = members[0]
-    key, language, run_year = frames_of(db, members)[comic.id]
-    row = db.scalar(select(DumpPublisherAnswer).where(DumpPublisherAnswer.fingerprint == print_))
+    """Keeps a new answer. A name given while the language was unknown stays with its files: the answer for the files
+    that came later is another row (its fingerprint only has to be free, ``answer_for`` reads the other columns)."""
+    library_id, key, language, run_year = frame
+    print_ = fingerprint(*frame)
+    while (row := db.scalar(select(DumpPublisherAnswer).where(DumpPublisherAnswer.fingerprint == print_))) is not None \
+            and row.publisher and not language:
+        print_ = hashlib.sha256(print_.encode()).hexdigest()
     if row is None:
         row = DumpPublisherAnswer(fingerprint=print_)
         db.add(row)
-    row.library_id, row.series_key, row.run_year = item.library_id, key, run_year
-    row.language, row.series = language[:16], (item.series or "")[:255]
+    row.library_id, row.series_key, row.run_year = library_id, key, run_year
+    row.language, row.series = language[:16], (members[0][0].series or "")[:255]
     row.created_at = utcnow()
     row.publisher, row.source = publisher, source
     # 0.43: a web answer keeps its pages (an empty list: searched, nothing cited); null: no web search
@@ -385,7 +410,7 @@ def remember(db: Session, print_: str, members: list[tuple[OrganizeItem, Comic]]
     row.unsure_reason = unsure_reason if publisher is None else None
 
 
-def write(db: Session, print_: str, item_ids: list[int], publisher: str, source: str, web: bool = False) -> int:
+def write(db: Session, frame: Frame, item_ids: list[int], publisher: str, source: str, web: bool = False) -> int:
     """The publisher into the frame's proposals that still have none and that the user did not edit (re-read
     under DUMP_LOCK: an accept, an edit or the trash may have come meanwhile). Returns how many changed."""
     from .dump_actions import pending_trash
@@ -398,9 +423,9 @@ def write(db: Session, print_: str, item_ids: list[int], publisher: str, source:
     for item in items:
         db.refresh(item)
     open_ = [(item, item.comic) for item in items if _eligible(item, item.comic, trashing, waiting)]
-    prints = fingerprints(db, open_)
+    of = frames_of(db, open_)
     for item, comic in open_:
-        if prints.get(comic.id) != print_:
+        if of.get(comic.id) != frame:
             continue
         item.publisher = publisher
         target = db.get(Library, item.library_id) if item.library_id else None
@@ -414,12 +439,12 @@ def write(db: Session, print_: str, item_ids: list[int], publisher: str, source:
     return done
 
 
-def _write_frame(db: Session, print_: str, members: list[tuple[OrganizeItem, Comic]], publisher: str | None,
+def _write_frame(db: Session, frame: Frame, members: Files, publisher: str | None,
                  source: str, sources: list[dict] | None = None, *, web: bool = False,
-                 unsure_reason: str | None = None, manga: list[int]) -> int:
-    """Remembers the answer and writes it, in one short transaction under DUMP_LOCK (background work: a user's
-    action waiting for the lock goes first). ``manga`` collects the comics of a frame on its way to Comics whose
-    publisher publishes manga only: they are proposed again (``run``)."""
+                 unsure_reason: str | None = None, manga: list[int], kept: bool = False) -> int:
+    """Remembers the answer (not a ``kept`` one: it stays as it was given) and writes it, in one short transaction
+    under DUMP_LOCK (background work: a user's action waiting for the lock goes first). ``manga`` collects the comics
+    of a frame on its way to Comics whose publisher publishes manga only: they are proposed again (``run``)."""
     from .. import locks
     from .kind_evidence import manga_publisher
 
@@ -429,8 +454,9 @@ def _write_frame(db: Session, print_: str, members: list[tuple[OrganizeItem, Com
         manga.extend(comic.id for _, comic in members)
     db.commit()  # never wait for the lock with a write open
     with locks.background_hold():
-        remember(db, print_, members, publisher, source, sources, web=web, unsure_reason=unsure_reason)
-        done = write(db, print_, ids, publisher, source, web) if publisher else 0
+        if not kept:
+            remember(db, frame, members, publisher, source, sources, web=web, unsure_reason=unsure_reason)
+        done = write(db, frame, ids, publisher, source, web) if publisher else 0
         db.commit()
     return done
 
@@ -462,25 +488,23 @@ def _find(db: Session, ctx, manga: list[int]) -> str:
     if not available(db):
         return NOT_AVAILABLE
     off = turned_off(db, ctx, "auto_ai_publishers")
-    found = frames(db)
-    kept = _answers(db, found)
+    answered, found = _answered(db, frames(db))
     filled = from_free = from_kept = asked = unsure = failed = 0
     retry_unsearched = web_possible(db)  # 0.45: nulls given without a web search are asked once more
     # kept answers whose files do not have them yet (proposed before the answer, a lost write): no call
-    for print_, members in list(found.items()):
-        row = kept.get(print_)
-        if row is None or (row.publisher is None and row.unsure_reason and retry_unsearched):
-            continue
-        found.pop(print_)
+    for frame, row, members in answered:
         if row.publisher:
-            from_kept += _write_frame(db, print_, members, row.publisher, row.source, sources_of(row),
-                                      web=row.sources_json is not None, manga=manga)
+            from_kept += _write_frame(db, frame, members, row.publisher, row.source, web=row.sources_json is not None,
+                                      manga=manga, kept=True)
+        elif row.unsure_reason and retry_unsearched:
+            found.setdefault(frame, []).extend(members)
     # the free sources once more
     todo: list[str] = []
-    for print_, members in found.items():
-        free = free_publisher(db, members)
+    asking = {fingerprint(*frame): frame for frame in found}
+    for print_, frame in asking.items():
+        free = free_publisher(db, found[frame])
         if free:
-            from_free += _write_frame(db, print_, members, free[0], free[1], manga=manga)
+            from_free += _write_frame(db, frame, found[frame], free[0], free[1], manga=manga)
         else:
             todo.append(print_)
     db.commit()
@@ -508,8 +532,8 @@ def _find(db: Session, ctx, manga: list[int]) -> str:
             return f"{jobs.PAUSED_BACKGROUND if jobs.held_by_pause(ctx) else YIELDED}. {summary()}"
         if off():
             return f"{TURNED_OFF}. {summary()}"
-        ctx.update(progress=sum(map(len, parts[:n])), message=found[part[0]][0][0].series)
-        entries = [frame_context(i, found[p], kinds) for i, p in enumerate(part)]
+        ctx.update(progress=sum(map(len, parts[:n])), message=found[asking[part[0]]][0][0].series)
+        entries = [frame_context(i, found[asking[p]], kinds) for i, p in enumerate(part)]
         db.commit()  # reads only so far: nothing of this session stays open while the model thinks
         try:
             while True:
@@ -541,7 +565,7 @@ def _find(db: Session, ctx, manga: list[int]) -> str:
             publisher = answers.get(i)
             unsure += publisher is None
             searched = str(i) in from_web and publisher is not None
-            filled += _write_frame(db, print_, found[print_], publisher, source,
+            filled += _write_frame(db, asking[print_], found[asking[print_]], publisher, source,
                                    entry_sources(data, i, web.get("sources") or []) if searched else None,
                                    web=searched,
                                    unsure_reason=no_web if publisher is None else None, manga=manga)

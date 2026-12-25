@@ -36,7 +36,7 @@ def last_value(comic) -> float | None:
     """The last number of a file that holds a range, None for every other file."""
     from .filename_parser import number_value
 
-    first, last = comic.number_value, number_value(getattr(comic, "number_last", None))
+    first, last = comic.number_value, number_value(comic.number_last)
     return last if first is not None and last is not None and last > first else None
 
 

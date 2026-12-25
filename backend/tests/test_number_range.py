@@ -297,6 +297,25 @@ def test_the_list_of_a_series_carries_the_range(libs):  # noqa: F811
         assert json.loads(ten.locked_fields_json or "[]") == []
 
 
+def test_the_card_and_the_page_of_a_series_offer_the_same_next_file(libs):  # noqa: F811
+    """Volume 1 is read in English; volumes 1 to 3 in one Polish file are another book, not its translation."""
+    from app.api.library import _list_series, get_series
+    from app.models import ReadProgress, User
+
+    with session_scope() as db:
+        one, three = (scan(db, libs, f"Rngcard Fox {name}.cbz", 40) for name in ("v01", "v01-03"))
+        one.language, three.language, three.format = "en", "pl", one.format
+        three.series_id = one.series_id
+        user = User(username="rngcard-reader", password_hash="x")
+        db.add(user)
+        db.flush()
+        db.add(ReadProgress(user_id=user.id, comic_id=one.id, page=39, completed=True))
+        db.flush()
+        card = next(s for s in _list_series(db, user, library_id=one.library_id) if s["id"] == one.series_id)
+        assert card["next_comic_id"] == get_series(one.series_id, db, user)["next_comic_id"] == three.id
+        db.rollback()
+
+
 def test_gaps_are_stretches():
     assert number_range.gaps({1, 2, 6}) == [(3, 5)]
     assert number_range.gaps({4, 6}, 1) == [(1, 3), (5, 5)]

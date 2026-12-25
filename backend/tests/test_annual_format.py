@@ -64,10 +64,10 @@ def test_an_annual_is_no_special_when_dropped_onto_a_series():
 
 
 def _c(id, fmt, number, year=2000, cv=None):
-    return SimpleNamespace(id=id, format=fmt, number=str(number), number_value=float(number), year=year, title=None,
-                           collected_json="[]", collected_status="na", language=None, file_name=f"f{id}.cbz",
-                           cv_volume_id=cv, volume=None, locked_fields_json="[]", library=None, missing=False,
-                           special=False)
+    return SimpleNamespace(id=id, format=fmt, number=str(number), number_value=float(number), number_last=None,
+                           year=year, title=None, collected_json="[]", collected_status="na", language=None,
+                           file_name=f"f{id}.cbz", cv_volume_id=cv, volume=None, locked_fields_json="[]",
+                           library=None, missing=False, special=False)
 
 
 def _series(name):

@@ -187,7 +187,10 @@ def mock_jobs(page: Page, paused: bool) -> None:
     ]
     pause = {"paused": paused, "until": iso(now + timedelta(minutes=47)) if paused else None,
              "seconds_left": 47 * 60 if paused else 0, "server_now": iso(now), "default_minutes": 60, "max_minutes": 240}
-    page.route("**/api/jobs/active", lambda r: fulfill_json(r, jobs))
+    running, waiting = ([j for j in jobs if j["status"] == status] for status in ("running", "queued"))
+    dock = {"now": int(now.timestamp() * 1000), "running": running, "waiting": waiting, "waiting_count": len(waiting),
+            "ended": [], "finished": []}
+    page.route("**/api/jobs/dock?*", lambda r: fulfill_json(r, dock))
     page.route("**/api/jobs/pause", lambda r: fulfill_json(r, pause) if r.request.method == "GET" else r.abort())
 
 
@@ -469,9 +472,9 @@ def library_selecting(page: Page, c: Ctx) -> None:
 
 def diagnostics(page: Page, c: Ctx) -> None:
     long = "Amazing_Paper_Knight_Archives_Hardcover_Collection_Volume_020_(2018)_(Digital)_(Sample-Scans)"
-    page.route("**/api/admin/missing", lambda r: fulfill_json(r, [
+    page.route("**/api/admin/missing", lambda r: fulfill_json(r, {"total": 1, "items": [
         {"id": 99001, "path": f"/library/Comics/Example Press/{long}/{long}.cbz", "library": "Comics",
-         "missing_since": iso(datetime.now(UTC) - timedelta(days=1))}]))
+         "missing_since": iso(datetime.now(UTC) - timedelta(days=1))}]}))
     page.goto(FRONT + "/admin/diagnostics#missing")
     settle(page)
 

@@ -139,15 +139,15 @@ FAKE_JOBS = [{"id": 900000 + i, "type": "scan", "label": "Scanning libraries for
               "status": "running" if i == 0 else "queued", "failed_items": 0, "failed_examples": [], "retry_of": None,
               "attempt": 1, "retryable": False, "progress": 3, "total": 10, "message": None,
               "created_at": "2026-01-01T00:00:00Z", "started_at": None, "finished_at": None} for i in range(8)]
+FAKE_DOCK = {"now": 1767225600000, "running": FAKE_JOBS[:1], "waiting": FAKE_JOBS[1:6], "waiting_count": 7,
+             "ended": [], "finished": []}
 
 
 def check_jobs_dock(page, size_name: str, errors: list[str]) -> None:
     """Eight made-up running jobs (no job is started): the dock must not cover the book page's last button."""
     if not book:
         return
-    page.route("**/api/jobs/active", lambda route: route.fulfill(json=FAKE_JOBS))
-    # a made-up job leaving the list is looked up once: answer "done" (a 404 would be a console error)
-    page.route("**/api/jobs/9000*", lambda route: route.fulfill(json=FAKE_JOBS[0] | {"status": "done"}))
+    page.route("**/api/jobs/dock?*", lambda route: route.fulfill(json=FAKE_DOCK))
     page.goto(FRONT + f"/comic/{book['id']}", wait_until="networkidle")
     page.wait_for_selector(".jobs-dock", timeout=10000)
     page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
@@ -156,7 +156,7 @@ def check_jobs_dock(page, size_name: str, errors: list[str]) -> None:
     bad = page.evaluate(DOCK_OVERLAP_JS)
     if bad:
         errors.append(f"jobs dock over the book page's last button: {bad}")
-    page.unroute("**/api/jobs/active")
+    page.unroute("**/api/jobs/dock?*")
 
 
 # Text fields whose value does not fit and would have to be scrolled sideways (a long series name in an <input>);

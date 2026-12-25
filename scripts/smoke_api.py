@@ -147,7 +147,7 @@ check(Path(moved["path"]).exists() and moved["path"].startswith(manga_lib["path"
 check(Path(moved["path"] + ".comicvine.json").exists(), "sidecar did not follow the moved file")
 c.post("/api/jobs", json={"type": "scan"})
 wait_idle()
-check(not any(m["id"] == cid for m in c.get("/api/admin/missing").json()), "moved comic reported missing after a scan")
+check(not any(m["id"] == cid for m in c.get("/api/admin/missing").json()["items"]), "moved comic reported missing after a scan")
 back = c.patch(f"/api/comics/{cid}", json={"library_id": comics_lib["id"]}).json()
 check(back["path"] == detail["path"], f"move back landed at {back['path']}")
 
@@ -294,9 +294,12 @@ check(c.get("/api/admin/backups").json(), "backup was not created")
 
 print("### non-admin user")
 u2 = httpx.Client(base_url=B, headers={"X-Requested-With": "RealLibrary"})
+sign_up = c.get("/api/admin/settings").json()["allow_registration"]  # closed after the setup wizard
+c.put("/api/admin/settings", json={"allow_registration": True})
 reg = u2.post("/api/auth/register", json={"username": "smoke-reader", "password": "readerpass1"})
 if reg.status_code == 409:
     u2.post("/api/auth/login", json={"username": "smoke-reader", "password": "readerpass1"})
+c.put("/api/admin/settings", json={"allow_registration": sign_up})
 check(u2.get("/api/dump").status_code == 403, "non-admin can see the Dump")
 check(u2.patch(f"/api/comics/{cid}", json={"title": "x"}).status_code == 403, "non-admin can edit comics")
 check(u2.post(f"/api/comics/{cid}/progress", json={"page": 1}).status_code == 200, "non-admin cannot read")

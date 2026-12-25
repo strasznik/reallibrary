@@ -26,7 +26,7 @@ from tests.test_v0_50_run_check import ai  # noqa: F401 (fixture)
 
 def _c(file_name, number, year=None, *, volume=None, ai_year=False, fmt="issue", lang="en", cid=None):
     return SimpleNamespace(id=cid or hash(file_name) % 10**8, file_name=file_name, number_value=float(number),
-                           year=year, volume=volume, language=lang, format=fmt, special=False, book_id=None,
+                           number_last=None, year=year, volume=volume, language=lang, format=fmt, special=False, book_id=None,
                            missing=False, trashed=False, meta_source="ai:x" if ai_year else "filename")
 
 
