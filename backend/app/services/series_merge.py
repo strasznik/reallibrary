@@ -42,24 +42,22 @@ def base_key(key: str) -> str:
 def _author_hits(db: Session, series: Series, query: str, seen: set[int], limit: int) -> dict[int, str]:
     """0.46: series of the library one of whose comics names a writer or artist (the
     roles ``series_brief`` shows) matching ``query``: every word of the query starts a word of the name (folded like
-    the author page: case, diacritics, dots), so "Duggan" and "gerry dug" find "Gerry Duggan". One query: SQL
-    on the words prefilters ``creators_json``, the name decides in Python. series id -> the name that matched."""
-    from sqlalchemy import or_
-
-    from .authors import _prefilter, name_words
+    the author page: case, diacritics, dots), so "Duggan" and "gerry dug" find "Gerry Duggan". One query; the name
+    decides in Python. series id -> the name that matched."""
+    from .authors import holding, name_words
     from .library import ARTIST_ROLES, WRITER_ROLES, _creators
 
     words = name_words(query)
-    terms = _prefilter(query)
-    if not words or not terms:
+    if not words:
         return {}
+    holds = holding(words)
     hits: dict[int, str] = {}
     rows = db.execute(select(Comic.series_id, Comic.creators_json).where(
         Comic.series_id.is_not(None), Comic.series_id.not_in(seen), Comic.missing.is_(False),
-        Comic.trashed.is_(False), Comic.book_id.is_(None), Comic.creators_json.is_not(None), or_(*terms),
+        Comic.trashed.is_(False), Comic.book_id.is_(None), Comic.creators_json.is_not(None),
         Comic.series_id.in_(select(Series.id).where(Series.library_id == series.library_id))))
     for sid, text in rows:
-        if sid in hits:
+        if sid in hits or not holds(text):
             continue
         creators = _creators(text)
         for role in WRITER_ROLES + ARTIST_ROLES:

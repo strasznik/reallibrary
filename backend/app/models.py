@@ -14,6 +14,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy import event
 from sqlalchemy.orm import Mapped, Session, defer, lazyload, load_only, mapped_column, relationship
@@ -299,6 +300,9 @@ class Tag(Base):
 
 class Comic(Base):
     __tablename__ = "comics"
+    # services/authors.py looks through the people of every item: here it reads their names without the rows
+    __table_args__ = (Index("ix_comics_people", "book_id", "missing", "library_id", "creators_json",
+                            sqlite_where=text("creators_json <> '{}'")),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     path: Mapped[str] = mapped_column(String(1024), unique=True)
