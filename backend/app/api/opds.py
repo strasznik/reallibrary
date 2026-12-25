@@ -19,13 +19,13 @@ from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, exists, func, or_, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, lazyload, selectinload
 
 from ..config import APP_NAME
 from ..library_access import bind_user
 from ..db import get_db
 from ..models import (FMT_ATTACHMENT, KEY_SCOPE_OPDS, ROLE_ATTACHMENT, ROLE_FORMAT, VOLUME_FORMATS, ApiKey, Comic, Library,
-                      ReadProgress, Series, User, utcnow)
+                      list_load, ReadProgress, Series, series_page_load, User, utcnow)
 from ..security import accounts, current_user, current_user_optional, name_key
 from ..services import images, pages
 from ..services.archive import ArchiveError
@@ -227,8 +227,8 @@ def _formats_of(db: Session, books: list[Comic]) -> dict[int, list[Comic]]:
     out: dict[int, list[Comic]] = {}
     if not ids:
         return out
-    rows = db.scalars(select(Comic).where(Comic.book_id.in_(ids), Comic.file_role == ROLE_FORMAT,
-                                          Comic.missing.is_(False), Comic.trashed.is_(False)))
+    rows = db.scalars(select(Comic).options(*series_page_load(), lazyload(Comic.tags)).where(
+        Comic.book_id.in_(ids), Comic.file_role == ROLE_FORMAT, Comic.missing.is_(False), Comic.trashed.is_(False)))
     for f in sorted(rows, key=lambda f: f.file_name.casefold()):
         out.setdefault(f.book_id, []).append(f)
     return out
@@ -319,6 +319,12 @@ def _writers(c: Comic) -> list[str]:
     return (creators.get("writer") or creators.get("author") or [])[:3]
 
 
+def _entries(exts: set[str] | None):
+    """The visible items of a feed (``_visible``), each with what its entry shows: the series in one query, not one per
+    entry, and no page lists or tags."""
+    return _visible(select(Comic).options(*series_page_load(), lazyload(Comic.tags), selectinload(Comic.series)), exts)
+
+
 def _visible(q, exts: set[str] | None = None):
     from ..services.library import hidden_library_ids
 
@@ -396,7 +402,7 @@ def reading(request: Request, key: str | None = None, db: Session = Depends(get_
             user: User = Depends(opds_user)):
     exts = _exts(request)
     rows = db.execute(
-        _visible(select(Comic), exts).add_columns(ReadProgress)
+        _entries(exts).add_columns(ReadProgress)
         .join(ReadProgress, and_(ReadProgress.comic_id == Comic.id, ReadProgress.user_id == user.id))
         .where(ReadProgress.completed.is_(False), ReadProgress.page > 0)
         .order_by(ReadProgress.updated_at.desc()).limit(50)
@@ -410,7 +416,7 @@ def reading(request: Request, key: str | None = None, db: Session = Depends(get_
 def recent(request: Request, key: str | None = None, page: int = 0, db: Session = Depends(get_db),
            user: User = Depends(opds_user)):
     exts = _exts(request)
-    comics = list(db.scalars(_visible(select(Comic), exts).order_by(Comic.added_at.desc())
+    comics = list(db.scalars(_entries(exts).order_by(Comic.added_at.desc())
                              .offset(page * PAGE_SIZE).limit(PAGE_SIZE + 1)))
     b = base(key)
     nxt = f"{b}/recent?page={page + 1}" if len(comics) > PAGE_SIZE else None
@@ -430,20 +436,21 @@ def library_feed(request: Request, library_id: PathId, key: str | None = None, p
     if exts:  # only series with a book this reader opens
         q = q.where(Series.id.in_(_visible(select(Comic.series_id), exts).where(Comic.series_id.is_not(None))))
     series = list(db.scalars(q.order_by(by_name(Series.name, ignores_articles(db)), Series.id)
-                             .offset(page * PAGE_SIZE).limit(PAGE_SIZE + 1)))
+                             .options(selectinload(Series.publisher)).offset(page * PAGE_SIZE).limit(PAGE_SIZE + 1)))
+    counts = dict(db.execute(_visible(select(Comic.series_id, func.count(Comic.id)), exts).where(
+        Comic.series_id.in_([s.id for s in series])).group_by(Comic.series_id)).all())
     entries = []
     for s in series[:PAGE_SIZE]:
-        first = db.scalar(_visible(select(Comic), exts).where(Comic.series_id == s.id).order_by(Comic.number_value).limit(1))
-        if s.cover_comic_id:  # 0.76: the series cover chosen by hand, while it is an entry this reader sees here
-            first = db.scalar(_visible(select(Comic), exts).where(Comic.series_id == s.id,
-                                                                  Comic.id == s.cover_comic_id)) or first
-        count = db.scalar(_visible(select(func.count(Comic.id)), exts).where(Comic.series_id == s.id))
-        if not count:
+        if not counts.get(s.id):
             continue
+        shown = _visible(select(Comic).options(*list_load()), exts).where(Comic.series_id == s.id)
+        first = db.scalar(shown.order_by(Comic.number_value).limit(1))
+        if s.cover_comic_id:  # 0.76: the series cover chosen by hand, while it is an entry this reader sees here
+            first = db.scalar(shown.where(Comic.id == s.cover_comic_id)) or first
         publisher = s.publisher.name if s.publisher else ""
         entries.append(_nav_entry(
             f"urn:reallibrary:series:{s.id}", s.name, f"{b}/series/{s.id}",
-            " · ".join(x for x in (publisher, str(s.year or ""), f"{count} items") if x), ACQ,
+            " · ".join(x for x in (publisher, str(s.year or ""), f"{counts[s.id]} items") if x), ACQ,
             thumb=f"{b}/comics/{first.id}/thumb.jpg?v={_cover_v(first)}" if first else None,
         ))
     nxt = f"{b}/libraries/{lib.id}?page={page + 1}" if len(series) > PAGE_SIZE else None
@@ -458,7 +465,7 @@ def series_feed(request: Request, series_id: PathId, key: str | None = None, db:
     s = db.get(Series, series_id)
     if s is None or not open_library(s.library):
         raise HTTPException(404, "Series not found")
-    comics = series_order(list(db.scalars(_visible(select(Comic), exts).where(Comic.series_id == s.id))))
+    comics = series_order(list(db.scalars(_entries(exts).where(Comic.series_id == s.id))))
     b = base(key)
     return _acq_feed(db, user, b, f"urn:reallibrary:series:{s.id}", s.name, f"{b}/series/{s.id}", comics, exts=exts)
 
@@ -470,7 +477,7 @@ def search(request: Request, q: str = "", key: str | None = None, db: Session = 
     from ..services import item_search
 
     found = item_search.find(db, q, similar=True)
-    comics = item_search.best_first(db, _visible(select(Comic), exts).where(item_search.id_in(Comic.id, found.items)),
+    comics = item_search.best_first(db, _entries(exts).where(item_search.id_in(Comic.id, found.items)),
                                     Comic.id, found.items, 0, 100)
     b = base(key)
     title = f"Search: {q}" + (" (nothing matches exactly: similar items)" if found.similar and comics else "")

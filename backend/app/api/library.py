@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import Select, and_, func, or_, select
-from sqlalchemy.orm import Session, load_only
+from sqlalchemy.orm import Session, load_only, selectinload
 
 from ..db import get_db
 from ..models import (
@@ -1075,6 +1075,7 @@ def _arc_groups(db: Session, tag_id: int | None = None) -> dict[int, tuple[Tag, 
         .join(comic_tags, comic_tags.c.tag_id == Tag.id)
         .join(Comic, Comic.id == comic_tags.c.comic_id)
         .where(Tag.kind == "arc", Comic.missing.is_(False), Comic.library_id.not_in(dump_ids))
+        .options(*list_load(), selectinload(Comic.series))
     )
     if tag_id is not None:
         q = q.where(Tag.id == tag_id)
@@ -2123,20 +2124,18 @@ def tag_suggestions(db: Session = Depends(get_db), user: User = Depends(current_
     if not user.is_admin:
         return []
     groups: dict[str, dict] = {}
-    from sqlalchemy.orm import selectinload
-
-    # 0.36: the comics and their series in two queries (was one query per suggestion, polled every minute)
-    rows = db.scalars(select(TagSuggestion).where(TagSuggestion.status == "pending")
-                      .options(selectinload(TagSuggestion.comic).options(*list_load(), selectinload(Comic.series)))
-                      .order_by(TagSuggestion.tag_name))
-    for sug in rows:
-        c = sug.comic
-        if c is None or c.missing:
-            continue
-        g = groups.setdefault(sug.tag_key, {"key": sug.tag_key, "name": sug.tag_name, "kind": sug.tag_kind,
-                                            "comics": []})
-        g["comics"].append({"id": c.id, "series_name": c.series.name if c.series else c.series_name,
-                            "number": c.number, "title": c.title, "cover_url": cover_url(c), "found_in": sug.source})
+    # rows, not items: the page asks again every minute, and a large library has very many suggestions
+    rows = db.execute(
+        select(TagSuggestion.tag_key, TagSuggestion.tag_name, TagSuggestion.tag_kind, TagSuggestion.source,
+               func.coalesce(Series.name, Comic.series_name).label("series"), Comic.id, Comic.number, Comic.title,
+               Comic.cover_page, Comic.file_mtime, Comic.cover_source)
+        .join(Comic, Comic.id == TagSuggestion.comic_id).outerjoin(Series, Series.id == Comic.series_id)
+        .where(TagSuggestion.status == "pending", Comic.missing.is_(False))
+        .order_by(TagSuggestion.tag_name, TagSuggestion.id).execution_options(yield_per=1000))
+    for r in rows:
+        g = groups.setdefault(r.tag_key, {"key": r.tag_key, "name": r.tag_name, "kind": r.tag_kind, "comics": []})
+        g["comics"].append({"id": r.id, "series_name": r.series, "number": r.number, "title": r.title,
+                            "cover_url": cover_url(r), "found_in": r.source})
     return sorted(groups.values(), key=lambda g: (-len(g["comics"]), g["name"].lower()))
 
 

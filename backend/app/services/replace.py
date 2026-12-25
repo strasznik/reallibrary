@@ -30,7 +30,7 @@ from .archive import COMIC_EXTS, ArchiveError, PdfContainer, open_container
 from .audiobooks import Move, recover_moves
 from .books import ATTACHMENT_EXTS, BOOK_ARCHIVE_EXTS, BOOK_EXTS, BookError, BookInfo, file_ext, file_stem, placeholder_cover, read_book
 from .filename_parser import number_value, series_key
-from .formats import own_format
+from .formats import NAME_DECIDES, own_format
 from .magazines import numbers_start_again
 from .number_range import last_value
 
@@ -496,7 +496,8 @@ class _Twin(NamedTuple):
     run_year: int | None = None
     run_cv: int | None = None
     library_id: int | None = None
-    fmt: str | None = None  # 0.70: ``formats.own_format`` (a name saying "Omnibus" is an omnibus)
+    fmt: str | None = None  # as stored; 0.70: ``formats.own_format`` with the name (one saying "Omnibus" is an omnibus)
+    file_name: str | None = None  # kept only when it may say another format
     last: float | None = None  # a file with a range of numbers: its last one (services/number_range.py)
 
 
@@ -531,7 +532,7 @@ def _twin_query():
 def _twin(row) -> _Twin:
     cid, _number, fmt, language, special, name, year, series_id, run_year, run_cv, library_id, file_name, last = row
     return _Twin(cid, language, bool(special), series_key(name or ""), year, series_id, run_year, run_cv, library_id,
-                 own_format(fmt, file_name), number_value(last))
+                 fmt, file_name if fmt in NAME_DECIDES else None, number_value(last))
 
 
 def replacement_index(db: Session, cache_key=None) -> TwinIndex:
@@ -627,14 +628,14 @@ def replacement_check(db: Session, comic: Comic, index: dict | None = None, *, i
     for other in twins:
         if other.id == comic.id or (comic.language and other.language and comic.language != other.language):
             continue  # the same volume in another language is another book, not an upgrade
-        if other.fmt != fmt:
+        if other.key != key:
+            continue  # first: the format may have to be read from the name, and few twins are of this series
+        if own_format(other.fmt, other.file_name) != fmt:
             continue  # 0.70: an omnibus is another format, never a better version of a TPB (or the reverse)
         if other.last != last_value(comic):
             continue  # "c001-010" replaces neither chapter 1 nor "c001-005" (a file with the same range it may)
         if other.special:
             continue  # a special (Annual #1) is not the numbered issue a Dump file of that number replaces (0.29)
-        if other.key != key:
-            continue
         verdict = run_verdict(other, ev, runs.get((other.library_id, key), 1))
         if verdict == SAME and not (ev.year and other.year) and numbers_start_again(db, other.series_id):
             verdict = UNSURE  # "5" of a magazine that counts from 1 every year, and one of the two has no year

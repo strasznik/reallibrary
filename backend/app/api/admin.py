@@ -13,7 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, load_only, selectinload
+from sqlalchemy.orm import Session, selectinload
 
 from .. import jobs, maintenance_mode, settings_store, tls, watcher
 from .common import MAX_ID, DbId, IdList, PathId, cover_url, forget_dirs
@@ -22,7 +22,7 @@ from ..db import get_db
 from ..env_values import public_ports
 from ..models import (CHANGE_DETECTION, FMT_MANGA, FMT_TPB, KIND_AUDIOBOOK, KIND_BOOK, KIND_COMIC, KIND_MANGA,
                       LIBRARY_IN_PLACE, LIBRARY_KINDS, LIBRARY_MANAGED, LIBRARY_MODES, Comic, Job,
-                      Library, LibraryGrant, Series, User)
+                      Library, LibraryGrant, list_load, Series, User)
 from ..security import (
     COOKIE_NAME,
     end_other_sessions,
@@ -891,7 +891,7 @@ def convertible(db: Session = Depends(get_db), user: User = Depends(require_admi
     """The files that can be converted to CBZ on request. Thousands of rows in a large library: the page asks
     ``/convertible/count`` first, and for the list when it is opened."""
     comics = db.scalars(_convertible(Comic).order_by(Comic.series_name, Comic.number_value)
-                        .options(selectinload(Comic.series).load_only(Series.name)))
+                        .options(*list_load(Comic.path), selectinload(Comic.series).load_only(Series.name)))
     return [
         {"id": c.id, "file_name": c.file_name, "ext": c.file_ext, "size": c.file_size, "path": c.path,
          "library": c.library.name, "series_name": c.series.name if c.series else c.series_name, "number": c.number,
@@ -1683,18 +1683,22 @@ def folder_usage(level: int = 1, db: Session = Depends(get_db), user: User = Dep
     level = max(0, min(level, 2))
     libraries = {lib.id: lib for lib in db.scalars(select(Library))}
     groups: dict[str, dict] = {}
+    of_folder: dict[tuple[int, str], dict] = {}  # a folder's files are in one group: its path is read once
     rows = db.execute(select(Comic.library_id, Comic.path, Comic.file_size).where(Comic.missing.is_(False)))
     for library_id, path, size in rows:
         lib = libraries.get(library_id)
         if lib is None:
             continue
-        try:
-            parts = Path(path).relative_to(lib.path).parts[:-1]
-        except ValueError:
-            parts = ()
-        folder = parts[:level] if level else ()
-        key = "/".join((lib.name, *folder)) if len(folder) == level else f"{'/'.join((lib.name, *folder))} (files)"
-        group = groups.setdefault(key, {"path": key, "library": lib.name, "size": 0, "count": 0})
+        inside = library_id, os.path.dirname(path)
+        group = of_folder.get(inside)
+        if group is None:
+            try:
+                parts = Path(path).relative_to(lib.path).parts[:-1]
+            except ValueError:
+                parts = ()
+            folder = parts[:level] if level else ()
+            key = "/".join((lib.name, *folder)) if len(folder) == level else f"{'/'.join((lib.name, *folder))} (files)"
+            group = of_folder[inside] = groups.setdefault(key, {"path": key, "library": lib.name, "size": 0, "count": 0})
         group["size"] += size or 0
         group["count"] += 1
     items = sorted(groups.values(), key=lambda g: -g["size"])
@@ -2015,13 +2019,11 @@ def retry_unreadable(body: RetryUnreadable, db: Session = Depends(get_db), user:
 def detected_languages(db: Session = Depends(get_db), user: User = Depends(require_admin)):
     """0.41: how many comics got each language from the OCR detection (``language_source`` "ocr", not locked by
     hand), the ones Diagnostics -> "Detect again" would read again. Database only."""
-    from ..services.library import locked_fields
-
-    q = jobs.language_ocr_query().where(Comic.language.is_not(None), Comic.language_source == "ocr")
-    counts: dict[str, int] = {}
-    for comic in db.scalars(q.options(load_only(Comic.id, Comic.language, Comic.locked_fields_json))):
-        if "language" not in locked_fields(comic):
-            counts[comic.language] = counts.get(comic.language, 0) + 1
+    counts = dict(db.execute(
+        jobs.language_ocr_query().with_only_columns(Comic.language, func.count())
+        .where(Comic.language.is_not(None), Comic.language_source == "ocr",
+               func.instr(func.coalesce(Comic.locked_fields_json, ""), '"language"') == 0)  # set by hand
+        .group_by(Comic.language).order_by(func.min(Comic.id))).all())
     running = db.scalar(select(func.count(Job.id)).where(Job.type == "detect_language",
                                                         Job.status.in_(("queued", "running"))))
     return {"items": [{"language": k, "count": v} for k, v in sorted(counts.items(), key=lambda kv: -kv[1])],
@@ -2254,7 +2256,8 @@ def book_names_list(db: Session = Depends(get_db), user: User = Depends(require_
     the AI job's state (``ai``). services/book_titles.py."""
     from ..services import book_titles
 
-    return book_titles.plan(db)
+    with settings_store.read_once(db):  # the AI's answers for all books are one setting, asked for each book
+        return book_titles.plan(db)
 
 
 @router.post("/book-names/apply")
@@ -2319,7 +2322,8 @@ def publisher_names_list(db: Session = Depends(get_db), user: User = Depends(req
     names, and the changes made with their undo (``fixes``)."""
     from ..services import publisher_names
 
-    return publisher_names.plan(db)
+    with settings_store.read_once(db):  # the merges and picks are settings, asked for each publisher
+        return publisher_names.plan(db)
 
 
 @router.post("/publisher-names/apply")

@@ -66,14 +66,16 @@ def short_key(title: str | None) -> str:
     return _with_volume(key) if key is not None else ""
 
 
-def author_keys(names: list[str]) -> set[str]:
+def author_keys(names: list[str], known: dict[str, set[str]] | None = None) -> set[str]:
+    """``known``: the keys of the names a pass over many books has met so far."""
     from .book_authors import split_names
 
-    out = set()
+    known = {} if known is None else known
+    out: set[str] = set()
     for name in names:
-        for person in split_names(name or "") or ([name] if name else []):
-            if key := author_key(person):
-                out.add(key)
+        if name and name not in known:
+            known[name] = {key for person in split_names(name) or [name] if (key := author_key(person))}
+        out |= known[name] if name else set()
     return out
 
 
@@ -84,6 +86,16 @@ def books_query():
             .where(Library.kind == KIND_BOOK, Library.is_dump.is_(False), Library.enabled.is_(True),
                    Comic.book_id.is_(None), Comic.missing.is_(False), Comic.trashed.is_(False),
                    Comic.format != "attachment"))
+
+
+# what the titles and authors of all books are read from: rows, a whole book also brings its chapters and tags
+_NAMED_BY = (Comic.id, Comic.title, Comic.series_name, Comic.file_name, Comic.creators_json)
+
+
+def _names_of_all(db: Session) -> tuple[list, dict[int, list[str]]]:
+    """(rows of ``_NAMED_BY`` of every book, ``book_authors`` of them)."""
+    books = db.execute(books_query().with_only_columns(*_NAMED_BY)).all()
+    return books, book_authors(db, books)
 
 
 def book_title(c: Comic) -> str:
@@ -154,16 +166,16 @@ def book_index(db: Session) -> BookIndex:
 
 
 def _build_index(db: Session) -> BookIndex:
-    books = list(db.scalars(books_query()))
-    return _index_of(books, book_authors(db, books))
+    return _index_of(*_names_of_all(db))
 
 
 def _index_of(books: list[Comic], names: dict[int, list[str]]) -> BookIndex:
     index = BookIndex({b.id: b for b in books}, {}, {}, {}, {})
+    known: dict[str, set[str]] = {}
     for b in books:
         title = code_pages.repair([book_title(b)])[0]
         whole, main = title_keys(title)
-        index.authors[b.id] = author_keys(names.get(b.id, []))
+        index.authors[b.id] = author_keys(names.get(b.id, []), known)
         if whole:
             index.by_title.setdefault(whole, []).append(b.id)
         if len(main) >= 4:
@@ -317,19 +329,20 @@ def _score(words_a: set[str], words_b: set[str], same_author: bool) -> float:
 def book_candidates(db: Session, a: Audiobook, q: str | None = None, limit: int = 20) -> list[Comic]:
     words = set(fold(q).split()) if q else set(title_keys(a.title)[0].split())
     mine = author_keys([a.author] if a.author else [])
-    books = list(db.scalars(books_query()))
-    names = book_authors(db, books)
+    books, names = _names_of_all(db)
+    known: dict[str, set[str]] = {}
     scored = []
     for b in books:
         bwords = set(title_keys(book_title(b))[0].split()) | (set(fold(" ".join(names.get(b.id, []))).split()) if q else set())
-        same = bool(mine & author_keys(names.get(b.id, [])))
-        s = _score(words, bwords, same and not q)
         if q and not (words & bwords):
             continue
+        same = not q and bool(mine) and bool(mine & author_keys(names.get(b.id, []), known))
+        s = _score(words, bwords, same)
         if s > 0:
-            scored.append((s, b.id, b))
-    scored.sort(key=lambda t: (-t[0], t[1]))
-    return [b for _s, _i, b in scored[:limit]]
+            scored.append((s, b.id))
+    first = [i for _s, i in sorted(scored, key=lambda t: (-t[0], t[1]))[:limit]]
+    found = {b.id: b for b in db.scalars(books_query().where(Comic.id.in_(first)))}
+    return [found[i] for i in first if i in found]
 
 
 def audiobook_candidates(db: Session, book: Comic, q: str | None = None, limit: int = 20) -> list[Audiobook]:

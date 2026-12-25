@@ -15,6 +15,7 @@ import json
 import logging
 import re
 from collections import defaultdict
+from collections.abc import Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -37,15 +38,16 @@ def universe_of(series: Series, kind: str) -> str:
     return custom or default_universe(series.name, publisher, kind) or series.name
 
 
-def _visible_comics(db: Session, series_ids: list[int]) -> dict[int, list[Comic]]:
-    out: dict[int, list[Comic]] = defaultdict(list)
+def _visible_comics(db: Session, series_ids: list[int], *columns) -> dict[int, list]:
+    """{series id: its items}. With ``columns`` (``Comic.series_id`` among them) rows of these instead of whole items."""
+    out: dict[int, list] = defaultdict(list)
     if not series_ids:
         return out
     for chunk in range(0, len(series_ids), 900):
-        q = select(Comic).where(Comic.series_id.in_(series_ids[chunk:chunk + 900]), Comic.missing.is_(False),
-                                Comic.trashed.is_(False), Comic.book_id.is_(None),
-                                Comic.library_id.not_in(disabled_library_ids()))
-        for c in db.scalars(q):
+        q = select(*columns or (Comic,)).where(
+            Comic.series_id.in_(series_ids[chunk:chunk + 900]), Comic.missing.is_(False), Comic.trashed.is_(False),
+            Comic.book_id.is_(None), Comic.library_id.not_in(disabled_library_ids()))
+        for c in db.execute(q) if columns else db.scalars(q):
             out[c.series_id].append(c)
     return out
 
@@ -66,7 +68,8 @@ def universes(db: Session) -> list[dict]:
     from ..api.common import cover_url
 
     rows = _plan_series(db)
-    comics = _visible_comics(db, [s.id for s, _, _ in rows])
+    comics = _visible_comics(db, [s.id for s, _, _ in rows], Comic.id, Comic.series_id, Comic.number_value,
+                             Comic.cover_page, Comic.file_mtime, Comic.cover_source)
     plans: dict[tuple[str, str], int] = defaultdict(int)
     for p in db.scalars(select(ReadingPlan)):
         if not is_scoped(p):  # 0.50: a character's or an event's plan is no universe's
@@ -452,17 +455,25 @@ def _words(text: str | None) -> list[str]:
     return re.findall(r"[0-9a-z]+", text.lower())
 
 
+def names_in(name: str) -> Callable[[str | None], bool]:
+    """The test ``name_in`` for many texts: the name is taken apart once, and a text without its first word not at
+    all."""
+    want = _words(name)
+    n, joined = len(want), "".join(want)
+
+    def holds(text: str | None) -> bool:
+        if not want or not text or text.isascii() and want[0] not in text.lower():
+            return False
+        have = _words(text)
+        return any(have[i:i + n] == want for i in range(len(have) - n + 1)) or len(joined) >= 4 and joined in have
+
+    return holds
+
+
 def name_in(name: str, text: str | None) -> bool:
     """The name's words appear one after another among the text's words ("Deadpool" in "Deadpool & Cable", never
     "Thor" in "The Authority"); a name written as one word matches too ("Spider-Man" in "Spiderman 2099")."""
-    want, have = _words(name), _words(text)
-    if not want or not have:
-        return False
-    n = len(want)
-    if any(have[i:i + n] == want for i in range(len(have) - n + 1)):
-        return True
-    joined = "".join(want)
-    return len(joined) >= 4 and joined in have
+    return names_in(name)(text)
 
 
 def _plan_libraries(db: Session, kind: str) -> list[int]:
@@ -480,15 +491,16 @@ def candidates(db: Session, scope: str, name: str, kind: str = KIND_COMIC) -> di
     from ..models import Tag, comic_tags
     from .filename_parser import tag_slug
 
-    if scope not in SCOPES or not _words(name):
+    if scope not in SCOPES or not (words := _words(name)):
         return {}
+    named = names_in(name)
     libs = _plan_libraries(db, kind)
     if not libs:
         return {}
     out: dict[int, str] = {}
     # series by name (one query over the library's series names, matched in Python)
     series_ids = [sid for sid, sname in db.execute(select(Series.id, Series.name).where(Series.library_id.in_(libs)))
-                  if name_in(name, sname)]
+                  if named(sname)]
     for n in range(0, len(series_ids), 900):
         for cid in db.scalars(_visible(select(Comic.id), libs).where(Comic.series_id.in_(series_ids[n:n + 900]))):
             out.setdefault(cid, WHY_NAME)
@@ -496,23 +508,22 @@ def candidates(db: Session, scope: str, name: str, kind: str = KIND_COMIC) -> di
         slug = tag_slug(name)
         tags = [tid for tid, tkind, tname in db.execute(select(Tag.id, Tag.kind, Tag.name).where(
             Tag.kind.in_(("character", "tag"))))
-            if tag_slug(tname) == slug or (tkind == "character" and name_in(name, tname)
-                                           and len(_words(tname)) <= len(_words(name)) + 1)]
+            if tag_slug(tname) == slug or (tkind == "character" and named(tname)
+                                           and len(_words(tname)) <= len(words) + 1)]
         if tags:
             q = _visible(select(Comic.id).join(comic_tags, comic_tags.c.comic_id == Comic.id), libs)
             for cid in db.scalars(q.where(comic_tags.c.tag_id.in_(tags)).distinct()):
                 out.setdefault(cid, WHY_TAG)
     else:
         arcs = [tid for tid, tname in db.execute(select(Tag.id, Tag.name).where(Tag.kind == "arc"))
-                if name_in(name, tname)]
+                if named(tname)]
         if arcs:
             q = _visible(select(Comic.id).join(comic_tags, comic_tags.c.comic_id == Comic.id), libs)
             for cid in db.scalars(q.where(comic_tags.c.tag_id.in_(arcs)).distinct()):
                 out.setdefault(cid, WHY_ARC)
-        first = _words(name)[0]
-        like = f"%{first}%"
+        like = f"%{words[0]}%"
         for cid, title in db.execute(_visible(select(Comic.id, Comic.title), libs).where(Comic.title.ilike(like))):
-            if name_in(name, title):
+            if named(title):
                 out.setdefault(cid, WHY_TITLE)
     return out
 

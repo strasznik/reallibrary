@@ -34,7 +34,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from . import series_dictionary as dic
@@ -222,7 +222,10 @@ def cv_name(db: Session, volume_id: int | None) -> str | None:
     from .comicvine import _cached_volume
 
     volume = _cached_volume(db, volume_id)
-    name = (volume or {}).get("name") if isinstance(volume, dict) else None
+    return _volume_name((volume or {}).get("name") if isinstance(volume, dict) else None)
+
+
+def _volume_name(name) -> str | None:
     return clean_cv_series(name.strip()) if isinstance(name, str) and name.strip() else None
 
 
@@ -355,10 +358,18 @@ def _edited(item) -> list[str]:
 # --- Admin -> Libraries -> Tidy series names -----------------------------------------------------------------
 
 def _cv_names(db: Session, volume_ids) -> dict[int, str]:
-    out: dict[int, str] = {}
-    for vid in {v for v in volume_ids if v}:
-        if (name := cv_name(db, vid)):
-            out[vid] = name
+    """``cv_name`` of many volumes: SQLite takes the names out, the volumes (all their issues) stay where they are."""
+    from ..models import CvCache
+    from .comicvine import volume_cache_key
+
+    keys = {volume_cache_key(v): v for v in volume_ids if v}
+    volume = case((func.json_valid(CvCache.payload), CvCache.payload))  # never an error for one that is no JSON
+    wanted, out = list(keys), {}
+    for n in range(0, len(wanted), 900):
+        for key, name in db.execute(select(CvCache.key, func.json_extract(volume, "$.name")).where(
+                CvCache.key.in_(wanted[n:n + 900]), func.json_type(volume, "$.name") == "text")):
+            if name := _volume_name(name):
+                out[keys[key]] = name
     return out
 
 

@@ -20,10 +20,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
-from ..models import KIND_COMIC, KIND_MANGA, Comic, Library, Series
+from ..models import KIND_COMIC, KIND_MANGA, Comic, Library, Series, list_load
 from . import series_rules
 
 ANNUAL_SPLIT, ANNUAL_YEAR, ANNUAL_JOIN, COLLECTED_JOIN = "annual_split", "annual_year", "annual_join", "collected_join"
@@ -54,18 +54,27 @@ def proposals(db: Session) -> dict:
     if not libraries:
         return {"items": [], "skipped_decided": 0}
     series = list(db.scalars(select(Series).where(Series.library_id.in_(libraries))))
-    comics: dict[int, list[Comic]] = defaultdict(list)
-    for c in db.scalars(select(Comic).where(Comic.series_id.in_([s.id for s in series]), Comic.missing.is_(False),
-                                            Comic.book_id.is_(None))):
-        comics[c.series_id].append(c)
-    issue_ids = set(db.scalars(select(Comic.series_id).where(
-        Comic.series_id.in_([s.id for s in series]), *_issue_rows()).distinct()))
+    held = {sid: (total, issues) for sid, total, issues in db.execute(
+        select(Comic.series_id, func.count(), func.count().filter(and_(*_issue_rows())))
+        .where(Comic.series_id.in_(select(Series.id).where(Series.library_id.in_(libraries))), Comic.missing.is_(False),
+               Comic.book_id.is_(None)).group_by(Comic.series_id))}
+    counts = {sid: total for sid, (total, _issues) in held.items()}
+    issue_ids = {sid for sid, (_total, issues) in held.items() if issues}
     items: list[dict] = []
     skipped = 0
     annual_groups: dict[tuple[int, str, int], list[Series]] = defaultdict(list)
     by_base: dict[tuple[int, str], list[Series]] = defaultdict(list)
     for s in series:
         by_base[(s.library_id, _base(s.key))].append(s)
+
+    def runs_beside(s: Series) -> list[Series]:
+        """The series of single issues a series of collected editions may belong to."""
+        return [o for o in by_base[(s.library_id, _base(s.key))] if o.id != s.id and o.id in issue_ids]
+
+    asked: dict = {}  # what the editions of one name ask of its runs again and again
+    # only what is looked into is read: annuals, and collected editions next to a run of single issues
+    comics = _comics_of(db, [s.id for s in series if s.id in counts and (
+        is_annual(s.name) or (s.id not in issue_ids and runs_beside(s)))])
     for s in series:
         mine = comics.get(s.id, [])
         if not mine:
@@ -94,27 +103,35 @@ def proposals(db: Session) -> dict:
             continue
         if s.id in issue_ids:
             continue
-        target = _collected_target(db, s, mine, [o for o in by_base[(s.library_id, _base(s.key))]
-                                                 if o.id != s.id and o.id in issue_ids])
+        target = _collected_target(db, s, mine, runs_beside(s), asked)
         if target is None:
             continue
         if decided(s) or decided(target):
             skipped += 1
             continue
         items.append({"id": f"{COLLECTED_JOIN}:{s.id}", "kind": COLLECTED_JOIN, "series": _brief(s, len(mine)),
-                      "target": _brief(target, len(comics.get(target.id, [])))})
+                      "target": _brief(target, counts.get(target.id, 0))})
     for (_lib, _key, year), group in annual_groups.items():
         if len(group) < 2:
             continue
         keep = min(group, key=lambda g: g.id)
         items.append({"id": f"{ANNUAL_JOIN}:{keep.id}", "kind": ANNUAL_JOIN, "year": year,
-                      "series": _brief(keep, len(comics.get(keep.id, []))),
-                      "sources": [_brief(g, len(comics.get(g.id, []))) for g in group if g.id != keep.id]})
+                      "series": _brief(keep, counts.get(keep.id, 0)),
+                      "sources": [_brief(g, counts.get(g.id, 0)) for g in group if g.id != keep.id]})
     items.sort(key=lambda it: (KINDS.index(it["kind"]), (it["series"]["name"] or "").casefold(), it["series"]["id"]))
     return {"items": items, "skipped_decided": skipped}
 
 
-def _collected_target(db: Session, series: Series, mine: list[Comic], runs: list[Series]) -> Series | None:
+def _comics_of(db: Session, series_ids: list[int]) -> dict[int, list[Comic]]:
+    out: dict[int, list[Comic]] = defaultdict(list)
+    for n in range(0, len(series_ids), 900):
+        for c in db.scalars(select(Comic).options(*list_load()).where(
+                Comic.series_id.in_(series_ids[n:n + 900]), Comic.missing.is_(False), Comic.book_id.is_(None))):
+            out[c.series_id].append(c)
+    return out
+
+
+def _collected_target(db: Session, series: Series, mine: list[Comic], runs: list[Series], asked: dict) -> Series | None:
     """The run of single issues a collected-only series belongs to: the run most of its editions reprint
     (``library._reprinted_run``), else the run start the AI gave when the old rule moved it apart
     (``run_info_json`` "issues_from")."""
@@ -125,7 +142,7 @@ def _collected_target(db: Session, series: Series, mine: list[Comic], runs: list
         return None
     votes: dict[int, int] = defaultdict(int)
     for c in mine:
-        hit = _reprinted_run(db, c, runs)
+        hit = _reprinted_run(db, c, runs, asked)
         if hit is not None:
             votes[hit.id] += 1
     if votes:

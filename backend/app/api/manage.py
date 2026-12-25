@@ -14,14 +14,16 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, lazyload
+from sqlalchemy.orm import Session, lazyload, selectinload
 
 from .. import audit, jobs, locks
 from ..config import APP_VERSION, get_config
 from ..db import get_db
 from ..locks import (BEING_MOVED, DUMP_BUSY, DUMP_LOCK, DUMP_LOCK_WAIT, BeingMoved, DumpBusy, FilesBusy,
                      acquire_for_owner)
-from ..models import Comic, DuplicateGroup, Job, Library, OrganizeItem, TrashItem, User, utcnow
+from ..models import (
+    Comic, DuplicateGroup, DuplicateMember, Job, Library, OrganizeItem, series_page_load, TrashItem, User, utcnow,
+)
 from ..security import current_user, require_admin
 from ..services.comicvine import ComicVine, ComicVineError
 from ..services import book_pages, dump_actions, dump_attachments, dump_cache, dump_extras, hashes, magazines, run_match
@@ -336,6 +338,7 @@ def get_dump(page: int | None = None, per_page: int = 100, frames: int | None = 
         if etag in [t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")]:
             return Response(status_code=304, headers=cache)
         response.headers.update(cache)
+    from ..services.dump_books import library_at_rest
     from ..services.replace import replacement_index
 
     # one query, not one per file (the page polls this list); 0.45: kept while the grouping's versions hold
@@ -361,6 +364,10 @@ def get_dump(page: int | None = None, per_page: int = 100, frames: int | None = 
                                                  .where(OrganizeItem.comic_id.in_([c.id for c in comics])))}
     waiting = dump_actions.pending_edits(db)  # edits stored while a job held the Dump: shown as they will be
     matches = library_matches(db, comics)  # stored hashes only, a few queries for the whole page
+    with library_at_rest(db):  # the entries only read: whether the books changed is asked once, not per file
+        entries = [dump_actions.overlay(_item_dict(items.get(c.id), c, db, snap.groups.get(c.id, ""), replacements,
+                                                   matches, snap),
+                                        waiting.get(items[c.id].id) if items.get(c.id) else None) for c in comics]
     out = {
         "total": total,
         "frames": snap.frame_count(),  # 0.39: frames in the whole list ("N groups · M files")
@@ -372,9 +379,7 @@ def get_dump(page: int | None = None, per_page: int = 100, frames: int | None = 
         "match": {"frames": found_frames, "files": len(ids_found)} if query.active else None,
         "languages": dump_search.languages(db, snap),
         "libraries": [{"id": lib.id, "name": lib.name, "kind": lib.kind, "path": lib.path} for lib in regular_libraries(db)],
-        "items": [dump_actions.overlay(_item_dict(items.get(c.id), c, db, snap.groups.get(c.id, ""), replacements,
-                                                  matches, snap),
-                                       waiting.get(items[c.id].id) if items.get(c.id) else None) for c in comics],
+        "items": entries,
     }
     _mark_best_versions(out["items"], comics, items, snap.books)
     _series_briefs(db, out["items"])
@@ -1465,25 +1470,32 @@ def empty_trash(db: Session = Depends(get_db), user: User = Depends(require_admi
 @router.get("/duplicates")
 def list_duplicates(status: str = "pending", db: Session = Depends(get_db), user: User = Depends(require_admin)):
     from ..services import pages
+    from ..services.book_duplicates import children_counts
     from ..services.duplicates import ranked_members
 
-    groups = db.scalars(select(DuplicateGroup).where(DuplicateGroup.status == status).order_by(DuplicateGroup.created_at.desc()))
+    # every copy with its series and tags in a few queries, without the page lists: the groups decided so far only
+    # add up
+    groups = list(db.scalars(
+        select(DuplicateGroup).where(DuplicateGroup.status == status).order_by(DuplicateGroup.created_at.desc())
+        .options(selectinload(DuplicateGroup.members).joinedload(DuplicateMember.comic).options(
+            *series_page_load(), selectinload(Comic.series)))))
+    children = children_counts(db, [m.comic_id for g in groups for m in g.members])
     out = []
     for g in groups:
         # 0.43: the best version first (services/quality.py: pages, resolution, source, then file size, so
         # copies alike in everything else stay largest first as in 0.34); groups ordered by their largest file below.
         # 0.51: a full tie keeps a library copy before a Dump copy (``duplicates.ranked_members``, also "Keep the best")
-        members = ranked_members(g)
+        members = ranked_members(g, children)
         if len(members) < 2 and status == "pending":
             continue
         pages.want_cover_sizes(members)  # 0.36: sizes not known yet come from the cover_sizes job, not this GET
         from ..services.duplicates import guard_reason, marks as best_marks
 
-        marks = best_marks(g, members)  # 0.56: the book rules for a group of books
+        marks = best_marks(g, members, children)  # 0.56: the book rules for a group of books
         best = members[0] if members else None  # the default pick keeps it, the others are ticked
         # what "Select all" may not tick next to the copy it keeps (the best one): another format of a book,
         # an attachment, another language, 0.56: another edition; the bulk delete checks it again against what stays
-        guard = {c.id: guard_reason(c, [best], g) if best and c.id != best.id else None for c in members}
+        guard = {c.id: guard_reason(c, [best], g, children) if best and c.id != best.id else None for c in members}
         from ..services import book_versions
         from ..services.book_duplicates import is_book_reason
 

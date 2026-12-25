@@ -80,10 +80,14 @@ def _write(db: Session, comic: Comic, names: list[str]) -> None:
     book_authors.link(db, comic)
 
 
-def candidate_ids(db: Session) -> list[int]:
-    return list(db.scalars(select(Comic.id).where(
+def _candidates(*columns):
+    return select(*columns).where(
         Comic.format == "book", Comic.trashed.is_(False),
-        Comic.creators_json.like('%"author"%') | Comic.creators_json.like('%"writer"%')).order_by(Comic.id)))
+        Comic.creators_json.like('%"author"%') | Comic.creators_json.like('%"writer"%')).order_by(Comic.id)
+
+
+def candidate_ids(db: Session) -> list[int]:
+    return list(db.scalars(_candidates(Comic.id)))
 
 
 def _dump_ids(db: Session) -> set[int]:
@@ -93,9 +97,11 @@ def _dump_ids(db: Session) -> set[int]:
 def review(db: Session) -> list[dict]:
     """Books whose creators the user locked and whose authors read otherwise under the rule."""
     out = []
-    for cid in candidate_ids(db):
-        comic = db.get(Comic, cid)
-        if comic is None or "creators" not in locked_fields(comic):
+    # rows with what the rule reads of a book; the lock is looked for in SQL first, few books have one
+    for comic in db.execute(_candidates(
+            Comic.id, Comic.title, Comic.file_name, Comic.original_name, Comic.publisher_name, Comic.creators_json,
+            Comic.locked_fields_json).where(Comic.locked_fields_json.like('%"creators"%'))).all():
+        if "creators" not in locked_fields(comic):
             continue
         new = target(db, comic)
         if new:

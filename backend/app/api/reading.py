@@ -9,11 +9,11 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from .. import jobs
 from ..db import get_db
-from ..models import KIND_BOOK, Comic, Library, User
+from ..models import KIND_BOOK, Comic, Library, list_load, User
 from ..security import current_user, require_admin
 from ..services import fulltext, reading_stats, shelves
 from ..services.library import hidden_library_ids
@@ -148,7 +148,7 @@ def reading_stats_view(year: int | None = Query(None, ge=1900, le=9999), kind: s
     if kind not in reading_stats.KINDS:
         raise HTTPException(400, "Unknown library kind")
     out = reading_stats.summary(db, user.id, year or date.today().year, kind)
-    books = {c.id: c for c in db.scalars(select(Comic).where(
+    books = {c.id: c for c in db.scalars(select(Comic).options(*list_load(), selectinload(Comic.series)).where(
         Comic.id.in_([b["id"] for b in out["finished_books"]]), Comic.trashed.is_(False)))
              if user.is_admin or readable_by_all(c)}
     progress = progress_map(db, user.id, list(books))

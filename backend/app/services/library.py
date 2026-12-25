@@ -964,8 +964,8 @@ def _pick_run(db: Session, comic: Comic, library: Library, key: str) -> Series |
 REPRINT_SPAN = 10  # 1.3: years between issues and the collected edition that reprints them, for number evidence
 
 
-def _own_ranges(db: Session, comic, library_id: int) -> list[dict]:
-    """The collected ranges of an edition that are its own title's."""
+def _own_ranges(db: Session, comic, library_id: int, asked: dict | None = None) -> list[dict]:
+    """The collected ranges of an edition that are its own title's (``asked``: ``_reprinted_run``)."""
     from .coverage import _belongs, other_titles
 
     try:
@@ -973,7 +973,7 @@ def _own_ranges(db: Session, comic, library_id: int) -> list[dict]:
     except ValueError:
         ranges = []
     name = getattr(comic, "series_name", None) or ""
-    others = other_titles(db, library_id, name) if ranges else ()
+    others = _once(asked, ("titles", library_id, name), lambda: other_titles(db, library_id, name)) if ranges else ()
     return [r for r in ranges if r.get("start") is not None and _belongs(r.get("title"), name, others=others)]
 
 
@@ -983,20 +983,30 @@ def reprinted_years(db: Session, comic, library_id: int, own: list[dict] | None 
             if isinstance(r.get("year"), int) and r["year"] >= 1930}
 
 
-def _reprinted_run(db: Session, comic, runs: list[Series]) -> Series | None:
+def _once(asked: dict | None, what: tuple, read):
+    """``read()``, asked once per pass (``asked`` is the pass's; None: every time)."""
+    if asked is None:
+        return read()
+    if what not in asked:
+        asked[what] = read()
+    return asked[what]
+
+
+def _reprinted_run(db: Session, comic, runs: list[Series], asked: dict | None = None) -> Series | None:
     """1.3: the run a collected edition reprints, by the evidence it carries, in this order: the years of its
     collected ranges ("Example Hero (1995) #1-6": the run that started then, ``EARLY_SLACK``), the issue numbers it
     collects that a run of single issues holds (the most of them; a run begun after the edition, and issues more than
     ``REPRINT_SPAN`` years older than it, do not count), the start year its ComicInfo ``<Volume>`` names.
     None: no evidence (often while the collected list is still to be read; "Split by runs" / the series clean-up
-    proposals fix a guess later)."""
+    proposals fix a guess later). ``asked``: a dict a pass over many editions gives, what it has read of the runs so
+    far; only while nothing is written."""
     from .coverage import _range_numbers
 
     if getattr(comic, "id", None) is not None:
-        runs = [s for s in runs if not _only_comic(db, s, comic)]  # a series made of this file alone is no evidence
+        runs = [s for s in runs if not _only_comic(db, s, comic, asked)]  # a series made of this file alone is no evidence
     if not runs:
         return None
-    own = _own_ranges(db, comic, runs[0].library_id)
+    own = _own_ranges(db, comic, runs[0].library_id, asked)
     if years := reprinted_years(db, comic, runs[0].library_id, own):
         near = [(min(abs(s.year - y) for y in years), s) for s in runs if s.year]
         near = [(d, s) for d, s in near if d <= EARLY_SLACK]
@@ -1009,11 +1019,13 @@ def _reprinted_run(db: Session, comic, runs: list[Series]) -> Series | None:
         for s in runs:
             if edition_year and s.year and s.year > edition_year + EARLY_SLACK:
                 continue  # a run that began after the edition was printed is not what it reprints
-            rows = db.execute(select(Comic.number_value, Comic.year).where(
-                Comic.series_id == s.id, Comic.id != getattr(comic, "id", None), Comic.special.is_(False),
-                Comic.number_value.is_not(None), *_issue_rows())).all()
+            rows = _once(asked, ("issues", s.id), lambda s=s: db.execute(
+                select(Comic.id, Comic.number_value, Comic.year).where(
+                    Comic.series_id == s.id, Comic.special.is_(False), Comic.number_value.is_not(None),
+                    *_issue_rows())).all())
             # equal numbers of a run decades older are a coincidence of numbering, not the reprinted issues
-            mine = {n for n, y in rows if not (edition_year and y and y < edition_year - REPRINT_SPAN)}
+            mine = {n for cid, n, y in rows if cid != getattr(comic, "id", None)
+                    and not (edition_year and y and y < edition_year - REPRINT_SPAN)}
             if overlap := len(mine & numbers):
                 held[s.id] = (overlap, s)
         if held:
@@ -1080,9 +1092,10 @@ def series_writers(db: Session, series: Series, exclude: int | None = None) -> s
     return out
 
 
-def _only_comic(db: Session, series: Series, comic: Comic) -> bool:
+def _only_comic(db: Session, series: Series, comic: Comic, asked: dict | None = None) -> bool:
     """The series holds nothing but this comic (its year came from the comic itself)."""
-    ids = set(db.scalars(select(Comic.id).where(Comic.series_id == series.id)))
+    ids = _once(asked, ("ids", series.id), lambda: set(db.scalars(
+        select(Comic.id).where(Comic.series_id == series.id).limit(2))))  # two say as much as all of them
     return not ids or ids == {comic.id}
 
 

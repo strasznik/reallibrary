@@ -249,12 +249,11 @@ def _originals(db: Session) -> dict[tuple[str, int], tuple[str, str]]:
     return out
 
 
-def _shared(db: Session, pub: Publisher, books: list[int] | None = None) -> bool:
+def _shared(db: Session, pub: Publisher, books: list[int]) -> bool:
     """A publisher row the book pass never renames or deletes: ComicVine's (``cv_id``) or one a series outside the
     Books libraries uses (the comics' folders are named after it)."""
     if pub.cv_id is not None:
         return True
-    books = book_library_ids(db) if books is None else books
     return db.scalar(select(Series.id).where(Series.publisher_id == pub.id, Series.library_id.not_in(books))
                      .limit(1)) is not None
 
@@ -262,13 +261,14 @@ def _shared(db: Session, pub: Publisher, books: list[int] | None = None) -> bool
 def _known_spellings(db: Session) -> dict[str, str]:
     """{key: the library's calm spelling} from its ``Publisher`` rows (clean, not shouted); a row ComicVine or the
     comics use first (it never changes), then the one most series use."""
-    books = book_library_ids(db)
     counts = Counter(db.scalars(select(Series.publisher_id).where(Series.publisher_id.is_not(None))))
+    elsewhere = set(db.scalars(select(Series.publisher_id).where(  # ``_shared``, asked once for all of them
+        Series.publisher_id.is_not(None), Series.library_id.not_in(book_library_ids(db))).distinct()))
     ranked = []
     for pub in db.scalars(select(Publisher)):
         n = pub.name
         if n and clean_name(n) == n and not shouty(n) and not all_caps(n):
-            ranked.append((not _shared(db, pub, books), -counts.get(pub.id, 0), pub.id, n))
+            ranked.append((pub.cv_id is None and pub.id not in elsewhere, -counts.get(pub.id, 0), pub.id, n))
     known: dict[str, str] = {}
     for *_rank, n in sorted(ranked):
         known.setdefault(key_of(n), n)
@@ -294,14 +294,13 @@ def groups(db: Session) -> dict[str, Group]:
     return out
 
 
-def _union(db: Session, parts: list[Group]) -> Group:
+def _union(db: Session, parts: list[Group], before: dict[tuple[str, int], tuple[str, str]]) -> Group:
     """Groups merged: the first part's user pick, else the other's, else the shared list's name of the publisher, else
     the most frequent clean name among the names as they came in (before the pass calmed "Wydawnictwo NASZA
-    KSIĘGARNIA": "Nasza Księgarnia" wins)."""
+    KSIĘGARNIA": "Nasza Księgarnia" wins). ``before``: ``_originals``, read once for all the pairs of a list."""
     merged = Group(set().union(*(g.keys for g in parts)), [r for g in parts for r in g.rows])
     merged.owner = next((g.owner for g in parts if g.owner), None)
     merged.known = next((g.known for g in parts if g.known), None)
-    before = _originals(db)
     basis: Counter = Counter()
     for r in merged.rows:
         wrote, old = before.get((r.kind, r.id), (None, None))
@@ -329,7 +328,7 @@ def _two_publishers(a: Group, b: Group) -> bool:
 def suggestions(db: Session, strict: dict[str, Group] | None = None) -> tuple[list[dict], list[dict]]:
     """(merges, similar): what only an admin's click merges. Each: key, rule, the merged group."""
     strict = groups(db) if strict is None else strict
-    gone = declined(db)
+    gone, before = declined(db), _originals(db)
     merges: dict[str, dict] = {}
     for k, group in strict.items():
         if not k:
@@ -340,10 +339,10 @@ def suggestions(db: Session, strict: dict[str, Group] | None = None) -> tuple[li
                 if sk not in strict or sk == k or f"merge:{k}>{sk}" in gone or f"merge:{k}>{sk}" in merges \
                         or strict[sk].display == group.display or _two_publishers(strict[sk], group):
                     continue  # no such shorter publisher, dismissed, already one name, or two of the shared list
-                union = _union(db, [strict[sk], group])
+                union = _union(db, [strict[sk], group], before)
                 if union.changes():
                     merges[f"merge:{k}>{sk}"] = {"key": f"merge:{k}>{sk}", "rule": rule, "group": union}
-    for item in listed(db, strict, gone):
+    for item in listed(db, strict, gone, before):
         if not any(frozenset(m["group"].keys) == frozenset(item["group"].keys) for m in merges.values()):
             merges[item["key"]] = item
     paired = {frozenset(m["group"].keys) for m in merges.values()}
@@ -353,7 +352,7 @@ def suggestions(db: Session, strict: dict[str, Group] | None = None) -> tuple[li
         if key in gone or any({a, b} <= keys for keys in paired) or strict[a].display == strict[b].display \
                 or (_entry(strict[a]) and _entry(strict[b])):
             continue  # dismissed, a merge above, one name already, or both on the shared list (``listed`` has them)
-        similar.append({"key": key, "rule": "similar", "group": _union(db, [strict[a], strict[b]])})
+        similar.append({"key": key, "rule": "similar", "group": _union(db, [strict[a], strict[b]], before)})
     return list(merges.values()), similar
 
 
@@ -390,7 +389,7 @@ def _list_target(db: Session, entry) -> str:
     return entry.name
 
 
-def listed(db: Session, strict: dict[str, Group], gone: set[str]) -> list[dict]:
+def listed(db: Session, strict: dict[str, Group], gone: set[str], before: dict) -> list[dict]:
     """Book publishers the shared list (``publisher_list``) writes another way: "Wydawnictwo Znak" -> "Znak", "Marvel
     Comics" -> "Marvel". Never applied by the pass (names already in the library change only on an admin's click,
     key "list:<key>><key>"); a group the user named (a merge, a pick, a locked clean name) is left as it is. An
@@ -410,7 +409,7 @@ def listed(db: Session, strict: dict[str, Group], gone: set[str]) -> list[dict]:
         if tk == k or key in gone:
             continue
         if tk in strict:
-            union = _union(db, [strict[tk], group])
+            union = _union(db, [strict[tk], group], before)
         else:
             union = Group(set(group.keys) | {tk}, list(group.rows))
         union.owner = target

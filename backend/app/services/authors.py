@@ -10,9 +10,9 @@ import json
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from functools import lru_cache
+from collections.abc import Callable
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, literal_column, select
 from sqlalchemy.orm import Session
 
 from ..models import Comic, Library, Series
@@ -23,6 +23,8 @@ _FOLD = str.maketrans({"ł": "l", "ø": "o", "đ": "d", "ß": "ss", "æ": "ae", 
 _SPLIT = re.compile(r"[\s.,;:_/\-\u2010-\u2015\u2212]+")  # a hyphen or a dash is a space: "Jean-Claude" = "Jean Claude"
 _APOSTROPHES = str.maketrans(dict.fromkeys("’‘ʼʹ`´′", "'"))
 CV_ID = re.compile(r"\[\d+\]\s*$")  # the ComicVine id other tools write behind a name in ComicInfo.xml
+# apostrophes, and the backslashes JSON puts in front of a quotation mark
+_LEFT_OUT = dict.fromkeys(map(ord, "'`\\"))
 SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv"})  # "John Romita Jr.": no surname
 _GLUED = re.compile(r"[^\W\d_]{2,3}")
 # two or three letters without a vowel that are a word also when written in capitals: titles and family names
@@ -83,37 +85,47 @@ def author_key(name: str) -> str:
     return " ".join(sorted(full if len(full) >= 2 else words))
 
 
-def _terms(name: str) -> list[str]:
-    """The words of a name for the search in the database: as written, cut at apostrophes too (they are stored in several ways)."""
-    return [w for p in _pieces(name) for w in (part.strip("\"()[]-") for part in p.split("'")) if w]
+class _Letters(dict):
+    """{code of a character: what ``_fold`` leaves of it}, filled as the characters come up."""
+
+    def __missing__(self, code: int) -> str:
+        text = unicodedata.normalize("NFKD", chr(code).translate(_APOSTROPHES).casefold().translate(_FOLD))
+        self[code] = "".join(ch for ch in text if not unicodedata.combining(ch)).translate(_LEFT_OUT)
+        return self[code]
 
 
-@lru_cache(maxsize=1)
-def _letters() -> dict[str, str]:
-    """{a folded letter: every letter that is folded to it}, for the alphabets with capitals or accents."""
-    out: dict[str, str] = defaultdict(str)
-    for ch in map(chr, (*range(0x41, 0x3100), *range(0xFF00, 0xFFF0))):
-        if ch.isalpha() and len(folded := _fold(ch)) == 1 and folded != ch:
-            out[folded] += ch
-    return dict(out)
+_letters = _Letters()
 
 
-def _written(word: str):
-    """SQL: ``creators_json`` holds the word in any spelling ``_fold`` reads as the same: "zolc" finds "Żółć" (LIKE folds
-    ASCII capitals only). It may find more, never less: the name decides in Python. "O'Zorn" is found by "ozorn" too."""
-    def one(part: str) -> str:
-        if part in ("ae", "oe", "ss"):
-            return "*"  # one letter or two
-        return f"[{part}{_letters().get(part, '')}]" if part in _letters() or part in "*?[" else part
-
-    parts = [one(p) for p in re.findall("ae|oe|ss|.", unicodedata.normalize("NFC", _fold(word)))]
-    return or_(*(Comic.creators_json.op("GLOB")(f"*{parts[0]}{gap}{''.join(parts[1:])}*") for gap in ("", "?")))
+def _plain(text: str) -> str:
+    """A whole ``creators_json`` folded the way ``_fold`` folds a word: a folded word of a name in it stands in it."""
+    if not text.isascii():
+        return text.translate(_letters)
+    return text.lower().replace("'", "").replace("`", "").replace("\\", "")
 
 
-def _prefilter(name: str):
-    """SQL terms one of which every matching ``creators_json`` hits: the longer words of the name (``_written``)."""
-    raw = [w for w in _terms(name) if _fold(w)]
-    return [_written(w) for w in dict.fromkeys([w for w in raw if len(w) >= 3] or raw)]
+def holding(words: list[str]) -> Callable[[str | None], bool]:
+    """A test for a stored ``creators_json``: every one of these words (``name_words``) stands somewhere in it, in any
+    spelling. It lets texts pass that only look so, never the other way: the name decides then."""
+    wanted = [w.translate(_LEFT_OUT) for w in words]
+
+    def test(text: str | None) -> bool:
+        line = _plain(text or "")
+        return all(w in line for w in wanted)
+    return test
+
+
+def _listing(db: Session, words: list[str], *where) -> list[tuple[int, str]]:
+    """(id, ``creators_json``) of the listed items whose creators hold every word (``holding``), by id. Every search reads
+    the names of the whole library anew, from the index ``ix_comics_people`` alone, and folds them here: an SQL pattern
+    that knows every spelling of every letter takes several times as long, and nothing kept can be out of date."""
+    if not words:
+        return []
+    rows = db.execute(select(Comic.id, Comic.creators_json).where(
+        Comic.creators_json != literal_column("'{}'"), Comic.missing.is_(False), Comic.book_id.is_(None), *where)
+        .execution_options(yield_per=5000))
+    holds = holding(words)
+    return sorted((comic_id, text) for comic_id, text in rows if holds(text))
 
 
 # 0.37: the person filter of /comics (the AI search's "writer=Snyder")
@@ -134,22 +146,22 @@ def person_matches(query: str, name: str) -> bool:
 
 
 def comic_ids_by_person(db: Session, query: str, roles: tuple[str, ...]) -> list[int]:
-    """Comics listing a matching person in one of ``roles``: an SQL prefilter per word, the match in Python."""
-    terms = [_written(w) for w in _terms(query) if _fold(w)]
-    if not terms:
-        return []
+    """Listed items with a matching person in one of ``roles``."""
     out = []
-    for cid, cj in db.execute(select(Comic.id, Comic.creators_json).where(*terms)).all():
+    same: dict[str, bool] = {}  # each name is compared once, however many items list it
+    for cid, cj in _listing(db, name_words(query)):
         try:
             creators = json.loads(cj or "{}")
         except ValueError:
             continue
         if not isinstance(creators, dict):
             continue
-        if any(isinstance(n, str) and person_matches(query, n)
-               for role in roles for n in (creators.get(role) or [])):
+        names = {n for role in roles for n in (creators.get(role) or []) if isinstance(n, str)}
+        same.update((n, person_matches(query, n)) for n in names if n not in same)
+        if any(same[n] for n in names):
             out.append(cid)
     return out
+
 
 def roles_of(creators_json: str | None, key: str) -> tuple[list[str], list[str]]:
     """The roles one person has on a comic and the spellings used there."""
@@ -177,16 +189,8 @@ def matching_comics(db: Session, name: str) -> list[tuple[Comic, list[str]]]:
     """Library comics (no Dump, no switched-off library, no missing/trashed file, no book's other format or
     attachment) that list this person in any role, with the roles."""
     key = author_key(name)
-    terms = _prefilter(name)
-    if not key or not terms:
-        return []
-    rows = db.execute(
-        select(Comic.id, Comic.creators_json).where(
-            Comic.missing.is_(False), Comic.book_id.is_(None),
-            Comic.library_id.not_in(hidden_library_ids()), or_(*terms))
-    ).all()
     found = {}
-    for cid, cj in rows:
+    for cid, cj in _listing(db, key.split(), Comic.library_id.not_in(hidden_library_ids())):
         roles, _ = roles_of(cj, key)
         if roles:
             found[cid] = roles
@@ -246,17 +250,10 @@ def search(db: Session, q: str, limit: int = 12) -> list[dict]:
     """People whose name holds every word of ``q`` (folded, any order): [{name, count}], most items first. For the
     search results ("Authors"), so a name typed in the search box leads to the author page."""
     words = name_words(q)
-    terms = _prefilter(q)
-    if not words or not terms:
-        return []
-    rows = db.scalars(
-        select(Comic.creators_json).where(
-            Comic.missing.is_(False), Comic.book_id.is_(None),
-            Comic.library_id.not_in(hidden_library_ids()), or_(*terms))
-    )
     counts: Counter = Counter()
     spellings: dict[str, Counter] = defaultdict(Counter)
-    for cj in rows:
+    keys: dict[str, str | None] = {}  # of each name once, however many items list it; None: not what was typed
+    for _cid, cj in _listing(db, words, Comic.library_id.not_in(hidden_library_ids())):
         try:
             creators = json.loads(cj or "{}")
         except ValueError:
@@ -268,9 +265,10 @@ def search(db: Session, q: str, limit: int = 12) -> list[dict]:
             for n in names or []:
                 if not isinstance(n, str) or not n.strip():
                     continue
-                folded = " ".join(name_words(n))
-                if all(w in folded for w in words):
-                    key = author_key(n)
+                if n not in keys:
+                    folded = " ".join(name_words(n))
+                    keys[n] = author_key(n) if all(w in folded for w in words) else None
+                if (key := keys[n]) is not None:
                     spellings[key][n.strip()] += 1
                     if key not in seen:
                         seen.add(key)

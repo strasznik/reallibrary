@@ -231,11 +231,12 @@ def find(comics: list[Comic], grouped_pairs: set[frozenset[int]]) -> list[tuple[
 
 def children_counts(db: Session, ids: list[int]) -> dict[int, int]:
     """Live formats and attachments linked to each of ``ids``."""
-    if not ids:
-        return {}
-    rows = db.execute(select(Comic.book_id, func.count()).where(Comic.book_id.in_(ids), Comic.trashed.is_(False),
-                                                               Comic.missing.is_(False)).group_by(Comic.book_id))
-    return {book_id: n for book_id, n in rows}
+    out: dict[int, int] = {}
+    for n in range(0, len(ids), 900):
+        rows = db.execute(select(Comic.book_id, func.count()).where(
+            Comic.book_id.in_(ids[n:n + 900]), Comic.trashed.is_(False), Comic.missing.is_(False)).group_by(Comic.book_id))
+        out.update({book_id: count for book_id, count in rows})
+    return out
 
 
 def has_children(comic: Comic) -> bool:
@@ -266,20 +267,24 @@ def _key(comic: Comic, children: dict[int, int]) -> tuple:
 _PARTS = (PREFERRED_FORMAT, MORE_FILES, MORE_METADATA, LIBRARY_COPY, LARGER_FILE)
 
 
-def ranked(comics: list[Comic]) -> list[Comic]:
+def _children(comics: list[Comic]) -> dict[int, int]:
     db = object_session(comics[0]) if comics else None
-    children = children_counts(db, [c.id for c in comics]) if db is not None else {}
+    return children_counts(db, [c.id for c in comics]) if db is not None else {}
+
+
+def ranked(comics: list[Comic], children: dict[int, int] | None = None) -> list[Comic]:
+    """``children``: ``children_counts`` of the copies when a list has read them for all its groups."""
+    children = _children(comics) if children is None else children
     return sorted(comics, key=lambda c: _key(c, children), reverse=True)
 
 
-def best_of(comics: list[Comic]) -> dict[int, dict]:
+def best_of(comics: list[Comic], children: dict[int, int] | None = None) -> dict[int, dict]:
     """Like ``quality.best_of`` for book groups: the best copy only when it beats another by something else than
     its row's age; "lower_quality" for a copy beaten on format, files or metadata."""
     out = {c.id: {"best": False, "lower_quality": False, "quality_reason": None} for c in comics}
     if len(comics) < 2:
         return out
-    db = object_session(comics[0])
-    children = children_counts(db, [c.id for c in comics]) if db is not None else {}
+    children = _children(comics) if children is None else children
     order = sorted(comics, key=lambda c: _key(c, children), reverse=True)
     top = _key(order[0], children)
     reasons: set[str] = set()

@@ -53,7 +53,7 @@ from datetime import date
 from typing import Iterator
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import lazyload, load_only, selectinload, Session
 
 from ..models import FMT_ATTACHMENT, KIND_BOOK, ROLE_ATTACHMENT, ROLE_FORMAT, BookVersionChoice, Comic, Library, User
 
@@ -184,6 +184,13 @@ class Entry:
     crc: int = field(default=0, repr=False)
 
 
+# what ``plan`` reads of every book and its other files (whole rows of a large library are hundreds of MB)
+_PLAN_COLS = (Comic.id, Comic.library_id, Comic.series_id, Comic.book_id, Comic.missing, Comic.trashed, Comic.format, Comic.file_role,
+              Comic.path, Comic.file_name, Comic.file_ext, Comic.file_size, Comic.file_mtime, Comic.creators_json,
+              Comic.series_name, Comic.title, Comic.number, Comic.book_type, Comic.quality_label, Comic.quality_owner,
+              Comic.version_default)
+
+
 def _alive(c: Comic) -> bool:
     return not c.missing and not c.trashed and c.format != FMT_ATTACHMENT and c.file_role != ROLE_ATTACHMENT
 
@@ -216,7 +223,7 @@ def plan(db: Session, user: User | None = None, *, lang: str | None = None,
     """The files of the ZIP in their order, and counts {books, skipped_no_epub, skipped_missing_file, bytes}.
     ``check_files`` False: sizes from the database, no disk access (the summary the button shows)."""
     from .book_cycles import stand_in
-    from .book_folders import UNKNOWN_AUTHOR, first_author
+    from .book_folders import UNKNOWN_AUTHOR, first_author, linked_authors
 
     ids = library_ids if library_ids is not None else _books_libraries(db)
     stats = {"books": 0, "skipped_no_epub": 0, "skipped_missing_file": 0, "bytes": 0}
@@ -224,7 +231,9 @@ def plan(db: Session, user: User | None = None, *, lang: str | None = None,
         return [], stats
     rows = list(db.scalars(select(Comic).where(Comic.library_id.in_(ids), Comic.missing.is_(False),
                                                Comic.trashed.is_(False))
-                           .options(selectinload(Comic.series))))
+                           .options(load_only(*_PLAN_COLS), lazyload(Comic.tags), lazyload(Comic.library),
+                                    selectinload(Comic.series))))
+    linked = linked_authors(db)
     formats: dict[int, list[Comic]] = {}
     books = []
     for c in rows:
@@ -247,7 +256,7 @@ def plan(db: Session, user: User | None = None, *, lang: str | None = None,
         if f is None:
             stats["skipped_no_epub"] += 1
             continue
-        author = first_author(db, book)
+        author = first_author(db, book, linked=linked)
         cycle = book.series.name if book.series is not None else book.series_name
         title = (book.title or "").strip() or (book.series_name if stand_in(book.series_name, book.title) else "") \
             or os.path.splitext(book.file_name)[0]

@@ -405,13 +405,15 @@ INLINE_TRASH_MAX = 20  # more files than this go to the trash_duplicates job
 SAME_CONTENT = ("identical", "same_pages")  # the same bytes / page images: the same language whatever is recorded
 
 
-def protected_reason(comic: Comic, others: list[Comic], group_reason: str | None = None) -> str | None:
+def protected_reason(comic: Comic, others: list[Comic], group_reason: str | None = None,
+                     children: dict[int, int] | None = None) -> str | None:
     """Why a duplicate must not be trashed next to the copies that stay (`others`), or None. The rules: one book
     = up to 3 formats + attachments (never a copy of each other), one file = one language (the same volume in
     another language is another book, but only when the pages differ). For a group of the same content
     (`SAME_CONTENT`: the same bytes or the same page images) the recorded language never protects a copy: the
     pages are the same, so a differing language is a wrong label (0.41: a library copy "en" and a Dump copy "ja"
-    of one file must not answer "Another language"). Every other reason keeps the language rules."""
+    of one file must not answer "Another language"). Every other reason keeps the language rules.
+    ``children``: ``book_duplicates.children_counts`` when a list has read them for all its copies."""
     if comic.format == FMT_ATTACHMENT:
         return "An attachment of a book"
     if comic.book_id is not None:
@@ -428,7 +430,7 @@ def protected_reason(comic: Comic, others: list[Comic], group_reason: str | None
     if comic.format == "book":  # 0.56: its formats and attachments would be left without their book
         from .book_duplicates import HAS_FILES, has_children
 
-        if has_children(comic):
+        if has_children(comic) if children is None else children.get(comic.id):
             return HAS_FILES
     if group_reason in SAME_CONTENT:  # the same pages: one book, whatever language is recorded
         return None
@@ -455,7 +457,8 @@ def is_book_group(group: DuplicateGroup, members: list[Comic] | None = None) -> 
     return is_book_reason(group.reason)
 
 
-def guard_reason(comic: Comic, others: list[Comic], group: DuplicateGroup) -> str | None:
+def guard_reason(comic: Comic, others: list[Comic], group: DuplicateGroup,
+                 children: dict[int, int] | None = None) -> str | None:
     """What the default pick and "Keep the best" leave alone: ``protected_reason``, and every copy of a group of
     other editions (0.56) or of two series (shown, never ticked; the user may still tick one by hand)."""
     from .book_duplicates import EDITION
@@ -464,18 +467,18 @@ def guard_reason(comic: Comic, others: list[Comic], group: DuplicateGroup) -> st
         return EDITION
     if group.reason == series_copies.REASON:
         return series_copies.REASON_TEXT
-    return protected_reason(comic, others, group.reason)
+    return protected_reason(comic, others, group.reason, children)
 
 
-def marks(group: DuplicateGroup, members: list[Comic]) -> dict[int, dict]:
+def marks(group: DuplicateGroup, members: list[Comic], children: dict[int, int] | None = None) -> dict[int, dict]:
     """The "best version" marks of the list: the comic rules (services/quality.py) or the book rules."""
     from . import quality
     from .book_duplicates import best_of
 
-    return best_of(members) if is_book_group(group, members) else quality.best_of(members)
+    return best_of(members, children) if is_book_group(group, members) else quality.best_of(members)
 
 
-def ranked_members(group: DuplicateGroup) -> list[Comic]:
+def ranked_members(group: DuplicateGroup, children: dict[int, int] | None = None) -> list[Comic]:
     """The group's live copies, best first: the 0.43/0.45 ranking (``quality.ranked``: pages, then resolution, source,
     file size, each rule layered against one reference, so the order never depends on the input order). Ties keep
     the input order, which is library copies first (a Dump copy is the newcomer), then the oldest row. The Duplicates
@@ -487,7 +490,7 @@ def ranked_members(group: DuplicateGroup) -> list[Comic]:
     if is_book_group(group, alive):  # 0.56: format, files of the book, metadata, library copy, size
         from .book_duplicates import ranked
 
-        return ranked(alive)
+        return ranked(alive, children)
     return [c for c, _ in quality.ranked(alive)]
 
 
