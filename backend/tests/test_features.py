@@ -643,6 +643,19 @@ def test_tags_with_comicvine_ids_in_brackets_merge(libs):  # noqa: F811
         assert db.scalar(select(Tag).where(Tag.name == "Wolverine [1440]")) is None
 
 
+def test_the_comicvine_id_at_the_end_of_a_tag_name():
+    import time
+
+    from app.services.library import split_cv_id
+
+    assert split_cv_id(" Wolverine  [1440] ") == split_cv_id("Wolverine[1440]") == ("Wolverine", 1440)
+    assert split_cv_id("Team [2] [1440]") == ("Team [2]", 1440)
+    for name in ("[1440]", "Wolverine [X-23]", "Wolverine [1440] Again", "Wolverine", ""):
+        assert split_cv_id(name) == (name, None)
+    began = time.process_time()
+    for end in ("!", "]", "[1440]"):
+        assert split_cv_id("Zz" + "\u00a0 " * 30_000 + end)[1] == (1440 if end == "[1440]" else None)
+    assert time.process_time() - began < 5  # a blank run read again from each of its blanks took minutes
 
 def test_offline_manifest_points_at_each_page(libs):  # noqa: F811
     import time as _time

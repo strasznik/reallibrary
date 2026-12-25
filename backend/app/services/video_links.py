@@ -80,10 +80,7 @@ def links_for_book(db: Session, book: Comic, *, admin: bool) -> dict:
     suggested = [{"course_id": r.course_id, "source": r.source, "confidence": r.confidence, "note": r.note}
                  for r in rows.values() if r.status == SUGGESTED and r.course_id in allowed]
     if admin:
-        whole, main = al.title_keys(book_title(book))
-        names = al.author_keys(book_authors(db, [book]).get(book.id, []))
-        index = al.BookIndex({book.id: book}, {book.id: names}, {whole: [book.id]} if whole else {},
-                             {main: [book.id]} if main and len(main) >= 4 else {})
+        index = al._index_of([book], book_authors(db, [book]))
         seen = {cid for _bid, cid in rows}
         for cid, c in allowed.items():
             if cid in seen:

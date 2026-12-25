@@ -72,6 +72,7 @@ def _apply(shelf, field: str):  # noqa: F811
 
 @pytest.mark.parametrize("field, lock, old, new", [
     ("title", "title", "Night Lamp", "The Night Lamp"),
+    ("title", "title", "Night Lamp", "The  Night Lamp"),  # two spaces: its series has the name with one
     ("series_name", "series_name", "Night Lamp", "Zorvo Saga"),
     ("creators_json", "creators", json.dumps({"author": ["A. Zorvo"]}), EWA_JSON),
     ("summary", "summary", None, "Typed"),

@@ -4,6 +4,7 @@ chapters of a cue sheet. Invented names, files without sound (the tags are given
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -151,6 +152,17 @@ def test_a_publisher_beside_an_author_nobody_knows(book):
     a = book("dl_77", album="Winter Ferry", artist="Zed Quillwright", album_artist="Northwind Audio Publishing")
     assert (a.title, a.author) == ("Winter Ferry", "Zed Quillwright")
     assert book("dl_78", album="Winter Ferry", artist="Northwind Audio").author == "Northwind Audio"  # nothing better
+
+
+@pytest.mark.parametrize("blank", [" ", "\u00a0", "\u3000", "\u00a0 "])
+def test_a_long_run_of_blanks_in_a_tag_is_one_blank(book, blank):
+    started = time.process_time()
+    tags = {"artist": ["Zed" + blank * 40_000 + "Quillwright"], "albumartist": ["Northwind Audio Publishing"]}
+    artist, album_artist = (audiobooks._first(tags, key) for key in ("artist", "albumartist"))
+    assert artist == "Zed Quillwright"
+    a = book("dl_77", album="Winter Ferry", artist=artist, album_artist=album_artist)
+    assert (a.title, a.author) == ("Winter Ferry", "Zed Quillwright")
+    assert time.process_time() - started < 5
 
 
 @pytest.mark.parametrize("tags, title, author", [

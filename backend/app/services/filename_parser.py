@@ -722,10 +722,11 @@ def natural_key(text: str) -> list:
     return [int(t) if t.isdecimal() else t.lower() for t in re.split(r"(\d+)", text)]
 
 
-# edition words that are not part of a character/franchise name ("Ghost Rider Epic Collection" -> ghost-rider)
+# edition words that are not part of a character/franchise name ("Ghost Rider Epic Collection" -> ghost-rider); the
+# number of "Vol 1" is a repeat of its own, not also a part of the word: two ways to read each are 2^n in a long name
 _EDITION_TAIL = re.compile(
     r"(?:\s+(?:prime|classics?|epic\s+collection|omnibus|annual|unlimited|legacy|deluxe(?:\s+edition)?|"
-    r"compendium|collection|masterworks|vol(?:ume)?\.?\s*\d*|\d+))+$", re.I)
+    r"compendium|collection|masterworks|vol(?:ume)?\.?\d*|\d+))+$", re.I)
 
 
 def tag_slug(text: str) -> str:

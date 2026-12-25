@@ -11,6 +11,8 @@ is not their matter: Admin -> Tools -> Publisher names does that.
   ComicVine has for its run, or not the one nearly all other issues of the run have. A company and its own imprint are
   no contradiction.
 
+What agrees with an earlier line is not questioned by a later one: applied, it would be proposed back at the next search.
+
 The series' publisher follows when no item of the series is left with the old one.
 
 ``series_publisher``: a series without a publisher, or with a name that is none, gets the one of its items.
@@ -107,8 +109,8 @@ def _judge(comic: Comic, runs: _Runs, catalogue: dict[str, list[dict]], spelled:
     if comic.library.kind not in (KIND_COMIC, KIND_MANGA):
         return None
     named = parse_filename(Path(comic.original_name or comic.file_name).name).publisher
-    if _apart(named, name):
-        return spelled(named, False), NAMED, True
+    if entry_of(named) is not None and entry_of(name) is not None:  # it settles the matter, no hint against it
+        return (spelled(named, False), NAMED, True) if _apart(named, name) else None
     if comic.series is None or comic.language != "en" or not known(comic):
         return None
     there = spelled(online(comic.series.cv_volume_id), False)
@@ -117,7 +119,7 @@ def _judge(comic: Comic, runs: _Runs, catalogue: dict[str, list[dict]], spelled:
     if _apart(there, name):
         return there, COMICVINE, False
     most = runs.most(comic)
-    if _apart(most, name):
+    if entry_of(there) is None and from_publisher(most) != "pl" and _apart(most, name):
         return most, RUN, False
     return None
 

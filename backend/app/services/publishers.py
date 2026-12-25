@@ -294,9 +294,10 @@ def merge(db: Session, target: str, sources: list[str], progress=None) -> dict:
     """A source of the target's key in another spelling ("MARVEL" into "Marvel") is merged by its exact
     spelling (``spellings``): its comics, Dump proposals and Publisher row; other spellings of the key stay.
     A file that cannot be moved stays in its folder ("failed"), its comic gets the name all the same, and the merge
-    goes on: "Tidy up folders" proposes the move again."""
+    goes on: "Tidy up folders" proposes the move again. A comic whose file is away now (its disk, the trash) gets the
+    name and nothing else. Each comic is asked for again when its turn comes: a publisher the user set meanwhile stays."""
     from ..settings_store import get_setting, set_setting
-    from .library import get_or_create_publisher, save_sidecar
+    from .library import get_or_create_publisher, locked_fields, save_sidecar
     from .organizer import refresh_destination
 
     target = (target or "").strip()
@@ -330,17 +331,26 @@ def merge(db: Session, target: str, sources: list[str], progress=None) -> dict:
     renamed = moved = failed = 0
     template = (get_setting(db, "folder_template") or "").strip()
     by_folder = template.startswith("{publisher}")
-    comics = [c for c in db.scalars(select(Comic).where(Comic.publisher_name.is_not(None), Comic.missing.is_(False)))
-              if merged(c.publisher_name)]
+    # {comic: whether the user's lock was on its publisher before the merge, which the merge is meant to change}
+    todo = {c.id: "publisher_name" in locked_fields(c)
+            for c in db.scalars(select(Comic).where(Comic.publisher_name.is_not(None))) if merged(c.publisher_name)}
     from . import safe_move
 
     moves: list = []
-    for i, comic in enumerate(comics):
+    for i, (comic_id, was_locked) in enumerate(todo.items()):
+        comic = db.get(Comic, comic_id, populate_existing=True)
+        if comic is None:
+            continue
         if progress:
-            progress(i, len(comics), comic.file_name)
+            progress(i, len(todo), comic.file_name)
+        if not merged(comic.publisher_name) or not was_locked and "publisher_name" in locked_fields(comic):
+            continue
         old_folder = _folder(comic.publisher_name)
         comic.publisher_name = target
         renamed += 1
+        if comic.missing:
+            db.commit()
+            continue
         lib = comic.library
         # 0.70: books by author; an in-place library: the names merge in the database only, no file moves
         if by_folder and lib is not None and not lib.is_dump and lib.kind != KIND_BOOK and not lib.in_place:

@@ -77,6 +77,10 @@ def test_what_the_metadata_says(head, author, day):
     ('<span class="author-name">Łucja Żak</span>', "Łucja Żak"),
     ('<p class="byline">Photographs and words from three summers in the valley, 1998-2001</p>', None),  # a sentence
     ('<p class="byline">by</p>', None),
+    ('<p class="byline">Von Ada Moss, 4. März 2026</p>', "Ada Moss"), ('<p class="byline">von Moss</p>', "Moss"),
+    ('<p class="byline">Par : Moss</p>', "Moss"), ('<p class="byline">Por Ada Moss · 6 min</p>', "Ada Moss"),
+    ('<p class="byline">Di Liu</p>', "Di Liu"), ('<p class="byline">Par Lindqvist · 6 min read</p>', "Par Lindqvist"),
+    ('<p class="byline">By Di Liu</p>', "Di Liu"), ('<p class="byline">Di Liu, Ada Moss</p>', "Di Liu, Ada Moss"),
 ])
 def test_the_author_the_page_shows(top, author):
     assert ah.page_info(page(top), URL).byline == author
@@ -171,6 +175,7 @@ def test_a_picture_at_hand_is_preferred():
     ("a.jpg 100w,b.jpg 200w", [("a.jpg", 100), ("b.jpg", 200)]), ("a.jpg,b.jpg", [("a.jpg,b.jpg", 0)]),
     ("a,b.jpg 1.5x , ", [("a,b.jpg", 1500)]), ("a.jpg 100w 50h, b.jpg 7q", [("a.jpg", 100), ("b.jpg", 0)]),
     (" , ,", []), ("", []), ("a.jpg ((((", [("a.jpg", 0)]), ("a.jpg ..x", [("a.jpg", 0)]),
+    ("a.jpg 800wide 640w", [("a.jpg", 640)]), ("a.jpg 1.2.3w", [("a.jpg", 0)]), ("a.jpg +2x", [("a.jpg", 2000)]),
 ])
 def test_srcset_is_read_as_a_browser_reads_it(value, choices):
     assert ah._srcset(value) == choices
@@ -180,6 +185,7 @@ def test_long_addresses_and_lists_take_no_long_time():
     begun = time.monotonic()
     ah._srcset("a.jpg 1w, " * 50000)
     ah._srcset("(" * 200000)
+    assert ah._srcset("a.jpg " + "1" * 60000 + ", b.jpg " + "." * 60000) == [("a.jpg", 0), ("b.jpg", 0)]
     ah._stand_in("/" + "pixel-" * 200000)
     ah._json_ld(ah._doc(ld(raw="{" + ", " * 100000)))
     assert time.monotonic() - begun < 10
@@ -200,6 +206,18 @@ def test_long_addresses_and_lists_take_no_long_time():
 ])
 def test_bytes_of_a_page(data, charset, text):
     assert ah.decode_html(data, charset) == text
+
+
+@pytest.mark.parametrize("before", ["", "\n ", "\ufeff"])
+def test_a_page_that_begins_with_an_xml_declaration(before):
+    """XHTML, in the encoding its declaration names; an address asked for (``redirect_stub``) reads it as well."""
+    declared = before + '<?xml version="1.0" encoding="{}"?>\n<!DOCTYPE html>\n'
+    for encoding in ("utf-8", "iso-8859-2") if before != "\ufeff" else ("utf-8",):
+        text = ah.decode_html((declared.format(encoding) + page(body="<p>Zażółć gęślą jaźń.</p>")).encode(encoding), None)
+        new, prepared = articles.from_page(text, URL, None, None)
+        assert new.title == "A tall ship" and "Zażółć gęślą jaźń." in new.markdown and "<?xml" not in prepared
+    stub = declared.format("utf-8") + "<html><head><script>window.location.href = '/next';</script></head><body></body></html>"
+    assert ah.redirect_stub(stub.lstrip("\ufeff"))
 
 
 def test_an_mhtml_page_that_names_its_charset_only_inside():

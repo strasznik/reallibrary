@@ -590,8 +590,9 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]+")
 
 
 def one_line(text: str | None) -> str:
-    """Text on one line: control characters (CR, LF, tab, ...) become a space (tags, names, playlist lines)."""
-    return re.sub(r" {2,}", " ", _CONTROL.sub(" ", text or "")).strip()
+    """Text on one line: control characters (CR, LF, tab, ...) become a space (tags, names, playlist lines). A run of
+    any blanks (no-break, ideographic, ...) becomes one too: the patterns that read a name are slow on a long one."""
+    return re.sub(r"\s{2,}", " ", _CONTROL.sub(" ", text or "")).strip()
 
 
 def _first(tags, *keys) -> str:

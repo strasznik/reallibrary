@@ -95,6 +95,36 @@ def test_what_contradicts_a_comics_publisher(filed):
         online: ("Dynamite", pc.COMICVINE, False), odd: ("IDW", pc.RUN, False)}
 
 
+def test_what_was_applied_is_not_proposed_back(filed):
+    """Weaker evidence says nothing against a name that stronger evidence has: file name, ComicVine, the run."""
+    named = filed("Zqember 001 (2019) (Image).cbz", "Marvel", series_name="Zqember")
+    settled = filed("Zqember 002 (2019) (Image).cbz", "Image", series_name="Zqember")
+    house = filed("Zqfrost 001 (2019) (Egmont).cbz", "Egmont Polska", series_name="Zqfrost")  # the file says so too
+    online = filed("Zqdune 012 (2019).cbz", "IDW", series_name="Zqdune")
+    run = [filed(f"Zqdune {i:03d} (2019).cbz", "IDW", series_name="Zqdune") for i in range(1, 12)]
+    polish = filed("Zqgrove 030 (2019).cbz", "Egmont Polska", series_name="Zqgrove")
+    beside = [filed(f"Zqgrove {i:03d} (2019).cbz", "Marvel" if i == 1 else "Egmont Polska", series_name="Zqgrove")
+              for i in range(1, 30)]
+    volumes = {named: (9700421, "Marvel"), online: (9700422, "Dynamite Entertainment")}
+    with session_scope() as db:
+        for cid, (volume, name) in volumes.items():
+            db.get(Comic, cid).series.cv_volume_id = volume
+            db.add(CvCache(key=volume_cache_key(volume), payload=json.dumps({"id": volume, "publisher": {"name": name}})))
+    ids = [named, settled, house, online, *run, polish, *beside]
+    try:
+        fixes = _fixes(ids, "publisher")
+        assert {cid: _new(fixes[cid]) for cid in ids if cid in fixes and cid not in (*run, *beside)} == {
+            named: ("Image", pc.NAMED, True), online: ("Dynamite", pc.COMICVINE, False), polish: ("Marvel", pc.POLISH, False)}
+        for cid in (named, online, polish):  # these alone, the others of their runs stay
+            with session_scope() as db:
+                KINDS["publisher"].apply(db, fixes[cid])
+        assert not {named, settled, house, online, polish} & set(_fixes(ids, "publisher"))
+    finally:
+        with session_scope() as db:
+            for volume, _name in volumes.values():
+                db.delete(db.get(CvCache, volume_cache_key(volume)))
+
+
 def test_a_locked_name_stays(filed):
     cid = filed("Zqlock 01.cbz", "Unknown", series_name="Zqlock", locked_fields_json='["publisher_name"]')
     assert _fixes([cid], "publisher") == {}
