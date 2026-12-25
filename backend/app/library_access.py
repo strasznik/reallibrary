@@ -1,5 +1,7 @@
 """Library scope belongs to the authenticated request session, never to the connection pool."""
-from sqlalchemy import event, false, or_, select
+from functools import lru_cache
+
+from sqlalchemy import Integer, column, event, false, or_, select, table
 from sqlalchemy.orm import Session, with_loader_criteria
 
 from . import models as m
@@ -12,9 +14,9 @@ def bind_user(db: Session, user: m.User) -> m.User:
         db.info.pop(key, None)
     if user.is_admin or not user.limited_libraries:
         return user
-    ids = tuple(db.scalars(select(m.LibraryGrant.library_id).join(m.Library).where(
-        m.LibraryGrant.user_id == user.id, m.Library.enabled.is_(True), m.Library.is_dump.is_(False))))
-    db.info["library_scope"], db.info["library_ids"] = _criteria(ids), tuple(sorted(ids))
+    ids = tuple(sorted(db.scalars(select(m.LibraryGrant.library_id).join(m.Library).where(
+        m.LibraryGrant.user_id == user.id, m.Library.enabled.is_(True), m.Library.is_dump.is_(False)))))
+    db.info["library_scope"], db.info["library_ids"] = _criteria(ids), ids
     return user
 
 
@@ -29,18 +31,23 @@ def with_rules_of(db: Session, other: Session) -> Session:
     return other
 
 
-def _criteria(ids):
+@lru_cache(maxsize=16)  # made of the ids alone; what a user may see is asked for every request (``bind_user``)
+def _criteria(ids: tuple[int, ...]):
     """The rows a user of the libraries ``ids`` may read, per model. A row that belongs to an item is looked up by its own
     key: a list of everything the user may see was made again for every statement, seconds in a large library. "Its key is
     IN the visible ones with that key", not "EXISTS": were the key ever taken from another row than the one asked about,
     the answer would be less, never more."""
-    # Core subqueries with their own aliases avoid correlation with the caller's joins.
+    # Core subqueries with their own aliases avoid correlation with the caller's joins. Two columns, not the whole table:
+    # the rules are made for every request, and an alias copies each column.
+    def of(model):
+        return table(model.__tablename__, column("id", Integer), column("library_id", Integer)).alias()
+
     def shown(model, key):
-        rows = model.__table__.alias()
+        rows = of(model)
         return key.in_(select(rows.c.id).where(rows.c.id == key, rows.c.library_id.in_(ids)))
 
     def on_a_book(links, column, key):
-        links, rows = links.alias(), m.Comic.__table__.alias()
+        links, rows = links.alias(), of(m.Comic)
         return key.in_(select(links.c[column]).join(rows, rows.c.id == links.c.comic_id).where(
             links.c[column] == key, rows.c.library_id.in_(ids)).limit(1))
 
