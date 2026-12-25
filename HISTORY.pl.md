@@ -7,6 +7,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.17 (2026-12-25)
+
 ### Features
 - Poprawki zapisanych danych: gdy nowa wersja lepiej odczytuje tytuł, numer, rok, osobę albo język, pozycje dodane wcześniej zachowują starą wartość. Po tej aktualizacji Panel administratora → Narzędzia → „Poprawki” pokazuje, co zmieniłyby lepsze reguły: stara i nowa wartość obok siebie, z powodem. Nic nie jest zapisywane, dopóki tego nie zatwierdzisz, żaden plik nie jest ruszany, to, co ustawisz ręcznie, nigdy nie jest zaznaczone z góry, a każdą poprawkę można cofnąć.
 - Co przeglądają „Poprawki”: autorów, tytuły, cykle i numery ISBN książek, jedną książkę zapisaną jako dwie albo dwie zapisane jako jedną, numery komiksów, mang i czasopism, wydawców, języki, zepsute litery w audiobookach, tytuły i autorów kursów wideo, tagi utracone przy dawnych połączeniach oraz notatki, które wcześniejsza wersja przypisała do złej pozycji. Wątpliwe poprawki są na liście, ale nie są zaznaczone. „Zostaw” zachowuje obecną wartość, a propozycja wraca dopiero wtedy, gdy aplikacja ma inną.

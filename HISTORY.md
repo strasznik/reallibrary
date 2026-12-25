@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.17 (2026-12-25)
+
 ### Features
 - Corrections of stored values: when a new version reads a title, a number, a year, a person or a language better, items added before keep the old value. After this update Admin → Tools → "Corrections" lists what the better rules would change, the old and the new value side by side, with the reason. Nothing is written before you accept it, no file is touched, what you set yourself is never ticked for you, and every correction can be undone.
 - What "Corrections" looks through: authors, titles, cycles and ISBNs of books, one book kept as two or two kept as one, numbers of comics, manga and magazines, publishers, languages, broken letters in audiobooks, titles and authors of video courses, tags lost in old merges, and notes that an earlier version put on the wrong item. Doubtful ones are listed but not ticked. With "Leave it" a value stays, and nothing is offered for it again until the app would propose something else.
