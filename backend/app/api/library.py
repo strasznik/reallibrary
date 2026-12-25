@@ -622,7 +622,7 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
                                  kind=s.library.kind),
         # 0.79: the book AI's universe proposal while the series has none (admins: accepting it is theirs)
         # the characters or titles it is shown under (services/title_groups.py), and the user's own choice
-        "titles": [{"key": k, "name": n} for k, n in title_groups.of_library(db, s.library_id).get(s.id, [])]
+        "titles": [{"key": k, "name": n} for k, n in title_groups.of_series(db, s)]
         if s.library.kind == KIND_COMIC else [],
         "title_group": s.title_group,
         "universe_ai": book_universes.proposed_name(db, s.universe_ai)
