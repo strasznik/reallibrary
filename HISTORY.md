@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.18 (2026-12-25)
+
 ### Features
 - "Select all" and "Select none" stand above the lists with many tick boxes. "Corrections" (Admin → Tools) has them for each list and for all lists at once: "Select all" takes the doubtful ones too, and "Tick the certain ones" goes back to what the app proposes. The other lists are "Duplicate tags", "Tidy tags", magazines to join, the fields and files of an AI suggestion, YouTube videos of a course, the comics of a new reading plan and the libraries of an account.
 

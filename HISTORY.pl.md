@@ -7,6 +7,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.18 (2026-12-25)
+
 ### Features
 - „Zaznacz wszystkie” i „Odznacz wszystkie” są teraz nad listami z wieloma polami wyboru. „Poprawki” (Panel administratora → Narzędzia) mają je przy każdej liście i dla wszystkich list naraz: „Zaznacz wszystkie” obejmuje też poprawki wątpliwe, a „Zaznacz pewne” wraca do tego, co proponuje aplikacja. Pozostałe listy to „Zduplikowane tagi”, „Uporządkuj tagi”, czasopisma do połączenia, pola i pliki w propozycji AI, filmy YouTube kursu, komiksy nowego planu czytania i biblioteki konta.
 
