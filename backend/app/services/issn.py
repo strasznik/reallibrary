@@ -261,8 +261,9 @@ def unread_ids(db) -> list[int]:
     from ..models import Library
 
     return list(db.scalars(
-        select(Comic.id).join(Library, Library.id == Comic.library_id)
-        .where(Library.kind == "magazine", Library.enabled.is_(True), Comic.issn_checked.is_(False),
+        select(Comic.id)
+        .where(Comic.library_id.in_(select(Library.id).where(Library.kind == "magazine", Library.enabled.is_(True))),
+               Comic.issn_checked.is_(False),
                Comic.missing.is_(False), Comic.trashed.is_(False), Comic.error.is_(None),
                Comic.file_role != "attachment",
                or_(*(func.lower(Comic.file_name).like(f"%{ext}") for ext in (".pdf", ".epub", ".kepub"))))

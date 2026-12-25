@@ -14,6 +14,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy import event
 from sqlalchemy.orm import Mapped, Session, defer, lazyload, load_only, mapped_column, relationship
@@ -532,6 +533,13 @@ Index("ix_comics_authors_dirty", Comic.authors_dirty, Comic.id,  # book_authors.
       sqlite_where=Comic.authors_dirty.is_(True))
 Index("ix_comics_cv_pending", Comic.cv_pending, sqlite_where=Comic.cv_pending.is_(True))  # cv_pending.waiting_query
 Index("ix_comics_isbn_lookup", Comic.isbn_lookup, sqlite_where=Comic.isbn.is_not(None))  # isbn_lookup.waiting_ids
+
+# The items a start looks at again (``migrations``): a series name whose key may have changed (``migrations._keyed_anew``)
+# or whose spaces are untidy, no original date yet. SQLite keeps the index whatever version of the app writes, so no start
+# reads the table for them and none has to remember what the one before did. Another condition = another name of the index
+LOOKED_AT_AT_START = ("(series_name GLOB '*[^ -~]*' OR instr(series_name, '++') > 0 OR instr(series_name, '#') > 0"
+                      " OR instr(series_name, '  ') > 0 OR series_name <> trim(series_name) OR original_mtime IS NULL)")
+Index("ix_comics_start", Comic.series_name, Comic.series_id, Comic.original_mtime, sqlite_where=text(LOOKED_AT_AT_START))
 
 
 # 0.36: what lists of comics read (api.common.comic_summary, series cards, Home shelves, reading order, "next",

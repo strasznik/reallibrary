@@ -14,7 +14,7 @@ import unicodedata
 
 from sqlalchemy import text
 
-from .filename_parser import ascii_key, series_key
+from .filename_parser import ascii_key, keyed_anew, series_key
 
 
 def _keyed_anew(*columns: str) -> str:
@@ -68,7 +68,8 @@ class _Keys:
             names = self.of_library.get(library_id, {})
             now = {key.split("@")[0] for key in names}
             self._heads[library_id] = {old: series_key(name) for name in names.values()
-                                       if name and (old := ascii_key(name)) != series_key(name) and old not in now}
+                                       if name and keyed_anew(name) and (old := ascii_key(name)) != series_key(name)
+                                       and old not in now}
         return self._heads[library_id]
 
     def row(self, row, library_id, names=(), series_id=None) -> bool:
