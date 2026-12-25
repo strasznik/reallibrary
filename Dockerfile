@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Base images are pinned by the digest of their multi-arch index (manifest list), taken 2026-12-23, next to the tag
+# Base images are pinned by the digest of their multi-arch index (manifest list), taken 2026-12-25, next to the tag
 # that names them. To refresh: read the current index digest of the tag (the Docker-Content-Digest header):
 #   curl -sI -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.oci.image.index.v1+json" \
 #        https://registry-1.docker.io/v2/library/node/manifests/24-slim | grep -i docker-content-digest
@@ -17,7 +17,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # --- runtime ----------------------------------------------------------------------------
-FROM python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \

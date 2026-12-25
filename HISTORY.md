@@ -12,6 +12,9 @@ the 0.x versions below are the history before it.
 ### Features
 - "Select all" and "Select none" stand above the lists with many tick boxes. "Corrections" (Admin → Tools) has them for each list and for all lists at once: "Select all" takes the doubtful ones too, and "Tick the certain ones" goes back to what the app proposes. The other lists are "Duplicate tags", "Tidy tags", magazines to join, the fields and files of an AI suggestion, YouTube videos of a course, the comics of a new reading plan and the libraries of an account.
 
+### Fixes
+- Dependency updates: py7zr 1.1.5, which fixes three security advisories (7z archives made on purpose to keep the processor busy or to get around the size limit of a check), httpx2 2.18.2; frontend: Vite 8.4.6, lucide-react 1.96; image: current Python base image.
+
 ## 1.17 (2026-12-25)
 
 ### Features
