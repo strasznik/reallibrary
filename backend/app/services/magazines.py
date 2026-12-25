@@ -300,10 +300,12 @@ def forget_titles(db: Session) -> None:
     db.info.pop("magazine_titles", None)
 
 
-def special_of(name: str, titles: tuple[Known, ...]) -> tuple[Known, str] | None:
+def special_of(name: str, titles: tuple[Known, ...], itself: bool = False) -> tuple[Known, str] | None:
     """(the magazine, the topic) of a name that belongs to a known title without being one: a special ("Example Weekly
     Extra", "Example Weekly - How to Buy a Bike"; any words after a title marked "always"), or one year of it ("Example
-    Weekly UK 2023": topic ""). None for a title itself, a country's edition ("Example Weekly UK") and any other name."""
+    Weekly UK 2023": topic ""). None for a title itself, a country's edition ("Example Weekly UK") and any other name.
+    A title of the user's library may still be a special of another one, unless it is a title of the list as well
+    (``itself``: the name is one, and the library's only series of that name is the one asked about)."""
     folded = fold_places(name)
     for k, word, pattern in _patterns(titles):
         m = pattern.match(folded) if word in folded else None
@@ -312,7 +314,7 @@ def special_of(name: str, titles: tuple[Known, ...]) -> tuple[Known, str] | None
         after = name[m.end():]
         said = after.strip(" -–:")
         if not said:
-            if k.own:
+            if k.own and not itself:
                 continue
             return None
         left = name[_past_region(name, mark(folded), m.end()):].strip(" -–:")
@@ -1311,7 +1313,10 @@ def _belongs(db: Session, series: Series, rows: list) -> tuple[object, str] | No
     if series.name_locked and series.name_locked_by != LOCK_MERGE:
         return None
     others = [r for r in rows if r.id != series.id]
-    found = special_of(series.name, known_titles(tuple(Known(r.name, own=True) for r in others if r.name)))
+    # one table for every series of the library: a table without the series asked about, made anew for each, took seconds
+    titles, name = known_titles(tuple(Known(r.name, own=True) for r in rows if r.name)), _squash(series.name)
+    itself = name in _spellings(known_titles()) and not any(_squash(r.name or "") == name for r in others)
+    found = special_of(series.name, titles, itself)
     if found is None:
         return None
     key = series_key(found[0].title)

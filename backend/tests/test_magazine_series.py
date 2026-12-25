@@ -224,6 +224,28 @@ def test_a_padded_number_is_the_same_issue(libs):  # noqa: F811
         assert item.number == "1" and magazines._same_issue(db, mags, item, comic).id == old.id
 
 
+def test_the_list_of_specials_filed_apart_reads_the_titles_once(libs, monkeypatch):  # noqa: F811
+    from app.services import data_lists
+
+    made, merge = [], magazines._merge_known
+    monkeypatch.setattr(magazines, "_merge_known", lambda titles: made.append(1) or merge(titles))
+    with session_scope() as db:
+        mags = _mag_lib(db, libs)
+        names = ["Zz Moto Weekly", "Zz Moto Weekly Extra", "Zz Moto Weekly - Tyres", "ZzMotoWeekly - Brakes", "Zz Harbour News",
+                 *(f"Zz Paper {chr(97 + i)}{chr(97 + i)}" for i in range(26))]
+        ids = {name: _series(db, mags, name).id for name in names}
+
+        def apart():
+            made.clear()
+            return {x["name"]: x["target"]["name"] for x in magazines.misfiled(db, mags.id) if x["id"] in ids.values()}
+
+        weekly = "Zz Moto Weekly"
+        assert apart() == dict.fromkeys(["Zz Moto Weekly Extra", "Zz Moto Weekly - Tyres", "ZzMotoWeekly - Brakes"], weekly)
+        assert len(made) <= 2  # not one table for each series
+        monkeypatch.setitem(data_lists._overlays, "extra_magazine_titles", ("Zz Moto Weekly - Tyres",))
+        assert set(apart()) == {"Zz Moto Weekly Extra", "ZzMotoWeekly - Brakes"}  # the user says it is a title
+
+
 def test_a_number_alone_names_no_issue_of_a_magazine_that_starts_again_every_year(libs):  # noqa: F811
     with session_scope() as db:
         mags = _mag_lib(db, libs)
