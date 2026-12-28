@@ -20,6 +20,7 @@ An edition holds nothing that came out after it. A title without a year that fit
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from bisect import bisect_left
@@ -428,3 +429,31 @@ def facts(db: Session, comics: list, libraries: list[int]) -> tuple[dict[int, Fa
 def libraries_of(db: Session, kind: str) -> list[int]:
     return list(db.scalars(select(Library.id).where(Library.is_dump.is_(False), Library.kind == kind,
                                                     Library.enabled.is_(True))))
+
+
+# --- what the AI may be asked ---------------------------------------------------------------------------------------
+
+def labels(row) -> list[str]:
+    """The issues an edition collects, as its list words them."""
+    try:
+        found = json.loads(row.collected_json or "[]")
+    except ValueError:
+        return []
+    return [r["label"] for r in found if isinstance(r, dict) and isinstance(r.get("label"), str) and r["label"].strip()] \
+        if isinstance(found, list) else []
+
+
+def mark(row) -> str:
+    """What the AI is told about a comic, as one word: an answer to another one is out of date."""
+    told = [row.series_name, row.edition_line, row.title, row.number, row.format, edition_year(row), labels(row)]
+    return hashlib.sha1(json.dumps(told, ensure_ascii=False).encode()).hexdigest()
+
+
+def askable(comics: Iterable[tuple[object, Facts]], stored: dict[int, dict[str, StoryDate]]) -> list[int]:
+    """The comics without a date the AI was not asked about yet, or was before their title or contents changed."""
+    out = []
+    for row, facts in comics:
+        answer = stored.get(row.id, {}).get(AI)
+        if facts.source in (None, AI) and (answer is None or answer.mark != mark(row)):
+            out.append(row.id)
+    return out
