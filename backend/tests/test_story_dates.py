@@ -277,3 +277,49 @@ def test_the_number_of_queries_does_not_grow(shelf):
     asked.clear()
     shelf.facts(comics[0], comics[-1])
     assert many == len(asked) <= 5
+
+
+def _ai(shelf, comic, first, last):
+    shelf.db.add(StoryDate(comic_id=comic.id, source="ai", year=first[0], month=first[1], year_to=last[0], month_to=last[1],
+                           mark=story_dates.mark(comic), writer="Ann Writer"))
+
+
+def test_an_ai_span_no_run_of_numbers_takes(shelf):
+    s = shelf.series("Lantern Zed")
+    wrong = shelf.comic(s, 2, 2022, fmt="omnibus", holds=[("Lantern Zed", None, 61, 81)])
+    slow = shelf.comic(s, 3, 2022, fmt="omnibus", holds=[("Lantern Zed", None, 82, 90)])
+    begins = shelf.comic(s, 4, 2022, fmt="omnibus", holds=[("Lantern Zed", None, 1, 12)])
+    mixed = shelf.comic(s, 5, 2022, fmt="omnibus", holds=[("Lantern Zed", None, 54, 55), ("Lantern Zed", None, 160, 160)])
+    _ai(shelf, wrong, (1991, 12), (2006, 3))
+    _ai(shelf, slow, (2006, 4), (2008, 4))
+    _ai(shelf, begins, (2005, 4), (2012, 6))
+    _ai(shelf, mixed, (1968, 7), (1981, 1))
+    got = shelf.facts(wrong, slow, begins, mixed)
+    assert [(f.first, f.last) for f in got] == [((2004, None), (2006, 3)), ((2006, 4), (2008, 4)), ((2005, 4), (2012, 6)),
+                                                ((1968, 7), (1981, 1))]
+    assert got[0].source == "ai" and got[0].at == 2004 * 12 + 6
+
+
+def test_an_ai_date_of_a_reprint_at_the_back(shelf):
+    s = shelf.series("Lantern Zed")
+    long = shelf.comic(s, 2, 2022, fmt="omnibus", holds=[("Lantern Zed", None, 61, 81), ("What If Zed Fell", None, 6, 8)])
+    early = shelf.comic(s, 5, 2023, fmt="tpb", holds=[("Lantern Zed", 2018, 46, 62), ("Lantern Zed", None, 1, 1)])
+    fits = shelf.comic(s, 6, 2023, fmt="tpb", holds=[("Lantern Zed", 2018, 46, 62), ("Lantern Zed", None, 1, 1)])
+    _ai(shelf, long, (1991, 12), (2006, 3))
+    _ai(shelf, early, (2018, 5), (2023, 8))
+    later = shelf.comic(s, 7, 2009, fmt="tpb", holds=[("Lantern Zed", None, 185, 191), ("Lantern Zed", None, 219, 219)])
+    _ai(shelf, fits, (2021, 11), (2023, 8))
+    _ai(shelf, later, (1981, 8), (1985, 6))
+    assert [f.first for f in shelf.facts(long, early, fits, later)] == [(2004, None), (2022, None), (2021, 11), (1981, 8)]
+
+
+def test_a_stray_number_before_the_rest_does_not_date_the_book(shelf):
+    s = shelf.series("Lantern Zed", start=2019, source="comicvine")
+    shelf.run(s, 1, 30, 2019)
+    stray = shelf.comic(s, 3, 2022, fmt="tpb", holds=[("Lantern Zed", None, 1, 1), ("Lantern Zed", None, 21, 30)])
+    close = shelf.comic(s, 4, 2022, fmt="tpb", holds=[("Lantern Zed", None, 1, 1), ("Lantern Zed", None, 5, 9)])
+    assert [f.first for f in shelf.facts(stray, close)] == [(2020, 9), (2019, 1)]
+
+
+def test_a_sources_number_after_a_writers_name_is_not_part_of_it():
+    assert story_dates.writers_of('{"writer": ["Ann Writer [40861]", "Ann Writer", "[12]"]}') == ("Ann Writer",)

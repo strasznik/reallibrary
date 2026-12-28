@@ -37,6 +37,7 @@ MODE = "published"
 KINDS = (KIND_COMIC, KIND_MANGA)
 FILL_IN = 2  # comics by somebody else inside a writer's run that do not end it
 PAUSE = 24  # months without a comic of the series: a writer who comes back begins a new block
+REACH = 48  # months: a book of stories from many years does not hold its writer's block open for all of them
 JOIN = 12  # months between a writer's comics in two series that are still one block
 OFFERED = 2  # comics of a name from which its order is worth offering
 OWN_SHARE = 0.4  # of the issues an edition lists: enough of the character's own series to be about it
@@ -57,7 +58,8 @@ class Item:
 
     @property
     def until(self) -> float:
-        return max(self.at, story_dates._months(self.facts.last) if self.facts.last else self.at)
+        last = story_dates._months(self.facts.last) if self.facts.last else self.at
+        return max(self.at, min(last, self.at + REACH))
 
     def place(self) -> tuple:
         """Its place in a block: by date, then number; of two that begin together the one that holds more first."""
@@ -165,19 +167,33 @@ def _parts(line: list[Item]) -> list[Block]:
     out: list[Block] = []
     n = 0
     while n < len(parts):
-        part = parts[n]
-        before = out[-1] if out else None
-        after = parts[n + 1] if n + 1 < len(parts) else None
-        if before and after and len(part.items) <= FILL_IN and before.keys & after.keys \
-                and after.start - before.end <= PAUSE and len(before.items) + len(after.items) >= 3 * len(part.items):
-            before.items += part.items + after.items
+        between = _fill_ins(out[-1], parts, n) if out else 0
+        if between:
+            before, after = out[-1], parts[n + between]
+            for part in parts[n:n + between + 1]:
+                before.items += part.items
+                before.end = max(before.end, part.end)
             before.keys &= after.keys
-            before.end = max(before.end, part.end, after.end)
-            n += 2
+            n += between + 1
         else:
-            out.append(part)
+            out.append(parts[n])
             n += 1
     return out
+
+
+def _fill_ins(before: Block, parts: list[Block], n: int) -> int:
+    """How many parts from ``n`` on only fill in for the writer of ``before``: each of ``FILL_IN`` comics at most, by whomever
+    (files often misspell a writer in one issue after another), and then he goes on; 0 when he does not."""
+    held = 0
+    for k in range(n, len(parts)):
+        part = parts[k]
+        if k > n and before.keys & part.keys and part.start - before.end <= PAUSE \
+                and len(before.items) + len(part.items) >= 3 * held:
+            return k - n
+        if len(part.items) > FILL_IN or part.start - before.end > PAUSE:
+            return 0
+        held += len(part.items)
+    return 0
 
 
 def blocks_of(items: list[Item]) -> list[Block]:

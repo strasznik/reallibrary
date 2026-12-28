@@ -51,6 +51,8 @@ MOST_ISSUES = 300  # in one entry of a list; more is a misread number
 APART = 24  # months: entries of a list further apart are different stories
 SHARE = 0.4  # of the listed issues the dated part must hold
 SURE = 24  # months an estimate may be off
+STRAY = 0.25  # of a group's issues: an entry with no more, well before the rest, does not date the book
+AWAY = 6  # months "well before" is
 
 Date = tuple[int, int | None]  # year, month
 
@@ -59,6 +61,7 @@ COLUMNS = (Comic.id, Comic.library_id, Comic.series_id, Comic.series_name, Comic
            Comic.language, Comic.creators_json, Comic.collected_json, Comic.cv_volume_id, Comic.publisher_name,
            Comic.file_name, Comic.original_name, Comic.cover_page, Comic.file_mtime, Comic.cover_source, Comic.added_at)
 _CHUNK = 900  # SQLite's variable limit
+_NOTE = re.compile(r"\s*\[\d+\]$")  # a source's own number after a name: "Ann Writer [12345]"
 _LEAD = re.compile(r"^\W*(?:materials?\s+from|stories\s+from|collects|collecting|plus|and|also)\s+", re.IGNORECASE)
 
 
@@ -95,7 +98,7 @@ def writers_of(creators_json: str | None) -> tuple[str, ...]:
     except ValueError:
         return ()
     names = (creators.get("writer") or creators.get("author") or []) if isinstance(creators, dict) else []
-    return tuple(dict.fromkeys(n.strip() for n in names if isinstance(n, str) and n.strip())) \
+    return tuple(dict.fromkeys(w for n in names if isinstance(n, str) and (w := _NOTE.sub("", n.strip())))) \
         if isinstance(names, list) else ()
 
 
@@ -414,6 +417,9 @@ def _edition(row, own_head: str, runs: _Runs) -> Facts:
     best = max(groups, key=lambda g: sum(n for _, n in g))
     if sum(n for _, n in best) < SHARE * sum(len(e.numbers) for e in entries):
         return out
+    size = sum(n for _, n in best)
+    while len(best) > 1 and best[0][1] <= STRAY * size and best[1][0].at - best[0][0].until > AWAY:
+        best = best[1:]  # "#1, #21-30": a misread number or a reprint, not where the book begins
     first, last = min(best, key=lambda f: f[0].at)[0], max(best, key=lambda f: f[0].until)[0]
     return out._replace(first=first.first, last=last.last, source=ESTIMATE if first.about else CONTENTS, at=first.at)
 
@@ -440,6 +446,29 @@ def _told(out: Facts, row: StoryDate, source: str) -> Facts:
                         at=_months(first))
 
 
+def _believed(out: Facts, comic) -> Facts:
+    """An answer of the AI whose first date is not that of what the book is mostly about: its main run of numbers came out
+    over more years than the slowest count takes, or did not reach them yet. The answer counted a reprint at the back, or is
+    wrong. The last date is kept and the first worked out from it, one issue a month. A book that begins with the first
+    issues of a run is left alone: those have their date, and the run may have paused."""
+    entries = _entries(comic)
+    if not entries or not out.first or not out.last:
+        return out
+    main = max(entries, key=lambda e: len(e.numbers))
+    if len(main.numbers) < (1 - STRAY) * sum(len(e.numbers) for e in entries):
+        return out
+    # a later issue of the same title counts: the last date may be its own
+    low, high = min(main.numbers), max(n for e in entries if e.heads == main.heads for n in e.numbers)
+    first, last = _months(out.first), _months(out.last)
+    at = last - (high - low)
+    if low <= LOW or high >= FIRST_YEAR or at <= first:
+        return out
+    early = main.year is not None and not _fits(main.year, low, out.first[0]) and _fits(main.year, low, _year(at))
+    if not early and last - first <= 3 * (high - low) + APART:
+        return out
+    return out._replace(first=(_year(at), None), at=at)
+
+
 def facts(db: Session, comics: list, libraries: list[int]) -> tuple[dict[int, Facts], dict[int, dict[str, StoryDate]]]:
     """({comic: what is known of its stories}, {comic: the stored rows by source}) of ``rows``; ``libraries``: where the
     dated issues are looked for."""
@@ -463,7 +492,7 @@ def facts(db: Session, comics: list, libraries: list[int]) -> tuple[dict[int, Fa
         by = stored.get(c.id, {})
         if AI in by:
             if got.source in (None, ESTIMATE):
-                got = _told(got, by[AI], AI)
+                got = _believed(_told(got, by[AI], AI), c)
             if not got.writers and by[AI].writer:
                 got = got._replace(writers=(by[AI].writer,))
         if USER in by:

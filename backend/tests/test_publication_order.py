@@ -287,3 +287,29 @@ def test_a_large_order_asks_the_database_as_often_as_a_small_one(shelf):
         book = shelf.comic(shelf.series(f"{NAME} Book {n}"), 1, 2010, fmt="tpb", holds=[(NAME, 1998, n + 1, n + 4)])
         shelf.db.add(StoryDate(comic_id=book.id, source="ai", year=1990, mark=story_dates.mark(book)))
     assert queries() <= few + 1 <= 16
+
+
+def test_misspelled_writers_in_a_row_do_not_cut_a_run(shelf):
+    s = shelf.series(NAME, start=1998, source="comicvine")
+    shelf.run(s, 1, 9, 1998)
+    for n, name in enumerate(("Wrong One", "Wrong Two", "Wrong Three"), 10):
+        shelf.run(s, n, n, 1998, by=[name], month=n)
+    shelf.run(s, 13, 14, 1999)
+    assert [(b["writers"], len(b["items"])) for b in view(shelf)["blocks"]] == [(["Ann Writer"], 14)]
+
+
+def test_different_writers_after_somebody_who_does_not_come_back_keep_their_blocks(shelf):
+    s = shelf.series(NAME, start=1998, source="comicvine")
+    shelf.run(s, 1, 9, 1998)
+    for n, name in enumerate(("Bob Other", "Cid Third"), 10):
+        shelf.run(s, n, n, 1998, by=[name], month=n)
+    assert [b["writers"] for b in view(shelf)["blocks"]] == [["Ann Writer"], ["Bob Other"], ["Cid Third"]]
+
+
+def test_a_book_of_stories_from_many_years_does_not_hold_a_block_open(shelf):
+    best, main = shelf.series(f"{NAME}: The Best Of"), shelf.series(NAME, start=1963, source="comicvine")
+    book = shelf.comic(best, 1, 2015, fmt="tpb", by=["Ann Writer"])
+    shelf.db.add(StoryDate(comic_id=book.id, source="ai", year=1963, year_to=1991, mark=story_dates.mark(book)))
+    bob = shelf.run(main, 100, 105, 1974, by=["Bob Other"])
+    ann = shelf.run(main, 106, 110, 1976)
+    assert [i for *_, i in shape(view(shelf))] == [[book.id], ids(bob), ids(ann)]
