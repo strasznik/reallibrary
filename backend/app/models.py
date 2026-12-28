@@ -1036,6 +1036,33 @@ class ReadingPlan(Base):
     seen_ids_json: Mapped[str | None] = mapped_column(Text)
     # an administrator's lock: no recalculation and no delete until it is taken off
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # "published": no AI drew it: a character's comics by when their stories were first published, worked out from the
+    # library whenever it is opened (services/publication_order.py). ``plan_json`` holds steps only while it is locked;
+    # ``corrections_json`` what the user changed: {"out": [ids], "in": [ids], "moves": [{"id", "anchor", "side"}]}
+    mode: Mapped[str | None] = mapped_column(String(16))
+    corrections_json: Mapped[str | None] = mapped_column(Text)
+
+
+class StoryDate(Base):
+    """When the stories in a comic were first published and who wrote them, as far as the library itself does not say
+    (services/story_dates.py): one row by the user, one by the AI. What the library says (a single issue's own date,
+    dated issues an edition collects) is worked out when it is needed and never stored. A year of None: the AI was asked
+    and did not know, or the user set the writer alone."""
+
+    __tablename__ = "story_dates"
+
+    comic_id: Mapped[int] = mapped_column(ForeignKey("comics.id", ondelete="CASCADE"), primary_key=True)
+    source: Mapped[str] = mapped_column(String(8), primary_key=True)  # user | ai
+    year: Mapped[int | None] = mapped_column(Integer)
+    month: Mapped[int | None] = mapped_column(Integer)
+    year_to: Mapped[int | None] = mapped_column(Integer)
+    month_to: Mapped[int | None] = mapped_column(Integer)
+    writer: Mapped[str | None] = mapped_column(String(255))
+    # ai: what it was asked about (title, contents, ...); another one now: it may be asked again
+    mark: Mapped[str | None] = mapped_column(String(40))
+    provider: Mapped[str | None] = mapped_column(String(64))
+    by: Mapped[str | None] = mapped_column(String(64))
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class PlanTieIns(Base):

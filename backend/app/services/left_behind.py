@@ -7,7 +7,7 @@ Rows with a foreign key go by themselves. The rest is let go here, in the transa
 * the places of the user's notes and files become places without an entry (``own_files.orphan_entities``);
 * the variant covers of a removed library's series are forgotten (``variants.library_gone``; the images stay on disk),
   and a cover of a deleted comic becomes one of its series;
-* the comics leave the steps of the reading plans;
+* the comics leave the steps of the reading plans, and what the user changed in an order by publication date;
 * the folders the app keeps for items of libraries used as they are (``data/extras/<kind>-<id>``: subtitles it made,
   covers it found, extracted audio, variant covers) move to ``data/extras/removed`` after the commit. Nothing in them is
   deleted.
@@ -91,14 +91,17 @@ def _missing(session: Session, model, ids: set[int]) -> set[int]:
 
 def _leave_plans(session: Session, gone: Callable[[set[int]], set[int]]) -> None:
     """The comics ``gone`` picks out of those a plan names leave it; a step left without one is a book to get."""
+    from . import order_corrections as corrections
+
     for plan in session.scalars(select(ReadingPlan)):
         try:
             data = json.loads(plan.plan_json or "{}")
             steps = [n for n in data.get("nodes") or [] if n.get("comic_ids")]
             lists = {name: set(json.loads(getattr(plan, name) or "[]")) for name in ("item_ids_json", "seen_ids_json")}
+            corrected = corrections.read(plan)
         except (ValueError, TypeError, AttributeError):
             continue
-        named = {i for n in steps for i in n["comic_ids"]} | set().union(*lists.values())
+        named = {i for n in steps for i in n["comic_ids"]} | set().union(*lists.values()) | corrections.named(corrected)
         out = gone({i for i in named if isinstance(i, int)}) if named else set()
         if not out:
             continue
@@ -108,6 +111,8 @@ def _leave_plans(session: Session, gone: Callable[[set[int]], set[int]]) -> None
         for name, ids in lists.items():
             if ids & out:
                 setattr(plan, name, json.dumps(sorted(ids - out)))
+        if corrections.named(corrected) & out:
+            corrections.write(plan, corrections.without(corrected, out))
 
 
 # --- the folders ------------------------------------------------------------------------------------------------------

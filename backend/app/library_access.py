@@ -68,7 +68,7 @@ def _criteria(ids: tuple[int, ...]):
     }
     for model in (m.Comic, m.Series, m.Audiobook, m.VideoCourse, m.Podcast, m.Article, m.WatchVideo, m.SavedView):
         rules[model] = model.library_id.in_(ids)
-    for model in (m.ReadProgress, m.ReadingStatus, m.ShelfItem, m.BookAuthor):
+    for model in (m.ReadProgress, m.ReadingStatus, m.ShelfItem, m.BookAuthor, m.StoryDate):
         rules[model] = shown(m.Comic, model.comic_id)
     for model in (m.AudioTrack, m.AudioProgress):
         rules[model] = shown(m.Audiobook, model.audiobook_id)

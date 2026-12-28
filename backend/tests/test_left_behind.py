@@ -206,6 +206,27 @@ def test_the_cover_of_a_deleted_issue_becomes_one_of_the_series(libs):  # noqa: 
 
 # --- reading plans ----------------------------------------------------------------------------------------------------
 
+def test_the_comics_of_a_removed_library_leave_the_corrections_of_an_order(libs):  # noqa: F811
+    """Their ids are given to other comics later: none of those may be out of an order, or moved in it, for them."""
+    stays, goes = _library(libs, "Ztest Order A"), _library(libs, "Ztest Order B")
+    here, there = _read(stays, "Meadow", "Brook"), _read(goes, "Orchard", "Quarry")
+    a, d, b, c = here["Meadow"], here["Brook"], there["Orchard"], there["Quarry"]
+    moves = [{"id": a, "anchor": d, "side": "after"}, {"id": d, "anchor": b, "side": "before"},
+             {"id": c, "anchor": a, "side": "before"}]
+    with session_scope() as db:
+        plan = ReadingPlan(universe="Ztest", title="Ztest", source="published", mode="published", plan_json="{}",
+                           corrections_json=json.dumps({"out": [a, b], "in": [c], "moves": moves}))
+        db.add(plan)
+        db.flush()
+        plan_id = plan.id
+    _remove(_admin(), goes)
+    with session_scope() as db:
+        plan = db.get(ReadingPlan, plan_id)
+        assert json.loads(plan.corrections_json) == {"out": [a], "in": [], "moves": moves[:1]}
+        db.delete(plan)
+    _remove(_admin(), stays)
+
+
 def test_the_comics_of_a_removed_library_leave_the_reading_plans(libs):  # noqa: F811
     stays, goes = _library(libs, "Ztest Plan A"), _library(libs, "Ztest Plan B")
     here, there = _read(stays, "Meadow"), _read(goes, "Orchard", "Quarry")

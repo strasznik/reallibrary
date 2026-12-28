@@ -71,7 +71,7 @@ CASES: dict[type, list[tuple[dict, bool]]] = {
     m.BookAuthor: [({"comic_id": SHOWN, "author_id": 1}, True), ({"comic_id": HIDDEN, "author_id": 2}, False),
                    ({"comic_id": SHOWN, "author_id": 3}, True), ({"comic_id": HIDDEN, "author_id": 3}, False),
                    ({"comic_id": GONE, "author_id": 4}, False)],
-    m.ReadProgress: ITEM, m.ReadingStatus: ITEM, m.ShelfItem: ITEM,
+    m.ReadProgress: ITEM, m.ReadingStatus: ITEM, m.ShelfItem: ITEM, m.StoryDate: ITEM,
     m.Highlight: [*ITEM[:3], ({"comic_id": None}, True)],  # a passage of a book the library does not have
     m.VariantCover: _by("series_id"), m.ArticleState: _by("article_id"), m.WatchState: _by("watch_id"),
     m.AudioLink: _by("book_id", "audiobook_id"), m.VideoLink: _by("book_id", "course_id"),

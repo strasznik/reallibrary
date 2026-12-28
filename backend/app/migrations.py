@@ -117,6 +117,9 @@ ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("reading_plans", "item_ids_json", "TEXT"),
     ("reading_plans", "seen_ids_json", "TEXT"),
     ("reading_plans", "locked", "BOOLEAN DEFAULT 0"),
+    # orders by first publication (services/publication_order.py); the table story_dates comes from create_all
+    ("reading_plans", "mode", "VARCHAR(16)"),
+    ("reading_plans", "corrections_json", "TEXT"),
     # 0.53: a book's type from the admin's list, and whether the AI was asked for its type and tags
     ("comics", "book_type", "VARCHAR(64)"),
     ("comics", "book_classified", "BOOLEAN DEFAULT 0"),
