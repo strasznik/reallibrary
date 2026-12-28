@@ -57,6 +57,7 @@ KINDS = (KIND_COMIC, KIND_MANGA)  # Books and Artbooks are filed by author, not 
 OWNER_AI_JOBS = ("dump_frame_ai", "reading_plan", "reading_plan_recalc", "tag_cleanup", "series_run_check_owner",
                  "plan_tie_ins")
 AI_STEP_JOBS = OWNER_AI_JOBS + ("coverage_recalc_ai",
+                                "story_dates_ai",  # "Date with AI" of an order by first publication
                                 "audiobook_link_ai",  # "Find with AI" (book <-> audiobook)
                                 "video_link_ai",  # the same for video courses
                                 "dump_book_types",  # "Check the types of Dump books"

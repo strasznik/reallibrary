@@ -46,7 +46,7 @@ REASONS = {
     NO_AI: "The AI fill is off or no AI provider is switched on (the AI picks the book among ComicVine's results)",
 }
 YIELD_TO = ("ai_fill", "dump_frame_ai", "reading_plan", "reading_plan_recalc", "tag_cleanup", "coverage_recalc_ai",
-            "fill_after_ban")
+            "fill_after_ban", "story_dates_ai")
 YIELDED = "Paused for another AI job; continues after it"
 
 

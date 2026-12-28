@@ -28,7 +28,8 @@ NAMES_OTHERS = {"audiobook_covers": "audiobook_ids", "video_category_ai": "cours
 KEEPS_TO_DO = frozenset({
     "author_bio", "book_classify", "cv_pending_fill", "dump_book_types", "dump_publishers", "dump_repropose",
     "fill_after_ban", "podcast_extract", "series_describe", "dump_run_check", "series_run_check",
-    "series_run_check_owner", "tag_cleanup", "tag_cleanup_apply", "tag_universe_cleanup", "tag_universe_undo"})
+    "series_run_check_owner", "story_dates_ai", "tag_cleanup", "tag_cleanup_apply", "tag_universe_cleanup",
+    "tag_universe_undo"})
 
 RETRYABLE_STATUSES = ("failed", "interrupted", "done", "stopped")  # 0.90: "stopped" is like "done"
 

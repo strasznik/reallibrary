@@ -420,6 +420,8 @@ def recalculate_plan(db: Session, settings: dict, plan: ReadingPlan) -> dict:
     from ..models import utcnow
 
     ensure_unlocked(db, plan)
+    if plan.mode:  # an order by publication date: no AI draws it (services/publication_order.py)
+        raise ValueError("This order is worked out from the library, not by the AI")
     if is_scoped(plan):  # 0.50: a character's or an event's plan
         return recalculate_scoped(db, settings, plan)
     context, allowed = plan_context(db, plan.universe, plan.kind)

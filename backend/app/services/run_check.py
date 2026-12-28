@@ -77,7 +77,7 @@ SPREAD_YEARS = 3  # library.ORDER_SLACK: a wider year spread among one frame's e
 KINDS = (KIND_COMIC, KIND_MANGA)
 MAX_FILES = 60  # ai_frames.MAX_FILES: one call
 YIELD_TO = ("ai_fill", "dump_frame_ai", "reading_plan", "reading_plan_recalc", "tag_cleanup", "coverage_recalc_ai",
-            JOB_OWNER, "plan_tie_ins")
+            JOB_OWNER, "plan_tie_ins", "story_dates_ai")
 YIELDED = "Paused for another AI job; continues after it"
 NOT_ON = "The AI check of series runs is switched off (Admin -> Metadata and AI)"
 NO_WEB = "No switched-on AI provider can search the web (Admin -> Metadata and AI: Web search, then Test web search)"

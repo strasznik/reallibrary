@@ -63,7 +63,7 @@ REASONS = {
 }
 YIELDED = "Paused for another AI job; continues after it"
 YIELD_TO = ("ai_fill", "dump_frame_ai", "reading_plan", "reading_plan_recalc", "tag_cleanup", "coverage_recalc_ai",
-            "series_run_check_owner", "plan_tie_ins")
+            "series_run_check_owner", "plan_tie_ins", "story_dates_ai")
 
 
 def waiting_query():

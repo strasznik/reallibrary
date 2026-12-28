@@ -98,6 +98,7 @@ JOB_LABELS = {
     "content_hashes": "Indexing comic pages for duplicate detection",
     "reading_plan": "Asking the AI for a reading plan",
     "reading_plan_recalc": "Asking the AI to recalculate a reading plan",
+    "story_dates_ai": "Asking the AI when comics were first published",
     "ai_fill": "Filling in new comics with the AI",
     "merge_publishers": "Merging publishers",
     "reorganize_folders": "Tidying up folders",
@@ -181,7 +182,7 @@ OWNER_JOBS = frozenset({"dump_apply", "dump_actions", "back_to_dump"})
 # long ai_fill would otherwise hold the ComicInfo.xml writes and the Dump follow-ups on the main lane)
 AI_LANE = frozenset({"ai_fill", "reading_plan", "reading_plan_recalc", "dump_frame_ai", "tag_cleanup",
                      "dump_publishers", "fill_after_ban", "coverage_recalc_ai", "cv_pending_fill",
-                     "dump_run_check", "series_run_check", "series_run_check_owner", "plan_tie_ins",
+                     "dump_run_check", "series_run_check", "series_run_check_owner", "plan_tie_ins", "story_dates_ai",
                      "book_classify", "series_describe", "author_bio", "audiobook_link_ai",
                      "video_link_ai", "dump_book_types", "book_titles_ai",
                      "video_category_ai",  # services/video_category_ai.py
@@ -265,6 +266,7 @@ DONE_BEFORE = "done_before"  # 0.46: the counts of the runs before it stepped as
 # row stored at tier 3 by an older version comes back at tier 2 on start (``_recover``).
 OWNER_AI_TYPES = frozenset({"dump_frame_ai", "reading_plan", "reading_plan_recalc", "tag_cleanup",
                             "series_run_check_owner", "plan_tie_ins", "coverage_recalc_ai",
+                            "story_dates_ai",  # "Date with AI" of an order by first publication
                             "audiobook_link_ai",  # "Find with AI" on an audiobook or a book page
                             "video_link_ai",  # the same for a video course
                             "dump_book_types",  # "Check the types of Dump books"
@@ -1975,7 +1977,7 @@ AUTO_RESUME = {"scan", "scan_paths", "metadata", "collected", "duplicates", "dum
                "contents_reread",
                "cover_sizes", "dump_frame_ai", "read_retry", "dump_publishers", "page_sizes", "fill_after_ban",
                "cv_pending_fill", "dump_run_check", "series_run_check", "series_run_check_owner", "plan_tie_ins",
-               "book_classify", "series_describe", "pdf_recount", "author_bio",
+               "story_dates_ai", "book_classify", "series_describe", "pdf_recount", "author_bio",
                # 0.56: not send_to_kindle (a mail is never sent twice unasked)
                "convert_book", "fulltext_index", "isbn_lookup", "issn_read", "book_quality", "reader_ids",
                "audiobook_link_ai", "video_link_ai", "dump_book_types", "book_titles_ai", "book_titles_pass",
@@ -4790,6 +4792,31 @@ def _reading_plan_recalc(ctx: JobContext, params: dict) -> str:
         ctx.update(progress=1)
         return (f"Reading plan recalculated: {plan.title} (#{plan.id}): added {diff['added']}, "
                 f"removed {diff['removed']}, moved {diff['moved']}")
+
+
+@handler("story_dates_ai")
+def _story_dates_ai(ctx: JobContext, params: dict) -> str:
+    """When the undated comics of a character were first published (services/story_dates_ai.py): the administrator's click,
+    many books per AI question, the answers checked. Database only."""
+    from .services import story_dates_ai
+    from .services.ai import AIError
+
+    name, kind = str(params.get("name") or ""), str(params.get("kind") or "comic")
+    ctx.update(total=1, progress=0, message=name)
+    with session_scope() as db:
+        todo = story_dates_ai.undated(db, name, kind, bool(params.get("guests")))
+        if not todo:
+            return "Nothing left to ask the AI about"
+        try:
+            chain = settings_store.provider_chain(db, params.get("provider"))
+        except AIError as exc:
+            raise RuntimeError(str(exc)) from None
+        out = story_dates_ai.run(db, chain, todo, ctx)
+    if not out["asked"]:
+        raise RuntimeError(out["stopped"] or out["error"])
+    ctx.update(progress=len(todo), total=len(todo))
+    return (f"First publication of {name}: the AI dated {out['dated']} of {len(todo)} comics, {out['unknown']} unknown"
+            + (f", {out['failed']} without an answer" if out["failed"] else "") + (f". {out['stopped']}" if out["stopped"] else ""))
 
 
 

@@ -54,7 +54,7 @@ def test_which_jobs_a_pause_holds():
         assert jobs.pausable(job_type, jobs.TIER_BACKGROUND), job_type
         assert not jobs.pausable(job_type, jobs.TIER_OWNER), job_type  # "Fill in" / "Run now" by the owner
     for job_type in ("dump_frame_ai", "reading_plan", "reading_plan_recalc", "tag_cleanup", "series_run_check_owner",
-                     "plan_tie_ins", "coverage_recalc_ai"):
+                     "plan_tie_ins", "coverage_recalc_ai", "story_dates_ai"):
         assert not jobs.pausable(job_type, jobs.TIER_BACKGROUND), job_type
     assert jobs.BACKGROUND_AI_JOBS <= jobs.AI_LANE
 
