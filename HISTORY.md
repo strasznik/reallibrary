@@ -9,6 +9,8 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.20 (2026-12-28)
+
 ### Features
 - Reading plans can be locked: "Lock plan" on a plan's page keeps its order as it is. A locked plan cannot be recalculated or deleted until an administrator presses "Unlock plan", and "Recalculate all" leaves it alone.
 - Reading order: all comics of a character or a team in the order their stories were first published, writer by writer, with the next one to read marked. Open it from a search in Comics or on Home, from a series, a tag or Reading plans ("By first publication"). Collected editions stand by the issues inside them, editions that overlap stand next to each other with their issue numbers, and what has no known date is listed at the end instead of being placed by the year of the edition. New comics fall into place by themselves. An administrator can set a date or a writer, move comics, take them out, lock the order, and ask the AI for the missing dates.
