@@ -197,6 +197,16 @@ Metadata sources:
   prices manual or from the public Azure Retail Prices API), `fill_after_ban.py` + `cv_pending.py` (AI-filled items
   that still want ComicVine, asked later when ComicVine can be asked), `series_describe.py`, `author_bio.py`,
   `book_classify.py`, `reading_plans.py` (AI reading plans per universe, character or event).
+- `services/publication_order.py` - a character's or a team's comics by when their stories were FIRST published, in blocks
+  per writer ("Reading order", `pages/ReadingOrderPage.tsx`, `GET /plans/published`): worked out from the database
+  whenever it is opened, nothing stored, no AI. `story_dates.py` says when that was: the user's date, a single issue's
+  own, the dated issues an edition collects, the AI's answer, an estimate where the known facts leave little room; never
+  the year an edition was printed (such a comic is listed as "Date not known"). `story_dates` holds the user's and the
+  AI's dates only. What an administrator moves, takes out or puts in is kept in one reading plan per name
+  (`ReadingPlan.mode` "published", `corrections_json`, `order_corrections.py`: a move names a neighbour, not a position)
+  and applied to whatever the order is then; a locked plan holds a copy of its order. Users limited to some libraries get
+  the order of the comics there without that plan. `story_dates_ai.py` (job, an administrator's click) asks about the
+  undated ones, many in one question, each once until its title or contents change.
 - `services/isbn.py` (ISBNs read from the files, check digit verified, ISBN-13), `isbn_pages.py` (which of the ISBNs a
   file prints are its own: the imprint page's, never an advert's; words in `app/data/isbn_words.json`), `isbn_match.py`
   (whether a catalogue's record is of this item: title, authors, volume), `isbn_corrections.py` (corrections of stored

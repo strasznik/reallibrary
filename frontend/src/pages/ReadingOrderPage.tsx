@@ -128,6 +128,7 @@ function Order({ name, kind }: { name: string; kind: "comic" | "manga" }) {
   const canChange = user.is_admin && !locked;
   const about = { name: data.name, kind };
   const all = inOrder(data);
+  const languages = new Set(all.map((i) => i.language)).size > 1; // named only where it tells them apart
   const next = all.find((i) => i.id === data.next_id);
   const edited = editing == null ? undefined : [...all, ...data.out].find((i) => i.id === editing);
   const members = (ids: number[], to: "out" | "in" | "auto", done?: string) =>
@@ -146,7 +147,7 @@ function Order({ name, kind }: { name: string; kind: "comic" | "manga" }) {
     return ok;
   };
   const row = (i: ReadingOrderItem, writers: readonly string[]) => (
-    <Row key={i.id} item={i} writers={writers} next={i.id === data.next_id} onEdit={canChange ? setEditing : undefined} />
+    <Row key={i.id} item={i} writers={writers} next={i.id === data.next_id} languages={languages} onEdit={canChange ? setEditing : undefined} />
   );
 
   return (
@@ -217,6 +218,21 @@ function Order({ name, kind }: { name: string; kind: "comic" | "manga" }) {
           {t("Show guest appearances ({n})", { n: data.guests })}
         </label>
       )}
+      {(data.undated.length > 0 || dating || (canChange && data.ask_ai > 0)) && (
+        <div className="row gap-s wrap mb small">
+          {data.undated.length > 0 && (
+            <button className="btn btn-small btn-ghost" onClick={() => document.getElementById("order-undated")?.scrollIntoView({ behavior: "smooth" })}>
+              {tn(data.undated.length, "{n} comic without a known date stands at the end", "{n} comics without a known date stand at the end")}
+            </button>
+          )}
+          {canChange && (data.ask_ai > 0 || dating) && aiCap.show && (
+            <button className="btn btn-small" disabled={dating || aiCap.disabled} title={aiCap.hint || undefined} onClick={() => setAsking(true)}>
+              {dating ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}{" "}
+              {dating ? t("The AI is working…") : tn(data.ask_ai, "Date {n} comic with AI", "Date {n} comics with AI")}
+            </button>
+          )}
+        </div>
+      )}
       {!data.count && !data.out.length && <Empty>{t("No comics of “{name}” in the library.", { name: data.name })}</Empty>}
       <div className={cx(isFetching && busy && "is-updating")}>
         {data.blocks.map((b) => (
@@ -226,16 +242,8 @@ function Order({ name, kind }: { name: string; kind: "comic" | "manga" }) {
             <ol className="order-rows">{b.items.map((i) => row(i, b.writers))}</ol>
           </section>
         ))}
-        {canChange && (data.ask_ai > 0 || dating) && aiCap.show && (
-          <div className="row gap-s wrap mb">
-            <button className="btn" disabled={dating || aiCap.disabled} title={aiCap.hint || undefined} onClick={() => setAsking(true)}>
-              {dating ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}{" "}
-              {dating ? t("The AI is working…") : tn(data.ask_ai, "Date {n} comic with AI", "Date {n} comics with AI")}
-            </button>
-          </div>
-        )}
         {data.undated.length > 0 && (
-          <section className="group order-block" data-testid="order-undated">
+          <section className="group order-block" id="order-undated" data-testid="order-undated">
             <BlockHead title={t("Date not known")} years={null} items={data.undated} onOut={canChange ? () => setLeaving(data.undated) : undefined} />
             <p className="muted small">
               {t("Nothing in the library says when these stories were first published. The year shown is that of the edition, so they are not put in the order by it.")}
@@ -335,10 +343,11 @@ function BlockHead({ title, years, items, onOut }: { title: string; years: strin
 }
 
 /** One comic. Rows out of sight are not laid out (content-visibility), so an order of hundreds opens at once. */
-const Row = memo(function Row({ item: i, writers, next, onEdit, children }: {
+const Row = memo(function Row({ item: i, writers, next, languages, onEdit, children }: {
   item: ReadingOrderItem;
   writers: readonly string[];
   next: boolean;
+  languages?: boolean;
   onEdit?: (id: number) => void;
   children?: ReactNode;
 }) {
@@ -353,7 +362,7 @@ const Row = memo(function Row({ item: i, writers, next, onEdit, children }: {
     edition && i.format !== "issue" ? t("edition from {year}", { year: edition }) : null,
     others.join(", "),
     i.format === "issue" ? null : formatLabel(i.format),
-    i.language ? languageLabel(i.language) : null,
+    languages && i.language ? languageLabel(i.language) : null,
   ].filter(Boolean);
   return (
     <li id={rowId(i.id)} className={cx("order-row", next && "is-next", read && "is-read")}>
@@ -428,7 +437,7 @@ function EditItem({ item, order, busy, onClose, onDate, onPlace, onOut, onSeries
   const { before, after } = neighbours(order, item.id);
   const up = step(order, item.id, "up");
   const down = step(order, item.id, "down");
-  const sameSeries = inOrder(order).filter((i) => i.series_id === item.series_id).length;
+  const sameSeries = inOrder(order).filter((i) => i.series_id != null && i.series_id === item.series_id).length;
   // what nobody changed is not stored as set by hand: it goes on being worked out
   const dated = item.set_date || from !== shown.from || to !== shown.to;
   const written = item.set_writer || writer.trim() !== (item.writers[0] ?? "");

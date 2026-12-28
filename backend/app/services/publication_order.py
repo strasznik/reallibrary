@@ -103,25 +103,31 @@ def _about(row, named) -> bool:
     return total > 0 and sum(len(e.numbers) for e in entries if named(e.title)) >= OWN_SHARE * total
 
 
-def offer(db: Session, name: str) -> dict:
-    """{"name", "kinds": [{"kind", "count"}]}: whether a name typed or clicked has an order to read. Any word may be typed
-    into a search, so it must be the name of a character, a tag or a title."""
+def spelled(db: Session, name: str) -> str | None:
+    """The name as the library writes it: that of a universe, a character, a team, a tag or a title; None for any other
+    word."""
     from ..models import Tag
     from .universe_tags import canonical
 
-    name = clean_name(name)
-    name = canonical(name) or name
     slug, head = tag_slug(name), M.line_of(name).head
-    if not slug or not head or not (
-            any(tag_slug(n) == slug for n in db.scalars(select(Tag.name).where(Tag.kind.in_(("character", "team", "tag")))))
-            or any(M.line_of(n).head == head for n in db.scalars(select(Series.name).distinct()) if n)):
-        return {"name": name, "kinds": []}
-    kinds = []
-    for kind in KINDS:
-        found = candidates(db, name, kind)
-        if len(found) >= OFFERED:
-            kinds.append({"kind": kind, "count": len(found)})
-    return {"name": name, "kinds": kinds}
+    if not slug or not head:
+        return None
+    if known := canonical(name):
+        return known
+    kinds = {"character": 0, "team": 1, "tag": 2}
+    tags = [(kinds[kind], tag) for tag, kind in db.execute(select(Tag.name, Tag.kind).where(Tag.kind.in_(kinds)))
+            if tag_slug(tag) == slug]
+    return min(tags)[1] if tags else min(
+        (n for n in db.scalars(select(Series.name).distinct()) if n and M.line_of(n).head == head), key=len, default=None)
+
+
+def offer(db: Session, name: str) -> dict:
+    """{"name", "kinds": [{"kind", "count"}]}: whether a name typed or clicked has an order to read. Any word may be typed
+    into a search, so it must be a name the library knows (``spelled``)."""
+    name = clean_name(name)
+    known = spelled(db, name)
+    kinds = [{"kind": kind, "count": n} for kind in KINDS if (n := len(candidates(db, known, kind))) >= OFFERED] if known else []
+    return {"name": known or name, "kinds": kinds}
 
 
 def clean_name(name: str | None) -> str:
@@ -348,7 +354,7 @@ def view(db: Session, user_id: int, name: str, kind: str, *, with_guests: bool =
     from ..api.common import cover_url, progress_dict, progress_map
 
     plan = saved(db, name, kind)
-    name = plan.scope_name if plan is not None else name
+    name = plan.scope_name if plan is not None else spelled(db, name) or name
     blocks, undated, more = _order(db, name, kind, plan, with_guests)
     order = [i for _, items in blocks for i in items] + undated
     everything = order + more["out"]

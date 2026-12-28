@@ -95,7 +95,7 @@ def test_the_users_changes(made):
     listed = next(x for x in _plans() if x["id"] == plan_id)
     assert (listed["mode"], listed["scope_name"], listed["comic_count"], listed["new_matching"]) == ("published", NAME, 5, 1)
     assert call(lambda b, db, u: api.recalculate(plan_id, b, db, u), api.RecalcIn()) == {
-        "job_id": None, "diff": {"added": 1, "removed": 0, "moved": 0}}
+        "diff": {"added": 1, "removed": 0, "moved": 0}}
     assert page()["plan"]["new"] == 0
     # everything taken back
     call(api.place_comic, api.PlaceIn(name=NAME, comic_id=fourth))

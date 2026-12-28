@@ -7109,6 +7109,8 @@ export const pl: Record<string, string> = {
   "Nothing in the library says when these stories were first published. The year shown is that of the edition, so they are not put in the order by it.": "Nic w bibliotece nie mówi, kiedy te historie wyszły po raz pierwszy. Podany rok to rok wydania, dlatego nie decyduje o ich miejscu w kolejności.",
   "Date {n} comic with AI": "Zapytaj AI o datę: {n} komiks",
   "Date {n} comics with AI": "Zapytaj AI o daty: {n} komiksy|Zapytaj AI o daty: {n} komiksów",
+  "{n} comic without a known date stands at the end": "{n} komiks bez znanej daty stoi na końcu",
+  "{n} comics without a known date stand at the end": "{n} komiksy bez znanej daty stoją na końcu|{n} komiksów bez znanej daty stoi na końcu",
   "Taken out of the order": "Wyjęte z kolejności",
   "Put back": "Włóż z powrotem",
   "Taken out; it is listed at the end of the page": "Wyjęte; jest na liście na końcu strony",

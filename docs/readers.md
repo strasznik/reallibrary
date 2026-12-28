@@ -3,6 +3,7 @@
 In Admin → Users choose Libraries beside a reader. All current and future libraries is the default.
 Clear it and tick the libraries to share. Leaving the list empty hides the entire catalog. Administrators
 always see all libraries. Restricted users see enabled grants only, without the Dump or shared reading plans.
+A reading order by first publication is worked out for them from the comics they may open.
 Check open registration when setting up a private household, as new accounts start with all libraries.
 
 Saving grants ends browser sessions. A device key or signed media link must resolve the account's current

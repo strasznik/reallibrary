@@ -240,7 +240,8 @@ def test_a_year_alone_comes_after_the_number_before_it(shelf):
 def test_an_offer_for_a_name(shelf):
     shelf.run(shelf.series(NAME, start=1998, source="comicvine"), 1, 3, 1998)
     shelf.db.flush()
-    assert publication_order.offer(shelf.db, "  lantern   zed ")["kinds"] == [{"kind": "comic", "count": 3}]
+    assert publication_order.offer(shelf.db, "  lantern   zed ") == {"name": NAME, "kinds": [{"kind": "comic", "count": 3}]}
+    assert view(shelf, "lantern zed")["name"] == NAME
     assert publication_order.offer(shelf.db, "Nobody Known")["kinds"] == []
     assert publication_order.offer(shelf.db, "Zed")["kinds"] == []  # a word of a title, nobody's name
     assert publication_order.offer(shelf.db, " ")["kinds"] == []

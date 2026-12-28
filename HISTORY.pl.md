@@ -9,6 +9,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ### Features
 - Plany czytania można blokować: „Zablokuj plan” na stronie planu zachowuje jego kolejność. Zablokowanego planu nie da się przeliczyć ani usunąć, dopóki administrator nie naciśnie „Odblokuj plan”, a „Przelicz wszystkie” go pomija.
+- Kolejność czytania: wszystkie komiksy postaci lub drużyny w kolejności pierwszej publikacji historii, scenarzysta po scenarzyście, z zaznaczonym następnym do przeczytania. Otworzysz ją z wyszukiwania w Komiksach i na stronie głównej, ze strony serii, tagu albo z Planów czytania („Według pierwszej publikacji”). Wydania zbiorcze stoją według zeszytów, które zawierają, wydania, które się nakładają, stoją obok siebie z numerami zeszytów, a komiksy bez znanej daty są na końcu, zamiast trafić na miejsce według roku wydania. Nowe komiksy same trafiają na swoje miejsce. Administrator może ustawić datę lub scenarzystę, przesuwać komiksy, wyjmować je, zablokować kolejność i zapytać AI o brakujące daty.
 
 ## 1.19 (2026-12-26)
 

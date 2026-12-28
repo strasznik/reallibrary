@@ -9540,6 +9540,10 @@ select {
   padding: 0.05rem 0.5rem;
   cursor: inherit;
 }
+.order-marks .chip.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
 .order-side {
   display: flex;
   align-items: center;
@@ -9558,6 +9562,17 @@ select {
   display: grid;
   gap: 0.6rem;
   margin-bottom: 1.2rem;
+}
+.order-edit .row > .field {
+  flex: 0 1 7rem;
+}
+.order-edit .row > .field.grow {
+  flex: 1 1 12rem;
+}
+.order-edit input,
+.order-edit select {
+  width: 100%;
+  min-width: 0;
 }
 .order-edit h3,
 .order-edit p {

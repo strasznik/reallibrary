@@ -101,6 +101,7 @@ class PublishedIn(BaseModel):
 def _open_order(db: Session, body: PublishedIn, ids: list[int]) -> ReadingPlan:
     """The saved order a change goes to, made when there is none. ``ids``: the comics it is about."""
     name, kind = _published(body.name, body.kind)
+    name = publication_order.spelled(db, name) or name
     try:
         plan = publication_order.ensure(db, name, kind)
         reading_plans.ensure_unlocked(db, plan)  # after the flush: nobody can lock it any more
@@ -366,7 +367,7 @@ def recalculate(plan_id: PathId, body: RecalcIn, db: Session = Depends(get_db), 
     if publication_order.is_published(p):  # no AI and no job: worked out from the library as it is now
         diff = publication_order.recalculate(db, p)
         db.commit()
-        return {"job_id": None, "diff": diff}
+        return {"diff": diff}
     return {"job_id": jobs.enqueue("reading_plan_recalc", {"plan_id": p.id, "provider": body.provider,
                                                            "lang": body.lang, "by": user.username}, by_owner=True)}
 
