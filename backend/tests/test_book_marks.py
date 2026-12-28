@@ -145,6 +145,7 @@ FILES = {
     # one file's own, or of comics only
     "book_version_choices.comic_id", "organize_items.comic_id", "trash_items.comic_id", "reading_days.comic_id",
     "comic_hashes.comic_id", "contents_texts.comic_id", "sync_documents.comic_id", "kosync_progress.comic_id",
+    "story_dates.comic_id",
 }
 
 

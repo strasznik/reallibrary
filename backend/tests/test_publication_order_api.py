@@ -269,9 +269,7 @@ def test_an_answer_that_cannot_be(made, asked):
 def test_many_books_in_one_question_and_what_was_answered_stays(made, asked, monkeypatch):
     monkeypatch.setattr(story_dates_ai, "BATCH", 2)
     with session_scope() as db:
-        shelf = Shelf(db, "Comet books")
-        shelf.lib = db.get(Library, made["lib"])
-        shelf.n = 900
+        shelf = Shelf(db, lib=db.get(Library, made["lib"]), n=900)
         books = [shelf.comic(db.get(Series, made["run"]), n, 2020, fmt="tpb").id for n in range(2, 6)]
         db.commit()
     asked.answer = lambda found: ai.AIError("no") if len(asked) == 2 else [said(b["id"], year=2001) for b in found]

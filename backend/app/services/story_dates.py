@@ -18,7 +18,8 @@ few queries whatever the number of comics.
 A list is often read from a page by a machine, so each entry is checked before it is believed: its title must be one the
 library knows, and a date must fit what else is known. The year in "Example Hero (1998) #82-94" is the year the series
 began, not that of #82: it says which run is meant, that nothing in it is older, and when its first few issues came out.
-An edition holds nothing that came out after it, and that is all its own year is used for. A title without a year that fits several runs needs the same writers."""
+An edition holds nothing that came out after it, and that is all its own year is used for. A title without a year that
+fits several runs needs the same writers."""
 
 from __future__ import annotations
 
@@ -69,6 +70,7 @@ class Facts(NamedTuple):
     at: float = 0.0  # months, to sort by: a missing month is worked out from the issues around it
     issues: frozenset = frozenset()  # (run, number) of the issues it holds, as far as they are known
     since: int | None = None  # the earliest year its contents allow
+    whole: bool = False  # ``issues`` is all it holds: nothing in its list was left unread
 
 
 class _Dated(NamedTuple):
@@ -310,6 +312,15 @@ def _entries(row) -> list[_Entry]:
     return out
 
 
+def _listed(row) -> int:
+    """How many entries its list has, those ``_entries`` cannot use too."""
+    try:
+        found = json.loads(row.collected_json or "[]")
+    except ValueError:
+        return 0
+    return len(found) if isinstance(found, list) else 0
+
+
 def _fits(start: int, n: float, year: int) -> bool:
     """Issue ``n`` of a series begun in ``start`` can have come out in ``year`` (from two a month to four a year)."""
     if n >= FIRST_YEAR:  # an annual numbered by its year
@@ -370,13 +381,15 @@ def _began(entry: _Entry) -> _Dated | None:
 def _edition(row, own_head: str, runs: _Runs) -> Facts:
     """A collected edition by its contents: the dates of the largest group of its issues that came out together (a
     first appearance reprinted at the back does not make the book as old as that)."""
-    writers, issues = writers_of(row.creators_json), set()
+    writers, issues, whole = writers_of(row.creators_json), set(), True
     found: list[tuple[_Dated, int]] = []
     names: Counter = Counter()
     entries = _entries(row)
     for entry in entries:
         key, dated = _look_up(row, entry, own_head, runs)
-        if key is not None:
+        if key is None:
+            whole = False
+        else:
             issues.update((key, n) for n in entry.numbers)
             if not writers:
                 for run in runs.by_head.get(key[0], []):
@@ -388,7 +401,8 @@ def _edition(row, own_head: str, runs: _Runs) -> Facts:
         most = names.most_common(1)[0][1]
         writers = tuple(name for name, n in names.most_common(2) if n * 2 > most)
     since = min((e.year for e in entries if e.year), default=None)
-    out = Facts(writers=writers, issues=frozenset(issues), since=since)
+    out = Facts(writers=writers, issues=frozenset(issues), since=since,
+                whole=whole and len(entries) == _listed(row))
     groups: list[list[tuple[_Dated, int]]] = []
     for d in sorted(found, key=lambda f: f[0].at):
         if groups and d[0].at - max(x.until for x, _ in groups[-1]) <= APART:
@@ -408,7 +422,7 @@ def _single(row, runs: _Runs) -> Facts:
     run = runs.of_issue.get(row.id)
     n = row.number_value
     out = Facts(writers=writers_of(row.creators_json),
-                issues=frozenset((run.key, n) for n in number_range.values(row)) if run else frozenset())
+                issues=frozenset((run.key, n) for n in number_range.values(row)) if run else frozenset(), whole=True)
     if row.year and row.year >= FIRST_YEAR:
         date = (row.year, row.month)
         at = run.at[n] if run and run.dates.get(n) == date else _months(date)
@@ -484,7 +498,8 @@ def mark(row) -> str:
 
 
 def askable(comics: Iterable[tuple[object, Facts]], stored: dict[int, dict[str, StoryDate]]) -> list[int]:
-    """The comics without a date, or with an estimate alone, the AI was not asked about yet, or was before their title or contents changed."""
+    """The comics without a date, or with an estimate alone, the AI was not asked about yet, or was before their title or
+    contents changed."""
     out = []
     for row, facts in comics:
         answer = stored.get(row.id, {}).get(AI)

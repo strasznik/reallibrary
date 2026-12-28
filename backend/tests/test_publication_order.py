@@ -156,6 +156,21 @@ def test_the_next_one_to_read(shelf):
     assert inside == [issues[n].id for n in (2, 3, 4, 5)]  # shown, only passed over
 
 
+def test_an_edition_with_something_unknown_in_it_is_not_taken_for_read(shelf):
+    s = shelf.series(NAME, start=1998, source="comicvine")
+    issues = shelf.run(s, 1, 6, 1998)
+    held, unread = (NAME, 1998, 1, 3), ("Wholly Unknown Title", None, 1, 1)
+    same = shelf.comic(s, 1, 2010, fmt="tpb", by=["Ann Writer"], holds=[held])
+    more = shelf.comic(s, 2, 2011, fmt="tpb", by=["Ann Writer"], holds=[held, unread])
+    vague = shelf.comic(s, 3, 2012, fmt="tpb", by=["Ann Writer"], holds=[held])
+    vague.collected_json = json.dumps([*json.loads(vague.collected_json), {"title": "A new short story"}])
+    for n in (1, 2, 3):
+        shelf.db.add(ReadProgress(user_id=shelf.user, comic_id=issues[n].id, completed=True))
+    page = view(shelf)
+    assert [i["id"] for b in page["blocks"] for i in b["items"] if i["read_inside"]] == [same.id]
+    assert page["next_id"] in (more.id, vague.id)
+
+
 def test_a_new_comic_falls_into_place_and_is_marked(shelf):
     s = shelf.series(NAME, start=1998, source="comicvine")
     held = shelf.run(s, 1, 6, 1998)

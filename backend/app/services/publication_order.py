@@ -364,7 +364,8 @@ def view(db: Session, user_id: int, name: str, kind: str, *, with_guests: bool =
     progress = progress_map(db, user_id, [i.id for i in everything])
     done = {i.id for i in order if (p := progress.get(i.id)) and p.completed}
     known = {pair for i in order if i.id in done for pair in i.facts.issues}
-    read_inside = {i.id for i in order if i.id not in done and i.facts.issues and i.facts.issues <= known}
+    read_inside = {i.id for i in order if i.id not in done and i.facts.whole and i.facts.issues
+                   and i.facts.issues <= known}
     following = next((i.id for i in order if i.id not in done and i.id not in read_inside), None)
 
     def entry(i: Item) -> dict:

@@ -15,9 +15,10 @@ from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 class Shelf:
     """Rows of a library of their own, without files."""
 
-    def __init__(self, db, name="Story dates"):
-        self.db, self.n = db, 0
-        self.lib = Library(name=name, path=f"/nowhere/{name}", kind="comic")
+    def __init__(self, db, name="Story dates", *, lib=None, n=0):
+        """``lib``: a library made before, with ``n`` comics at most."""
+        self.db, self.n = db, n
+        self.lib = lib or Library(name=name, path=f"/nowhere/{name}", kind="comic")
         db.add(self.lib)
         db.flush()
 

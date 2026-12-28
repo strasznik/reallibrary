@@ -26,7 +26,7 @@ hashes, contents, page previews, quality, own cover page  the file
 names a file had (``BookRename``, ``FileRename``), its    the file    history of one row
 trash and Dump items, AI costs
 links to authors (``BookAuthor``)                         derived     made again from the authors of the main row
-reading plans, run checks                                 neither     comics and manga only
+reading plans, run checks, when stories first came out    neither     comics and manga only
 ========================================================  ==========  =================================================
 
 An attachment is no form of the book: a file linked as one keeps its marks to itself, unlinking shows them again.
