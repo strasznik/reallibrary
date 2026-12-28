@@ -133,6 +133,14 @@ def test_somebody_who_only_guests_is_shown(shelf):
     assert shape(page)[0][3] == [c.id] and page["guests"] == 0
 
 
+def test_a_team_by_its_tag(shelf):
+    c = shelf.comic(shelf.series("Copper Moth", start=1998, source="comicvine"), 5, 1999, 2)
+    c.tags.append(Tag(name=NAME, kind="team"))
+    shelf.run(shelf.series(NAME, start=1998, source="comicvine"), 1, 2, 1998)
+    page = view(shelf, with_guests=True)
+    assert page["guests"] == 1 and c.id in {i for *_, items in shape(page) for i in items}
+
+
 def test_the_next_one_to_read(shelf):
     s = shelf.series(NAME, start=1998, source="comicvine")
     issues = shelf.run(s, 1, 8, 1998)
@@ -232,7 +240,8 @@ def test_an_offer_for_a_name(shelf):
     shelf.db.flush()
     assert publication_order.offer(shelf.db, "  lantern   zed ")["kinds"] == [{"kind": "comic", "count": 3}]
     assert publication_order.offer(shelf.db, "Nobody Known")["kinds"] == []
-    assert publication_order.offer(shelf.db, "la")["kinds"] == []
+    assert publication_order.offer(shelf.db, "Zed")["kinds"] == []  # a word of a title, nobody's name
+    assert publication_order.offer(shelf.db, " ")["kinds"] == []
 
 
 def test_a_large_order_asks_the_database_as_often_as_a_small_one(shelf):

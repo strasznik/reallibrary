@@ -1,7 +1,7 @@
 """A character's or a team's comics in the order their stories were FIRST published, in blocks per writer.
 
 Worked out from the library whenever it is opened (dates: services/story_dates.py; whose comics:
-``reading_plans.candidates``): no AI, nothing is written, so a new comic falls into place by itself. Comics without a
+``candidates``): no AI, nothing is written, so a new comic falls into place by itself. Comics without a
 date come last in a group of their own; the year an edition was printed is shown there and never used as a date.
 
 Blocks. A comic is put with those of its writer: every series is cut where its writer changes, and the parts of one
@@ -79,10 +79,14 @@ class Block:
 
 # --- whose comics ---------------------------------------------------------------------------------------------------
 
+def candidates(db: Session, name: str, kind: str) -> dict[int, str]:
+    return reading_plans.candidates(db, "character", name, kind, teams=True)
+
+
 def members(db: Session, name: str, kind: str, taken_in: Iterable[int] = ()) -> tuple[dict[int, bool], list]:
     """({comic: whether it is only a guest appearance}, the rows). Without any comic of its own the name is somebody who
     only guests, and then nothing is left out."""
-    found = reading_plans.candidates(db, "character", name, kind)
+    found = candidates(db, name, kind)
     held = story_dates.rows(db, found)
     named = reading_plans.names_in(name)
     taken_in = set(taken_in)
@@ -100,16 +104,21 @@ def _about(row, named) -> bool:
 
 
 def offer(db: Session, name: str) -> dict:
-    """{"name", "kinds": [{"kind", "count"}]}: whether a name typed or clicked has an order to read."""
+    """{"name", "kinds": [{"kind", "count"}]}: whether a name typed or clicked has an order to read. Any word may be typed
+    into a search, so it must be the name of a character, a tag or a title."""
+    from ..models import Tag
     from .universe_tags import canonical
 
     name = clean_name(name)
-    if len(tag_slug(name)) < 3:
-        return {"name": name, "kinds": []}
     name = canonical(name) or name
+    slug, head = tag_slug(name), M.line_of(name).head
+    if not slug or not head or not (
+            any(tag_slug(n) == slug for n in db.scalars(select(Tag.name).where(Tag.kind.in_(("character", "team", "tag")))))
+            or any(M.line_of(n).head == head for n in db.scalars(select(Series.name).distinct()) if n)):
+        return {"name": name, "kinds": []}
     kinds = []
     for kind in KINDS:
-        found = reading_plans.candidates(db, "character", name, kind)
+        found = candidates(db, name, kind)
         if len(found) >= OFFERED:
             kinds.append({"kind": kind, "count": len(found)})
     return {"name": name, "kinds": kinds}
@@ -231,7 +240,7 @@ def ensure(db: Session, name: str, kind: str) -> ReadingPlan:
     """The saved plan of the name, made when there is none. ValueError without comics of it."""
     plan = saved(db, name, kind)
     if plan is None:
-        found = reading_plans.candidates(db, "character", name, kind)
+        found = candidates(db, name, kind)
         if not found:
             raise ValueError("Nothing of this character is in the library")
         plan = ReadingPlan(universe=name, kind=kind, title=name, mode=MODE, scope_kind="character", scope_name=name,
@@ -271,7 +280,7 @@ def recalculate(db: Session, plan: ReadingPlan) -> dict:
     to take the comics that came since the last time as seen. No AI."""
     counts = brief(db, plan)
     diff = {"added": counts["new_matching"], "removed": 0, "moved": 0}
-    plan.seen_ids_json = json.dumps(sorted(reading_plans.candidates(db, "character", plan.scope_name or "", plan.kind)))
+    plan.seen_ids_json = json.dumps(sorted(candidates(db, plan.scope_name or "", plan.kind)))
     plan.updated_at = utcnow()
     plan.last_diff_json = json.dumps(diff)
     return diff

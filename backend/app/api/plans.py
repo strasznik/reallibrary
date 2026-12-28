@@ -107,7 +107,7 @@ def _open_order(db: Session, body: PublishedIn, ids: list[int]) -> ReadingPlan:
     except ValueError as exc:
         db.rollback()
         raise HTTPException(409 if str(exc) == reading_plans.LOCKED else 404, str(exc)) from None
-    if ids and set(ids) - set(reading_plans.candidates(db, "character", name, kind)):
+    if ids and set(ids) - set(publication_order.candidates(db, name, kind)):
         db.rollback()
         raise HTTPException(404, "This comic is not one of the character's")
     return plan

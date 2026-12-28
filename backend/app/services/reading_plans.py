@@ -501,8 +501,8 @@ def _visible(q, libs: list[int]):
                    Comic.book_id.is_(None))
 
 
-def candidates(db: Session, scope: str, name: str, kind: str = KIND_COMIC) -> dict[int, str]:
-    """comic id -> why it is a candidate (WHY_*), database only."""
+def candidates(db: Session, scope: str, name: str, kind: str = KIND_COMIC, *, teams: bool = False) -> dict[int, str]:
+    """comic id -> why it is a candidate (WHY_*), database only. ``teams``: a team's tag counts like a character's."""
     from ..models import Tag, comic_tags
     from .filename_parser import tag_slug
 
@@ -522,8 +522,8 @@ def candidates(db: Session, scope: str, name: str, kind: str = KIND_COMIC) -> di
     if scope == "character":
         slug = tag_slug(name)
         tags = [tid for tid, tkind, tname in db.execute(select(Tag.id, Tag.kind, Tag.name).where(
-            Tag.kind.in_(("character", "tag"))))
-            if tag_slug(tname) == slug or (tkind == "character" and named(tname)
+            Tag.kind.in_(("character", "tag", "team") if teams else ("character", "tag"))))
+            if tag_slug(tname) == slug or (tkind != "tag" and named(tname)
                                            and len(_words(tname)) <= len(words) + 1)]
         if tags:
             q = _visible(select(Comic.id).join(comic_tags, comic_tags.c.comic_id == Comic.id), libs)
