@@ -37,6 +37,7 @@ import { bytes, cx, languageLabel, numberLabel, yearSpan } from "../util";
 import { getLang, t } from "../i18n";
 import { useCapability } from "../components/useCapability";
 import WebSources from "../components/WebSources";
+import ReadingOrderLink from "../components/ReadingOrderLink";
 import { coverBody, headerCover, isCoverTile } from "../seriesCover";
 import { byYear, coverageOpenByDefault, issueNumber, missingInGroup } from "../magazine";
 import { MANAGED } from "../libraryMode";
@@ -425,6 +426,7 @@ export default function SeriesPage() {
               </button>
             )}
             <ListButtons kind="series" id={s.id} />
+            {(s.library_kind === "comic" || s.library_kind === "manga") && !isMagazine && <ReadingOrderLink name={s.titles?.[0]?.name ?? s.name} />}
             {user.is_admin && (
               <>
                 <button className="btn" onClick={() => setEditing(true)}>

@@ -24,6 +24,7 @@ import {
 } from "../libraryViews";
 import { cx } from "../util";
 import { ComicCard, Empty, Grid, SeriesCard, SimilarNote } from "./Cards";
+import ReadingOrderLink from "./ReadingOrderLink";
 
 const PAGE = 48;
 
@@ -123,6 +124,7 @@ export function SearchComicHits({ q, hits, libraries }: { q: string; hits: Comic
             </button>
           ))}
         </div>
+        <ReadingOrderLink name={q} className="btn btn-small" />
         {targets.map((l) => (
           <Link key={l.id} className="btn btn-small search-open-in" data-testid="open-in"
                 to={openInLink(l, { q, layout, format, sort: hits.sort })}

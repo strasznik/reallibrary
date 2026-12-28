@@ -188,7 +188,9 @@ def test_the_users_date_and_writer(shelf):
     held = shelf.run(s, 1, 4, 1998)
     book = shelf.comic(s, 1, 2010, fmt="tpb")
     shelf.db.add(StoryDate(comic_id=book.id, source="user", year=1995, writer="Old Hand"))
-    assert shape(view(shelf)) == [(["Old Hand"], 1995, 1995, [book.id]), (["Ann Writer"], 1998, 1998, ids(held))]
+    page = view(shelf)
+    assert shape(page) == [(["Old Hand"], 1995, 1995, [book.id]), (["Ann Writer"], 1998, 1998, ids(held))]
+    assert [(b["items"][0]["set_date"], b["items"][0]["set_writer"]) for b in page["blocks"]] == [(True, True), (False, False)]
 
 
 def test_a_locked_order_does_not_change(shelf):

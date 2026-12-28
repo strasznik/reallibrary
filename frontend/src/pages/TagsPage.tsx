@@ -12,6 +12,7 @@ import { LoadError } from "../components/LoadError";
 import Modal, { Confirm } from "../components/Modal";
 import { useConfirmTagDelete } from "../components/TagGroups";
 import { useRun, useToast } from "../components/Toast";
+import ReadingOrderLink from "../components/ReadingOrderLink";
 import { t, tn } from "../i18n";
 import { comicTitle, cx, TAG_KIND_LABELS } from "../util";
 
@@ -607,6 +608,9 @@ export function TagPage() {
         <input type="checkbox" checked={details} onChange={() => setDetails(!details)} />
         {t("Show details too")}
       </label>
+      <div className="row gap-s wrap reading-order-offer">
+        <ReadingOrderLink name={name} />
+      </div>
       {user.is_admin && (
         <div className="toolbar">
           <button className="btn" onClick={() => setAdding(true)} title={t("Search comics and series to give them this tag")}>

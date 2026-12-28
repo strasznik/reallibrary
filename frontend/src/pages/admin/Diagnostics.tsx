@@ -244,6 +244,7 @@ const IO_SOURCE_LABELS: Record<string, string> = {
   content_hashes: "Page fingerprints",
   reading_plan: "Reading plan (AI)",
   reading_plan_recalc: "Reading plan again (AI)",
+  story_dates_ai: "When comics were first published (AI)",
   ai_fill: "AI fill of new comics, manga and books",
   merge_publishers: "Merging publishers",
   reorganize_folders: "Tidying up folders",

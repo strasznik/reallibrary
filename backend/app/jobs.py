@@ -4816,7 +4816,7 @@ def _story_dates_ai(ctx: JobContext, params: dict) -> str:
         raise RuntimeError(out["stopped"] or out["error"])
     ctx.update(progress=len(todo), total=len(todo))
     return (f"First publication of {name}: the AI dated {out['dated']} of {len(todo)} comics, {out['unknown']} unknown"
-            + (f", {out['failed']} without an answer" if out["failed"] else "") + (f". {out['stopped']}" if out["stopped"] else ""))
+            + (f"; {out['failed']} without an answer" if out["failed"] else "") + (f". {out['stopped']}" if out["stopped"] else ""))
 
 
 

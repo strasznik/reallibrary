@@ -140,6 +140,7 @@ export const JOB_QUERIES: Record<string, readonly string[]> = {
   pdf_epub_ai: [...LIBRARY, "epub-copy", "ai-usage"],
   reading_plan: ["plans", "plan", "plan-universes", "ai-usage"],
   reading_plan_recalc: ["plans", "plan", "plan-universes", "ai-usage"],
+  story_dates_ai: ["reading-order", "plans", "ai-usage"],
   backup: ["backups"],
   verify_backup: ["backups"],
   move_thumbs: ["system", "settings", "health", "reader-cache"],

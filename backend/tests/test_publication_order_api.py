@@ -262,7 +262,7 @@ def test_an_answer_that_cannot_be(made, asked):
         "year": 1999, "month": None, "year_to": None, "month_to": None, "writer": None}
     assert check({"year": 1999, "month": 6, "year_to": 1999, "month_to": 2}, row, None)["year_to"] is None
     asked.answer = lambda books: "nonsense"
-    assert work().endswith("dated 0 of 1 comics, 0 unknown, 1 without an answer")
+    assert work().endswith("dated 0 of 1 comics, 0 unknown; 1 without an answer")
     assert page()["ask_ai"] == 1  # it said nothing about the book: it may be asked again
 
 
@@ -275,7 +275,7 @@ def test_many_books_in_one_question_and_what_was_answered_stays(made, asked, mon
         books = [shelf.comic(db.get(Series, made["run"]), n, 2020, fmt="tpb").id for n in range(2, 6)]
         db.commit()
     asked.answer = lambda found: ai.AIError("no") if len(asked) == 2 else [said(b["id"], year=2001) for b in found]
-    assert work().endswith("dated 3 of 5 comics, 0 unknown, 2 without an answer")
+    assert work().endswith("dated 3 of 5 comics, 0 unknown; 2 without an answer")
     assert [len(q) for q in asked] == [2, 2, 1]
     with session_scope() as db:
         rows = {s.comic_id: s for s in db.scalars(select(StoryDate).where(StoryDate.comic_id.in_([*books, made["book"]])))}

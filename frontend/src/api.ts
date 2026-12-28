@@ -1861,6 +1861,66 @@ export interface ReadingPlanBrief {
   scope_kind?: "universe" | "character" | "event";
   scope_name?: string | null;
   new_matching?: number;
+  /** "published": an order by first publication, worked out when it is opened (ReadingOrder), no AI's plan */
+  mode?: "published" | null;
+}
+
+/** One comic of an order by first publication (backend services/publication_order.py) */
+export interface ReadingOrderItem {
+  id: number;
+  series_id: number | null;
+  series_name: string;
+  edition_line: string | null;
+  run_volume: number | null;
+  title: string | null;
+  number: string | null;
+  number_kind: ComicSummary["number_kind"];
+  number_last: string | null;
+  format: ComicSummary["format"];
+  language: string | null;
+  /** the file's own year: of an edition the year it was printed */
+  year: number | null;
+  cover_url: string | null;
+  progress: ComicSummary["progress"];
+  /** the issues an edition collects, "#7–12" */
+  issues: string | null;
+  writers: string[];
+  /** [year, month] its stories were first published, from and to; null: not known */
+  first: [number, number | null] | null;
+  last: [number, number | null] | null;
+  source: "user" | "issue" | "neighbours" | "contents" | "ai" | "estimate" | null;
+  /** nothing in it is older than this year (undated ones) */
+  since: number | null;
+  /** whether the user set its date, its writer */
+  set_date: boolean;
+  set_writer: boolean;
+  guest: boolean;
+  moved: boolean;
+  new: boolean;
+  /** its issues were all read in other editions */
+  read_inside: boolean;
+}
+
+/** GET /plans/published */
+export interface ReadingOrder {
+  name: string;
+  kind: "comic" | "manga";
+  count: number;
+  read: number;
+  next_id: number | null;
+  guests: number;
+  with_guests: boolean;
+  plan: { id: number; locked: boolean; new: number; changed: boolean } | null;
+  blocks: { writers: string[]; from: number | null; to: number | null; items: ReadingOrderItem[] }[];
+  undated: ReadingOrderItem[];
+  out: ReadingOrderItem[];
+  ask_ai: number;
+}
+
+/** GET /plans/published/offer */
+export interface ReadingOrderOffer {
+  name: string;
+  kinds: { kind: "comic" | "manga"; count: number }[];
 }
 
 /** 0.50 item B: the AI + web tie-ins shown in a plan's preview (job plan_tie_ins) */

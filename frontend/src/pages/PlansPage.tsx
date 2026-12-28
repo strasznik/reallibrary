@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LoaderCircle, Lock, LockOpen, Map as MapIcon, Plus, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
+import { ListOrdered, LoaderCircle, Lock, LockOpen, Map as MapIcon, Plus, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, serverText, type ComicSummary, type PlanTieIns, type Job, type PlanCandidates, type PlanUniverse, type ReadingPlanBrief, type ReadingPlanDetail } from "../api";
 
 /** "added 2, removed 1, moved 3" of the last recalculation */
@@ -23,6 +23,7 @@ import PlanMap from "../components/PlanMap";
 import SelectAll from "../components/SelectAll";
 import { useRun, useToast } from "../components/Toast";
 import { getLang, t, tn } from "../i18n";
+import { orderLink } from "../readingOrder";
 import { cx, dateTime } from "../util";
 import WebSources from "../components/WebSources";
 
@@ -55,11 +56,16 @@ export default function PlansPage() {
           <h1>{t("Reading plans")}</h1>
           <div className="muted">{t("What to read in which order, per universe: a map the AI draws from what your library holds.")}</div>
         </div>
-        {user.is_admin && (
-          <button className="btn btn-primary" onClick={() => setChoosing(true)}>
-            <Plus size={16} /> {t("New plan")}
-          </button>
-        )}
+        <div className="row gap-s wrap">
+          <Link className="btn" to="/plans/order" title={t("All comics of a character or a team, in the order their stories were first published, writer by writer")}>
+            <ListOrdered size={16} /> {t("By first publication")}
+          </Link>
+          {user.is_admin && (
+            <button className="btn btn-primary" onClick={() => setChoosing(true)}>
+              <Plus size={16} /> {t("New plan")}
+            </button>
+          )}
+        </div>
       </div>
       {choosing && (
         <Modal title={t("New plan")} onClose={() => setChoosing(false)}>
@@ -81,6 +87,10 @@ export default function PlansPage() {
             <button className="btn" onClick={() => navigate("/plans/new?scope=event")}>
               <span className="strong">{t("Event")}</span>
               <span className="muted small">{t("A crossover and its tie-ins, e.g. Venomverse: series, titles and story arcs of that name")}</span>
+            </button>
+            <button className="btn" onClick={() => navigate("/plans/order")}>
+              <span className="strong">{t("New: by publication date")}</span>
+              <span className="muted small">{t("All comics of a character or a team as they first came out, writer by writer. No AI needed, new comics fall into place by themselves")}</span>
             </button>
           </div>
         </Modal>
@@ -151,6 +161,18 @@ const LockedMark = () => (
 );
 
 function PlanBriefLink({ p }: { p: ReadingPlanBrief }) {
+  if (p.mode === "published")
+    return (
+      <Link to={orderLink(p.scope_name ?? p.title, p.kind)} className="panel plan-brief">
+        <div className="strong">
+          <ListOrdered size={15} /> {p.title} {p.locked && <LockedMark />}
+        </div>
+        <div className="muted small">
+          {[t("By first publication"), p.kind === "manga" ? t("Manga") : null, tn(p.comic_count, "{n} comic", "{n} comics")].filter(Boolean).join(" · ")}
+        </div>
+        {!!p.new_matching && <div className="small warn-text">{tn(p.new_matching, "1 new comic", "{n} new comics")}</div>}
+      </Link>
+    );
   return (
     <Link to={`/plans/${p.id}`} className="panel plan-brief">
       <div className="strong">
@@ -654,6 +676,7 @@ export function PlanView() {
   );
   if (!plan && !isLoading && error) return <LoadFailed error={error} />;
   if (isLoading || !plan) return <div className="page-loading" />;
+  if (plan.mode === "published") return <Navigate to={orderLink(plan.scope_name ?? plan.title, plan.kind)} replace />;
   const toggleLock = async () => {
     setLocking(true);
     try {

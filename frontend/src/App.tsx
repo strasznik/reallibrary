@@ -35,6 +35,7 @@ const NotesPage = lazy(() => chunk(import("./pages/NotesPage"))); // 0.90: the u
 const AuthorPage = lazy(() => chunk(import("./pages/AuthorPage")));
 const ArcsPage = lazy(() => chunk(import("./pages/ArcsPage")));
 const ArcPage = lazy(() => chunk(import("./pages/ArcsPage")).then((m) => ({ default: m.ArcPage })));
+const ReadingOrderPage = lazy(() => chunk(import("./pages/ReadingOrderPage")));
 const PlansPage = lazy(() => chunk(import("./pages/PlansPage")));
 const PlanView = lazy(() => chunk(import("./pages/PlansPage")).then((m) => ({ default: m.PlanView })));
 const NewScopedPlan = lazy(() => chunk(import("./pages/PlansPage")).then((m) => ({ default: m.NewScopedPlan })));
@@ -252,6 +253,7 @@ export default function App() {
             <Route path="/plans" element={<PlansPage />} />
             <Route path="/plans/universe" element={<UniversePlans />} />
             <Route path="/plans/new" element={<NewScopedPlan />} />
+            <Route path="/plans/order" element={<ReadingOrderPage />} />
             <Route path="/plans/:id" element={<PlanView />} />
             <Route path="/offline" element={<OfflinePage />} />
             <Route path="/audiobook/:id" element={<Suspense fallback={<PageLoading />}><AudiobookPage /></Suspense>} />

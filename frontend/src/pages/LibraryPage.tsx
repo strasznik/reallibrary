@@ -36,6 +36,7 @@ import { useCapability } from "../components/useCapability";
 import { canGoBackToDump } from "../backToDump";
 import { MANAGED } from "../libraryMode";
 import { SavedViewsBar } from "../components/SavedViews";
+import ReadingOrderLink from "../components/ReadingOrderLink";
 import { formatChips, layoutKey, otherFilters, parseFormats, readLayout, startLayout, titleSections, toggleFormat, viewParams, writeLayout, type Layout } from "../libraryViews";
 
 type View = Layout | "publishers";
@@ -611,6 +612,12 @@ function ComicLibraryPage() {
               {t("Tag")}: {tag} <X size={12} />
             </button>
           )}
+        </div>
+      )}
+
+      {(library?.kind === "comic" || library?.kind === "manga") && (q || (title && view === "series" && titleName !== "…")) && (
+        <div className="row gap-s wrap reading-order-offer">
+          <ReadingOrderLink name={q || titleName} />
         </div>
       )}
 

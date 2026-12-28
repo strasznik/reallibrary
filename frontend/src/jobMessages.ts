@@ -276,6 +276,9 @@ export const JOB_MESSAGE_PATTERNS = [
   "The AI found writers for {a} of {b}, {c} failed — review them in Admin → Gaps after updates", // fill_creators with the AI
   "The AI found writers for {a} of {b} — review them in Admin → Gaps after updates", // fill_creators with the AI
   "Plan kept as it was: {reason}", // reading_plan_recalc
+  "; {a} without an answer", // story_dates_ai
+  "First publication of {name}: the AI dated {a} of {b} comics, {c} unknown", // story_dates_ai
+  "Nothing left to ask the AI about", // story_dates_ai
   "Looking for collected issues: {name}", // detect
   "Accepted as a book of its own, not as a quality version: {reason}", // accept
   "Waiting for the file to finish copying: {name}", // accept

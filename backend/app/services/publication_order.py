@@ -363,6 +363,7 @@ def view(db: Session, user_id: int, name: str, kind: str, *, with_guests: bool =
 
     def entry(i: Item) -> dict:
         r, s = i.row, series.get(i.row.series_id)
+        by_user = more["stored"].get(r.id, {}).get(story_dates.USER)
         series_name = s.name if s else r.series_name
         volume = r.volume if s and s.creative_json and r.volume and r.format in story_dates.SINGLES \
             and 1930 <= r.volume <= 2100 else None
@@ -372,7 +373,7 @@ def view(db: Session, user_id: int, name: str, kind: str, *, with_guests: bool =
                 "year": r.year, "month": r.month, "cover_url": cover_url(r), "progress": progress_dict(progress.get(r.id)),
                 "issues": coverage.reprints(r, series_name), "writers": list(i.facts.writers),
                 "first": i.facts.first, "last": i.facts.last, "source": i.facts.source, "since": i.facts.since,
-                "set": story_dates.USER in more["stored"].get(r.id, {}), "guest": i.guest, "moved": i.moved,
+                "set_date": bool(by_user and by_user.year), "set_writer": bool(by_user and by_user.writer), "guest": i.guest, "moved": i.moved,
                 "new": r.id in more["new"], "read_inside": r.id in read_inside}
 
     return {

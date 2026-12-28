@@ -9454,3 +9454,112 @@ select {
 .bulk-preview { max-height: 38dvh; overflow-y: auto; padding-inline-start: 2rem; }
 .bulk-preview li { padding: .5rem .3rem; overflow-wrap: anywhere; }
 .bulk-preview li + li { border-top: 1px solid var(--border); }
+
+/* the order by first publication (pages/ReadingOrderPage.tsx) and the links to it */
+.reading-order-offer:not(:empty) {
+  margin-bottom: 0.8rem;
+}
+.reading-order .meter {
+  margin: 0.4rem 0 1rem;
+}
+.order-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.8rem;
+  margin-bottom: 0.4rem;
+}
+.order-block-head .group-title {
+  margin: 0;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.order-block-head .btn {
+  margin-left: auto;
+}
+.order-years {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.order-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.order-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 86px;
+}
+.order-row + .order-row {
+  border-top: 1px solid var(--border);
+}
+.order-row.is-next {
+  background: var(--accent-soft);
+  box-shadow: inset 4px 0 0 var(--accent);
+}
+.order-row.is-read .cover {
+  opacity: 0.55;
+}
+.order-link {
+  display: flex;
+  gap: 0.7rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.order-link .cover {
+  flex: 0 0 48px;
+  width: 48px;
+  align-self: flex-start;
+}
+.order-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.order-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.order-marks:empty {
+  display: none;
+}
+.order-marks .chip {
+  font-size: 0.74rem;
+  padding: 0.05rem 0.5rem;
+  cursor: inherit;
+}
+.order-side {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex: none;
+}
+.order-read {
+  color: var(--accent);
+}
+.order-out > summary {
+  cursor: pointer;
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+}
+.order-edit {
+  display: grid;
+  gap: 0.6rem;
+  margin-bottom: 1.2rem;
+}
+.order-edit h3,
+.order-edit p {
+  margin: 0;
+}
