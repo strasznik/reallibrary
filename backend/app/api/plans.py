@@ -24,6 +24,7 @@ def _plan_brief(p: ReadingPlan, db: Session | None = None) -> dict:
     nodes = data.get("nodes") or []
     return {"id": p.id, "universe": p.universe, "kind": p.kind, "title": p.title, "summary": p.summary,
             "focus": p.focus, "source": p.source, "language": p.language,
+            "locked": bool(p.locked),
             "created_at": p.created_at.isoformat() + "Z", "steps": len(nodes),
             "updated_at": p.updated_at.isoformat() + "Z" if p.updated_at else None,
             "last_diff": json.loads(p.last_diff_json) if p.last_diff_json else None,
@@ -180,6 +181,21 @@ def request_scoped_plan(body: ScopedPlanIn, db: Session = Depends(get_db), user:
     return {"job_id": job_id}
 
 
+class LockIn(BaseModel):
+    locked: bool
+
+
+@router.put("/{plan_id}/lock")
+def lock_plan(plan_id: PathId, body: LockIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """Locks a plan or takes the lock off. A locked plan is not recalculated (alone or with all) and not deleted."""
+    p = db.get(ReadingPlan, plan_id)
+    if p is None:
+        raise HTTPException(404, "Reading plan not found")
+    p.locked = body.locked
+    db.commit()
+    return _plan_brief(p, db)
+
+
 class RecalcIn(BaseModel):
     provider: str | None = None
     lang: str | None = None
@@ -191,6 +207,8 @@ def recalculate(plan_id: PathId, body: RecalcIn, db: Session = Depends(get_db), 
     p = db.get(ReadingPlan, plan_id)
     if p is None:
         raise HTTPException(404, "Reading plan not found")
+    if p.locked:
+        raise HTTPException(409, reading_plans.LOCKED)
     return {"job_id": jobs.enqueue("reading_plan_recalc", {"plan_id": p.id, "provider": body.provider,
                                                            "lang": body.lang, "by": user.username}, by_owner=True)}
 
@@ -202,8 +220,8 @@ class RecalcAllIn(RecalcIn):
 
 @router.post("/recalculate-all")
 def recalculate_all(body: RecalcAllIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    """One job per plan (of one universe, or all), one after another on the AI lane."""
-    q = select(ReadingPlan.id).order_by(ReadingPlan.id)
+    """One job per plan (of one universe, or all), one after another on the AI lane. Locked plans are left alone."""
+    q = select(ReadingPlan.id).where(ReadingPlan.locked.is_not(True)).order_by(ReadingPlan.id)
     if body.universe:
         q = q.where(ReadingPlan.universe == body.universe)
     if body.kind:
@@ -219,6 +237,8 @@ def delete_plan(plan_id: PathId, db: Session = Depends(get_db), user: User = Dep
     p = db.get(ReadingPlan, plan_id)
     if p is None:
         raise HTTPException(404, "Reading plan not found")
+    if p.locked:
+        raise HTTPException(409, reading_plans.LOCKED)
     db.delete(p)
     db.commit()
     return {"ok": True}

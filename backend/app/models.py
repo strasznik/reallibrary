@@ -1034,6 +1034,8 @@ class ReadingPlan(Base):
     scope_name: Mapped[str | None] = mapped_column(String(200))
     item_ids_json: Mapped[str | None] = mapped_column(Text)
     seen_ids_json: Mapped[str | None] = mapped_column(Text)
+    # an administrator's lock: no recalculation and no delete until it is taken off
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class PlanTieIns(Base):

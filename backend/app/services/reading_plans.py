@@ -401,6 +401,17 @@ def plan_diff(old: dict, new: dict) -> dict:
             "steps_before": len(old.get("nodes") or []), "steps_after": len(new.get("nodes") or [])}
 
 
+LOCKED = "This plan is locked. Unlock it first."
+
+
+def ensure_unlocked(db: Session, plan: ReadingPlan) -> None:
+    """Raises ValueError when the plan is locked, by the database's word: the lock may have been set while the AI was
+    drawing. Called after the flush too, when this session holds the write lock and nobody can set it any more."""
+    db.refresh(plan, ["locked"])
+    if plan.locked:
+        raise ValueError(LOCKED)
+
+
 def recalculate_plan(db: Session, settings: dict, plan: ReadingPlan) -> dict:
     """"Recalculate": the AI draws the plan's order again from the universe as the library holds it now (new
     comics, accepted ones, trashed ones gone), with the earlier steps as a hint, and the plan is updated in place
@@ -408,6 +419,7 @@ def recalculate_plan(db: Session, settings: dict, plan: ReadingPlan) -> dict:
     Raises (and changes nothing) when the AI fails or its answer holds no usable step. Returns the diff."""
     from ..models import utcnow
 
+    ensure_unlocked(db, plan)
     if is_scoped(plan):  # 0.50: a character's or an event's plan
         return recalculate_scoped(db, settings, plan)
     context, allowed = plan_context(db, plan.universe, plan.kind)
@@ -428,6 +440,7 @@ def recalculate_plan(db: Session, settings: dict, plan: ReadingPlan) -> dict:
     plan.updated_at = utcnow()
     plan.last_diff_json = json.dumps(diff)
     db.flush()
+    ensure_unlocked(db, plan)
     return diff
 
 
@@ -811,4 +824,5 @@ def recalculate_scoped(db: Session, settings: dict, plan: ReadingPlan) -> dict:
     plan.item_ids_json = json.dumps(sorted(allowed))
     plan.seen_ids_json = json.dumps(sorted(seen | set(found) | allowed))
     db.flush()
+    ensure_unlocked(db, plan)
     return diff

@@ -7,6 +7,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Features
+- Plany czytania można blokować: „Zablokuj plan” na stronie planu zachowuje jego kolejność. Zablokowanego planu nie da się przeliczyć ani usunąć, dopóki administrator nie naciśnie „Odblokuj plan”, a „Przelicz wszystkie” go pomija.
+
 ## 1.19 (2026-12-26)
 
 ### Features

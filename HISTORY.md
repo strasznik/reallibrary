@@ -9,6 +9,9 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- Reading plans can be locked: "Lock plan" on a plan's page keeps its order as it is. A locked plan cannot be recalculated or deleted until an administrator presses "Unlock plan", and "Recalculate all" leaves it alone.
+
 ## 1.19 (2026-12-26)
 
 ### Features

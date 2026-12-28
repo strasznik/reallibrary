@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LoaderCircle, Map as MapIcon, Plus, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
+import { LoaderCircle, Lock, LockOpen, Map as MapIcon, Plus, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, serverText, type ComicSummary, type PlanTieIns, type Job, type PlanCandidates, type PlanUniverse, type ReadingPlanBrief, type ReadingPlanDetail } from "../api";
@@ -144,11 +144,17 @@ const scopeLabel = (p: ReadingPlanBrief) => (p.scope_kind === "character" ? t("C
 const newMatching = (p: ReadingPlanBrief) =>
   p.new_matching ? tn(p.new_matching, "1 new matching comic", "{n} new matching comics") : null;
 
+const LockedMark = () => (
+  <span role="img" aria-label={t("Locked")} title={t("Locked")}>
+    <Lock size={13} aria-hidden />
+  </span>
+);
+
 function PlanBriefLink({ p }: { p: ReadingPlanBrief }) {
   return (
     <Link to={`/plans/${p.id}`} className="panel plan-brief">
       <div className="strong">
-        <MapIcon size={15} /> {p.title}
+        <MapIcon size={15} /> {p.title} {p.locked && <LockedMark />}
       </div>
       <div className="muted small">
         {[`${scopeLabel(p)}: ${p.scope_name ?? p.universe}`, dateTime(p.created_at), tn(p.steps, "{n} step", "{n} steps"), t("{n} items", { n: p.comic_count })].join(" · ")}
@@ -529,6 +535,7 @@ export function UniversePlans() {
   const working = (active ?? []).some((j) => j.type === "reading_plan" && (j.message === universe || j.status === "queued"));
   const recalculating = (active ?? []).some((j) => j.type === "reading_plan_recalc");
   const [confirmAll, setConfirmAll] = useState(false);
+  const unlocked = (plans ?? []).filter((p) => !p.locked).length;
   const recalcAll = async () => {
     const provider = await pickAi();
     if (!provider) return false;
@@ -590,16 +597,16 @@ export function UniversePlans() {
         <div className="plan-list">
           {user.is_admin && plans.length > 1 && (
             <div className="row gap-s wrap">
-              <button className="btn" onClick={() => setConfirmAll(true)} disabled={recalculating}>
+              <button className="btn" onClick={() => setConfirmAll(true)} disabled={recalculating || !unlocked}>
                 {recalculating ? <LoaderCircle size={16} className="spin" /> : <RefreshCw size={16} />}{" "}
-                {recalculating ? t("The AI is working…") : t("Recalculate all ({n})", { n: plans.length })}
+                {recalculating ? t("The AI is working…") : t("Recalculate all ({n})", { n: unlocked })}
               </button>
             </div>
           )}
           {plans.map((p, i) => (
             <Link key={p.id} to={`/plans/${p.id}`} className={cx("panel plan-brief", i === 0 && "is-latest")}>
               <div className="strong">
-                <MapIcon size={15} /> {p.title}
+                <MapIcon size={15} /> {p.title} {p.locked && <LockedMark />}
               </div>
               <div className="muted small">
                 {[dateTime(p.created_at), tn(p.steps, "{n} step", "{n} steps"), t("{n} items", { n: p.comic_count })].join(" · ")}
@@ -614,7 +621,7 @@ export function UniversePlans() {
       {confirmAll && (
         <Confirm
           title={t("Recalculate all plans?")}
-          text={t("The AI draws every plan of this universe again from what your library holds now. Reading progress stays. A plan changes only when the AI answers well; otherwise it stays as it is.")}
+          text={t("The AI draws every plan of this universe again from what your library holds now. Reading progress stays. A plan changes only when the AI answers well; otherwise it stays as it is.") + (unlocked < (plans?.length ?? 0) ? " " + t("Locked plans are left alone.") : "")}
           confirmLabel="Recalculate"
           onConfirm={recalcAll}
           onClose={() => setConfirmAll(false)}
@@ -632,6 +639,7 @@ export function PlanView() {
   const navigate = useNavigate();
   const [deleting, setDeleting] = useState(false);
   const [recalc, setRecalc] = useState(false);
+  const [locking, setLocking] = useState(false);
   const run = useRun();
   const toast = useToast();
   const pickAi = useAiProvider();
@@ -646,6 +654,17 @@ export function PlanView() {
   );
   if (!plan && !isLoading && error) return <LoadFailed error={error} />;
   if (isLoading || !plan) return <div className="page-loading" />;
+  const toggleLock = async () => {
+    setLocking(true);
+    try {
+      const ok = await run(() => api.put(`/plans/${plan.id}/lock`, { locked: !plan.locked }));
+      if (ok) toast(plan.locked ? t("Plan unlocked") : t("Plan locked"));
+      // also after a refusal: another administrator may have changed the lock meanwhile
+      await Promise.all([qc.invalidateQueries({ queryKey: ["plan", id] }), qc.invalidateQueries({ queryKey: ["plans"] })]);
+    } finally {
+      setLocking(false);
+    }
+  };
   const owned = plan.nodes.filter((n) => n.comics.length);
   const read = owned.filter((n) => n.comics.every((c) => c.progress?.completed)).length;
   return (
@@ -670,18 +689,26 @@ export function PlanView() {
         </div>
         {user.is_admin && (
           <div className="row gap-s wrap">
-            <button className="btn" onClick={() => setRecalc(true)} disabled={recalculating}>
+            <button className="btn" onClick={toggleLock} disabled={locking}>
+              {plan.locked ? <LockOpen size={16} /> : <Lock size={16} />} {plan.locked ? t("Unlock plan") : t("Lock plan")}
+            </button>
+            <button className="btn" onClick={() => setRecalc(true)} disabled={recalculating || plan.locked}>
               {recalculating ? <LoaderCircle size={16} className="spin" /> : <RefreshCw size={16} />}{" "}
               {recalculating ? t("The AI is working…") : t("Recalculate")}
             </button>
-            <button className="btn btn-danger-ghost" onClick={() => setDeleting(true)}>
+            <button className="btn btn-danger-ghost" onClick={() => setDeleting(true)} disabled={plan.locked}>
               <Trash2 size={16} /> {t("Delete plan")}
             </button>
           </div>
         )}
       </div>
+      {plan.locked && (
+        <p className="notice small">
+          <Lock size={13} aria-hidden /> {t("This plan is locked: it cannot be recalculated or deleted until an administrator unlocks it.")}
+        </p>
+      )}
       {diffText(plan) && <p className="small muted">{diffText(plan)}</p>}
-      {newMatching(plan) && (
+      {newMatching(plan) && !plan.locked && (
         <p className="notice small">
           {newMatching(plan)} — {user.is_admin ? t("press Recalculate to take them into the plan (reading progress stays)") : t("an administrator can recalculate the plan")}
         </p>

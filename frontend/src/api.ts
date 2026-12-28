@@ -1855,6 +1855,8 @@ export interface ReadingPlanBrief {
   /** last "Recalculate" (the AI drew the order again), and what it changed */
   updated_at: string | null;
   last_diff: { added: number; removed: number; moved: number; steps_before: number; steps_after: number } | null;
+  /** an administrator's lock: no recalculation and no delete until it is taken off */
+  locked: boolean;
   /** 0.50 item B: a universe's plan, or a character's / an event's (scope_name), and the matching comics added since */
   scope_kind?: "universe" | "character" | "event";
   scope_name?: string | null;

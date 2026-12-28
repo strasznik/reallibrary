@@ -286,3 +286,61 @@ def test_plan_diff_counts_order_changes_not_shifts():
     new = {"nodes": [{"comic_ids": [9]}, {"comic_ids": [1, 2]}, {"comic_ids": [3]}]}  # a new first step
     assert reading_plans.plan_diff(old, new) == {"added": 1, "removed": 0, "moved": 0, "steps_before": 2,
                                                  "steps_after": 3}
+
+
+def test_a_locked_plan_is_not_recalculated_or_deleted(universe, monkeypatch):
+    queued = []
+    monkeypatch.setattr(jobs, "enqueue", lambda t, p=None, **kw: queued.append(p["plan_id"]) or len(queued))
+    with session_scope() as db:
+        locked, free = (_stored_plan(db, universe, [[universe["web1"]]]) for _ in range(2))
+        user = _user(db)
+        assert plans_api.get_plan(locked, db, user)["locked"] is False
+        assert plans_api.lock_plan(locked, plans_api.LockIn(locked=True), db, user)["locked"] is True
+        for call in (lambda: plans_api.recalculate(locked, plans_api.RecalcIn(), db, user),
+                     lambda: plans_api.delete_plan(locked, db, user)):
+            with pytest.raises(HTTPException) as refused:
+                call()
+            assert refused.value.status_code == 409
+        plans_api.recalculate_all(plans_api.RecalcAllIn(universe="Marvel Universe", kind="comic"), db, user)
+        assert free in queued and locked not in queued
+        assert db.get(ReadingPlan, locked) is not None
+        plans_api.lock_plan(locked, plans_api.LockIn(locked=False), db, user)
+        assert plans_api.delete_plan(locked, db, user) == {"ok": True}
+        with pytest.raises(HTTPException):
+            plans_api.lock_plan(999999, plans_api.LockIn(locked=True), db, user)
+
+
+@pytest.mark.parametrize("when", ["before the job", "while the AI draws"])
+@pytest.mark.parametrize("scope", [None, "character"])
+def test_the_job_leaves_a_locked_plan_as_it_was(universe, monkeypatch, when, scope):
+    """The lock also counts when it is set after the recalculation was queued."""
+    with session_scope() as db:
+        plan_id = _stored_plan(db, universe, [[universe["web1"]], [universe["tpb"]]])
+        plan = db.get(ReadingPlan, plan_id)
+        if scope:
+            plan.scope_kind, plan.scope_name = scope, "Webslinger"
+            plan.item_ids_json = json.dumps([universe["web1"], universe["tpb"]])
+        before = plan.plan_json
+
+    def lock():
+        with session_scope() as db:
+            plans_api.lock_plan(plan_id, plans_api.LockIn(locked=True), db, _user(db))
+
+    asked = []
+
+    def fake_ai(settings, context, focus, previous=None):
+        asked.append(1)
+        lock()
+        return {"title": "New order", "nodes": [{"key": "a", "label": "Hammer", "comic_ids": [universe["tpb"]]}],
+                "edges": []}
+
+    monkeypatch.setattr(reading_plans, "ask_ai", fake_ai)
+    monkeypatch.setattr(settings_store, "provider_chain", lambda db, pid, lang=None: [{"_provider_id": "p1"}])
+    if when == "before the job":
+        lock()
+    with pytest.raises(RuntimeError, match="locked"):
+        jobs.HANDLERS["reading_plan_recalc"](_Ctx(), {"plan_id": plan_id})
+    assert len(asked) == (0 if when == "before the job" else 1)  # no AI call is paid for a locked plan
+    with session_scope() as db:
+        plan = db.get(ReadingPlan, plan_id)
+        assert plan.plan_json == before and plan.title == "Old order" and plan.locked
