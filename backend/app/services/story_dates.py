@@ -8,7 +8,9 @@ never taken for the date of the stories. What counts, the first that answers (``
 3. a collected edition: the issues its contents list, looked up among the dated single issues of that title and run in the
    library (``_Runs``);
 4. what the AI answered when an administrator asked it (services/story_dates_ai.py);
-5. nothing: the comic has no date, and whoever shows it says so.
+5. an estimate, called one wherever it is shown: the start of the run, how fast issues come out and the dated ones around
+   leave little room (``_Run.estimate``);
+6. nothing: the comic has no date, and whoever shows it says so.
 
 Nothing here is stored but 1 and 4, so a new issue, a corrected list or another title counts at once. Database only, a
 few queries whatever the number of comics.
@@ -16,7 +18,7 @@ few queries whatever the number of comics.
 A list is often read from a page by a machine, so each entry is checked before it is believed: its title must be one the
 library knows, and a date must fit what else is known. The year in "Example Hero (1998) #82-94" is the year the series
 began, not that of #82: it says which run is meant, that nothing in it is older, and when its first few issues came out.
-An edition holds nothing that came out after it. A title without a year that fits several runs needs the same writers."""
+An edition holds nothing that came out after it, and that is all its own year is used for. A title without a year that fits several runs needs the same writers."""
 
 from __future__ import annotations
 
@@ -36,8 +38,9 @@ from . import creative_runs, number_range
 from . import series_match as M
 from .fan_made import fan_made
 from .filename_parser import series_key
+from .run_match import EXACT_SOURCES
 
-USER, ISSUE, NEIGHBOURS, CONTENTS, AI = "user", "issue", "neighbours", "contents", "ai"
+USER, ISSUE, NEIGHBOURS, CONTENTS, AI, ESTIMATE = "user", "issue", "neighbours", "contents", "ai", "estimate"
 SINGLES = ("issue", "one_shot", "annual", "unknown")
 FIRST_YEAR = 1900
 LOW = 6  # up to this number an issue came out in the year its series began
@@ -46,9 +49,7 @@ BETWEEN = 24  # numbers between two dated issues that may be filled in
 MOST_ISSUES = 300  # in one entry of a list; more is a misread number
 APART = 24  # months: entries of a list further apart are different stories
 SHARE = 0.4  # of the listed issues the dated part must hold
-
-# where a run's start year is that of its issues: a year typed for a series of editions may be an edition's
-TOLD = ("list", "comicvine")
+SURE = 24  # months an estimate may be off
 
 Date = tuple[int, int | None]  # year, month
 
@@ -75,6 +76,7 @@ class _Dated(NamedTuple):
     at: float
     last: Date | None
     until: float
+    about: bool = False  # an estimate
 
 
 def _months(date: Date) -> float:
@@ -189,6 +191,35 @@ class _Run:
             return _Dated(*first, None, first[1])
         return _Dated(*first, last[0], last[1])
 
+    def estimate(self, numbers: list[float], limit: int | None) -> _Dated | None:
+        """When ``numbers`` came out by what is known around them, and only when that leaves ``SURE`` months: not before
+        the run's fastest count from its start and the dated issue before them, not after the one that follows, the
+        slowest count and ``limit``, the year an edition holding them was printed. Of a book printed decades later that
+        leaves decades: no estimate."""
+        first = self._about(min(numbers), limit)
+        if first is None:
+            return None
+        last = self._about(max(numbers), limit)
+        date = (_year(first), None)
+        return _Dated(date, first, (_year(last), None) if last else None, last or first, True)
+
+    def _about(self, n: float, limit: int | None) -> float | None:
+        if not self.start or self.step != 1:
+            return None
+        i = bisect_left(self.numbers, n)
+        begun = self.start * 12
+        # two a month to four a year
+        low, high, guess = begun + max(0.0, n - 1) / 2, begun + 36 + 3 * n, begun + 6 + n - 1
+        if i:
+            at, away = self.at[self.numbers[i - 1]], n - self.numbers[i - 1]
+            low, high, guess = max(low, at + away / 2), min(high, at + 3 * away), at + away
+        if i < len(self.numbers):
+            at, away = self.at[self.numbers[i]], self.numbers[i] - n
+            low, high = max(low, at - 3 * away), min(high, at - away / 2)
+        if limit:
+            high = min(high, limit * 12 + 11.5)
+        return min(max(guess, low), high) if 0 <= high - low <= SURE else None
+
     def by(self, numbers: Iterable[float]) -> Counter:
         return Counter(name for n in numbers for name in self.writers.get(n, ()))
 
@@ -236,7 +267,7 @@ class _Runs:
             parts[False, None] = []  # editions only: the run is known, no date of it is
         for (annual, volume), held in parts.items():
             start = volume if volumes else series.run_start if annual or regular <= 1 else None
-            if not held and series.run_source not in TOLD:
+            if not held and series.run_source not in EXACT_SOURCES:
                 start = None
             title = head + "annual" if annual else head
             run = _Run(title, series.id, start, held, 12 if annual or own else 1)
@@ -246,9 +277,9 @@ class _Runs:
             self.of_issue.update((c.id, run) for c in held)
 
     def started(self, series_id: int | None) -> int | None:
-        """The start year of the one run a series is, when a list or ComicVine says so."""
+        """The start year of the one run a series is, when a list, ComicVine or the user says so."""
         s = self.series.get(series_id)
-        return s.run_start if s is not None and s.run_source in TOLD and not s.creative_json else None
+        return s.run_start if s is not None and s.run_source in EXACT_SOURCES and not s.creative_json else None
 
 
 # --- what a collected edition lists ---------------------------------------------------------------------------------
@@ -296,8 +327,10 @@ def _look_up(row, entry: _Entry, own_head: str, runs: _Runs) -> tuple[tuple | No
     head = next((h for h in entry.heads if h in runs.by_head), None) if entry.heads else own_head
     own = head == own_head
     if head is None:
-        # a title the library does not have, but with a year and spelled like one: its first issues came out then
-        return (None, _began(entry)) if entry.year and M._CLEAN_LABEL.match(entry.title) else (None, None)
+        # a title the library does not have, but with a year and spelled like one
+        if not entry.year or not M._CLEAN_LABEL.match(entry.title):
+            return None, None
+        return None, _began(entry) or _Run("", 0, entry.year, []).estimate(entry.numbers, edition_year(row))
     low, limit = min(entry.numbers), edition_year(row)
     year = entry.year or (runs.started(row.series_id) if own else None)
     known = runs.by_head.get(head, [])
@@ -312,7 +345,8 @@ def _look_up(row, entry: _Entry, own_head: str, runs: _Runs) -> tuple[tuple | No
         if found:
             run, when = max(found, key=lambda f: sum(n in f[0].dates for n in entry.numbers))
             return run.key, when
-        return (head, year), _began(entry._replace(year=year))
+        run = next((r for r in known if r.start == year), None) or _Run(head, 0, year, [])
+        return (head, year), _began(entry._replace(year=year)) or run.estimate(entry.numbers, limit)
     mine = [(r, d) for r in runs.by_series.get(row.series_id, []) if (d := dated(r))] if own else []
     found = mine or [(r, d) for r in known if (d := dated(r))]
     writers = writers_of(row.creators_json)
@@ -367,7 +401,7 @@ def _edition(row, own_head: str, runs: _Runs) -> Facts:
     if sum(n for _, n in best) < SHARE * sum(len(e.numbers) for e in entries):
         return out
     first, last = min(best, key=lambda f: f[0].at)[0], max(best, key=lambda f: f[0].until)[0]
-    return out._replace(first=first.first, last=last.last, source=CONTENTS, at=first.at)
+    return out._replace(first=first.first, last=last.last, source=ESTIMATE if first.about else CONTENTS, at=first.at)
 
 
 def _single(row, runs: _Runs) -> Facts:
@@ -414,7 +448,7 @@ def facts(db: Session, comics: list, libraries: list[int]) -> tuple[dict[int, Fa
             got = _edition(c, names.get(c.series_id) or series_key(c.series_name or ""), runs)
         by = stored.get(c.id, {})
         if AI in by:
-            if got.first is None:
+            if got.source in (None, ESTIMATE):
                 got = _told(got, by[AI], AI)
             if not got.writers and by[AI].writer:
                 got = got._replace(writers=(by[AI].writer,))
@@ -450,10 +484,10 @@ def mark(row) -> str:
 
 
 def askable(comics: Iterable[tuple[object, Facts]], stored: dict[int, dict[str, StoryDate]]) -> list[int]:
-    """The comics without a date the AI was not asked about yet, or was before their title or contents changed."""
+    """The comics without a date, or with an estimate alone, the AI was not asked about yet, or was before their title or contents changed."""
     out = []
     for row, facts in comics:
         answer = stored.get(row.id, {}).get(AI)
-        if facts.source in (None, AI) and (answer is None or answer.mark != mark(row)):
+        if facts.source in (None, AI, ESTIMATE) and (answer is None or answer.mark != mark(row)):
             out.append(row.id)
     return out

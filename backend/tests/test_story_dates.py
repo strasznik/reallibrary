@@ -220,6 +220,30 @@ def test_the_user_comes_first_and_the_ai_last(shelf):
     assert (c.first, c.source) == ((1998, 3), "issue") and c.writers == ("Real Hand",)
 
 
+def test_an_estimate_where_little_room_is_left(shelf):
+    """#44 of a run begun in 2018 was not out before late 2019, and a book printed in 2020 holds nothing newer."""
+    books = shelf.series("Lantern Zed", start=2018, source="owner")
+    holds = [("Lantern Zed", None, 44, 47)]
+    soon, late = shelf.comic(books, 9, 2020, fmt="tpb", holds=holds), shelf.comic(books, 1, 2032, fmt="omnibus", holds=holds)
+    named = shelf.comic(shelf.series("Zed Library"), 1, 2020, fmt="tpb", holds=[("Copper Moth", 2018, 44, 47)])
+    no_year = shelf.comic(books, 3, None, fmt="tpb", holds=holds)
+    a, b, c, d = shelf.facts(soon, late, named, no_year)
+    assert a.source == "estimate" and a.first[0] in (2019, 2020) and a.first[1] is None
+    assert c.source == "estimate" and b.first is None and d.first is None
+    shelf.db.add(StoryDate(comic_id=soon.id, source="ai", year=2020, month=2))
+    assert _dates(shelf.facts(soon)) == ((2020, 2), (2020, 2), "ai")
+
+
+def test_an_estimate_between_dated_issues_far_apart(shelf):
+    issues = shelf.series("Lantern Zed", start=1998, source="comicvine")
+    shelf.run(issues, 1, 6, 1998)
+    shelf.comic(issues, 40, 2001, 6)
+    book = shelf.comic(issues, 1, 2024, fmt="tpb", holds=[("Lantern Zed", 1998, 33, 38)])
+    far = shelf.comic(issues, 1, 2024, fmt="tpb", holds=[("Lantern Zed", 1998, 14, 18)])
+    a, b = shelf.facts(book, far)
+    assert a.source == "estimate" and a.first[0] == 2000 and b.source == "estimate" and b.first[0] == 1999
+
+
 def test_two_issues_of_one_number_years_apart_date_nothing(shelf):
     mixed = shelf.series("Lantern Zed")
     shelf.comic(mixed, 2, 1998, 2)

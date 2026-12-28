@@ -23,6 +23,7 @@ import json
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -129,7 +130,7 @@ def _settle(items: list[Item]) -> None:
             lines.setdefault((i.row.series_id, i.row.format, i.row.edition_line), []).append(i)
     for line in lines.values():
         line.sort(key=lambda i: (i.row.number_value, i.row.id))
-        for before, i in zip(line, line[1:]):
+        for before, i in pairwise(line):
             if i.facts.first[1] is None and i.at < before.at < i.facts.first[0] * 12 + 12:
                 i.at = min(before.at + 0.02, i.facts.first[0] * 12 + 11.99)
 
