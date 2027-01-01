@@ -9,7 +9,8 @@ What builds up in the library folders over time, none of it a comic:
   ``.rc-move-<hex>`` (a move to another disk, also in the trash folder), ``.rc-tmp-<hex>-<name>`` (atomic writes). Only
   those older than STALE_AFTER go: a write in progress touches its file all the time;
 - empty folders (or holding only junk) in regular libraries. The Dump keeps its folders: they are drop
-  targets (uploads, SMB).
+  targets (uploads, SMB). A hidden folder stays everywhere, with what is above it: programs mark a place with an empty
+  one (``.stfolder`` of Syncthing, which stops syncing without it).
 
 ``scan`` only lists (one directory walk, no file reads); ``run`` (job ``disk_cleanup``) deletes, and with
 ``move_files`` also puts files where the folder template says (services/reorganize.py). The scheduler runs it
@@ -125,7 +126,8 @@ def scan(db: Session, now: float | None = None) -> dict:
                     temps.append(path)
                 else:
                     kept = True
-            if not kept and here != root and not lib.is_dump:
+            hidden = any(part.startswith(".") for part in here.relative_to(root).parts)
+            if not kept and here != root and not lib.is_dump and not hidden:
                 gone.add(here)
         # only the top of an empty branch is listed: removing it removes what is below
         empty += sorted(p for p in gone if p.parent not in gone)

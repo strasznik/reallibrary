@@ -73,6 +73,8 @@ def remove_empty_tree(folder: Path) -> bool:
 
     if covers(folder):  # an in-place library (or a folder holding one): nothing is removed
         return False
+    if folder.name.startswith("."):  # another program's marker, however empty
+        return False
     try:
         if folder.is_symlink() or not folder.is_dir():
             return False

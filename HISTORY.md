@@ -28,6 +28,7 @@ the 0.x versions below are the history before it.
 - Two first saves of the place in a comic, a book, an audiobook, a podcast, a video or an article at the same moment (two tabs, two devices) no longer end in an error for the second one.
 - KOReader sync: a question about a document the library does not know no longer opens the same unreadable e-books again every time; such a file is tried again after an hour.
 - A library whose path leads through a hidden folder (a name that begins with a dot) is watched like any other, so new files in it come in by themselves.
+- Disk cleanup leaves empty hidden folders alone, such as Syncthing's “.stfolder”: without it Syncthing stops syncing the folder.
 
 ## 1.20 (2026-12-28)
 

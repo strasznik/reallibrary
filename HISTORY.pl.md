@@ -26,6 +26,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Dwa pierwsze zapisy miejsca w komiksie, książce, audiobooku, podcaście, filmie lub artykule w tej samej chwili (dwie karty, dwa urządzenia) nie kończą się już błędem drugiego z nich.
 - Synchronizacja z KOReaderem: pytanie o dokument, którego biblioteka nie zna, nie otwiera już za każdym razem tych samych nieczytelnych e-booków; taki plik aplikacja próbuje ponownie po godzinie.
 - Biblioteka, której ścieżka prowadzi przez ukryty folder (nazwa zaczyna się od kropki), jest obserwowana jak każda inna, więc nowe pliki wchodzą same.
+- Porządki na dysku zostawiają puste ukryte foldery, np. „.stfolder” Syncthinga: bez niego Syncthing przerywa synchronizację folderu.
 
 ## 1.20 (2026-12-28)
 

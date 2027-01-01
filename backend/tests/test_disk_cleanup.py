@@ -14,7 +14,7 @@ import pytest
 from app import jobs, settings_store
 from app.db import session_scope
 from app.models import Library
-from app.services import disk_cleanup
+from app.services import disk_cleanup, folders
 from tests.test_trash_and_dump import make_cbz
 
 DAY_AGO = time.time() - 2 * 86400
@@ -103,6 +103,21 @@ def test_a_folder_that_got_a_file_after_the_scan_stays(libs, monkeypatch):
         monkeypatch.setattr(disk_cleanup, "scan", lambda db, now=None: found)
         disk_cleanup.run(db)
     assert (libs / "Comics" / "Late" / "Late 001.cbz").exists()
+
+
+def test_an_empty_hidden_folder_of_another_program_stays(libs):
+    comics = libs / "Comics"
+    for folder in (".stfolder", "Synced/.stfolder", "Synced/.versions/Old", "Gone/Series"):
+        (comics / folder).mkdir(parents=True)
+    (comics / ".stfolder" / ".DS_Store").write_bytes(b"x")
+    with session_scope() as db:
+        found = disk_cleanup.scan(db)
+        assert found["empty"] == [comics / "Gone"]
+        disk_cleanup.run(db)
+        # a marker that came after the scan keeps its folder too
+        assert not folders.remove_empty_tree(comics / "Synced")
+    assert (comics / ".stfolder").is_dir() and (comics / "Synced" / ".stfolder").is_dir()
+    assert (comics / "Synced" / ".versions" / "Old").is_dir() and not (comics / "Gone").exists()
 
 
 def test_daily_run_follows_the_settings(libs, monkeypatch):
