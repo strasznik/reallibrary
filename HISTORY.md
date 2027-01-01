@@ -48,7 +48,7 @@ the 0.x versions below are the history before it.
 - A month in a ComicInfo.xml that is no month (-1, 0, 13) is ignored instead of stored.
 - "Digital", "Webrip" and other source words outside brackets after the year ("Example 001 (2016) Digital.cbz") no longer hide the issue number. Files already in a library keep their names.
 - The readers of comics and books leave Ctrl, Alt and Cmd shortcuts to the browser: Ctrl+F searches instead of switching to full screen, Alt+Left goes back.
-- In the comic reader Space on a button reached with the Tab key presses it instead of turning the page. After a click with the mouse Space still turns pages.
+- In the readers of comics and books Space on a button reached with the Tab key presses it instead of turning the page. After a click with the mouse Space still turns pages.
 - The e-book reader keeps the page layout of the books read last only, and these layouts make room for reading progress that waits to be sent: a full browser storage no longer loses it.
 - The audiobook player hands the title and the cover to the lock screen only when they change, not several times a second.
 

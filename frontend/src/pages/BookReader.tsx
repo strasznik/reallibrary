@@ -28,6 +28,7 @@ import { resumes } from "../placeKeeper";
 import type { SavedProgress } from "../progressQueue";
 import { backPath } from "../readerChoice";
 import { browserKey } from "../readerKeys";
+import { useButtonKeys } from "../useButtonKeys";
 import { chapterAddress } from "../bookChapters";
 import { KEPT_HIDDEN, offPageBoxes, type LayoutBox } from "../bookLayout";
 import { loadLocations, saveLocations } from "../bookLocations";
@@ -522,10 +523,12 @@ export default function BookReader() {
     }
   }, []);
 
+  const buttonKeys = useButtonKeys();
   const onKeyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   const onKey = (e: KeyboardEvent) => onKeyRef.current(e);
   onKeyRef.current = (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || browserKey(e)) return;
+    if (buttonKeys.presses(e) || browserKey(e)) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     switch (e.key) {
       case "ArrowRight":
         e.preventDefault();

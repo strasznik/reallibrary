@@ -24,7 +24,7 @@ test("a browser's shortcut is none of the reader's", () => {
 test("both readers ask, before they look at the key", () => {
   for (const name of ["Reader", "BookReader"]) {
     const source = readFileSync(new URL(`../src/pages/${name}.tsx`, import.meta.url), "utf8");
-    const asked = source.indexOf("browserKey(e)");
+    const asked = source.indexOf("if (buttonKeys.presses(e) || browserKey(e)) return;");
     assert.ok(asked > 0 && asked < source.indexOf("switch (e.key)"), name);
   }
 });
