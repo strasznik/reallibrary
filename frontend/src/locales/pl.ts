@@ -1,6 +1,17 @@
 // Polish translations. Keys are the English UI strings (see src/i18n.ts).
 // Check coverage with: npm run i18n:check
 export const pl: Record<string, string> = {
+  "Missing and upcoming numbers": "Braki i kolejny numer",
+  "Check {site}": "Sprawdź w {site}",
+  "Checking the catalogue…": "Sprawdzam katalog…",
+  "Possible matches ({n}). Open a listing to verify the edition.": "Możliwe dopasowania ({n}). Otwórz wpis, żeby sprawdzić wydanie.",
+  "No matching listings found.": "Nie znaleziono pasujących wpisów.",
+  "Only part of the catalogue was checked.": "Sprawdzono tylko część katalogu.",
+  "Next in sequence": "Kolejny numer",
+  "Missing from collection": "Brak w kolekcji",
+  "Series lookup failed": "Nie udało się sprawdzić serii",
+  "No numbered comics to check": "W tej serii nie ma numerowanych komiksów do sprawdzenia",
+  "Series plugin not found": "Nie znaleziono wtyczki do sprawdzania serii",
   "Maintenance in progress": "Trwa przerwa techniczna",
   "Preview changes": "Podgląd zmian",
   "Only the fields you chose will change.": "Zmiany obejmą tylko wybrane pola.",

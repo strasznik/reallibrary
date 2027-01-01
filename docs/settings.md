@@ -243,6 +243,7 @@ switch, an unknown log level) never stops the start: it is ignored and the log n
 | `RC_WATCH_ENABLED` | `true` | default of `watch_enabled` | Watcher | Until the switch is saved |
 | `RC_OCR_LANGS` | `""` (= `eng` plus the install language's code) | default of `ocr_langs` | OCR languages | Until saved |
 | `RC_MAX_UPLOAD_MB` | `20480` | default of `max_upload_gb` | Upload limit | Until saved (the panel works in GB) |
+| `RC_SERIES_PLUGINS` | `""` | `services/series_plugins.py` | [Series catalogue plugins](series-plugins.md) (JSON) | Administrator clicks only |
 | `RC_SEARCH_LINKS` | `""` | default of `search_links` | Search buttons (JSON) | Until saved |
 | `RC_LOG_LEVEL` | `info` | `main` (`logs.install`) | Log level | — |
 | `RC_COOKIE_SECURE` | `false` | default of `cookie_secure` | Secure cookie behind an HTTPS proxy | Until saved; the app's own HTTPS sets it anyway |

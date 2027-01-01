@@ -38,9 +38,10 @@ def _query(series: Series, fmt: str, number: int) -> str:
     return f"{series.name} #{number}"
 
 
-def missing_numbers(series: Series, comics: list[Comic], others=frozenset()) -> list[dict]:
+def missing_numbers(series: Series, comics: list[Comic], others=frozenset(), *, lookup=False) -> list[dict]:
     """Placeholders: {format, run, number, label, query, source} for one missing book, or {format, run, first, last,
-    count, label, query, source: "range"} for a long gap. ``run`` matches the run key the series page gets per comic."""
+    count, label, query, source: "range"} for a long gap. ``run`` matches the run key the series page gets per comic.
+    Comic lookup uses exact intervals (never the summary spanning owned numbers) and the next number per run."""
     from ..api.common import numbering  # api.common imports services: import here
 
     if series.library is not None and series.library.kind == "magazine":
@@ -91,10 +92,22 @@ def missing_numbers(series: Series, comics: list[Comic], others=frozenset()) -> 
             source_of.update({n: "comicvine" for n in range(top + 1, series.cv_issue_count + 1)})
         year = min((c.year for c in items if c.year), default=None)
         base = {"format": fmt, "run": run, "run_year": year if fmt not in VOLUME_FORMATS else None}
+        if lookup and top < LAST_COUNTED and top + 1 not in owned:
+            source_of.setdefault(top + 1, "next")
         if fmt == "issue":
             # 1.3: an issue an owned collected edition reprints is not missing: one placeholder per edition and
             # stretch of numbers, "you have it in omnibus v02" (the edition's own ranges, its language rule)
-            out += _in_editions(series, comics, items, source_of, base, others)
+            collected = _in_editions(series, comics, items, source_of, base, others)
+            if not lookup:
+                out += collected
+        if lookup:
+            for next_number in (True, False):
+                numbers = sorted(n for n, source in source_of.items()
+                                 if (source == "next") == next_number and n <= LAST_COUNTED)
+                for first, last in _stretches(numbers):
+                    out.append({"format": fmt, "year": base["run_year"] or series.run_start,
+                                "first": first, "last": last, "next": next_number})
+            continue
         numbers = sorted(source_of)
         if not numbers:
             continue

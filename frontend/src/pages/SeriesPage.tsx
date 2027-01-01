@@ -21,6 +21,7 @@ import PageGallery from "../components/PageGallery";
 import { CreatorFacts, FrontLine, TagGroups } from "../components/TagGroups";
 import { UniverseProposal } from "../components/BookUniverse";
 import { AuthorLinks } from "../components/AuthorLinks";
+import { SeriesPlugin } from "../components/SeriesPlugin";
 import { mainSearchLink, ReleasesPanel, SearchLinks, searchUrl, useSearchLinks } from "../components/ExternalSearch";
 import Modal, { Confirm } from "../components/Modal";
 import { joinedAs } from "../components/MagazinesToJoin";
@@ -515,6 +516,9 @@ export default function SeriesPage() {
         <PageGallery title={t("Pages")} previews={s.previews ?? []} />
         <CoveragePanel coverage={s.coverage} labels={s.edition_labels} canEdit={user.is_admin} seriesId={s.id} lastRecalc={s.coverage_recalc} magazine={!coverageOpenByDefault(s.library_kind)} />
         {s.library_kind !== "book" && s.library_kind !== "magazine" && <ReleasesPanel seriesId={s.id} />}
+        {user.is_admin && s.series_plugins?.map((plugin) => (
+          <SeriesPlugin key={`${s.id}:${plugin.id}`} seriesId={s.id} plugin={plugin} kind={s.library_kind} />
+        ))}
         <SearchLinks query={s.name} kind={s.library_kind} />
       </div>
 

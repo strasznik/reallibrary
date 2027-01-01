@@ -535,6 +535,9 @@ These are the rules the app is built around. A change that breaks one needs a ve
 - **Search links** are plain user-configured links. Built-in defaults stay limited to metadata sites (ComicVine,
   AniList). Do not hardcode other third-party sites, and do not add scraping or download integrations (saved
   articles are the one exception, see below).
+- **Series catalogue plugins** are optional external services, separate from search links. An administrator
+  can send a comic or manga title and number ranges to a configured service on demand. The app accepts listing metadata
+  and links on the configured site only. No plugin code runs inside the app. See [the protocol](series-plugins.md).
 - **No telemetry.** External calls exist only for features the user switched on, with the user's own keys. One
   deliberate exception, the maintainer's decision of 1.3: the new-version notice (`services/update_check.py`) asks
   GitHub's public API for the app's version tags once a day, on by default (setting `update_check`). It

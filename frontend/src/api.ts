@@ -707,6 +707,7 @@ export interface MagazineToJoin {
 }
 
 export interface SeriesDetail {
+  series_plugins?: { id: string; name: string; site: string }[];
   /** 0.90: the user's own notes or files exist (admins; database only) */
   has_notes?: boolean;
   /** what may change the library's files (in place: variant covers only; libraryMode.ts) */

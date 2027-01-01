@@ -121,6 +121,7 @@ class Config(BaseSettings):
     # JSON list of {"name", "url" (with {query}), "kind": comic|manga|all}; used until
     # the list is edited in the admin panel. Empty -> built-in defaults.
     search_links: str = ""
+    series_plugins: str = ""
     log_level: str = "info"
     # Set to true when the app is served over HTTPS (reverse proxy).
     cookie_secure: bool = False
@@ -132,6 +133,18 @@ class Config(BaseSettings):
         if value.strip().upper() not in logging.getLevelNamesMapping():
             raise ValueError("not a log level")
         return value.strip()
+
+    @field_validator("series_plugins")
+    @classmethod
+    def _plugins(cls, value: str) -> str:
+        from .services.series_plugins import parse_plugins
+
+        try:
+            parse_plugins(value)
+        except ValueError:
+            env_values.ignored("RC_SERIES_PLUGINS", "(redacted)", "")
+            return ""
+        return value
 
     @field_validator("search_links")
     @classmethod

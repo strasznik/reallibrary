@@ -38,7 +38,7 @@ from ..services.filename_parser import natural_key, normalize_number, number_val
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
 from ..settings_store import get_setting, provider_chain, set_setting
 from ..services import book_pages, book_places, browse_filter, browse_sort, item_search, run_info
-from ..services import magazine_order, magazines, series_cover, title_groups, variants
+from ..services import magazine_order, magazines, series_cover, series_plugins, title_groups, variants
 from ..services.missing import missing_numbers
 from .common import (
     MAX_ID, comic_summary, cover_url, DbId, dir_exists, file_version, IdList, next_to_read, open_library, PathId, numbering,
@@ -608,6 +608,7 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
         "capabilities": _library_caps(s.library),  # an in-place library takes variant covers only (data folder)
         # grey placeholders between the covers: gaps in the numbering (+ ComicVine's count), database only
         "missing": missing_numbers(s, comics, others),
+        "series_plugins": series_plugins.buttons(s.library.kind) if user.is_admin and open_library(s.library) else [],
         "coverage": coverage,
         # 0.46: the last "Recalculate coverage" run (admins only: the button is theirs)
         "coverage_recalc": _last_recalc(db, s) if user.is_admin else None,
@@ -2050,6 +2051,30 @@ def search_links(db: Session = Depends(get_db), user: User = Depends(current_use
     main = get_setting(db, "main_search_link") or ""
     # the main engine (Admin -> Look and reading -> Search links): missing volumes on the series page open their search there
     return [l | {"main": l["name"] == main} for l in links]
+
+
+@router.post("/series/{series_id}/plugins/{plugin_id}")
+def check_series_plugin(series_id: PathId, plugin_id: str, db: Session = Depends(get_db),
+                        user: User = Depends(require_admin)):
+    from ..services.coverage import other_titles
+
+    plugin = series_plugins.configured().get(plugin_id)
+    if not plugin:
+        raise HTTPException(404, "Series plugin not found")
+    s = _series_for(db, series_id, user)
+    if not open_library(s.library) or s.library.kind != plugin.kind:
+        raise HTTPException(404, "Series not found")
+    rows = _visible(select(Comic).options(*series_page_load()).where(Comic.series_id == s.id))
+    comics = [c for c in series_order(list(db.scalars(rows))) if not c.special]
+    name = s.name
+    targets = missing_numbers(s, comics, other_titles(db, s.library_id, name), lookup=True)
+    if not targets:
+        raise HTTPException(400, "No numbered comics to check")
+    db.close()  # release the connection before waiting for the plugin
+    try:
+        return series_plugins.check(plugin, name, targets)
+    except series_plugins.LookupFailed:
+        raise HTTPException(502, "Series lookup failed") from None
 
 
 @router.get("/series/{series_id}/releases")

@@ -7,6 +7,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Features
+- Na stronie serii komiksów lub mangi administrator może sprawdzić we wtyczkach katalogów, czy pojawiły się brakujące zeszyty, rozdziały lub kolejny tom, i otworzyć znalezione wpisy.
+
 ## 1.21 (2027-01-01)
 
 ### Fixes

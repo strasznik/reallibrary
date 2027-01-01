@@ -9,6 +9,9 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Features
+- Administrators can use optional catalogue plugins on comic and manga series pages to find missing issues, chapters and the next volume, then open matching entries.
+
 ## 1.21 (2027-01-01)
 
 ### Fixes
