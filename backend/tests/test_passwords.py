@@ -48,6 +48,33 @@ def test_a_password_is_at_most_as_long_as_the_sign_in_form_takes(person):
         _signed_in(client, "pw-person", FIRST)
 
 
+def test_the_current_password_cannot_be_guessed_from_an_open_session(person, monkeypatch):
+    """A browser left signed in is no place to try passwords; the user's own devices and the sign-in do not wait."""
+    from app.main import app
+
+    clock = [1000.0]
+    monkeypatch.setattr(client_ip.time, "monotonic", lambda: clock[0])
+    free = client_ip.LoginThrottle.FREE
+
+    def change(client, old, new=FIRST):
+        return client.post("/api/auth/password", json={"current_password": old, "new_password": new}, headers=H)
+
+    with TestClient(app) as left_open, TestClient(app) as own:  # the same address, as at home behind one router
+        _signed_in(left_open, "pw-person", FIRST)
+        _signed_in(own, "pw-person", FIRST)
+        codes = [change(left_open, f"guess-{i}-word").status_code for i in range(free + 15)]
+        assert codes == [400] * free + [429] * 15
+        res = change(left_open, FIRST)
+        assert res.status_code == 429 and "too many times" in res.json()["detail"] and int(res.headers["retry-after"]) > 0
+        assert change(own, FIRST).status_code == 200  # which also ends the other session
+        _signed_in(left_open, "pw-person", FIRST)
+        # one's own mistakes: after the wait the right one is taken, and the count starts anew
+        assert [change(own, "mistyped-word").status_code for _ in range(free + 1)] == [400] * free + [429]
+        clock[0] += client_ip.LoginThrottle.BASE + 1
+        assert change(own, FIRST).status_code == 200
+        assert change(own, "mistyped-word").status_code == 400
+
+
 def _keys(client) -> tuple[int, int]:
     return len(client.get("/api/keys").json()), len(client.get("/api/mcp-keys").json()["keys"])
 

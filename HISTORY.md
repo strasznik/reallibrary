@@ -38,6 +38,7 @@ the 0.x versions below are the history before it.
 - An Anthropic account without credit stops that AI provider, as a rejected key does, instead of putting the comics aside for a month as failed.
 - On a browser shared by several users, downloaded comics, books and audiobooks are listed and opened only for the user who downloaded them, and the stored copy opens only when the server does not answer, never when it refuses the item.
 - The API documentation page for administrators (`/api/docs`) loads one fixed version of Swagger UI whose files must match a known hash, has a content security policy of its own and no longer asks another site for its icon.
+- Changing your password: after five wrong current passwords in a browser left signed in, the next tries wait longer and longer, as at the sign-in. Your other devices and the sign-in itself do not wait because of it.
 
 ## 1.20 (2026-12-28)
 

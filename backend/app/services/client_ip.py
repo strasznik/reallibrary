@@ -215,7 +215,10 @@ class LoginThrottle:
       addresses) refuse that name only from addresses that never signed in as it since the start; the user's own
       devices keep working, so an attacker cannot lock the user out.
 
-    Refused attempts are answered before the password is checked (429 with Retry-After). Memory only."""
+    Refused attempts are answered before the password is checked (429 with Retry-After). Memory only.
+
+    ``wait_for`` / ``count`` / ``forget``: the same free tries and growing wait for something that is no sign-in, counted
+    by a key of its own (("password", a signed-in session)), so nobody else's tries are in it."""
 
     FREE = 5
     BASE = 30.0
@@ -243,15 +246,39 @@ class LoginThrottle:
             table.pop(key, None)
         return fails
 
+    def _growing(self, key: tuple[str, str], now: float) -> float:
+        tries = self._fresh(self._pair, key, now)
+        if len(tries) < self.FREE:
+            return 0.0
+        return tries[-1] + min(self.BASE * 2 ** (len(tries) - self.FREE), self.WINDOW) - now
+
+    def wait_for(self, key: tuple[str, str]) -> int:
+        with self._lock:
+            wait = self._growing(key, time.monotonic())
+        return int(wait) + 1 if wait > 0 else 0
+
+    def count(self, key: tuple[str, str]) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._prune(now)
+            self._pair.setdefault(key, []).append(now)
+
+    def forget(self, key: tuple[str, str]) -> None:
+        with self._lock:
+            self._pair.pop(key, None)
+
+    def _prune(self, now: float) -> None:
+        if len(self._pair) + len(self._address) + len(self._user) > self.MAX_KEYS:
+            for table in (self._pair, self._address, self._user):
+                for key in list(table):
+                    self._fresh(table, key, now)
+
     def retry_after(self, request: Request, username: str) -> int:
         """Seconds until this address may try this user name again (0: go ahead)."""
         addr, name, now = self.address(request), username.strip().lower(), time.monotonic()
         waits = [0.0]
         with self._lock:
-            pair = self._fresh(self._pair, (addr, name), now)
-            if len(pair) >= self.FREE:
-                delay = min(self.BASE * 2 ** (len(pair) - self.FREE), self.WINDOW)
-                waits.append(pair[-1] + delay - now)
+            waits.append(self._growing((addr, name), now))
             by_address = self._fresh(self._address, addr, now)
             if len(by_address) >= self.ADDRESS_LIMIT:
                 waits.append(by_address[-self.ADDRESS_LIMIT] + self.WINDOW - now)
@@ -264,10 +291,7 @@ class LoginThrottle:
     def failed(self, request: Request, username: str) -> None:
         addr, name, now = self.address(request), username.strip().lower(), time.monotonic()
         with self._lock:
-            if len(self._pair) + len(self._address) + len(self._user) > self.MAX_KEYS:
-                for table in (self._pair, self._address, self._user):
-                    for key in list(table):
-                        self._fresh(table, key, now)
+            self._prune(now)
             self._pair.setdefault((addr, name), []).append(now)
             self._address.setdefault(addr, []).append(now)
             self._user.setdefault(name, []).append(now)
