@@ -24,7 +24,8 @@ else the book's own row (the file the user had first, with the reading progress)
 
 Where the default counts: OPDS offers the default of each family (``served``; another version is never a second
 acquisition link of the same type: Atom allows it, but readers show links by type and would offer two identical
-"EPUB" buttons), Send to Kindle / Kobo send the default (send_reader.book_files), the full-text index reads the
+"EPUB" buttons; its "Continue reading" offers the file the user reads instead, services/book_places.py),
+Send to Kindle / Kobo send the default (send_reader.book_files), the full-text index reads the
 default of the book's family (fulltext.candidates: one copy per book, so no duplicate hits). Reading progress stays
 per file: each version has its own position (an EPUB's CFI does not fit another EPUB), a KOReader device syncs the
 file it opened by its own hash; the reading status (shelves) counts every file for the book, highlights attach to the

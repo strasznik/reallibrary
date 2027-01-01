@@ -32,13 +32,15 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from .. import audit
+from ..db import saved_at_once
 from ..models import (LIST_COMIC, LIST_SERIES, ApiKey, Comic, Favorite, Library, OrganizeItem, ReadProgress,
                       Series, Shelf, ShelfItem, Tag, User, comic_tags, list_load)
-from . import data_version, db_only
+from . import book_places, data_version, db_only
+from .book_places import Places
 
 log = logging.getLogger(__name__)
 
@@ -241,18 +243,16 @@ def _state(p: ReadProgress | None, c: Comic) -> str:
     return "unread"
 
 
-def brief(c: Comic, p: ReadProgress | None) -> dict:
+def brief(c: Comic, progress: Places) -> dict:
     lib = c.library
     return {"id": c.id, "title": _title(c), "series_id": c.series_id,
             "series": c.series.name if c.series else c.series_name, "number": c.number, "year": c.year,
             "format": c.format, "kind": lib.kind if lib else None, "library": lib.name if lib else None,
-            "read": _state(p, c)}
+            "read": _state(progress.get(c.id), progress.file(c))}
 
 
-def _progress(ctx: Context, comics: list[Comic]) -> dict[int, ReadProgress]:
-    from ..api.common import progress_map
-
-    return progress_map(ctx.db, ctx.user.id, [c.id for c in comics])
+def _progress(ctx: Context, comics: list[Comic]) -> Places:
+    return book_places.of_books(ctx.db, ctx.user.id, [c.id for c in comics])
 
 
 def _cut(text: str | None, cap: int = TEXT_CAP) -> str | None:
@@ -310,21 +310,14 @@ def search_items(ctx: Context, args: dict) -> dict:
         q = q.where(Comic.year >= args["year_from"])
     if args.get("year_to") is not None:
         q = q.where(Comic.year <= args["year_to"])
-    rp = and_(ReadProgress.comic_id == Comic.id, ReadProgress.user_id == ctx.user.id)
-    status = args.get("status")
-    if status == "unread":
-        q = q.where(~select(ReadProgress.comic_id).where(rp, or_(ReadProgress.completed, ReadProgress.page > 0)).exists())
-    elif status == "reading":
-        q = q.where(select(ReadProgress.comic_id).where(rp, ReadProgress.completed.is_(False), ReadProgress.page > 0).exists())
-    elif status == "read":
-        q = q.where(select(ReadProgress.comic_id).where(rp, ReadProgress.completed.is_(True)).exists())
+    q = book_places.with_status(q, ctx.user.id, args.get("status"))
     total = ctx.db.scalar(select(func.count()).select_from(q.subquery())) or 0
     offset = int(args.get("offset") or 0)
     rows = item_search.best_first(ctx.db, q, Comic.id, found.items, offset, _limit(args)) if found is not None \
         else list(ctx.db.scalars(q.order_by(*comic_order("series", ignores_articles(ctx.db)))
                                  .offset(offset).limit(_limit(args))))
     progress = _progress(ctx, rows)
-    out = {"total": total, "offset": offset, "items": [brief(c, progress.get(c.id)) for c in rows]}
+    out = {"total": total, "offset": offset, "items": [brief(c, progress) for c in rows]}
     return out | {"similar": True} if found is not None and found.similar and total else out
 
 
@@ -337,14 +330,15 @@ def get_item(ctx: Context, args: dict) -> dict:
     from . import shelves
 
     c = item(ctx, args["item_id"])
-    p = _progress(ctx, [c]).get(c.id)
+    progress = _progress(ctx, [c])
+    p = progress.get(c.id)
     tags: dict[str, list[str]] = {}
     for t in sorted(c.tags, key=lambda t: t.name.lower()):
         tags.setdefault(t.kind, []).append(t.name)
     marks = lists.marks(ctx.db, ctx.user.id, LIST_COMIC, c.id)
     shelf = shelves.of_book(ctx.db, ctx.user.id, c)
     names = dict(ctx.db.execute(select(Shelf.id, Shelf.name).where(Shelf.user_id == ctx.user.id)).all())
-    out = brief(c, p) | {
+    out = brief(c, progress) | {
         "issue_title": c.title, "volume": c.volume, "month": c.month, "publisher": c.publisher_name,
         "language": c.language, "summary": _cut(c.summary),
         "creators": json.loads(c.creators_json or "{}"),
@@ -361,6 +355,8 @@ def get_item(ctx: Context, args: dict) -> dict:
     if p is not None:
         out["progress"] = {"page": p.page + 1, "completed": bool(p.completed), "percentage": p.percentage,
                            "updated_at": p.updated_at.isoformat(timespec="seconds") + "Z" if p.updated_at else None}
+        if (file := progress.file(c)) is not c:  # the place is in another file of the book
+            out["progress"] |= {"file": file.file_name, "pages": file.page_count}
     return out
 
 
@@ -395,8 +391,8 @@ def list_series(ctx: Context, args: dict) -> dict:
     counts = dict(ctx.db.execute(visible(select(Comic.series_id, func.count()))
                                  .where(Comic.series_id.in_(ids)).group_by(Comic.series_id)).all()) if ids else {}
     read = dict(ctx.db.execute(
-        visible(select(Comic.series_id, func.count())).join(ReadProgress, ReadProgress.comic_id == Comic.id)
-        .where(Comic.series_id.in_(ids), ReadProgress.user_id == ctx.user.id, ReadProgress.completed.is_(True))
+        visible(select(Comic.series_id, func.count()))
+        .where(Comic.series_id.in_(ids), Comic.id.in_(book_places.books_read(ctx.user.id, completed=True)))
         .group_by(Comic.series_id)).all()) if ids else {}
     return {"total": total, "offset": offset,
             "series": [_series_brief(s, counts.get(s.id, 0), read.get(s.id, 0)) for s in rows]}
@@ -423,10 +419,10 @@ def get_series(ctx: Context, args: dict) -> dict:
                for m in missing_numbers(s, comics, other_titles(ctx.db, s.library_id, s.name))]
     return _series_brief(s, len(every), sum(1 for c in every if progress.get(c.id) and progress[c.id].completed)) | {
         "description": _cut(s.description), "locked": {"name": bool(s.name_locked), "year": bool(s.year_locked)},
-        "next_to_read": brief(nxt, progress.get(nxt.id)) if nxt else None,
+        "next_to_read": brief(nxt, progress) if nxt else None,
         "missing": missing[:100],
         "items_total": len(every), "offset": offset,
-        "items": [brief(c, progress.get(c.id)) | ({"special": True} if c.special else {})
+        "items": [brief(c, progress) | ({"special": True} if c.special else {})
                   for c in every[offset:offset + limit]],
     }
 
@@ -439,16 +435,15 @@ def reading_status(ctx: Context, args: dict) -> dict:
     from ..api.common import next_to_read, series_order
 
     limit = _limit(args, 10)
-    base = visible(select(Comic, ReadProgress).join(ReadProgress, ReadProgress.comic_id == Comic.id)) \
-        .where(ReadProgress.user_id == ctx.user.id)
-    reading = list(ctx.db.execute(base.where(ReadProgress.completed.is_(False))
-                                  .order_by(ReadProgress.updated_at.desc(), Comic.id.desc()).limit(limit)).all())
-    done = list(ctx.db.execute(base.where(ReadProgress.completed.is_(True))
-                               .order_by(ReadProgress.completed_at.desc().nulls_last(), Comic.id.desc())
-                               .limit(limit)).all())
+    base = visible(select(Comic))
+    reading = book_places.shelf(ctx.db, base, ctx.user.id, completed=False, limit=limit, opened=True,
+                                order=(ReadProgress.updated_at.desc(), Comic.id.desc()))
+    done = book_places.shelf(ctx.db, base, ctx.user.id, completed=True, limit=limit,
+                             order=(ReadProgress.completed_at.desc().nulls_last(), Comic.id.desc()))
+    shown = Places.of(reading + done)
     nexts = []
     seen: set[int] = set()
-    for c, _p in reading + done:
+    for c, _p, _file in reading + done:
         if not c.series_id or c.series_id in seen or len(nexts) >= limit:
             continue
         seen.add(c.series_id)
@@ -457,11 +452,11 @@ def reading_status(ctx: Context, args: dict) -> dict:
         progress = _progress(ctx, ordered)
         nxt = next_to_read(ordered, progress)
         if nxt is not None and nxt.id != c.id:
-            nexts.append(brief(nxt, progress.get(nxt.id)))
+            nexts.append(brief(nxt, progress))
     queue = _queue_entries(ctx, limit)
-    return {"in_progress": [brief(c, p) for c, p in reading],
-            "recently_read": [brief(c, p) | {"finished_at": p.completed_at.isoformat(timespec="seconds") + "Z"
-                                             if p.completed_at else None} for c, p in done],
+    return {"in_progress": [brief(c, shown) for c, _p, _file in reading],
+            "recently_read": [brief(c, shown) | {"finished_at": p.completed_at.isoformat(timespec="seconds") + "Z"
+                                                 if p.completed_at else None} for c, p, _file in done],
             "next_in_series": nexts, "queue": queue}
 
 
@@ -473,12 +468,14 @@ def library_overview(ctx: Context, args: dict) -> dict:
     counts = dict(ctx.db.execute(visible(select(Comic.library_id, func.count())).group_by(Comic.library_id)).all())
     series = dict(ctx.db.execute(visible(select(Comic.library_id, func.count(func.distinct(Comic.series_id))))
                                  .group_by(Comic.library_id)).all())
-    rp = visible(select(func.count())).select_from(Comic).join(ReadProgress, ReadProgress.comic_id == Comic.id) \
-        .where(ReadProgress.user_id == ctx.user.id)
+
+    def marked(status: str) -> int:
+        return ctx.db.scalar(book_places.with_status(visible(select(func.count()).select_from(Comic)),
+                                                     ctx.user.id, status)) or 0
+
     out = {"libraries": [{"id": lib.id, "name": lib.name, "kind": lib.kind, "items": counts.get(lib.id, 0),
                           "series": series.get(lib.id, 0)} for lib in libs],
-           "read": ctx.db.scalar(rp.where(ReadProgress.completed.is_(True))) or 0,
-           "in_progress": ctx.db.scalar(rp.where(ReadProgress.completed.is_(False), ReadProgress.page > 0)) or 0}
+           "read": marked("read"), "in_progress": marked("reading")}
     if ctx.admin:
         out["dump_waiting"] = ctx.db.scalar(select(func.count()).select_from(OrganizeItem).where(
             OrganizeItem.status == "proposed")) or 0
@@ -518,13 +515,13 @@ def _targets(ctx: Context, rows: list, limit: int | None = None) -> list[dict]:
     return out
 
 
-def _target(ctx: Context, kind: str, target_id: int, progress: dict[int, ReadProgress]) -> dict | None:
+def _target(ctx: Context, kind: str, target_id: int, progress: Places) -> dict | None:
     try:
         if kind == LIST_COMIC:
             c = item(ctx, target_id)
             if c.id != target_id:  # a book's other format stands for its book
                 progress = _progress(ctx, [c])
-            return {"kind": kind} | brief(c, progress.get(c.id))
+            return {"kind": kind} | brief(c, progress)
         if kind == LIST_SERIES:
             s = series_row(ctx, target_id)
             return {"kind": kind, "id": s.id, "series": s.name, "year": s.year, "library": s.library.name}
@@ -580,7 +577,7 @@ def get_list(ctx: Context, args: dict) -> dict:
                                      .order_by(by_name(Comic.series_name, ignores_articles(ctx.db)), Comic.number_value,
                                                Comic.id)))
         progress = _progress(ctx, comics)
-        entries = [{"kind": LIST_COMIC} | brief(c, progress.get(c.id)) for c in comics]
+        entries = [{"kind": LIST_COMIC} | brief(c, progress) for c in comics]
     return {"total": len(entries), "offset": offset, "entries": entries[offset:offset + _limit(args)]}
 
 
@@ -931,8 +928,13 @@ def update_shelves(ctx: Context, args: dict) -> dict:
                 if "status" not in args:
                     raise ToolError("status is required with set_status")
                 before = {c.id: shelves.of_book(ctx.db, ctx.user.id, c)["status"] for c in comics}
-                shelves.set_status(ctx.db, ctx.user.id, comics, args["status"])
-                ctx.db.commit()
+
+                @saved_at_once
+                def save(db: Session) -> None:
+                    shelves.set_status(db, ctx.user.id, comics, args["status"])
+                    db.commit()
+
+                save(ctx.db)
                 for c in comics:
                     after = shelves.of_book(ctx.db, ctx.user.id, c)["status"]
                     if after != before[c.id]:

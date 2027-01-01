@@ -25,7 +25,8 @@ the 0.x versions below are the history before it.
 - An open reading order and the magazines to join on a Magazines library refresh by themselves after a scan and other jobs that change the library, and when the magazines to join cannot be read, the page says so.
 - Dependency updates: FastAPI 0.168.5 (finds the right address of the API faster).
 - A book kept in several formats or versions shows the newest place, whichever file you read: in “Continue reading” and “Recently read” on the home page, once per book, and on the book's own page. “Continue” opens the file you read last.
-- Two first saves of the place in a comic, a book, an audiobook, a podcast, a video or an article at the same moment (two tabs, two devices) no longer end in an error for the second one.
+- A book read in another of its formats or versions counts everywhere else too: for "Next up", the filters "Unread", "In progress" and "Read" with their numbers, the sort "Recently read", the series, and the lists an AI client gets (MCP). The OPDS list "Continue reading" offers an e-reader the file you read last when it can open it, and names a page only with the file it was made in.
+- Two first saves of the place in a comic, a book, an audiobook, a podcast, a video or an article, or of a book's reading status, at the same moment (two tabs, two devices) no longer end in an error for the second one.
 - KOReader sync: a question about a document the library does not know no longer opens the same unreadable e-books again every time; such a file is tried again after an hour.
 - A library whose path leads through a hidden folder (a name that begins with a dot) is watched like any other, so new files in it come in by themselves.
 - Disk cleanup leaves empty hidden folders alone, such as Syncthing's ".stfolder": without it Syncthing stops syncing the folder.

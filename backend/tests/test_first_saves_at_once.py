@@ -8,13 +8,15 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from app import models
+from app.db import session_scope
+from app.services import mcp_tools
 from tests.test_file_safety_0_26 import H
 from tests.test_progress_sync import reader  # noqa: F401 (fixture)
 from tests.test_reading_places import _article, _audiobook, _podcast, _saved_video, _video
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 
 PLACES = (models.ReadProgress, models.AudioProgress, models.VideoProgress, models.PodcastProgress, models.ArticleState,
-          models.WatchState, models.SyncDeviceProgress)
+          models.WatchState, models.SyncDeviceProgress, models.ReadingStatus)
 
 
 @contextmanager
@@ -66,6 +68,30 @@ def test_mark_as_read(reader):  # noqa: F811
     with other_first(lambda: reader.client.post(f"{path}/progress", json={"page": 30}, headers=H)):
         assert reader.client.post(f"{path}/read", json={"completed": True}, headers=H).status_code == 200
     assert reader.stored("comic")[3] is True
+
+
+@pytest.mark.parametrize("status", ["want", "reading"])
+@pytest.mark.parametrize("path", ["/api/comics/{}/shelves", "/api/shelves/apply"])
+def test_a_reading_status(reader, path, status):  # noqa: F811
+    item = reader.ids["epub"]
+    method, body = ("PUT", {}) if "{}" in path else ("POST", {"comic_ids": [item]})
+
+    def put(status):
+        return reader.client.request(method, path.format(item), json=body | {"status": status}, headers=H)
+
+    with other_first(lambda: put("dropped")):
+        r = put(status)
+    assert r.status_code == 200, r.text
+    assert reader.client.get(f"/api/comics/{item}/shelves").json()["status"] == status
+
+
+def test_a_reading_status_from_an_ai_client(reader):  # noqa: F811
+    item = reader.ids["epub"]
+    with session_scope() as db:
+        ctx = mcp_tools.Context(db, db.get(models.User, reader.uid), models.ApiKey(name="assistant", allow_write=True))
+        with other_first(lambda: reader.client.put(f"/api/comics/{item}/shelves", json={"status": "want"}, headers=H)):
+            out = mcp_tools.update_shelves(ctx, {"action": "set_status", "item_ids": [item], "status": "reading"})
+    assert out["items"][0]["status"] == "reading"
 
 
 def test_e_readers(reader):  # noqa: F811

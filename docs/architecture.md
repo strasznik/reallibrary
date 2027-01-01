@@ -240,7 +240,8 @@ Books:
   file changes, and what it takes to change it back when a trashed file is restored), `book_side_corrections.py` (the
   review list of what the user once set on a file that is not the main one any more), `book_xml.py` (an EPUB's XML as
   books hold it: other encodings, small mistakes), `book_versions.py` + `book_quality.py` (quality versions per format family; the served version
-  is the user's pick, else the best score), `book_identity.py` (what keeps two book files apart: another edition or
+  is the user's pick, else the best score), `book_places.py` (a book's newest place in any of its files: what Home, the
+  lists with their status filters, OPDS "Continue reading" and the MCP tools show), `book_identity.py` (what keeps two book files apart: another edition or
   volume; an ISBN or author in common), `book_link_corrections.py` (the lists of the corrections review about a wrong
   link, one book kept as two, one cycle in two series), `known_cycles.py` (a Dump book whose title or name says a cycle
   the library has), `book_duplicates.py` (ISBN / title / edition groups; editions are never one book), `book_pages.py`

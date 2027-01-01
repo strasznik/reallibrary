@@ -23,7 +23,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Otwarta kolejność czytania i lista magazynów do połączenia w bibliotece Magazyny odświeżają się same po skanie i innych zadaniach, które zmieniają bibliotekę, a gdy listy magazynów do połączenia nie da się odczytać, strona o tym mówi.
 - Aktualizacje zależności: FastAPI 0.168.5 (szybciej odnajduje właściwy adres API).
 - Książka w kilku formatach lub wersjach pokazuje najnowsze miejsce niezależnie od tego, który plik był czytany: w „Kontynuuj czytanie” i „Ostatnio czytane” na stronie głównej, raz na książkę, oraz na stronie książki. „Kontynuuj” otwiera plik czytany ostatnio.
-- Dwa pierwsze zapisy miejsca w komiksie, książce, audiobooku, podcaście, filmie lub artykule w tej samej chwili (dwie karty, dwa urządzenia) nie kończą się już błędem drugiego z nich.
+- Książka czytana w innym ze swoich formatów lub wersji liczy się też wszędzie indziej: w „Następne do przeczytania”, w filtrach „Nieprzeczytane”, „W trakcie” i „Przeczytane” razem z liczbami, w sortowaniu „Ostatnio czytane”, w seriach i na listach dla klienta AI (MCP). Lista OPDS „Continue reading” podaje czytnikowi plik czytany ostatnio, jeśli czytnik go otwiera, a stronę tylko przy pliku, z którego pochodzi.
+- Dwa pierwsze zapisy miejsca w komiksie, książce, audiobooku, podcaście, filmie lub artykule albo statusu czytania książki w tej samej chwili (dwie karty, dwa urządzenia) nie kończą się już błędem drugiego z nich.
 - Synchronizacja z KOReaderem: pytanie o dokument, którego biblioteka nie zna, nie otwiera już za każdym razem tych samych nieczytelnych e-booków; taki plik aplikacja próbuje ponownie po godzinie.
 - Biblioteka, której ścieżka prowadzi przez ukryty folder (nazwa zaczyna się od kropki), jest obserwowana jak każda inna, więc nowe pliki wchodzą same.
 - Porządki na dysku zostawiają puste ukryte foldery, np. „.stfolder” Syncthinga: bez niego Syncthing przerywa synchronizację folderu.
