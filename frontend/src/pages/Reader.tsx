@@ -27,7 +27,7 @@ import { comicTitle, cx } from "../util";
 import { t } from "../i18n";
 import * as offline from "../offline";
 import { resumes } from "../placeKeeper";
-import { browserKey } from "../readerKeys";
+import { ButtonKeys, browserKey } from "../readerKeys";
 import { Settle } from "../settle";
 import { pageOf, spreadsOf } from "../spreads";
 import { UserScroll, watchUserScroll } from "../userScroll";
@@ -637,10 +637,17 @@ export default function Reader() {
     }
   }, []);
 
+  const buttonKeys = useRef(new ButtonKeys());
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => buttonKeys.current.click(e);
+    window.addEventListener("click", onClick, true);
+    return () => window.removeEventListener("click", onClick, true);
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-      if (browserKey(e)) return;
+      if (buttonKeys.current.presses(e) || browserKey(e)) return;
       if (e.key === "?") {
         e.preventDefault();
         setHelp((v) => !v);
