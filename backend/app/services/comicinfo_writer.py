@@ -191,7 +191,7 @@ def supported(comic: Comic) -> bool:
 
 
 def _keep_owner_and_mode(path: Path, before: os.stat_result) -> None:
-    """The rewritten archive is a new file: it gets the owner, group and permissions of the one it replaces (other apps
+    """The rewritten (or converted) archive is a new file: it gets the owner, group and permissions of the one it replaces (other apps
     and users of the share keep their access). Best effort: a share may refuse either."""
     for uid in (before.st_uid, -1):  # only root may give a file away; its group often can be set
         try:
@@ -364,7 +364,8 @@ def convert_to_cbz(db, comic: Comic) -> Comic:
         return comic
     if kind not in ("rar", "7z", "tar"):
         raise WriteError("Only CBR, CB7 and CBT files can be converted to CBZ")
-    if shutil.disk_usage(path.parent).free < path.stat().st_size * 2.3:
+    before = path.stat()
+    if shutil.disk_usage(path.parent).free < before.st_size * 2.3:
         raise WriteError("Not enough free space next to the file to convert it")
     from .replace import ChangedMeanwhile, file_state
 
@@ -392,6 +393,7 @@ def convert_to_cbz(db, comic: Comic) -> Comic:
                 zf.write(source, name, compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED)
         # The original is moved to the trash only if the copy is complete and readable.
         verify_conversion(target, work, original_pages)
+        _keep_owner_and_mode(target, before)
         rmtree_quiet(work)
         try:
             return replace_file(db, comic, target, reason="converted", expected=started)

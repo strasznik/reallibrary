@@ -3,6 +3,7 @@ content hash (services/hashes.py), in the Dump gate and in the library duplicate
 
 import hashlib
 import io
+import os
 import zipfile
 from pathlib import Path
 
@@ -243,6 +244,24 @@ def test_convert_keeps_the_original_hash_and_the_pages(libs):  # noqa: F811
         organizer.ensure_full_hash(dump_comic)
         match = organizer.library_match(db, dump_comic)
         assert (match.comic.id, match.kind, match.origin) == (comic_id, "original", "converted")
+
+
+def test_convert_keeps_the_owner_and_the_permissions(libs, monkeypatch):  # noqa: F811
+    """Only root may give a file away: what is asked for is looked at, the permissions are really set."""
+    path = libs / "Comics" / "Hashes" / "Convert Owner 001.cb7"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with py7zr.SevenZipFile(path, "w") as zf:
+        for i, data in enumerate(pages_for("convert-owner")):
+            zf.writestr(data, f"{i + 1:03d}.jpg")
+    os.chmod(path, 0o604)
+    st, given = path.stat(), []
+    monkeypatch.setattr(os, "chown", lambda p, uid, gid, **kw: given.append((Path(p).suffix, uid, gid)))
+    with session_scope() as db:
+        comic = import_file(db, path)
+        convert_to_cbz(db, comic)
+        db.flush()
+        assert comic.path.endswith(".cbz") and os.stat(comic.path).st_mode & 0o777 == 0o604
+    assert given == [(".cbz", st.st_uid, st.st_gid)]
 
 
 def test_replace_keeps_the_old_hashes(libs):  # noqa: F811
