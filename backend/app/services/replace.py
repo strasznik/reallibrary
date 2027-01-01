@@ -707,7 +707,10 @@ def _replace_from_dump(db: Session, dump_comic: Comic, target: Comic) -> Comic:
 
     comic = replace_file(db, target, source, new_sha256=dump_sha256, new_list=companion_txt(source),
                          checkpoint=leave_dump)
-    pages.drop_caches(dump_id)
-    # the target keeps its own metadata; the Dump file's sidecar goes only once the file has really moved
-    sidecar.sidecar_path(source).unlink(missing_ok=True)
+    try:  # the file is replaced and the database has it: what stays behind is no reason to say it failed
+        pages.drop_caches(dump_id)
+        # the target keeps its own metadata; the Dump file's sidecar goes only once the file has really moved
+        sidecar.sidecar_path(source).unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("Replace of comic %s: done, but the Dump file's leftovers could not be removed: %s", comic.id, exc)
     return comic

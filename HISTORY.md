@@ -17,6 +17,7 @@ the 0.x versions below are the history before it.
 - A library whose disk is not connected while its folder holds some other file: deleting a missing article or YouTube video is refused there, so its entry and its read state are not lost, and a copy of an audiobook, a video course or a podcast in the Dump no longer takes the entry of the original.
 - Replacing a comic's or a book's file with an upload waits its turn: while a job moves files it is refused before the upload starts, so the new file can no longer end up in a folder the item has just left. When the disk is full or the folder cannot be written to, the page says so.
 - Converting CBR, CB7 and CBT files to CBZ keeps the owner and the permissions of the file, so other apps and users can still open it. Files converted before stay as they are.
+- A move, a replaced file or an accepted Dump file that succeeded is no longer reported as failed when only the clean-up after it did not work (a file of the app's own that could not be removed): it is a warning in the log now.
 
 ## 1.20 (2026-12-28)
 
