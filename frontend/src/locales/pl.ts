@@ -3734,6 +3734,7 @@ export const pl: Record<string, string> = {
   // 0.74: sign-in brake; request body limit
   "Request body too large": "Za duże żądanie (treść ponad limit)",
   "Too many failed sign-in attempts; try again in a few minutes.": "Za dużo nieudanych prób logowania; spróbuj ponownie za kilka minut.",
+  "Too many registrations from this address; try again in a few minutes.": "Za dużo rejestracji z tego adresu; spróbuj ponownie za kilka minut.",
   "The current password was wrong too many times; try again in a few minutes.": "Obecne hasło było błędne zbyt wiele razy; spróbuj ponownie za kilka minut.",
   "Many people are signing in right now; try again in a moment.": "W tej chwili loguje się wiele osób; spróbuj za moment.",
   "Trusted proxies: IP addresses only, e.g. 192.168.1.10": "Zaufane proxy: tylko adresy IP, np. 192.168.1.10",

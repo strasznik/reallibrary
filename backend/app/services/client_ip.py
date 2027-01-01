@@ -218,7 +218,7 @@ class LoginThrottle:
     Refused attempts are answered before the password is checked (429 with Retry-After). Memory only.
 
     ``wait_for`` / ``count`` / ``forget``: the same free tries and growing wait for something that is no sign-in, counted
-    by a key of its own (("password", a signed-in session)), so nobody else's tries are in it."""
+    by a key of its own: ("password", a signed-in session), ("registration", an address)."""
 
     FREE = 5
     BASE = 30.0

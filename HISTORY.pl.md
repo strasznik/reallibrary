@@ -37,6 +37,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - W przeglądarce, z której korzysta kilka osób, pobrane komiksy, książki i audiobooki widzi i otwiera tylko ten użytkownik, który je pobrał, a zapisana kopia otwiera się tylko wtedy, gdy serwer nie odpowiada, nigdy gdy odmawia dostępu do pozycji.
 - Strona dokumentacji API dla administratorów (`/api/docs`) ładuje jedną ustaloną wersję Swagger UI, której pliki muszą mieć znany skrót, ma własną politykę bezpieczeństwa treści i nie pobiera już ikony z innej strony.
 - Zmiana hasła: po pięciu błędnych obecnych hasłach w przeglądarce zostawionej z otwartą sesją kolejne próby czekają coraz dłużej, tak jak przy logowaniu. Twoje inne urządzenia i samo logowanie nie czekają z tego powodu.
+- Tam, gdzie rejestracja jest otwarta, z jednego adresu można założyć kilka kont z rzędu, a potem trzeba czekać coraz dłużej między próbami.
 
 ## 1.20 (2026-12-28)
 

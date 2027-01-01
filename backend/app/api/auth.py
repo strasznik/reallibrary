@@ -32,6 +32,7 @@ from ..setup_state import TOUR_PENDING
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 TOO_MANY_SIGN_INS = "Too many failed sign-in attempts; try again in a few minutes."
+TOO_MANY_ACCOUNTS = "Too many registrations from this address; try again in a few minutes."
 TOO_MANY_PASSWORDS = "The current password was wrong too many times; try again in a few minutes."
 NAME_MIN = 2
 
@@ -222,6 +223,17 @@ def _ai_problem(db: Session) -> dict | None:
 _REGISTER_LOCK = threading.Lock()
 
 
+def _registration_brake(request: Request) -> None:
+    """Every try counts, also one that only learns that a name is taken. Apart from the wrong passwords: nobody waits at
+    the sign-in because of it."""
+    from ..services.client_ip import login_throttle
+
+    address = ("registration", login_throttle.address(request))
+    if wait := login_throttle.wait_for(address):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY_ACCOUNTS, headers={"Retry-After": str(wait)})
+    login_throttle.count(address)
+
+
 def create_account(db: Session, body: Credentials, request: Request, response: Response, *,
                    first_only: bool = False) -> User:
     """Registers an account and signs it in. ``first_only`` (the setup wizard): only the first account (the admin)."""
@@ -234,6 +246,8 @@ def create_account(db: Session, body: Credentials, request: Request, response: R
             raise HTTPException(status.HTTP_409_CONFLICT, "The administrator account exists already; sign in.")
         if has_users and not get_setting(db, "allow_registration"):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Registration is disabled.")
+        if has_users:
+            _registration_brake(request)
         if accounts(db, username):
             raise HTTPException(status.HTTP_409_CONFLICT, "This username is already taken.")
         validate_password(body.password)

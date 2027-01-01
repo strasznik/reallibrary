@@ -94,3 +94,28 @@ def test_two_older_accounts_that_differ_in_such_a_letter_keep_working():
         for name in ("łucja-names", "Łucja-names"):
             assert _post(client, "/api/auth/login", name, name + "-pass").json()["username"] == name
     assert security.name_key(" Łucja ") == "łucja"
+
+
+def test_open_registration_is_no_place_for_a_script(monkeypatch):
+    """One address makes a few accounts, then waits longer and longer; a try that finds a name taken counts too. Nobody
+    waits at the sign-in because of it, and another address registers."""
+    from app.main import app
+
+    clock = [1000.0]
+    monkeypatch.setattr(client_ip.time, "monotonic", lambda: clock[0])
+    free = client_ip.LoginThrottle.FREE
+    made = [f"names-many-{i}" for i in range(free + 2)]
+    try:
+        with TestClient(app, client=LAN) as client:
+            codes = [_post(client, "/api/auth/register", name).status_code for name in (made[0], *made[:free + 1])]
+            assert codes == [200, 409] + [200] * (free - 2) + [429] * 2
+            assert _post(client, "/api/auth/login", made[0]).status_code == 200
+            clock[0] += client_ip.LoginThrottle.BASE + 1
+            assert _post(client, "/api/auth/register", made[free]).status_code == 200  # the next try, then a longer wait
+            res = _post(client, "/api/auth/register", made[free + 1])
+            assert res.status_code == 429 and int(res.headers["retry-after"]) > client_ip.LoginThrottle.BASE
+        with TestClient(app, client=("192.168.1.62", 5000)) as other:
+            assert _post(other, "/api/auth/register", made[free + 1]).status_code == 200
+    finally:
+        with session_scope() as db:
+            db.query(User).filter(User.username.in_(made)).delete()
