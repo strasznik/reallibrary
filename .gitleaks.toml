@@ -6,6 +6,8 @@ useDefault = true
 [allowlist]
 description = "dummy keys of the test suite and the smoke script; a job marker that is not a secret"
 regexes = [
+  "^test-key-123456$",
+  "^cvpending-key-0001$",
   '''dump_repropose_2026_11_19''',
   '''sk-legacy-123456''',
   '''pending-test-key-0[0-9]''',
