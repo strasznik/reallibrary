@@ -518,6 +518,9 @@ def _clean(data: dict) -> dict:
 
 # --- providers -----------------------------------------------------------------------------
 
+NO_CREDIT = "The Anthropic account has no credit left: add credits in the Anthropic console"
+
+
 def _anthropic(settings: dict, prompt: str, cover: bytes | None, system: str | None = None,
                schema: dict | None = None) -> dict:
     model = settings.get("ai_model") or DEFAULT_MODELS["anthropic"]
@@ -555,8 +558,13 @@ def _anthropic(settings: dict, prompt: str, cover: bytes | None, system: str | N
     except anthropic.RateLimitError as exc:
         raise ProviderUnavailable("Anthropic rate limit reached — try again later") from exc
     except anthropic.BadRequestError as exc:
+        # an empty balance comes as a 400 like a bad request does; only its text tells the two apart
+        if "credit balance" in str(exc.message).lower():
+            raise ProviderUnavailable(NO_CREDIT) from exc
         raise AIError(f"Anthropic rejected the request: {exc.message}") from exc
     except anthropic.APIStatusError as exc:
+        if exc.status_code == 402:  # billing_error
+            raise ProviderUnavailable(NO_CREDIT) from exc
         if exc.status_code >= 500:  # 529: overloaded
             raise ProviderUnavailable(f"Anthropic error {exc.status_code}", transient=True) from exc
         raise AIError(f"Anthropic error {exc.status_code}") from exc

@@ -33,6 +33,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Opróżnianie dużego kosza nie trwa już wielu minut, gdy planów czytania jest dużo i są duże: każdy plan jest czytany raz, a nie przy każdym usuwanym pliku.
 - W dwa dni w roku, gdy zmienia się czas, użycie AI „dzisiaj” i dzienny limit wyszukiwań w sieci liczą się od północy, a nie od godziny przed nią albo po niej.
 - Nieskończona liczba w odpowiedzi AI to puste pole; wcześniej pozycja kończyła się błędem.
+- Konto Anthropic bez środków wstrzymuje tego dostawcę AI, tak jak odrzucony klucz, zamiast odkładać komiksy na miesiąc jako nieudane.
 
 ## 1.20 (2026-12-28)
 

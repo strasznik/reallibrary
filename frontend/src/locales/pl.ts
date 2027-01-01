@@ -5592,6 +5592,7 @@ export const pl: Record<string, string> = {
   "The Anthropic API key has no access to this model": "Klucz API Anthropic nie ma dostępu do tego modelu",
   "The AI service asks for payment (HTTP 402): add credits to the account": "Usługa AI żąda płatności (HTTP 402): doładuj konto",
   "Cannot reach the Anthropic API": "Brak połączenia z API Anthropic",
+  "The Anthropic account has no credit left: add credits in the Anthropic console": "Na koncie Anthropic skończyły się środki: doładuj je w konsoli Anthropic",
   "Web search: unexpected response from the AI server": "Wyszukiwanie w sieci: nieoczekiwana odpowiedź serwera AI",
   "Web search: unexpected answer from the AI": "Wyszukiwanie w sieci: nieoczekiwana odpowiedź AI",
   "Web search: the model wrote no search query": "Wyszukiwanie w sieci: model nie napisał zapytania",
