@@ -74,7 +74,7 @@ def test_letters_in_two_pieces():
 def test_long_names_take_no_time():
     started = time.monotonic()
     for part in ("Vol. 1 - ", "c001-", "第1", "3-in-1 ", "[2004", "(v1 ", "T05 ", "S1 ", "you_", "a-", "0" * 9, "卷", "ch. 1a",
-                 "nr 1 ", "Issue #", "1 - ", "the last ", "Book One ", "the jungle book 1 "):
+                 "nr 1 ", "Issue #", "1 - ", "the last ", "Book One ", "the jungle book 1 ", "(2016) Digital "):
         parse_filename(part * (4000 // len(part)) + ".cbz")
     assert time.monotonic() - started < 5
 

@@ -105,6 +105,25 @@ def _old_enough(value: str) -> int | None:
     return y if 1900 <= y <= date.today().year else None
 
 
+_BRACKET_YEAR = re.compile(r"\((?:[^(),]*,\s*)?(?:1[89]|20)\d\d(?:-\d\d)*\)")
+_BARE_MARKER = re.compile(r"(?:digital(?:-\w+)*|hd|retail)$", re.I)
+
+
+def _only_source(text: str, sources) -> bool:
+    """Every word says where the file came from: "Digital", "Webrip", "digital Zone-Empire"; not "Digital Love"."""
+    return all(_BARE_MARKER.match(word) or sources.is_source(word) for word in text.split())
+
+
+def _without_source_tail(text: str, sources) -> str:
+    """"Rocket Mole 001 (2016) Digital (Group)" -> "Rocket Mole 001 (2016) (Group)": source words outside brackets
+    after the year in brackets, which would stand between the number and the end of the name."""
+    for m in _BRACKET_YEAR.finditer(text):
+        tail = text[m.end():]
+        if _only_source(re.sub(r"\([^)]*\)", " ", tail), sources):
+            return text[:m.end()] + " " + " ".join(re.findall(r"\([^)]*\)", tail))
+    return text
+
+
 def _trailing_date(series_part: str, sources) -> tuple[str, int, int | None] | None:
     """("Rocket Mole 001", 1952, 11) for "Rocket Mole 001 195211"; ("Jolly Puddle Comics 035", 1947, None) for
     "Jolly Puddle Comics 035 1947 c2c Handle": a year (with a month) after a number, followed by nothing or by source
@@ -117,7 +136,7 @@ def _trailing_date(series_part: str, sources) -> tuple[str, int, int | None] | N
     if month is not None and not 1 <= month <= 12:
         return None
     rest = m.group("rest")
-    if rest is not None and not sources.is_source(rest.split()[0]):
+    if rest is not None and not sources.is_source(rest.split()[0]) and not _only_source(rest, sources):
         return None
     if rest is None and month is None:
         return None  # "X 001 1989": as before (the trailing-number rules below)
@@ -292,6 +311,8 @@ def parse_filename(file_name: str, *, new_forms: bool = True, folder: bool = Fal
                 out.tags.append(inner)
         return " "
 
+    if new_forms and not folder:
+        text = _without_source_tail(text, sources)
     text = re.sub(r"\(([^)]*)\)", paren, text)
     if new_forms:
         if out.year is None and brackets.year and _plausible_year(brackets.year):

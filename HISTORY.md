@@ -45,6 +45,7 @@ the 0.x versions below are the history before it.
 - File names with a word for "issue" before the number ("Example nr 12", "Example Nr.12", "Example - zeszyt 3", "Example Issue #4") are read as that number of "Example"; the word no longer becomes a part of the series name. "No." stays, because it stands in titles, and files already in a library keep their names.
 - Volumes written with a word are read as volumes: "Example Volume One", "Example Book Two", "Example Compendium Three", and "Example - Book 2". A number word counts only after Vol, Volume, Book and Compendium, and a title that ends in "Book" ("The Jungle Book 2") stays whole. Files already in a library keep their names.
 - A month in a ComicInfo.xml that is no month (-1, 0, 13) is ignored instead of stored.
+- "Digital", "Webrip" and other source words outside brackets after the year ("Example 001 (2016) Digital.cbz") no longer hide the issue number. Files already in a library keep their names.
 
 ## 1.20 (2026-12-28)
 
