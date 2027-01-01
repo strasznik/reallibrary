@@ -154,3 +154,12 @@ def test_comicinfo_placeholders_are_not_numbers():
     assert [real_number(v) for v in ("[nn]", "NN", "xx", "#", "??", "1", "12a", "0", "-1", "1/2")] == \
         [None, None, None, None, None, "1", "12a", "0", "-1", "1/2"]
     assert [real_volume(v) for v in (1, 2016, 71234)] == [1, 2016, None]
+
+
+@pytest.mark.parametrize("written, month", [("-1", None), ("0", None), ("13", None), ("May", None), ("1", 1), ("12", 12)])
+def test_comicinfo_month_is_a_month(written, month):
+    from app.services.comicinfo import parse_comicinfo
+
+    xml = f"<ComicInfo><Series>Moonbeam Comics</Series><Year>1999</Year><Month>{written}</Month></ComicInfo>".encode()
+    info = parse_comicinfo(xml)
+    assert (info.year, info.month) == (1999, month)
