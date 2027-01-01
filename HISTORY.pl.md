@@ -31,6 +31,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Zamiana plików CBR, CB7 i CBT na CBZ zachowuje każdą stronę także wtedy, gdy nazwy dwóch stron różnią się tylko wielkością liter, a dysk ich nie rozróżnia.
 - Zadanie w tle, które zatrzymuje serwer (na przykład zajmując całą pamięć), nie zaczyna się już w kółko od nowa: po trzecim razie z rzędu ma stan nieudane, jest opisane w historii zadań i czeka na „Ponów”.
 - Opróżnianie dużego kosza nie trwa już wielu minut, gdy planów czytania jest dużo i są duże: każdy plan jest czytany raz, a nie przy każdym usuwanym pliku.
+- W dwa dni w roku, gdy zmienia się czas, użycie AI „dzisiaj” i dzienny limit wyszukiwań w sieci liczą się od północy, a nie od godziny przed nią albo po niej.
 
 ## 1.20 (2026-12-28)
 

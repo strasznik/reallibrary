@@ -2,6 +2,7 @@
 price known then, prices typed by hand or read from the Azure Retail Prices API."""
 
 import json
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -152,6 +153,19 @@ def test_report_per_period(clean):
     assert usd["cost"] == pytest.approx(0.7) and usd["calls"] == 3
     studio = next(r for r in seen["today"]["rows"] if r["provider_id"] == "studio")
     assert studio["failed"] == 1 and studio["no_usage_calls"] == 1 and studio["unpriced_calls"] == 0
+
+
+def test_today_starts_at_local_midnight_on_the_days_the_clocks_change(monkeypatch):
+    """Midnight had the other offset than the afternoon: the counter of the day must not miss or add an hour."""
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    time.tzset()
+    try:
+        assert ai_usage.today_start(datetime(2026, 3, 29, 15)) == datetime(2026, 3, 28, 23)  # summer time since 2:00
+        assert ai_usage.today_start(datetime(2026, 10, 25, 15)) == datetime(2026, 10, 24, 22)  # winter time since 3:00
+        assert ai_usage.today_start(datetime(2026, 7, 1, 15)) == datetime(2026, 6, 30, 22)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 # --- prices ---------------------------------------------------------------------------------------
