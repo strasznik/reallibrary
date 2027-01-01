@@ -43,6 +43,20 @@ def test_documents_get_the_csp_with_the_hash_of_the_inline_script(tmp_path, monk
             assert page.headers["x-frame-options"] == "SAMEORIGIN" and "content-security-policy" in page.headers
 
 
+def test_an_address_no_file_can_have_gets_the_page_like_any_other(tmp_path, monkeypatch):
+    from app import main
+
+    (tmp_path / "index.html").write_text("<html>the app</html>")
+    (tmp_path / "robots.txt").write_text("text")
+    monkeypatch.setattr(main, "_static", tmp_path)
+    with TestClient(main.app, raise_server_exceptions=False) as client:
+        for address in ("/%00", "/series/%00", "/" + "a" * 300, "/some/app/page"):
+            res = client.get(address)
+            assert (res.status_code, res.text) == (200, "<html>the app</html>"), address[:20]
+        assert client.get("/robots.txt").text == "text"
+        assert client.get("/api/%00").status_code == 404
+
+
 def test_the_middleware_adds_the_csp_to_every_document():
     import asyncio
 

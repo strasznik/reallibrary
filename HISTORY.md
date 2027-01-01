@@ -41,6 +41,7 @@ the 0.x versions below are the history before it.
 - Changing your password: after five wrong current passwords in a browser left signed in, the next tries wait longer and longer, as at the sign-in. Your other devices and the sign-in itself do not wait because of it.
 - Where registration is open, one address can make a few accounts in a row and then waits longer and longer between two tries.
 - Until the setup wizard is finished, the server's folder paths are told only to the signed-in administrator, not to anybody who opens the address; the wizard fills them in right after the account is made.
+- An address no file can have (`/%00`, or a very long one) opens the app's page like any other unknown address, instead of an error 500.
 
 ## 1.20 (2026-12-28)
 

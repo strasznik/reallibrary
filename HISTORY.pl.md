@@ -39,6 +39,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Zmiana hasła: po pięciu błędnych obecnych hasłach w przeglądarce zostawionej z otwartą sesją kolejne próby czekają coraz dłużej, tak jak przy logowaniu. Twoje inne urządzenia i samo logowanie nie czekają z tego powodu.
 - Tam, gdzie rejestracja jest otwarta, z jednego adresu można założyć kilka kont z rzędu, a potem trzeba czekać coraz dłużej między próbami.
 - Dopóki kreator pierwszego uruchomienia nie jest ukończony, ścieżki folderów serwera dostaje tylko zalogowany administrator, a nie każdy, kto otworzy adres; kreator wypełnia je zaraz po utworzeniu konta.
+- Adres, którego nie może mieć żaden plik (`/%00` albo bardzo długi), otwiera stronę aplikacji jak każdy inny nieznany adres, zamiast błędu 500.
 
 ## 1.20 (2026-12-28)
 
