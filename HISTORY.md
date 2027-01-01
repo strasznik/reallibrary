@@ -12,6 +12,7 @@ the 0.x versions below are the history before it.
 ### Fixes
 - Reading order by first publication: opened under another spelling than the library uses ("Spiderman" for "Spider-Man"), it now shows your saved changes and the lock.
 - Reading order by first publication: two changes made at the same moment, in two tabs or by two people, are both kept, and a change made while the order is being locked is refused.
+- Corrections: undoing one also brings back the mark "(a guess)" of a title or an author and the end of a range of numbers ("1-10" no longer stays "1"). This holds for corrections made from now on.
 
 ## 1.20 (2026-12-28)
 

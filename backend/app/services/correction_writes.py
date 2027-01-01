@@ -33,10 +33,12 @@ MODELS = {"comic": Comic, "series": Series, "audiobook": Audiobook, "course": Vi
 PROTECTED = frozenset({"id", "path", "library_id", "file_name", "file_ext", "original_name", "missing", "trashed",
                        "locked_fields_json", "series_id", "book_id", "key"})
 # a comic's columns that follow a corrected one; their values before and after are kept for the undo
-FOLLOWING = ("number_value", "number_kind", "collected_status", "isbn_lookup", "publisher_name", "edition_line")
+FOLLOWING = ("number_value", "number_kind", "number_last", "collected_status", "isbn_lookup", "publisher_name", "edition_line")
 # the name a field is (also) locked under
 LOCKED_AS = {"creators_json": "creators", "number_value": "number", "number_kind": "number", "number_last": "number",
              "collected_json": "collected", "tags": "default_tags"}
+# the names of a book that may be a guess of its file name only (``library.unsure_fields``), and their columns
+GUESSES = {"title": "title", "creators": "creators_json"}
 KEY_TAKEN = "A series with the old name was created since: this cannot be undone"
 NEEDS_NAME = "A name cannot be empty"
 
@@ -78,6 +80,29 @@ def keep_only(row, held: set[str]) -> None:
     now = locks(row)
     if now - held:
         row.locked_fields_json = json.dumps(sorted(now & held))
+
+
+def guesses(db: Session, comic: Comic) -> dict[str, dict]:
+    """{comic id: {name: value}}: the names of a book and of its other files that are marked as a guess. Another value
+    takes the mark away (``models._guess_replaced``), so this is read before a correction writes."""
+    from .library import unsure_fields
+
+    rows = db.scalars(select(Comic).where((Comic.id == comic.id) | (Comic.book_id == comic.id),
+                                          Comic.unsure_fields_json.is_not(None)))
+    return {str(row.id): {name: getattr(row, GUESSES[name]) for name in sorted(unsure_fields(row) & set(GUESSES))}
+            for row in rows}
+
+
+def guesses_back(db: Session, before: dict[str, dict]) -> None:
+    """After the undo: the names that have the guessed value again, and that nobody locked, are marked as guesses again."""
+    from .library import locked_fields, mark_unsure, unsure_fields
+
+    for comic_id, names in before.items():
+        if (row := db.get(Comic, int(comic_id))) is None:
+            continue
+        back = {name for name, value in names.items() if getattr(row, GUESSES[name]) == value} - locked_fields(row)
+        if back:
+            mark_unsure(row, unsure_fields(row) | back)
 
 
 def _series_held(series: Series) -> set[str]:

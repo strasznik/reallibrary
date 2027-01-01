@@ -630,6 +630,7 @@ def _apply_one(db: Session, cid: int, run_id: int) -> tuple | None:
         raise _Skip(ALREADY if now == row.new_json else CHANGED, drop=True)
     run = db.get(CorrectionRun, run_id)
     by = run.by if run is not None else None
+    guesses = writes.guesses(db, item) if row.entity == "comic" else {}
     if kind.apply is not None:
         kept = kind.apply(db, fix)
         comics = _named_comics(row, kept)
@@ -639,7 +640,8 @@ def _apply_one(db: Session, cid: int, run_id: int) -> tuple | None:
     if _now(db, kind, item, fix) != row.new_json:
         raise _Skip(NOT_KEPT)
     row.undo_json = json.dumps({"kept": kept, "own": kind.apply is not None, "main": getattr(item, "book_id", 0) is None,
-                                "locked": writes.locked(row.entity, item, fix.new)}, ensure_ascii=False)
+                                "locked": writes.locked(row.entity, item, fix.new), **({"guesses": guesses} if guesses else {})},
+                               ensure_ascii=False)
     row.status, row.run_id, row.by, row.decided_at = APPLIED, run_id, by, utcnow()
     return row.entity, row.entity_id, list(fix.new), sorted(comics)
 
@@ -666,6 +668,7 @@ def _undo_one(db: Session, cid: int, run_id: int) -> tuple | None:
     else:
         comics = writes.undo(db, row.entity, item, fix.old, fix.kept or {}, by=row.by)
     writes.keep_only(item, held)
+    writes.guesses_back(db, stored.get("guesses") or {})
     db.flush()
     if _now(db, kind, item, fix) != row.old_json:
         raise _Skip(NOT_KEPT)

@@ -246,6 +246,53 @@ def test_a_book_goes_through_the_book_names_tool(libs):  # noqa: F811
     assert _apply([r["id"] for r in _open()])["done"] == 1  # so it can be applied again
 
 
+def test_the_undo_marks_a_guessed_name_as_a_guess_again(libs):  # noqa: F811
+    with session_scope() as db:
+        lib = _books_lib(db, libs)
+
+        def book(name: str, **more) -> Comic:
+            row = Comic(path=f"{lib.path}/{name}", library_id=lib.id, file_name=name, file_ext=Path(name).suffix,
+                        title="qzguess", format="book", tags_defaulted=True,
+                        creators_json=json.dumps({"author": ["Qzann"]}), **more)
+            db.add(row)
+            db.flush()
+            library.mark_unsure(row, {"title", "creators"})
+            return row
+
+        main = book("qzguess.epub", series_name="qzguess")
+        library.assign_series(db, main, lib)
+        bid = main.id
+        pid, tid = (book(f"qzguess.{ext}", series_name="qzguess", book_id=bid, file_role="format").id for ext in ("pdf", "mobi"))
+    _kind([_title_fix(bid, "qzguess", "A proper title")])
+    done = _all_of()
+    with session_scope() as db:
+        assert [library.unsure_fields(db.get(Comic, i)) for i in (bid, pid, tid)] == [{"creators"}] * 3
+        third = db.get(Comic, tid)
+        third.title = "Typed since"
+        library.lock(third, "title")
+        db.get(Comic, bid).creators_json = json.dumps({"author": ["Ann Typed"]})
+    assert _undo(done["run_id"])["done"] == 1
+    with session_scope() as db:
+        main, second, third = (db.get(Comic, i) for i in (bid, pid, tid))
+        assert (main.title, second.title, third.title) == ("qzguess", "qzguess", "Typed since")
+        assert library.unsure_fields(main) == {"title"}  # the author got a better value meanwhile
+        assert library.unsure_fields(second) == {"title", "creators"} and library.unsure_fields(third) == {"creators"}
+
+
+def test_the_undo_brings_the_end_of_a_range_back(libs):  # noqa: F811
+    with session_scope() as db:
+        comic = _comic(db, "Qzrange", number="1", number_value=1.0, number_kind="chapter", number_last="10")
+        cid = comic.id
+    _kind([Fix("comic", cid, "Qzrange", {"number": "1"}, {"number": "2"}, "")])
+    done = _all_of()
+    with session_scope() as db:
+        assert (db.get(Comic, cid).number, db.get(Comic, cid).number_last) == ("2", None)
+    assert _undo(done["run_id"])["done"] == 1
+    with session_scope() as db:
+        comic = db.get(Comic, cid)
+        assert (comic.number, comic.number_value, comic.number_last) == ("1", 1.0, "10")
+
+
 def test_a_book_name_taken_back_stays_when_the_file_is_read_again(libs):  # noqa: F811
     """The undo leaves no lock, and the scanner would read the same cycle out of the title once more."""
     from app.services.scanner import process_file
