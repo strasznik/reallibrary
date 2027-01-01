@@ -5486,6 +5486,7 @@ export const pl: Record<string, string> = {
   "Verification failed: {name} is damaged in the new CBZ; the original is kept": "Sprawdzenie nie powiodło się: {name} jest uszkodzone w nowym CBZ; oryginał zostaje",
   "Verification failed: {n} pages instead of {total}; the original is kept": "Sprawdzenie nie powiodło się: stron jest {n} zamiast {total}; oryginał zostaje",
   "{n} page(s) could not be read from the original (e.g. {name}); nothing was changed": "Strony, których nie udało się odczytać z oryginału: {n} (np. {name}); nic nie zostało zmienione",
+  "{name}: another file of the archive has the same name but for upper and lower case, and the two cannot be told apart; nothing was changed": "{name}: inny plik archiwum ma taką samą nazwę poza wielkością liter i nie da się ich rozróżnić; nic nie zostało zmienione",
   "Moved to the library, but finishing it failed: {reason}": "Przeniesione do biblioteki, ale dokończenie się nie udało: {reason}",
   "Cannot read the e-book: {reason}": "Nie można odczytać e-booka: {reason}",
   "Too many files in the ZIP ({n}, at most {max})": "Za dużo plików w ZIP ({n}, najwyżej {max})",

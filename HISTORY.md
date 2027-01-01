@@ -30,6 +30,7 @@ the 0.x versions below are the history before it.
 - A library whose path leads through a hidden folder (a name that begins with a dot) is watched like any other, so new files in it come in by themselves.
 - Disk cleanup leaves empty hidden folders alone, such as Syncthing's “.stfolder”: without it Syncthing stops syncing the folder.
 - Files with a very long name (236 bytes and more) get their metadata file next to them too, like every other file.
+- Converting CBR, CB7 and CBT files to CBZ keeps every page when two pages have names that differ only in upper and lower case and the disk does not tell them apart.
 
 ## 1.20 (2026-12-28)
 

@@ -168,6 +168,7 @@ export const SERVER_MESSAGE_PATTERNS = [
   "Verification failed: {name} is damaged in the new CBZ; the original is kept",
   "Verification failed: {n} pages instead of {total}; the original is kept",
   "{n} page(s) could not be read from the original (e.g. {name}); nothing was changed",
+  "{name}: another file of the archive has the same name but for upper and lower case, and the two cannot be told apart; nothing was changed",
   "Moved to the library, but finishing it failed: {reason}",
   "Cannot read the e-book: {reason}",
   "Too many files in the ZIP ({n}, at most {max})",

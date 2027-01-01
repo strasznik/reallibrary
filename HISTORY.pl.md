@@ -28,6 +28,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Biblioteka, której ścieżka prowadzi przez ukryty folder (nazwa zaczyna się od kropki), jest obserwowana jak każda inna, więc nowe pliki wchodzą same.
 - Porządki na dysku zostawiają puste ukryte foldery, np. „.stfolder” Syncthinga: bez niego Syncthing przerywa synchronizację folderu.
 - Pliki o bardzo długiej nazwie (236 bajtów i więcej) też dostają obok siebie plik z metadanymi, jak każdy inny plik.
+- Zamiana plików CBR, CB7 i CBT na CBZ zachowuje każdą stronę także wtedy, gdy nazwy dwóch stron różnią się tylko wielkością liter, a dysk ich nie rozróżnia.
 
 ## 1.20 (2026-12-28)
 
