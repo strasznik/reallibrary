@@ -170,11 +170,11 @@ def page_csp() -> str:
 # documents a browser may render: the app's pages, but also a book file served as HTML or an SVG opened on its own,
 # which then cannot run a script in the app's origin
 _DOCUMENT_TYPES = (b"text/html", b"application/xhtml+xml", b"image/svg+xml")
-_NO_CSP_PATHS = ("/api/docs",)  # the admin's Swagger page loads its scripts from a CDN (FastAPI's get_swagger_ui_html)
 
 
 class SecurityHeaders:
-    """``nosniff`` and Referrer-Policy on every response; on documents also the CSP and X-Frame-Options (the app
+    """``nosniff`` and Referrer-Policy on every response; on documents also the CSP (the page's own one stays:
+    ``api_docs``) and X-Frame-Options (the app
     frames nothing of its own but EPUB chapters in about:blank iframes, so 'self' framing is enough)."""
 
     def __init__(self, app) -> None:
@@ -183,7 +183,6 @@ class SecurityHeaders:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        path = scope["path"]
 
         async def with_headers(message):
             if message["type"] == "http.response.start":
@@ -191,7 +190,7 @@ class SecurityHeaders:
                 present = {k.lower() for k, _ in headers}
                 extra = [(b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"same-origin")]
                 ctype = next((v for k, v in headers if k.lower() == b"content-type"), b"").lower()
-                if ctype.startswith(_DOCUMENT_TYPES) and not path.startswith(_NO_CSP_PATHS):
+                if ctype.startswith(_DOCUMENT_TYPES):
                     extra += [(b"content-security-policy", page_csp().encode()), (b"x-frame-options", b"SAMEORIGIN")]
                 headers += [(k, v) for k, v in extra if k not in present]
                 message = {**message, "headers": headers}

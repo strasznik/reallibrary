@@ -829,9 +829,9 @@ def openapi_json(user: User = Depends(require_admin)):
 
 @app.get("/api/docs", include_in_schema=False)
 def api_docs(user: User = Depends(require_admin)):
-    from fastapi.openapi.docs import get_swagger_ui_html
+    from . import api_docs
 
-    return get_swagger_ui_html(openapi_url="/api/openapi.json", title=f"{APP_NAME} API")
+    return api_docs.page(f"{APP_NAME} API", "/api/openapi.json")
 
 
 @app.get("/api/health")

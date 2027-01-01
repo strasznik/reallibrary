@@ -35,6 +35,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Nieskończona liczba w odpowiedzi AI to puste pole; wcześniej pozycja kończyła się błędem.
 - Konto Anthropic bez środków wstrzymuje tego dostawcę AI, tak jak odrzucony klucz, zamiast odkładać komiksy na miesiąc jako nieudane.
 - W przeglądarce, z której korzysta kilka osób, pobrane komiksy, książki i audiobooki widzi i otwiera tylko ten użytkownik, który je pobrał, a zapisana kopia otwiera się tylko wtedy, gdy serwer nie odpowiada, nigdy gdy odmawia dostępu do pozycji.
+- Strona dokumentacji API dla administratorów (`/api/docs`) ładuje jedną ustaloną wersję Swagger UI, której pliki muszą mieć znany skrót, ma własną politykę bezpieczeństwa treści i nie pobiera już ikony z innej strony.
 
 ## 1.20 (2026-12-28)
 

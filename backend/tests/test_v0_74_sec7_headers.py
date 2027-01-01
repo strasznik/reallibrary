@@ -43,7 +43,7 @@ def test_documents_get_the_csp_with_the_hash_of_the_inline_script(tmp_path, monk
             assert page.headers["x-frame-options"] == "SAMEORIGIN" and "content-security-policy" in page.headers
 
 
-def test_the_middleware_adds_the_csp_to_html_but_not_to_the_swagger_page():
+def test_the_middleware_adds_the_csp_to_every_document():
     import asyncio
 
     async def run(path, ctype):
@@ -64,4 +64,4 @@ def test_the_middleware_adds_the_csp_to_html_but_not_to_the_swagger_page():
     svg = asyncio.run(run("/api/comics/1/file", b"image/svg+xml"))
     assert b"content-security-policy" in svg
     docs = asyncio.run(run("/api/docs", b"text/html"))
-    assert b"content-security-policy" not in docs and docs[b"x-content-type-options"] == b"nosniff"
+    assert b"content-security-policy" in docs and docs[b"x-content-type-options"] == b"nosniff"
