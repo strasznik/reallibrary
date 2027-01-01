@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, locks
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..locks import DumpBusy, FilesBusy
 from ..models import (
     KIND_PODCAST,
@@ -348,6 +348,7 @@ def _progress_answer(db: Session, p: Podcast, user: User, r: PodcastProgress) ->
 
 
 @router.post("/podcasts/{podcast_id}/progress")
+@saved_at_once
 def save_progress(podcast_id: PathId, body: ProgressIn, db: Session = Depends(get_db),
                   user: User = Depends(current_user)):
     """Where the user is in one episode (its audio and its video share it). The server's clock stamps it (``age``:
@@ -380,6 +381,7 @@ class ListenedIn(BaseModel):
 
 
 @router.post("/podcasts/{podcast_id}/episodes/{idx}/listened")
+@saved_at_once
 def set_listened(podcast_id: PathId, idx: int, body: ListenedIn, db: Session = Depends(get_db),
                  user: User = Depends(current_user)):
     """The tick on an episode: listened (or watched) / not yet. Not yet: from its start again."""

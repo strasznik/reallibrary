@@ -7,13 +7,14 @@ import { serverPattern } from "./serverMessages";
 import { DATA_CHANGED_EVENT, DATA_VERSION_HEADER, noteDataVersion } from "./dataVersion";
 
 export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-    /** the error answer's JSON body (e.g. ``existing`` of a 409 on a saved article); undefined when it had none */
-    public data?: Record<string, unknown>,
-  ) {
+  status: number;
+  /** the error answer's JSON body (e.g. ``existing`` of a 409 on a saved article); undefined when it had none */
+  data?: Record<string, unknown>;
+
+  constructor(status: number, message: string, data?: Record<string, unknown>) {
     super(message);
+    this.status = status;
+    this.data = data;
   }
 }
 
@@ -555,8 +556,10 @@ export interface BookFiles {
   suggested_for: { id: number; title: string } | null;
   /** 0.59: formats with two or more quality versions, by family */
   versions?: Record<string, VersionFamily>;
-  /** 0.59: the file the reader opens for this book (this user's chosen version, else the default) */
+  /** the file the reader opens for this book: the one read last, else this user's chosen version or the default */
   read_id?: number;
+  /** the book's own page: the newest place, when it was made in another file of the book (counted in that file) */
+  place?: (Pick<ComicSummary, "page_count" | "pages_kind" | "est_pages"> & { id: number; progress: Progress }) | null;
 }
 
 export interface Library {
@@ -1291,6 +1294,9 @@ export interface DuplicateMember extends ComicSummary {
   /** why "Select all" leaves this file alone next to the best copy (another format of a book, an attachment,
    *  another language); the bulk delete checks it again on the server */
   protected?: string | null;
+  /** why the server would not remove this file next to the best copy, even ticked by hand. In a group of two series or
+   *  of other editions every copy is ``protected``, but only some are refused */
+  refused?: string | null;
 }
 
 /** 0.56: services/isbn_lookup.detail */

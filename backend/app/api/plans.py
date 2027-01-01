@@ -14,22 +14,23 @@ from ..db import get_db
 from ..models import Comic, ReadingPlan, StoryDate, User
 from ..security import current_user, require_admin
 from ..services import order_corrections, publication_order, reading_plans, story_dates
+from ..services.library import hold_writes
 from .common import DbId, IdList, PathId, comic_summary, progress_map, readable_by_all
 
 router = APIRouter(prefix="/api/plans", tags=["plans"])
 
 
-def _plan_brief(p: ReadingPlan, db: Session | None = None) -> dict:
+def _plan_brief(p: ReadingPlan, db: Session | None = None, names: reading_plans.Names | None = None) -> dict:
     data = json.loads(p.plan_json or "{}")
     nodes = data.get("nodes") or []
     if publication_order.is_published(p):  # worked out when it is opened: its counts are too
-        counts = publication_order.brief(db, p) if db is not None else {"comic_count": 0, "new_matching": 0}
+        counts = publication_order.brief(db, p, names) if db is not None else {"comic_count": 0, "new_matching": 0}
         return _stored_brief(p, nodes) | {"steps": 0, "scope_kind": p.scope_kind} | counts
     return _stored_brief(p, nodes) | {
         "comic_count": sum(len(n.get("comic_ids") or []) for n in nodes),
         # 0.50: a character's or an event's plan, and the matching comics that came since it was drawn
         "scope_kind": p.scope_kind if reading_plans.is_scoped(p) else "universe",
-        "new_matching": len(reading_plans.new_matching(db, p)) if db is not None and reading_plans.is_scoped(p) else 0}
+        "new_matching": len(reading_plans.new_matching(db, p, names)) if db is not None and reading_plans.is_scoped(p) else 0}
 
 
 def _stored_brief(p: ReadingPlan, nodes: list[dict]) -> dict:
@@ -64,7 +65,8 @@ def list_plans(universe: str | None = None, kind: str | None = None, db: Session
         q = q.where(ReadingPlan.universe == universe)
     if kind:
         q = q.where(ReadingPlan.kind == kind)
-    return [_plan_brief(p, db) for p in db.scalars(q)]
+    names = reading_plans.Names(db)
+    return [_plan_brief(p, db, names) for p in db.scalars(q)]
 
 
 # --- a character's comics by when their stories were first published (services/publication_order.py) ------------------
@@ -99,16 +101,18 @@ class PublishedIn(BaseModel):
 
 
 def _open_order(db: Session, body: PublishedIn, ids: list[int]) -> ReadingPlan:
-    """The saved order a change goes to, made when there is none. ``ids``: the comics it is about."""
+    """The saved order a change goes to, made when there is none. ``ids``: the comics it is about. The write lock is taken
+    before the order is read: its changes are one JSON value, so of two made at one moment the later would take the
+    other back, and one could still get into an order locked meanwhile."""
     name, kind = _published(body.name, body.kind)
-    name = publication_order.spelled(db, name) or name
+    hold_writes(db)
     try:
         plan = publication_order.ensure(db, name, kind)
         reading_plans.ensure_unlocked(db, plan)  # after the flush: nobody can lock it any more
     except ValueError as exc:
         db.rollback()
         raise HTTPException(409 if str(exc) == reading_plans.LOCKED else 404, str(exc)) from None
-    if ids and set(ids) - set(publication_order.candidates(db, name, kind)):
+    if ids and set(ids) - set(publication_order.candidates(db, plan.scope_name or name, kind)):
         db.rollback()
         raise HTTPException(404, "This comic is not one of the character's")
     return plan
@@ -203,7 +207,7 @@ def date_with_ai(body: DateWithAiIn, db: Session = Depends(get_db), user: User =
     from ..services import story_dates_ai
 
     name, kind = _published(body.name, body.kind)
-    plan = publication_order.saved(db, name, kind)
+    plan, name = publication_order.find(db, name, kind)
     if plan is not None and plan.locked:
         raise HTTPException(409, reading_plans.LOCKED)
     todo = story_dates_ai.undated(db, name, kind, body.guests)
@@ -341,6 +345,7 @@ class LockIn(BaseModel):
 @router.put("/{plan_id}/lock")
 def lock_plan(plan_id: PathId, body: LockIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     """Locks a plan or takes the lock off. A locked plan is not recalculated (alone or with all) and not deleted."""
+    hold_writes(db)  # an order by publication is kept with every change made so far, and with none after it
     p = db.get(ReadingPlan, plan_id)
     if p is None:
         raise HTTPException(404, "Reading plan not found")

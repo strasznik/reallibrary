@@ -143,7 +143,8 @@ def _since(period: str, now: datetime | None = None) -> datetime | None:
     """The UTC start of a period: today = since local midnight; 7d / 30d = rolling; all = None."""
     now_local = (now or datetime.now()).astimezone()
     if period == "today":
-        start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        # without the offset of now: on the day the clocks change, midnight had the other one
+        start = now_local.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
     elif PERIODS.get(period):
         start = now_local - timedelta(days=PERIODS[period])
     else:

@@ -133,7 +133,7 @@ def moved(db: Session, library: Library, units: list[Unit], known: Known, roots:
         if not mine:
             continue
         rel, size, mtime = mine[0]
-        if (rel.rsplit("/", 1)[-1], size, mtime) not in by_name or not may_go(row, library):
+        if (rel.rsplit("/", 1)[-1], size, mtime) not in by_name or not may_go(db, row, library):
             continue
         for place in by_name.get((rel.rsplit("/", 1)[-1], size, mtime), ()):
             if not place.endswith("/" + rel):

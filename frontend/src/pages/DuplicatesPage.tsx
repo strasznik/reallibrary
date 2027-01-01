@@ -341,7 +341,7 @@ export default function DuplicatesPage() {
                       {qualityParts(m.quality).length > 0 && <div className="muted small">{qualityParts(m.quality).join(" · ")}</div>}
                       {status === "pending" && m.protected && (
                         <div className="small ok-text">
-                          <ShieldCheck size={12} /> {t("Protected")}: {serverText(m.protected)}
+                          <ShieldCheck size={12} /> {t("Protected")}: {serverText(m.refused ?? m.protected)}
                         </div>
                       )}
                       {status === "pending" && (

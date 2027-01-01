@@ -9,7 +9,9 @@ import type { QueryClient } from "@tanstack/react-query";
 
 // what the libraries show: lists, cards, the comic and series pages, Home, sidebar counts
 const LIBRARY = ["comics", "comic", "series", "series-detail", "home", "libraries", "publishers", "arcs", "arc",
-  "tags", "authors", "author", "missing", "next", "suggest", "stats-kinds", "book-candidates", "badges"];
+  "tags", "authors", "author", "missing", "next", "suggest", "stats-kinds", "book-candidates", "badges",
+  // worked out from the library when they are opened: a character's reading order, a Magazines library's joins
+  "reading-order", "reading-order-offer", "magazines-to-join"];
 const DUMP = ["dump", "dump-count", "tags-in-dump"];
 const TRASH = ["trash", "trash-summary", "badges"];
 // admin views fed by the library's state (updates to fill in, diagnostics, proposals)

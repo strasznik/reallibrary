@@ -1489,13 +1489,16 @@ def list_duplicates(status: str = "pending", db: Session = Depends(get_db), user
         if len(members) < 2 and status == "pending":
             continue
         pages.want_cover_sizes(members)  # 0.36: sizes not known yet come from the cover_sizes job, not this GET
-        from ..services.duplicates import guard_reason, marks as best_marks
+        from ..services.duplicates import guard_reason, marks as best_marks, protected_reason
 
         marks = best_marks(g, members, children)  # 0.56: the book rules for a group of books
         best = members[0] if members else None  # the default pick keeps it, the others are ticked
         # what "Select all" may not tick next to the copy it keeps (the best one): another format of a book,
         # an attachment, another language, 0.56: another edition; the bulk delete checks it again against what stays
         guard = {c.id: guard_reason(c, [best], g, children) if best and c.id != best.id else None for c in members}
+        # what trash_selected refuses next to the best copy, also when it was ticked by hand ("Select smaller files")
+        refused = {c.id: protected_reason(c, [best], g.reason, children) if best and c.id != best.id else None
+                   for c in members}
         from ..services import book_versions
         from ..services.book_duplicates import is_book_reason
 
@@ -1519,7 +1522,7 @@ def list_duplicates(status: str = "pending", db: Session = Depends(get_db), user
                     # an in-place library's copy is hidden in the app, never moved (services/write_guard.py)
                     "in_place": c.library.in_place,
                     "quality": quality_dict(c),
-                    "original_date": original_date(c), "protected": guard.get(c.id),
+                    "original_date": original_date(c), "protected": guard.get(c.id), "refused": refused.get(c.id),
                     "size_label": sizes.get(c.id),
                 } | {k: v for k, v in marks.get(c.id, {}).items() if k in ("lower_quality", "quality_reason")}
                 | {"best": best is not None and c.id == best.id}

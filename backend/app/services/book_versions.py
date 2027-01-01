@@ -12,7 +12,7 @@ DJVU, else the extension; the families of the 0.56 book duplicates). So:
 * the default version of a family: the user's pick (``Comic.version_default``), else the best by ``SCORE`` (then
   the book's own row, the larger file, the older row);
 * a user's "Read this version" is remembered (table ``book_version_choices``): the reader opens it for that user
-  (``read_target``), others get the default.
+  (``read_target``), others get the default. A book read before opens where it was read last (``_opened``).
 
 Size labels ("two or more size options of one format, e.g. High / Medium / Low"): versions of one
 format are also labelled by their size relative to each other (``size_labels``: the largest "high", the smallest
@@ -24,7 +24,8 @@ else the book's own row (the file the user had first, with the reading progress)
 
 Where the default counts: OPDS offers the default of each family (``served``; another version is never a second
 acquisition link of the same type: Atom allows it, but readers show links by type and would offer two identical
-"EPUB" buttons), Send to Kindle / Kobo send the default (send_reader.book_files), the full-text index reads the
+"EPUB" buttons; its "Continue reading" offers the file the user reads instead, services/book_places.py),
+Send to Kindle / Kobo send the default (send_reader.book_files), the full-text index reads the
 default of the book's family (fulltext.candidates: one copy per book, so no duplicate hits). Reading progress stays
 per file: each version has its own position (an EPUB's CFI does not fit another EPUB), a KOReader device syncs the
 file it opened by its own hash; the reading status (shelves) counts every file for the book, highlights attach to the
@@ -299,9 +300,27 @@ def quality_dict(comic: Comic, size: str | None = None) -> dict:
             "basis": basis_of(comic), "measured": comic.quality_stamp == stamp(comic) if comic.quality_stamp else False}
 
 
+def _opened(db: Session, book: Comic, user_id: int | None, files: list[Comic], place) -> Comic:
+    """What the reader opens for the book: the file of the newest place (``book_places``), so reading goes on there.
+    ``read_target`` without a place, for a place the browser cannot open, and after a "Read this version" picked
+    since."""
+    from . import book_places
+
+    target = read_target(db, book, user_id, files)
+    if place is None or place[0].id == target.id or not book_places.opens_here(place[0]):
+        return target
+    picked = db.scalar(select(BookVersionChoice.updated_at).where(
+        BookVersionChoice.user_id == user_id, BookVersionChoice.book_id == book.id,
+        BookVersionChoice.comic_id == target.id))
+    return target if picked is not None and picked >= place[1].updated_at else place[0]
+
+
 def view(db: Session, book: Comic, user_id: int | None = None) -> dict:
-    """{"families": {family: {"default_id", "chosen_id", "auto_default", "ids": [...best first]}}, "read_id"}: only
-    families with two or more versions; ``read_id`` = what the reader opens for this user."""
+    """{"families": {family: {"default_id", "chosen_id", "auto_default", "ids": [...best first]}}, "read_id", "place"}:
+    only families with two or more versions; ``read_id`` = what the reader opens for this user; ``place`` = (file,
+    progress) of the newest place in any file of the book, or None."""
+    from . import book_places
+
     files = files_of(db, book)
     chosen = choices(db, user_id, book)
     out: dict[str, dict] = {}
@@ -315,7 +334,8 @@ def view(db: Session, book: Comic, user_id: int | None = None) -> dict:
                     "chosen_id": chosen.get(fam) if chosen.get(fam) in ids else None,
                     "ids": [c.id for c in ranked(versions, book.id)],
                     "max": MAX_VERSIONS}
-    return {"families": out, "read_id": read_target(db, book, user_id, files).id}
+    place = book_places.newest(db, files, user_id) if len(files) > 1 else None
+    return {"families": out, "read_id": _opened(db, book, user_id, files, place).id, "place": place}
 
 
 # --- measuring -----------------------------------------------------------------------------------------------------

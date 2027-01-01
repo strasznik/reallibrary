@@ -1719,6 +1719,8 @@ export const pl: Record<string, string> = {
   "Comics, manga and books saved in this browser open from here, also without a connection. Reading progress made offline is sent to the server when it is back.": "Komiksy, mangi i książki zapisane w tej przeglądarce otwierają się stąd, także bez połączenia. Postęp czytania offline trafi na serwer, gdy znów będzie dostępny.",
   "This browser uses {used} of about {quota} it allows.": "Ta przeglądarka zajmuje {used} z około {quota}, na które pozwala.",
   "{n} item(s) have reading progress waiting to be sent.": "Postęp czytania czeka na wysłanie dla pozycji: {n}.",
+  "Other users of this browser have downloads here too ({n}, {size}). Only they can open or remove them.":
+    "Inni użytkownicy tej przeglądarki też mają tu pobrane pozycje ({n}, {size}). Tylko oni mogą je otworzyć i usunąć.",
   "Nothing downloaded yet. Use “Download to browser” on a comic or a book.": "Nic jeszcze nie pobrano. Użyj „Pobierz do przeglądarki” na stronie komiksu lub książki.",
   "{n} items · {size}": "pozycji: {n} · {size}",
   "No connection to the server — showing what is downloaded to this browser.": "Brak połączenia z serwerem — pokazuję to, co pobrano do tej przeglądarki.",
@@ -3732,6 +3734,8 @@ export const pl: Record<string, string> = {
   // 0.74: sign-in brake; request body limit
   "Request body too large": "Za duże żądanie (treść ponad limit)",
   "Too many failed sign-in attempts; try again in a few minutes.": "Za dużo nieudanych prób logowania; spróbuj ponownie za kilka minut.",
+  "Too many registrations from this address; try again in a few minutes.": "Za dużo rejestracji z tego adresu; spróbuj ponownie za kilka minut.",
+  "The current password was wrong too many times; try again in a few minutes.": "Obecne hasło było błędne zbyt wiele razy; spróbuj ponownie za kilka minut.",
   "Many people are signing in right now; try again in a moment.": "W tej chwili loguje się wiele osób; spróbuj za moment.",
   "Trusted proxies: IP addresses only, e.g. 192.168.1.10": "Zaufane proxy: tylko adresy IP, np. 192.168.1.10",
   "This comic's format changed since: nothing to undo": "Format tego komiksu zmienił się od tego czasu: nie ma czego cofać",
@@ -4388,6 +4392,8 @@ export const pl: Record<string, string> = {
   "Left for later, the disk of the library is not there: {list}": "Zostawione na później, nie ma dysku biblioteki: {list}",
   "The server ended twice while this scan was at the same place, so it is not started again by itself. Library: {library}. Place: {place}":
     "Serwer dwa razy przestał działać, gdy to skanowanie było w tym samym miejscu, więc nie zacznie się ponownie samo. Biblioteka: {library}. Miejsce: {place}",
+  "The server ended three times in a row while this job was running, so it is not started again by itself. Use Retry in the job history to start it again. Job: {job}":
+    "Serwer trzy razy z rzędu przestał działać podczas tego zadania, więc nie zacznie się ono ponownie samo. Aby uruchomić je jeszcze raz, użyj „Ponów” w historii zadań. Zadanie: {job}",
   "Not scanned because of an error (see the log): {list}": "Nieprzeskanowane z powodu błędu (zobacz log): {list}",
   "Left out, because scanning it ended the server twice (see Diagnostics): {list}": "Pominięte, bo ich skanowanie dwa razy zatrzymało serwer (zobacz Diagnostykę): {list}",
   "Skipped (the disk is not there or the folder is empty): {list}": "Pominięte (brak dysku albo pusty folder): {list}",
@@ -4712,6 +4718,8 @@ export const pl: Record<string, string> = {
   "Whisper's answer is not JSON": "Odpowiedź Whispera nie jest w formacie JSON",
   "ffmpeg took too long to read the audio": "ffmpeg zbyt długo czytał dźwięk",
   "ffmpeg could not read the audio": "ffmpeg nie odczytał dźwięku",
+  "Stopped before the pictures could be stored: press “Store the pictures” again":
+    "Zatrzymano, zanim obrazki zostały zapisane: naciśnij „Zachowaj obrazki” jeszcze raz",
   "Stopped before the subtitles could be written": "Zatrzymano, zanim napisy zostały zapisane",
   "This course has no subtitles": "Ten kurs nie ma napisów",
   "The subtitle files of this course are too big for one ZIP": "Pliki napisów tego kursu są za duże na jeden ZIP",
@@ -5423,6 +5431,7 @@ export const pl: Record<string, string> = {
   "The trash folder cannot be created or written to: {reason}": "Nie można utworzyć folderu kosza albo w nim zapisywać: {reason}",
   "Not enough free space on the disk of {folder} for the converted copies": "Za mało wolnego miejsca na dysku folderu {folder} na przekonwertowane kopie",
   "Cannot move {name} to the trash: {reason}": "Nie można przenieść „{name}” do kosza: {reason}",
+  "Cannot replace the file: {reason}": "Nie można zastąpić pliku: {reason}",
   "Cannot move the file to the trash: {reason}": "Nie można przenieść pliku do kosza: {reason}",
   "Cannot delete the file: {reason}": "Nie można usunąć pliku: {reason}",
   "At most {count} types": "Najwyżej {count} typów",
@@ -5483,6 +5492,7 @@ export const pl: Record<string, string> = {
   "Verification failed: {name} is damaged in the new CBZ; the original is kept": "Sprawdzenie nie powiodło się: {name} jest uszkodzone w nowym CBZ; oryginał zostaje",
   "Verification failed: {n} pages instead of {total}; the original is kept": "Sprawdzenie nie powiodło się: stron jest {n} zamiast {total}; oryginał zostaje",
   "{n} page(s) could not be read from the original (e.g. {name}); nothing was changed": "Strony, których nie udało się odczytać z oryginału: {n} (np. {name}); nic nie zostało zmienione",
+  "{name}: another file of the archive has the same name but for upper and lower case, and the two cannot be told apart; nothing was changed": "{name}: inny plik archiwum ma taką samą nazwę poza wielkością liter i nie da się ich rozróżnić; nic nie zostało zmienione",
   "Moved to the library, but finishing it failed: {reason}": "Przeniesione do biblioteki, ale dokończenie się nie udało: {reason}",
   "Cannot read the e-book: {reason}": "Nie można odczytać e-booka: {reason}",
   "Too many files in the ZIP ({n}, at most {max})": "Za dużo plików w ZIP ({n}, najwyżej {max})",
@@ -5586,6 +5596,7 @@ export const pl: Record<string, string> = {
   "The Anthropic API key has no access to this model": "Klucz API Anthropic nie ma dostępu do tego modelu",
   "The AI service asks for payment (HTTP 402): add credits to the account": "Usługa AI żąda płatności (HTTP 402): doładuj konto",
   "Cannot reach the Anthropic API": "Brak połączenia z API Anthropic",
+  "The Anthropic account has no credit left: add credits in the Anthropic console": "Na koncie Anthropic skończyły się środki: doładuj je w konsoli Anthropic",
   "Web search: unexpected response from the AI server": "Wyszukiwanie w sieci: nieoczekiwana odpowiedź serwera AI",
   "Web search: unexpected answer from the AI": "Wyszukiwanie w sieci: nieoczekiwana odpowiedź AI",
   "Web search: the model wrote no search query": "Wyszukiwanie w sieci: model nie napisał zapytania",
@@ -5675,6 +5686,7 @@ export const pl: Record<string, string> = {
   "Join it to “{name}”": "Dołącz do „{name}”",
   "Keep separate": "Zostaw osobno",
   "Joined in the last 30 days ({n})": "Dołączone w ostatnich 30 dniach ({n})",
+  "Series that belong to another magazine": "Serie, które należą do innego magazynu",
   "{n} series belongs to another magazine": "{n} seria należy do innego magazynu",
   "{n} series belong to another magazine": "{n} seria należy do innego magazynu|{n} serie należą do innego magazynu|{n} serii należy do innego magazynu",
   "By their names these are specials or issues of a magazine you already have. Check what each file becomes, then join them. Every join can be undone; files stay where they are until you tidy up the folders.": "Z nazw wynika, że to wydania specjalne albo numery magazynu, który już masz. Sprawdź, czym stanie się każdy plik, i dołącz je. Każde dołączenie można cofnąć; pliki zostają na miejscu, dopóki nie uporządkujesz folderów.",

@@ -17,6 +17,12 @@ assert.deepEqual(smallerFiles(g(1, "identical", [m(1, 10), m(2, 10)], 1)).ids, [
 const shown = { protected: "Filed under another series: compare the two first" };
 assert.deepEqual(smallerFiles(g(1, "other_series", [m(1, 50), m(2, 10, 24, shown)])).ids, [2]);
 assert.deepEqual(smallerFiles(g(1, "other_series", [m(1, 10), m(2, 50, 24, shown)])), { ids: [], left: [1] });
+// but not one the server refuses there as well: it is not counted either
+const foreign = { ...shown, refused: "Another language" };
+const series = g(1, "other_series", [m(1, 50), m(2, 10, 24, foreign), m(3, 20, 24, shown)]);
+assert.deepEqual(smallerFiles(series), { ids: [3], left: [] });
+assert.equal(smallerPicks([series, g(2, "other_series", [m(4, 50), m(5, 10, 24, foreign)])], {}).files, 1);
+assert.deepEqual(smallerFiles(g(1, "other_series", [m(1, 10), m(2, 50, 24, foreign)])), { ids: [], left: [] });
 // a protected file is never ticked, and the smaller file next to it does not go for it either
 assert.deepEqual(smallerFiles(g(1, "same_issue", [m(1, 10), m(2, 50, 24, { protected: "Another language" })])).ids, []);
 assert.deepEqual(smallerFiles(g(1, "book_edition", [m(1, 50), m(2, 10, 300, { protected: "Another edition" })])).ids, []);

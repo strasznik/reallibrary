@@ -252,6 +252,53 @@ def test_the_comics_of_a_removed_library_leave_the_reading_plans(libs):  # noqa:
     _remove(_admin(), stays)
 
 
+def test_each_plan_is_read_once_while_the_trash_is_emptied(libs, monkeypatch):  # noqa: F811
+    """One comic at a time, each its own commit: the plans are read for the first one, and a plan again only after
+    somebody wrote it. What a plan holds at the end is the same as with a look at every plan for every comic."""
+    with session_scope() as db:
+        trash.empty(db)  # what other tests left there
+    library = _library(libs, "Ztest Plans read once")
+    ids = _read(library, *(f"Lantern {n}" for n in "ABCDEF"))
+    a, b, c, d, e, stays = ids.values()
+
+    def steps(*comics):
+        return json.dumps({"theme": "Ztest once", "nodes": [{"key": str(i), "label": "L", "comic_ids": [i, stays]} for i in comics]})
+
+    with session_scope() as db:
+        plans = [ReadingPlan(universe="Ztest", title=f"Ztest once {i}", source="ai:x", plan_json=steps(*comics))
+                 for i, comics in enumerate(((), (), (b,), ()))]
+        db.add_all(plans)
+        db.flush()
+        plan_ids = [p.id for p in plans]
+        for comic_id in (a, b, c, d, e):
+            trash.move_to_trash(db, db.get(Comic, comic_id), commit=True)
+    reads = []
+    real = json.loads
+    monkeypatch.setattr(left_behind.json, "loads", lambda text, **kw: ("Ztest once" in str(text) and reads.append(text))
+                        or real(text, **kw))
+    deleted = trash.delete_item
+
+    def delete(db, item, *args):
+        if item.comic_id == d:  # meanwhile somebody puts the next ones into a plan
+            with session_scope() as other:
+                other.get(ReadingPlan, plan_ids[3]).plan_json = steps(d, e)
+        return deleted(db, item, *args)
+
+    monkeypatch.setattr(trash, "delete_item", delete)
+    with session_scope() as db:
+        assert trash.empty(db)[0] == 5
+    monkeypatch.setattr(left_behind.json, "loads", real)
+    with session_scope() as db:
+        left = [[n["comic_ids"] for n in json.loads(db.get(ReadingPlan, i).plan_json)["nodes"]] for i in plan_ids]
+        assert left == [[], [], [[stays]], [[stays], [stays]]]
+        # the 4 plans once (not for each of the 5 comics); again only one that a comic leaves (b) and after that was
+        # written, and the one written meanwhile, before and after d left it
+        assert len(reads) == 4 + 2 + 2
+        for plan_id in plan_ids:
+            db.delete(db.get(ReadingPlan, plan_id))
+    _remove(_admin(), library)
+
+
 # --- folders of the data folder ---------------------------------------------------------------------------------------
 
 def _units(library_id, path) -> dict:

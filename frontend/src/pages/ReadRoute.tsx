@@ -9,7 +9,7 @@ import { useReaderDetail } from "../comicPlace";
 import { t } from "../i18n";
 import { fileUrl } from "../fileAddress";
 import { comicTitle } from "../util";
-import { readerFor } from "../readerChoice";
+import { fileToOpen, readerFor } from "../readerChoice";
 import Reader from "./Reader";
 
 // epub.js is a third of the bundle: loaded only when a book is opened
@@ -52,10 +52,10 @@ export default function ReadRoute() {
   }
   // the reader starts at the newest place: it waits for this answer (or its failure), not for one cached earlier
   if (!isFetchedAfterMount) return loading;
-  // 0.59: a book with quality versions opens this user's chosen version, else the default; "Read this version"
-  // (?version=1) and every link to a version's own id open that file as it is
-  const readId = comic.book_files?.role === "book" ? comic.book_files.read_id : undefined;
-  if (readId && readId !== comic.id && !search.get("version")) {
+  // a book in several files opens the one read last, else this user's version; "Read this version" (?version=1) and
+  // every link to a file's own id open that file as it is
+  const readId = fileToOpen(comic.id, comic.book_files, search);
+  if (readId !== null) {
     const rest = new URLSearchParams(search);
     rest.set("version", "1");
     return <Navigate replace to={`/read/${readId}?${rest.toString()}`} />;

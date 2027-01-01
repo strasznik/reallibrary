@@ -237,12 +237,76 @@ def test_replace_upload_names_its_working_file_per_request(libs, monkeypatch):  
     monkeypatch.setattr(upload_guard, "stream_to_file", fake_stream)
     with _client("low46-admin", admin=True) as admin:
         for _ in range(2):
-            with pytest.raises(OSError):
-                admin.put(f"/api/comics/{comic_id}/replace?name=new.cbz", content=b"x" * 10)
+            r = admin.put(f"/api/comics/{comic_id}/replace?name=new.cbz", content=b"x" * 10)
+            assert r.status_code == 400 and r.json()["detail"] == "Cannot replace the file: No space left on device"
     assert len(parts) == 2 and parts[0] != parts[1]
     for part in parts:
         assert part.name.startswith(f".rc-replace-{comic_id}-") and part.name.endswith(".cbz.part")
         assert disk_cleanup.is_app_temp(part.name) and not part.exists()
+
+
+def test_a_replace_upload_never_runs_beside_a_job_moving_files(libs, monkeypatch):  # noqa: F811
+    import threading
+
+    from app import locks
+    from app.api import comics as comics_api
+    from app.models import Comic
+    from app.services import replace, upload_guard
+
+    path = make_cbz(libs / "Comics" / "Replaced" / "Replaced 002.cbz")
+    new = make_cbz(libs.parent / "elsewhere" / "better.cbz", pages=5).read_bytes()
+    with session_scope() as db:
+        comic_id = import_file(db, path).id
+    old, uploads, held, free = path.read_bytes(), [], [], threading.Event()
+    stream, swap = upload_guard.stream_to_file, replace.replace_file
+
+    def hold() -> threading.Thread:
+        """A job that moves files, until ``free``."""
+        busy = threading.Event()
+
+        def job():
+            with locks.FILES_LOCK:
+                busy.set()
+                free.wait(30)
+
+        thread = threading.Thread(target=job)
+        thread.start()
+        assert busy.wait(5)
+        return thread
+
+    async def streamed(request, part, guard):
+        uploads.append(part)
+        size = await stream(request, part, guard)
+        if len(uploads) == 1:
+            jobs_now.append(hold())  # a job starts while the file is uploaded
+        return size
+
+    def swapped(*args, **kw):
+        held.append(locks.FILES_LOCK._is_owned())  # noqa: SLF001
+        return swap(*args, **kw)
+
+    monkeypatch.setattr(upload_guard, "stream_to_file", streamed)
+    monkeypatch.setattr(replace, "replace_file", swapped)
+    monkeypatch.setattr(comics_api, "REPLACE_WAIT", 0.1, raising=False)
+    url = f"/api/comics/{comic_id}/replace?name=new.cbz"
+    with _client("low46-admin", admin=True) as admin:
+        jobs_now = [hold()]
+        try:
+            r = admin.put(url, content=new)
+            assert (r.status_code, r.json()["detail"], uploads) == (409, locks.FILES_MOVING, [])  # before the upload
+            free.set()
+            jobs_now.pop().join()
+            free.clear()
+            r = admin.put(url, content=new)
+            assert (r.status_code, r.json()["detail"], held) == (409, locks.FILES_MOVING, [])
+            assert path.read_bytes() == old and not uploads[0].exists()
+        finally:
+            free.set()
+            for thread in jobs_now:
+                thread.join()
+        assert admin.put(url, content=new).status_code == 200 and held == [True]
+    with session_scope() as db:
+        assert db.get(Comic, comic_id).page_count == 5
 
 
 # --- g) FILE audit lines for tidy-up, publisher merge and ComicInfo.xml rewrites --------------------------------------

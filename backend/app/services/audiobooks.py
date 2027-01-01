@@ -1578,7 +1578,9 @@ class Move:
             data = json.loads(self.journal.read_text(encoding="utf-8"))
             _write_journal(self.journal, data | {"left": _steps_left(stuck), "forward": forward})
         except (OSError, ValueError) as exc:
-            log.error("Audiobook move: no record of the files that could not go back: %s", exc)
+            log.log(logging.WARNING if forward else logging.ERROR, "Audiobook move: no record of what is left to do: %s", exc)
+            if forward:  # the journal says nothing of it: only a start may judge it, by the database
+                self.journal = None
         if self.journal is not None:
             _unsettled.add(self.journal)
             self.journal = None
@@ -1610,10 +1612,16 @@ class Move:
             self._forget_journal()
 
     def finish(self) -> None:
-        if stuck := _unlink_all(self.drop):
-            self.keep_journal(stuck, forward=True)
-        else:
-            self._forget_journal()
+        """The database has the move (or the files are back): what is left is to clean up, and a clean-up that fails
+        never fails the move. The journal stays then and says that no step is left."""
+        stuck = _unlink_all(self.drop)
+        if not stuck:
+            try:
+                return self._forget_journal()
+            except OSError as exc:
+                log.warning("The move to %s is done, but its record could not be removed (tried again later): %s",
+                            self.target, exc)
+        self.keep_journal(stuck, forward=True)
 
     def _forget_journal(self) -> None:
         if self.journal is not None:
@@ -1769,8 +1777,7 @@ def recover_moves(db: Session, *, done: Callable[[dict], bool | None] | None = N
         elif done is not None:
             forward = done(data)
             if forward is None:
-                journal.unlink(missing_ok=True)
-                count += 1
+                count += _removed(journal, start=True)
                 continue
         else:
             a = db.get(Audiobook, data["audiobook_id"]) if data.get("audiobook_id") else None
@@ -1815,6 +1822,16 @@ def _write_journal(journal: Path, data: dict) -> None:
     atomic.write_bytes(journal, json.dumps(data, ensure_ascii=False).encode("utf-8"), fsync=True)
 
 
+def _removed(journal: Path, *, start: bool) -> bool:
+    """The journal of a move that is done goes. One that would not go stops neither the start nor a scan."""
+    try:
+        journal.unlink(missing_ok=True)
+        return True
+    except OSError as exc:
+        log.log(logging.WARNING if start else logging.DEBUG, "Move journal %s could not be removed: %s", journal, exc)
+        return False
+
+
 def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: bool) -> bool:
     """Finishes (``forward``) or undoes the journal's move. True: every step is at its end and the journal is gone."""
     def there(path: Path) -> bool:
@@ -1852,9 +1869,11 @@ def _settle(db: Session, journal: Path, data: dict, forward: bool, *, start: boo
         todo = left if forward else [(b, a) for a, b in reversed(left)]
         _keep(db, journal, data | {"forward": forward, "left": _steps_left(todo)}, left, start=start)
         return False
-    log.warning("Audiobook move interrupted before: %s (%d steps) %s", data.get("target"), len(plan),
-                "finished" if forward else "undone")
-    journal.unlink(missing_ok=True)
+    if not _removed(journal, start=start):
+        return False
+    if plan or not forward:
+        log.warning("Audiobook move interrupted before: %s (%d steps) %s", data.get("target"), len(plan),
+                    "finished" if forward else "undone")
     _unsettled.discard(journal)
     return True
 

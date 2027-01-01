@@ -96,9 +96,25 @@ with session_scope() as db:
     assert out["folders"] == []  # no Comics/, Dump/, _Trash/ before the wizard
     assert out["pending"] is True and out["auth"] is True
     assert out["status"]["done"] is False and out["status"]["has_users"] is False
-    assert out["status"]["prefills"]["library_dir"] == str(tmp_path / "library")
     assert all(job_id is None for _t, job_id in out["queued"])  # whatever bootstrap asked for: nothing queued
     assert out["direct"] is None and out["jobs"] == 0
+
+
+def test_the_servers_folders_are_told_to_the_administrator_only(tmp_path):
+    """The wizard's address answers anybody until it is finished: where the folders are is for the one who runs it."""
+    out = run_fresh(tmp_path, r'''
+def status(c):
+    r = c.get("/api/setup/status")
+    return [r.json()["has_users"], r.json()["prefills"], str(LIB) in r.text]
+result["before"] = status(client)
+client.post("/api/setup/account", json={"username": "admin", "password": "password123"}, headers=H)
+result["admin"] = status(client)
+from fastapi.testclient import TestClient
+from app.main import app
+result["others"] = status(TestClient(app))
+''')
+    assert out["before"] == [False, None, False] and out["others"] == [True, None, False]
+    assert out["admin"][1]["library_dir"] == str(tmp_path / "library")
 
 
 def test_existing_install_with_users_is_marked_done_and_untouched(tmp_path):

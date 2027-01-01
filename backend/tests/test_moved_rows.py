@@ -110,7 +110,7 @@ def test_renamed_with_one_more_or_one_less_file(shelf, change):
     assert shelf.rows() == {"Tide Talk 2026": (row_id, "Typed title")}
 
 
-@pytest.mark.parametrize("away", ["empty mount point", "no folder"])
+@pytest.mark.parametrize("away", ["empty mount point", "mount point with a file in it", "no folder"])
 def test_a_copy_in_the_dump_leaves_the_library_its_row_while_the_disk_is_away(shelf, away):
     book = shelf.put("Tide Talk", 1, 2, 3)
     shelf.scan()
@@ -118,8 +118,10 @@ def test_a_copy_in_the_dump_leaves_the_library_its_row_while_the_disk_is_away(sh
     shelf.intake.mkdir(parents=True, exist_ok=True)
     shutil.copytree(book, shelf.intake / "Zz Tide Talk", copy_function=shutil.copy2)
     unplugged = shelf.root.rename(shelf.root.with_name("unplugged"))
-    if away == "empty mount point":
+    if away != "no folder":
         shelf.root.mkdir()
+    if away == "mount point with a file in it":
+        (shelf.root / "not mounted.txt").write_text("The disk goes here.")
     try:
         shelf.scan()
         with session_scope() as db:
@@ -127,8 +129,8 @@ def test_a_copy_in_the_dump_leaves_the_library_its_row_while_the_disk_is_away(sh
         shelf.scan(dump=True)
         assert shelf.rows()["Dump/Zz Tide Talk"][0] != row_id
     finally:
-        if away == "empty mount point":
-            shelf.root.rmdir()
+        if away != "no folder":
+            shutil.rmtree(shelf.root)
         unplugged.rename(shelf.root)
     shelf.scan()
     assert shelf.rows()["Tide Talk"] == (row_id, "Typed title")

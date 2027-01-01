@@ -7,6 +7,51 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.21 (2027-01-01)
+
+### Fixes
+- Kolejność czytania według pierwszej publikacji: otwarta pod inną pisownią niż w bibliotece („Spiderman” zamiast „Spider-Man”) pokazuje teraz zapisane zmiany i blokadę.
+- Kolejność czytania według pierwszej publikacji: dwie zmiany zrobione w tej samej chwili, w dwóch kartach lub przez dwie osoby, zostają obie, a zmiana w chwili blokowania kolejności jest odrzucana.
+- Poprawki: cofnięcie przywraca też oznaczenie „(domysł)” przy tytule lub autorze i koniec zakresu numerów („1-10” nie zostaje już jako „1”). Dotyczy poprawek zrobionych od teraz.
+- Artykuły: „Zachowaj obrazki” nie nadpisuje już zmiany zrobionej w artykule w innym programie w czasie pobierania obrazków.
+- Biblioteka, której dysk nie jest podłączony, a w jej folderze leży jakiś inny plik: usunięcie brakującego artykułu lub filmu z YouTube jest tam odrzucane, więc wpis i stan przeczytania nie przepadają, a kopia audiobooka, kursu wideo lub podcastu w Dumpie nie przejmuje już wpisu oryginału.
+- Zastąpienie pliku komiksu lub książki przesłanym plikiem czeka na swoją kolej: gdy zadanie przenosi pliki, aplikacja odmawia przed przesłaniem, więc nowy plik nie trafi już do folderu, z którego pozycja właśnie znikła. Gdy dysk jest pełny albo w folderze nie można zapisywać, strona o tym mówi.
+- Zamiana plików CBR, CB7 i CBT na CBZ zachowuje właściciela i uprawnienia pliku, więc inne aplikacje i użytkownicy nadal mogą go otworzyć. Pliki zamienione wcześniej zostają bez zmian.
+- Udane przeniesienie, podmiana albo przyjęcie pliku z Dumpa nie pokazuje się już jako błąd, gdy nie powiodło się tylko sprzątanie po nim (aplikacja nie mogła usunąć swojego pliku pomocniczego): trafia to teraz do logu jako ostrzeżenie.
+- Lista planów czytania otwiera się kilka razy szybciej, gdy zapisano wiele kolejności postaci.
+- Wyszukiwanie na stronie głównej po jednej lub dwóch literach w dużej bibliotece nie rysuje już od razu wszystkich pasujących serii: pierwsze pojawiają się od razu, kolejne w miarę przewijania. Liczba na przycisku „Serie” nadal obejmuje wszystkie.
+- Duplikaty: „Zaznacz mniejsze pliki” nie zaznacza już w grupach dwóch serii plików, które i tak nie zostałyby usunięte (inny język, nieznany język), więc podana liczba plików się zgadza, a przy takim pliku widać, dlaczego zostaje.
+- Panel administratora → Metadane i AI: zamknięta karta ChatGPT nie otwiera się już sama.
+- Otwarta kolejność czytania i lista magazynów do połączenia w bibliotece Magazyny odświeżają się same po skanie i innych zadaniach, które zmieniają bibliotekę, a gdy listy magazynów do połączenia nie da się odczytać, strona o tym mówi.
+- Aktualizacje zależności: FastAPI 0.168.5 (szybciej odnajduje właściwy adres API).
+- Książka w kilku formatach lub wersjach pokazuje najnowsze miejsce niezależnie od tego, który plik był czytany: w „Kontynuuj czytanie” i „Ostatnio czytane” na stronie głównej, raz na książkę, oraz na stronie książki. „Kontynuuj” otwiera plik czytany ostatnio.
+- Książka czytana w innym ze swoich formatów lub wersji liczy się też wszędzie indziej: w „Następne do przeczytania”, w filtrach „Nieprzeczytane”, „W trakcie” i „Przeczytane” razem z liczbami, w sortowaniu „Ostatnio czytane”, w seriach i na listach dla klienta AI (MCP). Lista OPDS „Continue reading” podaje czytnikowi plik czytany ostatnio, jeśli czytnik go otwiera, a stronę tylko przy pliku, z którego pochodzi.
+- Dwa pierwsze zapisy miejsca w komiksie, książce, audiobooku, podcaście, filmie lub artykule albo statusu czytania książki w tej samej chwili (dwie karty, dwa urządzenia) nie kończą się już błędem drugiego z nich.
+- Synchronizacja z KOReaderem: pytanie o dokument, którego biblioteka nie zna, nie otwiera już za każdym razem tych samych nieczytelnych e-booków; taki plik aplikacja próbuje ponownie po godzinie.
+- Biblioteka, której ścieżka prowadzi przez ukryty folder (nazwa zaczyna się od kropki), jest obserwowana jak każda inna, więc nowe pliki wchodzą same.
+- Porządki na dysku zostawiają puste ukryte foldery, np. „.stfolder” Syncthinga: bez niego Syncthing przerywa synchronizację folderu.
+- Pliki o bardzo długiej nazwie (236 bajtów i więcej) też dostają obok siebie plik z metadanymi, jak każdy inny plik.
+- Zamiana plików CBR, CB7 i CBT na CBZ zachowuje każdą stronę także wtedy, gdy nazwy dwóch stron różnią się tylko wielkością liter, a dysk ich nie rozróżnia.
+- Zadanie w tle, które zatrzymuje serwer (na przykład zajmując całą pamięć), nie zaczyna się już w kółko od nowa: po trzecim razie z rzędu ma stan nieudane, jest opisane w historii zadań i czeka na „Ponów”.
+- Opróżnianie dużego kosza nie trwa już wielu minut, gdy planów czytania jest dużo i są duże: każdy plan jest czytany raz, a nie przy każdym usuwanym pliku.
+- W dwa dni w roku, gdy zmienia się czas, użycie AI „dzisiaj” i dzienny limit wyszukiwań w sieci liczą się od północy, a nie od godziny przed nią albo po niej.
+- Nieskończona liczba w odpowiedzi AI to puste pole; wcześniej pozycja kończyła się błędem.
+- Konto Anthropic bez środków wstrzymuje tego dostawcę AI, tak jak odrzucony klucz, zamiast odkładać komiksy na miesiąc jako nieudane.
+- W przeglądarce, z której korzysta kilka osób, pobrane komiksy, książki i audiobooki widzi i otwiera tylko ten użytkownik, który je pobrał, a zapisana kopia otwiera się tylko wtedy, gdy serwer nie odpowiada, nigdy gdy odmawia dostępu do pozycji.
+- Strona dokumentacji API dla administratorów (`/api/docs`) ładuje jedną ustaloną wersję Swagger UI, której pliki muszą mieć znany skrót, ma własną politykę bezpieczeństwa treści i nie pobiera już ikony z innej strony.
+- Zmiana hasła: po pięciu błędnych obecnych hasłach w przeglądarce zostawionej z otwartą sesją kolejne próby czekają coraz dłużej, tak jak przy logowaniu. Twoje inne urządzenia i samo logowanie nie czekają z tego powodu.
+- Tam, gdzie rejestracja jest otwarta, z jednego adresu można założyć kilka kont z rzędu, a potem trzeba czekać coraz dłużej między próbami.
+- Dopóki kreator pierwszego uruchomienia nie jest ukończony, ścieżki folderów serwera dostaje tylko zalogowany administrator, a nie każdy, kto otworzy adres; kreator wypełnia je zaraz po utworzeniu konta.
+- Adres, którego nie może mieć żaden plik (`/%00` albo bardzo długi), otwiera stronę aplikacji jak każdy inny nieznany adres, zamiast błędu 500.
+- Nazwy plików ze słowem „nr”, „numer”, „zeszyt”, „Issue” lub „Iss.” przed numerem („Example nr 12”, „Example Nr.12”, „Example - zeszyt 3”, „Example Issue #4”) są czytane jako ten numer serii „Example”; słowo nie wchodzi już do nazwy serii. „No.” zostaje, bo występuje w tytułach, a pliki będące już w bibliotece zachowują swoje nazwy.
+- Tomy zapisane słownie są czytane jako tomy: „Example Volume One”, „Example Book Two”, „Example Compendium Three” oraz „Example - Book 2”. Liczebnik słowny liczy się tylko po Vol, Volume, Book i Compendium, a tytuł kończący się na „Book” („The Jungle Book 2”) zostaje w całości. Pliki będące już w bibliotece zachowują swoje nazwy.
+- Miesiąc w pliku ComicInfo.xml, który nie jest miesiącem (-1, 0, 13), jest pomijany, a nie zapisywany.
+- Słowa „Digital”, „Webrip” i inne określenia źródła poza nawiasami po roku („Example 001 (2016) Digital.cbz”) nie zasłaniają już numeru zeszytu. Pliki będące już w bibliotece zachowują swoje nazwy.
+- Czytniki komiksów i książek zostawiają skróty z Ctrl, Alt i Cmd przeglądarce: Ctrl+F szuka, zamiast włączać pełny ekran, a Alt+strzałka w lewo cofa.
+- W czytnikach komiksów i książek spacja na przycisku wybranym klawiszem Tab naciska go, zamiast przewracać stronę. Po kliknięciu myszą spacja nadal przewraca strony.
+- Czytnik e-booków pamięta układ stron tylko ostatnio czytanych książek, a układy te ustępują miejsca postępowi czytania, który czeka na wysłanie: pełna pamięć przeglądarki już go nie gubi.
+- Odtwarzacz audiobooków przekazuje tytuł i okładkę na ekran blokady tylko wtedy, gdy się zmienią, a nie kilka razy na sekundę.
+
 ## 1.20 (2026-12-28)
 
 ### Features

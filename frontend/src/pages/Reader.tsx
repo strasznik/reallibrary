@@ -27,8 +27,10 @@ import { comicTitle, cx } from "../util";
 import { t } from "../i18n";
 import * as offline from "../offline";
 import { resumes } from "../placeKeeper";
+import { browserKey } from "../readerKeys";
 import { Settle } from "../settle";
 import { pageOf, spreadsOf } from "../spreads";
+import { useButtonKeys } from "../useButtonKeys";
 import { UserScroll, watchUserScroll } from "../userScroll";
 
 type Mode = "single" | "double" | "vertical";
@@ -636,8 +638,11 @@ export default function Reader() {
     }
   }, []);
 
+  const buttonKeys = useButtonKeys();
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (buttonKeys.presses(e) || browserKey(e)) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
       if (e.key === "?") {
         e.preventDefault();

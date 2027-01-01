@@ -3,6 +3,7 @@ opening it writes nothing, corrections stay when comics come, a locked order ref
 libraries sees those alone. The AI is a fake; made-up titles."""
 
 import json
+import threading
 
 import pytest
 from fastapi import HTTPException
@@ -12,7 +13,7 @@ from app import jobs, library_access, settings_store
 from app.api import plans as api
 from app.db import session_scope
 from app.models import Comic, Job, Library, LibraryGrant, ReadingPlan, Series, StoryDate, Tag, User
-from app.services import ai, story_dates, story_dates_ai
+from app.services import ai, order_corrections, story_dates, story_dates_ai
 from tests.test_story_dates import Shelf
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 
@@ -111,6 +112,35 @@ def _plans() -> list[dict]:
         return api.list_plans(None, None, db, admin(db), scope="character")
 
 
+def test_the_list_of_plans_reads_the_names_once(made):
+    """However many orders are kept: every one goes through the same names of series and tags."""
+    from sqlalchemy import event
+
+    from app.db import get_engine
+
+    other = f"{NAME}: Vault Story"
+    call(api.save_published, api.PublishedIn(name=NAME))
+    call(api.save_published, api.PublishedIn(name=other))
+    with session_scope() as db:
+        db.add(ReadingPlan(universe=NAME, kind="comic", title="Drawn", scope_kind="character", scope_name=NAME,
+                           plan_json="{}", source="ai", seen_ids_json="[]"))
+    read = []
+
+    def seen(_conn, _cursor, statement, *_):
+        read.extend(t for t in ("FROM series", "FROM tags") if t in statement and ".name" in statement.split("FROM")[0])
+
+    event.listen(get_engine(), "before_cursor_execute", seen)
+    try:
+        plans = _plans()
+    finally:
+        event.remove(get_engine(), "before_cursor_execute", seen)
+        with session_scope() as db:
+            db.execute(delete(ReadingPlan).where(ReadingPlan.title == "Drawn"))
+    assert sorted(read) == ["FROM series", "FROM tags"]
+    assert {p["title"]: (p["comic_count"], p["new_matching"]) for p in plans if p["title"] in (NAME, other, "Drawn")} \
+        == {NAME: (6, 0), other: (1, 0), "Drawn": (0, 6)}
+
+
 def test_a_locked_order_refuses_changes_and_does_not_move(made, monkeypatch):
     plan_id = call(api.save_published, api.PublishedIn(name=NAME))["plan_id"]
     assert call(api.save_published, api.PublishedIn(name=NAME))["plan_id"] == plan_id
@@ -142,6 +172,66 @@ def test_a_locked_order_refuses_changes_and_does_not_move(made, monkeypatch):
         assert plan_id not in queued  # no AI job for an order the library makes
         assert api.get_plan(plan_id, db, admin(db))["mode"] == "published"
         assert api.delete_plan(plan_id, db, admin(db)) == {"ok": True}
+
+
+@pytest.mark.parametrize("typed", ["PaperComet", "paper-comet"])
+def test_another_spelling_opens_the_same_saved_order(made, typed):
+    last = made["issues"][-1]
+    plan_id = call(api.set_members, api.MembersIn(name=typed, comic_ids=[last], to="out"))["plan_id"]
+    with session_scope() as db:
+        api.lock_plan(plan_id, api.LockIn(locked=True), db, admin(db))
+        p = api.published_order(typed, "comic", False, db, admin(db))
+    assert p["name"] == NAME and p["plan"]["id"] == plan_id and p["plan"]["locked"] and p["plan"]["changed"]
+    assert last not in order(p) and [i["id"] for i in p["out"]] == [last]
+    assert refused(api.set_members, api.MembersIn(name=typed, comic_ids=[last], to="auto")) == 409
+    assert refused(api.date_with_ai, api.DateWithAiIn(name=typed)) == 409
+    with session_scope() as db:
+        api.lock_plan(plan_id, api.LockIn(locked=False), db, admin(db))
+    call(api.set_members, api.MembersIn(name=typed, comic_ids=[made["book"]], to="out"))
+    assert refused(api.date_with_ai, api.DateWithAiIn(name=typed)) == 400  # the undated one is not in this order
+
+
+def _while_reading(monkeypatch, first, second) -> tuple[list, list]:
+    """Runs ``first``; when it has read the order's changes and not written yet, ``second`` starts in another thread and
+    gets a second to get in between. What they answered."""
+    read, answers, seconds, threads = order_corrections.read, [], [], []
+
+    def other():
+        try:
+            seconds.append(call(*second))
+        except HTTPException as exc:
+            seconds.append(exc.status_code)
+
+    def paused(plan):
+        data = read(plan)
+        if not threads:
+            threads.append(threading.Thread(target=other))
+            threads[0].start()
+            threads[0].join(1)
+        return data
+
+    monkeypatch.setattr(order_corrections, "read", paused)
+    answers.append(call(*first))
+    threads[0].join(30)
+    return answers, seconds
+
+
+def test_two_changes_at_one_moment_are_both_kept(made, monkeypatch):
+    call(api.save_published, api.PublishedIn(name=NAME))
+    _, second, third, _ = made["issues"]
+    _while_reading(monkeypatch, (api.set_members, api.MembersIn(name=NAME, comic_ids=[second], to="out")),
+                   (api.set_members, api.MembersIn(name=NAME, comic_ids=[third], to="out")))
+    assert {i["id"] for i in page()["out"]} == {second, third}
+
+
+def test_a_change_made_while_the_order_is_locked_is_refused(made, monkeypatch):
+    plan_id = call(api.save_published, api.PublishedIn(name=NAME))["plan_id"]
+    second = made["issues"][1]
+    _, answered = _while_reading(
+        monkeypatch, (lambda body, db, u: api.lock_plan(plan_id, body, db, u), api.LockIn(locked=True)),
+        (api.set_members, api.MembersIn(name=NAME, comic_ids=[second], to="out")))
+    p = page()
+    assert answered == [409] and p["plan"]["locked"] and not p["plan"]["changed"] and second in order(p)
 
 
 def test_what_is_not_a_change(made):

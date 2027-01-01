@@ -27,8 +27,11 @@ import * as offline from "../offline";
 import { resumes } from "../placeKeeper";
 import type { SavedProgress } from "../progressQueue";
 import { backPath } from "../readerChoice";
+import { browserKey } from "../readerKeys";
+import { useButtonKeys } from "../useButtonKeys";
 import { chapterAddress } from "../bookChapters";
 import { KEPT_HIDDEN, offPageBoxes, type LayoutBox } from "../bookLayout";
+import { loadLocations, saveLocations } from "../bookLocations";
 
 type BookTheme = "light" | "sepia" | "dark";
 
@@ -44,7 +47,6 @@ const THEME_COLORS: Record<BookTheme, { bg: string; fg: string; link: string }> 
 const FONT_MIN = 70;
 const FONT_MAX = 200;
 const FONT_STEP = 10;
-const LOCATIONS_CACHE_LIMIT = 500_000; // bytes of JSON kept in localStorage per book
 const SAVE_DELAY = 1500;
 
 function pref<T extends string>(key: string, fallback: T): T {
@@ -428,13 +430,7 @@ export default function BookReader() {
         else setStage("placing");
 
         // locations give a percentage and the slider; generated once per file, in the background
-        const cacheKey = `rc-book-locs-${comic.id}-${comic.file_size}`;
-        let cached: string | null = null;
-        try {
-          cached = localStorage.getItem(cacheKey);
-        } catch {
-          /* storage unavailable */
-        }
+        let cached = loadLocations(comic.id, comic.file_size);
         if (cached) {
           try {
             book.locations.load(cached);
@@ -445,8 +441,7 @@ export default function BookReader() {
         if (!cached) {
           await book.locations.generate(1600);
           if (!alive) return;
-          const json = book.locations.save();
-          if (json.length <= LOCATIONS_CACHE_LIMIT) savePref(cacheKey, json);
+          saveLocations(comic.id, comic.file_size, book.locations.save());
         }
         if (!alive) return;
         setLocationsReady(true);
@@ -528,9 +523,11 @@ export default function BookReader() {
     }
   }, []);
 
+  const buttonKeys = useButtonKeys();
   const onKeyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   const onKey = (e: KeyboardEvent) => onKeyRef.current(e);
   onKeyRef.current = (e: KeyboardEvent) => {
+    if (buttonKeys.presses(e) || browserKey(e)) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     switch (e.key) {
       case "ArrowRight":

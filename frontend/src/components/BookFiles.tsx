@@ -126,7 +126,7 @@ export default function BookFiles({ comicId, fileExt, info, isAdmin, canAddFiles
       </span>
       <span className="row gap-s wrap book-file-actions">
         {f.role !== "attachment" && READABLE_BOOK.includes(f.file_ext) && (
-          <Link className="btn btn-small" to={`/read/${f.id}`} title={t("Read this format")}>
+          <Link className="btn btn-small" to={`/read/${f.id}?version=1`} title={t("Read this format")}>
             <BookOpen size={14} />
           </Link>
         )}

@@ -81,14 +81,15 @@ class Block:
 
 # --- whose comics ---------------------------------------------------------------------------------------------------
 
-def candidates(db: Session, name: str, kind: str) -> dict[int, str]:
-    return reading_plans.candidates(db, "character", name, kind, teams=True)
+def candidates(db: Session, name: str, kind: str, names: reading_plans.Names | None = None) -> dict[int, str]:
+    return reading_plans.candidates(db, "character", name, kind, teams=True, names=names)
 
 
-def members(db: Session, name: str, kind: str, taken_in: Iterable[int] = ()) -> tuple[dict[int, bool], list]:
+def members(db: Session, name: str, kind: str, taken_in: Iterable[int] = (),
+            names: reading_plans.Names | None = None) -> tuple[dict[int, bool], list]:
     """({comic: whether it is only a guest appearance}, the rows). Without any comic of its own the name is somebody who
     only guests, and then nothing is left out."""
-    found = candidates(db, name, kind)
+    found = candidates(db, name, kind, names)
     held = story_dates.rows(db, found)
     named = reading_plans.names_in(name)
     taken_in = set(taken_in)
@@ -258,9 +259,18 @@ def saved(db: Session, name: str, kind: str) -> ReadingPlan | None:
                                        .order_by(ReadingPlan.id)) if tag_slug(p.scope_name or "") == slug), None)
 
 
+def find(db: Session, name: str, kind: str) -> tuple[ReadingPlan | None, str]:
+    """(the saved plan, the name the order goes by) for a name as it was typed or stood in an address. A plan is kept
+    under the library's spelling, so it is looked for under that one too."""
+    plan = saved(db, name, kind)
+    if plan is None and (known := spelled(db, name)):
+        plan, name = saved(db, known, kind), known
+    return plan, (plan.scope_name if plan is not None else None) or name
+
+
 def ensure(db: Session, name: str, kind: str) -> ReadingPlan:
     """The saved plan of the name, made when there is none. ValueError without comics of it."""
-    plan = saved(db, name, kind)
+    plan, name = find(db, name, kind)
     if plan is None:
         found = candidates(db, name, kind)
         if not found:
@@ -308,10 +318,10 @@ def recalculate(db: Session, plan: ReadingPlan) -> dict:
     return diff
 
 
-def brief(db: Session, plan: ReadingPlan) -> dict:
-    """{"comic_count", "new_matching"} of a saved order, for the list of plans."""
+def brief(db: Session, plan: ReadingPlan, names: reading_plans.Names | None = None) -> dict:
+    """{"comic_count", "new_matching"} of a saved order, for the list of plans (``names``: shared by the whole list)."""
     changes = order_corrections.read(plan)
-    guests, _ = members(db, plan.scope_name or "", plan.kind, changes["in"])
+    guests, _ = members(db, plan.scope_name or "", plan.kind, changes["in"], names)
     own = {i for i, guest in guests.items() if not guest} - changes["out"]
     if plan.locked:
         kept = {i for n in _nodes(plan) for i in n.get("comic_ids") or []}
@@ -369,8 +379,7 @@ def view(db: Session, user_id: int, name: str, kind: str, *, with_guests: bool =
     """The whole page. ``admin``: also what he took out, and what the AI could be asked."""
     from ..api.common import cover_url, progress_dict, progress_map
 
-    plan = saved(db, name, kind)
-    name = plan.scope_name if plan is not None else spelled(db, name) or name
+    plan, name = find(db, name, kind)
     blocks, undated, more = _order(db, name, kind, plan, with_guests)
     order = [i for _, items in blocks for i in items] + undated
     everything = order + more["out"]

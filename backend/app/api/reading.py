@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from .. import jobs
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..models import KIND_BOOK, Comic, Library, list_load, User
 from ..security import current_user, require_admin
 from ..services import fulltext, reading_stats, shelves
@@ -122,6 +122,7 @@ def book_shelves(comic_id: PathId, db: Session = Depends(get_db), user: User = D
 
 
 @router.put("/comics/{comic_id}/shelves")
+@saved_at_once
 def put_book_shelves(comic_id: PathId, body: ShelvesIn, db: Session = Depends(get_db),
                      user: User = Depends(current_user)):
     comic = _comic(db, comic_id, user)
@@ -134,6 +135,7 @@ class ApplyIn(ShelvesIn):
 
 
 @router.post("/shelves/apply")
+@saved_at_once
 def apply_shelves(body: ApplyIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """The selection bar: a status and/or own shelves for many books at once."""
     comics = _comics(db, list(body.comic_ids), user)

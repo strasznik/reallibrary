@@ -82,6 +82,8 @@ def parse_comicinfo(data: bytes) -> ComicInfo | None:
     )
     if info.year is not None and not 1900 <= info.year <= 2100:
         info.year = None
+    if info.month is not None and not 1 <= info.month <= 12:
+        info.month = None  # "-1", "0" or "13": nothing a cover date can be
     manga = (text("Manga") or "").lower()
     if manga:
         info.manga = {"yes": True, "yesandrighttoleft": True, "no": False}.get(manga)  # "Unknown" says nothing

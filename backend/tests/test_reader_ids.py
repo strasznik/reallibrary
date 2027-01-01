@@ -284,3 +284,30 @@ def test_a_note_on_a_short_range_joins_its_highlight():
                         "==========\n" for kind, loc, text in (("Highlight", "1701-02", "a sentence"), ("Note", "1702", "my note")))
     (book,) = highlight_parsers.parse("My Clippings.txt", clippings)
     assert [(e.text, e.note) for e in book.entries] == [("a sentence", "my note")]
+
+
+def test_a_book_that_cannot_be_read_is_not_opened_on_every_question(libs, reader, monkeypatch):  # noqa: F811
+    opened = []
+    read = kosync.file_id
+    monkeypatch.setattr(kosync, "file_id", lambda path: opened.append(Path(path).name) or read(path))
+    clock = [1000.0]
+    monkeypatch.setattr(kosync, "_unread", {}, raising=False)
+    monkeypatch.setattr(kosync.time, "monotonic", lambda: clock[0])
+    with session_scope() as db:
+        lib = _books_lib(db, libs)
+        broken, later = _add(db, lib, "Zk Broken.epub"), _add(db, lib, "Zk Later.epub")
+        broken.ko_hash, here = None, Path(broken.path)
+        here.rename(here.with_suffix(".away"))
+        db.flush()
+        opened.clear()
+        for _ in range(3):
+            assert kosync.find_comics(db, ["0" * 32], reader) == {}
+        assert opened.count("Zk Broken.epub") == 1
+        later.ko_hash = None  # another one without an id is read all the same
+        db.flush()
+        assert kosync.find_comics(db, [kosync.partial_md5(later.path)], reader)
+        # some time later the file is there again and gets its id
+        here.with_suffix(".away").rename(here)
+        clock[0] += kosync.UNREAD_REST + 1
+        assert kosync.find_comics(db, [kosync.partial_md5(here)], reader)
+        assert broken.ko_hash and not kosync._unread

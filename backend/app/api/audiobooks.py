@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, jobs
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..locks import DumpBusy, FilesBusy
 from ..models import KIND_AUDIOBOOK, Audiobook, AudioProgress, Comic, Library, User, utcnow
 from ..security import current_user, require_admin
@@ -300,6 +300,7 @@ class ProgressIn(BaseModel):
 
 
 @router.post("/audiobooks/{audiobook_id}/progress")
+@saved_at_once
 def save_progress(audiobook_id: PathId, body: ProgressIn, db: Session = Depends(get_db),
                   user: User = Depends(current_user)):
     a = _get(db, audiobook_id, user)

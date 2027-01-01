@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {
   asksWebSearch, changeBack, DRAFT_VERSION, IN_PLACE_LOSSES, emptyDraft, extrasOf, externalSearch, finishBody, nextScreen, ocrDefault, ocrForLanguage, offersSamples, pastAccount, problems, progress, providerOf,
-  restoreDraft, screens, step, storable, WATCH_STYLE_IDS, withAnswer,
+  restoreDraft, screens, step, storable, WATCH_STYLE_IDS, withAnswer, withPrefills,
 } from "../src/setupFlow.ts";
 import { pl } from "../src/locales/pl.ts";
 import { WATCH_STYLES } from "../src/watchStyles.ts";
@@ -220,6 +220,27 @@ assert.deepEqual(partial.paths, { ...fresh.paths, comic: "/c" });
 assert.equal(restoreDraft({ ...storable(d), screen: "kinds" }, fresh, false).screen, "welcome"); // no users: an old install's draft
 assert.equal(restoreDraft({ ...storable(d), screen: "account" }, fresh, false).screen, "account");
 assert.equal(restoreDraft({ ...storable(d), screen: "no-such-screen" }, fresh, true).screen, "welcome");
+
+// 12. the server tells its folders only once the administrator is signed in: the questions after the account start from
+// them, the answers before it stay, and what was answered later is never filled again
+{
+  const early = { ...withAnswer(emptyDraft(), { palette: "dusk", lang: "pl" }), screen: "account" };
+  assert.deepEqual([early.prefilled, early.paths, early.dumpPath], [false, {}, ""]);
+  const seen = { ...prefills, allow_registration: true, ocr_available: ["eng", "pol"], backup_keep: 4 };
+  const filled = withPrefills(early, seen);
+  assert.deepEqual(filled, { ...emptyDraft(seen), palette: "dusk", lang: "pl", screen: "account", ocrLangs: ["eng", "pol"] });
+  const answered = withAnswer(filled, { dumpPath: "/elsewhere", screen: "kinds" });
+  assert.equal(withPrefills(answered, seen), answered);
+  // reloaded with the session gone: the stored answers, and nothing filled over them after the sign-in
+  const signedOut = restoreDraft(JSON.parse(JSON.stringify(storable(answered))), emptyDraft(), true);
+  assert.deepEqual(signedOut, answered);
+  assert.equal(withPrefills(signedOut, seen).dumpPath, "/elsewhere");
+  // the account made in a wizard that had nothing yet, then a reload
+  assert.equal(withPrefills(restoreDraft(JSON.parse(JSON.stringify(storable(early))), emptyDraft(seen), true), seen).dumpPath, "/library/Dump");
+  // a draft of a build from before this
+  const { prefilled: _gone, ...before } = storable(answered);
+  assert.equal(withPrefills(restoreDraft(before, emptyDraft(), true), seen).dumpPath, "/elsewhere");
+}
 
 // 8. past the account question the administrator must be signed in
 assert.ok(!pastAccount("welcome") && !pastAccount("account") && pastAccount("registration") && pastAccount("summary") && pastAccount("lib:comic"));

@@ -58,11 +58,13 @@ def _comics_lib(db) -> Library:
 
 
 def _library_issues(db, name: str, specs) -> list[Comic]:
-    """Library single issues: (number, year, format)."""
+    """Library single issues: (number, year, format). The file is named after another series ("single" instead of
+    "issue", which is a word before the number, not a part of a name), so it joins ``name`` only here."""
     lib = _comics_lib(db)
     out = []
     for number, year, fmt in specs:
-        path = make_cbz(Path(lib.path) / name / f"{name} {fmt} {number} ({year}).cbz")
+        word = "single" if fmt == "issue" else fmt
+        path = make_cbz(Path(lib.path) / name / f"{name} {word} {number} ({year}).cbz")
         comic = import_file(db, path)
         comic.series_name, comic.format, comic.number, comic.year, comic.volume = name, fmt, number, year, None
         comic.number_value, comic.language = float(number), "en"

@@ -11,6 +11,7 @@
 import { api, type AudiobookDetail } from "./api";
 import * as local from "./audioLocal";
 import { BrowserStore, CHUNK, done, pieces } from "./browserStore";
+import { claimed, isMine, withMe, withoutMe, type Owned } from "./copyOwners";
 import { t } from "./i18n";
 import type { KeeperOptions, Known } from "./placeKeeper";
 
@@ -20,7 +21,7 @@ export interface StoredTrack {
   chunks: number;
   mime: string;
 }
-export interface StoredAudiobook {
+export interface StoredAudiobook extends Owned {
   id: number;
   detail: AudiobookDetail;
   size: number;
@@ -35,15 +36,36 @@ export const supported = typeof indexedDB !== "undefined" && typeof ReadableStre
 const browser = new BrowserStore("rl-audiobooks", "books");
 const store = (name: "books" | "chunks", mode?: IDBTransactionMode) => browser.store(name, mode);
 
+const all = async (): Promise<StoredAudiobook[]> => (supported ? done((await store("books")).getAll() as IDBRequest<StoredAudiobook[]>) : []);
+const anyones = async (id: number): Promise<StoredAudiobook | undefined> =>
+  supported ? done((await store("books")).get(id) as IDBRequest<StoredAudiobook | undefined>) : undefined;
+
+/** What this user downloaded to this browser (copyOwners.ts). */
 export async function list(): Promise<StoredAudiobook[]> {
-  if (!supported) return [];
-  return done((await store("books")).getAll() as IDBRequest<StoredAudiobook[]>);
+  return (await all()).filter(isMine);
+}
+/** The sizes of what only other users of this browser downloaded. */
+export async function ofOthers(): Promise<number[]> {
+  return (await all()).filter((b) => !isMine(b)).map((b) => b.size);
 }
 export async function get(id: number): Promise<StoredAudiobook | undefined> {
-  if (!supported) return undefined;
-  return done((await store("books")).get(id) as IDBRequest<StoredAudiobook | undefined>);
+  const copy = await anyones(id);
+  return copy && isMine(copy) ? copy : undefined;
 }
+/** The server showed this user the audiobook: a copy of an older version, which does not say whose it is, is theirs. */
+export async function claim(id: number): Promise<void> {
+  const copy = await anyones(id);
+  const own = copy && claimed(copy);
+  if (own && own !== copy) await done((await store("books", "readwrite")).put(own));
+}
+/** Removes this user's download. The files stay while another user of this browser has them too. */
 export async function remove(id: number): Promise<void> {
+  const copy = await anyones(id);
+  const others = copy && withoutMe(copy);
+  if (!others) return wipe(id);
+  await done((await store("books", "readwrite")).put(others));
+}
+async function wipe(id: number): Promise<void> {
   await done((await store("books", "readwrite")).delete(id));
   await done((await store("chunks", "readwrite")).delete(pieces(id)));
   for (const [key, url] of urls) {
@@ -71,12 +93,18 @@ export async function download(detail: AudiobookDetail, onProgress: (p: AudioDow
                                signal?: AbortSignal): Promise<void> {
   if (!supported) throw new Error("This browser cannot store downloads");
   void navigator.storage?.persist?.();
-  await browser.downloading(detail.id, (alive) => fetchInto(detail, onProgress, alive, signal));
+  const there = await anyones(detail.id).catch(() => undefined);
+  if (there && !isMine(there) && there.detail.stamp === detail.stamp) {
+    // another user of this browser has it already; the place in its details is that user's (kept in audioLocal.ts too)
+    await done((await store("books", "readwrite")).put(withMe({ ...there, detail: { ...there.detail, progress: null } })));
+    return;
+  }
+  await browser.downloading(detail.id, (alive) => fetchInto(detail, onProgress, alive, signal, there));
 }
 
 async function fetchInto(detail: AudiobookDetail, onProgress: (p: AudioDownloadProgress) => void, alive: () => void,
-                         signal?: AbortSignal): Promise<void> {
-  await remove(detail.id).catch(() => undefined);
+                         signal?: AbortSignal, before?: Owned): Promise<void> {
+  await wipe(detail.id).catch(() => undefined);
   const total = detail.tracks.reduce((n, t) => n + t.size, 0);
   let received = 0;
   const stored: StoredTrack[] = [];
@@ -119,8 +147,9 @@ async function fetchInto(detail: AudiobookDetail, onProgress: (p: AudioDownloadP
   } catch {
     /* the cover is optional */
   }
-  const record: StoredAudiobook = { id: detail.id, detail, size: received, savedAt: new Date().toISOString(), cover, tracks: stored };
-  await done((await store("books", "readwrite")).put(record));
+  const record: StoredAudiobook = { id: detail.id, detail, size: received, savedAt: new Date().toISOString(), cover, tracks: stored,
+                                    users: before && (withoutMe(before)?.users ?? []) };
+  await done((await store("books", "readwrite")).put(withMe(record)));
 }
 
 // --- playing stored tracks ------------------------------------------------------------------------------------

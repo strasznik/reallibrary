@@ -84,7 +84,7 @@ def _year(value) -> int | None:
         return None
     try:
         year = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return year if 1900 <= year <= 2100 else None
 

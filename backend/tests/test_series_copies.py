@@ -119,6 +119,30 @@ def test_a_group_of_two_series_is_shown_and_nothing_goes(libs):  # noqa: F811
         assert group.status == "resolved"
 
 
+def test_the_list_says_which_copy_of_two_series_would_be_refused(libs):  # noqa: F811
+    """Every copy but the best is marked there; only the one whose language is not known stays when it is ticked."""
+    from app.api.manage import list_duplicates
+
+    with session_scope() as db:
+        ids = [_series(db, libs, name, 1998, [(f"{name} 007 (1998)", "issue", "7", 1998, None, 24, flip(COVER, bits))])[1][0]
+               for name, bits in (("Lampowy", 0), ("The Invincible Lampowy", 2), ("Lampowy Archiwum", 3))]
+        for cid, language, size in zip(ids, ("en", "en", None), (900, 500, 400)):
+            comic = db.get(Comic, cid)
+            comic.language, comic.file_size = language, size
+        db.flush()
+        assert _groups(db, ids) == [("other_series", set(ids))]
+        group = db.scalar(select(DuplicateGroup).where(DuplicateGroup.signature == duplicates._signature("other_series", ids)))
+        listed = next(g for g in list_duplicates("pending", db, None) if g["id"] == group.id)
+        assert listed["best_id"] == ids[0]
+        assert {m["id"]: (m["protected"], m["refused"]) for m in listed["members"]} == {
+            ids[0]: (None, None), ids[1]: (series_copies.REASON_TEXT, None),
+            ids[2]: (series_copies.REASON_TEXT, "Language not verified")}
+        # and that is what the server does
+        res = duplicates.trash_selected(db, [{"group_id": group.id, "comic_ids": ids[1:]}])
+        assert res["trashed"] == 1 and [(k["comic_id"], k["reason"]) for k in res["skipped"]] == [
+            (ids[2], "Language not verified")]
+
+
 def test_two_scans_of_one_book_in_a_series(libs):  # noqa: F811
     """The same limits inside one series: covers up to five bits apart, 2% of the pages of a thick book."""
     with session_scope() as db:

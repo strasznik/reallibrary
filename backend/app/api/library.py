@@ -37,7 +37,7 @@ from ..services.db_statistics import of_libraries
 from ..services.filename_parser import natural_key, normalize_number, number_value
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
 from ..settings_store import get_setting, provider_chain, set_setting
-from ..services import book_pages, browse_filter, browse_sort, item_search, run_info
+from ..services import book_pages, book_places, browse_filter, browse_sort, item_search, run_info
 from ..services import magazine_order, magazines, series_cover, title_groups, variants
 from ..services.missing import missing_numbers
 from .common import (
@@ -203,7 +203,7 @@ def _series_payload(db: Session, user: User, series_list: list[Series],
     if comics_by_series is None:
         comics_by_series = _series_comics(db, [s.id for s in series_list])
     all_ids = [c.id for cs in comics_by_series.values() for c in cs]
-    progress = progress_map(db, user.id, all_ids)
+    progress = book_places.of_books(db, user.id, all_ids)
     from ..models import Publisher
 
     # 0.45: the publishers' names in one query, not one lazy load per series card
@@ -448,7 +448,7 @@ def _status_of_format(db: Session, user: User, items: list[dict], formats: list[
         return items
     rows = db.execute(browse_filter.narrowed(select(Comic.id, Comic.series_id).where(
         Comic.series_id.in_(ids), Comic.format.in_(formats), Comic.trashed.is_(False)), tag, language)).all()
-    progress = progress_map(db, user.id, [cid for cid, _ in rows])
+    progress = book_places.of_books(db, user.id, [cid for cid, _ in rows])
     per: dict[int, list] = defaultdict(list)
     for cid, sid in rows:
         per[sid].append(progress.get(cid))
@@ -519,7 +519,7 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
         else quality.mark_versions(comics)
     specials = [c for c in every if c.special]
     run_of = numbering(comics)  # the numbering an issue belongs to: the missing placeholders land in the right one
-    progress = progress_map(db, user.id, [c.id for c in every])
+    progress = book_places.of_books(db, user.id, [c.id for c in every])
     nxt = next_to_read(comics, progress)
     summary = next((c.summary for c in comics if c.summary), None)
     from ..services import book_universes, creative_runs
@@ -596,10 +596,10 @@ def get_series(series_id: PathId, db: Session = Depends(get_db), user: User = De
         # main writer/author per item: the series page lists volume, title and author on each card
         # run: the numbering a single issue belongs to, so the missing placeholders land in the right run
         # 0.71: file_ext/file_size for the series page's table view (compare copies of a volume)
-        "comics": [comic_summary(c, progress.get(c.id)) | {"also_in": notes.get(c.id, []), "authors": _main_creators(c)[:2],
+        "comics": [comic_summary(c, progress.get(c.id)) | progress.counted(c) | {"also_in": notes.get(c.id, []), "authors": _main_creators(c)[:2],
                                                          "run": str(run_of(c)), "has_notes": c.id in noted}
                    | _file_facts(c) | files.get(c.id, {}) | best.get(c.id, {}) for c in comics],
-        "specials": [comic_summary(c, progress.get(c.id)) | {"also_in": [], "authors": _main_creators(c)[:2],
+        "specials": [comic_summary(c, progress.get(c.id)) | progress.counted(c) | {"also_in": [], "authors": _main_creators(c)[:2],
                                                            "run": str(run_of(c)), "has_notes": c.id in noted}
                      | _file_facts(c) for c in specials],
         # 0.29: variant covers of the series (and of its issues); comic and manga libraries only
@@ -782,13 +782,7 @@ def list_comics(
     if format:
         query = query.where(Comic.format.in_(format.split(",")))
     query = browse_filter.narrowed(query, tag, language, tag_kind)
-    rp = and_(ReadProgress.comic_id == Comic.id, ReadProgress.user_id == user.id)
-    if status == "unread":
-        query = query.where(~select(ReadProgress.comic_id).where(rp, or_(ReadProgress.completed, ReadProgress.page > 0)).exists())
-    elif status == "reading":
-        query = query.where(select(ReadProgress.comic_id).where(rp, ReadProgress.completed.is_(False), ReadProgress.page > 0).exists())
-    elif status == "read":
-        query = query.where(select(ReadProgress.comic_id).where(rp, ReadProgress.completed.is_(True)).exists())
+    query = book_places.with_status(query, user.id, status)  # a book of several files counts once
 
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     by_library = None
@@ -799,16 +793,18 @@ def list_comics(
             .order_by(func.count().desc(), matching.c.library_id))]
     best_first = sort == "relevance" and found is not None  # the search's own order
     if sort == "read_desc":
-        query = query.outerjoin(ReadProgress, rp).order_by(ReadProgress.updated_at.desc().nulls_last(), Comic.id)
+        query = query.outerjoin(ReadProgress, and_(ReadProgress.comic_id == Comic.id, ReadProgress.user_id == user.id)) \
+            .order_by(book_places.last_read(user.id).desc().nulls_last(), Comic.id)
     elif sort == "pages_desc":  # an e-book by its estimated pages, not its chapters
         query = query.order_by(book_pages.sort_expr().desc(), Comic.id)
     elif not best_first:  # services/browse_sort.py: run start, release year, added, title, series and number
         query = query.order_by(*browse_sort.comic_order(sort, browse_sort.ignores_articles(db)))
     comics = item_search.best_first(db, query, Comic.id, found.items, offset, limit) if best_first \
         else list(db.scalars(query.offset(offset).limit(limit)))
-    progress = progress_map(db, user.id, [c.id for c in comics])
+    progress = book_places.of_books(db, user.id, [c.id for c in comics])
     noted = _noted(db, user, "comic", [c.id for c in comics])  # 0.90: the user's notes (database only)
-    out = {"total": total, "items": [comic_summary(c, progress.get(c.id)) | {"has_notes": c.id in noted}
+    out = {"total": total, "items": [comic_summary(c, progress.get(c.id)) | progress.counted(c)
+                                     | {"has_notes": c.id in noted}
                                      for c in comics]}
     if by_library is not None:
         out["libraries"] = by_library
@@ -829,54 +825,36 @@ def build_home(db: Session, user: User) -> dict:
     dump_ids = hidden_library_ids()  # the Dump and libraries switched off
     base = _visible(select(Comic).options(*list_load())).where(Comic.library_id.not_in(dump_ids))
 
-    reading = list(db.execute(
-        base.add_columns(ReadProgress)
-        .join(ReadProgress, and_(ReadProgress.comic_id == Comic.id, ReadProgress.user_id == user.id))
-        .where(ReadProgress.completed.is_(False), ReadProgress.page > 0)
-        .order_by(ReadProgress.updated_at.desc())
-        .limit(20)
-    ).all())
-    continue_items = [comic_summary(c, p) for c, p in reading]
+    # a book of several files once, at the newest place made in any of them; ``/read/<book>`` opens that file
+    reading = book_places.shelf(db, base, user.id, completed=False, limit=20)
+    continue_items = [comic_summary(c, p) | book_places.counted_in(file) for c, p, file in reading]
 
     # "Next up": series with recent activity whose next comic is not started yet
-    recent_series = db.execute(
-        select(Comic.series_id, func.max(ReadProgress.updated_at).label("ts"))
-        .join(ReadProgress, and_(ReadProgress.comic_id == Comic.id, ReadProgress.user_id == user.id))
-        .where(Comic.series_id.is_not(None), Comic.missing.is_(False))
-        .group_by(Comic.series_id)
-        .order_by(func.max(ReadProgress.updated_at).desc())
-        .limit(40)
-    ).all()
-    reading_ids = {c.id for c, _ in reading}
+    recent_series = book_places.recent_series(db, user.id, 40)
+    reading_ids = {c.id for c, _p, _file in reading}
     next_up = []
     # 0.36: the comics of those series and the user's progress in two queries (was two per series)
-    by_series = _series_comics(db, [sid for sid, _ts in recent_series])
-    progress = progress_map(db, user.id, [c.id for cs in by_series.values() for c in cs])
-    for series_id, _ts in recent_series:
+    by_series = _series_comics(db, recent_series)
+    progress = book_places.of_books(db, user.id, [c.id for cs in by_series.values() for c in cs])
+    for series_id in recent_series:
         comics = series_order(by_series.get(series_id, []))
         nxt = next_to_read(comics, progress)
         if nxt and nxt.id not in reading_ids and not (progress.get(nxt.id) and progress[nxt.id].page > 0):
-            next_up.append(comic_summary(nxt, progress.get(nxt.id)))
+            next_up.append(comic_summary(nxt, progress.get(nxt.id)) | progress.counted(nxt))
         if len(next_up) >= 20:
             break
 
     recent = list(db.scalars(base.order_by(Comic.added_at.desc()).limit(24)))
-    recent_progress = progress_map(db, user.id, [c.id for c in recent])
-    finished = list(db.execute(
-        base.add_columns(ReadProgress)
-        .join(ReadProgress, and_(ReadProgress.comic_id == Comic.id, ReadProgress.user_id == user.id))
-        .where(ReadProgress.completed.is_(True))
-        .order_by(ReadProgress.updated_at.desc())
-        .limit(12)
-    ).all())
+    recent_progress = book_places.of_books(db, user.id, [c.id for c in recent])
+    finished = book_places.shelf(db, base, user.id, completed=True, limit=12)
     return {
         "continue": continue_items,
         "next_up": next_up,
         "finish": finish_shelf(db, user),
         "new_volumes": new_volumes_shelf(db, user),
         "because_you_read": because_you_read(db, user),
-        "recently_added": [comic_summary(c, recent_progress.get(c.id)) for c in recent],
-        "recently_read": [comic_summary(c, p) for c, p in finished],
+        "recently_added": [comic_summary(c, recent_progress.get(c.id)) | recent_progress.counted(c) for c in recent],
+        "recently_read": [comic_summary(c, p) | book_places.counted_in(file) for c, p, file in finished],
     }
 
 

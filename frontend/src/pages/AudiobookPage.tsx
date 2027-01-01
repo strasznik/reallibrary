@@ -17,11 +17,12 @@ import Modal, { Confirm, TrashNote } from "../components/Modal";
 import { useRun, useToast } from "../components/Toast";
 import { t, tn } from "../i18n";
 import { useCapability } from "../components/useCapability";
-import { answerWithin } from "../patience";
+import { answerWithin, serverGone } from "../patience";
 import { bytes, clock, cx, hms } from "../util";
 import { HIDE_NOTE, isInPlace, removeLabel } from "../libraryMode";
 
-/** The audiobook's detail: falls back to the copy stored on this device when the server does not answer. */
+/** The audiobook's detail: falls back to the copy stored on this device when the server does not answer. What the server
+ *  refuses stays closed, with a copy or without. */
 function useAudiobook(id: number) {
   const qc = useQueryClient();
   const query = useQuery({
@@ -29,6 +30,7 @@ function useAudiobook(id: number) {
     queryFn: async () => {
       const asked = api.get<AudiobookDetail>(`/audiobooks/${id}`).then((detail) => {
         audio.rememberPosition(id, detail.progress);
+        void audio.claim(id).catch(() => undefined);
         return detail;
       });
       asked.catch(() => undefined); // looked at below
@@ -46,8 +48,10 @@ function useAudiobook(id: number) {
   useEffect(reload, [id]);
   // the stored copy plays only while it is the server's audiobook (same stamp); an older
   // copy is marked outdated (the server's tracks are streamed meanwhile); without the server it plays its own list
-  const copy = audio.copyState(stored, query.data);
-  return { ...query, stored, copy, reload, book: query.data ?? stored?.detail ?? null };
+  const refusal = query.error ?? query.failureReason; // the second: it is asked once more before the error is out
+  const kept = refusal && !serverGone(refusal) ? null : stored;
+  const copy = audio.copyState(kept, query.data);
+  return { ...query, stored: kept, copy, reload, book: query.data ?? kept?.detail ?? null };
 }
 
 export default function AudiobookPage() {
@@ -75,7 +79,7 @@ export default function AudiobookPage() {
     return book.tracks.map((x) => ({ title: x.title, start: x.start }));
   }, [book]);
 
-  if (isLoading && stored === undefined) return <div className="page-loading" />;
+  if (isLoading && !book) return <div className="page-loading" />;
   if (!book) return <div className="page"><LoadFailed error={error} /></div>;
   const online = !error;
   return (

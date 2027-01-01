@@ -9,6 +9,51 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+## 1.21 (2027-01-01)
+
+### Fixes
+- Reading order by first publication: opened under another spelling than the library uses ("Spiderman" for "Spider-Man"), it now shows your saved changes and the lock.
+- Reading order by first publication: two changes made at the same moment, in two tabs or by two people, are both kept, and a change made while the order is being locked is refused.
+- Corrections: undoing one also brings back the mark "(a guess)" of a title or an author and the end of a range of numbers ("1-10" no longer stays "1"). This holds for corrections made from now on.
+- Articles: "Store the pictures" no longer writes over a change you made to the article in another program while the pictures were being fetched.
+- A library whose disk is not connected while its folder holds some other file: deleting a missing article or YouTube video is refused there, so its entry and its read state are not lost, and a copy of an audiobook, a video course or a podcast in the Dump no longer takes the entry of the original.
+- Replacing a comic's or a book's file with an upload waits its turn: while a job moves files it is refused before the upload starts, so the new file can no longer end up in a folder the item has just left. When the disk is full or the folder cannot be written to, the page says so.
+- Converting CBR, CB7 and CBT files to CBZ keeps the owner and the permissions of the file, so other apps and users can still open it. Files converted before stay as they are.
+- A move, a replaced file or an accepted Dump file that succeeded is no longer reported as failed when only the clean-up after it did not work (a file of the app's own that could not be removed): it is a warning in the log now.
+- The list of reading plans opens several times faster when many characters' orders are saved.
+- Search on the home page after one or two letters in a large library no longer draws every matching series at once: the first ones appear right away, more as you scroll. The number on the “Series” button still counts all of them.
+- Duplicates: “Select smaller files” no longer ticks files of two series that would not be removed anyway (another language, a language that is not known), so its number of files is right, and such a file says why it stays.
+- Admin panel → Metadata and AI: a ChatGPT card you closed no longer opens by itself.
+- An open reading order and the magazines to join on a Magazines library refresh by themselves after a scan and other jobs that change the library, and when the magazines to join cannot be read, the page says so.
+- Dependency updates: FastAPI 0.168.5 (finds the right address of the API faster).
+- A book kept in several formats or versions shows the newest place, whichever file you read: in “Continue reading” and “Recently read” on the home page, once per book, and on the book's own page. “Continue” opens the file you read last.
+- A book read in another of its formats or versions counts everywhere else too: for "Next up", the filters "Unread", "In progress" and "Read" with their numbers, the sort "Recently read", the series, and the lists an AI client gets (MCP). The OPDS list "Continue reading" offers an e-reader the file you read last when it can open it, and names a page only with the file it was made in.
+- Two first saves of the place in a comic, a book, an audiobook, a podcast, a video or an article, or of a book's reading status, at the same moment (two tabs, two devices) no longer end in an error for the second one.
+- KOReader sync: a question about a document the library does not know no longer opens the same unreadable e-books again every time; such a file is tried again after an hour.
+- A library whose path leads through a hidden folder (a name that begins with a dot) is watched like any other, so new files in it come in by themselves.
+- Disk cleanup leaves empty hidden folders alone, such as Syncthing's ".stfolder": without it Syncthing stops syncing the folder.
+- Files with a very long name (236 bytes and more) get their metadata file next to them too, like every other file.
+- Converting CBR, CB7 and CBT files to CBZ keeps every page when two pages have names that differ only in upper and lower case and the disk does not tell them apart.
+- A background job that ends the server (for example by taking all the memory) is no longer started again for ever: after the third time in a row it is marked as failed, names itself in the job history and waits for Retry.
+- Emptying a large trash no longer takes minutes when there are many large reading plans: each plan is read once, not for every deleted file.
+- On the two days a year when the clocks change, the AI usage of "today" and the daily limit of web searches count from midnight, not from an hour before or after it.
+- An infinite number in an answer of the AI is an empty field; before, the item failed with an error.
+- An Anthropic account without credit stops that AI provider, as a rejected key does, instead of putting the comics aside for a month as failed.
+- On a browser shared by several users, downloaded comics, books and audiobooks are listed and opened only for the user who downloaded them, and the stored copy opens only when the server does not answer, never when it refuses the item.
+- The API documentation page for administrators (`/api/docs`) loads one fixed version of Swagger UI whose files must match a known hash, has a content security policy of its own and no longer asks another site for its icon.
+- Changing your password: after five wrong current passwords in a browser left signed in, the next tries wait longer and longer, as at the sign-in. Your other devices and the sign-in itself do not wait because of it.
+- Where registration is open, one address can make a few accounts in a row and then waits longer and longer between two tries.
+- Until the setup wizard is finished, the server's folder paths are told only to the signed-in administrator, not to anybody who opens the address; the wizard fills them in right after the account is made.
+- An address no file can have (`/%00`, or a very long one) opens the app's page like any other unknown address, instead of an error 500.
+- File names with a word for "issue" before the number ("Example nr 12", "Example Nr.12", "Example - zeszyt 3", "Example Issue #4") are read as that number of "Example"; the word no longer becomes a part of the series name. "No." stays, because it stands in titles, and files already in a library keep their names.
+- Volumes written with a word are read as volumes: "Example Volume One", "Example Book Two", "Example Compendium Three", and "Example - Book 2". A number word counts only after Vol, Volume, Book and Compendium, and a title that ends in "Book" ("The Jungle Book 2") stays whole. Files already in a library keep their names.
+- A month in a ComicInfo.xml that is no month (-1, 0, 13) is ignored instead of stored.
+- "Digital", "Webrip" and other source words outside brackets after the year ("Example 001 (2016) Digital.cbz") no longer hide the issue number. Files already in a library keep their names.
+- The readers of comics and books leave Ctrl, Alt and Cmd shortcuts to the browser: Ctrl+F searches instead of switching to full screen, Alt+Left goes back.
+- In the readers of comics and books Space on a button reached with the Tab key presses it instead of turning the page. After a click with the mouse Space still turns pages.
+- The e-book reader keeps the page layout of the books read last only, and these layouts make room for reading progress that waits to be sent: a full browser storage no longer loses it.
+- The audiobook player hands the title and the cover to the lock screen only when they change, not several times a second.
+
 ## 1.20 (2026-12-28)
 
 ### Features

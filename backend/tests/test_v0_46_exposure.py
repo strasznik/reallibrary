@@ -82,3 +82,25 @@ def test_api_description_is_the_admins():
         assert schema.status_code == 200 and "/api/comics/{comic_id}" in schema.json()["paths"]
         docs = admin.get("/api/docs")
         assert docs.status_code == 200 and "/api/openapi.json" in docs.text
+
+
+def test_the_api_description_runs_only_the_scripts_it_names():
+    """Swagger UI comes from a CDN: a named version whose files must have the known hash, and a policy for the page."""
+    import base64
+    import hashlib
+    import re
+
+    with _client("expo46-admin", admin=True) as admin:
+        docs = admin.get("/api/docs")
+    outside = re.findall(r'<(?:script|link)[^>]*(?:src|href)="(https?://[^"]+)"([^>]*)>', docs.text)
+    assert len(outside) == 2
+    for address, rest in outside:
+        assert re.search(r"@\d+\.\d+\.\d+/", address), address
+        assert re.search(r'integrity="sha384-[A-Za-z0-9+/]{64}"', rest) and 'crossorigin="anonymous"' in rest
+    policies = docs.headers.get_list("content-security-policy")
+    assert len(policies) == 1
+    rules = dict(rule.split(" ", 1) for rule in policies[0].split("; "))
+    inline = re.search(r"<script>(.*?)</script>", docs.text, re.S).group(1)
+    digest = base64.b64encode(hashlib.sha256(inline.encode()).digest()).decode()
+    script = next(address for address, _ in outside if address.endswith(".js"))
+    assert rules["default-src"] == "'none'" and rules["script-src"] == f"{script} 'sha256-{digest}'"

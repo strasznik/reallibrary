@@ -44,7 +44,8 @@ def setup_status(db: Session = Depends(get_db), user: User | None = Depends(curr
         "has_users": has_users,
         "user": user_dict(user) if user else None,
         "version": APP_VERSION,
-        "prefills": svc.prefills() if setup_state.pending() else None,
+        # the server's folders: not for whoever finds the address, only for the administrator the wizard has made
+        "prefills": svc.prefills() if setup_state.pending() and user is not None and user.is_admin else None,
         "local_ai_configs": svc.LOCAL_AI_CONFIGS,
         "default_palette": settings_store.get_setting(db, "default_palette") or "paper",
         # the wizard's last question: the sample items that ship with the app (services/samples.py)

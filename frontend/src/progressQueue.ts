@@ -11,6 +11,7 @@
  * - a save stays here when the server did not take it for a reason that passes: no connection, the server or its proxy
  *   down or paused (5xx), signed out (401), a refused token (403). Any other refusal is final.
  */
+import { putFirst } from "./bookLocations";
 
 export interface SavedProgress {
   page: number;
@@ -51,7 +52,7 @@ function read(user: User): Queue {
 }
 function write(user: User, q: Queue) {
   try {
-    localStorage.setItem(`${QUEUE_PREFIX}:${user}`, JSON.stringify(q));
+    putFirst(`${QUEUE_PREFIX}:${user}`, JSON.stringify(q)); // the kept layouts of books make room for it
   } catch {
     /* storage unavailable: progress is simply not kept offline */
   }

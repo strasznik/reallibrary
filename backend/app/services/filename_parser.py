@@ -105,6 +105,25 @@ def _old_enough(value: str) -> int | None:
     return y if 1900 <= y <= date.today().year else None
 
 
+_BRACKET_YEAR = re.compile(r"\((?:[^(),]*,\s*)?(?:1[89]|20)\d\d(?:-\d\d)*\)")
+_BARE_MARKER = re.compile(r"(?:digital(?:-\w+)*|hd|retail)$", re.I)
+
+
+def _only_source(text: str, sources) -> bool:
+    """Every word says where the file came from: "Digital", "Webrip", "digital Zone-Empire"; not "Digital Love"."""
+    return all(_BARE_MARKER.match(word) or sources.is_source(word) for word in text.split())
+
+
+def _without_source_tail(text: str, sources) -> str:
+    """"Rocket Mole 001 (2016) Digital (Group)" -> "Rocket Mole 001 (2016) (Group)": source words outside brackets
+    after the year in brackets, which would stand between the number and the end of the name."""
+    for m in _BRACKET_YEAR.finditer(text):
+        tail = text[m.end():]
+        if _only_source(re.sub(r"\([^)]*\)", " ", tail), sources):
+            return text[:m.end()] + " " + " ".join(re.findall(r"\([^)]*\)", tail))
+    return text
+
+
 def _trailing_date(series_part: str, sources) -> tuple[str, int, int | None] | None:
     """("Rocket Mole 001", 1952, 11) for "Rocket Mole 001 195211"; ("Jolly Puddle Comics 035", 1947, None) for
     "Jolly Puddle Comics 035 1947 c2c Handle": a year (with a month) after a number, followed by nothing or by source
@@ -117,7 +136,7 @@ def _trailing_date(series_part: str, sources) -> tuple[str, int, int | None] | N
     if month is not None and not 1 <= month <= 12:
         return None
     rest = m.group("rest")
-    if rest is not None and not sources.is_source(rest.split()[0]):
+    if rest is not None and not sources.is_source(rest.split()[0]) and not _only_source(rest, sources):
         return None
     if rest is None and month is None:
         return None  # "X 001 1989": as before (the trailing-number rules below)
@@ -220,11 +239,12 @@ def normalize_number(number: str) -> str:
     return out + letter
 
 
-def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
+def parse_filename(file_name: str, *, new_forms: bool = True, folder: bool = False) -> ParsedName:
     """Series, number, year and the rest from a comic's file name. ``new_forms`` off: without the forms added
     later (a yyyymm cover date or a year with source tags after the number, "#nn", "(Publisher, 1951)", a bracketed
     year before 1930, the volume and chapter words, ranges and square brackets of ``volume_words``), so a rescan of a
-    file already in a library reads it as it was read when it came in."""
+    file already in a library reads it as it was read when it came in. ``folder``: the name of a folder, whose numbered
+    files would all become one series if "Example Book One" and "Example Book Two" were volumes of "Example"."""
     stem = re.sub(r"\.[A-Za-z0-9]{2,4}$", "", file_name)
     # file systems and scene names write "'" and ":" as "_": "Heaven_s on Fire", "Batman_ Year One"
     stem = volume_words.apostrophes(stem) if new_forms else re.sub(r"(?<=[A-Za-z])_(?=(s|t|re|ll|ve|d|m)\b)", "'", stem)
@@ -291,11 +311,14 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
                 out.tags.append(inner)
         return " "
 
+    if new_forms and not folder:
+        text = _without_source_tail(text, sources)
     text = re.sub(r"\(([^)]*)\)", paren, text)
     if new_forms:
         if out.year is None and brackets.year and _plausible_year(brackets.year):
             out.year, out.month = brackets.year, out.month or brackets.month
-        text = volume_words.canonical(text, out)
+        text = volume_words.canonical(text if folder else volume_words.spelled_volume(text), out)
+        text = text if folder else volume_words.issue_word(text)
     # brackets read: an "Annual" inside them is a note ("#04a (Example Annual #01)", a reprint), not the format
     annual_word = bool(_ANNUAL_WORD.search(text))
 
@@ -336,6 +359,8 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
         out.number = normalize_number(hash_m.group(1))
         out.number_kind = "issue"
         rest = series_part[hash_m.end():]
+        if new_forms and out.year is None and _YEAR_RE.fullmatch(rest.strip()):
+            out.year = _plausible_year(rest.strip())  # "Example nr 12 2019", "Example #12 2019"
         series_part = series_part[: hash_m.start()]
         number_found = True
         if vol_m and vol_m.start() < hash_m.start():

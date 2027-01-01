@@ -191,7 +191,7 @@ def supported(comic: Comic) -> bool:
 
 
 def _keep_owner_and_mode(path: Path, before: os.stat_result) -> None:
-    """The rewritten archive is a new file: it gets the owner, group and permissions of the one it replaces (other apps
+    """The rewritten (or converted) archive is a new file: it gets the owner, group and permissions of the one it replaces (other apps
     and users of the share keep their access). Best effort: a share may refuse either."""
     for uid in (before.st_uid, -1):  # only root may give a file away; its group often can be set
         try:
@@ -307,10 +307,11 @@ def still_same(comic: Comic, path: Path, before: os.stat_result) -> bool:
     return now.st_size == before.st_size and now.st_mtime_ns == before.st_mtime_ns
 
 
-def verify_conversion(target: Path, work: Path, original_pages: list[str]) -> None:
-    """Checks a freshly written CBZ against what was extracted from the original, before the original goes
-    to the trash: the archive opens and its checksums match, it has the same pages in the same order, every
-    page has the same size in bytes, and every image decodes. Raises WriteError otherwise."""
+def verify_conversion(target: Path, work: Path, original_pages: list[str], files: dict[str, Path] | None = None) -> None:
+    """Checks a freshly written CBZ against what was extracted from the original (to ``work``; ``files``: each member's
+    file there), before the original goes to the trash: the archive opens and its checksums match, it has the same
+    pages in the same order, every page has the same size in bytes, and every image decodes. Raises WriteError
+    otherwise."""
     from .archive import open_container
 
     try:
@@ -324,7 +325,7 @@ def verify_conversion(target: Path, work: Path, original_pages: list[str]) -> No
                 if info is None:
                     raise WriteError(f"Verification failed: page {name} is missing from the new CBZ; "
                                      "the original is kept")
-                if info.file_size != (work / name).stat().st_size:
+                if info.file_size != (files[name] if files else work / name).stat().st_size:
                     raise WriteError(f"Verification failed: page {name} differs in size; the original is kept")
                 try:
                     with zf.open(info) as fh:
@@ -342,6 +343,42 @@ def verify_conversion(target: Path, work: Path, original_pages: list[str]) -> No
     if pages != list(original_pages):
         raise WriteError(f"Verification failed: {len(pages)} pages instead of {len(original_pages)}; "
                          "the original is kept")
+
+
+def _unpack_apart(container, work: Path, names: list[str]) -> dict[str, Path]:
+    """Unpacks the members; {name: its file}. Names that differ only in case ("01.jpg", "01.JPG") are one file on a disk
+    that does not tell them apart, and the second would take the place of the first: each goes to a folder of its own."""
+    import unicodedata
+    import zlib
+
+    def folded(name: str) -> str:
+        return unicodedata.normalize("NFC", name.replace("\\", "/")).casefold()
+
+    seen: dict[str, int] = {}
+    layers: list[list[str]] = []
+    for name in names:
+        n = seen[folded(name)] = seen.get(folded(name), -1) + 1
+        if n == len(layers):
+            layers.append([])
+        layers[n].append(name)
+    if len(layers) < 2:
+        container.extract_pages(work, names)
+        return {name: work / name for name in names}
+    files = {}
+    for n, layer in enumerate(layers):
+        folder = work / str(n)
+        container.extract_pages(folder, layer)
+        files |= {name: folder / name for name in layer}
+    # a tool may itself take one of the names for the other: each file must hold what the archive has under its name
+    sums = container.member_checksums() or {}
+    for name in names:
+        if not seen[folded(name)] or not files[name].is_file():
+            continue
+        data = files[name].read_bytes()
+        if zlib.crc32(data) != sums[name][1] if name in sums else data != container.read(name):
+            raise WriteError(f"{name}: another file of the archive has the same name but for upper and lower case, and "
+                             "the two cannot be told apart; nothing was changed")
+    return files
 
 
 def convert_to_cbz(db, comic: Comic) -> Comic:
@@ -364,7 +401,8 @@ def convert_to_cbz(db, comic: Comic) -> Comic:
         return comic
     if kind not in ("rar", "7z", "tar"):
         raise WriteError("Only CBR, CB7 and CBT files can be converted to CBZ")
-    if shutil.disk_usage(path.parent).free < path.stat().st_size * 2.3:
+    before = path.stat()
+    if shutil.disk_usage(path.parent).free < before.st_size * 2.3:
         raise WriteError("Not enough free space next to the file to convert it")
     from .replace import ChangedMeanwhile, file_state
 
@@ -377,21 +415,22 @@ def convert_to_cbz(db, comic: Comic) -> Comic:
             # skip directory entries; refuse absolute or ".."-traversing member names (zip-slip)
             names = [n for n in container.all_names() if n.replace("\\", "/").rsplit("/", 1)[-1] and _is_safe_member(n)]
             original_pages = container.page_names()
-            container.extract_pages(work, names)
+            files = _unpack_apart(container, work, names)
         iostats.record("archive_write")
-        lost = [n for n in original_pages if not (work / n).is_file()]
+        lost = [n for n in original_pages if n not in files or not files[n].is_file()]
         if lost:
             raise WriteError(f"{len(lost)} page(s) could not be read from the original (e.g. {lost[0]}); "
                              "nothing was changed")
         with zipfile.ZipFile(target, "w", allowZip64=True) as zf:
             for name in sort_pages(names):
-                source = work / name
+                source = files[name]
                 if not source.is_file():
                     continue
                 stored = Path(name).suffix.lower() in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".jxl")
                 zf.write(source, name, compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED)
         # The original is moved to the trash only if the copy is complete and readable.
-        verify_conversion(target, work, original_pages)
+        verify_conversion(target, work, original_pages, files)
+        _keep_owner_and_mode(target, before)
         rmtree_quiet(work)
         try:
             return replace_file(db, comic, target, reason="converted", expected=started)

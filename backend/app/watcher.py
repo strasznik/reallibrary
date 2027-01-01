@@ -94,12 +94,14 @@ def _interesting(change, path: str, libraries: list | None = None) -> bool:
     from .services.sidecar import is_sidecar
 
     p = Path(path)
-    if any(part.startswith(".") for part in p.parts[1:]):
+    libs = _libraries if libraries is None else libraries
+    library = library_for_path(libs, p) if libs else None
+    # hidden files and folders inside the library; where the library itself stands is the user's choice
+    above = len(Path(library.path).parts) if library is not None else 1
+    if any(part.startswith(".") for part in p.parts[above:]):
         return False
     if is_sidecar(p) or p.name.endswith((".part", ".tmp", ".crdownload")):
         return False
-    libs = _libraries if libraries is None else libraries
-    library = library_for_path(libs, p) if libs else None
     if passed_by(library, p):
         return False
     if library is not None:

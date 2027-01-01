@@ -206,7 +206,7 @@ def folder_series(db: Session, comic: Comic, folder: Path) -> tuple[str | None, 
         return counted.most_common(1)[0][0] if counted else None
 
     series = most(s for _, s, _ in direct) or most(c.series_name for c, _, _ in direct) \
-        or parse_filename(folder.name + ".cbz").series or folder.name or None
+        or parse_filename(folder.name + ".cbz", folder=True).series or folder.name or None
     publisher = most(p for _, _, p in direct) or most(c.publisher_name for c, _, _ in direct)
     return series, publisher
 

@@ -2,7 +2,7 @@
 // An EPUB opened from the Dump on a phone went to the page reader (the Dump is a "comic" library).
 // Run: node scripts/test-reader-choice.mjs (Node 24 runs the TypeScript module directly: its types are stripped.)
 import assert from "node:assert/strict";
-import { backPath, isBookFile, isEpubBook, readerFor } from "../src/readerChoice.ts";
+import { backPath, fileToOpen, isBookFile, isEpubBook, readerFor } from "../src/readerChoice.ts";
 
 const dump = (format, file_ext) => ({ library_kind: "comic", is_dump: true, format, file_ext });
 const lib = (library_kind, format, file_ext) => ({ library_kind, is_dump: false, format, file_ext });
@@ -47,5 +47,22 @@ assert.equal(readerFor({ library_kind: "comic", format: "book", file_ext: ".epub
 assert.equal(backPath({ id: 7, is_dump: true }), "/dump");
 assert.equal(backPath({ id: 7, is_dump: false }), "/comic/7");
 assert.equal(backPath({ id: 7 }), "/comic/7");
+
+// a book in several files opens the one read last (read_id), and the address then names the file
+{
+  const ask = (q = "") => new URLSearchParams(q);
+  const files = [{ role: "book" }, { role: "format" }, { role: "attachment" }];
+  const book = { role: "book", read_id: 8, files };
+  assert.equal(fileToOpen(7, book, ask()), 8);
+  assert.equal(fileToOpen(7, { ...book, read_id: 7 }, ask()), 7); // its own file: pinned too
+  assert.equal(fileToOpen(7, book, ask("version=1")), null);
+  // a page picked in the gallery, a hit of "Search inside books": a place in this very file
+  assert.equal(fileToOpen(7, book, ask("page=12&from=search")), 7);
+  assert.equal(fileToOpen(7, book, ask("section=3&find=lamp")), 7);
+  // another file's own address, a book of one file, an item that is no book
+  assert.equal(fileToOpen(8, { ...book, role: "format" }, ask()), null);
+  assert.equal(fileToOpen(7, { role: "book", read_id: 7, files: [files[0], files[2]] }, ask()), null);
+  assert.equal(fileToOpen(7, null, ask()), null);
+}
 
 console.log("reader choice: ok");

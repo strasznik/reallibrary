@@ -12,6 +12,7 @@ from ..models import User
 from ..security import (
     COOKIE_NAME,
     PASSWORD_MAX,
+    _token_hash,
     accounts,
     create_session,
     current_user,
@@ -31,6 +32,8 @@ from ..setup_state import TOUR_PENDING
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 TOO_MANY_SIGN_INS = "Too many failed sign-in attempts; try again in a few minutes."
+TOO_MANY_ACCOUNTS = "Too many registrations from this address; try again in a few minutes."
+TOO_MANY_PASSWORDS = "The current password was wrong too many times; try again in a few minutes."
 NAME_MIN = 2
 
 
@@ -220,6 +223,17 @@ def _ai_problem(db: Session) -> dict | None:
 _REGISTER_LOCK = threading.Lock()
 
 
+def _registration_brake(request: Request) -> None:
+    """Every try counts, also one that only learns that a name is taken. Apart from the wrong passwords: nobody waits at
+    the sign-in because of it."""
+    from ..services.client_ip import login_throttle
+
+    address = ("registration", login_throttle.address(request))
+    if wait := login_throttle.wait_for(address):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY_ACCOUNTS, headers={"Retry-After": str(wait)})
+    login_throttle.count(address)
+
+
 def create_account(db: Session, body: Credentials, request: Request, response: Response, *,
                    first_only: bool = False) -> User:
     """Registers an account and signs it in. ``first_only`` (the setup wizard): only the first account (the admin)."""
@@ -232,6 +246,8 @@ def create_account(db: Session, body: Credentials, request: Request, response: R
             raise HTTPException(status.HTTP_409_CONFLICT, "The administrator account exists already; sign in.")
         if has_users and not get_setting(db, "allow_registration"):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Registration is disabled.")
+        if has_users:
+            _registration_brake(request)
         if accounts(db, username):
             raise HTTPException(status.HTTP_409_CONFLICT, "This username is already taken.")
         validate_password(body.password)
@@ -290,8 +306,23 @@ def me(user: User = Depends(current_user)):
 @router.post("/password")
 def change_password(body: PasswordChange, request: Request, db: Session = Depends(get_db),
                     user: User = Depends(current_user)):
-    if not verify_password(user.password_hash, body.current_password):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect.")
+    from ..services.client_ip import login_throttle
+
+    # whoever sits at a browser left signed in may not guess on and on. Counted for this session alone: the user's own
+    # other devices, and the sign-in, never wait because of it
+    session = ("password", _token_hash(request.cookies.get(COOKIE_NAME) or ""))
+
+    def brake() -> None:
+        if wait := login_throttle.wait_for(session):
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY_PASSWORDS, headers={"Retry-After": str(wait)})
+
+    brake()
+    with password_turn():
+        brake()  # as in ``login``: the tries that came at the same moment count too
+        if not verify_password(user.password_hash, body.current_password):
+            login_throttle.count(session)
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect.")
+    login_throttle.forget(session)
     validate_password(body.new_password)
     db_user = db.get(User, user.id)
     db_user.password_hash = hash_password(body.new_password)

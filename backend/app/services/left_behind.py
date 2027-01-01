@@ -22,6 +22,8 @@ import logging
 import os
 import re
 import shutil
+import threading
+from collections import Counter
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -89,22 +91,81 @@ def _missing(session: Session, model, ids: set[int]) -> set[int]:
     return ids - here
 
 
+# A trash of thousands is emptied comic by comic, each its own commit, and the plans may be large: a session reads each
+# plan once and keeps the ids it names until somebody writes that plan (0 = a bulk statement: any of them).
+_NAMED, _WRITING = "plans_named", "plans_writing"  # session.info: {plan id: (version, ids)} / the plans it has written
+_writes: Counter[int] = Counter()  # writes of each plan that are over, by any session
+_open: Counter[int] = Counter()  # ... and not over yet: what is read meanwhile is not kept
+_lock = threading.Lock()
+
+
+def _written(session: Session, ids: set[int]) -> None:
+    mine = session.info.setdefault(_WRITING, set())
+    with _lock:
+        _open.update(ids - mine)
+    mine |= ids
+
+
+def _plans_flushed(session: Session, _context) -> None:
+    if ids := {o.id for o in (*session.new, *session.dirty, *session.deleted) if isinstance(o, ReadingPlan)}:
+        _written(session, ids)
+
+
+def _plans_executed(state) -> None:
+    if not state.is_select and state.bind_mapper is not None and state.bind_mapper.class_ is ReadingPlan:
+        _written(state.session, {0})
+
+
+def _plans_settled(session: Session, transaction) -> None:
+    if transaction.parent is None and (ids := session.info.pop(_WRITING, None)):
+        with _lock:
+            _writes.update(ids)
+            _open.subtract(ids)
+
+
+def _version(plan_id: int) -> tuple[int, int] | None:
+    """None: it is being written at this moment."""
+    with _lock:
+        return None if _open[plan_id] or _open[0] else (_writes[plan_id], _writes[0])
+
+
+def _read_plan(plan: ReadingPlan) -> tuple[dict, list[dict], dict[str, set], dict, set[int]] | None:
+    from . import order_corrections as corrections
+
+    try:
+        data = json.loads(plan.plan_json or "{}")
+        steps = [n for n in data.get("nodes") or [] if n.get("comic_ids")]
+        lists = {name: set(json.loads(getattr(plan, name) or "[]")) for name in ("item_ids_json", "seen_ids_json")}
+        corrected = corrections.read(plan)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    named = {i for n in steps for i in n["comic_ids"]} | set().union(*lists.values()) | corrections.named(corrected)
+    return data, steps, lists, corrected, {i for i in named if isinstance(i, int)}
+
+
 def _leave_plans(session: Session, gone: Callable[[set[int]], set[int]]) -> None:
     """The comics ``gone`` picks out of those a plan names leave it; a step left without one is a book to get."""
     from . import order_corrections as corrections
 
-    for plan in session.scalars(select(ReadingPlan)):
-        try:
-            data = json.loads(plan.plan_json or "{}")
-            steps = [n for n in data.get("nodes") or [] if n.get("comic_ids")]
-            lists = {name: set(json.loads(getattr(plan, name) or "[]")) for name in ("item_ids_json", "seen_ids_json")}
-            corrected = corrections.read(plan)
-        except (ValueError, TypeError, AttributeError):
-            continue
-        named = {i for n in steps for i in n["comic_ids"]} | set().union(*lists.values()) | corrections.named(corrected)
-        out = gone({i for i in named if isinstance(i, int)}) if named else set()
+    kept = session.info.setdefault(_NAMED, {})
+    changed = {o.id for o in session.dirty if isinstance(o, ReadingPlan)}  # not in the database yet
+    for plan_id in session.scalars(select(ReadingPlan.id).order_by(ReadingPlan.id)).all():
+        version = None if plan_id in changed else _version(plan_id)
+        known, read = kept.get(plan_id), None
+        if known is None or version is None or known[0] != version:
+            plan = session.scalar(select(ReadingPlan).where(ReadingPlan.id == plan_id))
+            read = _read_plan(plan) if plan is not None else None
+            known = version, read[-1] if read else set()
+            kept[plan_id] = known
+        out = gone(known[1]) if known[1] else set()
         if not out:
             continue
+        if read is None:
+            plan = session.scalar(select(ReadingPlan).where(ReadingPlan.id == plan_id))
+            read = _read_plan(plan) if plan is not None else None
+            if read is None:
+                continue
+        data, steps, lists, corrected, _ = read
         for n in steps:
             n["comic_ids"] = [i for i in n["comic_ids"] if i not in out]
         plan.plan_json = json.dumps(data, ensure_ascii=False)
@@ -164,6 +225,9 @@ def _rolled_back(session: Session) -> None:
 
 event.listen(Session, "after_commit", _committed)
 event.listen(Session, "after_rollback", _rolled_back)
+event.listen(Session, "after_flush", _plans_flushed)
+event.listen(Session, "do_orm_execute", _plans_executed)
+event.listen(Session, "after_transaction_end", _plans_settled)
 
 
 # --- what is there already --------------------------------------------------------------------------------------------

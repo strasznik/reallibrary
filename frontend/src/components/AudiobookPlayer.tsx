@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AudiobookDetail, AudioTrackInfo } from "../api";
 import * as audio from "../audioOffline";
 import { t } from "../i18n";
+import { LockScreen } from "../lockScreen";
 import type { Known } from "../placeKeeper";
 import { usePlace } from "../usePlace";
 import { clock, cx } from "../util";
@@ -169,26 +170,20 @@ export default function AudiobookPlayer({ book, places, latest, stored, chapters
   };
 
   // lock-screen and headset controls
-  useEffect(() => {
-    const ms = navigator.mediaSession;
-    if (!ms) return;
-    try {
-      ms.metadata = new MediaMetadata({
-        title: current?.title || book.title,
-        artist: book.author ?? "",
-        album: book.title,
-        artwork: [{ src: book.cover_url, sizes: "480x720", type: "image/webp" }],
-      });
-      ms.setActionHandler("play", () => void el.current?.play());
-      ms.setActionHandler("pause", () => el.current?.pause());
-      ms.setActionHandler("seekbackward", () => skip(-30));
-      ms.setActionHandler("seekforward", () => skip(30));
-      ms.setActionHandler("previoustrack", prevChapter);
-      ms.setActionHandler("nexttrack", nextChapter);
-    } catch {
-      /* an older browser without some actions */
-    }
-  });
+  const lockScreen = useRef(new LockScreen());
+  useEffect(() => lockScreen.current.update({
+    title: current?.title || book.title,
+    artist: book.author ?? "",
+    album: book.title,
+    artwork: [{ src: book.cover_url, sizes: "480x720", type: "image/webp" }],
+  }, {
+    play: () => void el.current?.play(),
+    pause: () => el.current?.pause(),
+    seekbackward: () => skip(-30),
+    seekforward: () => skip(30),
+    previoustrack: prevChapter,
+    nexttrack: nextChapter,
+  }));
 
   // sleep timer
   useEffect(() => {

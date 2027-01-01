@@ -1168,9 +1168,9 @@ def _files_of(folder: Path) -> list[str]:
 
 def forget(db: Session, v: WatchVideo) -> None:
     """A row without a folder is simply removed: one never downloaded (queued, failed, stopped), or one whose folder is
-    no longer on disk (deleted outside the app). Refused while its library is not there either: then the disk is away,
-    and the video with its states comes back with it. Commits."""
-    if v.path and not out_of_sight.really_gone(Path(v.path), Path(v.library.path)):
+    no longer on disk (deleted outside the app). Refused while its library is not there either: then the disk is away
+    (its mount point may hold something else), and the video with its states comes back with it. Commits."""
+    if v.path and (not out_of_sight.really_gone(Path(v.path), Path(v.library.path)) or library_disk.away(db, v.library)):
         raise FileNotFoundError(GONE)
     db.delete(v)
     db.commit()

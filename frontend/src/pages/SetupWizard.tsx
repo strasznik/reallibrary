@@ -15,7 +15,7 @@ import { LANGS, setLang, t, tn, useLang } from "../i18n";
 import { ChatGPTConnect, useChatGPTCallbackLink } from "./admin/AiProviders";
 import {
   aiKind, asksWebSearch, changeBack, emptyDraft, finishBody, IN_PLACE_LOSSES, inPlace, KEY_KINDS, KINDS, LOCAL_DEFAULT_URL, nextScreen, OLLAMA_COMPOSE, ocrForLanguage, offersSamples, pastAccount, problems,
-  progress, restoreDraft, screens, SECTIONS, step, storable, volumeSnippet, withAnswer,
+  progress, restoreDraft, screens, SECTIONS, step, storable, volumeSnippet, withAnswer, withPrefills,
   type ApiKind, type ChangeFrom, type Draft, type Kind,
 } from "../setupFlow";
 import WebSearchService, { BraveHowTo, SearxngHowTo } from "../components/WebSearchService";
@@ -337,6 +337,11 @@ export default function SetupWizard() {
     setDraft(d);
     setPreviewPalette(d.palette);
   }, [status, draft, lang, qc]);
+
+  const prefills = status?.prefills;
+  useEffect(() => {
+    if (prefills && draft && !draft.prefilled) setDraft((d) => d && withPrefills(d, prefills));
+  }, [prefills, draft]);
 
   // the preview ends with the wizard (Finish: the saved palette comes with /auth/status)
   useEffect(() => () => setPreviewPalette(null), []);

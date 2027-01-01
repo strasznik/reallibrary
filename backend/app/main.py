@@ -829,9 +829,9 @@ def openapi_json(user: User = Depends(require_admin)):
 
 @app.get("/api/docs", include_in_schema=False)
 def api_docs(user: User = Depends(require_admin)):
-    from fastapi.openapi.docs import get_swagger_ui_html
+    from . import api_docs
 
-    return get_swagger_ui_html(openapi_url="/api/openapi.json", title=f"{APP_NAME} API")
+    return api_docs.page(f"{APP_NAME} API", "/api/openapi.json")
 
 
 @app.get("/api/health")
@@ -893,8 +893,12 @@ def spa(full_path: str):
     lowered = full_path.lower()
     if lowered.startswith(_PROTOCOL_PREFIXES) or lowered.split("?")[0].startswith(_PROTOCOL_PATHS):
         return JSONResponse({"detail": "Not Found"}, status_code=404)
-    candidate = (_static / full_path).resolve()
-    if full_path and candidate.is_file() and _static.resolve() in candidate.parents:
+    try:
+        candidate = (_static / full_path).resolve()
+        ours = bool(full_path) and candidate.is_file() and _static.resolve() in candidate.parents
+    except (OSError, ValueError):  # no file can have that name (a NUL character, too long): an address like any other
+        ours = False
+    if ours:
         if full_path == "sw.js":  # the service worker must never be served from the HTTP cache
             return FileResponse(candidate, headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
         return FileResponse(candidate)

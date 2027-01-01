@@ -15,7 +15,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, jobs, locks
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..models import (COLLECTED_FORMATS, EDITABLE_FORMATS, ROLE_ATTACHMENT, VOLUME_FORMATS, Comic, Library, ReadProgress,
                       Series, User, utcnow)
 from ..security import current_user, require_admin
@@ -148,20 +148,24 @@ def _file_item(c: Comic, sizes: dict[int, str] | None = None) -> dict:
 def _book_files(db: Session, comic: Comic, user: User | None = None) -> dict | None:
     """The files of the book this comic is part of (Books library): the book first, then its other formats and
     attachments; suggestions wait for a yes. None outside the Books library. 0.59: ``versions`` = the quality
-    versions per format family (services/book_versions.view) and ``read_id`` = the file the reader opens."""
-    from ..services import book_versions
+    versions per format family (services/book_versions.view) and ``read_id`` = the file the reader opens. ``place``:
+    the newest place when it is in another file of this book (services/book_places.py)."""
+    from ..services import book_places, book_versions
 
     if not book_files.applies(comic.library):
         return None
     main = book_files.book_of(db, comic) or comic
     suggested_for = db.get(Comic, comic.suggested_book_id) if comic.suggested_book_id and not comic.book_id else None
     versions = book_versions.view(db, main, user.id if user else None) \
-        if main.file_role != ROLE_ATTACHMENT else {"families": {}, "read_id": main.id}
+        if main.file_role != ROLE_ATTACHMENT else {"families": {}, "read_id": main.id, "place": None}
+    file, progress = versions["place"] or (None, None)
     # versions of one format by their size: High / Medium / Low (never stored: from the files the book has now)
     sizes = book_versions.size_labels_of(book_versions.files_of(db, main)) if main.file_role != ROLE_ATTACHMENT else {}
     return {
         "versions": versions["families"],
         "read_id": versions["read_id"],
+        "place": {"id": file.id, "progress": progress_dict(progress), **book_places.counted_in(file)}
+        if file is not None and main is comic and file.id != comic.id else None,
         "book_id": main.id,
         "book_title": main.title or main.series_name or main.file_name,
         "role": comic.file_role or "book",
@@ -616,6 +620,7 @@ def _older(p: ReadProgress, body: ProgressIn, page: int, at: datetime, now: date
 
 
 @router.post("/{comic_id}/progress")
+@saved_at_once
 def save_progress(comic_id: PathId, body: ProgressIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     comic = _get(db, comic_id, user)
     page = max(0, min(body.page, max(comic.page_count - 1, 0)))
@@ -698,6 +703,7 @@ def mark_read(db: Session, user: User, comics: list[Comic], completed: bool) -> 
 
 
 @router.post("/read")
+@saved_at_once
 def mark_many(body: ReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     comics = [c for c in db.scalars(select(Comic).where(Comic.id.in_(body.comic_ids or [])))
               if user.is_admin or readable_by_all(c)]
@@ -706,12 +712,14 @@ def mark_many(body: ReadIn, db: Session = Depends(get_db), user: User = Depends(
 
 
 @router.post("/{comic_id}/read")
+@saved_at_once
 def mark_one(comic_id: PathId, body: ReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     mark_read(db, user, [_get(db, comic_id, user)], body.completed)
     return {"ok": True}
 
 
 @router.post("/series/{series_id}/read")
+@saved_at_once
 def mark_series(series_id: PathId, body: ReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     comics = [c for c in db.scalars(select(Comic).where(Comic.series_id == series_id))
               if user.is_admin or readable_by_all(c)]
@@ -728,6 +736,7 @@ class SeriesReadIn(BaseModel):
 
 
 @router.post("/series-read")
+@saved_at_once
 def mark_many_series(body: SeriesReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """0.61: the series ticked in the library's series view marked as read (or unread) at once; with the
     view's format, tag or language filter on, only the comics it shows."""
@@ -1481,22 +1490,29 @@ def suggest_collected(comic_id: PathId, source: str = "comicvine", lang: str = "
     return {"labels": labels, "source": source}
 
 
+REPLACE_WAIT = 30.0  # seconds: a file that took minutes to upload is not refused for another job's short work
+
+
 @router.put("/{comic_id}/replace")
 async def replace_upload(comic_id: PathId, name: str, request: Request, mtime: float | None = None,
                          db: Session = Depends(get_db),
                          user: User = Depends(require_admin)):
-    """Upload a better version of this comic's file; progress and metadata are kept."""
+    """Upload a better version of this comic's file; progress and metadata are kept. Never beside a job moving files
+    (``locks.FILES_LOCK``): refused before the upload when one runs, and the swap itself holds the lock, or the new file
+    could land in a folder the comic has just left."""
     from ..services.books import BookError
-    from ..services.replace import replace_file
+    from ..services.library_disk import LibraryAway
+    from ..services.replace import file_state, replace_file
     from ..services.scanner import library_file_ext
     from ..services.upload_guard import UploadGuard, discard, keep_original_date, stream_to_file
-
-    from ..services.replace import file_state
+    from ..services.write_guard import WriteBlocked
 
     started = {}
 
     def start() -> tuple[Comic, Path, UploadGuard]:  # 0.36: database and disk steps in a worker thread
         comic = _get(db, comic_id)
+        with locks.files_for_request():
+            pass  # free now: the upload itself holds nothing
         started["state"] = file_state(comic)  # 0.45: the swap only if this is still the file after the upload
         ext = library_file_ext(comic.library, os.path.basename(name))  # "x.fb2.zip" stays an FB2 in a Books library
         folder = Path(comic.path).parent
@@ -1508,23 +1524,33 @@ async def replace_upload(comic_id: PathId, name: str, request: Request, mtime: f
         temp = folder / f".rc-replace-{comic.id}-{uuid.uuid4().hex[:12]}{ext}"
         return comic, temp, UploadGuard(db, request, folder)  # too big or no room: refused before anything is written
 
-    comic, temp, guard = await run_in_threadpool(start)
-    part = temp.with_name(temp.name + ".part")
-
     def finish() -> None:
-        os.replace(part, temp)
-        keep_original_date(temp, mtime)  # the new file's own date: the comic's original date from now on
-        replace_file(db, comic, temp, expected=started["state"])
-        db.commit()
+        db.commit()  # nothing stays open while the lock is waited for
+        with locks.files_for_request(REPLACE_WAIT):
+            os.replace(part, temp)
+            keep_original_date(temp, mtime)  # the new file's own date: the comic's original date from now on
+            replace_file(db, comic, temp, expected=started["state"])
+            db.commit()
 
     try:
-        await stream_to_file(request, part, guard)
-        await run_in_threadpool(finish)
+        comic, temp, guard = await run_in_threadpool(start)
+        part = temp.with_name(temp.name + ".part")
+        try:
+            await stream_to_file(request, part, guard)
+            await run_in_threadpool(finish)
+        finally:
+            await discard(part, temp)
     except (ArchiveError, BookError) as exc:
         await run_in_threadpool(db.rollback)
         raise HTTPException(400, str(exc))
-    finally:
-        await discard(part, temp)
+    except locks.FilesBusy as exc:
+        raise HTTPException(409, str(exc)) from None
+    except (LibraryAway, WriteBlocked):
+        raise  # their own plain reason (main.py)
+    except OSError as exc:  # a folder that cannot be written to, a full disk: the comic has its old file
+        await run_in_threadpool(db.rollback)
+        log.warning("Comic %s: the uploaded file could not replace its file: %s", comic_id, exc)
+        raise HTTPException(400, f"Cannot replace the file: {exc.strerror or exc}") from None
     return await run_in_threadpool(get_comic, comic.id, db, user)
 
 

@@ -308,7 +308,7 @@ answer 409 once setup is done.
 
 | Route | What |
 |---|---|
-| `GET /status` | `done`, `has_users`, the signed-in user, version, `prefills` (folders and defaults from `RC_*`), `local_ai_configs`, `default_palette` |
+| `GET /status` | `done`, `has_users`, the signed-in user, version, `prefills` (folders and defaults from `RC_*`; only for the signed-in administrator, else null), `local_ai_configs`, `default_palette` |
 | `POST /account` | The first account (administrator), signed in at once; 409 when one exists |
 | `GET /mounts` | Disks the container sees, the data folder (`sqlite_warning`), the collection folder, the app's uid/gid |
 | `POST /check-path` | `{path, library_root}`: exists, writable, mount, file system, network, SSD/HDD, inside the container, same disk as the library root, folders under it that look like library kinds. `ok: false` with a `problem` for a relative path, an unusable character, a file instead of a folder, or a missing folder the app cannot create (no write access to the folder above it) |

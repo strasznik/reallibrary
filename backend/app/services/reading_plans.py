@@ -501,30 +501,61 @@ def _visible(q, libs: list[int]):
                    Comic.book_id.is_(None))
 
 
-def candidates(db: Session, scope: str, name: str, kind: str = KIND_COMIC, *, teams: bool = False) -> dict[int, str]:
-    """comic id -> why it is a candidate (WHY_*), database only. ``teams``: a team's tag counts like a character's."""
+class Names:
+    """The names ``candidates`` goes through, read from the database once: one of these for a whole list of plans."""
+
+    def __init__(self, db: Session):
+        self._db = db
+        self._libraries: dict[str, list[int]] = {}
+        self._series: dict[str, list[tuple[int, str]]] = {}
+        self._tags: list[tuple[int, str, str, str]] | None = None
+
+    def libraries(self, kind: str) -> list[int]:
+        if kind not in self._libraries:
+            self._libraries[kind] = _plan_libraries(self._db, kind)
+        return self._libraries[kind]
+
+    def series(self, kind: str) -> list[tuple[int, str]]:
+        if kind not in self._series:
+            self._series[kind] = [tuple(row) for row in self._db.execute(
+                select(Series.id, Series.name).where(Series.library_id.in_(self.libraries(kind))))]
+        return self._series[kind]
+
+    def tags(self) -> list[tuple[int, str, str, str]]:
+        """(id, kind, name, its slug) of every character, team and plain tag."""
+        from ..models import Tag
+        from .filename_parser import tag_slug
+
+        if self._tags is None:
+            self._tags = [(tid, kind, name, tag_slug(name)) for tid, kind, name in self._db.execute(
+                select(Tag.id, Tag.kind, Tag.name).where(Tag.kind.in_(("character", "tag", "team"))))]
+        return self._tags
+
+
+def candidates(db: Session, scope: str, name: str, kind: str = KIND_COMIC, *, teams: bool = False,
+               names: Names | None = None) -> dict[int, str]:
+    """comic id -> why it is a candidate (WHY_*), database only. ``teams``: a team's tag counts like a character's.
+    ``names``: shared by the calls for a list of plans."""
     from ..models import Tag, comic_tags
     from .filename_parser import tag_slug
 
     if scope not in SCOPES or not (words := _words(name)):
         return {}
     named = names_in(name)
-    libs = _plan_libraries(db, kind)
+    names = names or Names(db)
+    libs = names.libraries(kind)
     if not libs:
         return {}
     out: dict[int, str] = {}
     # series by name (one query over the library's series names, matched in Python)
-    series_ids = [sid for sid, sname in db.execute(select(Series.id, Series.name).where(Series.library_id.in_(libs)))
-                  if named(sname)]
+    series_ids = [sid for sid, sname in names.series(kind) if named(sname)]
     for n in range(0, len(series_ids), 900):
         for cid in db.scalars(_visible(select(Comic.id), libs).where(Comic.series_id.in_(series_ids[n:n + 900]))):
             out.setdefault(cid, WHY_NAME)
     if scope == "character":
         slug = tag_slug(name)
-        tags = [tid for tid, tkind, tname in db.execute(select(Tag.id, Tag.kind, Tag.name).where(
-            Tag.kind.in_(("character", "tag", "team") if teams else ("character", "tag"))))
-            if tag_slug(tname) == slug or (tkind != "tag" and named(tname)
-                                           and len(_words(tname)) <= len(words) + 1)]
+        tags = [tid for tid, tkind, tname, tslug in names.tags() if (teams or tkind != "team")
+                and (tslug == slug or (tkind != "tag" and named(tname) and len(_words(tname)) <= len(words) + 1))]
         if tags:
             q = _visible(select(Comic.id).join(comic_tags, comic_tags.c.comic_id == Comic.id), libs)
             for cid in db.scalars(q.where(comic_tags.c.tag_id.in_(tags)).distinct()):
@@ -788,12 +819,13 @@ def is_scoped(plan: ReadingPlan) -> bool:
     return plan.scope_kind in SCOPES
 
 
-def new_matching(db: Session, plan: ReadingPlan) -> list[int]:
-    """Candidates of now the plan had not seen when it was (re)generated (database only)."""
+def new_matching(db: Session, plan: ReadingPlan, names: Names | None = None) -> list[int]:
+    """Candidates of now the plan had not seen when it was (re)generated (database only). ``names``: ``candidates``."""
     if not is_scoped(plan):
         return []
     seen = set(_ids(plan.seen_ids_json))
-    return sorted(cid for cid in candidates(db, plan.scope_kind, plan.scope_name or "", plan.kind) if cid not in seen)
+    found = candidates(db, plan.scope_kind, plan.scope_name or "", plan.kind, names=names)
+    return sorted(cid for cid in found if cid not in seen)
 
 
 def recalculate_scoped(db: Session, settings: dict, plan: ReadingPlan) -> dict:

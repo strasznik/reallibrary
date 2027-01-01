@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..library_access import bind_user
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..models import ApiKey, Comic, KoSyncProgress, ReadProgress, User, utcnow
 from ..security import accounts
 from ..services.kosync import find_comic, queue_if_due
@@ -115,6 +115,7 @@ def auth(user: User = Depends(sync_user)):
 
 
 @router.put("/syncs/progress")
+@saved_at_once
 def put_progress(body: dict = Body(...), db: Session = Depends(get_db), user: User = Depends(sync_user)):
     """Stock KOSync, plus (0.70, crosspoint-sync) the optional ``position`` and ``metadata`` objects; one row per
     device (``SyncDeviceProgress``), the newest also as the stock row and the book's reading progress."""

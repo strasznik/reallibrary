@@ -1,9 +1,11 @@
+import functools
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from starlette.requests import HTTPConnection
 
@@ -104,6 +106,20 @@ def get_db(request: HTTPConnection) -> Iterator[Session]:
         yield db
     finally:
         db.close()
+
+
+def saved_at_once[**P, R](route: Callable[P, R]) -> Callable[P, R]:
+    """For a route that adds a row when there is none yet (a user's place in an item). Two of them at the same moment
+    both find none, and the second INSERT is refused: that one starts over and finds the row of the first."""
+    @functools.wraps(route)
+    def again(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return route(*args, **kwargs)
+        except IntegrityError:
+            db = next(x for x in (*args, *kwargs.values()) if isinstance(x, Session))
+            db.rollback()
+            return route(*args, **kwargs)
+    return again
 
 
 _SESSIONS = "reallibrary.sessions"  # key in the request's ASGI scope: the sessions ``get_db`` opened for it

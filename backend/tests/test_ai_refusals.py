@@ -4,6 +4,7 @@ row", and the job goes on with the next item. No provider is called: httpx.post 
 
 import types
 
+import httpx2
 import pytest
 from sqlalchemy import update
 
@@ -67,6 +68,32 @@ def test_anthropics_refusal_is_one_too(monkeypatch):
     assert str(exc.value) == DECLINED_MESSAGE
     chain = _chain("a")
     assert [chain.failed(exc.value) for _ in range(4)] == ["skip"] * 4
+
+
+def _anthropic_says(monkeypatch, status: int, kind: str, message: str) -> AIError:
+    """What ``_ask`` raises when the real client gets this answer (no request is made)."""
+    import anthropic
+
+    answer = httpx2.Response(status, json={"type": "error", "error": {"type": kind, "message": message}})
+    real = anthropic.Anthropic
+    monkeypatch.setattr("anthropic.Anthropic", lambda **kw: real(
+        **kw, http_client=httpx2.Client(transport=httpx2.MockTransport(lambda _request: answer))))
+    with pytest.raises(AIError) as exc:
+        ai._ask({"ai_provider": "anthropic", "ai_api_key": "k-made-up-00000001", "ai_model": "m",
+                 "_provider_id": "anthropic"}, "Identify this file", None)
+    monkeypatch.undo()
+    return exc.value
+
+
+def test_an_empty_anthropic_balance_is_the_providers_fault_not_the_items(monkeypatch):
+    empty = _anthropic_says(monkeypatch, 400, "invalid_request_error",
+                            "Your credit balance is too low to access the Anthropic API.")
+    billing = _anthropic_says(monkeypatch, 402, "billing_error", "There is a problem with your payment.")
+    for exc in (empty, billing):
+        assert isinstance(exc, ProviderUnavailable) and not exc.transient and str(exc) == ai.NO_CREDIT
+    # every other refused request is about that one item
+    other = _anthropic_says(monkeypatch, 400, "invalid_request_error", "messages.0.content: image is too large")
+    assert not isinstance(other, ProviderUnavailable) and "image is too large" in str(other)
 
 
 def test_a_wrong_answer_to_a_refused_item_counts_against_nobody(posts):  # noqa: F811

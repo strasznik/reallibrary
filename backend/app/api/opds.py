@@ -23,11 +23,11 @@ from sqlalchemy.orm import Session, aliased, lazyload, selectinload
 
 from ..config import APP_NAME
 from ..library_access import bind_user
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..models import (FMT_ATTACHMENT, KEY_SCOPE_OPDS, ROLE_ATTACHMENT, ROLE_FORMAT, VOLUME_FORMATS, ApiKey, Comic, Library,
                       list_load, ReadProgress, Series, series_page_load, User, utcnow)
 from ..security import accounts, current_user, current_user_optional, name_key
-from ..services import images, pages
+from ..services import book_places, images, pages
 from ..services.archive import ArchiveError
 from ..services.books import is_page_archive
 from ..services.browse_sort import by_name, ignores_articles
@@ -266,15 +266,19 @@ def _in_books(c: Comic) -> bool:
     return c.library is not None and c.library.kind == "book" and not c.library.is_dump
 
 
-def _comic_entry(c: Comic, b: str, progress: ReadProgress | None, formats: list[Comic] | None = None,
-                 exts: set[str] | None = None) -> str:
-    """One acquisition entry; ``formats``: the book's other formats (``_formats_of``), offered as more links."""
+def _streams(c: Comic) -> bool:
+    """Page streaming needs pages: an e-book is read whole."""
+    return is_page_archive(c) or (not _in_books(c) and (c.format != "book" or c.file_ext == ".pdf"))
+
+
+def _comic_entry(c: Comic, b: str, progress: dict[int, ReadProgress] | None, formats: list[Comic] | None = None,
+                 exts: set[str] | None = None, read_in: int | None = None) -> str:
+    """One acquisition entry; ``formats``: the book's other formats (``_formats_of``), offered as more links.
+    ``progress``: {file id: place}, a place belongs to its file. ``read_in``: the file the reading goes on in, offered
+    first and instead of its format's default version, when this device may take it."""
     keyed = bool(exts)  # a device key limited to file types: whole files only, no page stream (0.45)
     if _in_books(c):  # EPUB only (0.29): the book's own file or its EPUB format (0.51: or its comic archive; 0.70: or
         exts = book_exts(exts)  # the Kindle formats its key asks for)
-    last_read = {}
-    if progress:
-        last_read = {"pse_lastRead": str(progress.page), "pse_lastReadDate": _iso(progress.updated_at)}
     links = [
         # 0.49: versioned like the app's covers (a comic id comes back after the highest one is deleted)
         _link("http://opds-spec.org/image", f"{b}/comics/{c.id}/cover.jpg?v={_cover_v(c)}", "image/jpeg"),
@@ -290,11 +294,21 @@ def _comic_entry(c: Comic, b: str, progress: ReadProgress | None, formats: list[
         stream = next((f for f in offered if book_versions.family(f) == book_versions.family(c)), c)
     else:
         offered = [f for f in [c, *(formats or ())] if not exts or f.file_ext in exts]
+    going_on = next((f for f in [c, *(formats or ())] if f.id == read_in and (not exts or f.file_ext in exts)), None)
+    if going_on is not None:
+        from ..services import book_versions
+
+        same = book_versions.family(going_on)
+        offered = [going_on, *(f for f in offered if f.id != going_on.id
+                               and not (_in_books(c) and book_versions.family(f) == same))]
+        stream = going_on if _streams(going_on) else stream
     for f in offered:  # the book's own file and its other formats: the reader picks one (book_files.py)
         links.append(_link("http://opds-spec.org/acquisition", f"{b}/comics/{f.id}/file",
                            MIME_BY_EXT.get(f.file_ext, "application/octet-stream"), length=str(f.file_size)))
-    if not keyed and (not _in_books(c) or is_page_archive(c)) \
-            and (c.format != "book" or c.file_ext == ".pdf" or is_page_archive(c)):  # page streaming needs pages: e-books whole
+    if not keyed and _streams(stream):
+        last_read = {}
+        if (p := (progress or {}).get(stream.id)) is not None:
+            last_read = {"pse_lastRead": str(p.page), "pse_lastReadDate": _iso(p.updated_at)}
         links.append(_link("http://vaemendis.net/opds-pse/stream",
                            f"{b}/comics/{stream.id}/page/{{pageNumber}}?width={{maxWidth}}&v={file_version(stream)}",
                            "image/jpeg", pse_count=str(stream.page_count), **last_read))
@@ -353,10 +367,11 @@ def _exts(request: Request) -> set[str] | None:
 
 
 def _acq_feed(db: Session, user: User, b: str, feed_id: str, title: str, self_href: str,
-              comics: list[Comic], next_href: str | None = None, exts: set[str] | None = None) -> Response:
-    progress = progress_map(db, user.id, [c.id for c in comics])
+              comics: list[Comic], next_href: str | None = None, exts: set[str] | None = None,
+              read_in: dict[int, int] | None = None) -> Response:
     formats = _formats_of(db, comics)
-    entries = [_comic_entry(c, b, progress.get(c.id), formats.get(c.id), exts) for c in comics]
+    progress = progress_map(db, user.id, [f.id for c in comics for f in (c, *formats.get(c.id, ()))])
+    entries = [_comic_entry(c, b, progress, formats.get(c.id), exts, (read_in or {}).get(c.id)) for c in comics]
     return _feed(feed_id, title, self_href, ACQ, entries, b, next_href)
 
 
@@ -401,15 +416,10 @@ def opensearch(key: str | None = None, user: User = Depends(opds_user)):
 def reading(request: Request, key: str | None = None, db: Session = Depends(get_db),
             user: User = Depends(opds_user)):
     exts = _exts(request)
-    rows = db.execute(
-        _entries(exts).add_columns(ReadProgress)
-        .join(ReadProgress, and_(ReadProgress.comic_id == Comic.id, ReadProgress.user_id == user.id))
-        .where(ReadProgress.completed.is_(False), ReadProgress.page > 0)
-        .order_by(ReadProgress.updated_at.desc()).limit(50)
-    ).all()
+    rows = book_places.shelf(db, _entries(exts), user.id, completed=False, limit=50)
     b = base(key)
-    return _acq_feed(db, user, b, "urn:reallibrary:reading", "Continue reading", f"{b}/reading", [c for c, _ in rows],
-                     exts=exts)
+    return _acq_feed(db, user, b, "urn:reallibrary:reading", "Continue reading", f"{b}/reading", [c for c, _p, _file in rows],
+                     exts=exts, read_in={c.id: file.id for c, _p, file in rows})
 
 
 @router.get("/recent")
@@ -627,6 +637,7 @@ def thumb(request: Request, comic_id: PathId, key: str | None = None, db: Sessio
 
 
 @router.get("/comics/{comic_id}/page/{index}")
+@saved_at_once
 def page(request: Request, comic_id: PathId, index: int, width: int | None = None, key: str | None = None,
                db: Session = Depends(get_db), user: User = Depends(opds_user)):
     """PSE page (0-based). Fetching a page also records reading progress."""
