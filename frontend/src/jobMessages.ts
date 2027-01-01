@@ -259,6 +259,7 @@ export const JOB_MESSAGE_PATTERNS = [
   // a text to the end of the message: after every piece it may hold
   "Left for later, the disk of the library is not there: {list}", // the end of every job that reads files
   "The server ended twice while this scan was at the same place, so it is not started again by itself. Library: {library}. Place: {place}", // scan
+  "The server ended three times in a row while this job was running, so it is not started again by itself. Use Retry in the job history to start it again. Job: {job}", // jobs._recover
   // the last list of a scan's message first: each one runs to the end
   "Not scanned because of an error (see the log): {list}", // scan
   "Left out, because scanning it ended the server twice (see Diagnostics): {list}", // scan

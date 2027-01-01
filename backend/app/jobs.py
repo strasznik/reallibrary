@@ -960,11 +960,16 @@ def enqueue(job_type: str, params: dict | None = None, *, dedupe: bool = True, r
     ``tier_for``); a waiting job it joins (dedupe, MERGE_LISTS) moves up with it. While the first-run
     setup is pending (``setup_state``) nothing is queued (None): no scan, no network, no AI before the wizard ends."""
     from . import setup_state
+    from .services import job_kills
 
     if setup_state.pending():
         log.debug("Setup not finished: job %s not queued", job_type)
         return None
     params = params or {}
+    if not by_owner and retry_of is None and job_kills.resting(job_type, params):
+        log.warning("Job %s not queued: it ended the server %d times in a row; it waits for a retry by hand or a day",
+                    job_type, job_kills.KILLS)
+        return None
     encoded = json.dumps(params, sort_keys=True)
     created = raised = False
     tier = tier_for(job_type, by_owner)
@@ -1209,7 +1214,7 @@ def _run_claimed_files(job_id: int, job_type: str, params, tier: int, ctx: "JobC
             DUMP_LOCK.release()
         iostats.reset_source(source)
         state = _live.pop(job_id, {})
-        from .services import job_eta
+        from .services import job_eta, job_kills
 
         job_eta.forget(job_id)
         if stepped_aside is not None:
@@ -1226,6 +1231,7 @@ def _run_claimed_files(job_id: int, job_type: str, params, tier: int, ctx: "JobC
         _unfinished[job_id] = final  # kept for the lane's retry until it is written (_settle_orphan)
         _write_final(job_id, final, only_running=stepped_aside is not None)
         _unfinished.pop(job_id, None)
+        job_kills.ended(job_type, params)
         with _stop_lock:
             _stop_requests.discard(job_id)
     if stepped_aside is not None and _still_queued(job_id):
@@ -2001,6 +2007,8 @@ FILES_EXCLUSIVE = (FILE_CHANGING - FAST_LANE) | FAST_FILE_JOBS
 
 SCAN_KILLS = ("The server ended twice while this scan was at the same place, so it is not started again by itself. "
               "Library: {library}. Place: {at}")
+JOB_KILLS = ("The server ended three times in a row while this job was running, so it is not started again by itself. "
+             "Use Retry in the job history to start it again. Job: {job}")
 
 
 def _recover() -> None:
@@ -2010,11 +2018,12 @@ def _recover() -> None:
     here instead (``organizer.finish_left``), one caught between the move and the database went back to the Dump in
     ``main.bootstrap``. Items whose job had not started yet stay hidden, their job runs as queued. A burst of accepts
     whose follow-up was still waiting for its quiet period gets it now."""
-    from .services import scan_place
+    from .services import job_kills, scan_place
 
     resume: list[tuple[str, dict, int, int, bool]] = []
     rewrites: list[list[int] | None] = []  # interrupted archive rewrites: their working files are cleaned up
     with session_scope() as db:
+        job_kills.load(db)
         for job in db.scalars(select(Job).where(Job.status.in_(["running", "queued"])).order_by(Job.id)):
             if job.status == "running" and job.message == STOP_REQUESTED:  # 0.90: the user's "Stop": never resumed
                 job.status, job.message, job.finished_at = STOPPED, STOPPED_BY_OWNER, utcnow()
@@ -2024,6 +2033,12 @@ def _recover() -> None:
                 job.status, job.finished_at = "failed", utcnow()
                 job.message = SCAN_KILLS.format(library=place["library"], at=place["at"] or place["library"])
                 log.error("%s", job.message)
+                continue
+            if job.status == "running" and job.type in AUTO_RESUME and job.type not in ("scan", "scan_paths") \
+                    and job_kills.counted(db, job.type, json.loads(job.params_json or "{}")):
+                job.status, job.finished_at = "failed", utcnow()
+                job.message = JOB_KILLS.format(job=JOB_LABELS.get(job.type, job.type))
+                log.error("Job %s (%s): %s", job.id, job.type, job.message)
                 continue
             if job.status == "running":
                 if job.type in ("write_comicinfo", "convert_cbz"):
@@ -2111,9 +2126,10 @@ def stop() -> None:
 def _stop_lanes(timeout: float) -> list[str]:
     """Sets the stop event and joins the job threads for at most ``timeout`` seconds in all. Returns the names of
     the threads still running then (daemon threads: they end with the process)."""
-    from .services import scan_place
+    from .services import job_kills, scan_place
 
     _stop.set()
+    job_kills.stopping()
     scan_place.clear()  # an orderly stop: whatever the scan was reading did not end the server
     running = {lane: job_id for lane, job_id in _running.items()}
     if running:

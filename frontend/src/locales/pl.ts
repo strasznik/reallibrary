@@ -4388,6 +4388,8 @@ export const pl: Record<string, string> = {
   "Left for later, the disk of the library is not there: {list}": "Zostawione na później, nie ma dysku biblioteki: {list}",
   "The server ended twice while this scan was at the same place, so it is not started again by itself. Library: {library}. Place: {place}":
     "Serwer dwa razy przestał działać, gdy to skanowanie było w tym samym miejscu, więc nie zacznie się ponownie samo. Biblioteka: {library}. Miejsce: {place}",
+  "The server ended three times in a row while this job was running, so it is not started again by itself. Use Retry in the job history to start it again. Job: {job}":
+    "Serwer trzy razy z rzędu przestał działać podczas tego zadania, więc nie zacznie się ono ponownie samo. Aby uruchomić je jeszcze raz, użyj „Ponów” w historii zadań. Zadanie: {job}",
   "Not scanned because of an error (see the log): {list}": "Nieprzeskanowane z powodu błędu (zobacz log): {list}",
   "Left out, because scanning it ended the server twice (see Diagnostics): {list}": "Pominięte, bo ich skanowanie dwa razy zatrzymało serwer (zobacz Diagnostykę): {list}",
   "Skipped (the disk is not there or the folder is empty): {list}": "Pominięte (brak dysku albo pusty folder): {list}",

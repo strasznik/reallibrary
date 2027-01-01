@@ -67,7 +67,9 @@ while the handler's session holds a write transaction.
   files; keep handlers idempotent. Only types that are harmless to run
   again belong in `jobs.AUTO_RESUME` (side-effect-free, or skipping what is written already, as `corrections_apply`);
   `jobs.FILE_CHANGING` lists the ones that move, delete or rewrite files (a test keeps them apart). A job of a few
-  long steps calls `ctx.keep_rest(rest)` before each: killed, it starts again with these. A step of minutes or hours
+  long steps calls `ctx.keep_rest(rest)` before each: killed, it starts again with these. A job of `AUTO_RESUME` that was
+  running at three ends of the process in a row is failed instead, and the app's own request for the same job rests for
+  a day (`services/job_kills.py`); an orderly stop, a shorter rest and any end of the job start the count anew. A step of minutes or hours
   (ffmpeg, a request to Whisper) asks `jobs.ending(ctx)` while it runs - the user's Stop, a stop of the app or
   maintenance - and is cut off then with `jobs.cut_off(ctx, rest)`: stopped for good only by the user, else back in the
   queue with that item first. Waiting jobs merge their lists (`MERGE_LISTS`).

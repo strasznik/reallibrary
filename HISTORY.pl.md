@@ -29,6 +29,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Porządki na dysku zostawiają puste ukryte foldery, np. „.stfolder” Syncthinga: bez niego Syncthing przerywa synchronizację folderu.
 - Pliki o bardzo długiej nazwie (236 bajtów i więcej) też dostają obok siebie plik z metadanymi, jak każdy inny plik.
 - Zamiana plików CBR, CB7 i CBT na CBZ zachowuje każdą stronę także wtedy, gdy nazwy dwóch stron różnią się tylko wielkością liter, a dysk ich nie rozróżnia.
+- Zadanie w tle, które zatrzymuje serwer (na przykład zajmując całą pamięć), nie zaczyna się już w kółko od nowa: po trzecim razie z rzędu ma stan nieudane, jest opisane w historii zadań i czeka na „Ponów”.
 
 ## 1.20 (2026-12-28)
 
