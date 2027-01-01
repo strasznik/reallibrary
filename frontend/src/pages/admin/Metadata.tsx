@@ -144,16 +144,21 @@ function providerState(p: AiProviderEntry, s: Settings): { text: string; warn?: 
 function AiProvidersSection({ s, save }: { s: Settings; save: SaveSettings }) {
   const qc = useQueryClient();
   useChatGPTCallbackLink();
-  const { hash } = useLocation();
+  const { hash, key: visit } = useLocation();
   const { providers, update, move, add: addProvider, remove } = useAiProviders(s, save);
   const [kind, setKind] = useState<AiKind>("local");
   const [editing, setEditing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<AiProviderEntry | null>(null);
   const hasChatGPT = providers.some((p) => p.kind === "chatgpt");
+  const openedFor = useRef<string | null>(null);
   useEffect(() => {
-    // #ai (the ChatGPT sign-in notice): the ChatGPT card opens
-    if (hash === "#ai") setEditing((cur) => cur ?? providers.find((p) => p.kind === "chatgpt")?.id ?? null);
-  }, [hash, providers]);
+    // #ai (the ChatGPT sign-in notice): the ChatGPT card opens, once for each click on it. The providers are read again
+    // all the time, and a card closed since stays closed
+    const card = hash === "#ai" && openedFor.current !== visit && providers.find((p) => p.kind === "chatgpt");
+    if (!card) return;
+    openedFor.current = visit;
+    setEditing((cur) => cur ?? card.id);
+  }, [hash, visit, providers]);
   const add = async () => {
     const before = new Set(providers.map((p) => p.id));
     if (!(await addProvider({ kind, label: t(AI_KIND_NAMES[kind]) }))) return;
