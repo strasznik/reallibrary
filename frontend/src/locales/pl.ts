@@ -5678,6 +5678,7 @@ export const pl: Record<string, string> = {
   "Join it to “{name}”": "Dołącz do „{name}”",
   "Keep separate": "Zostaw osobno",
   "Joined in the last 30 days ({n})": "Dołączone w ostatnich 30 dniach ({n})",
+  "Series that belong to another magazine": "Serie, które należą do innego magazynu",
   "{n} series belongs to another magazine": "{n} seria należy do innego magazynu",
   "{n} series belong to another magazine": "{n} seria należy do innego magazynu|{n} serie należą do innego magazynu|{n} serii należy do innego magazynu",
   "By their names these are specials or issues of a magazine you already have. Check what each file becomes, then join them. Every join can be undone; files stay where they are until you tidy up the folders.": "Z nazw wynika, że to wydania specjalne albo numery magazynu, który już masz. Sprawdź, czym stanie się każdy plik, i dołącz je. Każde dołączenie można cofnąć; pliki zostają na miejscu, dopóki nie uporządkujesz folderów.",

@@ -19,6 +19,10 @@ for (const type of ["scan", "scan_paths", "library_move"]) {
     "dump-audiobooks", "dump-videos", "dump-podcasts"]) assert.ok(keys.has(k), `${type}: ${k}`);
 }
 assert.ok(!queriesFor(["metadata"]).has("audiobooks"));
+// what is worked out from the library when it is opened: an open reading order, the magazines to join
+for (const type of ["scan", "scan_paths", "metadata", "dump_apply", "trash_comics"]) {
+  for (const k of ["reading-order", "reading-order-offer", "magazines-to-join"]) assert.ok(queriesFor([type]).has(k), `${type}: ${k}`);
+}
 // an unknown job type (or restore) refreshes everything, as before 0.36
 assert.equal(queriesFor(["restore"]), null);
 assert.equal(queriesFor(["scan", "no_such_job"]), null);

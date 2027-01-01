@@ -20,6 +20,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Wyszukiwanie na stronie głównej po jednej lub dwóch literach w dużej bibliotece nie rysuje już od razu wszystkich pasujących serii: pierwsze pojawiają się od razu, kolejne w miarę przewijania. Liczba na przycisku „Serie” nadal obejmuje wszystkie.
 - Duplikaty: „Zaznacz mniejsze pliki” nie zaznacza już w grupach dwóch serii plików, które i tak nie zostałyby usunięte (inny język, nieznany język), więc podana liczba plików się zgadza, a przy takim pliku widać, dlaczego zostaje.
 - Panel administratora → Metadane i AI: zamknięta karta ChatGPT nie otwiera się już sama.
+- Otwarta kolejność czytania i lista magazynów do połączenia w bibliotece Magazyny odświeżają się same po skanie i innych zadaniach, które zmieniają bibliotekę, a gdy listy magazynów do połączenia nie da się odczytać, strona o tym mówi.
 
 ## 1.20 (2026-12-28)
 

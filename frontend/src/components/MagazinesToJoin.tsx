@@ -9,6 +9,7 @@ import { api, type JoinedFile, type MagazineToJoin } from "../api";
 import { t, tn } from "../i18n";
 import { issueFacts } from "../magazine";
 import FoldedList from "./FoldedList";
+import { LoadError } from "./LoadError";
 import SelectAll from "./SelectAll";
 import { useRun } from "./Toast";
 
@@ -26,11 +27,19 @@ export default function MagazinesToJoin({ libraryId }: { libraryId: number }) {
   const run = useRun();
   const qc = useQueryClient();
   const key = ["magazines-to-join", libraryId];
-  const { data } = useQuery({ queryKey: key, queryFn: () => api.get<{ items: MagazineToJoin[]; joined: { merge_id: number; source: string; target: string }[] }>(`/libraries/${libraryId}/magazines-to-join`) });
+  const { data, error, refetch, isFetching } = useQuery({ queryKey: key, queryFn: () => api.get<{ items: MagazineToJoin[]; joined: { merge_id: number; source: string; target: string }[] }>(`/libraries/${libraryId}/magazines-to-join`) });
   const [off, setOff] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const rows = data?.items ?? [];
   const done = data?.joined ?? [];
+  if (error && !data) {
+    return (
+      <section className="panel magazines-to-join">
+        <div className="panel-title">{t("Series that belong to another magazine")}</div>
+        <LoadError error={error} onRetry={refetch} busy={isFetching} />
+      </section>
+    );
+  }
   if (!rows.length && !done.length) return null;
   const picked = rows.filter((r) => !off.has(r.id));
 
