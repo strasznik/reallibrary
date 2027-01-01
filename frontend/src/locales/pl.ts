@@ -4712,6 +4712,8 @@ export const pl: Record<string, string> = {
   "Whisper's answer is not JSON": "Odpowiedź Whispera nie jest w formacie JSON",
   "ffmpeg took too long to read the audio": "ffmpeg zbyt długo czytał dźwięk",
   "ffmpeg could not read the audio": "ffmpeg nie odczytał dźwięku",
+  "Stopped before the pictures could be stored: press “Store the pictures” again":
+    "Zatrzymano, zanim obrazki zostały zapisane: naciśnij „Zachowaj obrazki” jeszcze raz",
   "Stopped before the subtitles could be written": "Zatrzymano, zanim napisy zostały zapisane",
   "This course has no subtitles": "Ten kurs nie ma napisów",
   "The subtitle files of this course are too big for one ZIP": "Pliki napisów tego kursu są za duże na jeden ZIP",

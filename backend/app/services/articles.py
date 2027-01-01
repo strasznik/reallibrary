@@ -33,7 +33,8 @@ import shutil
 import time
 import urllib.parse
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -110,6 +111,7 @@ NO_LIBRARY = "There is no Articles library: an administrator adds one in Admin �
 FETCH_OFF = "Fetching pages is switched off (Admin → Libraries → Articles and YouTube)"
 NOT_YOURS = "Only an administrator or the person who saved it can do this"
 GONE = "The article is not on disk now (missing or in the trash)"
+NOT_STORED = "Stopped before the pictures could be stored: press “Store the pictures” again"
 PAGE_NOT_KEPT = "The page your browser sent is no longer kept here: open it in the browser and save it again"
 
 
@@ -1210,10 +1212,36 @@ def save_page(db: Session, library: Library, url: str, *, html: str | None = Non
             fetcher.close()
 
 
-def store_pictures(db: Session, a: Article, *, fetcher=None) -> tuple[int, int]:
+@contextmanager
+def _files_held(ctx=None) -> Iterator[None]:
+    """FILES_LOCK and DUMP_LOCK for a short write: nobody moves the article meanwhile. No write may be open. A job that
+    is stopped while another one moves files does not write (ValueError; JobStopped for the user's Stop)."""
+    from .. import jobs, locks
+
+    while not locks.FILES_LOCK.acquire(timeout=1.0):
+        jobs.check_stop(ctx)
+        if jobs.ending(ctx):
+            raise ValueError(NOT_STORED)
+    try:
+        with locks.background_hold():
+            yield
+    finally:
+        locks.FILES_LOCK.release()
+
+
+def _with_pictures(data: bytes, pictures: ah.Pictures, resolve: ah.Resolver) -> tuple[bytes, int]:
+    """The article's text with its web pictures stored, and how many are still links."""
+    text = data.decode("utf-8", errors="replace")
+    body = ah.split_front_matter(text)[1]
+    html, remote = ah.localize(ah.markdown_html(body), pictures, resolve, stored=True)
+    return (text[: len(text) - len(body)] + ah.to_markdown(ah.sanitize(html))).encode("utf-8"), remote
+
+
+def store_pictures(db: Session, a: Article, *, fetcher=None, ctx=None) -> tuple[int, int]:
     """"Store the pictures": the pictures the text still links by a web address are fetched now and stored in the
     article (the text then points at them). Returns (stored, left as links). Raises ValueError when fetching is off,
-    FileNotFoundError when the article is gone, also when it went to the trash while the pictures were fetched."""
+    FileNotFoundError when the article is gone, also when it went to the trash while the pictures were fetched. A text
+    another program saved meanwhile stays: the fetched pictures go into that one, nothing more is fetched for it."""
     from .. import jobs
     from . import net_fetch
     from .atomic import write_bytes
@@ -1224,34 +1252,37 @@ def store_pictures(db: Session, a: Article, *, fetcher=None) -> tuple[int, int]:
     if a.trashed or a.missing or not folder.is_dir():
         raise FileNotFoundError(GONE)
     data = (folder / MD_NAME).read_bytes()
-    text = data.decode("utf-8", errors="replace")
-    head = text[: len(text) - len(ah.split_front_matter(text)[1])]
-    body = ah.split_front_matter(text)[1]
     rec = read_record(folder) or {}
     pictures = ah.Pictures(folder / IMAGES)
     pictures.load(rec.get("images") if isinstance(rec.get("images"), dict) else {})
     before = len(pictures.names)
+    fetched: dict[str, tuple[str, bytes]] = {}
     own = fetcher is None
     if own:
         fetcher = net_fetch.Fetcher(deadline=time.monotonic() + SAVE_SECONDS)
     try:
         _expect(folder / IMAGES, folder / MD_NAME, folder / JSON_NAME)
-        html, remote = ah.localize(ah.markdown_html(body), pictures, _web_resolver(fetcher, {}, a.url), stored=True)
+        text, remote = _with_pictures(data, pictures, _web_resolver(fetcher, fetched, a.url))
     finally:
         if own:
             fetcher.close()
-    # a name the user gave it meanwhile goes into article.json below, not the one read before the pictures came
-    if not jobs._fresh(db, a) or a.trashed or a.missing or Path(a.path) != folder:
-        raise FileNotFoundError(GONE)
-    stored = len(pictures.names) - before
-    if stored:
-        write_bytes(folder / MD_NAME, (head + ah.to_markdown(ah.sanitize(html))).encode("utf-8"))
-    a.images_skipped = pictures.skipped
-    rec_new = record_of(a, images=dict(pictures.sources), remote=remote)
-    write_record(folder, rec_new)
-    apply_record(a, rec_new, folder)
-    a.updated_at = utcnow()
     db.commit()
+    with _files_held(ctx):
+        # a name the user gave it meanwhile goes into article.json below, not the one read before the pictures came
+        if not jobs._fresh(db, a) or a.trashed or a.missing or Path(a.path) != folder or not (folder / MD_NAME).is_file():
+            raise FileNotFoundError(GONE)
+        while (now := (folder / MD_NAME).read_bytes()) != data:
+            data, pictures.skipped = now, 0
+            text, remote = _with_pictures(data, pictures, lambda src: fetched.get(src, (None, None))[1])
+        stored = len(pictures.names) - before
+        if stored:
+            write_bytes(folder / MD_NAME, text)
+        a.images_skipped = pictures.skipped
+        rec_new = record_of(a, images=dict(pictures.sources), remote=remote)
+        write_record(folder, rec_new)
+        apply_record(a, rec_new, folder)
+        a.updated_at = utcnow()
+        db.commit()
     return stored, remote
 
 
@@ -1268,7 +1299,7 @@ def run_fetch(db: Session, ctx, params: dict) -> str:
             raise ValueError(NOT_FOUND)
         ctx.update(total=1, progress=0, message=a.title)
         try:
-            stored, left = store_pictures(db, a)
+            stored, left = store_pictures(db, a, ctx=ctx)
         except (net_fetch.Refused, net_fetch.FetchError, ValueError, OSError) as exc:
             log.warning("Article %s: pictures not stored: %s", a.id, exc)
             raise

@@ -4,6 +4,7 @@ commit). Every fake answer below saves an edit through a session of its own firs
 outside server is asked. Made-up names."""
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -221,3 +222,70 @@ def test_an_article_renamed_while_its_pictures_are_fetched_keeps_the_name(lib): 
     with session_scope() as db:
         a = db.get(Article, aid)
         assert a.title == "My own name" and a.image_count == 1
+
+
+def test_an_article_edited_outside_while_its_pictures_are_fetched_keeps_the_edit(lib, monkeypatch):  # noqa: F811
+    """The text another program saved meanwhile gets the fetched pictures; a web picture it added stays a link. The file
+    lock is free during the fetch and held for the write."""
+    import os
+    import time
+
+    from app import locks
+    from app.services import atomic
+    from tests.test_articles import _import_inbox
+
+    note = lib / "Inbox" / "Pier.md"
+    note.write_text("# Pier\n\nText. ![x](https://img.example.com/a.png)\n", encoding="utf-8")
+    os.utime(note, (time.time() - 3600,) * 2)
+    asked, held = [], []
+
+    class Editing(Site):
+        def __call__(self, request):
+            held.append(locks.FILES_LOCK._is_owned())  # noqa: SLF001
+            asked.append(request.url.path)
+            text = (folder / articles.MD_NAME).read_text(encoding="utf-8")
+            (folder / articles.MD_NAME).write_text(
+                text.replace("Text.", "Text I wrote outside.") + "\n![y](https://img.example.com/b.png)\n", encoding="utf-8")
+            return super().__call__(request)
+
+    write = atomic.write_bytes
+
+    def writing(path, data, *args, **more):
+        if path.name == articles.MD_NAME:
+            held.append(locks.FILES_LOCK._is_owned())  # noqa: SLF001
+        return write(path, data, *args, **more)
+
+    with session_scope() as db:
+        _import_inbox(db)
+        a = db.scalar(select(Article).where(Article.title == "Pier"))
+        folder = Path(a.path)
+        monkeypatch.setattr(atomic, "write_bytes", writing)
+        picture = (200, {"content-type": "image/png"}, png((3, 78, 3)))
+        with Editing({("img.example.com", "/a.png"): picture, ("img.example.com", "/b.png"): picture}).fetcher() as f:
+            assert articles.store_pictures(db, a, fetcher=f) == (1, 1)
+        body = articles.body_of(a)
+        assert "Text I wrote outside." in body and "](images/001.png)" in body and "](https://img.example.com/b.png)" in body
+        assert a.remote_images == 1 and a.image_count == 1 and a.stamp == articles.folder_stamp(folder)
+    assert asked == ["/a.png"] and held == [False, True]
+
+    # a job that is stopped while another one moves the files writes nothing
+    before = (folder / articles.MD_NAME).read_bytes()
+    monkeypatch.setattr(jobs, "ending", lambda ctx: True)
+    busy, done = threading.Event(), threading.Event()
+
+    def hold():
+        with locks.FILES_LOCK:
+            busy.set()
+            done.wait(30)
+
+    other = threading.Thread(target=hold)
+    other.start()
+    busy.wait(5)
+    try:
+        with session_scope() as db, Site({("img.example.com", "/b.png"): picture}).fetcher() as f, \
+                pytest.raises(ValueError, match="Stopped before"):
+            articles.store_pictures(db, db.scalar(select(Article).where(Article.title == "Pier")), fetcher=f)
+    finally:
+        done.set()
+        other.join()
+    assert (folder / articles.MD_NAME).read_bytes() == before
