@@ -73,7 +73,8 @@ def test_letters_in_two_pieces():
 
 def test_long_names_take_no_time():
     started = time.monotonic()
-    for part in ("Vol. 1 - ", "c001-", "第1", "3-in-1 ", "[2004", "(v1 ", "T05 ", "S1 ", "you_", "a-", "0" * 9, "卷", "ch. 1a"):
+    for part in ("Vol. 1 - ", "c001-", "第1", "3-in-1 ", "[2004", "(v1 ", "T05 ", "S1 ", "you_", "a-", "0" * 9, "卷", "ch. 1a",
+                 "nr 1 ", "Issue #", "1 - ", "the last "):
         parse_filename(part * (4000 // len(part)) + ".cbz")
     assert time.monotonic() - started < 5
 
@@ -87,3 +88,9 @@ def test_every_word_of_the_data_file_is_read():
             found = ParsedName()
             text = volume_words.canonical(f"Silver Fox - {word} {tail}", found)
             assert f"{mark} {tail[0]}" in " ".join(text.split()), (kind, word, text)
+
+
+@pytest.mark.parametrize("name", ["Silver Fox Diary nr 12.cbz", "Silver Fox Diary Issue 12.cbz", "Srebrny Lis zeszyt 12.cbz"])
+def test_a_library_file_keeps_the_issue_word_in_its_series(name):
+    p = parse_filename(name, new_forms=False)
+    assert (p.series, p.number) == (name[:-len(" 12.cbz")], "12")

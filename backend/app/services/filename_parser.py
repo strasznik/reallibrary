@@ -295,7 +295,7 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
     if new_forms:
         if out.year is None and brackets.year and _plausible_year(brackets.year):
             out.year, out.month = brackets.year, out.month or brackets.month
-        text = volume_words.canonical(text, out)
+        text = volume_words.issue_word(volume_words.canonical(text, out))
     # brackets read: an "Annual" inside them is a note ("#04a (Example Annual #01)", a reprint), not the format
     annual_word = bool(_ANNUAL_WORD.search(text))
 
@@ -336,6 +336,8 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
         out.number = normalize_number(hash_m.group(1))
         out.number_kind = "issue"
         rest = series_part[hash_m.end():]
+        if new_forms and out.year is None and _YEAR_RE.fullmatch(rest.strip()):
+            out.year = _plausible_year(rest.strip())  # "Example nr 12 2019", "Example #12 2019"
         series_part = series_part[: hash_m.start()]
         number_found = True
         if vol_m and vol_m.start() < hash_m.start():

@@ -40,6 +40,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Tam, gdzie rejestracja jest otwarta, z jednego adresu można założyć kilka kont z rzędu, a potem trzeba czekać coraz dłużej między próbami.
 - Dopóki kreator pierwszego uruchomienia nie jest ukończony, ścieżki folderów serwera dostaje tylko zalogowany administrator, a nie każdy, kto otworzy adres; kreator wypełnia je zaraz po utworzeniu konta.
 - Adres, którego nie może mieć żaden plik (`/%00` albo bardzo długi), otwiera stronę aplikacji jak każdy inny nieznany adres, zamiast błędu 500.
+- Nazwy plików ze słowem „nr”, „numer”, „zeszyt”, „Issue” lub „Iss.” przed numerem („Example nr 12”, „Example Nr.12”, „Example - zeszyt 3”, „Example Issue #4”) są czytane jako ten numer serii „Example”; słowo nie wchodzi już do nazwy serii. „No.” zostaje, bo występuje w tytułach, a pliki będące już w bibliotece zachowują swoje nazwy.
 
 ## 1.20 (2026-12-28)
 

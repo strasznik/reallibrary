@@ -195,6 +195,41 @@ def canonical(text: str, out: "ParsedName") -> str:
     return text
 
 
+# "Example nr 12", "Example - zeszyt 3", "Example Issue #4". "No." is not one of them: "Monster No. 8" is a title. The
+# number ends the name, or a dash or a year follows: "Agent Nr 7 001" and "Agent Nr 7 - 001" are numbered 1.
+_ISSUE_WORD = re.compile(r"(?<![\w-])(?:nr|numer|zeszyt|issue|iss)(?![\w-])\.?\s*(?:(?P<hash>#)|(?P<n>\d{1,4}(?:\.\d{1,2})?[a-z]?)"
+                         r"(?=\s*(?:$|[-–—:,]\s+(?!\d)|\s(?P<year>(?:19|20)\d\d)\s*$)))", re.I)
+# What stands before the word when it belongs to the title: "The Last Issue 3", "Holiday Issue 2", "Czarny zeszyt 1"
+_TITLE_BEFORE = re.compile(
+    r"(?<!\w)(?:the|an?|my|our|this|that|one|first|last|final|next|new|old|big|special|double|preview|collector'?s|anniversary|"
+    r"birthday|christmas|halloween|holiday|valentine'?s?|swimsuit|spring|summer|autumn|fall|winter|"
+    r"ten|mój|nasz|pierwszy|ostatni|nowy|stary|specjalny|świąteczny|czarny|biały|czerwony|niebieski|zielony|żółty|szary|"
+    r"szkolny|tajny)\s*$", re.I)
+_SEGMENT_NUMBER = re.compile(r"(?<![\w#])(?!(?:19|20)\d\d\b)\d{1,4}(?:\.\d+)?[a-z]?\s*(?:$|[-–—:,]\s)", re.I)
+
+
+def _numbered_before(head: str) -> bool:
+    """A part of the name before this place ends in a number of its own: "Example 003 - ...", "Hangar 77 ..."."""
+    return bool(_SEGMENT_NUMBER.search(head))
+
+
+def issue_word(text: str) -> str:
+    """The name with the issue number after a word for "issue" written as "#12" ("Example nr 12" -> "Example #12"). A name
+    where the word may be a part of the title stays as it is."""
+    m = _ISSUE_WORD.search(text)
+    if not m or ("#" in text) != bool(m.group("hash")) or not _named_before(text, m.start()):
+        return text
+    head = text[:m.start()]
+    if _TITLE_BEFORE.search(head) or re.search(r"(?<!\w)Ch\. \d", head) \
+            or _numbered_before(re.sub(r"(?<!\w)Vol\. \d+(?:\.\d+)?\s*$", "", head.rstrip(" -–—:,"))):
+        return text
+    if m.group("hash"):
+        return f"{head} {text[m.end() - 1:]}"
+    if re.fullmatch(r"(?:19|20)\d\d", m.group("n")):
+        return text  # "Example Issue 1984": a year or a number
+    return f"{head} #{m.group('n')} {text[m.end():]}"
+
+
 _ONLY_NUMBER = re.compile(rf"(?:(?:v|vol(?:ume)?|ch|chapter|issue|no)\b\.?|v(?=\d)|#)?\s*({_NUM})", re.I)
 
 
