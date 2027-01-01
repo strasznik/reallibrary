@@ -107,18 +107,20 @@ def test_delete_of_one_that_is_gone_removes_it(shelf, scanned):
     assert shelf.listed() == {"Lamp Oil": ids["Lamp Oil"]}
 
 
-@pytest.mark.parametrize("empty_mount", [True, False])
-def test_delete_is_refused_while_the_disk_is_away(shelf, empty_mount):
+@pytest.mark.parametrize("mount_point", ["empty", "with a file in it", None])
+def test_delete_is_refused_while_the_disk_is_away(shelf, mount_point):
     ids = shelf.listed()
     away = shelf.root.rename(shelf.root.with_name("unplugged"))
-    if empty_mount:
+    if mount_point:
         shelf.root.mkdir()
+    if mount_point == "with a file in it":
+        (shelf.root / "not mounted.txt").write_text("The disk goes here.")
     try:
         r = shelf.delete(ids["Tide Clocks"])
         assert r.status_code == 404 and "not on disk now" in r.json()["detail"]
     finally:
-        if empty_mount:
-            shelf.root.rmdir()
+        if mount_point:
+            shutil.rmtree(shelf.root)
         away.rename(shelf.root)
     shelf.scan()
     assert shelf.listed() == ids

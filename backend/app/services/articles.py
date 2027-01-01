@@ -878,9 +878,9 @@ def _files_of(folder: Path) -> list[str]:
 
 def forget(db: Session, a: Article) -> None:
     """An article whose folder is no longer on disk (deleted outside the app) is simply removed. Refused while its
-    library is not there either: then the disk is away, and the article with its read states comes back with it.
-    Commits."""
-    if not out_of_sight.really_gone(Path(a.path), Path(a.library.path)):
+    library is not there either: then the disk is away (its mount point may hold something else), and the article with
+    its read states comes back with it. Commits."""
+    if not out_of_sight.really_gone(Path(a.path), Path(a.library.path)) or library_disk.away(db, a.library):
         raise FileNotFoundError(GONE)
     audit.record("forget", None, a.title, a.path, None, article=a.id)
     db.delete(a)

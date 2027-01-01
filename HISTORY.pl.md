@@ -12,6 +12,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Kolejność czytania według pierwszej publikacji: dwie zmiany zrobione w tej samej chwili, w dwóch kartach lub przez dwie osoby, zostają obie, a zmiana w chwili blokowania kolejności jest odrzucana.
 - Poprawki: cofnięcie przywraca też oznaczenie „(domysł)” przy tytule lub autorze i koniec zakresu numerów („1-10” nie zostaje już jako „1”). Dotyczy poprawek zrobionych od teraz.
 - Artykuły: „Zachowaj obrazki” nie nadpisuje już zmiany zrobionej w artykule w innym programie w czasie pobierania obrazków.
+- Biblioteka, której dysk nie jest podłączony, a w jej folderze leży jakiś inny plik: usunięcie brakującego artykułu lub filmu z YouTube jest tam odrzucane, więc wpis i stan przeczytania nie przepadają, a kopia audiobooka, kursu wideo lub podcastu w Dumpie nie przejmuje już wpisu oryginału.
 
 ## 1.20 (2026-12-28)
 

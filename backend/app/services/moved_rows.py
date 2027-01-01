@@ -16,15 +16,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Library
+from . import library_disk
 from .out_of_sight import really_gone
 
 File = tuple[str, int, int]  # path from the item's folder, size, date
 
 
-def may_go(row, library: Library) -> bool:
+def may_go(db: Session, row, library: Library) -> bool:
     """The row may go to a place found in ``library``. A Dump scan takes a row out of another library only when its files
-    are gone from there: while that library's disk is away, the same files in the Dump are a copy."""
-    return not library.is_dump or row.library.is_dump or really_gone(Path(row.path), Path(row.library.path))
+    are gone from there: while that library's disk is away (its mount point may hold something else), the same files in
+    the Dump are a copy."""
+    return not library.is_dump or row.library.is_dump \
+        or (really_gone(Path(row.path), Path(row.library.path)) and not library_disk.away(db, row.library))
 
 
 def same_item(row: Collection[File], place: Collection[File], shared: int) -> bool:
@@ -64,11 +67,11 @@ def rows_at(db: Session, model, library: Library, found: Iterable, look: Callabl
                                         .order_by(model.id))}
     out: dict[str, object] = {}
     for path, (stamp, _files) in places.items():
-        row = next((r for r in lost.values() if stamp and r.stamp == stamp and may_go(r, library)), None)
+        row = next((r for r in lost.values() if stamp and r.stamp == stamp and may_go(db, r, library)), None)
         if row is not None:
             out[path] = lost.pop(row.id)
     rest = {path: files for path, (_stamp, files) in places.items() if path not in out and files}
     if rest and lost:
         out.update({path: lost[row_id] for path, row_id in by_files(
-            rest, files_of(db, lost), lambda row_id: may_go(lost[row_id], library)).items()})
+            rest, files_of(db, lost), lambda row_id: may_go(db, lost[row_id], library)).items()})
     return out

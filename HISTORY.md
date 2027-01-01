@@ -14,6 +14,7 @@ the 0.x versions below are the history before it.
 - Reading order by first publication: two changes made at the same moment, in two tabs or by two people, are both kept, and a change made while the order is being locked is refused.
 - Corrections: undoing one also brings back the mark "(a guess)" of a title or an author and the end of a range of numbers ("1-10" no longer stays "1"). This holds for corrections made from now on.
 - Articles: "Store the pictures" no longer writes over a change you made to the article in another program while the pictures were being fetched.
+- A library whose disk is not connected while its folder holds some other file: deleting a missing article or YouTube video is refused there, so its entry and its read state are not lost, and a copy of an audiobook, a video course or a podcast in the Dump no longer takes the entry of the original.
 
 ## 1.20 (2026-12-28)
 
