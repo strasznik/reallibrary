@@ -40,6 +40,7 @@ the 0.x versions below are the history before it.
 - The API documentation page for administrators (`/api/docs`) loads one fixed version of Swagger UI whose files must match a known hash, has a content security policy of its own and no longer asks another site for its icon.
 - Changing your password: after five wrong current passwords in a browser left signed in, the next tries wait longer and longer, as at the sign-in. Your other devices and the sign-in itself do not wait because of it.
 - Where registration is open, one address can make a few accounts in a row and then waits longer and longer between two tries.
+- Until the setup wizard is finished, the server's folder paths are told only to the signed-in administrator, not to anybody who opens the address; the wizard fills them in right after the account is made.
 
 ## 1.20 (2026-12-28)
 

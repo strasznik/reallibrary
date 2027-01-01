@@ -10,6 +10,8 @@ export type ApiKind = "openai" | "anthropic" | "openrouter" | "foundry" | "chatg
 
 export interface Draft {
   screen: string;
+  /** the server's folders and defaults are in it: it tells them only to the administrator, after the account question */
+  prefilled: boolean;
   lang: "en" | "pl";
   palette: string;
   allowRegistration: boolean;
@@ -189,6 +191,7 @@ export function emptyDraft(prefills?: DraftPrefills): Draft {
   }
   return {
     screen: "welcome",
+    prefilled: !!prefills,
     lang: "en",
     palette: "paper",
     allowRegistration: !!prefills?.allow_registration,
@@ -237,6 +240,15 @@ export function emptyDraft(prefills?: DraftPrefills): Draft {
     watchLater: false,
     watchStyle: WATCH_STYLE_IDS[0],
   };
+}
+
+/** The server's folders and defaults have come: every question after the account starts from them. The answers given
+ *  before it stay. */
+export function withPrefills(d: Draft, prefills: DraftPrefills): Draft {
+  if (d.prefilled) return d;
+  const fresh = emptyDraft(prefills);
+  return { ...fresh, screen: d.screen, lang: d.lang, palette: d.palette,
+           ocrLangs: ocrDefault(d.lang, prefills.ocr_langs, prefills.ocr_available) };
 }
 
 const EMPTY_AI = { kind: "", base_url: "", model: "", api_key: "" };
@@ -441,6 +453,7 @@ export function restoreDraft(saved: unknown, base: Draft, hasUsers: boolean): Dr
     } else if (typeof value === typeof fresh) out[key] = value;
   }
   const d = out as unknown as Draft;
+  if (saved.prefilled === undefined) d.prefilled = true; // an older build: it started with them
   d.kinds = d.kinds.filter((k) => KINDS.includes(k));
   if (!LIBRARY_MODES.includes(d.mode)) d.mode = base.mode;
   if (!WATCH_STYLE_IDS.includes(d.watchStyle)) d.watchStyle = base.watchStyle;
