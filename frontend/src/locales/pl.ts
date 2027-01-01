@@ -1719,6 +1719,8 @@ export const pl: Record<string, string> = {
   "Comics, manga and books saved in this browser open from here, also without a connection. Reading progress made offline is sent to the server when it is back.": "Komiksy, mangi i książki zapisane w tej przeglądarce otwierają się stąd, także bez połączenia. Postęp czytania offline trafi na serwer, gdy znów będzie dostępny.",
   "This browser uses {used} of about {quota} it allows.": "Ta przeglądarka zajmuje {used} z około {quota}, na które pozwala.",
   "{n} item(s) have reading progress waiting to be sent.": "Postęp czytania czeka na wysłanie dla pozycji: {n}.",
+  "Other users of this browser have downloads here too ({n}, {size}). Only they can open or remove them.":
+    "Inni użytkownicy tej przeglądarki też mają tu pobrane pozycje ({n}, {size}). Tylko oni mogą je otworzyć i usunąć.",
   "Nothing downloaded yet. Use “Download to browser” on a comic or a book.": "Nic jeszcze nie pobrano. Użyj „Pobierz do przeglądarki” na stronie komiksu lub książki.",
   "{n} items · {size}": "pozycji: {n} · {size}",
   "No connection to the server — showing what is downloaded to this browser.": "Brak połączenia z serwerem — pokazuję to, co pobrano do tej przeglądarki.",

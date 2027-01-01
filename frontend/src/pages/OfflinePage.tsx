@@ -5,6 +5,7 @@ import { AuthorLinks } from "../components/AuthorLinks";
 import { OfflineAudiobooks } from "../components/Audiobooks";
 import { Empty } from "../components/Cards";
 import { t } from "../i18n";
+import * as audio from "../audioOffline";
 import * as offline from "../offline";
 import type { ComicDetail } from "../api";
 import { bytes, comicTitle, pagesLabel, seriesLabel } from "../util";
@@ -33,11 +34,13 @@ function describe(d: ComicDetail, size: number): { title: string; authors: strin
 export default function OfflinePage() {
   const [items, setItems] = useState<offline.OfflineComic[] | null>(null);
   const [space, setSpace] = useState<{ usage: number; quota: number } | null>(null);
+  const [others, setOthers] = useState<number[]>([]);
   const [covers, setCovers] = useState<Record<number, string>>({});
 
   const load = async () => {
     const list = await offline.list();
     setItems(list.sort((a, b) => b.savedAt.localeCompare(a.savedAt)));
+    setOthers((await Promise.all([offline.ofOthers(), audio.ofOthers()])).flat());
     setSpace(await offline.quota());
   };
   useEffect(() => {
@@ -101,6 +104,11 @@ export default function OfflinePage() {
         </>
       )}
       <OfflineAudiobooks />
+      {others.length > 0 && (
+        <p className="muted small">
+          {t("Other users of this browser have downloads here too ({n}, {size}). Only they can open or remove them.", { n: others.length, size: bytes(others.reduce((a, b) => a + b, 0)) })}
+        </p>
+      )}
     </div>
   );
 }

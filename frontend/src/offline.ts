@@ -10,10 +10,11 @@
 import { api, type ComicDetail, type Progress } from "./api";
 import { browserUser } from "./audioLocal";
 import { BrowserStore, CHUNK, done, pieces } from "./browserStore";
+import { claimed, isMine, withMe, withoutMe, type Owned } from "./copyOwners";
 import { PAGE_DAMAGED } from "./damagedPages";
 import { t } from "./i18n";
 import { newestPlace, type Known } from "./placeKeeper";
-import { answerWithin } from "./patience";
+import { answerWithin, serverGone } from "./patience";
 import * as queue from "./progressQueue";
 import { isEpubBook as epubBook } from "./readerChoice";
 
@@ -23,7 +24,7 @@ export interface PageRef {
   method: 0 | 8;
   type: string;
 }
-export interface OfflineComic {
+export interface OfflineComic extends Owned {
   id: number;
   detail: ComicDetail;
   /** where each page starts in the stored file; empty for an EPUB book (stored whole) */
@@ -47,15 +48,30 @@ export const supported = typeof indexedDB !== "undefined" && typeof ReadableStre
 const browser = new BrowserStore("realcomics-offline", "comics"); // legacy name, kept so existing downloads survive
 const store = (name: "comics" | "chunks", mode?: IDBTransactionMode) => browser.store(name, mode);
 
+const all = async (): Promise<OfflineComic[]> => (supported ? done((await store("comics")).getAll() as IDBRequest<OfflineComic[]>) : []);
+const anyones = async (id: number): Promise<OfflineComic | undefined> =>
+  supported ? done((await store("comics")).get(id) as IDBRequest<OfflineComic | undefined>) : undefined;
+
+/** What this user downloaded to this browser (copyOwners.ts). */
 export async function list(): Promise<OfflineComic[]> {
-  if (!supported) return [];
-  return done((await store("comics")).getAll() as IDBRequest<OfflineComic[]>);
+  return (await all()).filter(isMine);
+}
+/** The sizes of what only other users of this browser downloaded. */
+export async function ofOthers(): Promise<number[]> {
+  return (await all()).filter((c) => !isMine(c)).map((c) => c.size);
 }
 export async function get(id: number): Promise<OfflineComic | undefined> {
-  if (!supported) return undefined;
-  return done((await store("comics")).get(id) as IDBRequest<OfflineComic | undefined>);
+  const copy = await anyones(id);
+  return copy && isMine(copy) ? copy : undefined;
 }
+/** Removes this user's download. The file stays while another user of this browser has it too. */
 export async function remove(id: number): Promise<void> {
+  const copy = await anyones(id);
+  const others = copy && withoutMe(copy);
+  if (!others) return wipe(id);
+  await done((await store("comics", "readwrite")).put(others));
+}
+async function wipe(id: number): Promise<void> {
   await done((await store("comics", "readwrite")).delete(id));
   await done((await store("chunks", "readwrite")).delete(pieces(id)));
   openFiles.delete(id);
@@ -106,13 +122,18 @@ export async function download(detail: ComicDetail, onProgress: (p: DownloadProg
   if (manifest.state === "error") throw new Error(manifest.error);
   void navigator.storage?.persist?.(); // ask the browser not to evict downloads under storage pressure
 
-  await browser.downloading(detail.id, (alive) => fetchInto(detail, manifest, onProgress, alive, signal));
+  const there = await anyones(detail.id).catch(() => undefined);
+  if (there && !isMine(there) && there.detail.file_version === detail.file_version) {
+    await done((await store("comics", "readwrite")).put(withMe(there))); // another user of this browser has it already
+    return;
+  }
+  await browser.downloading(detail.id, (alive) => fetchInto(detail, manifest, onProgress, alive, signal, there));
 }
 
 type Ready = Extract<Manifest, { state: "ready" }>;
 async function fetchInto(detail: ComicDetail, manifest: Ready, onProgress: (p: DownloadProgress) => void,
-                         alive: () => void, signal?: AbortSignal): Promise<void> {
-  await remove(detail.id).catch(() => undefined); // a previous, maybe partial download
+                         alive: () => void, signal?: AbortSignal, before?: Owned): Promise<void> {
+  await wipe(detail.id).catch(() => undefined); // a previous, maybe partial download
   const res = await fetch(`/api/comics/${detail.id}/offline/file?source=${manifest.source}&v=${detail.file_version}`, { credentials: "same-origin", signal });
   if (!res.ok || !res.body) throw new Error(t("Download failed ({status})", { status: res.status }));
   const reader = res.body.getReader();
@@ -154,9 +175,10 @@ async function fetchInto(detail: ComicDetail, manifest: Ready, onProgress: (p: D
     savedAt: new Date().toISOString(),
     cover,
     user: browserUser(),
+    users: before && (withoutMe(before)?.users ?? []),
   };
   // the record is written last: a comic counts as downloaded only once all of it is stored
-  await done((await store("comics", "readwrite")).put(record));
+  await done((await store("comics", "readwrite")).put(withMe(record)));
 }
 
 // --- reading pages out of the stored ZIP ---------------------------------------------------------
@@ -247,7 +269,7 @@ async function keepWithCopy(id: number, progress: Progress | null): Promise<void
   try {
     const s = await store("comics", "readwrite");
     const rec = await done(s.get(id) as IDBRequest<OfflineComic | undefined>);
-    if (rec) await done(s.put({ ...rec, places: { ...rec.places, [user]: progress } }));
+    if (rec) await done(s.put({ ...claimed(rec), places: { ...rec.places, [user]: progress } }));
   } catch {
     /* storage unavailable: the copy opens at the place it was downloaded with */
   }
@@ -292,7 +314,7 @@ export async function comicDetail(id: number): Promise<ComicDetail> {
 
 /** An item's details for its reader: the server's. With a copy in this browser it does not wait for a server that does
  *  not answer: the details stored with the copy, at the newest place this device knows (an answer that comes after all
- *  goes to `late`). */
+ *  goes to `late`). What the server refuses stays closed, with a copy or without. */
 export async function openComic(id: number, late?: (detail: ComicDetail) => void): Promise<ComicDetail> {
   const asked = comicDetail(id).then((detail) => {
     // read further on another device: the copy opens there too when the server is gone
@@ -304,7 +326,8 @@ export async function openComic(id: number, late?: (detail: ComicDetail) => void
   if (!rec) return asked;
   try {
     return await answerWithin(asked, late);
-  } catch {
+  } catch (err) {
+    if (!serverGone(err)) throw err;
     const book = rec.detail.book_files;
     return withNewestPlace({ ...rec.detail, progress: storedPlace(rec),
                              book_files: book && { ...book, read_id: id, place: null } }); // this file, not another one of its book

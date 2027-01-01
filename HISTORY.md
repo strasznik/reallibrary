@@ -36,6 +36,7 @@ the 0.x versions below are the history before it.
 - On the two days a year when the clocks change, the AI usage of "today" and the daily limit of web searches count from midnight, not from an hour before or after it.
 - An infinite number in an answer of the AI is an empty field; before, the item failed with an error.
 - An Anthropic account without credit stops that AI provider, as a rejected key does, instead of putting the comics aside for a month as failed.
+- On a browser shared by several users, downloaded comics, books and audiobooks are listed and opened only for the user who downloaded them, and the stored copy opens only when the server does not answer, never when it refuses the item.
 
 ## 1.20 (2026-12-28)
 

@@ -34,6 +34,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - W dwa dni w roku, gdy zmienia się czas, użycie AI „dzisiaj” i dzienny limit wyszukiwań w sieci liczą się od północy, a nie od godziny przed nią albo po niej.
 - Nieskończona liczba w odpowiedzi AI to puste pole; wcześniej pozycja kończyła się błędem.
 - Konto Anthropic bez środków wstrzymuje tego dostawcę AI, tak jak odrzucony klucz, zamiast odkładać komiksy na miesiąc jako nieudane.
+- W przeglądarce, z której korzysta kilka osób, pobrane komiksy, książki i audiobooki widzi i otwiera tylko ten użytkownik, który je pobrał, a zapisana kopia otwiera się tylko wtedy, gdy serwer nie odpowiada, nigdy gdy odmawia dostępu do pozycji.
 
 ## 1.20 (2026-12-28)
 

@@ -7,13 +7,14 @@ import { serverPattern } from "./serverMessages";
 import { DATA_CHANGED_EVENT, DATA_VERSION_HEADER, noteDataVersion } from "./dataVersion";
 
 export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-    /** the error answer's JSON body (e.g. ``existing`` of a 409 on a saved article); undefined when it had none */
-    public data?: Record<string, unknown>,
-  ) {
+  status: number;
+  /** the error answer's JSON body (e.g. ``existing`` of a 409 on a saved article); undefined when it had none */
+  data?: Record<string, unknown>;
+
+  constructor(status: number, message: string, data?: Record<string, unknown>) {
     super(message);
+    this.status = status;
+    this.data = data;
   }
 }
 
