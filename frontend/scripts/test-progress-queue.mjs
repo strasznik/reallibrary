@@ -9,6 +9,7 @@ globalThis.localStorage = {
   removeItem: (k) => store.delete(k),
 };
 
+await import("./ts-imports.mjs");
 const queue = await import("../src/progressQueue.ts");
 
 class Refused extends Error {

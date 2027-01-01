@@ -46,6 +46,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Słowa „Digital”, „Webrip” i inne określenia źródła poza nawiasami po roku („Example 001 (2016) Digital.cbz”) nie zasłaniają już numeru zeszytu. Pliki będące już w bibliotece zachowują swoje nazwy.
 - Czytniki komiksów i książek zostawiają skróty z Ctrl, Alt i Cmd przeglądarce: Ctrl+F szuka, zamiast włączać pełny ekran, a Alt+strzałka w lewo cofa.
 - W czytniku komiksów spacja na przycisku wybranym klawiszem Tab naciska go, zamiast przewracać stronę. Po kliknięciu myszą spacja nadal przewraca strony.
+- Czytnik e-booków pamięta układ stron tylko ostatnio czytanych książek, a układy te ustępują miejsca postępowi czytania, który czeka na wysłanie: pełna pamięć przeglądarki już go nie gubi.
 
 ## 1.20 (2026-12-28)
 
