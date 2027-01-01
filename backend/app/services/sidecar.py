@@ -16,6 +16,7 @@ from sqlalchemy.orm import object_session
 from .. import iostats
 from ..config import APP_NAME, APP_VERSION
 from ..models import Comic, utcnow
+from . import atomic
 from .collected import AI_WEB
 
 log = logging.getLogger(__name__)
@@ -145,7 +146,7 @@ def write(comic: Comic, library_kind: str) -> bool:
         if old == new:
             return False
     payload["updated_at"] = utcnow().isoformat(timespec="seconds") + "Z"
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = atomic.temp_name(path)
     try:
         data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
         tmp.write_bytes(data)

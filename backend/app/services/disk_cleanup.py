@@ -5,7 +5,7 @@ What builds up in the library folders over time, none of it a comic:
   ``Thumbs.db``, ``desktop.ini`` that macOS and Windows leave on SMB shares;
 - the app's own working files left behind when it was stopped mid-write (a container restart kills a job
   thread): ``.<name>.rc-tmp`` (ComicInfo.xml rewrite), ``.rc-convert-<id>[.cbz]`` (CBR -> CBZ),
-  ``.rc-upload-<hex>.part`` and ``.rc-replace-<id>...`` (uploads), ``*.comicvine.json.tmp`` (sidecars),
+  ``.rc-upload-<hex>.part`` and ``.rc-replace-<id>...`` (uploads), ``*.comicvine.json.tmp`` (sidecars of older versions),
   ``.rc-move-<hex>`` (a move to another disk, also in the trash folder), ``.rc-tmp-<hex>-<name>`` (atomic writes). Only
   those older than STALE_AFTER go: a write in progress touches its file all the time;
 - empty folders (or holding only junk) in regular libraries. The Dump keeps its folders: they are drop

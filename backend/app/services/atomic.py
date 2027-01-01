@@ -12,7 +12,10 @@ TEMP_PREFIX = ".rc-tmp-"
 
 
 def temp_name(path: Path) -> Path:
-    return path.with_name(f"{TEMP_PREFIX}{uuid.uuid4().hex[:12]}-{path.name}")
+    """The end of a long name is left out: a file whose own name just fits the file system is written like any other."""
+    from .safe_move import fit_name
+
+    return path.with_name(fit_name(f"{TEMP_PREFIX}{uuid.uuid4().hex[:12]}-{path.name}", ""))
 
 
 def write_bytes(path: Path, data: bytes, *, fsync: bool = False) -> None:

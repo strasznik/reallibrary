@@ -422,3 +422,18 @@ def test_watcher_never_marks_a_vanished_share_missing(own_libs, tmp_path):
     with session_scope() as db:
         library = db.get(Library, lib.id)
         assert scanner.scan_paths(db, [library], [files[0]])["missing"] == 1
+
+
+def test_a_file_name_at_the_limit_gets_its_sidecar_and_notes(tmp_path):
+    """240 bytes is the longest name of a comic that leaves room for its sidecar's name; the working file the sidecar
+    is written through has to fit as well."""
+    from app.models import Comic
+    from app.services import atomic, sidecar
+
+    name = "Zażółć" + "x" * (240 - len("Zażółć.cbz".encode())) + ".cbz"
+    comic = Comic(path=str(tmp_path / name), file_name=name, file_ext=".cbz", series_name="Long", format="issue")
+    assert sidecar.write(comic, "comic") and sidecar.read(comic.path)["series"]
+    longest = tmp_path / ("y" * 255)
+    atomic.write_bytes(longest, b"note")
+    assert longest.read_bytes() == b"note"
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([name + ".comicvine.json", longest.name])
