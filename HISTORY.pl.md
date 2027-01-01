@@ -32,6 +32,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Zadanie w tle, które zatrzymuje serwer (na przykład zajmując całą pamięć), nie zaczyna się już w kółko od nowa: po trzecim razie z rzędu ma stan nieudane, jest opisane w historii zadań i czeka na „Ponów”.
 - Opróżnianie dużego kosza nie trwa już wielu minut, gdy planów czytania jest dużo i są duże: każdy plan jest czytany raz, a nie przy każdym usuwanym pliku.
 - W dwa dni w roku, gdy zmienia się czas, użycie AI „dzisiaj” i dzienny limit wyszukiwań w sieci liczą się od północy, a nie od godziny przed nią albo po niej.
+- Nieskończona liczba w odpowiedzi AI to puste pole; wcześniej pozycja kończyła się błędem.
 
 ## 1.20 (2026-12-28)
 

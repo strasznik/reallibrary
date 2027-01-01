@@ -34,6 +34,7 @@ the 0.x versions below are the history before it.
 - A background job that ends the server (for example by taking all the memory) is no longer started again for ever: after the third time in a row it is marked as failed, names itself in the job history and waits for Retry.
 - Emptying a large trash no longer takes minutes when there are many large reading plans: each plan is read once, not for every deleted file.
 - On the two days a year when the clocks change, the AI usage of "today" and the daily limit of web searches count from midnight, not from an hour before or after it.
+- An infinite number in an answer of the AI is an empty field; before, the item failed with an error.
 
 ## 1.20 (2026-12-28)
 

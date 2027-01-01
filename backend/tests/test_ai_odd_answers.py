@@ -11,7 +11,7 @@ from sqlalchemy import delete, func, select, update
 from app import jobs
 from app.db import session_scope
 from app.models import AiFailure, AiUsage, Comic
-from app.services import ai, ai_fill, web_search
+from app.services import ai, ai_fill, ai_search, web_search
 from app.services.ai import NO_KEY, UNEXPECTED, AIError, ProviderUnavailable
 from tests.test_ai_failures import Ctx
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
@@ -150,3 +150,12 @@ def test_an_odd_answer_of_the_search_keeps_the_first_answer(web, monkeypatch):  
     monkeypatch.setitem(web_search.CALLS, "openai", lambda *a: {}["gone"])
     with pytest.raises(AIError, match=UNEXPECTED):
         web_search.call(settings, "p", None, None)
+
+
+def test_a_number_without_end_is_an_empty_field():
+    answer = ai._parse_json('{"year": 1e400, "month": -Infinity, "volume": 2, "confidence": Infinity, "cycle_total": 1e999}')
+    assert answer == {"year": None, "month": None, "volume": 2, "confidence": None, "cycle_total": None}
+    endless = float("inf")
+    cleaned = ai._clean({"year": endless, "month": -endless, "volume": 2, "cycle_total": endless})
+    assert (cleaned["year"], cleaned["month"], cleaned["volume"], cleaned["cycle_total"]) == (None, None, 2, None)
+    assert ai_search._year(endless) is None and ai_search._year(1995.0) == 1995

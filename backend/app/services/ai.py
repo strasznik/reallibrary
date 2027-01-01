@@ -443,6 +443,15 @@ def _cover_jpeg(comic: Comic) -> bytes | None:
         return None
 
 
+def _finite(number: str) -> float | None:
+    value = float(number)
+    return value if math.isfinite(value) else None
+
+
+# "Infinity", "NaN" and 1e400 are no answer: read as an empty field, never as a year or as full confidence
+_DECODER = json.JSONDecoder(parse_float=_finite, parse_constant=lambda _name: None)
+
+
 def _parse_json(text: str) -> dict:
     """The answer's JSON object. What a reasoning model thinks aloud before it (``<think>...</think>``, some servers cut
     the opening tag) is not part of the answer. ``_web`` is the app's own mark for what a web search returned
@@ -455,7 +464,7 @@ def _parse_json(text: str) -> dict:
     if start < 0:
         raise AIError("The model did not return JSON")
     try:
-        answer, _end = json.JSONDecoder().raw_decode(text, start)
+        answer, _end = _DECODER.raw_decode(text, start)
     except (ValueError, RecursionError) as exc:
         raise AIError("The model returned invalid JSON") from exc
     answer.pop("_web", None)
@@ -477,7 +486,7 @@ def _clean(data: dict) -> dict:
         elif key in ("volume", "year", "month"):
             try:
                 out[key] = int(value) if value not in (None, "") else None
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 out[key] = None
         else:
             out[key] = str(value).strip() if value not in (None, "") else None
@@ -498,7 +507,7 @@ def _clean(data: dict) -> dict:
     if "cycle_total" in data:  # 0.56: volumes of a book's cycle (book_cycles.apply_ai_total)
         try:
             total = int(data.get("cycle_total") or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             total = 0
         out["cycle_total"] = total if 1 <= total <= 500 else None
     if "universe" in data:  # 0.79: a book's universe (book_universes.apply_ai: a proposal, known names first)
