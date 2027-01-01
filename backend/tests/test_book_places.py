@@ -95,13 +95,15 @@ def test_a_missing_file_or_an_attachment_holds_no_place(shelf):
 
 def test_home_asks_no_query_per_book(shelf):
     db, lib, user = shelf
+    # all there from the start: "Recently added" shows the same items both times, whatever earlier tests left
+    lamps = [_book(db, lib, f"Many Lamps {n}", ".pdf")[1] for n in range(12)]
     for n in range(2):
-        _read(db, user, _book(db, lib, f"Many Lamps {n}", ".pdf")[1], 9, ago=n)
-    build_home(db, user)  # what this session loads once (the libraries of earlier tests) counts for neither
+        _read(db, user, lamps[n], 9, ago=n)
+    build_home(db, user)
     with statements() as few:
         build_home(db, user)
     for n in range(2, 12):
-        _read(db, user, _book(db, lib, f"Many Lamps {n}", ".pdf")[1], 9, ago=n)
+        _read(db, user, lamps[n], 9, ago=n)
     with statements() as many:
         assert len([i for i in build_home(db, user)["continue"] if i["title"].startswith("Many Lamps")]) == 12
     assert len(many) == len(few)
