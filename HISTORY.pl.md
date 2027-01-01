@@ -7,6 +7,8 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+## 1.21 (2027-01-01)
+
 ### Fixes
 - Kolejność czytania według pierwszej publikacji: otwarta pod inną pisownią niż w bibliotece („Spiderman” zamiast „Spider-Man”) pokazuje teraz zapisane zmiany i blokadę.
 - Kolejność czytania według pierwszej publikacji: dwie zmiany zrobione w tej samej chwili, w dwóch kartach lub przez dwie osoby, zostają obie, a zmiana w chwili blokowania kolejności jest odrzucana.
