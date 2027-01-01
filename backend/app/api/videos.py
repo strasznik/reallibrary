@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, jobs, locks
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..locks import DumpBusy, FilesBusy
 from ..models import KIND_VIDEO, Comic, Library, User, VideoCourse, VideoProgress, utcnow
 from ..security import current_user, require_admin
@@ -477,6 +477,7 @@ def _saved(p: VideoProgress) -> dict:
 
 
 @router.post("/videos/{course_id}/progress")
+@saved_at_once
 def save_progress(course_id: PathId, body: ProgressIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Where the user is in one lesson. The server's clock stamps it (``age``: a save sent later); a finished lesson
     stays finished unless ``completed`` false is sent (the tick on the course page). A lesson is
@@ -515,6 +516,7 @@ class WatchedIn(BaseModel):
 
 
 @router.post("/videos/{course_id}/watched")
+@saved_at_once
 def set_watched(course_id: PathId, body: WatchedIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """"Mark the course as watched" / "Mark as not watched" for the current user. Watched: every
     lesson finished (positions kept: a lesson reopened at its end starts from 0 in the player). Not watched: the

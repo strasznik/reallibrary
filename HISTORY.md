@@ -25,6 +25,7 @@ the 0.x versions below are the history before it.
 - An open reading order and the magazines to join on a Magazines library refresh by themselves after a scan and other jobs that change the library, and when the magazines to join cannot be read, the page says so.
 - Dependency updates: FastAPI 0.168.5 (finds the right address of the API faster).
 - A book kept in several formats or versions shows the newest place, whichever file you read: in “Continue reading” and “Recently read” on the home page, once per book, and on the book's own page. “Continue” opens the file you read last.
+- Two first saves of the place in a comic, a book, an audiobook, a podcast, a video or an article at the same moment (two tabs, two devices) no longer end in an error for the second one.
 
 ## 1.20 (2026-12-28)
 

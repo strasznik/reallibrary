@@ -15,7 +15,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, jobs, locks
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..models import (COLLECTED_FORMATS, EDITABLE_FORMATS, ROLE_ATTACHMENT, VOLUME_FORMATS, Comic, Library, ReadProgress,
                       Series, User, utcnow)
 from ..security import current_user, require_admin
@@ -620,6 +620,7 @@ def _older(p: ReadProgress, body: ProgressIn, page: int, at: datetime, now: date
 
 
 @router.post("/{comic_id}/progress")
+@saved_at_once
 def save_progress(comic_id: PathId, body: ProgressIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     comic = _get(db, comic_id, user)
     page = max(0, min(body.page, max(comic.page_count - 1, 0)))
@@ -702,6 +703,7 @@ def mark_read(db: Session, user: User, comics: list[Comic], completed: bool) -> 
 
 
 @router.post("/read")
+@saved_at_once
 def mark_many(body: ReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     comics = [c for c in db.scalars(select(Comic).where(Comic.id.in_(body.comic_ids or [])))
               if user.is_admin or readable_by_all(c)]
@@ -710,12 +712,14 @@ def mark_many(body: ReadIn, db: Session = Depends(get_db), user: User = Depends(
 
 
 @router.post("/{comic_id}/read")
+@saved_at_once
 def mark_one(comic_id: PathId, body: ReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     mark_read(db, user, [_get(db, comic_id, user)], body.completed)
     return {"ok": True}
 
 
 @router.post("/series/{series_id}/read")
+@saved_at_once
 def mark_series(series_id: PathId, body: ReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     comics = [c for c in db.scalars(select(Comic).where(Comic.series_id == series_id))
               if user.is_admin or readable_by_all(c)]
@@ -732,6 +736,7 @@ class SeriesReadIn(BaseModel):
 
 
 @router.post("/series-read")
+@saved_at_once
 def mark_many_series(body: SeriesReadIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """0.61: the series ticked in the library's series view marked as read (or unread) at once; with the
     view's format, tag or language filter on, only the comics it shows."""

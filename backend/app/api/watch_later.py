@@ -19,7 +19,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats, jobs
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..locks import DumpBusy, FilesBusy
 from ..models import KIND_WATCH, Library, User, WatchState, WatchVideo, utcnow
 from ..security import current_user, require_admin
@@ -293,6 +293,7 @@ def _saved(st: WatchState) -> dict:
 
 
 @router.post("/watch-later/{watch_id}/progress")
+@saved_at_once
 def save_progress(watch_id: PathId, body: ProgressIn, db: Session = Depends(get_db),
                   user: User = Depends(current_user)):
     """Where the user is in the video; a watched one stays watched unless ``completed`` false is sent."""
@@ -315,6 +316,7 @@ class StateIn(BaseModel):
 
 
 @router.put("/watch-later/{watch_id}/state")
+@saved_at_once
 def put_state(watch_id: PathId, body: StateIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     v = _get(db, watch_id, user)
     svc.set_watched(db, user.id, v, body.watched)

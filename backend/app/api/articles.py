@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import audit, iostats
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..locks import DumpBusy, FilesBusy
 from ..models import KIND_ARTICLE, Article, ArticleState, Library, User
 from ..security import current_user
@@ -152,6 +152,7 @@ class StateIn(BaseModel):
 
 
 @router.put("/articles/{article_id}/state")
+@saved_at_once
 def put_state(article_id: PathId, body: StateIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     a = _get(db, article_id, user)
     st = svc.state(db, user.id, a.id)

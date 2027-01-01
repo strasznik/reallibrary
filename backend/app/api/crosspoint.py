@@ -7,7 +7,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.orm import Session
 
 from ..config import APP_VERSION
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..models import User
 from ..services import crosspoint as cp
 from ..services.kosync import find_comics
@@ -37,11 +37,13 @@ def healthz():
 # --- progress -------------------------------------------------------------------------------------------------
 
 @router.put(f"{V1}/progress")
+@saved_at_once
 def put_progress(body: dict = Body(...), db: Session = Depends(get_db), user: User = Depends(sync_user)):
     return _run(db, lambda: cp.store_progress(db, user, cp.clean_progress(body, with_timestamp=True)))
 
 
 @router.put(f"{V1}/progress/batch")
+@saved_at_once
 def put_progress_batch(body: dict = Body(...), db: Session = Depends(get_db), user: User = Depends(sync_user)):
     def work():
         items = body.get("items")

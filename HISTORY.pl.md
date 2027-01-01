@@ -23,6 +23,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Otwarta kolejność czytania i lista magazynów do połączenia w bibliotece Magazyny odświeżają się same po skanie i innych zadaniach, które zmieniają bibliotekę, a gdy listy magazynów do połączenia nie da się odczytać, strona o tym mówi.
 - Aktualizacje zależności: FastAPI 0.168.5 (szybciej odnajduje właściwy adres API).
 - Książka w kilku formatach lub wersjach pokazuje najnowsze miejsce niezależnie od tego, który plik był czytany: w „Kontynuuj czytanie” i „Ostatnio czytane” na stronie głównej, raz na książkę, oraz na stronie książki. „Kontynuuj” otwiera plik czytany ostatnio.
+- Dwa pierwsze zapisy miejsca w komiksie, książce, audiobooku, podcaście, filmie lub artykule w tej samej chwili (dwie karty, dwa urządzenia) nie kończą się już błędem drugiego z nich.
 
 ## 1.20 (2026-12-28)
 

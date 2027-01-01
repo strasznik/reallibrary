@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, aliased, lazyload, selectinload
 
 from ..config import APP_NAME
 from ..library_access import bind_user
-from ..db import get_db
+from ..db import get_db, saved_at_once
 from ..models import (FMT_ATTACHMENT, KEY_SCOPE_OPDS, ROLE_ATTACHMENT, ROLE_FORMAT, VOLUME_FORMATS, ApiKey, Comic, Library,
                       list_load, ReadProgress, Series, series_page_load, User, utcnow)
 from ..security import accounts, current_user, current_user_optional, name_key
@@ -627,6 +627,7 @@ def thumb(request: Request, comic_id: PathId, key: str | None = None, db: Sessio
 
 
 @router.get("/comics/{comic_id}/page/{index}")
+@saved_at_once
 def page(request: Request, comic_id: PathId, index: int, width: int | None = None, key: str | None = None,
                db: Session = Depends(get_db), user: User = Depends(opds_user)):
     """PSE page (0-based). Fetching a page also records reading progress."""
