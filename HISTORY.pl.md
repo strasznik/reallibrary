@@ -13,6 +13,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Poprawki: cofnięcie przywraca też oznaczenie „(domysł)” przy tytule lub autorze i koniec zakresu numerów („1-10” nie zostaje już jako „1”). Dotyczy poprawek zrobionych od teraz.
 - Artykuły: „Zachowaj obrazki” nie nadpisuje już zmiany zrobionej w artykule w innym programie w czasie pobierania obrazków.
 - Biblioteka, której dysk nie jest podłączony, a w jej folderze leży jakiś inny plik: usunięcie brakującego artykułu lub filmu z YouTube jest tam odrzucane, więc wpis i stan przeczytania nie przepadają, a kopia audiobooka, kursu wideo lub podcastu w Dumpie nie przejmuje już wpisu oryginału.
+- Zastąpienie pliku komiksu lub książki przesłanym plikiem czeka na swoją kolej: gdy zadanie przenosi pliki, aplikacja odmawia przed przesłaniem, więc nowy plik nie trafi już do folderu, z którego pozycja właśnie znikła. Gdy dysk jest pełny albo w folderze nie można zapisywać, strona o tym mówi.
 
 ## 1.20 (2026-12-28)
 

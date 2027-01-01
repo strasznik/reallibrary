@@ -33,7 +33,8 @@ while the handler's session holds a write transaction.
   `DUMP_EXCLUSIVE` jobs, per item only for the short write elsewhere (the slow part runs without it after
   `jobs.file_stamp`; `jobs.dump_write` writes only when the item is still the same file at the same place). Never
   hold it around slow work. `locks.FILES_LOCK` keeps the trash jobs and the main lane's file-changing jobs apart (always
-  taken before `DUMP_LOCK`); request-side moves take it with a 1 s wait, then answer 409. The user goes first: requests
+  taken before `DUMP_LOCK`); request-side moves take it with a 1 s wait, then answer 409 (a replaced file: asked before
+  the upload, and the swap after it waits longer). The user goes first: requests
   wait through `locks.acquire_for_owner`, background work yields (`locks.background_hold`). Take a lock before the
   session's first write, never with a write open.
 - **Scans** (`services/scanner.py`) walk with one light row per known file (`_KNOWN`), never with whole ORM rows, and

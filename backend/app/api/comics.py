@@ -1481,22 +1481,29 @@ def suggest_collected(comic_id: PathId, source: str = "comicvine", lang: str = "
     return {"labels": labels, "source": source}
 
 
+REPLACE_WAIT = 30.0  # seconds: a file that took minutes to upload is not refused for another job's short work
+
+
 @router.put("/{comic_id}/replace")
 async def replace_upload(comic_id: PathId, name: str, request: Request, mtime: float | None = None,
                          db: Session = Depends(get_db),
                          user: User = Depends(require_admin)):
-    """Upload a better version of this comic's file; progress and metadata are kept."""
+    """Upload a better version of this comic's file; progress and metadata are kept. Never beside a job moving files
+    (``locks.FILES_LOCK``): refused before the upload when one runs, and the swap itself holds the lock, or the new file
+    could land in a folder the comic has just left."""
     from ..services.books import BookError
-    from ..services.replace import replace_file
+    from ..services.library_disk import LibraryAway
+    from ..services.replace import file_state, replace_file
     from ..services.scanner import library_file_ext
     from ..services.upload_guard import UploadGuard, discard, keep_original_date, stream_to_file
-
-    from ..services.replace import file_state
+    from ..services.write_guard import WriteBlocked
 
     started = {}
 
     def start() -> tuple[Comic, Path, UploadGuard]:  # 0.36: database and disk steps in a worker thread
         comic = _get(db, comic_id)
+        with locks.files_for_request():
+            pass  # free now: the upload itself holds nothing
         started["state"] = file_state(comic)  # 0.45: the swap only if this is still the file after the upload
         ext = library_file_ext(comic.library, os.path.basename(name))  # "x.fb2.zip" stays an FB2 in a Books library
         folder = Path(comic.path).parent
@@ -1508,23 +1515,33 @@ async def replace_upload(comic_id: PathId, name: str, request: Request, mtime: f
         temp = folder / f".rc-replace-{comic.id}-{uuid.uuid4().hex[:12]}{ext}"
         return comic, temp, UploadGuard(db, request, folder)  # too big or no room: refused before anything is written
 
-    comic, temp, guard = await run_in_threadpool(start)
-    part = temp.with_name(temp.name + ".part")
-
     def finish() -> None:
-        os.replace(part, temp)
-        keep_original_date(temp, mtime)  # the new file's own date: the comic's original date from now on
-        replace_file(db, comic, temp, expected=started["state"])
-        db.commit()
+        db.commit()  # nothing stays open while the lock is waited for
+        with locks.files_for_request(REPLACE_WAIT):
+            os.replace(part, temp)
+            keep_original_date(temp, mtime)  # the new file's own date: the comic's original date from now on
+            replace_file(db, comic, temp, expected=started["state"])
+            db.commit()
 
     try:
-        await stream_to_file(request, part, guard)
-        await run_in_threadpool(finish)
+        comic, temp, guard = await run_in_threadpool(start)
+        part = temp.with_name(temp.name + ".part")
+        try:
+            await stream_to_file(request, part, guard)
+            await run_in_threadpool(finish)
+        finally:
+            await discard(part, temp)
     except (ArchiveError, BookError) as exc:
         await run_in_threadpool(db.rollback)
         raise HTTPException(400, str(exc))
-    finally:
-        await discard(part, temp)
+    except locks.FilesBusy as exc:
+        raise HTTPException(409, str(exc)) from None
+    except (LibraryAway, WriteBlocked):
+        raise  # their own plain reason (main.py)
+    except OSError as exc:  # a folder that cannot be written to, a full disk: the comic has its old file
+        await run_in_threadpool(db.rollback)
+        log.warning("Comic %s: the uploaded file could not replace its file: %s", comic_id, exc)
+        raise HTTPException(400, f"Cannot replace the file: {exc.strerror or exc}") from None
     return await run_in_threadpool(get_comic, comic.id, db, user)
 
 

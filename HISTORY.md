@@ -15,6 +15,7 @@ the 0.x versions below are the history before it.
 - Corrections: undoing one also brings back the mark "(a guess)" of a title or an author and the end of a range of numbers ("1-10" no longer stays "1"). This holds for corrections made from now on.
 - Articles: "Store the pictures" no longer writes over a change you made to the article in another program while the pictures were being fetched.
 - A library whose disk is not connected while its folder holds some other file: deleting a missing article or YouTube video is refused there, so its entry and its read state are not lost, and a copy of an audiobook, a video course or a podcast in the Dump no longer takes the entry of the original.
+- Replacing a comic's or a book's file with an upload waits its turn: while a job moves files it is refused before the upload starts, so the new file can no longer end up in a folder the item has just left. When the disk is full or the folder cannot be written to, the page says so.
 
 ## 1.20 (2026-12-28)
 

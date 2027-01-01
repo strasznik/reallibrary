@@ -138,6 +138,7 @@ export const SERVER_MESSAGE_PATTERNS = [
   "The trash folder cannot be created or written to: {reason}",
   "Not enough free space on the disk of {folder} for the converted copies",
   "Cannot move {name} to the trash: {reason}",
+  "Cannot replace the file: {reason}",
   "Cannot move the file to the trash: {reason}",
   "Cannot delete the file: {reason}",
   "At most {count} types",

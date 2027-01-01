@@ -5425,6 +5425,7 @@ export const pl: Record<string, string> = {
   "The trash folder cannot be created or written to: {reason}": "Nie można utworzyć folderu kosza albo w nim zapisywać: {reason}",
   "Not enough free space on the disk of {folder} for the converted copies": "Za mało wolnego miejsca na dysku folderu {folder} na przekonwertowane kopie",
   "Cannot move {name} to the trash: {reason}": "Nie można przenieść „{name}” do kosza: {reason}",
+  "Cannot replace the file: {reason}": "Nie można zastąpić pliku: {reason}",
   "Cannot move the file to the trash: {reason}": "Nie można przenieść pliku do kosza: {reason}",
   "Cannot delete the file: {reason}": "Nie można usunąć pliku: {reason}",
   "At most {count} types": "Najwyżej {count} typów",
