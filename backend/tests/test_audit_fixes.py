@@ -4,6 +4,7 @@ import io
 import json
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -26,6 +27,15 @@ def test_watcher_keeps_folders_with_dots_in_their_names():
     assert not _interesting(None, "/lib/Comics/Marvel/x.cbz.part")
     assert not _interesting(None, "/lib/Comics/.hidden/x.cbz")
     assert not _interesting(None, "/lib/Comics/x.cbz.comicvine.json")
+
+
+def test_a_library_below_a_hidden_folder_is_watched():
+    library = SimpleNamespace(id=1, path="/home/reader/.shares/Comics", kind="comic", is_dump=False, in_place=False)
+    assert _interesting(None, "/home/reader/.shares/Comics/Lantern/Lantern 001.cbz", [library])
+    assert _interesting(None, "/home/reader/.shares/Comics/Lantern", [library])
+    assert not _interesting(None, "/home/reader/.shares/Comics/.hidden/Lantern 001.cbz", [library])
+    assert not _interesting(None, "/home/reader/.shares/Comics/Lantern/.Lantern 001.cbz.rc-tmp", [library])
+    assert not _interesting(None, "/home/reader/.shares/Other/Lantern 001.cbz", [library])
 
 
 def test_slash_in_series_name_stays_one_folder(libs):  # noqa: F811
