@@ -44,6 +44,7 @@ def test_players_and_articles(libs, item):  # noqa: F811
             r = client.request(method, path, json=body(400), headers=H)
         assert r.status_code == 200, r.text
         assert place(client.get(address).json())[0] == pytest.approx(400)
+        client.delete(f"{address}/progress", headers=H)  # the item is shared with test_reading_places.py
 
 
 def test_comics(reader):  # noqa: F811

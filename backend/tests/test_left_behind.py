@@ -255,12 +255,14 @@ def test_the_comics_of_a_removed_library_leave_the_reading_plans(libs):  # noqa:
 def test_each_plan_is_read_once_while_the_trash_is_emptied(libs, monkeypatch):  # noqa: F811
     """One comic at a time, each its own commit: the plans are read for the first one, and a plan again only after
     somebody wrote it. What a plan holds at the end is the same as with a look at every plan for every comic."""
+    with session_scope() as db:
+        trash.empty(db)  # what other tests left there
     library = _library(libs, "Ztest Plans read once")
     ids = _read(library, *(f"Lantern {n}" for n in "ABCDEF"))
     a, b, c, d, e, stays = ids.values()
 
     def steps(*comics):
-        return json.dumps({"nodes": [{"key": str(i), "label": "L", "comic_ids": [i, stays]} for i in comics]})
+        return json.dumps({"theme": "Ztest once", "nodes": [{"key": str(i), "label": "L", "comic_ids": [i, stays]} for i in comics]})
 
     with session_scope() as db:
         plans = [ReadingPlan(universe="Ztest", title=f"Ztest once {i}", source="ai:x", plan_json=steps(*comics))
@@ -272,7 +274,7 @@ def test_each_plan_is_read_once_while_the_trash_is_emptied(libs, monkeypatch):  
             trash.move_to_trash(db, db.get(Comic, comic_id), commit=True)
     reads = []
     real = json.loads
-    monkeypatch.setattr(left_behind.json, "loads", lambda text, **kw: ("nodes" in str(text) and reads.append(text))
+    monkeypatch.setattr(left_behind.json, "loads", lambda text, **kw: ("Ztest once" in str(text) and reads.append(text))
                         or real(text, **kw))
     deleted = trash.delete_item
 

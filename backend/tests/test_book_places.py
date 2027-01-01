@@ -97,6 +97,7 @@ def test_home_asks_no_query_per_book(shelf):
     db, lib, user = shelf
     for n in range(2):
         _read(db, user, _book(db, lib, f"Many Lamps {n}", ".pdf")[1], 9, ago=n)
+    build_home(db, user)  # what this session loads once (the libraries of earlier tests) counts for neither
     with statements() as few:
         build_home(db, user)
     for n in range(2, 12):

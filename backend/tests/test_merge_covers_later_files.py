@@ -57,6 +57,16 @@ def test_a_later_issue_joins_the_merge_and_the_undo_gives_it_back(libs):  # noqa
         db.rollback()
 
 
+def test_a_file_named_with_the_word_issue_joins_it_too(libs):  # noqa: F811
+    with session_scope() as db:
+        target, _, _ = _merged(db, "Lcword Returns", "Lcword")
+        lib = _comics_lib(db)
+        late = import_file(db, make_cbz(libs / "Comics" / "House" / "Lcword Returns" / "Lcword Returns Issue 4 (2015).cbz"))
+        assert late.library_id == lib.id
+        assert (late.series_id, late.series_name, late.number) == (target.id, "Lcword", "4")
+        db.rollback()
+
+
 def test_a_run_merged_into_the_run_of_its_own_name_takes_its_later_issues_along(libs):  # noqa: F811
     with session_scope() as db:
         old, _ = _series(db, "Lcruns", 2010, [1, 2, 3, 4, 5, 6])
