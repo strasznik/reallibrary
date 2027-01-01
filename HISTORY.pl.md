@@ -44,6 +44,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Tomy zapisane słownie są czytane jako tomy: „Example Volume One”, „Example Book Two”, „Example Compendium Three” oraz „Example - Book 2”. Liczebnik słowny liczy się tylko po Vol, Volume, Book i Compendium, a tytuł kończący się na „Book” („The Jungle Book 2”) zostaje w całości. Pliki będące już w bibliotece zachowują swoje nazwy.
 - Miesiąc w pliku ComicInfo.xml, który nie jest miesiącem (-1, 0, 13), jest pomijany, a nie zapisywany.
 - Słowa „Digital”, „Webrip” i inne określenia źródła poza nawiasami po roku („Example 001 (2016) Digital.cbz”) nie zasłaniają już numeru zeszytu. Pliki będące już w bibliotece zachowują swoje nazwy.
+- Czytniki komiksów i książek zostawiają skróty z Ctrl, Alt i Cmd przeglądarce: Ctrl+F szuka, zamiast włączać pełny ekran, a Alt+strzałka w lewo cofa.
 
 ## 1.20 (2026-12-28)
 

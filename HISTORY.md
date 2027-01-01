@@ -46,6 +46,7 @@ the 0.x versions below are the history before it.
 - Volumes written with a word are read as volumes: "Example Volume One", "Example Book Two", "Example Compendium Three", and "Example - Book 2". A number word counts only after Vol, Volume, Book and Compendium, and a title that ends in "Book" ("The Jungle Book 2") stays whole. Files already in a library keep their names.
 - A month in a ComicInfo.xml that is no month (-1, 0, 13) is ignored instead of stored.
 - "Digital", "Webrip" and other source words outside brackets after the year ("Example 001 (2016) Digital.cbz") no longer hide the issue number. Files already in a library keep their names.
+- The readers of comics and books leave Ctrl, Alt and Cmd shortcuts to the browser: Ctrl+F searches instead of switching to full screen, Alt+Left goes back.
 
 ## 1.20 (2026-12-28)
 
