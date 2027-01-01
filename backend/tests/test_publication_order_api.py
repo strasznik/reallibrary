@@ -3,6 +3,7 @@ opening it writes nothing, corrections stay when comics come, a locked order ref
 libraries sees those alone. The AI is a fake; made-up titles."""
 
 import json
+import threading
 
 import pytest
 from fastapi import HTTPException
@@ -12,7 +13,7 @@ from app import jobs, library_access, settings_store
 from app.api import plans as api
 from app.db import session_scope
 from app.models import Comic, Job, Library, LibraryGrant, ReadingPlan, Series, StoryDate, Tag, User
-from app.services import ai, story_dates, story_dates_ai
+from app.services import ai, order_corrections, story_dates, story_dates_ai
 from tests.test_story_dates import Shelf
 from tests.test_trash_and_dump import libs  # noqa: F401 (fixture)
 
@@ -159,6 +160,49 @@ def test_another_spelling_opens_the_same_saved_order(made, typed):
         api.lock_plan(plan_id, api.LockIn(locked=False), db, admin(db))
     call(api.set_members, api.MembersIn(name=typed, comic_ids=[made["book"]], to="out"))
     assert refused(api.date_with_ai, api.DateWithAiIn(name=typed)) == 400  # the undated one is not in this order
+
+
+def _while_reading(monkeypatch, first, second) -> tuple[list, list]:
+    """Runs ``first``; when it has read the order's changes and not written yet, ``second`` starts in another thread and
+    gets a second to get in between. What they answered."""
+    read, answers, seconds, threads = order_corrections.read, [], [], []
+
+    def other():
+        try:
+            seconds.append(call(*second))
+        except HTTPException as exc:
+            seconds.append(exc.status_code)
+
+    def paused(plan):
+        data = read(plan)
+        if not threads:
+            threads.append(threading.Thread(target=other))
+            threads[0].start()
+            threads[0].join(1)
+        return data
+
+    monkeypatch.setattr(order_corrections, "read", paused)
+    answers.append(call(*first))
+    threads[0].join(30)
+    return answers, seconds
+
+
+def test_two_changes_at_one_moment_are_both_kept(made, monkeypatch):
+    call(api.save_published, api.PublishedIn(name=NAME))
+    _, second, third, _ = made["issues"]
+    _while_reading(monkeypatch, (api.set_members, api.MembersIn(name=NAME, comic_ids=[second], to="out")),
+                   (api.set_members, api.MembersIn(name=NAME, comic_ids=[third], to="out")))
+    assert {i["id"] for i in page()["out"]} == {second, third}
+
+
+def test_a_change_made_while_the_order_is_locked_is_refused(made, monkeypatch):
+    plan_id = call(api.save_published, api.PublishedIn(name=NAME))["plan_id"]
+    second = made["issues"][1]
+    _, answered = _while_reading(
+        monkeypatch, (lambda body, db, u: api.lock_plan(plan_id, body, db, u), api.LockIn(locked=True)),
+        (api.set_members, api.MembersIn(name=NAME, comic_ids=[second], to="out")))
+    p = page()
+    assert answered == [409] and p["plan"]["locked"] and not p["plan"]["changed"] and second in order(p)
 
 
 def test_what_is_not_a_change(made):

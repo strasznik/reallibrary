@@ -14,6 +14,7 @@ from ..db import get_db
 from ..models import Comic, ReadingPlan, StoryDate, User
 from ..security import current_user, require_admin
 from ..services import order_corrections, publication_order, reading_plans, story_dates
+from ..services.library import hold_writes
 from .common import DbId, IdList, PathId, comic_summary, progress_map, readable_by_all
 
 router = APIRouter(prefix="/api/plans", tags=["plans"])
@@ -99,8 +100,11 @@ class PublishedIn(BaseModel):
 
 
 def _open_order(db: Session, body: PublishedIn, ids: list[int]) -> ReadingPlan:
-    """The saved order a change goes to, made when there is none. ``ids``: the comics it is about."""
+    """The saved order a change goes to, made when there is none. ``ids``: the comics it is about. The write lock is taken
+    before the order is read: its changes are one JSON value, so of two made at one moment the later would take the
+    other back, and one could still get into an order locked meanwhile."""
     name, kind = _published(body.name, body.kind)
+    hold_writes(db)
     try:
         plan = publication_order.ensure(db, name, kind)
         reading_plans.ensure_unlocked(db, plan)  # after the flush: nobody can lock it any more
@@ -340,6 +344,7 @@ class LockIn(BaseModel):
 @router.put("/{plan_id}/lock")
 def lock_plan(plan_id: PathId, body: LockIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     """Locks a plan or takes the lock off. A locked plan is not recalculated (alone or with all) and not deleted."""
+    hold_writes(db)  # an order by publication is kept with every change made so far, and with none after it
     p = db.get(ReadingPlan, plan_id)
     if p is None:
         raise HTTPException(404, "Reading plan not found")
