@@ -1291,6 +1291,9 @@ export interface DuplicateMember extends ComicSummary {
   /** why "Select all" leaves this file alone next to the best copy (another format of a book, an attachment,
    *  another language); the bulk delete checks it again on the server */
   protected?: string | null;
+  /** why the server would not remove this file next to the best copy, even ticked by hand. In a group of two series or
+   *  of other editions every copy is ``protected``, but only some are refused */
+  refused?: string | null;
 }
 
 /** 0.56: services/isbn_lookup.detail */

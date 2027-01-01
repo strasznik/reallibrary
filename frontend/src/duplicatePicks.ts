@@ -1,7 +1,7 @@
 import type { DuplicateGroup } from "./api";
 import { pagesShown } from "./bookPages";
 
-type Member = Pick<DuplicateGroup["members"][number], "id" | "file_size" | "protected" | "file_ext" | "page_count" | "est_pages">;
+type Member = Pick<DuplicateGroup["members"][number], "id" | "file_size" | "protected" | "refused" | "file_ext" | "page_count" | "est_pages">;
 type Group = { id: number; reason: DuplicateGroup["reason"]; best_id?: number | null; members: Member[] };
 
 const PAGES_APART = 0.05;
@@ -17,10 +17,10 @@ export function otherLength(a: Member, b: Member): boolean {
 /** "Select smaller files" in one group: every copy but the largest (of equal ones the best copy stays). Also in a group
  *  of two series, which "Select all" leaves alone: the user asks for exactly this. ``left``: smaller files that are not
  *  ticked, because their length differs too much or because they are the copy marked "Best quality" (a smaller file with
- *  sharper pages). A protected file is never ticked and never counts as the copy that
- *  stays, so another language or another format never replaces a file. */
+ *  sharper pages). A protected file (in a group of two series: one the server would refuse) is never ticked and never
+ *  counts as the copy that stays, so another language or another format never replaces a file. */
 export function smallerFiles(g: Group): { ids: number[]; left: number[] } {
-  const pool = g.members.filter((m) => !m.protected || g.reason === "other_series");
+  const pool = g.members.filter((m) => !(g.reason === "other_series" ? m.refused : m.protected));
   if (pool.length < 2) return { ids: [], left: [] };
   const keep = pool.reduce((a, b) => {
     const d = (b.file_size || 0) - (a.file_size || 0);

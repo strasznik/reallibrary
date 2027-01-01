@@ -20,6 +20,7 @@ the 0.x versions below are the history before it.
 - A move, a replaced file or an accepted Dump file that succeeded is no longer reported as failed when only the clean-up after it did not work (a file of the app's own that could not be removed): it is a warning in the log now.
 - The list of reading plans opens several times faster when many characters' orders are saved.
 - Search on the home page after one or two letters in a large library no longer draws every matching series at once: the first ones appear right away, more as you scroll. The number on the “Series” button still counts all of them.
+- Duplicates: “Select smaller files” no longer ticks files of two series that would not be removed anyway (another language, a language that is not known), so its number of files is right, and such a file says why it stays.
 
 ## 1.20 (2026-12-28)
 
