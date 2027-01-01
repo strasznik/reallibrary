@@ -33,6 +33,7 @@ CHUNK = 1024
 SYNC_EXTS = (".epub", ".txt", ".pdf", ".fb2", ".mobi", ".azw3", ".cbz")  # what a sync client may have opened
 AT_ONCE = 20  # e-books without an id a request reads, the newest first: a device waits for its answer
 PORTION = 50  # e-books the job reads between two short writes
+UNREAD_REST = 3600  # seconds a request leaves an e-book alone that it could not read (a broken disk, no access)
 LOOK_EVERY = 24 * 3600  # seconds between two looks for e-books without an id (one that cannot be read never gets one)
 
 
@@ -104,6 +105,24 @@ def _meant_before(db: Session, user_id: int, documents: set[str]) -> dict[str, i
     return found
 
 
+_unread: dict[str, float] = {}  # path of an e-book no request could read -> when it may be tried again
+
+
+def _read_fresh(db: Session) -> list[Comic]:
+    """Gives some e-books without an id theirs (``AT_ONCE``, the newest first). One that cannot be read never gets one:
+    it rests, or every question about an unknown document would open the same files again."""
+    now = time.monotonic()
+    for path in [path for path, until in list(_unread.items()) if until <= now]:
+        _unread.pop(path, None)
+    fresh = db.scalars(_waiting(db).where(Comic.path.not_in(list(_unread))).order_by(Comic.id.desc()).limit(AT_ONCE)).all()
+    for comic in fresh:
+        comic.ko_hash = file_id(comic.path)
+        if comic.ko_hash is None:
+            _unread[comic.path] = now + UNREAD_REST
+    db.flush()
+    return [comic for comic in reversed(fresh) if comic.ko_hash]
+
+
 def find_comics(db: Session, documents: Iterable[str], user_id: int | None = None) -> dict[str, Comic]:
     """The library files a sync client's document ids mean (those the library has): the file with that id; else the book
     the same document of the user (``user_id``) meant before, whose file was edited or replaced since; else the file of
@@ -127,11 +146,7 @@ def find_comics(db: Session, documents: Iterable[str], user_id: int | None = Non
     if user_id is not None and len(found) < len(wanted):
         look(_meant_before(db, user_id, wanted - set(found)).items())
     if len(found) < len(wanted):
-        fresh = db.scalars(_candidates(db).where(Comic.ko_hash.is_(None)).order_by(Comic.id.desc()).limit(AT_ONCE)).all()
-        for comic in fresh:
-            comic.ko_hash = file_id(comic.path)
-        look((comic.ko_hash, comic.id) for comic in reversed(fresh))
-        db.flush()
+        look((comic.ko_hash, comic.id) for comic in _read_fresh(db))
     if len(found) < len(wanted):  # "Filename" matching on the device: names only, not whole rows
         names = db.execute(candidates.with_only_columns(Comic.id, Comic.file_name, Comic.original_name)).all()
         look((name_md5(name), comic_id) for comic_id, name, _ in names)
