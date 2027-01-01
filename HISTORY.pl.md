@@ -16,6 +16,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Zastąpienie pliku komiksu lub książki przesłanym plikiem czeka na swoją kolej: gdy zadanie przenosi pliki, aplikacja odmawia przed przesłaniem, więc nowy plik nie trafi już do folderu, z którego pozycja właśnie znikła. Gdy dysk jest pełny albo w folderze nie można zapisywać, strona o tym mówi.
 - Zamiana plików CBR, CB7 i CBT na CBZ zachowuje właściciela i uprawnienia pliku, więc inne aplikacje i użytkownicy nadal mogą go otworzyć. Pliki zamienione wcześniej zostają bez zmian.
 - Udane przeniesienie, podmiana albo przyjęcie pliku z Dumpa nie pokazuje się już jako błąd, gdy nie powiodło się tylko sprzątanie po nim (aplikacja nie mogła usunąć swojego pliku pomocniczego): trafia to teraz do logu jako ostrzeżenie.
+- Lista planów czytania otwiera się kilka razy szybciej, gdy zapisano wiele kolejności postaci.
 
 ## 1.20 (2026-12-28)
 

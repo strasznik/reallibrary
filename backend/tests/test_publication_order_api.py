@@ -112,6 +112,35 @@ def _plans() -> list[dict]:
         return api.list_plans(None, None, db, admin(db), scope="character")
 
 
+def test_the_list_of_plans_reads_the_names_once(made):
+    """However many orders are kept: every one goes through the same names of series and tags."""
+    from sqlalchemy import event
+
+    from app.db import get_engine
+
+    other = f"{NAME}: Vault Story"
+    call(api.save_published, api.PublishedIn(name=NAME))
+    call(api.save_published, api.PublishedIn(name=other))
+    with session_scope() as db:
+        db.add(ReadingPlan(universe=NAME, kind="comic", title="Drawn", scope_kind="character", scope_name=NAME,
+                           plan_json="{}", source="ai", seen_ids_json="[]"))
+    read = []
+
+    def seen(_conn, _cursor, statement, *_):
+        read.extend(t for t in ("FROM series", "FROM tags") if t in statement and ".name" in statement.split("FROM")[0])
+
+    event.listen(get_engine(), "before_cursor_execute", seen)
+    try:
+        plans = _plans()
+    finally:
+        event.remove(get_engine(), "before_cursor_execute", seen)
+        with session_scope() as db:
+            db.execute(delete(ReadingPlan).where(ReadingPlan.title == "Drawn"))
+    assert sorted(read) == ["FROM series", "FROM tags"]
+    assert {p["title"]: (p["comic_count"], p["new_matching"]) for p in plans if p["title"] in (NAME, other, "Drawn")} \
+        == {NAME: (6, 0), other: (1, 0), "Drawn": (0, 6)}
+
+
 def test_a_locked_order_refuses_changes_and_does_not_move(made, monkeypatch):
     plan_id = call(api.save_published, api.PublishedIn(name=NAME))["plan_id"]
     assert call(api.save_published, api.PublishedIn(name=NAME))["plan_id"] == plan_id

@@ -81,14 +81,15 @@ class Block:
 
 # --- whose comics ---------------------------------------------------------------------------------------------------
 
-def candidates(db: Session, name: str, kind: str) -> dict[int, str]:
-    return reading_plans.candidates(db, "character", name, kind, teams=True)
+def candidates(db: Session, name: str, kind: str, names: reading_plans.Names | None = None) -> dict[int, str]:
+    return reading_plans.candidates(db, "character", name, kind, teams=True, names=names)
 
 
-def members(db: Session, name: str, kind: str, taken_in: Iterable[int] = ()) -> tuple[dict[int, bool], list]:
+def members(db: Session, name: str, kind: str, taken_in: Iterable[int] = (),
+            names: reading_plans.Names | None = None) -> tuple[dict[int, bool], list]:
     """({comic: whether it is only a guest appearance}, the rows). Without any comic of its own the name is somebody who
     only guests, and then nothing is left out."""
-    found = candidates(db, name, kind)
+    found = candidates(db, name, kind, names)
     held = story_dates.rows(db, found)
     named = reading_plans.names_in(name)
     taken_in = set(taken_in)
@@ -317,10 +318,10 @@ def recalculate(db: Session, plan: ReadingPlan) -> dict:
     return diff
 
 
-def brief(db: Session, plan: ReadingPlan) -> dict:
-    """{"comic_count", "new_matching"} of a saved order, for the list of plans."""
+def brief(db: Session, plan: ReadingPlan, names: reading_plans.Names | None = None) -> dict:
+    """{"comic_count", "new_matching"} of a saved order, for the list of plans (``names``: shared by the whole list)."""
     changes = order_corrections.read(plan)
-    guests, _ = members(db, plan.scope_name or "", plan.kind, changes["in"])
+    guests, _ = members(db, plan.scope_name or "", plan.kind, changes["in"], names)
     own = {i for i, guest in guests.items() if not guest} - changes["out"]
     if plan.locked:
         kept = {i for n in _nodes(plan) for i in n.get("comic_ids") or []}

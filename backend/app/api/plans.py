@@ -20,17 +20,17 @@ from .common import DbId, IdList, PathId, comic_summary, progress_map, readable_
 router = APIRouter(prefix="/api/plans", tags=["plans"])
 
 
-def _plan_brief(p: ReadingPlan, db: Session | None = None) -> dict:
+def _plan_brief(p: ReadingPlan, db: Session | None = None, names: reading_plans.Names | None = None) -> dict:
     data = json.loads(p.plan_json or "{}")
     nodes = data.get("nodes") or []
     if publication_order.is_published(p):  # worked out when it is opened: its counts are too
-        counts = publication_order.brief(db, p) if db is not None else {"comic_count": 0, "new_matching": 0}
+        counts = publication_order.brief(db, p, names) if db is not None else {"comic_count": 0, "new_matching": 0}
         return _stored_brief(p, nodes) | {"steps": 0, "scope_kind": p.scope_kind} | counts
     return _stored_brief(p, nodes) | {
         "comic_count": sum(len(n.get("comic_ids") or []) for n in nodes),
         # 0.50: a character's or an event's plan, and the matching comics that came since it was drawn
         "scope_kind": p.scope_kind if reading_plans.is_scoped(p) else "universe",
-        "new_matching": len(reading_plans.new_matching(db, p)) if db is not None and reading_plans.is_scoped(p) else 0}
+        "new_matching": len(reading_plans.new_matching(db, p, names)) if db is not None and reading_plans.is_scoped(p) else 0}
 
 
 def _stored_brief(p: ReadingPlan, nodes: list[dict]) -> dict:
@@ -65,7 +65,8 @@ def list_plans(universe: str | None = None, kind: str | None = None, db: Session
         q = q.where(ReadingPlan.universe == universe)
     if kind:
         q = q.where(ReadingPlan.kind == kind)
-    return [_plan_brief(p, db) for p in db.scalars(q)]
+    names = reading_plans.Names(db)
+    return [_plan_brief(p, db, names) for p in db.scalars(q)]
 
 
 # --- a character's comics by when their stories were first published (services/publication_order.py) ------------------
