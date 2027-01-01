@@ -23,6 +23,7 @@ the 0.x versions below are the history before it.
 - Duplicates: “Select smaller files” no longer ticks files of two series that would not be removed anyway (another language, a language that is not known), so its number of files is right, and such a file says why it stays.
 - Admin panel → Metadata and AI: a ChatGPT card you closed no longer opens by itself.
 - An open reading order and the magazines to join on a Magazines library refresh by themselves after a scan and other jobs that change the library, and when the magazines to join cannot be read, the page says so.
+- Dependency updates: FastAPI 0.168.5 (finds the right address of the API faster).
 
 ## 1.20 (2026-12-28)
 

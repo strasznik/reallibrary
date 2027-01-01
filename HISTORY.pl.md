@@ -21,6 +21,7 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 - Duplikaty: „Zaznacz mniejsze pliki” nie zaznacza już w grupach dwóch serii plików, które i tak nie zostałyby usunięte (inny język, nieznany język), więc podana liczba plików się zgadza, a przy takim pliku widać, dlaczego zostaje.
 - Panel administratora → Metadane i AI: zamknięta karta ChatGPT nie otwiera się już sama.
 - Otwarta kolejność czytania i lista magazynów do połączenia w bibliotece Magazyny odświeżają się same po skanie i innych zadaniach, które zmieniają bibliotekę, a gdy listy magazynów do połączenia nie da się odczytać, strona o tym mówi.
+- Aktualizacje zależności: FastAPI 0.168.5 (szybciej odnajduje właściwy adres API).
 
 ## 1.20 (2026-12-28)
 
