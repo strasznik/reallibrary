@@ -258,9 +258,18 @@ def saved(db: Session, name: str, kind: str) -> ReadingPlan | None:
                                        .order_by(ReadingPlan.id)) if tag_slug(p.scope_name or "") == slug), None)
 
 
+def find(db: Session, name: str, kind: str) -> tuple[ReadingPlan | None, str]:
+    """(the saved plan, the name the order goes by) for a name as it was typed or stood in an address. A plan is kept
+    under the library's spelling, so it is looked for under that one too."""
+    plan = saved(db, name, kind)
+    if plan is None and (known := spelled(db, name)):
+        plan, name = saved(db, known, kind), known
+    return plan, (plan.scope_name if plan is not None else None) or name
+
+
 def ensure(db: Session, name: str, kind: str) -> ReadingPlan:
     """The saved plan of the name, made when there is none. ValueError without comics of it."""
-    plan = saved(db, name, kind)
+    plan, name = find(db, name, kind)
     if plan is None:
         found = candidates(db, name, kind)
         if not found:
@@ -369,8 +378,7 @@ def view(db: Session, user_id: int, name: str, kind: str, *, with_guests: bool =
     """The whole page. ``admin``: also what he took out, and what the AI could be asked."""
     from ..api.common import cover_url, progress_dict, progress_map
 
-    plan = saved(db, name, kind)
-    name = plan.scope_name if plan is not None else spelled(db, name) or name
+    plan, name = find(db, name, kind)
     blocks, undated, more = _order(db, name, kind, plan, with_guests)
     order = [i for _, items in blocks for i in items] + undated
     everything = order + more["out"]

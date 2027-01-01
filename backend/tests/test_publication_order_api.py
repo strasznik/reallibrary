@@ -144,6 +144,23 @@ def test_a_locked_order_refuses_changes_and_does_not_move(made, monkeypatch):
         assert api.delete_plan(plan_id, db, admin(db)) == {"ok": True}
 
 
+@pytest.mark.parametrize("typed", ["PaperComet", "paper-comet"])
+def test_another_spelling_opens_the_same_saved_order(made, typed):
+    last = made["issues"][-1]
+    plan_id = call(api.set_members, api.MembersIn(name=typed, comic_ids=[last], to="out"))["plan_id"]
+    with session_scope() as db:
+        api.lock_plan(plan_id, api.LockIn(locked=True), db, admin(db))
+        p = api.published_order(typed, "comic", False, db, admin(db))
+    assert p["name"] == NAME and p["plan"]["id"] == plan_id and p["plan"]["locked"] and p["plan"]["changed"]
+    assert last not in order(p) and [i["id"] for i in p["out"]] == [last]
+    assert refused(api.set_members, api.MembersIn(name=typed, comic_ids=[last], to="auto")) == 409
+    assert refused(api.date_with_ai, api.DateWithAiIn(name=typed)) == 409
+    with session_scope() as db:
+        api.lock_plan(plan_id, api.LockIn(locked=False), db, admin(db))
+    call(api.set_members, api.MembersIn(name=typed, comic_ids=[made["book"]], to="out"))
+    assert refused(api.date_with_ai, api.DateWithAiIn(name=typed)) == 400  # the undated one is not in this order
+
+
 def test_what_is_not_a_change(made):
     book = made["book"]
     with session_scope() as db:

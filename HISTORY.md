@@ -9,6 +9,9 @@ the 0.x versions below are the history before it.
 
 ## Unreleased
 
+### Fixes
+- Reading order by first publication: opened under another spelling than the library uses ("Spiderman" for "Spider-Man"), it now shows your saved changes and the lock.
+
 ## 1.20 (2026-12-28)
 
 ### Features

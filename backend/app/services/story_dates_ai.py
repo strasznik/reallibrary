@@ -85,7 +85,7 @@ def checked(answer: dict, row, since: int | None) -> dict:
 
 def undated(db: Session, name: str, kind: str, with_guests: bool) -> list[tuple[object, story_dates.Facts]]:
     """The comics of the page to ask about, as the page counts them."""
-    plan = publication_order.saved(db, name, kind)
+    plan, name = publication_order.find(db, name, kind)
     blocks, rest, more = publication_order._order(db, name, kind, plan, with_guests)
     items = {i.id: i for i in [i for _, items in blocks for i in items] + rest}
     return [(items[i].row, items[i].facts) for i in

@@ -101,14 +101,13 @@ class PublishedIn(BaseModel):
 def _open_order(db: Session, body: PublishedIn, ids: list[int]) -> ReadingPlan:
     """The saved order a change goes to, made when there is none. ``ids``: the comics it is about."""
     name, kind = _published(body.name, body.kind)
-    name = publication_order.spelled(db, name) or name
     try:
         plan = publication_order.ensure(db, name, kind)
         reading_plans.ensure_unlocked(db, plan)  # after the flush: nobody can lock it any more
     except ValueError as exc:
         db.rollback()
         raise HTTPException(409 if str(exc) == reading_plans.LOCKED else 404, str(exc)) from None
-    if ids and set(ids) - set(publication_order.candidates(db, name, kind)):
+    if ids and set(ids) - set(publication_order.candidates(db, plan.scope_name or name, kind)):
         db.rollback()
         raise HTTPException(404, "This comic is not one of the character's")
     return plan
@@ -203,7 +202,7 @@ def date_with_ai(body: DateWithAiIn, db: Session = Depends(get_db), user: User =
     from ..services import story_dates_ai
 
     name, kind = _published(body.name, body.kind)
-    plan = publication_order.saved(db, name, kind)
+    plan, name = publication_order.find(db, name, kind)
     if plan is not None and plan.locked:
         raise HTTPException(409, reading_plans.LOCKED)
     todo = story_dates_ai.undated(db, name, kind, body.guests)

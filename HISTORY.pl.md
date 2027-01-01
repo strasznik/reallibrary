@@ -7,6 +7,9 @@ aplikacja łączy je pozycja po pozycji i pokazuje polski tekst w oknie „Co no
 
 ## Unreleased
 
+### Fixes
+- Kolejność czytania według pierwszej publikacji: otwarta pod inną pisownią niż w bibliotece („Spiderman” zamiast „Spider-Man”) pokazuje teraz zapisane zmiany i blokadę.
+
 ## 1.20 (2026-12-28)
 
 ### Features
