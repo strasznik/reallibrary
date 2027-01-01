@@ -19,6 +19,7 @@ the 0.x versions below are the history before it.
 - Converting CBR, CB7 and CBT files to CBZ keeps the owner and the permissions of the file, so other apps and users can still open it. Files converted before stay as they are.
 - A move, a replaced file or an accepted Dump file that succeeded is no longer reported as failed when only the clean-up after it did not work (a file of the app's own that could not be removed): it is a warning in the log now.
 - The list of reading plans opens several times faster when many characters' orders are saved.
+- Search on the home page after one or two letters in a large library no longer draws every matching series at once: the first ones appear right away, more as you scroll. The number on the “Series” button still counts all of them.
 
 ## 1.20 (2026-12-28)
 

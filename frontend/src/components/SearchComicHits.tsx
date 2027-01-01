@@ -25,8 +25,10 @@ import {
 import { cx } from "../util";
 import { ComicCard, Empty, Grid, SeriesCard, SimilarNote } from "./Cards";
 import ReadingOrderLink from "./ReadingOrderLink";
+import { useEndMark, usePortion } from "./usePortion";
 
-const PAGE = 48;
+const PAGE = 48; // volumes read at a time
+const PORTION = 96; // series drawn at a time: a letter or two match most of a library
 
 type Counted = { total: number; items: ComicSummary[]; libraries?: { library_id: number; count: number }[]; similar?: boolean };
 
@@ -83,6 +85,10 @@ export function SearchComicHits({ q, hits, libraries }: { q: string; hits: Comic
   const user = useUser();
   const storage = typeof localStorage === "undefined" ? undefined : localStorage;
   const { layout, format, series, counted, volumes } = hits;
+  const seriesList = series.data ?? [];
+  // the series come all at once (their number, the libraries they are in); their cards are drawn in portions
+  const cards = usePortion("search-series", PORTION);
+  const seriesEnd = useEndMark(hits.shown && layout === "series" && seriesList.length > cards.shown, cards.grow, cards.shown);
   if (!hits.shown) return null;
   const chips = searchFormatChips(hits.kinds);
   const picked = parseFormats(format);
@@ -98,7 +104,6 @@ export function SearchComicHits({ q, hits, libraries }: { q: string; hits: Comic
     writeLayout(storage, searchLayoutKey(user.id), v);
     set({ view: v });
   };
-  const seriesList = series.data ?? [];
   const total = counted.data?.total ?? 0;
   const withHits = layout === "series"
     ? seriesList.map((s) => s.library_id)
@@ -153,11 +158,14 @@ export function SearchComicHits({ q, hits, libraries }: { q: string; hits: Comic
       <SimilarNote on={counted.data?.similar} />
       {layout === "series" ? (
         seriesList.length ? (
-          <Grid>
-            {seriesList.map((s) => (
-              <SeriesCard key={s.id} series={s} />
-            ))}
-          </Grid>
+          <>
+            <Grid>
+              {seriesList.slice(0, cards.shown).map((s) => (
+                <SeriesCard key={s.id} series={s} />
+              ))}
+            </Grid>
+            <div ref={seriesEnd} style={{ height: 1 }} />
+          </>
         ) : (
           <Empty>
             {t("No series match your search.")}{" "}
