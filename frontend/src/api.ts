@@ -555,8 +555,10 @@ export interface BookFiles {
   suggested_for: { id: number; title: string } | null;
   /** 0.59: formats with two or more quality versions, by family */
   versions?: Record<string, VersionFamily>;
-  /** 0.59: the file the reader opens for this book (this user's chosen version, else the default) */
+  /** the file the reader opens for this book: the one read last, else this user's chosen version or the default */
   read_id?: number;
+  /** the book's own page: the newest place, when it was made in another file of the book (counted in that file) */
+  place?: (Pick<ComicSummary, "page_count" | "pages_kind" | "est_pages"> & { id: number; progress: Progress }) | null;
 }
 
 export interface Library {

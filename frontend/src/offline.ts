@@ -305,7 +305,9 @@ export async function openComic(id: number, late?: (detail: ComicDetail) => void
   try {
     return await answerWithin(asked, late);
   } catch {
-    return withNewestPlace({ ...rec.detail, progress: storedPlace(rec) });
+    const book = rec.detail.book_files;
+    return withNewestPlace({ ...rec.detail, progress: storedPlace(rec),
+                             book_files: book && { ...book, read_id: id, place: null } }); // this file, not another one of its book
   }
 }
 

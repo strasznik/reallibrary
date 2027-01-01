@@ -40,6 +40,22 @@ export function readerFor(c: ReaderFacts): ReaderKind {
   return "pages";
 }
 
+/** Where an address that names a place in its own file points: a page picked in the gallery, a hit of "Search inside
+ *  books". */
+const PLACE_IN_FILE = ["page", "section", "find"];
+
+/** A book in several files (formats, quality versions): which of them /read/:id opens, or null when it opens as it
+ *  stands. The answer is written into the address (?version=1), so what another device reads meanwhile never changes
+ *  the file under the reader. `read_id`: the file read last, or this user's version (services/book_versions.py). */
+export function fileToOpen(
+  id: number,
+  book: { role: string; read_id?: number; files: { role: string }[] } | null | undefined,
+  search: URLSearchParams,
+): number | null {
+  if (book?.role !== "book" || search.get("version") || book.files.filter((f) => f.role !== "attachment").length < 2) return null;
+  return PLACE_IN_FILE.some((name) => search.has(name)) ? id : (book.read_id ?? id);
+}
+
 /** Where the reader's Back goes when there is no page of this app to go back to: the Dump for a Dump file (the
  *  Dump's Preview buttons open it), else the item's page. */
 export function backPath(c: { id: number; is_dump?: boolean }): string {

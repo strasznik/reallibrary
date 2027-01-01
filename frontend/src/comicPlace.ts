@@ -47,6 +47,8 @@ function patch(qc: QueryClient, id: number): void {
 
 export function useComicPlace(id: number, comic: ComicDetail | undefined, delayMs?: number): OpenPlace<SavedProgress> {
   const qc = useQueryClient();
+  const book = useRef(0); // the page of the book this file belongs to shows the place too
+  book.current = comic?.id === id ? (comic.book_files?.book_id ?? id) : id;
   const place = usePlace<SavedProgress>(`comic:${id}`, {
     same,
     delayMs,
@@ -58,6 +60,7 @@ export function useComicPlace(id: number, comic: ComicDetail | undefined, delayM
       const answer = await offline.sendProgress(id, p, from);
       if (!answer) return null; // no connection: it waits in the queue
       patch(qc, id);
+      if (book.current !== id) void qc.invalidateQueries({ queryKey: detailKey(book.current), refetchType: "none" });
       void qc.invalidateQueries({ predicate: (q) => LISTS.includes(String(q.queryKey[0])) });
       if (answer.completed) void qc.invalidateQueries({ queryKey: ["next", id] }); // the next item not finished yet
       return { ...knownPlace(answer), elsewhere: answer.elsewhere };

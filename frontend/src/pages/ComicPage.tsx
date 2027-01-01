@@ -158,16 +158,23 @@ export default function ComicPage() {
   if (isLoading || !c) return <div className="page-loading" />;
 
   const refresh = () => qc.invalidateQueries();
-  const state = readState(c);
+  // a book in several files: its page shows the newest place, whichever file it was made in
+  const place = c.book_files?.place;
+  const shown: ComicDetail = place
+    ? { ...c, progress: place.progress, page_count: place.page_count, pages_kind: place.pages_kind, est_pages: place.est_pages }
+    : c;
+  const state = readState(shown);
+  // the server takes back the progress of every file of the book; so does this device
+  const forgetPlaces = () => [c.id, ...(c.book_files?.role === "book" ? c.book_files.files.map((f) => f.id) : [])].forEach(offline.forgetPlace);
   const markRead = async (completed: boolean) => {
     if (!(await run(() => api.post(`/comics/${c.id}/read`, { completed })))) return;
-    if (!completed) offline.forgetPlace(c.id);
+    if (!completed) forgetPlaces();
     refresh();
   };
   // "unread" removes the progress row: the next read starts on page 1 (only for this user)
   const resetProgress = async () => {
     if (!(await run(() => api.post(`/comics/${c.id}/read`, { completed: false }), t("Reading progress reset")))) return;
-    offline.forgetPlace(c.id);
+    forgetPlaces();
     refresh();
   };
   const job = async (path: string, msg: string) => {
@@ -221,18 +228,21 @@ export default function ComicPage() {
     if (await run(() => api.post(`/comics/${c.id}/restore-name`), t("File name restored"))) refresh();
   };
 
-  // 0.59: a book with quality versions opens this user's chosen version, else the default (book_files.read_id)
+  // a book in several files opens the one read last, else this user's version or the default (book_files.read_id)
   const readId = c.book_files?.role === "book" && c.book_files.read_id ? c.book_files.read_id : c.id;
-  const readVersion = readId !== c.id ? c.book_files?.files.find((f) => f.id === readId) : undefined;
+  const opened = place?.id === readId ? shown : c; // whose place the button names
+  const readVersion = readId !== c.id && opened === c ? c.book_files?.files.find((f) => f.id === readId) : undefined;
   // a finished item read on since opens there too, not at its beginning
-  const again = state === "read" && resumes(c.progress, c.progress!.percentage ?? (c.progress!.page + 1) / Math.max(1, c.page_count));
+  const openedState = readState(opened);
+  const at = { n: (opened.progress?.page ?? 0) + 1, total: opened.page_count };
+  const again = openedState === "read" && resumes(opened.progress, opened.progress!.percentage ?? at.n / Math.max(1, at.total));
   const readLabel = readVersion
     ? t("Read: {version}", { version: qualityName(readVersion.quality?.label, t) })
-    : state === "reading" || again
-      ? c.pages_kind === "chapters" // an EPUB's position is a chapter, not a page
-        ? t("Continue (ch. {n}/{total})", { n: c.progress!.page + 1, total: c.page_count })
-        : t("Continue (p. {n}/{total})", { n: c.progress!.page + 1, total: c.page_count })
-      : state === "read"
+    : openedState === "reading" || again
+      ? opened.pages_kind === "chapters" // an EPUB's position is a chapter, not a page
+        ? t("Continue (ch. {n}/{total})", at)
+        : t("Continue (p. {n}/{total})", at)
+      : openedState === "read"
         ? t("Read again")
         : t("Start reading");
   const collectedFormat = c.format === "tpb" || c.format === "omnibus" || c.format === "story_arc";
@@ -367,7 +377,7 @@ export default function ComicPage() {
               <PickFiles label={t("Add a format or an attachment")} accept={[...BOOK_FORMAT_TYPES, ...ATTACHMENT_ONLY].join(",")} onFiles={setDropped} />
             </div>
           )}
-          {state !== "unread" && <ReadingProgress fraction={progressFraction(c)} page={c.progress!.page} total={c.page_count} chapters={c.pages_kind === "chapters"} done={state === "read"} />}
+          {state !== "unread" && <ReadingProgress fraction={progressFraction(shown)} page={shown.progress!.page} total={shown.page_count} chapters={shown.pages_kind === "chapters"} done={state === "read"} />}
           {c.reader_stats && c.reader_stats.seconds > 0 && (
             <div className="muted small">
               {t("On e-readers: {h} h {m} min in {n} sessions", {

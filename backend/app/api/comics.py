@@ -148,20 +148,24 @@ def _file_item(c: Comic, sizes: dict[int, str] | None = None) -> dict:
 def _book_files(db: Session, comic: Comic, user: User | None = None) -> dict | None:
     """The files of the book this comic is part of (Books library): the book first, then its other formats and
     attachments; suggestions wait for a yes. None outside the Books library. 0.59: ``versions`` = the quality
-    versions per format family (services/book_versions.view) and ``read_id`` = the file the reader opens."""
-    from ..services import book_versions
+    versions per format family (services/book_versions.view) and ``read_id`` = the file the reader opens. ``place``:
+    the newest place when it is in another file of this book (services/book_places.py)."""
+    from ..services import book_places, book_versions
 
     if not book_files.applies(comic.library):
         return None
     main = book_files.book_of(db, comic) or comic
     suggested_for = db.get(Comic, comic.suggested_book_id) if comic.suggested_book_id and not comic.book_id else None
     versions = book_versions.view(db, main, user.id if user else None) \
-        if main.file_role != ROLE_ATTACHMENT else {"families": {}, "read_id": main.id}
+        if main.file_role != ROLE_ATTACHMENT else {"families": {}, "read_id": main.id, "place": None}
+    file, progress = versions["place"] or (None, None)
     # versions of one format by their size: High / Medium / Low (never stored: from the files the book has now)
     sizes = book_versions.size_labels_of(book_versions.files_of(db, main)) if main.file_role != ROLE_ATTACHMENT else {}
     return {
         "versions": versions["families"],
         "read_id": versions["read_id"],
+        "place": {"id": file.id, "progress": progress_dict(progress), **book_places.counted_in(file)}
+        if file is not None and main is comic and file.id != comic.id else None,
         "book_id": main.id,
         "book_title": main.title or main.series_name or main.file_name,
         "role": comic.file_role or "book",

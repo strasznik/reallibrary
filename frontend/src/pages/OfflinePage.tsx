@@ -80,7 +80,7 @@ export default function OfflinePage() {
                     {meta}
                   </div>
                 </div>
-                <Link className="btn btn-small btn-primary" to={`/read/${c.id}`}>
+                <Link className="btn btn-small btn-primary" to={`/read/${c.id}?version=1`}>
                   <BookOpen size={14} /> {t("Read now")}
                 </Link>
                 <button

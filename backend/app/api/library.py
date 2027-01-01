@@ -37,7 +37,7 @@ from ..services.db_statistics import of_libraries
 from ..services.filename_parser import natural_key, normalize_number, number_value
 from ..services.library import disabled_library_ids, front_line, hidden_library_ids
 from ..settings_store import get_setting, provider_chain, set_setting
-from ..services import book_pages, browse_filter, browse_sort, item_search, run_info
+from ..services import book_pages, book_places, browse_filter, browse_sort, item_search, run_info
 from ..services import magazine_order, magazines, series_cover, title_groups, variants
 from ..services.missing import missing_numbers
 from .common import (
@@ -829,14 +829,9 @@ def build_home(db: Session, user: User) -> dict:
     dump_ids = hidden_library_ids()  # the Dump and libraries switched off
     base = _visible(select(Comic).options(*list_load())).where(Comic.library_id.not_in(dump_ids))
 
-    reading = list(db.execute(
-        base.add_columns(ReadProgress)
-        .join(ReadProgress, and_(ReadProgress.comic_id == Comic.id, ReadProgress.user_id == user.id))
-        .where(ReadProgress.completed.is_(False), ReadProgress.page > 0)
-        .order_by(ReadProgress.updated_at.desc())
-        .limit(20)
-    ).all())
-    continue_items = [comic_summary(c, p) for c, p in reading]
+    # a book of several files once, at the newest place made in any of them; ``/read/<book>`` opens that file
+    reading = book_places.shelf(db, base, user.id, completed=False, limit=20)
+    continue_items = [comic_summary(c, p) | book_places.counted_in(file) for c, p, file in reading]
 
     # "Next up": series with recent activity whose next comic is not started yet
     recent_series = db.execute(
@@ -847,7 +842,7 @@ def build_home(db: Session, user: User) -> dict:
         .order_by(func.max(ReadProgress.updated_at).desc())
         .limit(40)
     ).all()
-    reading_ids = {c.id for c, _ in reading}
+    reading_ids = {c.id for c, _p, _file in reading}
     next_up = []
     # 0.36: the comics of those series and the user's progress in two queries (was two per series)
     by_series = _series_comics(db, [sid for sid, _ts in recent_series])
@@ -862,13 +857,7 @@ def build_home(db: Session, user: User) -> dict:
 
     recent = list(db.scalars(base.order_by(Comic.added_at.desc()).limit(24)))
     recent_progress = progress_map(db, user.id, [c.id for c in recent])
-    finished = list(db.execute(
-        base.add_columns(ReadProgress)
-        .join(ReadProgress, and_(ReadProgress.comic_id == Comic.id, ReadProgress.user_id == user.id))
-        .where(ReadProgress.completed.is_(True))
-        .order_by(ReadProgress.updated_at.desc())
-        .limit(12)
-    ).all())
+    finished = book_places.shelf(db, base, user.id, completed=True, limit=12)
     return {
         "continue": continue_items,
         "next_up": next_up,
@@ -876,7 +865,7 @@ def build_home(db: Session, user: User) -> dict:
         "new_volumes": new_volumes_shelf(db, user),
         "because_you_read": because_you_read(db, user),
         "recently_added": [comic_summary(c, recent_progress.get(c.id)) for c in recent],
-        "recently_read": [comic_summary(c, p) for c, p in finished],
+        "recently_read": [comic_summary(c, p) | book_places.counted_in(file) for c, p, file in finished],
     }
 
 
