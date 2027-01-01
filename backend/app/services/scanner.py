@@ -335,7 +335,7 @@ def _folder_hints(library: Library, path: Path) -> tuple[str | None, str | None,
         parts = parts[:-1]  # "Series/Attachments/file": the series folder names it (dump_extras.py)
     if not parts:
         return None, None, None
-    parsed = parse_filename(parts[-1] + ".cbz")  # a 2-4 letter dummy type, so it is stripped like a real one
+    parsed = parse_filename(parts[-1] + ".cbz", folder=True)  # a 2-4 letter dummy type, so it is stripped like a real one
     series = parsed.series or None
     publisher = parts[-2] if len(parts) >= 2 else None
     return publisher, series, parsed.year

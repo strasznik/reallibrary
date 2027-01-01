@@ -220,11 +220,12 @@ def normalize_number(number: str) -> str:
     return out + letter
 
 
-def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
+def parse_filename(file_name: str, *, new_forms: bool = True, folder: bool = False) -> ParsedName:
     """Series, number, year and the rest from a comic's file name. ``new_forms`` off: without the forms added
     later (a yyyymm cover date or a year with source tags after the number, "#nn", "(Publisher, 1951)", a bracketed
     year before 1930, the volume and chapter words, ranges and square brackets of ``volume_words``), so a rescan of a
-    file already in a library reads it as it was read when it came in."""
+    file already in a library reads it as it was read when it came in. ``folder``: the name of a folder, whose numbered
+    files would all become one series if "Example Book One" and "Example Book Two" were volumes of "Example"."""
     stem = re.sub(r"\.[A-Za-z0-9]{2,4}$", "", file_name)
     # file systems and scene names write "'" and ":" as "_": "Heaven_s on Fire", "Batman_ Year One"
     stem = volume_words.apostrophes(stem) if new_forms else re.sub(r"(?<=[A-Za-z])_(?=(s|t|re|ll|ve|d|m)\b)", "'", stem)
@@ -295,7 +296,8 @@ def parse_filename(file_name: str, *, new_forms: bool = True) -> ParsedName:
     if new_forms:
         if out.year is None and brackets.year and _plausible_year(brackets.year):
             out.year, out.month = brackets.year, out.month or brackets.month
-        text = volume_words.issue_word(volume_words.canonical(text, out))
+        text = volume_words.canonical(text if folder else volume_words.spelled_volume(text), out)
+        text = text if folder else volume_words.issue_word(text)
     # brackets read: an "Annual" inside them is a note ("#04a (Example Annual #01)", a reprint), not the format
     annual_word = bool(_ANNUAL_WORD.search(text))
 

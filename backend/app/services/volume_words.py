@@ -230,6 +230,39 @@ def issue_word(text: str) -> str:
     return f"{head} #{m.group('n')} {text[m.end():]}"
 
 
+_SPELLED = {word: i for i, word in enumerate(
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen "
+    "nineteen twenty".split(), 1)}
+# "Example Volume One", "Example Book Two - Subtitle", "Example Compendium Three", "Example Book 2": the number ends the
+# name, or a dash or a year follows. A number word counts after these words only ("Year One", "Fantastic Four").
+_SPELLED_VOLUME = re.compile(rf"(?<![\w-])(?P<word>vol(?:ume)?|book|compendium)(?![\w-])\.?\s*"
+                             rf"(?:(?P<spelled>{'|'.join(_SPELLED)})|(?P<n>\d{{1,2}}))(?!\w)"
+                             r"(?=\s*(?:$|[-–—:,]\s+(?!\d)|\s(?:19|20)\d\d\s*$))", re.I)
+# A "Book" that belongs to the title: "The Jungle Book 2", "Space Patrol Sketch Book 3"
+_BOOK_TITLE = re.compile(
+    r"(?<!\w)(?:(?:the|an?|my|our|your|his|her|their)(?:\s+[\w'’.-]+)?|\w+ing|\w+['’]s|art|big|black|blue|bumper|children'?s|"
+    r"colou?r|comics?|cook|data|fact|first|fun|game|golden|green|gift|good|guide|hand|holy|horror|joke|jungle|last|little|"
+    r"love|new|note|old|photo|phrase|picture|play|pocket|pop-?up|puzzle|quiz|record|red|rule|school|scrap|secret|sketch|"
+    r"song|source|special|spell|stamp|sticker|story|strip|test|text|toy|white|work|year|yellow)\s*$", re.I)
+
+
+def spelled_volume(text: str) -> str:
+    """The name with "Volume One", "Book Two", "Compendium Three" or "Book 2" written as " Vol. N ", when nothing else in
+    it says a number. A name where "Book" may belong to the title stays as it is."""
+    m = _SPELLED_VOLUME.search(text)
+    if not m or "#" in text or m.group("n") and m.group("word").lower() != "book":
+        return text
+    head = text[:m.start()]
+    words = _words()
+    if not _named_before(text, m.start()) or _numbered_before(head) or words.volume.search(text) or words.chapter.search(text):
+        return text
+    if m.group("word").lower() == "book" and not re.search(r"[-–—:,]\s*$", head) and (
+            _BOOK_TITLE.search(head) or m.group("n") and len(head.split()) < 2):
+        return text
+    kept = m.group("word") if m.group("word").lower() == "compendium" else ""  # it says the format too
+    return f"{head}{kept} Vol. {m.group('n') or _SPELLED[m.group('spelled').lower()]} {text[m.end():]}"
+
+
 _ONLY_NUMBER = re.compile(rf"(?:(?:v|vol(?:ume)?|ch|chapter|issue|no)\b\.?|v(?=\d)|#)?\s*({_NUM})", re.I)
 
 
