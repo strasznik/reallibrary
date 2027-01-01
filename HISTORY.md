@@ -32,6 +32,7 @@ the 0.x versions below are the history before it.
 - Files with a very long name (236 bytes and more) get their metadata file next to them too, like every other file.
 - Converting CBR, CB7 and CBT files to CBZ keeps every page when two pages have names that differ only in upper and lower case and the disk does not tell them apart.
 - A background job that ends the server (for example by taking all the memory) is no longer started again for ever: after the third time in a row it is marked as failed, names itself in the job history and waits for Retry.
+- Emptying a large trash no longer takes minutes when there are many large reading plans: each plan is read once, not for every deleted file.
 
 ## 1.20 (2026-12-28)
 
