@@ -28,7 +28,7 @@ the 0.x versions below are the history before it.
 - Two first saves of the place in a comic, a book, an audiobook, a podcast, a video or an article at the same moment (two tabs, two devices) no longer end in an error for the second one.
 - KOReader sync: a question about a document the library does not know no longer opens the same unreadable e-books again every time; such a file is tried again after an hour.
 - A library whose path leads through a hidden folder (a name that begins with a dot) is watched like any other, so new files in it come in by themselves.
-- Disk cleanup leaves empty hidden folders alone, such as Syncthing's “.stfolder”: without it Syncthing stops syncing the folder.
+- Disk cleanup leaves empty hidden folders alone, such as Syncthing's ".stfolder": without it Syncthing stops syncing the folder.
 - Files with a very long name (236 bytes and more) get their metadata file next to them too, like every other file.
 - Converting CBR, CB7 and CBT files to CBZ keeps every page when two pages have names that differ only in upper and lower case and the disk does not tell them apart.
 - A background job that ends the server (for example by taking all the memory) is no longer started again for ever: after the third time in a row it is marked as failed, names itself in the job history and waits for Retry.
