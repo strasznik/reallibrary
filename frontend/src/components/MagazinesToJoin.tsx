@@ -26,8 +26,7 @@ export function joinedAs(f: JoinedFile): string {
 export default function MagazinesToJoin({ libraryId }: { libraryId: number }) {
   const run = useRun();
   const qc = useQueryClient();
-  const key = ["magazines-to-join", libraryId];
-  const { data, error, refetch, isFetching } = useQuery({ queryKey: key, queryFn: () => api.get<{ items: MagazineToJoin[]; joined: { merge_id: number; source: string; target: string }[] }>(`/libraries/${libraryId}/magazines-to-join`) });
+  const { data, error, refetch, isFetching } = useQuery({ queryKey: ["magazines-to-join", libraryId], queryFn: () => api.get<{ items: MagazineToJoin[]; joined: { merge_id: number; source: string; target: string }[] }>(`/libraries/${libraryId}/magazines-to-join`) });
   const [off, setOff] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const rows = data?.items ?? [];
